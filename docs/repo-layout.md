@@ -1,7 +1,7 @@
 # Repository layout: following Effect's conventions, and an apps/packages split
 
 Status: the move into `packages/effect-comfy` and the workspace tooling are done (PR #3), and
-`apps/cli` (the `comfy` command, published as `effect-comfy-cli`) is the first app. The library is split into eight
+`apps/cli` (the `comfy` command, published as `effect-comfy-cli`) is the first app. The library is split into nine
 entry points (see "The library's entry points" below); the second published package comes with its
 milestone. Answers "are we following Effect's folder conventions, and how should we split apps
 and packages?"
@@ -83,7 +83,9 @@ provide) fits us better because we will ship a binary and run apps, not only lib
 
 Take one rule from each. From Effect, when something is its own package: **only when it brings
 runtime dependencies the library must not have.** Everything that needs only `effect` stays in the
-library as subpath exports, the way `effect/rpc` and `effect/cli` live in `effect`. From ratstack,
+library as subpath exports, the way `effect/rpc` and `effect/cli` live in `effect`. A subpath whose
+dependencies run anywhere the library does can have them as optional peer dependencies, which npm
+installs for nobody who does not ask: `effect-comfy/draw` is one. From ratstack,
 where it goes: **libraries in `packages/`, composition roots (anything with a `main` that picks a
 platform) in `apps/`**, and lint stops packages from importing apps.
 
@@ -102,24 +104,26 @@ scripts/                  repo scripts, plus the fixture recorder (docs/fixtures
   fixtures/               records them into packages/effect-comfy/test/fixtures/comfyui/
 
 packages/
-  effect-comfy/           npm "effect-comfy"; peer dependency: effect only
+  effect-comfy/           npm "effect-comfy"; peer dependency: effect, and four optional ones for ./draw
     src/
       index.ts            "effect-comfy": ComfyRpcs, ComfyClient, ComfyHandlers, ...
       workflow/index.ts   "effect-comfy/workflow": the formats, node specs, templates
       graph/index.ts      "effect-comfy/graph": Graph, NodeCodegen and GraphCodegen
+      draw/index.ts       "effect-comfy/draw": WorkflowView, WorkflowImage, Look, Theme, Frame and Fonts
       pool/index.ts       "effect-comfy/pool": in-process ComfyBackends, ComfyPool, ComfyRouter, PromptDirectory, PoolRouting, PoolAffinity, PoolLifecycle
       host/index.ts       "effect-comfy/host": multi-backend MultiHost, ClusterRpcs, ClusterClient, HostObservability
       cli/index.ts        "effect-comfy/cli": RpcCli
       mcp/index.ts        "effect-comfy/mcp": RpcMcp and TemplateTools
       testing/index.ts    "effect-comfy/testing": FakeComfy, Samples, DryRun and Cassette
       internal/
+    fonts/                the typefaces ./draw sets its text in, each with its license, and make.sh
     test/                 mirrors src/ (test/workflow/, test/graph/, ...)
       recorded/           the library and FakeComfy against recordings of a real ComfyUI
       fixtures/comfyui/   those recordings, one folder per ComfyUI version
   console-data/           private: host-agnostic Effect UI queries, commands, and shared component logic (effect-ui-plan.md)
 
 apps/                     composition roots: wire layers to a platform and run
-  cli/                    npm "effect-comfy-cli", bin "comfy" (run, mcp, serve); the one
+  cli/                    npm "effect-comfy-cli", bin "comfy" (run, mcp, serve, draw); the one
                           published app; depends on @effect/platform-node or -bun
   console/                private: Effect UI web console (SSR + hydration + ComfyHost on one HttpRouter)
   tui/                    private: Effect UI OpenTUI terminal monitor sharing ConsoleMonitorLogic
@@ -204,13 +208,14 @@ Left for later, each with the work that needs it:
 Effect splits `effect` by area (`effect/rpc`, `effect/cli`, `effect/http`, `effect/testing`), each a
 folder with an `index.ts` barrel. One root barrel for a library with three audiences (client
 code, workflow tooling, tests) made every user see every module, and let anything import
-anything. The library now has eight entry points, chosen by what each one needs:
+anything. The library now has nine entry points, chosen by what each one needs:
 
 | Entry point             | Modules                                                                                                                                                                                                                                                                    | Needs                                                                   |
 | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
 | `effect-comfy`          | `ComfyClient`, `ComfyConnection`, `ComfyError`, `ComfyEvents`, `ComfyHandlers`, `ComfyHost`, `ComfyLifecycle`, `ComfyPreflight`, `ComfyRpcs`, `ComfySchema`, `ComfyTrace`, `ComfyUploads`, `ImageInfo`, `PromptState`, `QueueState`, `RpcGuards`, `RunSse`, `UploadStream` | HTTP, sockets, RPC                                                      |
 | `effect-comfy/workflow` | `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                                                                                                                                                                                                     | `Schema` only                                                           |
 | `effect-comfy/graph`    | `Graph`, `GraphCodegen`, `NodeCodegen`                                                                                                                                                                                                                                     | `workflow`                                                              |
+| `effect-comfy/draw`     | `Fonts`, `Frame`, `Look`, `Theme`, `WorkflowImage`, `WorkflowView`                                                                                                                                                                                                         | `workflow`; effect-diagram and resvg, optional peers                    |
 | `effect-comfy/pool`     | `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PoolAffinity`, `PoolError`, `PoolHooks`, `PoolLifecycle`, `PoolRouting`, `PoolSchema`, `PromptDirectory`                                                                                                                     | the client, `workflow`                                                  |
 | `effect-comfy/host`     | `ClusterClient`, `ClusterRpcs`, `HostGuards`, `HostObservability`, `HostSchema`, `MultiHost`                                                                                                                                                                               | the client, `pool`, `workflow`                                          |
 | `effect-comfy/cli`      | `RpcCli`                                                                                                                                                                                                                                                                   | `effect/cli`, any `RpcGroup`                                            |
@@ -221,15 +226,21 @@ anything. The library now has eight entry points, chosen by what each one needs:
   (`internal/nullAsMissing.ts`; `internal/closest.ts` and `internal/apiGraph.ts`, which
   `Template` shares with `Graph.validate` and `ComfyPreflight`, and `apiGraph.ts` with
   `GraphCodegen` as well; `internal/numbers.ts`, the
-  numbers `NodeSpec.valueSchema` and `Graph.toSchema` both check), `graph` and the client only
+  numbers `NodeSpec.valueSchema` and `Graph.toSchema` both check; `internal/itemsOf.ts` and
+  `internal/png.ts`, how `draw` reads a damaged list and a PNG too), `graph` and the client only
   `workflow` and those helpers (`internal/validation.ts` is the check `Graph.validate` and
-  `ComfyPreflight` share), `pool` the client and
+  `ComfyPreflight` share), `draw` only `workflow` and those helpers too, `pool` the client and
   `workflow`, and `host`, `cli` and `mcp` sit on top (`RpcCli` and `RpcMcp` take any `RpcGroup`;
   `TemplateTools` and `host` use the client). Nothing in `src/` imports `testing`, except JSDoc examples:
   they run as tests, and tests may use `effect-comfy/testing`. Lint enforces each of these (`no-restricted-imports` overrides in `.oxlintrc.json`), so `workflow` and `graph`
   stay usable in a browser bundle or a build script with no network code. `NodeCodegen.sync` and
   `check` take Effect's `FileSystem` service, which a platform's layer provides; `graph` imports no
   platform.
+- **Only `draw` draws.** What it draws with (effect-diagram's scene, text and render packages, and
+  resvg compiled to WebAssembly) needs no platform and runs where the library does, so it is no
+  reason for a package of its own, but a library user must not be forced to install it either. The
+  four are optional peer dependencies, and lint lets nothing else in `src/` import them or `draw`.
+  The `comfy` command depends on them outright.
 - **Errors have their own module.** `ComfyError` holds the errors the procedures declare, so code
   that handles them needs neither the contract nor `ComfySchema`'s data types.
 - **`testing` ships.** `FakeComfy` (a fake ComfyUI on the caller's `HttpServer`, or wired to a
@@ -274,13 +285,29 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   the five `mcp` tests in `apps/cli/test/Cli.test.ts`, and the example's row in `examples/README.md`.
   In `scripts/lint/plugin.test.ts`, drop `RpcMcp` and its `toolName` line from the case that reads
   the library's entry points.
+- **Drawing (`effect-comfy/draw`: `Fonts`, `Frame`, `Look`, `Theme`, `WorkflowImage`, `WorkflowView`; `comfy draw`).**
+  Delete `packages/effect-comfy/src/draw/`, `packages/effect-comfy/test/draw/`,
+  `GalleryDrawing.test.ts`, `Sheets.test.ts` and `sheets/` in `packages/effect-comfy/test/recorded/`
+  with their `gallery-drawing-*.txt` and `sheet-*.txt` snapshots, `packages/effect-comfy/fonts/`,
+  `apps/cli/src/commands/draw.ts`, the files beside it that
+  only it uses (`clipboard.ts`, `drawImage.ts`, `drawPictures.ts`, `drawSource.ts` and `unusable.ts` in
+  `apps/cli/src/internal/`), `apps/cli/test/draw.test.ts`, `apps/cli/test/fakeClipboard.ts`,
+  `examples/src/15-draw-a-workflow.ts` and its test, `docs/drawing.md` and `docs/images/`. Then drop the `./draw` entry
+  from the package's `exports`, `fonts/*` from its `files`, and `@effect-diagram/*` and
+  `@resvg/resvg-wasm` from the package files of the library, the CLI and the examples; the `draw`
+  subcommand and its three errors in `apps/cli/src/Cli.ts`; the `src/draw/**` override and the
+  `**/draw/**` groups in `.oxlintrc.json`; the example's row in `examples/README.md`; the sections on
+  drawing in the three READMEs; and what names `effect-comfy/draw` in `docs/effect-audit.md` and
+  `GalleryDrawing` and `Sheets` in `docs/fixtures.md`.
+  What it added to `effect-comfy/workflow` stays, as do `internal/itemsOf.ts` and `internal/png.ts`:
+  the converter and `PngMetadata` use them.
 - **Code generation (`NodeCodegen`, `GraphCodegen`, `comfy codegen`, `comfy to-ts`).** Delete
   `packages/effect-comfy/src/graph/NodeCodegen.ts`, `GraphCodegen.ts` and `internal/nodeModule.ts`,
   their tests (`GraphCodegen`'s with `test/graph/canonical.ts`, `test/fixtures/decompiled/`, and
   `test/recorded/GalleryCode.test.ts` with its `gallery-code-*.txt` snapshots),
-  `apps/cli/src/commands/codegen.ts`, `apps/cli/src/commands/toTs.ts`,
-  `apps/cli/src/internal/nodeClasses.ts` and `examples/src/codegen.ts`. Then drop the two export
-  lines in `src/graph/index.ts`, the `codegen` and `to-ts` subcommands in `apps/cli/src/Cli.ts`,
+  `apps/cli/src/commands/codegen.ts`, `apps/cli/src/commands/toTs.ts` and `examples/src/codegen.ts`
+  (`apps/cli/src/internal/nodeClasses.ts` stays for `comfy draw`). Then drop the two export lines in
+  `src/graph/index.ts`, the `codegen` and `to-ts` subcommands in `apps/cli/src/Cli.ts`,
   their eight tests in `apps/cli/test/Cli.test.ts` (with `decodeNodes` and the helpers only the
   `to-ts` ones use) and
   the codegen lines of the saved node list test there, the
@@ -293,8 +320,8 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   test. `test/graph/Graph.validate.test.ts` loses its tests against recorded ComfyUIs, which
   validate against the module generated for each, and their snapshots in `test/graph/__snapshots__/`.
   `GraphCodegen` and `comfy to-ts` come out alone the same way, leaving `NodeCodegen` and
-  `internal/nodeModule.ts`: delete `GraphCodegen.ts` and its test files above, `toTs.ts` and
-  `nodeClasses.ts`, and drop its export line, the `to-ts` subcommand and its three tests.
+  `internal/nodeModule.ts`: delete `GraphCodegen.ts` and its test files above and `toTs.ts`, and
+  drop its export line, the `to-ts` subcommand and its three tests.
 - **Recorded fixtures (`bun run fixtures:update`).** Delete `scripts/comfyui/`, `scripts/fixtures/`,
   `packages/effect-comfy/test/recorded/`, `packages/effect-comfy/test/fixtures/comfyui/` and
   `docs/fixtures.md`. Then drop the `fixtures:update` script from the root `package.json`, the lines in
@@ -378,6 +405,6 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   publish with `npm publish`. If we switch to `bun publish` or pnpm, check whether it applies
   `publishConfig.exports` and drop the condition.
 - **Subpaths over packages** keeps one version and one install, but a library user downloads the
-  CLI and MCP code they don't use (tree-shaking removes it from bundles; `sideEffects: false` is
-  already set).
+  CLI and MCP code they don't use, and 1.6 MB of typefaces for `draw` (tree-shaking removes the code
+  from bundles; `sideEffects: false` is already set).
 - **Lockstep versions** bump the binary when only the library changed. Acceptable at two packages.

@@ -1,0 +1,1311 @@
+{
+  "last_node_id": 45,
+  "last_link_id": 36,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "SocketsOfMine",
+      "title": "MODEL",
+      "pos": [0, 0],
+      "size": [200, 140],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "in None",
+          "type": "MODEL",
+          "link": null
+        },
+        {
+          "name": "in 3",
+          "type": "MODEL",
+          "shape": 3,
+          "link": null
+        },
+        {
+          "name": "in 7",
+          "type": "MODEL",
+          "shape": 7,
+          "link": null
+        },
+        {
+          "name": "in 6",
+          "type": "MODEL",
+          "shape": 6,
+          "link": null
+        },
+        {
+          "name": "in 1",
+          "type": "MODEL",
+          "shape": 1,
+          "link": null
+        },
+        {
+          "name": "in 5",
+          "type": "MODEL",
+          "shape": 5,
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "out None",
+          "type": "MODEL",
+          "links": null
+        },
+        {
+          "name": "out 3",
+          "type": "MODEL",
+          "shape": 3,
+          "links": null
+        },
+        {
+          "name": "out 7",
+          "type": "MODEL",
+          "shape": 7,
+          "links": null
+        },
+        {
+          "name": "out 6",
+          "type": "MODEL",
+          "shape": 6,
+          "links": null
+        },
+        {
+          "name": "out 1",
+          "type": "MODEL",
+          "shape": 1,
+          "links": null
+        },
+        {
+          "name": "out 5",
+          "type": "MODEL",
+          "shape": 5,
+          "links": null
+        }
+      ],
+      "properties": {},
+      "widgets_values": []
+    },
+    {
+      "id": 2,
+      "type": "SocketsOfMine",
+      "title": "*",
+      "pos": [260, 0],
+      "size": [200, 140],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "in None",
+          "type": "*",
+          "link": null
+        },
+        {
+          "name": "in 3",
+          "type": "*",
+          "shape": 3,
+          "link": null
+        },
+        {
+          "name": "in 7",
+          "type": "*",
+          "shape": 7,
+          "link": null
+        },
+        {
+          "name": "in 6",
+          "type": "*",
+          "shape": 6,
+          "link": null
+        },
+        {
+          "name": "in 1",
+          "type": "*",
+          "shape": 1,
+          "link": null
+        },
+        {
+          "name": "in 5",
+          "type": "*",
+          "shape": 5,
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "out None",
+          "type": "*",
+          "links": null
+        },
+        {
+          "name": "out 3",
+          "type": "*",
+          "shape": 3,
+          "links": null
+        },
+        {
+          "name": "out 7",
+          "type": "*",
+          "shape": 7,
+          "links": null
+        },
+        {
+          "name": "out 6",
+          "type": "*",
+          "shape": 6,
+          "links": null
+        },
+        {
+          "name": "out 1",
+          "type": "*",
+          "shape": 1,
+          "links": null
+        },
+        {
+          "name": "out 5",
+          "type": "*",
+          "shape": 5,
+          "links": null
+        }
+      ],
+      "properties": {},
+      "widgets_values": []
+    },
+    {
+      "id": 3,
+      "type": "SocketsOfMine",
+      "title": "IMAGE,MASK",
+      "pos": [520, 0],
+      "size": [200, 140],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "in None",
+          "type": "IMAGE,MASK",
+          "link": null
+        },
+        {
+          "name": "in 3",
+          "type": "IMAGE,MASK",
+          "shape": 3,
+          "link": null
+        },
+        {
+          "name": "in 7",
+          "type": "IMAGE,MASK",
+          "shape": 7,
+          "link": null
+        },
+        {
+          "name": "in 6",
+          "type": "IMAGE,MASK",
+          "shape": 6,
+          "link": null
+        },
+        {
+          "name": "in 1",
+          "type": "IMAGE,MASK",
+          "shape": 1,
+          "link": null
+        },
+        {
+          "name": "in 5",
+          "type": "IMAGE,MASK",
+          "shape": 5,
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "out None",
+          "type": "IMAGE,MASK",
+          "links": null
+        },
+        {
+          "name": "out 3",
+          "type": "IMAGE,MASK",
+          "shape": 3,
+          "links": null
+        },
+        {
+          "name": "out 7",
+          "type": "IMAGE,MASK",
+          "shape": 7,
+          "links": null
+        },
+        {
+          "name": "out 6",
+          "type": "IMAGE,MASK",
+          "shape": 6,
+          "links": null
+        },
+        {
+          "name": "out 1",
+          "type": "IMAGE,MASK",
+          "shape": 1,
+          "links": null
+        },
+        {
+          "name": "out 5",
+          "type": "IMAGE,MASK",
+          "shape": 5,
+          "links": null
+        }
+      ],
+      "properties": {},
+      "widgets_values": []
+    },
+    {
+      "id": 4,
+      "type": "SocketsOfMine",
+      "title": "IMAGE,MASK,LATENT",
+      "pos": [780, 0],
+      "size": [200, 140],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "in None",
+          "type": "IMAGE,MASK,LATENT",
+          "link": null
+        },
+        {
+          "name": "in 3",
+          "type": "IMAGE,MASK,LATENT",
+          "shape": 3,
+          "link": null
+        },
+        {
+          "name": "in 7",
+          "type": "IMAGE,MASK,LATENT",
+          "shape": 7,
+          "link": null
+        },
+        {
+          "name": "in 6",
+          "type": "IMAGE,MASK,LATENT",
+          "shape": 6,
+          "link": null
+        },
+        {
+          "name": "in 1",
+          "type": "IMAGE,MASK,LATENT",
+          "shape": 1,
+          "link": null
+        },
+        {
+          "name": "in 5",
+          "type": "IMAGE,MASK,LATENT",
+          "shape": 5,
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "out None",
+          "type": "IMAGE,MASK,LATENT",
+          "links": null
+        },
+        {
+          "name": "out 3",
+          "type": "IMAGE,MASK,LATENT",
+          "shape": 3,
+          "links": null
+        },
+        {
+          "name": "out 7",
+          "type": "IMAGE,MASK,LATENT",
+          "shape": 7,
+          "links": null
+        },
+        {
+          "name": "out 6",
+          "type": "IMAGE,MASK,LATENT",
+          "shape": 6,
+          "links": null
+        },
+        {
+          "name": "out 1",
+          "type": "IMAGE,MASK,LATENT",
+          "shape": 1,
+          "links": null
+        },
+        {
+          "name": "out 5",
+          "type": "IMAGE,MASK,LATENT",
+          "shape": 5,
+          "links": null
+        }
+      ],
+      "properties": {},
+      "widgets_values": []
+    },
+    {
+      "id": 5,
+      "type": "SocketsOfMine",
+      "title": "WHATEVER",
+      "pos": [1040, 0],
+      "size": [200, 140],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "in None",
+          "type": "WHATEVER",
+          "link": null
+        },
+        {
+          "name": "in 3",
+          "type": "WHATEVER",
+          "shape": 3,
+          "link": null
+        },
+        {
+          "name": "in 7",
+          "type": "WHATEVER",
+          "shape": 7,
+          "link": null
+        },
+        {
+          "name": "in 6",
+          "type": "WHATEVER",
+          "shape": 6,
+          "link": null
+        },
+        {
+          "name": "in 1",
+          "type": "WHATEVER",
+          "shape": 1,
+          "link": null
+        },
+        {
+          "name": "in 5",
+          "type": "WHATEVER",
+          "shape": 5,
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "out None",
+          "type": "WHATEVER",
+          "links": null
+        },
+        {
+          "name": "out 3",
+          "type": "WHATEVER",
+          "shape": 3,
+          "links": null
+        },
+        {
+          "name": "out 7",
+          "type": "WHATEVER",
+          "shape": 7,
+          "links": null
+        },
+        {
+          "name": "out 6",
+          "type": "WHATEVER",
+          "shape": 6,
+          "links": null
+        },
+        {
+          "name": "out 1",
+          "type": "WHATEVER",
+          "shape": 1,
+          "links": null
+        },
+        {
+          "name": "out 5",
+          "type": "WHATEVER",
+          "shape": 5,
+          "links": null
+        }
+      ],
+      "properties": {},
+      "widgets_values": []
+    },
+    {
+      "id": 10,
+      "type": "SocketsOfMine",
+      "title": "from",
+      "pos": [0, 220],
+      "size": [80, 140],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "o",
+          "type": "MODEL",
+          "links": [1]
+        },
+        {
+          "name": "o",
+          "type": "MODEL",
+          "shape": 3,
+          "links": [2]
+        },
+        {
+          "name": "o",
+          "type": "MODEL",
+          "shape": 7,
+          "links": [3]
+        },
+        {
+          "name": "o",
+          "type": "MODEL",
+          "shape": 6,
+          "links": [4]
+        },
+        {
+          "name": "o",
+          "type": "MODEL",
+          "shape": 1,
+          "links": [5]
+        },
+        {
+          "name": "o",
+          "type": "MODEL",
+          "shape": 5,
+          "links": [6]
+        }
+      ],
+      "properties": {},
+      "widgets_values": []
+    },
+    {
+      "id": 20,
+      "type": "SocketsOfMine",
+      "title": "to",
+      "pos": [120, 220],
+      "size": [80, 140],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "i",
+          "type": "MODEL",
+          "link": 1
+        },
+        {
+          "name": "i",
+          "type": "MODEL",
+          "shape": 3,
+          "link": 2
+        },
+        {
+          "name": "i",
+          "type": "MODEL",
+          "shape": 7,
+          "link": 3
+        },
+        {
+          "name": "i",
+          "type": "MODEL",
+          "shape": 6,
+          "link": 4
+        },
+        {
+          "name": "i",
+          "type": "MODEL",
+          "shape": 1,
+          "link": 5
+        },
+        {
+          "name": "i",
+          "type": "MODEL",
+          "shape": 5,
+          "link": 6
+        }
+      ],
+      "outputs": [],
+      "properties": {},
+      "widgets_values": []
+    },
+    {
+      "id": 11,
+      "type": "SocketsOfMine",
+      "title": "from",
+      "pos": [260, 220],
+      "size": [80, 140],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "o",
+          "type": "*",
+          "links": [7]
+        },
+        {
+          "name": "o",
+          "type": "*",
+          "shape": 3,
+          "links": [8]
+        },
+        {
+          "name": "o",
+          "type": "*",
+          "shape": 7,
+          "links": [9]
+        },
+        {
+          "name": "o",
+          "type": "*",
+          "shape": 6,
+          "links": [10]
+        },
+        {
+          "name": "o",
+          "type": "*",
+          "shape": 1,
+          "links": [11]
+        },
+        {
+          "name": "o",
+          "type": "*",
+          "shape": 5,
+          "links": [12]
+        }
+      ],
+      "properties": {},
+      "widgets_values": []
+    },
+    {
+      "id": 21,
+      "type": "SocketsOfMine",
+      "title": "to",
+      "pos": [380, 220],
+      "size": [80, 140],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "i",
+          "type": "*",
+          "link": 7
+        },
+        {
+          "name": "i",
+          "type": "*",
+          "shape": 3,
+          "link": 8
+        },
+        {
+          "name": "i",
+          "type": "*",
+          "shape": 7,
+          "link": 9
+        },
+        {
+          "name": "i",
+          "type": "*",
+          "shape": 6,
+          "link": 10
+        },
+        {
+          "name": "i",
+          "type": "*",
+          "shape": 1,
+          "link": 11
+        },
+        {
+          "name": "i",
+          "type": "*",
+          "shape": 5,
+          "link": 12
+        }
+      ],
+      "outputs": [],
+      "properties": {},
+      "widgets_values": []
+    },
+    {
+      "id": 12,
+      "type": "SocketsOfMine",
+      "title": "from",
+      "pos": [520, 220],
+      "size": [80, 140],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "o",
+          "type": "IMAGE,MASK",
+          "links": [13]
+        },
+        {
+          "name": "o",
+          "type": "IMAGE,MASK",
+          "shape": 3,
+          "links": [14]
+        },
+        {
+          "name": "o",
+          "type": "IMAGE,MASK",
+          "shape": 7,
+          "links": [15]
+        },
+        {
+          "name": "o",
+          "type": "IMAGE,MASK",
+          "shape": 6,
+          "links": [16]
+        },
+        {
+          "name": "o",
+          "type": "IMAGE,MASK",
+          "shape": 1,
+          "links": [17]
+        },
+        {
+          "name": "o",
+          "type": "IMAGE,MASK",
+          "shape": 5,
+          "links": [18]
+        }
+      ],
+      "properties": {},
+      "widgets_values": []
+    },
+    {
+      "id": 22,
+      "type": "SocketsOfMine",
+      "title": "to",
+      "pos": [640, 220],
+      "size": [80, 140],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "i",
+          "type": "IMAGE,MASK",
+          "link": 13
+        },
+        {
+          "name": "i",
+          "type": "IMAGE,MASK",
+          "shape": 3,
+          "link": 14
+        },
+        {
+          "name": "i",
+          "type": "IMAGE,MASK",
+          "shape": 7,
+          "link": 15
+        },
+        {
+          "name": "i",
+          "type": "IMAGE,MASK",
+          "shape": 6,
+          "link": 16
+        },
+        {
+          "name": "i",
+          "type": "IMAGE,MASK",
+          "shape": 1,
+          "link": 17
+        },
+        {
+          "name": "i",
+          "type": "IMAGE,MASK",
+          "shape": 5,
+          "link": 18
+        }
+      ],
+      "outputs": [],
+      "properties": {},
+      "widgets_values": []
+    },
+    {
+      "id": 13,
+      "type": "SocketsOfMine",
+      "title": "from",
+      "pos": [780, 220],
+      "size": [80, 140],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "o",
+          "type": "IMAGE,MASK,LATENT",
+          "links": [19]
+        },
+        {
+          "name": "o",
+          "type": "IMAGE,MASK,LATENT",
+          "shape": 3,
+          "links": [20]
+        },
+        {
+          "name": "o",
+          "type": "IMAGE,MASK,LATENT",
+          "shape": 7,
+          "links": [21]
+        },
+        {
+          "name": "o",
+          "type": "IMAGE,MASK,LATENT",
+          "shape": 6,
+          "links": [22]
+        },
+        {
+          "name": "o",
+          "type": "IMAGE,MASK,LATENT",
+          "shape": 1,
+          "links": [23]
+        },
+        {
+          "name": "o",
+          "type": "IMAGE,MASK,LATENT",
+          "shape": 5,
+          "links": [24]
+        }
+      ],
+      "properties": {},
+      "widgets_values": []
+    },
+    {
+      "id": 23,
+      "type": "SocketsOfMine",
+      "title": "to",
+      "pos": [900, 220],
+      "size": [80, 140],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "i",
+          "type": "IMAGE,MASK,LATENT",
+          "link": 19
+        },
+        {
+          "name": "i",
+          "type": "IMAGE,MASK,LATENT",
+          "shape": 3,
+          "link": 20
+        },
+        {
+          "name": "i",
+          "type": "IMAGE,MASK,LATENT",
+          "shape": 7,
+          "link": 21
+        },
+        {
+          "name": "i",
+          "type": "IMAGE,MASK,LATENT",
+          "shape": 6,
+          "link": 22
+        },
+        {
+          "name": "i",
+          "type": "IMAGE,MASK,LATENT",
+          "shape": 1,
+          "link": 23
+        },
+        {
+          "name": "i",
+          "type": "IMAGE,MASK,LATENT",
+          "shape": 5,
+          "link": 24
+        }
+      ],
+      "outputs": [],
+      "properties": {},
+      "widgets_values": []
+    },
+    {
+      "id": 14,
+      "type": "SocketsOfMine",
+      "title": "from",
+      "pos": [1040, 220],
+      "size": [80, 140],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "o",
+          "type": "WHATEVER",
+          "links": [25]
+        },
+        {
+          "name": "o",
+          "type": "WHATEVER",
+          "shape": 3,
+          "links": [26]
+        },
+        {
+          "name": "o",
+          "type": "WHATEVER",
+          "shape": 7,
+          "links": [27]
+        },
+        {
+          "name": "o",
+          "type": "WHATEVER",
+          "shape": 6,
+          "links": [28]
+        },
+        {
+          "name": "o",
+          "type": "WHATEVER",
+          "shape": 1,
+          "links": [29]
+        },
+        {
+          "name": "o",
+          "type": "WHATEVER",
+          "shape": 5,
+          "links": [30]
+        }
+      ],
+      "properties": {},
+      "widgets_values": []
+    },
+    {
+      "id": 24,
+      "type": "SocketsOfMine",
+      "title": "to",
+      "pos": [1160, 220],
+      "size": [80, 140],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "i",
+          "type": "WHATEVER",
+          "link": 25
+        },
+        {
+          "name": "i",
+          "type": "WHATEVER",
+          "shape": 3,
+          "link": 26
+        },
+        {
+          "name": "i",
+          "type": "WHATEVER",
+          "shape": 7,
+          "link": 27
+        },
+        {
+          "name": "i",
+          "type": "WHATEVER",
+          "shape": 6,
+          "link": 28
+        },
+        {
+          "name": "i",
+          "type": "WHATEVER",
+          "shape": 1,
+          "link": 29
+        },
+        {
+          "name": "i",
+          "type": "WHATEVER",
+          "shape": 5,
+          "link": 30
+        }
+      ],
+      "outputs": [],
+      "properties": {},
+      "widgets_values": []
+    },
+    {
+      "id": 30,
+      "type": "SocketsOfMine",
+      "title": "a",
+      "pos": [0, 440],
+      "size": [140, 60],
+      "flags": {
+        "collapsed": true
+      },
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "x",
+          "type": "MODEL",
+          "links": null
+        },
+        {
+          "name": "o",
+          "type": "MODEL",
+          "links": [31]
+        }
+      ],
+      "properties": {}
+    },
+    {
+      "id": 40,
+      "type": "SocketsOfMine",
+      "title": "b",
+      "pos": [110, 440],
+      "size": [140, 60],
+      "flags": {
+        "collapsed": true
+      },
+      "order": 0,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "x",
+          "type": "MODEL",
+          "link": null
+        },
+        {
+          "name": "i",
+          "type": "MODEL",
+          "link": 31
+        }
+      ],
+      "outputs": [],
+      "properties": {}
+    },
+    {
+      "id": 31,
+      "type": "SocketsOfMine",
+      "title": "a",
+      "pos": [220, 440],
+      "size": [140, 60],
+      "flags": {
+        "collapsed": true
+      },
+      "order": 1,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "x",
+          "type": "MODEL",
+          "shape": 3,
+          "links": null
+        },
+        {
+          "name": "o",
+          "type": "MODEL",
+          "shape": 3,
+          "links": [32]
+        }
+      ],
+      "properties": {}
+    },
+    {
+      "id": 41,
+      "type": "SocketsOfMine",
+      "title": "b",
+      "pos": [330, 440],
+      "size": [140, 60],
+      "flags": {
+        "collapsed": true
+      },
+      "order": 1,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "x",
+          "type": "MODEL",
+          "shape": 3,
+          "link": null
+        },
+        {
+          "name": "i",
+          "type": "MODEL",
+          "shape": 3,
+          "link": 32
+        }
+      ],
+      "outputs": [],
+      "properties": {}
+    },
+    {
+      "id": 32,
+      "type": "SocketsOfMine",
+      "title": "a",
+      "pos": [440, 440],
+      "size": [140, 60],
+      "flags": {
+        "collapsed": true
+      },
+      "order": 2,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "x",
+          "type": "MODEL",
+          "shape": 7,
+          "links": null
+        },
+        {
+          "name": "o",
+          "type": "MODEL",
+          "shape": 7,
+          "links": [33]
+        }
+      ],
+      "properties": {}
+    },
+    {
+      "id": 42,
+      "type": "SocketsOfMine",
+      "title": "b",
+      "pos": [550, 440],
+      "size": [140, 60],
+      "flags": {
+        "collapsed": true
+      },
+      "order": 2,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "x",
+          "type": "MODEL",
+          "shape": 7,
+          "link": null
+        },
+        {
+          "name": "i",
+          "type": "MODEL",
+          "shape": 7,
+          "link": 33
+        }
+      ],
+      "outputs": [],
+      "properties": {}
+    },
+    {
+      "id": 33,
+      "type": "SocketsOfMine",
+      "title": "a",
+      "pos": [660, 440],
+      "size": [140, 60],
+      "flags": {
+        "collapsed": true
+      },
+      "order": 3,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "x",
+          "type": "MODEL",
+          "shape": 6,
+          "links": null
+        },
+        {
+          "name": "o",
+          "type": "MODEL",
+          "shape": 6,
+          "links": [34]
+        }
+      ],
+      "properties": {}
+    },
+    {
+      "id": 43,
+      "type": "SocketsOfMine",
+      "title": "b",
+      "pos": [770, 440],
+      "size": [140, 60],
+      "flags": {
+        "collapsed": true
+      },
+      "order": 3,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "x",
+          "type": "MODEL",
+          "shape": 6,
+          "link": null
+        },
+        {
+          "name": "i",
+          "type": "MODEL",
+          "shape": 6,
+          "link": 34
+        }
+      ],
+      "outputs": [],
+      "properties": {}
+    },
+    {
+      "id": 34,
+      "type": "SocketsOfMine",
+      "title": "a",
+      "pos": [880, 440],
+      "size": [140, 60],
+      "flags": {
+        "collapsed": true
+      },
+      "order": 4,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "x",
+          "type": "MODEL",
+          "shape": 1,
+          "links": null
+        },
+        {
+          "name": "o",
+          "type": "MODEL",
+          "shape": 1,
+          "links": [35]
+        }
+      ],
+      "properties": {}
+    },
+    {
+      "id": 44,
+      "type": "SocketsOfMine",
+      "title": "b",
+      "pos": [990, 440],
+      "size": [140, 60],
+      "flags": {
+        "collapsed": true
+      },
+      "order": 4,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "x",
+          "type": "MODEL",
+          "shape": 1,
+          "link": null
+        },
+        {
+          "name": "i",
+          "type": "MODEL",
+          "shape": 1,
+          "link": 35
+        }
+      ],
+      "outputs": [],
+      "properties": {}
+    },
+    {
+      "id": 35,
+      "type": "SocketsOfMine",
+      "title": "a",
+      "pos": [1100, 440],
+      "size": [140, 60],
+      "flags": {
+        "collapsed": true
+      },
+      "order": 5,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "x",
+          "type": "MODEL",
+          "shape": 5,
+          "links": null
+        },
+        {
+          "name": "o",
+          "type": "MODEL",
+          "shape": 5,
+          "links": [36]
+        }
+      ],
+      "properties": {}
+    },
+    {
+      "id": 45,
+      "type": "SocketsOfMine",
+      "title": "b",
+      "pos": [1210, 440],
+      "size": [140, 60],
+      "flags": {
+        "collapsed": true
+      },
+      "order": 5,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "x",
+          "type": "MODEL",
+          "shape": 5,
+          "link": null
+        },
+        {
+          "name": "i",
+          "type": "MODEL",
+          "shape": 5,
+          "link": 36
+        }
+      ],
+      "outputs": [],
+      "properties": {}
+    }
+  ],
+  "links": [
+    [1, 10, 0, 20, 0, "MODEL"],
+    [2, 10, 1, 20, 1, "MODEL"],
+    [3, 10, 2, 20, 2, "MODEL"],
+    [4, 10, 3, 20, 3, "MODEL"],
+    [5, 10, 4, 20, 4, "MODEL"],
+    [6, 10, 5, 20, 5, "MODEL"],
+    [7, 11, 0, 21, 0, "*"],
+    [8, 11, 1, 21, 1, "*"],
+    [9, 11, 2, 21, 2, "*"],
+    [10, 11, 3, 21, 3, "*"],
+    [11, 11, 4, 21, 4, "*"],
+    [12, 11, 5, 21, 5, "*"],
+    [13, 12, 0, 22, 0, "IMAGE,MASK"],
+    [14, 12, 1, 22, 1, "IMAGE,MASK"],
+    [15, 12, 2, 22, 2, "IMAGE,MASK"],
+    [16, 12, 3, 22, 3, "IMAGE,MASK"],
+    [17, 12, 4, 22, 4, "IMAGE,MASK"],
+    [18, 12, 5, 22, 5, "IMAGE,MASK"],
+    [19, 13, 0, 23, 0, "IMAGE,MASK,LATENT"],
+    [20, 13, 1, 23, 1, "IMAGE,MASK,LATENT"],
+    [21, 13, 2, 23, 2, "IMAGE,MASK,LATENT"],
+    [22, 13, 3, 23, 3, "IMAGE,MASK,LATENT"],
+    [23, 13, 4, 23, 4, "IMAGE,MASK,LATENT"],
+    [24, 13, 5, 23, 5, "IMAGE,MASK,LATENT"],
+    [25, 14, 0, 24, 0, "WHATEVER"],
+    [26, 14, 1, 24, 1, "WHATEVER"],
+    [27, 14, 2, 24, 2, "WHATEVER"],
+    [28, 14, 3, 24, 3, "WHATEVER"],
+    [29, 14, 4, 24, 4, "WHATEVER"],
+    [30, 14, 5, 24, 5, "WHATEVER"],
+    [31, 30, 1, 40, 1, "MODEL"],
+    [32, 31, 1, 41, 1, "MODEL"],
+    [33, 32, 1, 42, 1, "MODEL"],
+    [34, 33, 1, 43, 1, "MODEL"],
+    [35, 34, 1, 44, 1, "MODEL"],
+    [36, 35, 1, 45, 1, "MODEL"]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {},
+  "version": 0.4,
+  "id": "00000000-0000-4000-8000-000000000000"
+}

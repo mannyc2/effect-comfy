@@ -1,0 +1,466 @@
+canvas
+ box -49,-79 2058x1548 #1b1b1b
+ box -49,-79 2058x1548 tile-0
+ box -49,-79 2058x1548 tile-1
+node-1
+ box 1,-29 360x450 r8 rgba(0,0,0,0.5) shadow
+ box 0,-30 360x450 r8 #653
+ path 0,-30 360x30 1/25 ~331.4 #432
+ box 0,0 360x1 rgba(0,0,0,0.2)
+ circle 15,-15 r5 #666666
+ text 30,-10 start "headings" Inter 400 14 #999999
+ [cut to 10,12 340x398]
+ text 10,31.3 start "First" Inter 700 20 #ffffff
+ text 10,59 start "Under it" Inter 400 10 #ffffff
+ text 10,86.4 start "Second" Inter 700 15 #ffffff
+ text 10,110.1 start "Under it" Inter 400 10 #ffffff
+ text 10,133.8 start "Third" Inter 700 11.7 #ffffff
+ text 10,156.1 start "Under it" Inter 400 10 #ffffff
+ text 10,178.1 start "Fourth" Inter 700 10 #ffffff
+ text 10,200.1 start "Under it" Inter 400 10 #ffffff
+ text 10,220.5 start "Fifth" Inter 700 8.3 #ffffff
+ text 10,242.1 start "Under it" Inter 400 10 #ffffff
+ text 10,260.9 start "Sixth" Inter 700 6.7 #ffffff
+ text 10,282.1 start "Under it" Inter 400 10 #ffffff
+ box 10,294.5 340x1 #494a50
+ text 10,315.1 start "After a line" Inter 400 10 #ffffff
+ text 10,350.2 start "Two" Inter 700 20 #ffffff
+ text 10,383.3 start "In a row" Inter 700 15 #ffffff
+ text 10,407 start "End" Inter 400 10 #ffffff
+node-2
+ box 401,-29 360x450 r8 rgba(0,0,0,0.5) shadow
+ box 400,-30 360x450 r8 #653
+ path 400,-30 360x30 1/25 ~1131.4 #432
+ box 400,0 360x1 rgba(0,0,0,0.2)
+ circle 415,-15 r5 #666666
+ text 430,-10 start "lists" Inter 400 14 #999999
+ [cut to 410,12 340x398]
+ text 410,21.6 start "Before" Inter 400 10 #ffffff
+ circle 438.5,41.4 r1.6 #ffffff
+ text 450,43.6 start "one" Inter 400 10 #ffffff
+ circle 438.5,53.4 r1.6 #ffffff
+ text 450,55.6 start "two" Inter 400 10 #ffffff
+ circle 478.5,75.4 r1.4 none line 1 #ffffff
+ text 490,77.6 start "inner one" Inter 400 10 #ffffff
+ circle 478.5,87.4 r1.4 none line 1 #ffffff
+ text 490,89.6 start "inner two" Inter 400 10 #ffffff
+ box 517,107 3x3 #ffffff
+ text 530,111.6 start "deepest one" Inter 400 10 #ffffff
+ box 517,119 3x3 #ffffff
+ text 530,123.6 start "deepest two" Inter 400 10 #ffffff
+ circle 438.5,133.4 r1.6 #ffffff
+ text 450,135.6 start "three" Inter 400 10 #ffffff
+ text 410,157.6 start "Between" Inter 400 10 #ffffff
+ text 447,179.6 end "3." Inter 400 10 #ffffff
+ text 450,179.6 start "third" Inter 400 10 #ffffff
+ text 447,191.6 end "4." Inter 400 10 #ffffff
+ text 450,191.6 start "fourth" Inter 400 10 #ffffff
+ text 487,213.6 end "1." Inter 400 10 #ffffff
+ text 490,213.6 start "inner" Inter 400 10 #ffffff
+ text 487,225.6 end "2." Inter 400 10 #ffffff
+ text 490,225.6 start "inner" Inter 400 10 #ffffff
+ text 447,237.6 end "5." Inter 400 10 #ffffff
+ text 450,237.6 start "eleventh?" Inter 400 10 #ffffff
+ circle 438.5,257.4 r1.6 #ffffff
+ text 450,259.6 start "star" Inter 400 10 #ffffff
+ text 487,281.6 end "1." Inter 400 10 #ffffff
+ text 490,281.6 start "ordered in it" Inter 400 10 #ffffff
+ box 517,299 3x3 #ffffff
+ text 530,303.6 start "and more" Inter 400 10 #ffffff
+ text 410,325.6 start "After" Inter 400 10 #ffffff
+node-3
+ box 801,-29 360x450 r8 rgba(0,0,0,0.5) shadow
+ box 800,-30 360x450 r8 #653
+ path 800,-30 360x30 1/25 ~1931.4 #432
+ box 800,0 360x1 rgba(0,0,0,0.2)
+ circle 815,-15 r5 #666666
+ text 830,-10 start "loose" Inter 400 14 #999999
+ [cut to 810,12 340x398]
+ text 810,21.6 start "Before" Inter 400 10 #ffffff
+ circle 838.5,41.4 r1.6 #ffffff
+ text 850,43.6 start "one" Inter 400 10 #ffffff
+ circle 838.5,53.4 r1.6 #ffffff
+ text 850,55.6 start "two" Inter 400 10 #ffffff
+ circle 838.5,65.4 r1.6 #ffffff
+ text 850,67.6 start "three" Inter 400 10 #ffffff
+ text 810,89.6 start "Between" Inter 400 10 #ffffff
+ circle 838.5,109.4 r1.6 #ffffff
+ text 850,111.6 start "text" Inter 400 10 #ffffff
+ text 850,133.6 start "second paragraph" Inter 400 10 #ffffff
+ circle 878.5,153.4 r1.4 none line 1 #ffffff
+ text 890,155.6 start "inner" Inter 400 10 #ffffff
+ circle 838.5,165.4 r1.6 #ffffff
+ text 850,167.6 start "next" Inter 400 10 #ffffff
+ text 810,189.6 start "Then" Inter 400 10 #ffffff
+ text 847,211.6 end "1." Inter 400 10 #ffffff
+ text 850,211.6 start "text" Inter 400 10 #ffffff
+ text 868,233.6 start "a quote in it" Inter 400 10 #ffffff
+ box 860,224 3x12 #ffffff
+ text 847,245.6 end "2." Inter 400 10 #ffffff
+ text 850,245.6 start "next" Inter 400 10 #ffffff
+ box 855.5,258.5 289x22 r5 none line 1 #ffffff dash 1 1
+ [cut to 810,12 340x398, cut to 855,258 290x23]
+ text 861,273.1 start "code in it" DejaVu Sans Mono 400 10 #ffffff
+ [cut to 810,12 340x398]
+ text 847,290.6 end "3." Inter 400 10 #ffffff
+ text 850,290.6 start "last" Inter 400 10 #ffffff
+node-4
+ box 1201,-29 360x230 r8 rgba(0,0,0,0.5) shadow
+ box 1200,-30 360x230 r8 #653
+ path 1200,-30 360x30 1/25 ~2731.4 #432
+ box 1200,0 360x1 rgba(0,0,0,0.2)
+ circle 1215,-15 r5 #666666
+ text 1230,-10 start "tasks" Inter 400 14 #999999
+ [cut to 1210,12 340x178]
+ text 1210,21.6 start "Before" Inter 400 10 #ffffff
+ circle 1238.5,41.4 r1.6 #ffffff
+ text 1250,43.6 start "[ ] to do" Inter 400 10 #ffffff
+ circle 1238.5,53.4 r1.6 #ffffff
+ text 1250,55.6 start "[x] done" Inter 400 10 #ffffff
+ circle 1238.5,65.4 r1.6 #ffffff
+ text 1250,67.6 start "[X] done too" Inter 400 10 #ffffff
+ circle 1238.5,77.4 r1.6 #ffffff
+ text 1250,79.6 start "plain" Inter 400 10 #ffffff
+ circle 1278.5,99.4 r1.4 none line 1 #ffffff
+ text 1290,101.6 start "[ ] inner to do" Inter 400 10 #ffffff
+ text 1247,123.6 end "1." Inter 400 10 #ffffff
+ text 1250,123.6 start "[ ] first" Inter 400 10 #ffffff
+ text 1247,135.6 end "2." Inter 400 10 #ffffff
+ text 1250,135.6 start "[x] second" Inter 400 10 #ffffff
+ text 1210,157.6 start "After" Inter 400 10 #ffffff
+node-5
+ box 1601,-29 360x450 r8 rgba(0,0,0,0.5) shadow
+ box 1600,-30 360x450 r8 #653
+ path 1600,-30 360x30 1/25 ~3531.4 #432
+ box 1600,0 360x1 rgba(0,0,0,0.2)
+ circle 1615,-15 r5 #666666
+ text 1630,-10 start "quotes" Inter 400 14 #999999
+ [cut to 1610,12 340x398]
+ text 1610,21.6 start "Before" Inter 400 10 #ffffff
+ text 1628,43.6 start "a quote on two lines" Inter 400 10 #ffffff
+ box 1620,34 3x12 #ffffff
+ text 1610,65.6 start "Between" Inter 400 10 #ffffff
+ text 1628,87.6 start "first paragraph" Inter 400 10 #ffffff
+ text 1628,109.6 start "second paragraph" Inter 400 10 #ffffff
+ text 1646,131.6 start "a quote in it" Inter 400 10 #ffffff
+ text 1646,153.6 start "with two paragraphs" Inter 400 10 #ffffff
+ box 1638,122 3x34 #ffffff
+ box 1620,78 3x78 #ffffff
+ text 1610,175.6 start "Between" Inter 400 10 #ffffff
+ circle 1656.5,195.4 r1.6 #ffffff
+ text 1668,197.6 start "a list" Inter 400 10 #ffffff
+ circle 1656.5,207.4 r1.6 #ffffff
+ text 1668,209.6 start "in a quote" Inter 400 10 #ffffff
+ text 1628,231.6 start "code" DejaVu Sans Mono 400 10 #ffffff
+ text 1652.1,231.6 start " in it" Inter 400 10 #ffffff
+ box 1620,188 3x47 #ffffff
+ text 1628,254.3 start "A heading" Inter 700 20 #ffffff
+ text 1628,282 start "in a quote" Inter 400 10 #ffffff
+ box 1620,235 3x49.4 #ffffff
+ text 1610,304 start "After" Inter 400 10 #ffffff
+node-6
+ box 1,471 420x450 r8 rgba(0,0,0,0.5) shadow
+ box 0,470 420x450 r8 #653
+ path 0,470 420x30 1/25 ~1361 #432
+ box 0,500 420x1 rgba(0,0,0,0.2)
+ circle 15,485 r5 #666666
+ text 30,490 start "table" Inter 400 14 #999999
+ [cut to 10,512 400x398]
+ text 10,521.6 start "Before" Inter 400 10 #ffffff
+ box 10.5,534.5 254.7x23 #171718 line 1 #ffffff
+ text 16,549.6 start "file" Inter 700 10 #ffffff
+ box 265.2,534.5 48.2x23 #171718 line 1 #ffffff
+ text 270.7,549.6 start "size" Inter 700 10 #ffffff
+ box 313.4,534.5 68.7x23 #171718 line 1 #ffffff
+ text 318.9,549.6 start "where" Inter 700 10 #ffffff
+ box 10.5,557.5 254.7x24 none line 1 #ffffff
+ text 16,572.6 start "model.safetensors" DejaVu Sans Mono 400 10 #ffffff
+ box 265.2,557.5 48.2x24 none line 1 #ffffff
+ text 270.7,573.1 start "2.1 GB" Inter 400 10 #ffffff
+ box 313.4,557.5 68.7x24 none line 1 #ffffff
+ text 318.9,573.1 start "checkpoints" Inter 400 10 #ffffff
+ box 10.5,581.5 254.7x23 none line 1 #ffffff
+ text 16,596.6 start "vae" Inter 400 10 #9e9eff
+ box 16,597.9 17.1x0.7 #9e9eff
+ box 265.2,581.5 48.2x23 none line 1 #ffffff
+ text 270.7,596.6 start "300 MB" Inter 400 10 #ffffff
+ box 313.4,581.5 68.7x23 none line 1 #ffffff
+ text 318.9,596.6 start "vae" Inter 400 10 #ffffff
+ box 10.5,604.5 254.7x23 none line 1 #ffffff
+ text 16,619.6 start "a " Inter 400 10 #ffffff
+ text 24.4,619.6 start "bold" Inter 700 10 #ffffff
+ text 45.9,619.6 start " one with " Inter 400 10 #ffffff
+ text 91.8,619.6 start "more" Inter 400 10 italic #ffffff
+ text 116.1,619.6 start " words than fit on one line of it" Inter 400 10 #ffffff
+ box 265.2,604.5 48.2x23 none line 1 #ffffff
+ text 270.7,619.6 start "1" Inter 400 10 #ffffff
+ box 313.4,604.5 68.7x23 none line 1 #ffffff
+ text 318.9,619.6 start "x" Inter 400 10 #ffffff
+ text 10,647.6 start "Between" Inter 400 10 #ffffff
+ box 10.5,660.5 25x23 #171718 line 1 #ffffff
+ text 16,675.6 start "a" Inter 700 10 #ffffff
+ box 35.5,660.5 25x23 #171718 line 1 #ffffff
+ text 41,675.6 start "b" Inter 700 10 #ffffff
+ box 10.5,683.5 25x23 none line 1 #ffffff
+ text 16,698.6 start "1" Inter 400 10 #ffffff
+ box 35.5,683.5 25x23 none line 1 #ffffff
+ text 41,698.6 start "2" Inter 400 10 #ffffff
+ box 10.5,706.5 25x23 none line 1 #ffffff
+ text 16,721.6 start "3" Inter 400 10 #ffffff
+ box 35.5,706.5 25x23 none line 1 #ffffff
+ text 41,721.6 start "4" Inter 400 10 #ffffff
+ text 10,749.6 start "After" Inter 400 10 #ffffff
+node-7
+ box 461,471 260x450 r8 rgba(0,0,0,0.5) shadow
+ box 460,470 260x450 r8 #653
+ path 460,470 260x30 1/25 ~2122.1 #432
+ box 460,500 260x1 rgba(0,0,0,0.2)
+ circle 475,485 r5 #666666
+ text 490,490 start "narrow table" Inter 400 14 #999999
+ [cut to 470,512 240x398]
+ box 470.5,512.5 41.2x23 #171718 line 1 #ffffff
+ text 476,527.6 start "model" Inter 700 10 #ffffff
+ box 511.7,512.5 91.4x23 #171718 line 1 #ffffff
+ text 517.2,527.6 start "folder" Inter 700 10 #ffffff
+ box 603.2,512.5 31x23 #171718 line 1 #ffffff
+ text 608.7,527.6 start "size" Inter 700 10 #ffffff
+ box 634.2,512.5 35.6x23 #171718 line 1 #ffffff
+ text 639.7,527.6 start "link" Inter 700 10 #ffffff
+ box 669.8,512.5 44.8x23 #171718 line 1 #ffffff
+ text 675.3,527.6 start "note" Inter 700 10 #ffffff
+ box 470.5,535.5 41.2x47 none line 1 #ffffff
+ text 476,550.6 start "flux1-" Inter 400 10 #ffffff
+ text 476,562.6 start "dev-" Inter 400 10 #ffffff
+ text 476,574.6 start "fp8" Inter 400 10 #ffffff
+ box 511.7,535.5 91.4x47 none line 1 #ffffff
+ text 517.2,562.6 start "diffusion_models" Inter 400 10 #ffffff
+ box 603.2,535.5 31x47 none line 1 #ffffff
+ text 608.7,556.6 start "11.9 " Inter 400 10 #ffffff
+ text 608.7,568.6 start "GB" Inter 400 10 #ffffff
+ box 634.2,535.5 35.6x47 none line 1 #ffffff
+ text 639.7,562.6 start "here" Inter 400 10 #9e9eff
+ box 639.7,563.9 21.3x0.7 #9e9eff
+ box 669.8,535.5 44.8x47 none line 1 #ffffff
+ text 675.3,550.6 start "needs " Inter 400 10 #ffffff
+ text 675.3,562.6 start "a " Inter 400 10 #ffffff
+ text 675.3,574.6 start "licence" Inter 400 10 #ffffff
+ box 470.5,582.5 41.2x35 none line 1 #ffffff
+ text 476,603.6 start "t5xxl" Inter 400 10 #ffffff
+ box 511.7,582.5 91.4x35 none line 1 #ffffff
+ text 517.2,603.6 start "text_encoders" Inter 400 10 #ffffff
+ box 603.2,582.5 31x35 none line 1 #ffffff
+ text 608.7,597.6 start "4.9 " Inter 400 10 #ffffff
+ text 608.7,609.6 start "GB" Inter 400 10 #ffffff
+ box 634.2,582.5 35.6x35 none line 1 #ffffff
+ text 639.7,603.6 start "there" Inter 400 10 #9e9eff
+ box 639.7,604.9 24.6x0.7 #9e9eff
+ box 669.8,582.5 44.8x35 none line 1 #ffffff
+ text 470,637.6 start "After" Inter 400 10 #ffffff
+node-8
+ box 761,471 360x450 r8 rgba(0,0,0,0.5) shadow
+ box 760,470 360x450 r8 #653
+ path 760,470 360x30 1/25 ~2821.4 #432
+ box 760,500 360x1 rgba(0,0,0,0.2)
+ circle 775,485 r5 #666666
+ text 790,490 start "code" Inter 400 14 #999999
+ [cut to 770,512 340x398]
+ text 770,521.6 start "Before" Inter 400 10 #ffffff
+ box 775.5,534.5 329x22 r5 none line 1 #ffffff dash 1 1
+ [cut to 770,512 340x398, cut to 775,534 330x23]
+ text 781,549.1 start "one line" DejaVu Sans Mono 400 10 #ffffff
+ [cut to 770,512 340x398]
+ text 770,576.6 start "Between" Inter 400 10 #ffffff
+ box 775.5,589.5 329x66 r5 none line 1 #ffffff dash 1 1
+ [cut to 770,512 340x398, cut to 775,589 330x67]
+ text 781,604.1 start "first = 1|second = 2||last = "a line that is much longer than this note is |wide, so that it has to go somewhere"" DejaVu Sans Mono 400 10 / 11 #ffffff
+ [cut to 770,512 340x398]
+ box 775.5,661.5 329x22 r5 none line 1 #ffffff dash 1 1
+ [cut to 770,512 340x398, cut to 775,661 330x23]
+ text 781,676.1 start "indented code" DejaVu Sans Mono 400 10 #ffffff
+ [cut to 770,512 340x398]
+ circle 798.5,701.4 r1.6 #ffffff
+ text 810,703.6 start "in a list" Inter 400 10 #ffffff
+ box 815.5,716.5 289x33 r5 none line 1 #ffffff dash 1 1
+ [cut to 770,512 340x398, cut to 815,716 290x34]
+ text 821,731.1 start "code|more" DejaVu Sans Mono 400 10 / 11 #ffffff
+ [cut to 770,512 340x398]
+ circle 798.5,757.4 r1.6 #ffffff
+ text 810,759.6 start "next" Inter 400 10 #ffffff
+ text 770,781.6 start "After " Inter 400 10 #ffffff
+ text 796.3,781.6 start "inline code" DejaVu Sans Mono 400 10 #ffffff
+ text 862.5,781.6 start " and " Inter 400 10 #ffffff
+ text 885.8,781.6 start "more of it" DejaVu Sans Mono 400 10 #ffffff
+ text 946,781.6 start " here" Inter 400 10 #ffffff
+node-9
+ box 1161,471 360x450 r8 rgba(0,0,0,0.5) shadow
+ box 1160,470 360x450 r8 #653
+ path 1160,470 360x30 1/25 ~3621.4 #432
+ box 1160,500 360x1 rgba(0,0,0,0.2)
+ circle 1175,485 r5 #666666
+ text 1190,490 start "inline" Inter 400 14 #999999
+ [cut to 1170,512 340x398]
+ text 1170,521.6 start "Some " Inter 400 10 #ffffff
+ text 1199.8,521.6 start "bold" Inter 700 10 #ffffff
+ text 1221.3,521.6 start ", some " Inter 400 10 #ffffff
+ text 1255.6,521.6 start "italic" Inter 400 10 italic #ffffff
+ text 1278,521.6 start ", some " Inter 400 10 #ffffff
+ text 1312.4,521.6 start "both" Inter 700 10 italic #ffffff
+ text 1334.8,521.6 start ", some " Inter 400 10 #ffffff
+ text 1369.1,521.6 start "gone" Inter 400 10 #ffffff
+ box 1369.1,518.4 23.9x0.7 #ffffff
+ text 1393,521.6 start " and " Inter 400 10 #ffffff
+ text 1416.3,521.6 start "code" DejaVu Sans Mono 400 10 #ffffff
+ text 1440.3,521.6 start ". A new line " Inter 400 10 #ffffff
+ text 1170,534.6 start "and a " Inter 400 10 #ffffff
+ text 1198.9,534.6 start "link" Inter 400 10 #9e9eff
+ box 1198.9,535.9 16.2x0.7 #9e9eff
+ text 1215.1,534.6 start " with " Inter 400 10 #ffffff
+ text 1240.5,534.6 start "a bold link" Inter 700 10 #9e9eff
+ box 1240.5,535.9 49.4x0.7 #9e9eff
+ text 1290,534.6 start "." Inter 400 10 #ffffff
+ text 1170,546.6 start "A hard break and https://example.com/path on its own." Inter 400 10 #ffffff
+ text 1170,558.6 start "Another with two spaces, a *star* and an in the text." Inter 400 10 #ffffff
+ text 1170,602.6 start "After the picture, " Inter 400 10 #ffffff
+ text 1252.8,602.6 start "a `tick`" DejaVu Sans Mono 400 10 #ffffff
+ text 1301,602.6 start " and " Inter 400 10 #ffffff
+ text 1324.3,602.6 start "bold code" DejaVu Sans Mono 400 10 #ffffff
+ text 1378.5,602.6 start " and " Inter 400 10 #ffffff
+ text 1401.7,602.6 start "linked code" DejaVu Sans Mono 400 10 #ffffff
+ text 1468,602.6 start ", an & " Inter 400 10 #ffffff
+ text 1170,615.6 start "and © and   there." Inter 400 10 #ffffff
+ text 1170,637.6 start "A " Inter 400 10 #ffffff
+ text 1170,649.6 start "very_long_word_that_goes_on_and_on_and_on_until_it_is_far_wider_than" Inter 400 10 #ffffff
+ text 1170,661.6 start "_the_note_that_it_is_in_and_must_break end" Inter 400 10 #ffffff
+node-10
+ box 1561,471 360x450 r8 rgba(0,0,0,0.5) shadow
+ box 1560,470 360x450 r8 #653
+ path 1560,470 360x30 1/25 ~4421.4 #432
+ box 1560,500 360x1 rgba(0,0,0,0.2)
+ circle 1575,485 r5 #666666
+ text 1590,490 start "html" Inter 400 14 #999999
+ [cut to 1570,512 340x398]
+ text 1570,521.6 start "Some " Inter 400 10 #ffffff
+ text 1599.8,521.6 start "bold" Inter 700 10 #ffffff
+ text 1621.3,521.6 start ", " Inter 400 10 #ffffff
+ text 1627,521.6 start "italic" Inter 400 10 italic #ffffff
+ text 1649.4,521.6 start ", " Inter 400 10 #ffffff
+ text 1655.1,521.6 start "strong" Inter 700 10 #ffffff
+ text 1687.1,521.6 start ", " Inter 400 10 #ffffff
+ text 1692.8,521.6 start "em" Inter 400 10 italic #ffffff
+ text 1707.3,521.6 start ", " Inter 400 10 #ffffff
+ text 1713,521.6 start "gone" Inter 400 10 #ffffff
+ box 1713,518.4 23.9x0.7 #ffffff
+ text 1736.8,521.6 start ", " Inter 400 10 #ffffff
+ text 1742.5,521.6 start "gone too" Inter 400 10 #ffffff
+ box 1742.5,518.4 41.9x0.7 #ffffff
+ text 1784.5,521.6 start ", " Inter 400 10 #ffffff
+ text 1790.2,521.6 start "code" DejaVu Sans Mono 400 10 #ffffff
+ text 1814.3,521.6 start ", " Inter 400 10 #ffffff
+ text 1820,521.6 start "under" Inter 400 10 #ffffff
+ box 1820,522.9 27.5x0.7 #ffffff
+ text 1847.5,521.6 start ", " Inter 400 10 #ffffff
+ text 1853.2,521.6 start "a link" Inter 400 10 #9e9eff
+ box 1853.2,522.9 24.7x0.7 #9e9eff
+ text 1877.9,521.6 start "." Inter 400 10 #ffffff
+ text 1570,534.6 start "A new line" Inter 400 10 #ffffff
+ text 1570,546.6 start "and one more, after a comment." Inter 400 10 #ffffff
+ text 1570,574 start "A heading" Inter 700 15 #ffffff
+ text 1570,597.7 start "In a block" Inter 400 10 #ffffff
+ text 1570,619.7 start "More" Inter 400 10 #ffffff
+ text 1570,641.7 start "What is in it" Inter 400 10 #ffffff
+ text 1570,663.7 start "A paragraph" Inter 400 10 #ffffff
+ text 1570,685.7 start "Use lora:name:0.8 here, x < y and a > b, unknown, red, a span, H2O " Inter 400 10 #ffffff
+ text 1570,697.7 start "and x2, Ctrl, marked." Inter 400 10 #ffffff
+ text 1570,719.7 start "one" Inter 400 10 #ffffff
+ text 1570,731.7 start "two" Inter 400 10 #ffffff
+ text 1570,753.7 start "After" Inter 400 10 #ffffff
+node-11
+ box 1,971 360x450 r8 rgba(0,0,0,0.5) shadow
+ box 0,970 360x450 r8 #653
+ path 0,970 360x30 1/25 ~2271.4 #432
+ box 0,1000 360x1 rgba(0,0,0,0.2)
+ circle 15,985 r5 #666666
+ text 30,990 start "items" Inter 400 14 #999999
+ [cut to 10,1012 340x398]
+ circle 38.5,1019.4 r1.6 #ffffff
+ text 50,1021.6 start "bold" Inter 700 10 #ffffff
+ text 71.5,1021.6 start " one" Inter 400 10 #ffffff
+ circle 78.5,1041.4 r1.4 none line 1 #ffffff
+ text 90,1043.6 start "inner" Inter 400 10 #ffffff
+ circle 38.5,1053.4 r1.6 #ffffff
+ text 50,1055.6 start "plain one" Inter 400 10 #ffffff
+ circle 78.5,1075.4 r1.4 none line 1 #ffffff
+ text 90,1077.6 start "inner" Inter 400 10 #ffffff
+ circle 38.5,1087.4 r1.6 #ffffff
+ text 50,1089.6 start "with " Inter 400 10 #ffffff
+ text 72.6,1089.6 start "code" DejaVu Sans Mono 400 10 #ffffff
+ text 87,1112.6 end "1." Inter 400 10 #ffffff
+ text 90,1112.6 start "inner" Inter 400 10 #ffffff
+ circle 38.5,1122.4 r1.6 #ffffff
+ text 50,1124.6 start "link" Inter 400 10 #9e9eff
+ box 50,1125.9 16.2x0.7 #9e9eff
+ text 68,1146.6 start "quote" Inter 400 10 #ffffff
+ box 60,1137 3x12 #ffffff
+ circle 38.5,1156.4 r1.6 #ffffff
+ text 50,1158.6 start "plain" Inter 400 10 #ffffff
+ text 68,1180.6 start "quote" Inter 400 10 #ffffff
+ box 60,1171 3x12 #ffffff
+ circle 38.5,1190.4 r1.6 #ffffff
+ text 50,1192.6 start "end" Inter 400 10 #ffffff
+ text 50,1227.7 start "heading" Inter 700 20 #ffffff
+ circle 38.5,1239.8 r1.6 #ffffff
+ text 50,1242 start "and" Inter 400 10 #ffffff
+ box 55.5,1254.9 289x22 r5 none line 1 #ffffff dash 1 1
+ [cut to 10,1012 340x398, cut to 55,1254.4 290x23]
+ text 61,1269.5 start "code" DejaVu Sans Mono 400 10 #ffffff
+ [cut to 10,1012 340x398]
+ circle 38.5,1284.8 r1.6 #ffffff
+ text 50,1287 start "last" Inter 400 10 #ffffff
+ circle 56.5,1306.8 r1.6 #ffffff
+ text 68,1309 start "quoted" Inter 400 10 #ffffff
+ box 73.5,1321.9 271x22 r5 none line 1 #ffffff dash 1 1
+ [cut to 10,1012 340x398, cut to 73,1321.4 272x23]
+ text 79,1336.5 start "code" DejaVu Sans Mono 400 10 #ffffff
+ [cut to 10,1012 340x398]
+ box 20,1299.4 3x45 #ffffff
+ text 10,1364 start "After" Inter 400 10 #ffffff
+ circle 38.5,1383.8 r1.6 #ffffff
+ text 50,1386 start "a" Inter 400 10 #ffffff
+ circle 38.5,1395.8 r1.6 #ffffff
+ text 50,1398 start "b" Inter 400 10 #ffffff
+node-12
+ box 401,971 260x330 r8 rgba(0,0,0,0.5) shadow
+ box 400,970 260x330 r8 #653
+ path 400,970 260x30 1/25 ~2972.1 #432
+ box 400,1000 260x1 rgba(0,0,0,0.2)
+ circle 415,985 r5 #666666
+ text 430,990 start "long code" Inter 400 14 #999999
+ [cut to 410,1012 240x278]
+ text 410,1021.6 start "See " Inter 400 10 #ffffff
+ text 430.9,1021.6 start "ComfyUI/models/diffusion_models/a-" DejaVu Sans Mono 400 10 #ffffff
+ text 410,1034.6 start "very-long-name-of-a-file-" DejaVu Sans Mono 400 10 #ffffff
+ text 410,1047.6 start "fp16.safetensors" DejaVu Sans Mono 400 10 #ffffff
+ text 506.3,1047.6 start " and " Inter 400 10 #ffffff
+ text 529.6,1047.6 start "one with some words " DejaVu Sans Mono 400 10 #ffffff
+ text 410,1060.6 start "in it that goes on" DejaVu Sans Mono 400 10 #ffffff
+ text 518.4,1060.6 start " too, " Inter 400 10 #ffffff
+ text 542.1,1060.6 start "linked code that " DejaVu Sans Mono 400 10 #ffffff
+ text 410,1073.6 start "is long enough to wrap" DejaVu Sans Mono 400 10 #ffffff
+ text 542.5,1073.6 start " end." Inter 400 10 #ffffff
+node-13
+ box 701,971 300x230 r8 rgba(0,0,0,0.5) shadow
+ box 700,970 300x230 r8 #653
+ path 700,970 300x30 1/25 ~3611.8 #432
+ box 700,1000 300x1 rgba(0,0,0,0.2)
+ circle 715,985 r5 #666666
+ text 730,990 start "words" Inter 400 14 #999999
+ [cut to 710,1012 280x178]
+ text 710,1021.6 start "Einige Wörter, русские слова, " Inter 400 10 #ffffff
+ text 857.3,1021.6 start "中文的一些词语在这里，日本" Noto Sans CJK SC 400 10 #ffffff
+ text 710,1033.6 start "語もあります。" Noto Sans CJK SC 400 10 #ffffff
+ text 782.8,1033.6 start "😀" Noto Emoji 400 10 #ffffff
+ text 795.5,1033.6 start " an emoji" Inter 400 10 #ffffff
+ text 710,1055.6 start "한국어" Noto Sans CJK KR 400 10 #ffffff
+ text 739.8,1055.6 start "단어들" Noto Sans CJK KR 400 10 #ffffff
+ text 766.8,1055.6 start " and more words after them, so that the line " Inter 400 10 #ffffff
+ text 710,1067.6 start "breaks" Inter 400 10 #ffffff

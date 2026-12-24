@@ -31,7 +31,11 @@
         "comfy": "dist/main.js",
       },
       "dependencies": {
+        "@effect-diagram/render": "3.0.0",
+        "@effect-diagram/scene": "3.0.0",
+        "@effect-diagram/text": "3.0.0",
         "@effect/platform-node": "4.2.0",
+        "@resvg/resvg-wasm": "2.6.2",
         "effect": "4.2.0",
         "effect-comfy": "workspace:*",
       },
@@ -74,7 +78,11 @@
       "name": "effect-comfy-examples",
       "version": "0.0.0",
       "dependencies": {
+        "@effect-diagram/render": "3.0.0",
+        "@effect-diagram/scene": "3.0.0",
+        "@effect-diagram/text": "3.0.0",
         "@effect/platform-node": "4.2.0",
+        "@resvg/resvg-wasm": "2.6.2",
         "effect": "4.2.0",
         "effect-comfy": "workspace:*",
       },
@@ -93,9 +101,25 @@
     "packages/effect-comfy": {
       "name": "effect-comfy",
       "version": "0.0.4",
+      "devDependencies": {
+        "@effect-diagram/render": "3.0.0",
+        "@effect-diagram/scene": "3.0.0",
+        "@effect-diagram/text": "3.0.0",
+        "@resvg/resvg-wasm": "2.6.2",
+      },
       "peerDependencies": {
+        "@effect-diagram/render": "^3.0.0",
+        "@effect-diagram/scene": "^3.0.0",
+        "@effect-diagram/text": "^3.0.0",
+        "@resvg/resvg-wasm": "^2.6.2",
         "effect": "^4.2.0",
       },
+      "optionalPeers": [
+        "@effect-diagram/render",
+        "@effect-diagram/scene",
+        "@effect-diagram/text",
+        "@resvg/resvg-wasm",
+      ],
     },
   },
   "packages": {
@@ -150,6 +174,14 @@
     "@effect-comfy/native": ["@effect-comfy/native@workspace:apps/native"],
 
     "@effect-comfy/tui": ["@effect-comfy/tui@workspace:apps/tui"],
+
+    "@effect-diagram/doc": ["@effect-diagram/doc@3.0.0", "", { "peerDependencies": { "effect": "~4.2.0" } }, "sha512-g6tDHyF55PxzxNKQV7Yeim6J2r9Uj2aWu6ERB6F8nr8ahE3VSaqLsl0k/Dvqre1gPLT+3oMPQ3VO/6pbJbNzVQ=="],
+
+    "@effect-diagram/render": ["@effect-diagram/render@3.0.0", "", { "dependencies": { "@effect-diagram/doc": "3.0.0", "@effect-diagram/scene": "3.0.0", "@effect-diagram/text": "3.0.0" }, "peerDependencies": { "@resvg/resvg-js": "^2.6.2", "@resvg/resvg-wasm": "^2.6.2", "effect": "~4.2.0" }, "optionalPeers": ["@resvg/resvg-js", "@resvg/resvg-wasm"] }, "sha512-SD/G5CW7nPmG/zS/x5ErtugOgRAm4Z9utFZuHCdMZ/HuxdqkTEyfgjHxH0ikcc7zNaXVdnW6BxNAMamJDRry7g=="],
+
+    "@effect-diagram/scene": ["@effect-diagram/scene@3.0.0", "", { "dependencies": { "@effect-diagram/doc": "3.0.0", "@effect-diagram/text": "3.0.0" }, "peerDependencies": { "effect": "~4.2.0" } }, "sha512-gh4A89+eJO7AHPnGx7QdnJp4XmA/uYjD2ngb0VEOAAOaN+Ozj3ONVSovhrd/zVbHUhXQ5/sC0kgjRbcvKYU8Qg=="],
+
+    "@effect-diagram/text": ["@effect-diagram/text@3.0.0", "", { "peerDependencies": { "effect": "~4.2.0" } }, "sha512-sC8CJT5cwicGJyf6kFxGO5RQNmNVqDIaWVEHvfw3Fts2mvFL0OuS2MoK7W2bD8RtIjw4xCpeum2sJP5kd7cZWg=="],
 
     "@effect/doctest": ["@effect/doctest@4.2.0", "", { "dependencies": { "rolldown": "^1.3.4" }, "peerDependencies": { "effect": "^4.2.0", "vite": ">=8.1.5 <9.0.0", "vitest": ">=5.0.0 <6.0.0" } }, "sha512-/qfwq1h7+K5NfyarcietvY0bZ4JywB/46QosZ9S1+6a4CDOlj8qnEx7sKsSys61kNIvvBMErBrbt6gB0Z77hvQ=="],
 
@@ -336,6 +368,8 @@
     "@redis/search": ["@redis/search@6.4.0", "", { "peerDependencies": { "@redis/client": "^6.4.0" } }, "sha512-B4L2OD5BMwbOYewQ9KGJfukLUkRQz1gc91TEOxz76KLeJsLbHB0XXa7sKMNoB3JURPWvhuY0PE04fHQVYZPZKg=="],
 
     "@redis/time-series": ["@redis/time-series@6.4.0", "", { "peerDependencies": { "@redis/client": "^6.4.0" } }, "sha512-5QpeIlX/r0h0//JfJ8h4/Il9i0SGHhnOkdcocOhFDp0pb8VgVCEkxeCkUx8IR3g3rlq+uiPIf4NCueveHS9Vbw=="],
+
+    "@resvg/resvg-wasm": ["@resvg/resvg-wasm@2.6.2", "", {}, "sha512-FqALmHI8D4o6lk/LRWDnhw95z5eO+eAa6ORjVg09YRR7BkcM6oPHU9uyC0gtQG5vpFLvgpeU4+zEAz2H8APHNw=="],
 
     "@rolldown/binding-android-arm-eabi": ["@rolldown/binding-android-arm-eabi@1.3.4", "", { "os": "android", "cpu": "arm" }, "sha512-xCW8CkL/ualx/SbYqeG9iK87lJCZGDQ0soE+kaORJ0Bd+pHALyE4qK7BStmEAyYWLEzZ3/biSIpA6/7GDFvzIg=="],
 

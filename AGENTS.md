@@ -37,7 +37,8 @@ when a subpath gains a user.
 
 - Something becomes its own package only when it brings runtime dependencies a library user must not
   be forced to install (a platform, a UI framework). Otherwise it is a module or a subpath of an
-  existing package, the way `effect/rpc` lives in `effect`.
+  existing package, the way `effect/rpc` lives in `effect`. Dependencies that need no platform can be
+  optional peers of one subpath: only `effect-comfy/draw` imports effect-diagram and resvg.
 - A module does one job and is easy to delete: a feature is a new file plus one line in `index.ts`.
 - Every public export carries JSDoc with `@since` and `@category`. Nothing checks this either.
 
@@ -47,6 +48,8 @@ when a subpath gains a user.
   a file it really exported in the new version next to the old ones, and keep a test for each format
   still in use. People keep workflows from old versions, so editing an old sample drops the only test
   that still reads theirs.
+- ComfyUI's frontend is GPL-3.0 and this library is MIT, so copy no code, icon, stylesheet or theme file
+  from it. Measure the running editor, or work out from its code what it does (`docs/drawing.md`).
 - Record fixtures only from a clean ComfyUI (`bun run fixtures:update`, `docs/fixtures.md`). This repo
   is public, and a recording of a server someone uses would publish their prompts, images and
   workflows.

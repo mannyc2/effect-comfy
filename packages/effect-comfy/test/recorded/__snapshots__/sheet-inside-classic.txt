@@ -1,0 +1,123 @@
+canvas
+ box -145.1,-70 856x362 #1b1b1b
+ box -145.1,-70 856x362 tile-0
+ box -145.1,-70 856x362 tile-1
+link-101
+ path 120,36 90x118 1/4 ~512.7 line 7 rgba(0,0,0,0.5)
+ path 120,36 90x118 1/4 ~512.7 line 3 #99aa99
+ circle 165,95 r5 #99aa99
+link-100
+ path 120,130 90x54 1/4 ~626.9 line 7 rgba(0,0,0,0.5)
+ path 120,130 90x54 1/4 ~626.9 line 3 #ff9cf9
+ circle 165,157 r5 #ff9cf9
+link-103
+ path 120,182 90x48 1/4 ~706.4 line 7 rgba(0,0,0,0.5)
+ path 120,182 90x48 1/4 ~706.4 line 3 #99aa99
+ circle 165,206 r5 #99aa99
+link-102
+ path 461,130 99x54 1/4 ~1315.2 line 7 rgba(0,0,0,0.5)
+ path 461,130 99x54 1/4 ~1315.2 line 3 #ff9cf9
+ circle 510.5,157 r5 #ff9cf9
+node-50
+ box 201,-29 270x136 r8 rgba(0,0,0,0.5) shadow
+ box 200,-30 270x136 r8 #353535
+ path 200,-30 270x30 1/25 ~642 #333333
+ box 200,0 270x1 rgba(0,0,0,0.2)
+ circle 215,-15 r5 #666666
+ text 230,-10 start "Empty Latent Image" Inter 400 14 #999999
+ circle 210,36 r4 #77ff77
+ circle 461,14 r4 #ff9cf9 line 1 #000000
+ text 451,19 end "LATENT" Inter 400 12 #aaaaaa
+ [50%]
+ text 235,40 start "width" Inter 400 12 #999999
+ []
+ box 215,50 240x20 r10 #222222 line 1 #666666
+ path 221,55 10x10 1/7 ~573.7 #dddddd
+ path 439,55 10x10 1/7 ~1009.7 #dddddd
+ text 235,64 start "height" Inter 400 12 #999999
+ text 420,64 end "512" Inter 400 12 #dddddd
+ box 215,74 240x20 r10 #222222 line 1 #666666
+ path 221,79 10x10 1/7 ~621.7 #666666
+ path 439,79 10x10 1/7 ~1057.7 #dddddd
+ text 235,88 start "batch_size" Inter 400 12 #999999
+ text 420,88 end "1" Inter 400 12 #dddddd
+node-51
+ box 201,141 270x112 r8 rgba(0,0,0,0.5) shadow
+ box 200,140 270x112 r8 #353535
+ path 200,140 270x30 1/25 ~971.8 #333333
+ box 200,170 270x1 rgba(0,0,0,0.2)
+ circle 215,155 r5 #666666
+ text 230,160 start "Upscale Latent By" Inter 400 14 #999999
+ circle 210,184 r4 #ff9cf9
+ text 220,189 start "samples" Inter 400 12 #aaaaaa
+ circle 210,230 r4 #77ff77
+ circle 461,184 r4 #ff9cf9 line 1 #000000
+ text 451,189 end "LATENT" Inter 400 12 #aaaaaa
+ box 215,196 240x20 r10 #222222 line 1 #666666
+ path 221,201 10x10 1/7 ~865.7 #dddddd
+ path 439,201 10x10 1/7 ~1301.7 #dddddd
+ text 235,210 start "upscale_method" Inter 400 12 #999999
+ text 420,210 end "area" Inter 400 12 #dddddd
+ [50%]
+ text 235,234 start "scale_by" Inter 400 12 #999999
+node--10
+ [cut to 107,100 14x136]
+ box 60,101 60x134 r11 none line 2 #ffffff
+ []
+ path -77,120 185x20 1/25 ~281.8 #313235 50%
+ text -65,134.4 start "samples" Inter 400 12 #a0a0a0
+ box -77,142 185x24 r6 #313235
+ path -69.7,154 9.4x0 1/4 ~124.2 none line 1.3 #8a8a8a
+ path 91.3,149.3 9.4x9.4 2/8 ~464.6 none line 1.3 #8a8a8a
+ text -45,158.4 start "width" Inter 400 12 #a0a0a0
+ text 76,158.4 end "512" Inter 400 12 #ffffff
+ box -77,170 185x24 r6 #313235
+ [cut to -77,170 185x24]
+ box -77,170 46.1x24 #ffffff 10%
+ []
+ path -69.7,182 9.4x0 1/4 ~169.7 none line 1.3 #8a8a8a
+ path 91.3,177.3 9.4x9.4 2/8 ~517.1 none line 1.3 #8a8a8a
+ text -45,186.4 start "scale_by" Inter 400 12 #a0a0a0
+ text 76,186.4 end "2.00" Inter 400 12 #ffffff
+ circle -98.7,125.9 r1 #8a8a8a
+ circle -98.7,130 r1 #8a8a8a
+ circle -98.7,134.1 r1 #8a8a8a
+ circle -95.2,125.9 r1 #8a8a8a
+ circle -95.2,130 r1 #8a8a8a
+ circle -95.2,134.1 r1 #8a8a8a
+ circle 120,130 r4 #ff9cf9
+ circle 120,130 r3.5 none line 1 #ffffff 10%
+ circle -98.7,149.9 r1 #8a8a8a
+ circle -98.7,154 r1 #8a8a8a
+ circle -98.7,158.1 r1 #8a8a8a
+ circle -95.2,149.9 r1 #8a8a8a
+ circle -95.2,154 r1 #8a8a8a
+ circle -95.2,158.1 r1 #8a8a8a
+ circle 120,154 r4 #aaaaaa
+ circle 120,154 r3.5 none line 1 #ffffff 10%
+ circle -98.7,177.9 r1 #8a8a8a
+ circle -98.7,182 r1 #8a8a8a
+ circle -98.7,186.1 r1 #8a8a8a
+ circle -95.2,177.9 r1 #8a8a8a
+ circle -95.2,182 r1 #8a8a8a
+ circle -95.2,186.1 r1 #8a8a8a
+ circle 120,182 r4 #aaaaaa
+ circle 120,182 r3.5 none line 1 #ffffff 10%
+ circle 120,206 r4 #aaaaaa
+ circle 120,206 r3.5 none line 1 #ffffff 10%
+node--20
+ [cut to 559,100 14x80]
+ box 560,101 60x78 r11 none line 2 #ffffff
+ []
+ path 572,120 70.8x20 1/25 ~1466.4 #313235 50%
+ text 584,134.4 start "LATENT" Inter 400 12 #a0a0a0
+ circle 661.1,125.9 r1 #8a8a8a
+ circle 661.1,130 r1 #8a8a8a
+ circle 661.1,134.1 r1 #8a8a8a
+ circle 664.6,125.9 r1 #8a8a8a
+ circle 664.6,130 r1 #8a8a8a
+ circle 664.6,134.1 r1 #8a8a8a
+ circle 560,130 r4 #ff9cf9
+ circle 560,130 r3.5 none line 1 #ffffff 10%
+ circle 560,150 r4 #aaaaaa
+ circle 560,150 r3.5 none line 1 #ffffff 10%

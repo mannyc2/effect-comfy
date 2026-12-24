@@ -55,6 +55,15 @@ the container's own Python convert it to JSON, with the PyYAML ComfyUI requires,
   each combo also offers the values the template gives it. The report,
   `__snapshots__/templates-<version>.txt`, gives each template the problems `make` finds, or the
   inputs `randomizeSeeds` draws anew and the inputs that hold a value but cannot be set.
+- `test/recorded/GalleryDrawing.test.ts`: every template, and what is inside each of its subgraphs,
+  drawn by `WorkflowImage` in both looks, with nothing left out and all of it in the picture. The
+  report, `__snapshots__/gallery-drawing-<version>.txt`, names the widgets that have only a label in
+  the place of what the editor draws, and the classes that ComfyUI does not define
+  ([drawing.md](drawing.md)).
+- `test/recorded/Sheets.test.ts`: the workflows of `test/recorded/sheets/`, made for this, which have
+  ComfyUI's own nodes in every state and shape, its widgets, its sockets and notes, drawn in both looks
+  with the newest recorded `object_info`. The reports, `__snapshots__/sheet-<name>-<look>.txt`, have a
+  line for each thing painted, with its place and color.
 - `test/recorded/FakeConformance.test.ts`: sends every recorded request to `FakeComfy` and runs
   every scenario on it. The report, `__snapshots__/fake-<version>.txt`, lists where the fake answers
   otherwise, comparing status, kind of body, and message types and keys. Every difference must

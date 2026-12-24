@@ -6,7 +6,11 @@
   "license": "MIT",
   "type": "module",
   "dependencies": {
+    "@effect-diagram/render": "3.0.0",
+    "@effect-diagram/scene": "3.0.0",
+    "@effect-diagram/text": "3.0.0",
     "@effect/platform-node": "4.2.0",
+    "@resvg/resvg-wasm": "2.6.2",
     "effect": "4.2.0",
     "effect-comfy": "workspace:*"
   },
