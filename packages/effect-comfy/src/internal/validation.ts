@@ -127,7 +127,9 @@ export const looksLikeFile = (choice: NodeSpec.Choice): boolean =>
 const filesOf = (combo: Extract<NodeSpec.InputSpec, { readonly _tag: "Combo" }>): Files =>
   combo.upload !== undefined
     ? "upload"
-    : !Array.isReadonlyArrayNonEmpty(combo.options) || Array.some(combo.options, (choice) => looksLikeFile(choice))
+    : combo.files === true ||
+        !Array.isReadonlyArrayNonEmpty(combo.options) ||
+        Array.some(combo.options, (choice) => looksLikeFile(choice))
       ? "model"
       : undefined
 
