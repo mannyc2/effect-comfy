@@ -15,11 +15,11 @@
  * `previewCount` to bust browser caches.
  *
  * `reduce` stays pure: what it knows besides the event comes as options. When
- * each event arrived (`at`) gives `startedAt`, `elapsedMs`, `nodeStartedAt`,
- * `nodeMs` and `stepsPerSecond`; `fold` reads it from Effect's `Clock`. The workflow the
- * prompt runs gives `currentNodeClass`, `currentNodeTitle` and
- * `overallProgress`. Without them those fields stay out, as they do in a
- * snapshot an older version wrote.
+ * each event arrived (`at`) gives `startedAt`, `elapsedMs`, `runningSince`,
+ * `nodeStartedAt`, `nodeMs` and `stepsPerSecond`; `fold` reads it from Effect's
+ * `Clock`. The workflow the prompt runs gives `currentNodeClass`,
+ * `currentNodeTitle` and `overallProgress`. Without them those fields stay out,
+ * as they do in a snapshot an older version wrote.
  *
  * `overallProgress` is the share of the prompt's work done, from 0 to 1. Each
  * node of the workflow counts once, and a node that reports steps counts as
@@ -32,7 +32,7 @@
  *
  * @since 0.0.2
  */
-import { Array, Clock, Effect, Match, Option, Record, Ref, Schema, Stream, Struct } from "effect"
+import { Array, Clock, Effect, Match, Option, Record, Ref, Result, Schema, Stream, Struct } from "effect"
 import { RunFailed, RunInterrupted } from "./ComfyError.ts"
 import { HistoryEntry, NodeErrors, NodeFailure, NodeProgress, Outputs, PromptId, RunEvent } from "./ComfySchema.ts"
 import { nodeOf } from "./internal/workflowNode.ts"
@@ -89,12 +89,22 @@ export type Progress = typeof Progress.Type
  * - `startedAt`: when the prompt was first seen running, in milliseconds
  *   since the epoch.
  * - `elapsedMs`: from `startedAt` to the latest event, or to the end.
- * - `nodeStartedAt`: when the running node was first seen running, in
- *   milliseconds since the epoch.
- * - `nodeMs`: how long each node ran, by id, in milliseconds: from when it was
- *   first seen running to the next node's start, or to the prompt's end. A
- *   node ComfyUI ran more than once has the sum. The running node is not in it
- *   yet, and a cached node, which did not run, never is.
+ * - `runningSince`: when each node that is running was first seen running, by
+ *   its id in the workflow, in milliseconds since the epoch. ComfyUI runs
+ *   nodes that wait on something else, as API nodes do, at the same time.
+ * - `nodeStartedAt`: the same for `currentNode`, while it runs.
+ * - `nodeMs`: how long each node ran, by its id in the workflow, in
+ *   milliseconds, from the states ComfyUI reports (`ProgressState`). From a
+ *   version that reports none, a node runs until the next one starts. A node
+ *   ComfyUI ran more than once, or copied for each turn of a loop, has the time
+ *   of every run, and one that expands into others, as a loop does, runs until
+ *   they have. Nodes that ran at the same time each have their whole time, so
+ *   the times can add up to more than `elapsedMs`. A running node is not in it
+ *   until it stops, and a cached node, which did not run, never is.
+ *
+ *   What ComfyUI sent while the WebSocket was down is lost. A node that ended
+ *   then counts as running until the first event after, one that started then
+ *   counts from that event, and one that did both is not in `nodeMs`.
  * - `stepsPerSecond`: the running node's steps per second, counted from the
  *   first step it reported, so the time before it (a sampler loading its
  *   model) does not count. It needs two readings at different times.
@@ -117,6 +127,7 @@ export const PromptState = Schema.Struct({
   overallProgress: Schema.optional(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))),
   startedAt: Schema.optional(Schema.Finite),
   elapsedMs: Schema.optional(Schema.Finite),
+  runningSince: Schema.optional(Schema.Record(Schema.String, Schema.Finite)),
   nodeStartedAt: Schema.optional(Schema.Finite),
   nodeMs: Schema.optional(Schema.Record(Schema.String, Schema.Finite)),
   nodes: Schema.Record(Schema.String, NodeProgress),
@@ -143,7 +154,7 @@ export interface ReduceOptions {
   /**
    * When the event arrived, in milliseconds since the epoch, as
    * `Clock.currentTimeMillis` reads it: gives `startedAt`, `elapsedMs`,
-   * `nodeStartedAt`, `nodeMs` and `stepsPerSecond`.
+   * `runningSince`, `nodeStartedAt`, `nodeMs` and `stepsPerSecond`.
    */
   readonly at?: number | undefined
   /**
@@ -168,21 +179,18 @@ export const initial: PromptState = {
 }
 
 // Removes transient execution fields when moving to a new node or terminal state.
-const withoutProgress = (state: PromptState): PromptState =>
-  Struct.omit(state, ["nodeStartedAt", "progress", "stepsPerSecond"])
+const withoutProgress = (state: PromptState): PromptState => Struct.omit(state, ["progress", "stepsPerSecond"])
 const withoutRunning = (state: PromptState): PromptState =>
-  Struct.omit(state, [
-    "currentNode",
-    "currentNodeClass",
-    "currentNodeTitle",
-    "nodeStartedAt",
-    "progress",
-    "stepsPerSecond"
-  ])
+  Struct.omit(state, ["currentNode", "currentNodeClass", "currentNodeTitle", "progress", "stepsPerSecond"])
 
 // `finishedNodes` with `nodes` added, each once; nothing when none is new.
 const finishing = (state: PromptState, nodes: ReadonlyArray<string>): Partial<PromptState> =>
   Array.isReadonlyArrayNonEmpty(nodes) ? { finishedNodes: Array.union(state.finishedNodes ?? [], nodes) } : {}
+
+// Whether ComfyUI last reported the node running, or waiting for an input it
+// asked for once it had started, which leaves it out of the reports.
+const reportedRunning = (state: PromptState, id: string): boolean =>
+  Option.exists(Record.get(state.nodes, id), (node) => node.state === "running")
 
 const toNodeFailure = ({
   exceptionType,
@@ -224,13 +232,19 @@ const apply = (state: PromptState, event: RunEvent): PromptState =>
       promptId,
       cachedNodes: Array.dedupe([...state.cachedNodes, ...nodes])
     }),
-    // ComfyUI runs one node at a time: the one before has finished.
+    // The node before has finished, unless ComfyUI reports that it runs on: one
+    // that waits on an API does while others run.
     Executing: ({ node, promptId }): PromptState => ({
       ...withoutProgress(state),
       status: "running",
       promptId,
       currentNode: node,
-      ...finishing(state, state.currentNode === undefined || state.currentNode === node ? [] : [state.currentNode])
+      ...finishing(
+        state,
+        state.currentNode === undefined || state.currentNode === node || reportedRunning(state, state.currentNode)
+          ? []
+          : [state.currentNode]
+      )
     }),
     // A watch that began while the node ran saw no `Executing` for it.
     Progress: ({ max, node, promptId, value }): PromptState => ({
@@ -353,29 +367,72 @@ const weighed = (before: PromptState, after: PromptState, workflow: ApiWorkflow)
   return { ...after, overallProgress }
 }
 
-// When the running node started, and how long the one before it ran.
-const nodesTimed = (before: PromptState, after: PromptState, at: number): PromptState => {
-  const { currentNode: node, nodeStartedAt } = before
-  if (node === after.currentNode) {
-    return node === undefined ? after : { ...after, nodeStartedAt: nodeStartedAt ?? at }
+// The id in the workflow of a node ComfyUI names. A loop's copy of a node, and
+// a node another expanded into, have ids of their own, and ComfyUI says which
+// node of the workflow shows them. (Its `real_node_id` is not that one: for a
+// loop's copies it is the node that starts the loop.)
+const shownAs = (nodes: PromptState["nodes"], id: string): string =>
+  Option.match(Record.get(nodes, id), { onNone: () => id, onSome: ({ displayNodeId }) => displayNodeId ?? id })
+
+// The nodes running after an event, by their ids in the workflow. A
+// `ProgressState` lists every node that has started, so one it leaves out has
+// gone back to waiting for an input. Until the first one, all that is known is
+// the node ComfyUI named last.
+const runningNodes = (before: PromptState, after: PromptState, event: RunEvent): ReadonlyArray<string> => {
+  if (RunEvent.guards.Succeeded(event)) {
+    return []
   }
-  const nodeMs = before.nodeMs ?? {}
+  if (RunEvent.guards.ProgressState(event)) {
+    const running = Record.filter(event.nodes, (node) => node.state === "running")
+    return Array.dedupe(Array.map(Record.keys(running), (id) => shownAs(event.nodes, id)))
+  }
+  return Record.isEmptyReadonlyRecord(after.nodes)
+    ? Array.fromNullishOr(after.currentNode)
+    : Record.keys(before.runningSince ?? {})
+}
+
+// Starts the clock of each node that began to run, and adds the time of each
+// that stopped. An event whose time is not known does neither.
+const nodesTimed = (
+  before: PromptState,
+  after: PromptState,
+  running: ReadonlyArray<string>,
+  at: number | undefined
+): PromptState => {
+  // A watch that began while a loop ran may know a copy by its own id only.
+  const since = Array.map(
+    Record.toEntries(before.runningSince ?? {}),
+    ([id, start]) => [shownAs(after.nodes, id), start] as const
+  )
+  const [runningOn, stopped] = Array.partition(since, (entry) =>
+    Array.contains(running, entry[0]) ? Result.succeed(entry) : Result.fail(entry)
+  )
+  const started =
+    at === undefined
+      ? []
+      : Array.map(
+          Array.difference(
+            running,
+            Array.map(runningOn, ([id]) => id)
+          ),
+          (id) => [id, at] as const
+        )
+  const runningSince = Record.fromEntries([...runningOn, ...started])
+  const nodeMs = Array.reduce(at === undefined ? [] : stopped, before.nodeMs ?? {}, (times, [id, start]) =>
+    Record.set(times, id, Option.getOrElse(Record.get(times, id), () => 0) + Math.max(0, (at ?? start) - start))
+  )
+  const nodeStartedAt = Option.flatMap(Option.fromNullishOr(after.currentNode), (id) =>
+    Record.get(runningSince, shownAs(after.nodes, id))
+  )
   return {
-    ...after,
-    ...(after.currentNode === undefined ? {} : { nodeStartedAt: at }),
-    ...(node === undefined || nodeStartedAt === undefined
-      ? {}
-      : {
-          nodeMs: {
-            ...nodeMs,
-            [node]: Option.getOrElse(Record.get(nodeMs, node), () => 0) + Math.max(0, at - nodeStartedAt)
-          }
-        })
+    ...Struct.omit(after, ["nodeStartedAt", "runningSince"]),
+    ...(Record.isEmptyRecord(runningSince) ? {} : { runningSince }),
+    ...(Option.isNone(nodeStartedAt) ? {} : { nodeStartedAt: nodeStartedAt.value }),
+    ...(Record.isEmptyReadonlyRecord(nodeMs) ? {} : { nodeMs })
   }
 }
 
-const timed = (before: PromptState, unmeasured: PromptState, event: RunEvent, at: number): PromptState => {
-  const after = nodesTimed(before, unmeasured, at)
+const timed = (before: PromptState, after: PromptState, event: RunEvent, at: number): PromptState => {
   const startedAt = after.startedAt ?? (after.status === "running" ? at : undefined)
   const clock = startedAt === undefined ? {} : { startedAt, elapsedMs: Math.max(0, at - startedAt) }
   const progress = after.progress
@@ -461,13 +518,14 @@ export const reduce = (state: PromptState, event: RunEvent, options?: ReduceOpti
   const at = options?.at
   const after = named(state, apply(state, event), workflow)
   const weighedAfter = workflow === undefined ? after : weighed(state, after, workflow)
-  return at === undefined ? weighedAfter : timed(state, weighedAfter, event, at)
+  const nodesAfter = nodesTimed(state, weighedAfter, runningNodes(state, weighedAfter, event), at)
+  return at === undefined ? nodesAfter : timed(state, nodesAfter, event, at)
 }
 
 /**
  * Records a terminal `RunFailed` or `RunInterrupted` error on a `PromptState`.
  * Given when the error arrived (`at`), it ends `elapsedMs` there, and the time
- * of the node that was running.
+ * of each node that was running.
  *
  * **Example** (Recording a failed run)
  *
@@ -493,11 +551,11 @@ export const fail = (
   options?: Pick<ReduceOptions, "at">
 ): PromptState => {
   const at = options?.at
-  const ended = withoutRunning(state)
+  const ended = nodesTimed(state, withoutRunning(state), [], at)
   const stopped =
     at === undefined || state.startedAt === undefined
       ? ended
-      : { ...nodesTimed(state, ended, at), elapsedMs: Math.max(0, at - state.startedAt) }
+      : { ...ended, elapsedMs: Math.max(0, at - state.startedAt) }
   return Match.valueTags(error, {
     RunFailed: (failed): PromptState => ({
       ...stopped,

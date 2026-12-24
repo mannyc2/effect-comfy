@@ -131,8 +131,13 @@ const cpu = comfy("Events", {}).pipe(
 running node, `elapsedMs` and the running node's `stepsPerSecond`. Given the workflow, a snapshot
 also names the running node's class and title and has `overallProgress`, from 0 to 1, in which a
 node counts once, or by its steps once it reports them, and cached nodes count as done.
-`nodeMs` holds how long each node ran, by id, to see where a run's time goes or compare two versions
-of a workflow. `PromptState.reduce` takes one event at a time, with the time it arrived.
+`nodeMs` holds how long each node ran, by its id in the workflow, to see where a run's time goes or
+compare two versions of a workflow. A node in a loop has the time of all its turns, and the node that
+starts the loop the time of the whole loop. Nodes that ran at the same time, as API nodes do, each
+have their whole time, so the times can add up to more than `elapsedMs`. What ran while the WebSocket
+was down is not fully known: a node that ended then counts until the first event after, one that
+started then counts from that event, and one that did both is not in `nodeMs`. `PromptState.reduce`
+takes one event at a time, with the time it arrived.
 
 ```ts
 const progress = PromptState.fold(comfy("Run", { workflow }), { workflow }).pipe(
