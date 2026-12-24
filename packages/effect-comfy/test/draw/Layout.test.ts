@@ -109,12 +109,27 @@ const isOver = (x: number, y: number): boolean =>
 
 const Whole = (most: number) => Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: most }))
 
+// With a picture on its third node.
+const pictured = (view: WorkflowView.WorkflowView, data: string) =>
+  WorkflowView.withPictures(view, { "3": { mime: "image/png", data, width: 640, height: 480 } })
+
 layer(Env)("Layout", (it) => {
   it.effect("saved leaves a workflow as its author has it, and is what the library draws", () =>
     Effect.gen(function* () {
       const view = yield* viewOf(graph(3, chain(3)))
       assert.deepStrictEqual(yield* WorkflowImage.place(view, { layout: Layout.saved }), view)
       assert.deepStrictEqual(yield* drawn(view, {}), yield* drawn(view, { layout: Layout.saved }))
+    })
+  )
+
+  it.effect("keeps its places for another picture on a node", () =>
+    Effect.gen(function* () {
+      const view = yield* viewOf(graph(3, chain(3)))
+      for (const look of [Look.nodes2, Look.classic]) {
+        const options = { layout: Layout.tidy, look }
+        const first = yield* WorkflowImage.place(pictured(view, "AAAA"), options)
+        assert.deepStrictEqual(pictured(first, "BBBB"), yield* WorkflowImage.place(pictured(view, "BBBB"), options))
+      }
     })
   )
 

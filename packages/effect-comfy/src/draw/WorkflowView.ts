@@ -967,7 +967,8 @@ export const picture = (bytes: Uint8Array): Option.Option<Picture> =>
 /**
  * The view with pictures in some of its nodes, by the id ComfyUI has for the
  * node that made each (`nodeFor`): below its widgets, which is where the editor
- * shows what a `LoadImage` holds and a `SaveImage` made.
+ * shows what a `LoadImage` holds and a `SaveImage` made. One in place of another
+ * on a view from `WorkflowImage.place` has the room of the one before.
  *
  * **Example** (Showing the image a run made)
  *
@@ -1010,15 +1011,21 @@ export const withPictures = (view: WorkflowView, pictures: Readonly<Record<strin
 // The classes that have a video, so that a picture on one is a frame of it.
 const films: ReadonlyArray<string> = ["LoadVideo", "SaveVideo", "SaveWEBM"]
 
-// A node with this picture at its end, in place of any it shows.
-const showing = (node: Node, shown: Picture): Node => ({
-  ...node,
-  widgets: [
-    ...Array.filter(node.widgets, ({ kind }) => !WidgetKind.$is("Picture")(kind)),
-    NodeWidgets.plain(
-      "picture",
-      "",
-      WidgetKind.Picture({ picture: shown, video: Array.contains(films, node.classType) })
-    )
-  ]
-})
+// A node with this picture at its end, in place of any it shows. On a node that
+// has its place already, that is in the room of the one before.
+const showing = (node: Node, shown: Picture): Node => {
+  const isPicture = ({ kind }: Widget) => WidgetKind.$is("Picture")(kind)
+  const widget = NodeWidgets.plain(
+    "picture",
+    "",
+    WidgetKind.Picture({ picture: shown, video: Array.contains(films, node.classType) })
+  )
+  const placed = Option.match(
+    Array.findFirst(node.widgets, (each) => isPicture(each)),
+    {
+      onNone: () => widget,
+      onSome: ({ height }) => ({ ...widget, height })
+    }
+  )
+  return { ...node, widgets: [...Array.filter(node.widgets, (each) => !isPicture(each)), placed] }
+}
