@@ -5,38 +5,41 @@
  * editor can be changed and given parameters in code.
  *
  * Each node is one statement, after the nodes it reads from and otherwise in
- * the workflow's order: `graph.add(Nodes.KSampler, { ... })`, whose inputs
+ * the workflow's order: `const image = Nodes.VAEDecode({ ... })`, whose inputs
  * the compiler checks against the class. A link reads its source's output by
- * the name the source's handle gives it (`checkpoint.MODEL`), or the source
- * itself when it has one output. A value is a literal; a list, which the
- * workflow holds as `{ "__value__": [...] }`, is written as the list, as
- * `Graph.build` takes it. ComfyUI's V3 dynamic inputs are written the way
- * `Graph` takes them: an Autogrow's copies as a list (or, when it names them
- * from a list, by name), a DynamicCombo's option as an object of its key
- * holding the inputs it adds, or the key alone, and a DynamicGroup's rows as
- * a list of objects. A node whose title is not its class's keeps it.
+ * the name the statement gave it (`const [model, clip] = ...`), by the name its
+ * class does (`loader.VAE`) when the outputs read are not the first ones, or as
+ * the source itself when it has one output. A value is a literal; a list, which
+ * the workflow holds as `{ "__value__": [...] }`, is written as the list, as
+ * `Graph` takes it. ComfyUI's V3 dynamic inputs are written the way `Graph`
+ * takes them: an Autogrow's copies as a list (or, when it names them from a
+ * list, by name), a DynamicCombo's option as an object of its key holding the
+ * inputs it adds, or the key alone, and a DynamicGroup's rows as a list of
+ * objects. A node whose title is not its class's keeps it.
  *
- * The module builds the same workflow, up to the nodes' ids, which
- * `Graph.build` numbers from 1 in the order of the statements: the same
- * classes, inputs and titles. A node is written with `add` only when `add`
- * takes and sends exactly what the node holds. Otherwise it is written with
- * `graph.node("Class", { ... })`, which checks nothing, under a comment saying
- * why (`Generated.unchecked` lists them): a class the specs lack, an input the
- * class does not declare, a value or link its type does not take, a required
- * input left out, and, since `add` sends an input's default when it is left
- * out, an input with a default the node leaves out, unless `omitDefaults` is
+ * The module makes the same workflow, up to the nodes' ids, which
+ * `Graph.compile` numbers from 1, each node after those it reads: the same
+ * classes, inputs and titles. A value equal to its input's default is left out,
+ * as the class sends the default. A node is written as a call of its class only
+ * when the class takes and sends exactly what the node holds. Otherwise it is
+ * written with `Graph.unchecked("Class", { ... })`, which checks nothing, under
+ * a comment saying why (`Generated.unchecked` lists them): a class the specs
+ * lack, an input the class does not declare, a value or link its type does not
+ * take, a required input left out, and, since the class would send the default,
+ * an input with a default the node itself leaves out, unless `omitDefaults` is
  * set. A node's other keys (`_meta` besides its title) are not kept, and a
  * node without a title gets its class's.
  *
- * The module exports what `Graph.buildWith` returns: the workflow, and its
- * output nodes by name (`outputs`), whose ids `Graph.nodeId` gives, to find
- * a run's results. An output node is one its class says is (`SaveImage`,
- * `PreviewImage`), or a node of a class the specs lack that no node reads.
- * A constant is named after the node's title when it has its own, else its
- * class, in camelCase, cut to 40 characters and numbered when taken. A
- * class whose name is no identifier is read by the name the node module
- * exports it under (`Nodes["Image Save|pysssss"]`). The code is laid out the
- * way oxfmt, with the repo's settings, would lay it out.
+ * The module exports what `Graph.compile` returns: the workflow, and the ids of
+ * the nodes it was given by name (`ids`), to find a run's results. Those are
+ * the output nodes (what their class says is one, such as `SaveImage` and
+ * `PreviewImage`) and any other node that no node reads, which would otherwise
+ * not be in the workflow. A constant is named after the node's title when it
+ * has its own, else the output it is, or its class, in camelCase, cut to 40
+ * characters and numbered when taken. A class whose name is no identifier is
+ * read by the name the node module exports it under
+ * (`Nodes["Image Save|pysssss"]`). The code is laid out the way oxfmt, with the
+ * repo's settings, would lay it out.
  *
  * A link to a node or an output the workflow lacks, a list that is not a
  * link (ComfyUI reads every list as one), and nodes that read from each other
@@ -96,16 +99,17 @@ export interface Options {
   /** The name the workflow is exported under. Defaults to `workflow`. */
   readonly name?: string | undefined
   /**
-   * Leaves out a value equal to the default `add` sends for it, and lets a
-   * node leave out an input that has one: the code is shorter, and the
-   * workflow it builds holds every default. Defaults to `false`, which keeps
-   * every value, so the workflow it builds is the one given.
+   * Also writes a node that leaves out an input with a default as a call of
+   * its class, which sends the default: more of the code is checked, and the
+   * workflow it makes holds defaults the one given does not. Defaults to
+   * `false`, which writes such a node unchecked, so that the workflow it makes
+   * is the one given.
    */
   readonly omitDefaults?: boolean | undefined
 }
 
 /**
- * A node written with `graph.node`, whose inputs the compiler does not
+ * A node written with `Graph.unchecked`, whose inputs the compiler does not
  * check, and why. `nodeId` is its id in the workflow given.
  *
  * @since 0.0.4
@@ -529,7 +533,7 @@ const listIn = (value: unknown): Option.Option<ReadonlyArray<unknown>> =>
     : Option.none()
 
 // JSON as a literal. A value JSON cannot hold, which no workflow sent to
-// ComfyUI has, is written as `undefined`, which `build` leaves out as JSON
+// ComfyUI has, is written as `undefined`, which `Graph` leaves out as JSON
 // would.
 const jsonLayout = (value: unknown): Layout =>
   Predicate.isString(value)
@@ -546,7 +550,7 @@ const jsonLayout = (value: unknown): Layout =>
               ? entries(Array.map(Record.toEntries(value), ([key, item]) => entry(key, jsonLayout(item))))
               : atom("undefined")
 
-// An input's value as a literal: a list as the list, since `build` sends it
+// An input's value as a literal: a list as the list, since `Graph` sends it
 // as a workflow holds it.
 const valueLayout = (value: unknown): Layout =>
   Option.match(listIn(value), { onNone: () => jsonLayout(value), onSome: (found) => jsonLayout(found) })
@@ -562,8 +566,7 @@ const shown = (value: unknown): string => {
 // -----------------------------------------------------------------------------
 
 // What a link into an input reads: the code for it, and the type of output it
-// is, or `None` for an output of a node written with `graph.node`, which
-// links to any input.
+// is, or `None` for an output of an unchecked node, which links to any input.
 interface Source {
   readonly code: string
   readonly type: Option.Option<string>
@@ -613,7 +616,7 @@ const linkTypes = (spec: InputSpec): ReadonlyArray<string> =>
   })
 
 // Whether an input takes a link from `source`: an output of type `*`, or of
-// a node written with `graph.node`, links to any input that takes a link.
+// an unchecked node, links to any input that takes a link.
 const takesLink = (spec: InputSpec, source: Source): boolean => {
   const types = linkTypes(spec)
   return (
@@ -664,29 +667,31 @@ const given = (spec: InputSpec, key: string, value: unknown, reading: Reading): 
         : Result.fail(`${reading.classType} does not take ${shown(value)} for ${quoted(key)}`)
   })
 
-// An input the workflow leaves out: fine when `add` sends nothing for it, or
-// when its default may be added.
+// An input the workflow leaves out: fine when the class sends nothing for it,
+// or when its default may be added.
 const leftOut = (slot: InputSlot, key: string, reading: Reading): Result.Result<Read, string> => {
   const sent = sentDefault(slot)
   if (sent !== undefined) {
     return reading.omitDefaults
       ? Result.succeed(nothing)
-      : Result.fail(`the workflow leaves out ${quoted(key)}, which graph.add would send as ${valueLiteral(sent)}`)
+      : Result.fail(
+          `the workflow leaves out ${quoted(key)}, which ${reading.classType} would send as ${valueLiteral(sent)}`
+        )
   }
   return isOmittable(slot)
     ? Result.succeed(nothing)
     : Result.fail(`the workflow leaves out ${quoted(key)}, which ${reading.classType} needs`)
 }
 
+// A value the class sends when it is left out is.
 const readValue = (slot: InputSlot, key: string, reading: Reading): Result.Result<Read, string> =>
   Option.match(Record.get(reading.inputs, key), {
     onNone: () => leftOut(slot, key, reading),
     onSome: (value) =>
-      Result.map(given(slot.spec, key, value, reading), (layout): Read =>
-        reading.omitDefaults && value === sentDefault(slot)
-          ? { properties: [], used: [key] }
-          : { properties: [entry(slot.name, layout)], used: [key] }
-      )
+      Result.map(given(slot.spec, key, value, reading), (layout): Read => ({
+        properties: value === sentDefault(slot) ? [] : [entry(slot.name, layout)],
+        used: [key]
+      }))
   })
 
 // A DynamicCombo: its option, as an object of its key holding the inputs it
@@ -768,7 +773,7 @@ const copyList = (present: ReadonlyArray<{ readonly index: number }>, layouts: R
   return list(Array.makeBy(last + 1, (index) => at.get(index) ?? atom("undefined")))
 }
 
-// A row index as `Graph.build` writes it: a whole number in decimal, below
+// A row index as `Graph` writes it: a whole number in decimal, below
 // the most rows the group takes.
 const rowIndex = (text: string, max: number): Option.Option<number> =>
   /^(?:0|[1-9][0-9]*)$/.test(text) && Number(text) < max ? Option.some(Number(text)) : Option.none()
@@ -803,7 +808,7 @@ const readRows = (
   )
 }
 
-// A dynamic input `build` cannot check: the dotted names under it, as they are.
+// A dynamic input `Graph` cannot check: the dotted names under it, as they are.
 const readDotted = (slot: InputSlot, key: string, reading: Reading): Read => {
   const keys = Array.filter(Record.keys(reading.inputs), (input) => String.startsWith(input, `${key}.`))
   return {
@@ -853,8 +858,8 @@ const listed = (keys: Array.NonEmptyReadonlyArray<string>): string => {
     : `${Array.join(Array.dropRight(quotedKeys, 1), ", ")} and ${Array.join(Array.takeRight(quotedKeys, 1), "")}`
 }
 
-// A node's inputs as `add` takes them for its class, or why it cannot take
-// them as they are.
+// A node's inputs as its class takes them, or why it cannot take them as they
+// are.
 const readNode = (spec: NodeSpec, reading: Reading): Result.Result<ReadonlyArray<Entry>, string> =>
   Result.flatMap(readInputs(nodeSlots(spec), "", reading), ({ properties, used }) => {
     const unread = Array.filter(Record.keys(reading.inputs), (key) => !Array.contains(used, key))
@@ -869,33 +874,36 @@ const readNode = (spec: NodeSpec, reading: Reading): Result.Result<ReadonlyArray
 
 const { code, docComment } = Codegen
 
-// One statement of the function `buildWith` runs.
+// One node's statement. `binding` is what it declares, a name or a list of
+// them, `call` the function it calls, and `classType` the class's name when it
+// is called with it, as `Graph.unchecked` is.
 interface Statement {
   readonly comment: Option.Option<string>
-  readonly name: Option.Option<string>
-  readonly method: "add" | "node"
-  readonly head: Codegen.Fragment
+  readonly binding: string
+  readonly call: Codegen.Fragment
+  readonly classType: Option.Option<string>
   readonly properties: ReadonlyArray<Entry>
   readonly title: Option.Option<string>
 }
 
-// The lines of a statement, each but the first indented as it sits in the
-// function's body, 2 spaces in, as the formatter lays out a call: on one line
-// when it fits; else, with two arguments, the inputs broken after the class;
-// else an argument a line, since the formatter breaks the last of several
-// objects only with the others.
+// The lines of a statement as the formatter lays out a call: on one line when
+// it fits; else, when the inputs are the last argument, those broken after what
+// comes before them; else an argument a line, since the formatter breaks an
+// object that is not the last argument only with the others.
 const statementCode = (statement: Statement): Codegen.Fragment =>
   Codegen.deferred((renderFragment) => {
-    const start = `${Option.match(statement.name, { onNone: () => "", onSome: (name) => `const ${name} = ` })}graph.${statement.method}(`
-    const head = atom(renderFragment(statement.head))
+    const start = `const ${statement.binding} = ${renderFragment(statement.call)}(`
     const inputs = entries(statement.properties)
-    const options = Option.map(statement.title, (title) => entries([entry("title", stringAtom(title))]))
-    const args: ReadonlyArray<Layout> = [head, inputs, ...Option.toArray(options)]
+    const leading = Option.toArray(Option.map(statement.classType, (classType) => stringAtom(classType)))
+    const title = Option.toArray(Option.map(statement.title, (text) => stringAtom(text)))
+    // `{}` only holds the place before a title.
+    const hasInputs = Array.isReadonlyArrayNonEmpty(statement.properties) || Array.isReadonlyArrayNonEmpty(title)
+    const args: ReadonlyArray<Layout> = [...leading, ...(hasInputs ? [inputs] : []), ...title]
     const comment = Option.match(statement.comment, {
       onNone: () => "",
       onSome: (text) =>
         Array.join(
-          Array.map(String.split(commentText(`Not checked: ${text}.`), "\n"), (line) => `// ${line}\n  `),
+          Array.map(String.split(commentText(`Not checked: ${text}.`), "\n"), (line) => `// ${line}\n`),
           ""
         )
     })
@@ -903,15 +911,18 @@ const statementCode = (statement: Statement): Codegen.Fragment =>
       Array.map(args, (arg) => flat(arg)),
       ", "
     )})`
-    if (!Array.some(args, (arg) => alwaysBreaks(arg)) && 2 + textWidth(oneLine) <= width) {
+    if (!Array.some(args, (arg) => alwaysBreaks(arg)) && textWidth(oneLine) <= width) {
       return `${comment}${oneLine}`
     }
-    const hugged = `${start}${head.text}, {`
-    if (Option.isNone(options) && !isUnbreakable(inputs) && 2 + textWidth(hugged) <= width) {
-      return `${comment}${start}${head.text}, ${broken(inputs, 2)})`
+    const before = `${start}${Array.join(
+      Array.map(leading, (arg) => `${flat(arg)}, `),
+      ""
+    )}`
+    if (!Array.isReadonlyArrayNonEmpty(title) && !isUnbreakable(inputs) && textWidth(before) + 1 <= width) {
+      return `${comment}${before}${broken(inputs, 0)})`
     }
-    const lines = Array.map(args, (arg, index) => `    ${render(arg, 4, 4, index < args.length - 1 ? 1 : 0)}`)
-    return `${comment}${start}\n${Array.join(lines, ",\n")}\n  )`
+    const lines = Array.map(args, (arg, index) => `  ${render(arg, 2, 2, index < args.length - 1 ? 1 : 0)}`)
+    return `${comment}${start}\n${Array.join(lines, ",\n")}\n)`
   })
 
 // How the module reaches a class: by its name when it keeps it or is also
@@ -924,19 +935,20 @@ const access = (declared: Declared): string =>
     ? memberCode(declared.spec.classType)
     : `.${declared.binding.name}`
 
-// The name a node is bound to: from its title when the title is its own, else
-// from its class, or `node` when neither has a letter or a digit.
-const baseName = (node: ApiNode, classTitle: string): string => {
-  const title = titleOf(node)
-  const fromTitle = title !== undefined && title !== classTitle ? camelCase(title) : ""
-  const fromClass = camelCase(node.class_type)
-  return fromTitle !== "" ? fromTitle : fromClass !== "" ? fromClass : "node"
-}
-
 // The title a node holds, if any.
 const titleOf = ({ _meta: meta }: ApiNode): string | undefined => meta?.title
 
-// A node's inputs as they are, for `graph.node`, which sends them as given.
+// A name from a node's title, when the title is its own and has a letter or a
+// digit.
+const ownName = (node: ApiNode, classTitle: string): Option.Option<string> => {
+  const title = titleOf(node)
+  return title === undefined || title === classTitle ? Option.none() : nameOf(title)
+}
+
+const nameOf = (text: string): Option.Option<string> =>
+  Option.filter(Option.some(camelCase(text)), (name) => name !== "")
+
+// A node's inputs as they are, for `Graph.unchecked`, which sends them as given.
 const givenAsIs = (node: ApiNode, source: (link: Link) => Source): ReadonlyArray<Entry> =>
   Array.map(Record.toEntries(node.inputs), ([key, value]) =>
     entry(
@@ -945,6 +957,30 @@ const givenAsIs = (node: ApiNode, source: (link: Link) => Source): ReadonlyArray
     )
   )
 
+// What a node's outputs are named after in `const [model, clip] = ...`, when
+// its first ones are all that is read of it: themselves, or, for one alone, the
+// node's own title. None when an output's name is a number, which is then what
+// that position reads.
+const outputBases = (
+  outputs: ReadonlyArray<string>,
+  read: ReadonlySet<number>,
+  own: Option.Option<string>
+): Option.Option<ReadonlyArray<string>> => {
+  const first = Array.take(outputs, read.size)
+  return outputs.length > 1 &&
+    Array.every(first, (_, slot) => read.has(slot)) &&
+    !Array.some(outputs, (name) => /^\d+$/.test(name))
+    ? Option.some(
+        Array.map(first, (output) =>
+          Option.getOrElse(
+            Option.orElse(read.size === 1 ? own : Option.none(), () => nameOf(output)),
+            () => "output"
+          )
+        )
+      )
+    : Option.none()
+}
+
 const write = (
   workflow: Readonly<Record<string, ApiNode>>,
   specs: Readonly<Record<string, NodeSpec>>,
@@ -952,10 +988,25 @@ const write = (
   options: Options
 ): Generated => {
   const module = new Codegen.Module()
-  const graphImport = Codegen.importNamed(options.importFrom ?? "effect-comfy/graph", "Graph")
-  const nodesImport = Codegen.importNamespace(options.nodesFrom ?? "./nodes.ts", "Nodes")
+  // Registered, so that they are printed in this order and not as they are used.
+  const graphImport = module.addImport({
+    module: options.importFrom ?? "effect-comfy/graph",
+    kind: "Named",
+    imported: "Graph",
+    local: "Graph",
+    typeOnly: false,
+    attributes: ""
+  })
+  const nodesImport = module.addImport({
+    module: options.nodesFrom ?? "./nodes.ts",
+    kind: "Namespace",
+    imported: "*",
+    local: "Nodes",
+    typeOnly: false,
+    attributes: ""
+  })
   const workflowName = module.declare(declaredName(options.name ?? "workflow"))
-  const outputsName = module.declare("outputs")
+  const idsName = module.declare("ids")
   const exported = new Map(
     Array.map(declareClasses(specs).classes, (declared) => [declared.spec.classType, declared] as const)
   )
@@ -964,45 +1015,44 @@ const write = (
       Option.map(Record.get(workflow, id), (node) => ({ id, node, spec: Record.get(specs, node.class_type) }))
     )
   )
-  const readers = new Set(Array.map(links, (link) => link.source))
-  const isOutputNode = (id: string, spec: Option.Option<NodeSpec>) =>
-    Option.match(spec, { onNone: () => !readers.has(id), onSome: (known) => known.outputNode })
+  // The outputs of each node that others read.
+  const readFrom = new Map<string, Set<number>>()
+  for (const { slot, source } of links) {
+    readFrom.set(source, (readFrom.get(source) ?? new Set()).add(slot))
+  }
 
-  // Names for the nodes something reads, and for the output nodes, which the
-  // function returns.
-  const taken = new Set(["graph", workflowName.name, outputsName.name])
-  const names = new Map<string, string>()
-  for (const { id, node, spec } of nodes) {
-    if (readers.has(id) || isOutputNode(id, spec)) {
-      const name = freeName(
-        baseName(node, Option.match(spec, { onNone: () => node.class_type, onSome: (known) => known.displayName })),
-        taken
-      )
+  // The names taken so far: the exports', and two that a module TypeScript
+  // compiles to CommonJS cannot declare.
+  const taken = new Set([workflowName.name, idsName.name, "require", "exports"])
+  const take = (bases: ReadonlyArray<string>): ReadonlyArray<string> =>
+    Array.map(bases, (base) => {
+      const name = freeName(base, taken)
       taken.add(name)
-      names.set(id, name)
-    }
-  }
-
-  // The nodes written with `add`, whose handles name their outputs, so far.
-  const typed = new Map<string, NodeSpec>()
-  const source = ([id, slot]: Link): Source => {
-    const name = names.get(id) ?? id
-    return Option.match(Option.fromUndefinedOr(typed.get(id)), {
-      onNone: () => ({ code: `${name}.output(${slot})`, type: Option.none() }),
-      onSome: (spec) => ({
-        code:
-          spec.outputs.length === 1
-            ? name
-            : `${name}${memberCode(Option.getOrElse(Array.get(outputNames(spec), slot), () => `${slot}`))}`,
-        type: Option.map(Array.get(spec.outputs, slot), (output) => output.type)
-      })
+      return name
     })
-  }
+
+  // How the nodes written so far are read, by output.
+  const sources = new Map<string, (slot: number) => Source>()
+  const source = ([id, slot]: Link): Source =>
+    Option.match(Option.fromUndefinedOr(sources.get(id)), {
+      onNone: () => ({ code: id, type: Option.none() }),
+      onSome: (read) => read(slot)
+    })
 
   const unchecked: Array<Unchecked> = []
   const statements: Array<Codegen.Fragment> = []
+  const compiled: Array<string> = []
   for (const { id, node, spec } of nodes) {
-    const name = Option.fromUndefinedOr(names.get(id))
+    const slots = readFrom.get(id) ?? new Set<number>()
+    const own = ownName(
+      node,
+      Option.match(spec, { onNone: () => node.class_type, onSome: (known) => known.displayName })
+    )
+    const wholeName = Option.getOrElse(
+      Option.orElse(own, () => nameOf(node.class_type)),
+      () => "node"
+    )
+    const isCompiled = slots.size === 0 || Option.exists(spec, (known) => known.outputNode)
     const title = Option.fromUndefinedOr(titleOf(node))
     const read = Option.match(spec, {
       onNone: () => Result.fail(`${quoted(node.class_type)} is not in the node list`),
@@ -1011,65 +1061,87 @@ const write = (
           readNode(known, {
             classType: node.class_type,
             inputs: node.inputs,
-            source,
+            source: (link) => source(link),
             omitDefaults: options.omitDefaults === true
           }),
           (properties) => ({ spec: known, properties })
         )
     })
-    if (Result.isSuccess(read)) {
-      const { properties, spec: known } = read.success
-      typed.set(id, known)
-      const declared = Option.fromUndefinedOr(exported.get(known.classType))
-      statements.push(
-        statementCode({
-          comment: Option.none(),
-          name,
-          method: "add",
-          head: code`${nodesImport}${Option.match(declared, {
-            onNone: () => memberCode(known.classType),
-            onSome: (found) => access(found)
-          })}`,
-          properties,
-          title: Option.filter(title, (own) => own !== known.displayName)
-        })
-      )
-    } else {
+    if (Result.isFailure(read)) {
+      const name = Array.join(take([wholeName]), "")
+      sources.set(id, (slot) => ({ code: `${name}.output(${slot})`, type: Option.none() }))
+      if (isCompiled) {
+        compiled.push(name)
+      }
       unchecked.push({ nodeId: id, classType: node.class_type, reason: read.failure })
       statements.push(
         statementCode({
           comment: Option.some(read.failure),
-          name,
-          method: "node",
-          head: stringCode(node.class_type),
+          binding: name,
+          call: code`${graphImport}.unchecked`,
+          classType: Option.some(node.class_type),
           properties: givenAsIs(node, (link) => source(link)),
-          title: Option.filter(title, (own) => own !== node.class_type)
+          title: Option.filter(title, (text) => text !== node.class_type)
         })
       )
+      continue
     }
+    const { properties, spec: known } = read.success
+    const outputs = outputNames(known)
+    const reach = Option.match(Option.fromUndefinedOr(exported.get(known.classType)), {
+      onNone: () => memberCode(known.classType),
+      onSome: (found) => access(found)
+    })
+    const typeOf = (slot: number) => Option.map(Array.get(known.outputs, slot), (output) => output.type)
+    const bases = Option.filter(
+      isCompiled ? Option.none() : outputBases(outputs, slots, own),
+      // With room for a number after each name.
+      (each) => textWidth(`const [${Array.join(each, "99, ")}99] = Nodes${reach}({`) <= width
+    )
+    const names = take(Option.getOrElse(bases, () => [wholeName]))
+    const whole = Array.join(names, ", ")
+    sources.set(id, (slot) => ({
+      code: Option.isSome(bases)
+        ? Option.getOrElse(Array.get(names, slot), () => whole)
+        : outputs.length === 1
+          ? whole
+          : `${whole}${memberCode(Option.getOrElse(Array.get(outputs, slot), () => `${slot}`))}`,
+      type: typeOf(slot)
+    }))
+    if (isCompiled) {
+      compiled.push(whole)
+    }
+    statements.push(
+      statementCode({
+        comment: Option.none(),
+        binding: Option.isSome(bases) ? `[${whole}]` : whole,
+        call: code`${nodesImport}${reach}`,
+        classType: Option.none(),
+        properties,
+        title: Option.filter(title, (text) => text !== known.displayName)
+      })
+    )
   }
 
-  const outputs = Array.filterMap(nodes, ({ id, spec }) =>
-    isOutputNode(id, spec) ? Result.fromOption(Option.fromUndefinedOr(names.get(id)), () => undefined) : Result.failVoid
-  )
-  const define = Array.isReadonlyArrayNonEmpty(statements)
-    ? code`(graph) => {\n  ${Codegen.join(statements, "\n  ")}\n  return ${render(entries(Array.map(outputs, (output) => entry(output, atom(output)))), 9, 2, 0)}\n}`
-    : "() => ({})"
-  const binding = workflowName.name === "workflow" ? code`${workflowName}` : code`workflow: ${workflowName}`
+  if (Array.isReadonlyArrayNonEmpty(statements)) {
+    module.add(Codegen.join(statements, "\n"))
+  }
+  const binding = `{ ${workflowName.name === "workflow" ? "" : "workflow: "}${workflowName.name}, ${idsName.name} }`
+  const record = entries(Array.map(compiled, (name) => entry(name, atom(name))))
   module.add(
     code`${docComment([
       `Written by \`comfy to-ts\` from a ComfyUI workflow. \`${workflowName.name}\` is the workflow`,
-      `this builds, in ComfyUI's API format, and \`${outputsName.name}\` its output nodes, whose`,
-      "ids `Graph.nodeId` gives."
-    ])}export const { ${binding}, result: ${outputsName} } = ${graphImport}.buildWith(${define})`
+      `these nodes make, in ComfyUI's API format, and \`${idsName.name}\` the ids that the nodes`,
+      "given have there, to find their results in a run's outputs."
+    ])}export const ${binding} = ${graphImport}.compile(${render(record, textWidth(`export const ${binding} = Graph.compile(`), 0, 1)})`
   )
   return { source: module.print(), unchecked }
 }
 
 /**
- * Writes a workflow as a module that builds it with `Graph`, over the node
+ * Writes a workflow as a module that makes it with `Graph`, over the node
  * module `NodeCodegen.generate` writes for `specs`, imported as `Nodes`. A
- * class `specs` lacks is written with `graph.node`. It fails with
+ * class `specs` lacks is written with `Graph.unchecked`. It fails with
  * `InvalidWorkflow`, listing every problem, when a link names a node or an
  * output the workflow lacks, an input holds a list that is not a link, or
  * nodes read from each other in a loop.
@@ -1089,9 +1161,9 @@ const write = (
  * }
  * const { source, unchecked } = Effect.runSync(GraphCodegen.generate(workflow, specs))
  *
- * String.includes(source, 'const photo = graph.add(Nodes.LoadImage, { image: "cat.png" }, { title: "Photo" })') // => true
- * String.includes(source, 'const saveImage = graph.add(Nodes.SaveImage, { images: photo.IMAGE, filename_prefix: "cat" })') // => true
- * String.includes(source, "return { saveImage }") // => true
+ * String.includes(source, 'const [photo] = Nodes.LoadImage({ image: "cat.png" }, "Photo")') // => true
+ * String.includes(source, 'const saveImage = Nodes.SaveImage({ images: photo, filename_prefix: "cat" })') // => true
+ * String.includes(source, "export const { workflow, ids } = Graph.compile({ saveImage })") // => true
  * unchecked // => []
  * ```
  *
@@ -1101,12 +1173,10 @@ const write = (
  * import { Effect, String } from "effect"
  * import { Graph, GraphCodegen } from "effect-comfy/graph"
  *
- * const workflow = Graph.build((graph) => {
- *   graph.node("MadeUp", { strength: 2 })
- * })
+ * const { workflow } = Graph.compile({ madeUp: Graph.unchecked("MadeUp", { strength: 2 }) })
  * const { source, unchecked } = Effect.runSync(GraphCodegen.generate(workflow, {}))
  *
- * String.includes(source, 'const madeUp = graph.node("MadeUp", { strength: 2 })') // => true
+ * String.includes(source, 'const madeUp = Graph.unchecked("MadeUp", { strength: 2 })') // => true
  * unchecked // => [{ nodeId: "1", classType: "MadeUp", reason: '"MadeUp" is not in the node list' }]
  * ```
  *

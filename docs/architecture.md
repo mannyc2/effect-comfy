@@ -763,7 +763,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   [workflows.md](workflows.md) describes), `EditorWorkflow` (the editor's format and its
   conversion to the API format and back, `toApi` and `fromApi`), `NodeSpec` (`/object_info` as
   specs), `PngMetadata` and `Template`.
-- `src/graph/Graph.ts`, `src/graph/NodeCodegen.ts`: the typed builder, with `Graph.validate`, the
+- `src/graph/Graph.ts`, `src/graph/NodeCodegen.ts`: writing a workflow by calling node classes
+  (`Graph.compile`) and changing one with the typed builder (`Graph.build`), with `Graph.validate`, the
   offline check of any API workflow against node classes, `Graph.toSchema`, an Effect Schema of the
   values an input or a node class takes (for a form or an API that fills them in), and the
   generator behind `comfy codegen` (layer 2 in [workflows.md](workflows.md)). `NodeCodegen` builds
@@ -774,7 +775,7 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   there is not. `sync` writes the module through Effect's `FileSystem` when it changed, and `check`
   fails with `Outdated` or `Unreadable` when the file is not what the classes give.
   `src/graph/GraphCodegen.ts`, behind `comfy to-ts`, goes the other way: a workflow as a module of
-  `graph.add` calls against that module, which builds the same workflow, laid out as oxfmt would. It
+  calls of that module's classes, which makes the same workflow, laid out as oxfmt would. It
   shares the names of the classes and their outputs with `NodeCodegen` through
   `src/graph/internal/nodeModule.ts`. `test/recorded/GalleryCode.test.ts` writes every template in
   the recorded galleries as code, type-checks and formats it, and builds each back to its workflow.

@@ -1,7 +1,7 @@
 /**
  * A short hash of text that stays the same from one version of Effect to the
  * next, for what is written down and compared later: the hashes a generated
- * node module records, and the ids `Graph.build` gives nodes by content.
+ * node module records, and the ids `Graph` gives nodes by content.
  */
 import { Array, String } from "effect"
 

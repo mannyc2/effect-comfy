@@ -1,7 +1,7 @@
 /**
  * Write the node classes your project uses, as your ComfyUI server defines
- * them, as a TypeScript module of `Graph` nodes for `Graph.build` (see
- * 03-build-a-workflow.ts).
+ * them, as a TypeScript module with a function for each, to write workflows
+ * with (see 03-build-a-workflow.ts).
  *
  *   bun run example examples/src/codegen.ts src/nodes.ts
  *
@@ -18,7 +18,7 @@ import { FetchHttpClient } from "effect/http"
 import { ComfyClient } from "effect-comfy"
 import { NodeCodegen } from "effect-comfy/graph"
 
-/** The node classes 03-build-a-workflow.ts adds. Add a class here before you use it. */
+/** The node classes 03-build-a-workflow.ts uses. Add a class here before you use it. */
 export const nodeClasses = [
   "CheckpointLoaderSimple",
   "CLIPTextEncode",

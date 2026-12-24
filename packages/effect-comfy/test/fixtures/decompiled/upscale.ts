@@ -1,20 +1,15 @@
 import { Graph } from "../../../src/graph/index.ts"
 import * as Nodes from "../nodes.ts"
 
+const [photo] = Nodes.LoadImage({ image: "cat.png" }, "Photo")
+// Not checked: the workflow leaves out "sharpen", which ImageScaleBy would send as false.
+const upscale = Graph.unchecked("ImageScaleBy", { image: photo, upscale_method: "area", scale_by: 2 }, "Upscale")
+const big = Nodes.SaveImage({ images: upscale.output(0), filename_prefix: "big" }, "Big")
+const small = Nodes.SaveImage({ images: photo, filename_prefix: "small" }, "Small")
+
 /**
  * Written by `comfy to-ts` from a ComfyUI workflow. `workflow` is the workflow
- * this builds, in ComfyUI's API format, and `outputs` its output nodes, whose
- * ids `Graph.nodeId` gives.
+ * these nodes make, in ComfyUI's API format, and `ids` the ids that the nodes
+ * given have there, to find their results in a run's outputs.
  */
-export const { workflow, result: outputs } = Graph.buildWith((graph) => {
-  const photo = graph.add(Nodes.LoadImage, { image: "cat.png" }, { title: "Photo" })
-  // Not checked: the workflow leaves out "sharpen", which graph.add would send as false.
-  const upscale = graph.node(
-    "ImageScaleBy",
-    { image: photo.IMAGE, upscale_method: "area", scale_by: 2 },
-    { title: "Upscale" }
-  )
-  const big = graph.add(Nodes.SaveImage, { images: upscale.output(0), filename_prefix: "big" }, { title: "Big" })
-  const small = graph.add(Nodes.SaveImage, { images: photo.IMAGE, filename_prefix: "small" }, { title: "Small" })
-  return { big, small }
-})
+export const { workflow, ids } = Graph.compile({ big, small })

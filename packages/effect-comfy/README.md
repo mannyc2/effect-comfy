@@ -236,13 +236,14 @@ inputs and output nodes; `Template.outputNodes` finds one of those by its title 
 `ComfySchema.imagesOf` to read the images of. `GetWorkflow`, `SaveWorkflow`, `MoveWorkflow` and `DeleteWorkflow` manage saved workflows,
 never replacing one unless asked to. `EditorWorkflow.toApi` (from `effect-comfy/workflow`)
 converts the editor's format to the API format in your own code, given the classes' `NodeSpec`s,
-and `EditorWorkflow.fromApi` converts back, laying the nodes out, so that a workflow built with
-`Graph.build` or taken from a prompt can be opened in the editor or saved with `SaveWorkflow`.
+and `EditorWorkflow.fromApi` converts back, laying the nodes out, so that a workflow written with
+`Graph` or taken from a prompt can be opened in the editor or saved with `SaveWorkflow`.
 
-`Graph.build` writes a new workflow in TypeScript, from node classes that `comfy codegen` generates
-from your server: all of them, or just those you name or your workflows use
-(`--classes`, `--from-workflows`), asked for one at a time. The compiler checks every link and
-fixed choice; `Graph.validate` and `ComfyPreflight` (below) check the rest before the workflow is
+To write a new workflow in TypeScript, call the node classes that `comfy codegen` generates from
+your server: all of them, or just those you name or your workflows use (`--classes`,
+`--from-workflows`), asked for one at a time. Each call makes a node, whose outputs go into the next
+call, by position or by name (`checkpoint.CLIP`), and `Graph.compile` makes the workflow. The
+compiler checks every link and fixed choice; `Graph.validate` and `ComfyPreflight` (below) check the rest before the workflow is
 queued. A build script can write the module itself with `NodeCodegen.fetchClasses` and
 `NodeCodegen.sync`, and fail in CI with `NodeCodegen.check` when the server's classes changed.
 
@@ -250,26 +251,29 @@ queued. A build script can write the module itself with `NodeCodegen.fetchClasse
 import { Graph } from "effect-comfy/graph"
 import * as Nodes from "./nodes.ts" // comfy codegen --out src/nodes.ts
 
-const workflow = Graph.build((graph) => {
-  const checkpoint = graph.add(Nodes.CheckpointLoaderSimple, { ckpt_name: "v1-5-pruned-emaonly.safetensors" })
-  const positive = graph.add(Nodes.CLIPTextEncode, { text: "a fox in the snow", clip: checkpoint.CLIP })
-  const negative = graph.add(Nodes.CLIPTextEncode, { text: "blurry", clip: checkpoint.CLIP })
-  const latent = graph.add(Nodes.EmptyLatentImage, { width: 768 })
-  const sampled = graph.add(Nodes.KSampler, { model: checkpoint.MODEL, positive, negative, latent_image: latent })
-  graph.add(Nodes.SaveImage, { images: graph.add(Nodes.VAEDecode, { samples: sampled, vae: checkpoint.VAE }) })
+const [model, clip, vae] = Nodes.CheckpointLoaderSimple({ ckpt_name: "v1-5-pruned-emaonly.safetensors" })
+const positive = Nodes.CLIPTextEncode({ text: "a fox in the snow", clip })
+const negative = Nodes.CLIPTextEncode({ text: "blurry", clip })
+const latent = Nodes.EmptyLatentImage({ width: 768 })
+const sampled = Nodes.KSampler({ model, positive, negative, latent_image: latent })
+
+const { workflow, ids } = Graph.compile({
+  saved: Nodes.SaveImage({ images: Nodes.VAEDecode({ samples: sampled, vae }) })
 })
 
 comfy("Run", { workflow })
 ```
 
-`Graph.buildWith` also returns what its function returns, such as the nodes that save the images, and
-`Graph.nodeId` finds them in a run's outputs. A workflow is then an ordinary function with typed
-inputs and results. Declared with Effect's `Rpc.make`, with `ComfyRpcs.RunErrors` as its error, the
+The workflow has the nodes given to `Graph.compile` and every node they read from. **Give it each node
+that saves or previews something:** no other node reads those, so one that is made and not given is left
+out, and nothing says so. Making them right there, as above, is the surest way not to forget one. `ids`
+has their ids under the same names, to find their images in a run's outputs. A workflow is then an
+ordinary function with typed inputs and results. Declared with Effect's `Rpc.make`, with `ComfyRpcs.RunErrors` as its error, the
 same function is an MCP tool through `RpcMcp` or a command through `RpcCli`
 ([example](https://github.com/mannyc2/effect-comfy/blob/main/examples/src/14-workflow-as-a-function.ts)).
 
-With `onto`, `Graph.build` adds nodes to a workflow that exists, such as one saved in the editor, whose
-nodes keep their ids. `Graph.findSingle` gives one of them with typed outputs, and
+To change a workflow that exists, such as one saved in the editor, use `Graph.build` with `onto`. It
+adds nodes one at a time, and the workflow's own keep their ids. `Graph.findSingle` gives one of them with typed outputs, and
 `graph.replaceUses` puts a node between an output and everything that reads it:
 
 ```ts
@@ -286,17 +290,17 @@ const withLora = Result.map(Graph.findSingle(saved, Nodes.CheckpointLoaderSimple
 
 `Graph.toSchema(Nodes.KSampler)` is an Effect `Schema` of the values a class takes (its links left
 out), with each input's bounds, choices and default, and `Graph.toSchema(Nodes.KSampler.inputs.steps)`
-one input's: for a form, command line flags or an HTTP API whose decoded values `graph.add` takes.
+one input's: for a form, command line flags or an HTTP API whose decoded values a call of the class takes.
 
 `comfy to-ts workflow.json` goes the other way: it writes a workflow made in the editor (either
-format, or a PNG ComfyUI saved) as such a module, one `graph.add` per node, which builds the same
-workflow (`GraphCodegen.generate` in your own code).
+format, or a PNG ComfyUI saved) as such a module, one call per node, which makes the same workflow
+(`GraphCodegen.generate` in your own code).
 
 `ApiWorkflow` (from `effect-comfy/workflow`) reads and changes a workflow in the API format, one
 built or one decoded with `ApiWorkflow.Nodes`, without changing the one it is given. `findNodes`
 and `findSingle` find nodes by class, title or a function; `followLink` follows a link to the node
 it reads from; `prune` keeps only some nodes and what they read from; `patch` sets inputs and
-titles, writing a list as `Graph.build` does; and `diff` says what changed between two workflows,
+titles, writing a list as `Graph` does; and `diff` says what changed between two workflows,
 pairing their nodes by what they are, so a renumbered workflow is unchanged. Those that can fail
 give a `Result` (`Effect.fromResult` makes it an effect):
 

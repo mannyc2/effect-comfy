@@ -599,18 +599,33 @@ export const CheckpointLoaderSimple = Graph.node("CheckpointLoaderSimple", {
 
 ```ts
 // user code
-const workflow = Graph.build((graph) => {
-  const ckpt = graph.add(Nodes.CheckpointLoaderSimple, { ckpt_name: "sd_xl_base_1.0.safetensors" })
-  const positive = graph.add(Nodes.CLIPTextEncode, { text: "a cat", clip: ckpt.CLIP })
-  const latent = graph.add(Nodes.KSampler, { model: ckpt.MODEL, positive, steps: 30 /* ... */ })
-  graph.add(
-    Nodes.SaveImage,
-    { images: graph.add(Nodes.VAEDecode, { samples: latent, vae: ckpt.VAE }), filename_prefix: "cat" },
-    { title: "Save" }
-  )
+const [model, clip, vae] = Nodes.CheckpointLoaderSimple({ ckpt_name: "sd_xl_base_1.0.safetensors" })
+const positive = Nodes.CLIPTextEncode({ text: "a cat", clip })
+const latent = Nodes.KSampler({ model, positive, steps: 30 /* ... */ })
+const image = Nodes.VAEDecode({ samples: latent, vae })
+
+const { workflow, ids } = Graph.compile({
+  saved: Nodes.SaveImage({ images: image, filename_prefix: "cat" }, "Save")
 })
 ```
 
+- **A call makes a node.** A node class is a function of the node's inputs and, optionally, its
+  title. What it returns belongs to no workflow yet, so it can be shared by several. It can be made
+  anywhere (a constant, a helper, a loop) with no builder to pass around.
+- **Outputs, by position or by name.** `const [model, clip] = loader` and `loader.CLIP` read the
+  same outputs. Positions are ComfyUI's, and taking one more than the class has is a compile error
+  where it is used. A name says more when only a later output is wanted.
+- **What `Graph.compile` leaves out.** The workflow has the nodes it is given and every node they
+  read from. A save or preview node is read by no other, so one that is made and not given is left out
+  silently. Nothing at run time can tell it from a node meant for another workflow, and the types
+  cannot see a value that was dropped, so nothing catches this. Three things make it unlikely: making
+  the save nodes in the record `compile` takes; `ids`, which has only the names in that record, so
+  reading a forgotten one's results does not compile; and TypeScript's `noUnusedLocals`, which flags a
+  save node kept in a constant and never used. In `Graph.build` a node is added as it is made, so none
+  can be forgotten.
+- **When to use `Graph.build`.** For changing a workflow rather than writing one: `onto` and
+  `replaceUses`, and also `scope` and `memo` (all below). `graph.add(Class, inputs, { title })` adds a
+  node there, checked as a call is, and called nodes can be read there too.
 - **Links are typed.** An output is an `Output<"MODEL">`; a `Graph.link("MODEL")` input accepts
   only that, `Graph.link("IMAGE", "MASK")` either, `Graph.link("*")` any. A node with one output
   can be passed directly; a node with several is not itself an output.
@@ -620,7 +635,7 @@ const workflow = Graph.build((graph) => {
   queued (below). Combos with a fixed list (samplers, schedulers) become
   string-literal unions, and their `options` keep the list as literal types, also through
   `Graph.optional`: `Graph.toSchema(Nodes.KSampler.inputs.sampler_name)` (below) takes exactly
-  the names `graph.add` does. Combos that list server files (`Graph.file`: anything with an upload
+  the names a call does. Combos that list server files (`Graph.file`: anything with an upload
   option, an empty list, or values that look like file names) become `string`, because baking a
   server's model list into types makes them stale the day a model is added. saintno's comfyui-sdk
   does the former and that is its main weakness. A file name is one with an extension
@@ -630,7 +645,7 @@ const workflow = Graph.build((graph) => {
   file names. A list of folders (the input subfolders `LoadImageDataSetFromFolder` offers) cannot
   be told from a fixed list, so it is typed by the folders the server had. A value input also takes
   an output of its type, for a value another node computes.
-- **Defaults.** An input with a default can be left out or given as `undefined`; `Graph.build`
+- **Defaults.** An input with a default can be left out or given as `undefined`; `Graph`
   sends the default, as the editor would. A default that may be `undefined`
   (`Graph.int({ default: seed })` with a `seed` read from somewhere) is none, in the types too, so
   the input must be given. A combo's default is the one the server names, or its first option when
@@ -639,14 +654,15 @@ const workflow = Graph.build((graph) => {
   socket (`forceInput`) has no default.
 - **Lists.** A list value (a palette, bounding boxes, a multiselect) is sent as
   `{ "__value__": [...] }`, as the editor sends it: ComfyUI reads a bare list as a link.
-- **Escape hatch.** `graph.node("Any Class", inputs)` adds a node without generated types and
-  returns `.output(slot)`, for a class the generated file doesn't know yet.
+- **Escape hatch.** `Graph.unchecked("Any Class", inputs, title)` makes a node without generated types
+  and returns `.output(slot)`, for a class the generated file doesn't know yet. `graph.node` adds one
+  in `Graph.build`.
 - **Names.** Class names that aren't identifiers (`Image Save|pysssss`), are reserved words
   (`delete`), or clash with another export, are exported under a sanitized name that no class
   really has and also by their real name (`Nodes["Image Save|pysssss"]`). Class names are unique
   in ComfyUI, so a flat namespace is enough. A repeated output name gets its slot (`IMAGE_1`),
   added again when another output is already called that.
-- **Dynamic inputs.** ComfyUI's V3 dynamic inputs are typed by what they expand into, and `build`
+- **Dynamic inputs.** ComfyUI's V3 dynamic inputs are typed by what they expand into, and `Graph`
   writes the dotted names ComfyUI reads:
   - An Autogrow (`Graph.autogrow(template, { names, min })`) takes a list of what its template
     takes, `images: [a, b]`, sent as `"images.image0"`, `"images.image1"`; one named from a list
@@ -667,18 +683,20 @@ const workflow = Graph.build((graph) => {
 
   The counts (`min`, `max`, a list's length) are not in the types; ComfyUI checks them.
 
-- **Ids.** `Graph.build` numbers nodes in the order they were added, as strings, and puts the
-  `title` option, or the class's display name, in `_meta.title`, so the result is also a good
-  template. `Graph.nodeId` reads a node's id from what `add` or `node` returned, or from one of its
-  outputs, also for a node with no output (a `SaveImage`), and `Graph.buildWith` returns what the
-  function given to it returns beside the workflow, to find a run's outputs by node. The `ids`
-  option names nodes otherwise: `"semantic"` by their titles (`upscale/KSampler`, a `.` written
+- **Ids.** Nodes are numbered from 1, as strings: `Graph.compile` puts each after the nodes it reads,
+  and `Graph.build` keeps the order they were added in. The title, or the class's display name, goes in
+  `_meta.title`, so the result is also a good template. `compile` returns `ids`, the id of each
+  node it was given, to find a run's outputs by node. For `build`, `Graph.nodeId` reads a node's id
+  from what `add` or `node` returned, or from one of its outputs, also for a node with no output (a
+  `SaveImage`), and `Graph.buildWith` returns what the function given to it returns beside the
+  workflow. The `ids` option of all three names nodes otherwise: `"semantic"` by their titles (`upscale/KSampler`, a `.` written
   `_`, a repeat numbered `_2`), and `"content"` by a hash of the class, title and inputs, whose
   links name the nodes they read by their hashes, so a node keeps its id when another it does not
   read is added or moved.
-- **Parts.** `graph.scope(name, (graph) => ...)` puts the titles of the nodes added in it under
-  `name` (`upscale/KSampler`), so a part added twice gives its nodes titles of their own, which a
-  template names their inputs by. `graph.memo(Class, inputs)` adds a node as `add` does, unless the
+- **Parts.** A part of a workflow is a function that takes outputs and returns outputs, and two parts
+  share a node by being given it. In `Graph.build`, `graph.scope(name, (graph) => ...)` puts the titles
+  of the nodes added in it under `name` (`upscale/KSampler`), so a part added twice gives its nodes
+  titles of their own, which a template names their inputs by. `graph.memo(Class, inputs)` adds a node as `add` does, unless the
   workflow already has one of that class with the same inputs (links that read the same output),
   which it returns: two parts that each load the same model load it once.
 - **Onto a workflow that exists.** The `onto` option adds the nodes to a workflow already there, one
@@ -730,12 +748,12 @@ so the generated types never become the only check.
 ```sh
 comfy to-ts workflow.json --out src/workflow.ts           # beside the src/nodes.ts codegen wrote
 comfy to-ts output.png --nodes ../nodes.ts --out src/workflows/fox.ts
-comfy to-ts workflow.json --omit-defaults                 # shorter: leaves out values equal to defaults
+comfy to-ts workflow.json --omit-defaults                 # more of it checked, and its defaults filled in
 comfy to-ts workflow.json --object-info object_info.json  # then no server
 ```
 
-A workflow made in the editor becomes a module that builds it with `Graph`, to change it and give
-it parameters in code. The command reads the file as `run` does (the API format, the editor's
+A workflow made in the editor becomes a module that calls its node classes, to change it and give it
+parameters in code. The command reads the file as `run` does (the API format, the editor's
 format, or a PNG ComfyUI saved), converts the editor's format with `EditorWorkflow.toApi` as
 `convert` does, takes the classes from `--object-info` or from `GetObjectInfo` for just the classes
 the workflow uses, and prints the module (`GraphCodegen.generate`) or writes it to `--out`.
@@ -746,47 +764,45 @@ the workflow uses, and prints the module (`GraphCodegen.generate`) or writes it 
 import { Graph } from "effect-comfy/graph"
 import * as Nodes from "./nodes.ts"
 
-export const { workflow, result: outputs } = Graph.buildWith((graph) => {
-  const checkpointLoaderSimple = graph.add(Nodes.CheckpointLoaderSimple, {
-    ckpt_name: "v1-5-pruned-emaonly.safetensors"
-  })
-  const positive = graph.add(
-    Nodes.CLIPTextEncode,
-    { text: "a cat in a hat", clip: checkpointLoaderSimple.CLIP },
-    { title: "Positive" }
-  )
-  // ...
-  const saveImage = graph.add(Nodes.SaveImage, { images: vaeDecode, filename_prefix: "ComfyUI" })
-  return { saveImage }
-})
+const [model, clip, vae] = Nodes.CheckpointLoaderSimple({ ckpt_name: "v1-5-pruned-emaonly.safetensors" })
+const positive = Nodes.CLIPTextEncode({ text: "a cat in a hat", clip }, "Positive")
+// ...
+const saveImage = Nodes.SaveImage({ images: vaeDecode })
+
+export const { workflow, ids } = Graph.compile({ saveImage })
 ```
 
 - **Order and names.** One statement per node, after the nodes it reads from and otherwise in the
   workflow's order. A constant is named after the node's title when it has its own, else its
   class, in camelCase (`kSampler`, `positive`), cut to 40 characters, and numbered when taken
-  (`loadImage2`) or when it would be a reserved word or one of the module's own names. A class
+  (`loadImage2`) or when it would be a reserved word or one of the module's own names. A node with
+  several outputs, of which the workflow reads the first ones, gives each a constant named after the
+  output (`const [model, clip, vae]`). A class
   whose name is no identifier is read by its real name (`Nodes["Image Save|pysssss"]`), as the
   node module exports it.
-- **Inputs.** A link reads its source's output by name (`checkpointLoaderSimple.CLIP`), or the
-  source itself when it has one output. A list is written as the list, which `Graph` sends as
+- **Inputs.** A link reads its source's output by its constant (`clip`), by name
+  (`loadImage.MASK`), or as the source itself when it has one output. A value equal to its input's
+  default is left out, as `Graph` sends the default. A list is written as the list, which `Graph` sends as
   `{ "__value__": [...] }`, and a whole number past 2^53 as all the digits of the value it holds
   (the shortest text that reads back as it has digits it does not hold).
   Dynamic inputs are written as `Graph` takes them: an Autogrow's copies as a list (a hole for a
   copy the workflow skips) or by name, a DynamicCombo's option as `{ key: { ...its inputs } }` or
   the key alone, a DynamicGroup's rows as a list of objects.
-- **The same workflow.** The module builds the workflow it was written from, up to the ids,
-  which `Graph.build` numbers from 1 in statement order: the same classes, inputs and titles. A
+- **Nothing is left out.** `Graph.compile` is given every node that saves or previews something, and
+  every node that nothing reads.
+- **The same workflow.** The module makes the workflow it was written from, up to the ids,
+  which `Graph.compile` numbers from 1: the same classes, inputs and titles. A
   title the class would give is left out. `GraphCodegen.test.ts` checks this against every
   template in the recorded galleries (`test/recorded/GalleryCode.test.ts`), whose modules also
   type-check against the full node module and are as oxfmt lays them out.
-- **Nodes it cannot check.** A node is written with `graph.add` only when `add` takes and sends
-  exactly what the node holds. Otherwise it is written with `graph.node("Class", { ... })`, which
+- **Nodes it cannot check.** A node is written as a call of its class only when the class takes and
+  sends exactly what the node holds. Otherwise it is written with `Graph.unchecked("Class", { ... })`, which
   checks nothing, under a comment saying why, and the command prints a line for it on stderr: a
   class the node list lacks, an input the class does not declare (kept, since a node of a class
   that accepts any input, or an older version of the class, may read it), a value or link its type does not take, a required
-  input left out, or an input with a default the node leaves out, since `add` would send the
-  default. `--omit-defaults` writes those with `add`, and leaves out every value equal to its
-  default: the code is shorter, and the workflow it builds holds every default.
+  input left out, or an input with a default the node leaves out, since the class would send the
+  default. `--omit-defaults` writes those last ones as calls too: more of the code is checked, and the
+  workflow it makes holds defaults the one it was written from leaves out.
 - **What it does not keep.** `_meta` keys other than the title, and the node ids. `Graph` always
   writes a title, so a node without one gets its class's display name.
 - **What it refuses.** A link to a node or output the workflow lacks, a list that is not a link
@@ -813,11 +829,11 @@ each with the input's path, for a form to show beside it. The schema says what t
 
 An input that is optional, has a default, or may have one (its type is `number | undefined`), is an
 optional key. A default is an annotation
-(`Schema.toJsonSchemaDocument` writes it as `default`), not filled in on decoding: `Graph.build`
+(`Schema.toJsonSchemaDocument` writes it as `default`), not filled in on decoding: `Graph`
 sends a missing value's default, as ComfyUI's editor does. A key the struct does not name is
 dropped, not refused (Effect's default), so a form's own fields do not fail it. A decoded struct is
-what `graph.add` takes for those inputs, links left to the caller, but for a DynamicCombo option
-that adds a required link: the schema takes its key alone, where `add` wants the link too. An
+what a call of the class takes for those inputs, links left to the caller, but for a DynamicCombo option
+that adds a required link: the schema takes its key alone, where the call wants the link too. An
 `opaque` input takes no value either, as no schema can tell what it would be. Numbers are checked as `NodeSpec.valueSchema` checks them (both use
 `src/internal/numbers.ts`), but from the generated classes rather than the server's definitions,
 so it runs offline.
@@ -827,7 +843,7 @@ so it runs offline.
 Two checks find what ComfyUI would refuse before a workflow is queued, each reporting every
 problem at once, node by node, as a tagged union with a sentence for each (`describeProblem`):
 
-- **Offline.** `Graph.validate(workflow, Nodes)` checks any API workflow (one `Graph.build` made,
+- **Offline.** `Graph.validate(workflow, Nodes)` checks any API workflow (one `Graph` made,
   or one exported from the editor) against node classes: the module `comfy codegen` wrote, as
   imported (`generatedFrom` is skipped), or any record of `Graph.node` classes. It is pure: no
   server, no effect, so a test or a build step can run it. It returns `Graph.Problem`s.
@@ -1110,7 +1126,7 @@ server without the templates package has an empty gallery.
 
 ### Converting the API format to the editor format
 
-The reverse, for a workflow built with `Graph.build`, taken from a prompt ComfyUI ran or read from
+The reverse, for a workflow written with `Graph`, taken from a prompt ComfyUI ran or read from
 a PNG's `prompt` chunk, to open in the editor or save with `SaveWorkflow`:
 
 ```ts
@@ -1216,7 +1232,7 @@ and save needs checking in a real editor **(inferred from the schema's `passthro
 Code that builds a workflow, or receives one, reads and changes it before it runs: the test that
 checks a built graph, the tool that sets a seed, the console that shows what changed between two
 runs. `ApiWorkflow` holds that next to the format's schemas, as pure functions over `Nodes` (a
-workflow whose every entry is an `ApiNode`, which `Graph.build` gives and `ApiWorkflow.Nodes`
+workflow whose every entry is an `ApiNode`, which `Graph` gives and `ApiWorkflow.Nodes`
 decodes). None changes the workflow it is given, and each keeps the workflow's order.
 
 ```ts
@@ -1238,7 +1254,7 @@ ApiWorkflow.diff(before, after) // { paired, changed, added, removed }
 - **`prune` keeps what ComfyUI would run** for the nodes kept: the nodes they read from, through any
   number of links (`partial_execution_targets` does the same on the server). Build one large
   workflow, then keep the outputs a run wants.
-- **`patch` writes values as `Graph.build` does.** ComfyUI reads any list as a link, so an
+- **`patch` writes values as `Graph` does.** ComfyUI reads any list as a link, so an
   `[id, slot]` pair is set as a link and any other list is sent as `{ "__value__": [...] }`. An
   input given as `undefined` is removed, and a set input keeps its place.
 - **`diff` pairs nodes by what they are, not by id,** so a workflow renumbered, or built with

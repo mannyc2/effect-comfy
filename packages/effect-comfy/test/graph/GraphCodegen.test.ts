@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Array, Effect, Option, Record, Schema, String } from "effect"
-import { Graph, GraphCodegen, NodeCodegen } from "../../src/graph/index.ts"
+import { GraphCodegen, NodeCodegen } from "../../src/graph/index.ts"
 import { ApiWorkflow, NodeSpec } from "../../src/workflow/index.ts"
 import { objectInfo, txt2img, upscale } from "../../src/testing/Samples.ts"
 import * as DynamicNodes from "../fixtures/decompiled/dynamic/nodes.ts"
@@ -29,7 +29,7 @@ const dataUrl = (source: string) => `data:text/javascript,${encodeURIComponent(s
 
 const Built = Schema.Struct({
   workflow: Schema.Record(Schema.String, ApiWorkflow.ApiNode),
-  outputs: Schema.Record(Schema.String, Schema.Unknown)
+  ids: Schema.Record(Schema.String, Schema.String)
 })
 
 // Runs a generated module as Node does, with `Graph` from this package.
@@ -55,9 +55,13 @@ const rebuild = Effect.fnUntraced(function* (
   return { ...generated, ...built }
 })
 
-// The names a module binds its nodes to, in the order it adds them.
+// The names a module binds its nodes to, or the list of their outputs' names,
+// in the order it makes them.
 const boundNames = (source: string): ReadonlyArray<string> =>
-  Array.map(Array.fromIterable(String.matchAll(source, /^ {2}const (\S+) = /gmu)), ([, name]) => name ?? "")
+  Array.map(Array.fromIterable(String.matchAll(source, /^const (.+?) = /gmu)), ([, name]) => name ?? "")
+
+// A node of a class that takes one output.
+const taking = (...link: readonly [source: string, slot: number]) => ({ class_type: "Take", inputs: { it: link } })
 
 describe("GraphCodegen", () => {
   it.effect("writes a node a statement, after the nodes it reads and otherwise in the workflow's order", () =>
@@ -65,7 +69,7 @@ describe("GraphCodegen", () => {
       const { source } = yield* GraphCodegen.generate(yield* sampleTxt2img, yield* samples)
       // The sampler, node 3, reads nodes 4 to 7.
       assert.deepStrictEqual(boundNames(source), [
-        "checkpointLoaderSimple",
+        "[model, clip, vae]",
         "emptyLatentImage",
         "positive",
         "negative",
@@ -73,52 +77,78 @@ describe("GraphCodegen", () => {
         "vaeDecode",
         "saveImage"
       ])
-      assert.include(source, 'import { Graph } from "effect-comfy/graph"')
-      assert.include(source, 'import * as Nodes from "./nodes.ts"')
-      assert.include(source, "export const { workflow, result: outputs } = Graph.buildWith((graph) => {")
-      assert.include(source, "  return { saveImage }\n})\n")
+      assert.isTrue(
+        String.startsWith(source, 'import { Graph } from "effect-comfy/graph"\nimport * as Nodes from "./nodes.ts"\n\n')
+      )
+      assert.isTrue(String.endsWith(source, "export const { workflow, ids } = Graph.compile({ saveImage })\n"))
     })
   )
 
-  it.effect("links to an output by the name its handle gives it, or to a handle of one output", () =>
+  it.effect("links to an output by its name in the list of them, or to a node of one output", () =>
     Effect.gen(function* () {
       const { source } = yield* GraphCodegen.generate(yield* sampleTxt2img, yield* samples)
-      // A sampler's prompts are handles of one output, as are the variables named after them.
-      assert.include(source, "    positive,\n    negative,\n    latent_image: emptyLatentImage,\n")
-      assert.include(source, "    model: checkpointLoaderSimple.MODEL,\n")
+      // A sampler's prompts are nodes of one output, as are the variables named after them.
       assert.include(
         source,
-        "  const vaeDecode = graph.add(Nodes.VAEDecode, { samples: kSampler, vae: checkpointLoaderSimple.VAE })"
+        "Nodes.KSampler({ model, seed: 156680208700286, positive, negative, latent_image: emptyLatentImage })"
       )
+      assert.include(source, "const vaeDecode = Nodes.VAEDecode({ samples: kSampler, vae })")
+    })
+  )
+
+  it.effect("names a node rather than its outputs when those read are not its first, or it is compiled itself", () =>
+    Effect.gen(function* () {
+      const specs = yield* specsOf({
+        Split: { input: { required: {} }, output: ["IMAGE", "MASK", "INT"], name: "Split" },
+        Both: { input: { required: {} }, output: ["IMAGE", "MASK"], name: "Both", output_node: true },
+        Take: { input: { required: { it: ["*", {}] } }, output: [], name: "Take", output_node: true }
+      })
+      const workflow: Record<string, ApiWorkflow.ApiNode> = {
+        "1": { class_type: "Split", inputs: {} },
+        "2": { class_type: "Split", inputs: {} },
+        "3": { class_type: "Both", inputs: {} },
+        "4": taking("1", 1),
+        "5": taking("2", 0),
+        "6": taking("2", 1),
+        "7": taking("3", 0)
+      }
+      const { ids, source, workflow: built } = yield* rebuild(workflow, specs)
+      assert.deepStrictEqual(Array.take(boundNames(source), 3), ["split", "[image, mask]", "both"])
+      assert.include(source, "Nodes.Take({ it: split.MASK })")
+      assert.include(source, "Nodes.Take({ it: mask })")
+      assert.include(source, "Nodes.Take({ it: both.IMAGE })")
+      assert.deepStrictEqual(Record.keys(ids), ["both", "take", "take2", "take3", "take4"])
+      assert.strictEqual(Record.size(built), 7)
     })
   )
 
   it.effect("keeps a title that is not its class's, and builds the workflow it was written from", () =>
     Effect.gen(function* () {
       const { source, unchecked, workflow } = yield* rebuild(yield* sampleTxt2img, yield* samples)
-      assert.include(source, '{ title: "Negative" }')
-      assert.notInclude(source, '{ title: "KSampler" }')
+      assert.include(source, 'Nodes.CLIPTextEncode({ text: "blurry", clip }, "Negative")')
+      assert.notInclude(source, '"KSampler"')
       assert.deepStrictEqual(unchecked, [])
       assert.deepStrictEqual(canonical(workflow), canonical(yield* sampleTxt2img))
     })
   )
 
-  it.effect("writes a node that no node reads, and that is no output node, without a name", () =>
+  it.effect("compiles a node that no node reads, though it is no output node, as the workflow has it", () =>
     Effect.gen(function* () {
       const { source } = yield* GraphCodegen.generate(
         { "1": { class_type: "LoadImage", inputs: { image: "cat.png" }, _meta: { title: "Load Image" } } },
         yield* samples
       )
-      assert.include(source, '  graph.add(Nodes.LoadImage, { image: "cat.png" })\n  return {}\n')
+      assert.include(source, 'const loadImage = Nodes.LoadImage({ image: "cat.png" })\n')
+      assert.include(source, "Graph.compile({ loadImage })")
     })
   )
 
-  it.effect("writes an empty workflow as a function that adds nothing", () =>
+  it.effect("writes an empty workflow as one of no nodes", () =>
     Effect.gen(function* () {
       const { source, workflow } = yield* rebuild({}, yield* samples)
       // It imports nothing it does not use.
       assert.notInclude(source, "import * as Nodes")
-      assert.include(source, "Graph.buildWith(() => ({}))")
+      assert.include(source, "Graph.compile({})")
       assert.deepStrictEqual(workflow, {})
     })
   )
@@ -132,14 +162,13 @@ describe("GraphCodegen", () => {
       })
       assert.include(source, 'import { Graph } from "../graph.ts"')
       assert.include(source, 'import * as Nodes from "./comfy/nodes.ts"')
-      assert.include(source, "export const { workflow: txt2img, result: outputs } = Graph.buildWith(")
+      assert.include(source, "export const { workflow: txt2img, ids } = Graph.compile(")
       assert.include(source, "`txt2img` is the workflow")
     })
   )
 })
 
-// Nodes of a class the specs lack that no node reads are output nodes, which
-// the module names and returns.
+// Nodes of a class the specs lack, which the module names after their titles.
 const titled = (titles: ReadonlyArray<string>): Record<string, ApiWorkflow.ApiNode> =>
   Record.fromEntries(
     Array.map(titles, (title, index) => [`${index + 1}`, { class_type: "Note", inputs: {}, _meta: { title } }])
@@ -163,20 +192,21 @@ describe("GraphCodegen names", () => {
     })
   )
 
-  it.effect("never takes a reserved word, the builder's or the exports' names, or a leading digit", () =>
+  it.effect("never takes a reserved word, the exports' names or CommonJS's, or a leading digit", () =>
     Effect.gen(function* () {
       const { source } = yield* GraphCodegen.generate(
-        titled(["delete", "graph", "workflow", "outputs", "3D model", "Graph", "Nodes"]),
+        titled(["delete", "graph", "workflow", "ids", "3D model", "Graph", "Nodes", "exports"]),
         {}
       )
       assert.deepStrictEqual(boundNames(source), [
         "delete2",
-        "graph2",
+        "graph",
         "workflow2",
-        "outputs2",
+        "ids2",
         "_3DModel",
-        "graph3",
-        "nodes"
+        "graph2",
+        "nodes",
+        "exports2"
       ])
     })
   )
@@ -232,10 +262,10 @@ describe("GraphCodegen names", () => {
       }
       const loadImage = Record.filter(yield* samples, (_, name) => name === "LoadImage")
       const built = yield* rebuild(workflow, { ...specs, ...loadImage })
-      assert.include(built.source, 'graph.add(Nodes["Image Save|pysssss"], { image: loadImage.IMAGE })')
-      assert.include(built.source, "graph.add(Nodes.delete, { image: loadImage.IMAGE })")
-      assert.include(built.source, "graph.add(Nodes.generatedFrom1, { image: loadImage.IMAGE })")
-      assert.include(built.source, `graph.add(Nodes['a"b'], { image: loadImage.IMAGE })`)
+      assert.include(built.source, 'Nodes["Image Save|pysssss"]({ image })')
+      assert.include(built.source, "Nodes.delete({ image })")
+      assert.include(built.source, "Nodes.generatedFrom1({ image })")
+      assert.include(built.source, `Nodes['a"b']({ image })`)
       assert.deepStrictEqual(built.unchecked, [])
       assert.deepStrictEqual(canonical(built.workflow), canonical(workflow))
       assert.deepStrictEqual(canonical(built.workflow), canonical(workflow))
@@ -257,7 +287,7 @@ describe("GraphCodegen values", () => {
         "1": { class_type: "VAELoader", inputs: { vae_name: "made-up.safetensors" }, _meta: { title: "VAELoader" } }
       }
       const built = yield* rebuild(workflow, specs)
-      assert.include(built.source, 'graph.add(Nodes.VAELoader, { vae_name: "made-up.safetensors" })')
+      assert.include(built.source, 'Nodes.VAELoader({ vae_name: "made-up.safetensors" })')
       assert.deepStrictEqual(built.unchecked, [])
       assert.deepStrictEqual(canonical(built.workflow), canonical(workflow))
     })
@@ -285,10 +315,10 @@ describe("GraphCodegen values", () => {
       }
       const built = yield* rebuild(workflow, {})
       // The formatter breaks a list of several lists of more than one item.
-      assert.include(built.source, "    points: [\n      [0, 0],\n      [0.5, 0.6],\n      [1, 1]\n    ],\n")
-      assert.include(built.source, "    sizes: [512, 768],\n")
-      assert.include(built.source, '    settings: { mode: "fast", steps: [1, 2] },\n')
-      assert.include(built.source, "    nothing: null\n")
+      assert.include(built.source, "  points: [\n    [0, 0],\n    [0.5, 0.6],\n    [1, 1]\n  ],\n")
+      assert.include(built.source, "  sizes: [512, 768],\n")
+      assert.include(built.source, '  settings: { mode: "fast", steps: [1, 2] },\n')
+      assert.include(built.source, "  nothing: null\n")
       assert.deepStrictEqual(canonical(built.workflow), canonical(workflow))
     })
   )
@@ -326,7 +356,7 @@ describe("GraphCodegen values", () => {
 })
 
 describe("GraphCodegen classes it cannot check", () => {
-  it.effect("writes a class the specs lack with graph.node, reading its outputs by slot", () =>
+  it.effect("writes a class the specs lack with Graph.unchecked, reading its outputs by slot", () =>
     Effect.gen(function* () {
       const workflow: Record<string, ApiWorkflow.ApiNode> = {
         "1": { class_type: "MadeUp", inputs: { strength: 2 }, _meta: { title: "Made Up" } },
@@ -335,13 +365,13 @@ describe("GraphCodegen classes it cannot check", () => {
       const built = yield* rebuild(workflow, yield* samples)
       assert.include(
         built.source,
-        '  // Not checked: "MadeUp" is not in the node list.\n  const madeUp = graph.node("MadeUp", { strength: 2 }, { title: "Made Up" })\n'
+        '\n// Not checked: "MadeUp" is not in the node list.\nconst madeUp = Graph.unchecked("MadeUp", { strength: 2 }, "Made Up")\n'
       )
       assert.include(built.source, "images: madeUp.output(1)")
       assert.deepStrictEqual(built.unchecked, [
         { nodeId: "1", classType: "MadeUp", reason: '"MadeUp" is not in the node list' }
       ])
-      assert.deepStrictEqual(Record.keys(built.outputs), ["save"])
+      assert.deepStrictEqual(built.ids, { save: "2" })
       assert.deepStrictEqual(canonical(built.workflow), canonical(workflow))
     })
   )
@@ -360,7 +390,7 @@ describe("GraphCodegen classes it cannot check", () => {
           assert.strictEqual(unchecked.length, 1)
           assert.strictEqual(workflow["1"]?.class_type, classType)
           assert.notInclude(source, "\r")
-          assert.include(source, "\n  // throw 1 //")
+          assert.include(source, "\n// throw 1 //")
         })
       )
     })
@@ -373,8 +403,8 @@ describe("GraphCodegen classes it cannot check", () => {
         {},
         { name: "my\u200Dflow" }
       )
-      assert.include(source, "const loadImage = graph.node(")
-      assert.include(source, "workflow: my_flow, result: outputs")
+      assert.include(source, "const loadImage = Graph.unchecked(")
+      assert.include(source, "workflow: my_flow, ids }")
       assert.notInclude(source, "\u200D")
     })
   )
@@ -388,7 +418,7 @@ describe("GraphCodegen classes it cannot check", () => {
     })
   )
 
-  it.effect("writes with graph.node, and says why, a node add would not take or send as it is", () =>
+  it.effect("writes with Graph.unchecked, and says why, a node its class would not take or send as it is", () =>
     Effect.gen(function* () {
       const loader = {
         class_type: "CheckpointLoaderSimple",
@@ -414,7 +444,7 @@ describe("GraphCodegen classes it cannot check", () => {
         ],
         [
           { class_type: "EmptyLatentImage", inputs: { height: 512, batch_size: 1 } },
-          'the workflow leaves out "width", which graph.add would send as 512'
+          'the workflow leaves out "width", which EmptyLatentImage would send as 512'
         ]
       ]
       for (const [node, reason] of cases) {
@@ -425,25 +455,35 @@ describe("GraphCodegen classes it cannot check", () => {
         const built = yield* rebuild(workflow, yield* samples)
         assert.deepStrictEqual(built.unchecked, [{ nodeId: "1", classType: node.class_type, reason }])
         assert.include(built.source, `// Not checked: ${reason}.\n`)
-        assert.include(built.source, `graph.node("${node.class_type}", `)
+        assert.include(built.source, `Graph.unchecked("${node.class_type}", `)
         assert.deepStrictEqual(canonical(built.workflow), canonical(workflow))
       }
     })
   )
 
-  it.effect("with omitDefaults, leaves out a value add sends anyway, and lets add send one left out", () =>
+  it.effect("leaves out a value the class sends anyway, and with omitDefaults lets it send one left out", () =>
     Effect.gen(function* () {
+      const workflow: Record<string, ApiWorkflow.ApiNode> = {
+        "1": { class_type: "EmptyLatentImage", inputs: { width: 512, height: 768, batch_size: 1 } },
+        "2": { class_type: "EmptyLatentImage", inputs: { width: 512, height: 512, batch_size: 1 } }
+      }
+      const exact = yield* rebuild(workflow, yield* samples)
+      assert.include(exact.source, "Nodes.EmptyLatentImage({ height: 768 })\n")
+      assert.include(exact.source, "Nodes.EmptyLatentImage()\n")
+      assert.deepStrictEqual(
+        Array.map(Record.values(exact.workflow), (node) => node.inputs),
+        Array.map(Record.values(workflow), (node) => node.inputs)
+      )
+
       const built = yield* rebuild(yield* sampleUpscale, yield* samples, { omitDefaults: true })
       assert.deepStrictEqual(built.unchecked, [])
-      assert.include(built.source, "  const upscale = graph.add(\n    Nodes.ImageScaleBy,\n")
+      assert.include(built.source, "const upscale = Nodes.ImageScaleBy({ image: photo, ")
       // The workflow it builds holds the default `sharpen` sends.
       const scaled = Array.filter(Record.values(built.workflow), (node) => node.class_type === "ImageScaleBy")
       assert.deepStrictEqual(
         Array.map(scaled, (node) => node.inputs),
         [{ image: ["1", 0], upscale_method: "area", scale_by: 2, sharpen: false }]
       )
-      const latent = yield* GraphCodegen.generate(yield* sampleTxt2img, yield* samples, { omitDefaults: true })
-      assert.include(latent.source, "  const emptyLatentImage = graph.add(Nodes.EmptyLatentImage, {})\n")
     })
   )
 })
@@ -759,16 +799,10 @@ describe("GraphCodegen fixtures as code", () => {
     })
   )
 
-  it("return their output nodes, whose ids Graph.nodeId gives", () => {
-    assert.deepStrictEqual(Record.keys(Txt2img.outputs), ["saveImage"])
-    assert.deepStrictEqual(
-      classOf(Txt2img.workflow, Graph.nodeId(Txt2img.outputs.saveImage)),
-      Option.some(["SaveImage", "Save Image"])
-    )
-    assert.deepStrictEqual(
-      classOf(Upscale.workflow, Graph.nodeId(Upscale.outputs.small)),
-      Option.some(["SaveImage", "Small"])
-    )
-    assert.deepStrictEqual(Record.keys(Dynamic.outputs), ["savePNG", "saveWebP", "upscaleCustom"])
+  it("give the ids of the nodes no node reads", () => {
+    assert.deepStrictEqual(Record.keys(Txt2img.ids), ["saveImage"])
+    assert.deepStrictEqual(classOf(Txt2img.workflow, Txt2img.ids.saveImage), Option.some(["SaveImage", "Save Image"]))
+    assert.deepStrictEqual(classOf(Upscale.workflow, Upscale.ids.small), Option.some(["SaveImage", "Small"]))
+    assert.deepStrictEqual(Record.keys(Dynamic.ids), ["loraStack", "savePNG", "saveWebP", "upscaleCustom"])
   })
 })

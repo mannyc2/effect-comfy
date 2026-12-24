@@ -7,7 +7,8 @@ The list should only shrink.
 - `apps/cli/src/main.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: the composition root picks Node's HTTP server
 - `apps/cli/test/nodeServer.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: NodeHttpServer.layer takes Node's createServer
 - `examples/src/07-share-comfyui.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: the example picks Node's HTTP server, as an app would
-- `packages/effect-comfy/src/graph/Graph.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: the entries above are Handle<O>'s, which TypeScript cannot follow through a mapped tuple
+- `packages/effect-comfy/src/graph/Graph.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: the properties above are NodeOutputs<O>'s, which TypeScript cannot follow through a mapped tuple
+- `packages/effect-comfy/src/graph/Graph.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: an id for each node given and none for `undefined`, which TypeScript cannot follow through `Record.map`
 - `packages/effect-comfy/src/internal/erasedRpc.ts`, `oxlint-disable-next-line typescript/no-unnecessary-type-parameters`: `_Two` keeps `comfy<Tag>` meaning Effect's signature
 - `packages/effect-comfy/src/internal/erasedRpc.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: the flat client is called with tags and payloads taken from the same group
 - `packages/effect-comfy/src/internal/erasedRpc.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: `call` answers each of the group's procedures with what its schemas declare, or with another client's answer to it
@@ -35,6 +36,23 @@ The list should only shrink.
 - `packages/effect-comfy/test/eval/Eval.types.test.ts`, `@ts-expect-error`: no scorer gives `word`
 - `packages/effect-comfy/test/eval/Eval.types.test.ts`, `@ts-expect-error`: the step must be told which style
 - `packages/effect-comfy/test/eval/Eval.types.test.ts`, `@ts-expect-error`: the report has no arm `v7`
+- `packages/effect-comfy/test/graph/Graph.compile.test.ts`, `@ts-expect-error`: a MODEL output does not go where CLIP goes
+- `packages/effect-comfy/test/graph/Graph.compile.test.ts`, `@ts-expect-error`: a loader has no fourth output
+- `packages/effect-comfy/test/graph/Graph.compile.test.ts`, `@ts-expect-error`: `text` has no default, so it must be given
+- `packages/effect-comfy/test/graph/Graph.compile.test.ts`, `@ts-expect-error`: nor can both be left out
+- `packages/effect-comfy/test/graph/Graph.compile.test.ts`, `@ts-expect-error`: not one of the upscale methods
+- `packages/effect-comfy/test/graph/Graph.compile.test.ts`, `@ts-expect-error`: a node with two outputs is not itself an output
+- `packages/effect-comfy/test/graph/Graph.compile.test.ts`, `@ts-expect-error`: ImageScaleBy has no input called scale
+- `packages/effect-comfy/test/graph/Graph.compile.test.ts`, `@ts-expect-error`: a class is not a node until it is called
+- `packages/effect-comfy/test/graph/Graph.compile.test.ts`, `@ts-expect-error`: a node is no list of its outputs
+- `packages/effect-comfy/test/graph/Graph.compile.test.ts`, `@ts-expect-error`: the nodes are given by name
+- `packages/effect-comfy/test/graph/Graph.compile.test.ts`, `@ts-expect-error`: nor is a node with one output taken for its names
+- `packages/effect-comfy/test/graph/Graph.compile.test.ts`, `@ts-expect-error`: an output is not a node
+- `packages/effect-comfy/test/graph/Graph.compile.test.ts`, `@ts-expect-error`: a class is not a node until it is called
+- `packages/effect-comfy/test/graph/Graph.compile.test.ts`, `@ts-expect-error`: a node that was not given has no id, which is how a forgotten one shows
+- `packages/effect-comfy/test/graph/Graph.compile.test.ts`, `@ts-expect-error`: a called node has no id of its own
+- `packages/effect-comfy/test/graph/Graph.compile.test.ts`, `@ts-expect-error`: one with an output does not either
+- `packages/effect-comfy/test/graph/Graph.compile.test.ts`, `@ts-expect-error`: a MODEL output does not go where CLIP goes, called or added
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a MODEL output does not go where CLIP goes
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: `text` has no default, so it must be given
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: not one of the upscale methods

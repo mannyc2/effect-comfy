@@ -48,32 +48,33 @@ export const Portrait = Schema.Struct({
 export const portrait = Effect.fn("portrait")(function* (input: typeof PortraitInput.Type) {
   const comfy = yield* ComfyClient.ComfyClient
 
-  // `buildWith` returns what its function returns beside the workflow: here
-  // the nodes whose images the caller wants.
-  const { result, workflow } = Graph.buildWith((graph) => {
-    const checkpoint = graph.add(Nodes.CheckpointLoaderSimple, { ckpt_name: "v1-5-pruned-emaonly.safetensors" })
-    const sampled = graph.add(Nodes.KSampler, {
-      model: checkpoint.MODEL,
-      positive: graph.add(Nodes.CLIPTextEncode, { text: input.prompt, clip: checkpoint.CLIP }),
-      negative: graph.add(Nodes.CLIPTextEncode, { text: "blurry, deformed", clip: checkpoint.CLIP }),
-      latent_image: graph.add(Nodes.EmptyLatentImage, {}),
-      steps: input.steps
-    })
-    const image = graph.add(Nodes.VAEDecode, { samples: sampled, vae: checkpoint.VAE })
-    const saved = graph.add(Nodes.SaveImage, { images: image, filename_prefix: "portrait" })
-    if (input.upscale === undefined) {
-      return [saved]
-    }
-    const larger = graph.add(Nodes.ImageScaleBy, { image, scale_by: input.upscale, upscale_method: "bilinear" })
-    return [saved, graph.add(Nodes.SaveImage, { images: larger, filename_prefix: "portrait-large" })]
+  const [model, clip, vae] = Nodes.CheckpointLoaderSimple({ ckpt_name: "v1-5-pruned-emaonly.safetensors" })
+  const sampled = Nodes.KSampler({
+    model,
+    positive: Nodes.CLIPTextEncode({ text: input.prompt, clip }),
+    negative: Nodes.CLIPTextEncode({ text: "blurry, deformed", clip }),
+    latent_image: Nodes.EmptyLatentImage(),
+    steps: input.steps
+  })
+  const image = Nodes.VAEDecode({ samples: sampled, vae })
+  const { ids, workflow } = Graph.compile({
+    images: Nodes.SaveImage({ images: image, filename_prefix: "portrait" }),
+    larger:
+      input.upscale === undefined
+        ? undefined
+        : Nodes.SaveImage({
+            images: Nodes.ImageScaleBy({ image, scale_by: input.upscale, upscale_method: "bilinear" }),
+            filename_prefix: "portrait-large"
+          })
   })
 
   const outputs = yield* ComfySchema.outputsOf(comfy("Run", { workflow }))
-  // `nodeId` names the node in the outputs, so no id is written by hand.
-  const [images = [], larger = []] = Array.map(result, (node) =>
-    ComfySchema.imagesOf(outputs, { nodeId: Graph.nodeId(node) })
-  )
-  return { images, larger }
+  // `ids` has the id of each node under the name it was given, so no id is
+  // written by hand. A node left out has none, and made no images.
+  return {
+    images: ComfySchema.imagesOf(outputs, { nodeId: ids.images }),
+    larger: ids.larger === undefined ? [] : ComfySchema.imagesOf(outputs, { nodeId: ids.larger })
+  }
 })
 
 /**

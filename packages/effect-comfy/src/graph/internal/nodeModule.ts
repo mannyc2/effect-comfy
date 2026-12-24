@@ -2,7 +2,7 @@
  * What `NodeCodegen` writes for each class, which `GraphCodegen` reads back
  * so the code it writes compiles against that module: the name each class is
  * exported under, the names its handle gives its outputs, the default each
- * input sends and whether `Graph.build` lets it be left out. Both read them
+ * input sends and whether `Graph` lets it be left out. Both read them
  * here, so the two cannot disagree.
  */
 import { Array, Codegen, Order, Predicate, Record, Result, String } from "effect"
@@ -258,7 +258,7 @@ const requiredField = (slot: InputSlot): boolean =>
   ownRequirement(slot.spec) ? !InputSpec.guards.Dynamic(slot.spec) : slot.required
 
 /**
- * Whether `Graph.build` lets the input be left out, as the types the module
+ * Whether `Graph` lets the input be left out, as the types the module
  * writes say: an optional input, one with a default, an Autogrow whose copies
  * are optional or start from 0, a DynamicGroup from 0 rows, and a dynamic
  * input it cannot check, which takes only dotted names.

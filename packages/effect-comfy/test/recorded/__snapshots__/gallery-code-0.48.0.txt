@@ -602,7 +602,7 @@ template_product_placement: 10 nodes
 template_qwen_Image_2512_360_lora: 23 nodes
 template_qwen_image_edit_2511_systms_action: 25 nodes
 template_qwen_image_illustration_lora: 11 nodes
-template_qwen_multiangle.app: 26 nodes, 1 unchecked: 221 CameraAngle (the workflow leaves out "view", which graph.add would send as "")
+template_qwen_multiangle.app: 26 nodes, 1 unchecked: 221 CameraAngle (the workflow leaves out "view", which CameraAngle would send as "")
 template_rob_realistic_2k_images_quick_variations: the editor's output has a node without a class
 template_seedance2_0_viral_videos_character_swap: 12 nodes
 template_seedance2_storyboard_to_video: 11 nodes
