@@ -15,6 +15,7 @@
  */
 import {
   Array,
+  Boolean as EffectBoolean,
   Context,
   Effect,
   Formatter,
@@ -37,7 +38,7 @@ import { ComfyBackends } from "./ComfyBackends.ts"
 import { NoAvailableBackend, NoBackendReason } from "./PoolError.ts"
 import type { BackendId, BackendSnapshot } from "./PoolSchema.ts"
 import { extractNodeClasses, extractWorkflowAffinity } from "./internal/affinity.ts"
-import { effectiveLoad, filterEligibleSnapshots, healthRank } from "./internal/eligibility.ts"
+import { effectiveLoad, filterEligibleSnapshots, healthRank, isWithoutGpu } from "./internal/eligibility.ts"
 import { PoolAffinity } from "./PoolAffinity.ts"
 
 /**
@@ -62,7 +63,10 @@ export interface RoutingRequest {
   readonly affinityKey?: string | undefined
   /** Required capability tags (every listed tag must be present on the backend). */
   readonly requiredTags?: ReadonlyArray<string> | undefined
-  /** Optional minimum free VRAM in bytes (backends with unknown VRAM stay eligible). */
+  /**
+   * Optional minimum free VRAM in bytes. A backend whose VRAM is not known yet
+   * stays eligible; one without a GPU has none, so it does not.
+   */
   readonly minVramFree?: number | undefined
 }
 
@@ -165,7 +169,7 @@ export class ComfyRouter extends Context.Service<
  * Filters `candidates` down to backends eligible to serve `request`:
  * non-draining, healthy/unknown/degraded (and circuit not `Open`), carrying all
  * `requiredTags`, below `maxQueueDepth` (for writes), and meeting `minVramFree`
- * (when free VRAM is known).
+ * (when free VRAM is known, as it is to be 0 for a backend without a GPU).
  *
  * Fails with a self-describing `NoAvailableBackend` explaining why no backend
  * qualified.
@@ -216,10 +220,12 @@ interface ScoredCandidate {
   readonly tieBreak: number
 }
 
-// Strict total order: health rank -> effective load -> higher known VRAM (unknown after known) -> random tieBreak -> id.
+// Strict total order: health rank -> effective load -> a GPU, or one not ruled out yet -> higher known VRAM (unknown
+// after known) -> random tieBreak -> id.
 const byScoredOrder: Order.Order<ScoredCandidate> = Order.combineAll([
   Order.mapInput(EffectNumber.Order, (candidate: ScoredCandidate) => candidate.rank),
   Order.mapInput(EffectNumber.Order, (candidate: ScoredCandidate) => candidate.load),
+  Order.mapInput(EffectBoolean.Order, (candidate: ScoredCandidate) => isWithoutGpu(candidate.snapshot)),
   Order.mapInput(Order.flip(Option.makeOrder(EffectNumber.Order)), (candidate: ScoredCandidate) =>
     Option.fromUndefinedOr(candidate.snapshot.vramFree)
   ),
@@ -281,7 +287,8 @@ const rankLeastLoaded = (
  * Ranks eligible backends by:
  * 1. Health preference (`Healthy` > `Unknown` > `Degraded` / `HalfOpen`)
  * 2. Effective weighted load `(queueRunning + queuePending + inFlight) / weight`
- * 3. Higher known `vramFree` (known VRAM before unknown)
+ * 3. Higher known `vramFree` (known VRAM before unknown, and a backend without
+ *    a GPU after both)
  * 4. Random tie-breaking via Effect's `Random` service
  *
  * Pass `{ powerOfTwoChoices: true }` to sample two random eligible backends on

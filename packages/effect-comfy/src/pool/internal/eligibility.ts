@@ -34,6 +34,12 @@ export const healthRank = (snapshot: BackendSnapshot): number => {
 export const effectiveLoad = (snapshot: BackendSnapshot): number =>
   (snapshot.queueRunning + snapshot.queuePending + snapshot.inFlight) / snapshot.weight
 
+/**
+ * True when a backend is known to have no GPU: a probe gives it 0 bytes of
+ * VRAM, where one not probed yet has no `vramTotal`.
+ */
+export const isWithoutGpu = (snapshot: BackendSnapshot): boolean => snapshot.vramTotal === 0
+
 const isExcludedHealth = (snapshot: BackendSnapshot): boolean =>
   BackendHealth.guards.Unhealthy(snapshot.health) || snapshot.circuit === "Open"
 

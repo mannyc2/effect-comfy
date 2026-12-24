@@ -23,6 +23,7 @@ import {
   FiberMap,
   HashSet,
   Match,
+  Number as EffectNumber,
   Option,
   Predicate,
   Record,
@@ -43,6 +44,7 @@ import { backendIdAndEpochFromCircuitKey, executeWithCircuit, isCircuitBreakerEr
 export interface ProbeSuccess {
   readonly queueRunning: number
   readonly queuePending: number
+  /** The memory of its GPUs: 0 without one, `undefined` when ComfyUI reports no device. */
   readonly vramTotal: number | undefined
   readonly vramFree: number | undefined
   readonly comfyuiVersion: string | undefined
@@ -80,28 +82,27 @@ export interface MonitorHost {
   readonly hasCapabilities: (id: BackendId) => Effect.Effect<boolean>
 }
 
-const summarizeStats = (queue: Queue, stats: SystemStats, observedAt: DateTime.Utc): ProbeSuccess => {
-  let vramTotal: number | undefined
-  let vramFree: number | undefined
-  if (Array.isReadonlyArrayNonEmpty(stats.devices)) {
-    let total = 0
-    let free = 0
-    for (const device of stats.devices) {
-      total += device.vram_total
-      free += device.vram_free
-    }
-    vramTotal = total
-    vramFree = free
+// ComfyUI reports a `cpu` device only when it runs without a GPU, and gives the
+// machine's RAM as its VRAM: that is no GPU memory, so such a backend has 0. An
+// `mps` device reports the RAM as well, but Apple's GPU does work in it.
+const gpuMemory = (devices: SystemStats["devices"]): Pick<ProbeSuccess, "vramTotal" | "vramFree"> => {
+  if (!Array.isReadonlyArrayNonEmpty(devices)) {
+    return { vramTotal: undefined, vramFree: undefined }
   }
+  const gpus = Array.filter(devices, (device) => device.type !== "cpu")
   return {
-    queueRunning: queue.running.length,
-    queuePending: queue.pending.length,
-    vramTotal,
-    vramFree,
-    comfyuiVersion: stats.system.comfyui_version,
-    observedAt
+    vramTotal: EffectNumber.sumAll(Array.map(gpus, (device) => device.vram_total)),
+    vramFree: EffectNumber.sumAll(Array.map(gpus, (device) => device.vram_free))
   }
 }
+
+const summarizeStats = (queue: Queue, stats: SystemStats, observedAt: DateTime.Utc): ProbeSuccess => ({
+  queueRunning: queue.running.length,
+  queuePending: queue.pending.length,
+  ...gpuMemory(stats.devices),
+  comfyuiVersion: stats.system.comfyui_version,
+  observedAt
+})
 
 const minCapabilityTimeout = Duration.seconds(30)
 
