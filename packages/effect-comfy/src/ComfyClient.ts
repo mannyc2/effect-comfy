@@ -102,10 +102,13 @@ export class ComfyClient extends Context.Service<ComfyClient, Client<RpcGroup.Rp
  * @since 0.0.0
  * @category layers
  */
-export const layerFromConnection: Layer.Layer<ComfyClient, never, ComfyConnection.ComfyConnection> = Layer.effect(
-  ComfyClient,
-  InProcess.makeClient(ComfyRpcs)
-).pipe(Layer.provide(ComfyHandlers.layer))
+export const layerFromConnection: Layer.Layer<ComfyClient, never, ComfyConnection.ComfyConnection> =
+  // Pure, so that a bundler leaves the handlers, and all they need, out of a page that only calls a host. Each call
+  // needs the mark: Bun keeps all of this when one inside lacks it.
+  /* @__PURE__ */ Layer.provide(
+    /* @__PURE__ */ Layer.effect(ComfyClient, /* @__PURE__ */ InProcess.makeClient(ComfyRpcs)),
+    ComfyHandlers.layer
+  )
 
 /**
  * The procedures `layerReplacing` answers itself, by name. Each handler takes
