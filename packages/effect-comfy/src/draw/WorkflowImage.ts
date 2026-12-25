@@ -6,12 +6,12 @@
  * on a colored backdrop. The image holds the workflow too, so that it opens
  * when the file is dropped on ComfyUI's editor. `scene` gives the drawing
  * itself, an effect-diagram scene, to put in a diagram or a film of your own.
+ * `place` is the part of the work that finds where the nodes go.
  *
  * @since 0.0.5
  */
 import * as Png from "@effect-diagram/render/Png"
 import * as Svg from "@effect-diagram/render/Svg"
-import * as Geometry from "@effect-diagram/scene/Geometry"
 import * as Scene from "@effect-diagram/scene/Scene"
 import * as Text from "@effect-diagram/text/Text"
 import { Array, Effect, type FileSystem, Layer, Option, type Path, Result, Schema, String } from "effect"
@@ -19,10 +19,11 @@ import { escapeMatches } from "../internal/invisible.ts"
 import * as PngMetadata from "../workflow/PngMetadata.ts"
 import * as Fonts from "./Fonts.ts"
 import * as Frame from "./Frame.ts"
-import { arrange, canvasFills, drawCanvas, drawWorkflow } from "./internal/compose.ts"
+import { canvasFills, drawCanvas, drawWorkflow } from "./internal/compose.ts"
 import { isPanel } from "./internal/names.ts"
-import * as Pen from "./internal/pen.ts"
-import * as Typeset from "./internal/typeset.ts"
+import { softened } from "./internal/soften.ts"
+import * as Stage from "./internal/stage.ts"
+import type * as Layout from "./Layout.ts"
 import * as Look from "./Look.ts"
 import * as Theme from "./Theme.ts"
 import { type Picture, WidgetKind, type WorkflowView } from "./WorkflowView.ts"
@@ -30,6 +31,8 @@ import { type Picture, WidgetKind, type WorkflowView } from "./WorkflowView.ts"
 /**
  * How a workflow is drawn.
  *
+ * - `layout`: `Layout.saved` unless given, with the nodes where they are in the
+ *   view. `Layout.tidy` is the easiest to read, and there are more.
  * - `look`: `Look.nodes2` unless given; `Look.classic` is the other.
  * - `theme`: `Theme.dark` unless given.
  * - `frame`: `Frame.window()` unless given.
@@ -42,17 +45,24 @@ import { type Picture, WidgetKind, type WorkflowView } from "./WorkflowView.ts"
  * - `embed`: whether a file holds the workflow itself too, `true` unless
  *   given. Prompts, file names and whatever else the workflow has in it then
  *   travel with the image.
+ * - `typefaces`: whether an SVG holds its typefaces, `true` unless given. In a
+ *   small one they are most of its size. Without them it is for a web page that
+ *   has it as an element, since an `<img>` cannot use the page's typefaces, and
+ *   whose CSS loads `Fonts.sans` in the weights 400, 500 and 700, `Fonts.mono`
+ *   and `Fonts.emoji`.
  *
  * @since 0.0.5
  * @category models
  */
 export interface Options {
+  readonly layout?: Layout.Layout | undefined
   readonly look?: Look.Look | undefined
   readonly theme?: Theme.Theme | undefined
   readonly frame?: Frame.Frame | undefined
   readonly size?: Frame.Size | undefined
   readonly scale?: number | undefined
   readonly embed?: boolean | undefined
+  readonly typefaces?: boolean | undefined
 }
 
 /**
@@ -74,12 +84,40 @@ export class DrawFailed extends Schema.TaggedError<DrawFailed, { readonly brand:
   }
 }
 
-const failed = ({ reason }: Png.PngError | Text.FontError): DrawFailed => new DrawFailed({ reason })
+const failed = ({ reason }: Stage.Failure): DrawFailed => new DrawFailed({ reason })
 
 // The most pixels a PNG has, on its longer side and in all, so that it can
 // still be posted and opened.
 const LONGEST = 8000
 const MOST = 24_000_000
+
+// The picture that the workflow made: one on a node that takes something in, as
+// those that save or preview do and those that load do not, and of these one that
+// feeds no other. A drawing of a part of a workflow has cut links, so what feeds
+// nothing there may still be what was loaded. A collapsed node shows no picture.
+const resultOf = ({ links, nodes }: WorkflowView): Option.Option<Picture> => {
+  const feeding = new Set(Array.map(links, ({ from }) => from.nodeId))
+  const shown = Array.flatMap(nodes, ({ collapsed, id, inputs, widgets }) =>
+    Array.filterMap(collapsed ? [] : widgets, ({ kind }) =>
+      WidgetKind.$is("Picture")(kind)
+        ? Result.succeed({
+            picture: kind.picture,
+            made: Array.some(inputs, ({ widget }) => Option.isNone(widget)),
+            last: !feeding.has(id)
+          })
+        : Result.failVoid
+    )
+  )
+  const made = Array.filter(shown, (each) => each.made)
+  const from = Array.isReadonlyArrayNonEmpty(made) ? made : shown
+  return Option.map(
+    Option.orElse(
+      Array.findFirst(from, ({ last }) => last),
+      () => Array.head(from)
+    ),
+    ({ picture }) => picture
+  )
+}
 
 // How many pixels of a PNG there are to one of its scene, along each side.
 const sharpness = ({ height, width }: Frame.Size, { scale = 2 }: Options): number =>
@@ -103,6 +141,38 @@ const sharpness = ({ height, width }: Frame.Size, { scale = 2 }: Options): numbe
  */
 export const fitsPng = ({ mime }: Picture): boolean =>
   mime === "image/png" || mime === "image/jpeg" || mime === "image/gif"
+
+/**
+ * The view with its nodes, links and groups where the `layout` of the options
+ * has them, for a picture with the rest of the options. The other functions do
+ * this themselves. It is for a caller that draws one layout more than once, with
+ * `Layout.saved`, or wants to know where things are. Add pictures first
+ * (`WorkflowView.withPictures`), since a node is larger with one.
+ *
+ * **Example** (Drawing one layout in two themes)
+ *
+ * ```ts import.meta.vitest
+ * import { NodeServices } from "@effect/platform-node"
+ * import { Effect } from "effect"
+ * import { Fonts, Layout, Theme, WorkflowImage, WorkflowView } from "effect-comfy/draw"
+ * import { Samples } from "effect-comfy/testing"
+ * import { EditorWorkflow } from "effect-comfy/workflow"
+ *
+ * const drawn = Effect.gen(function* () {
+ *   const view = yield* WorkflowView.make(yield* EditorWorkflow.decode(Samples.txt2imgEditor), {})
+ *   const placed = yield* WorkflowImage.place(view, { layout: Layout.tidy })
+ *   return yield* Effect.forEach([Theme.dark, Theme.light], (theme) => WorkflowImage.scene(placed, { theme }))
+ * })
+ * const scenes = await Effect.runPromise(drawn.pipe(Effect.provide(Fonts.layer), Effect.provide(NodeServices.layer)))
+ *
+ * scenes[0].width === scenes[1].width // => true
+ * ```
+ *
+ * @since 0.0.7
+ * @category drawing
+ */
+export const place = (view: WorkflowView, options: Options): Effect.Effect<WorkflowView, DrawFailed, Text.Fonts> =>
+  Effect.mapError(Stage.place(view, options), (error) => failed(error))
 
 /**
  * A workflow as an effect-diagram scene.
@@ -136,41 +206,19 @@ export const scene = Effect.fnUntraced(function* (
   if (options.scale !== undefined && !(options.scale > 0 && Number.isFinite(options.scale))) {
     return yield* new DrawFailed({ reason: `scale must be a positive number, not ${options.scale}` })
   }
-  const { frame = Frame.window(), look = Look.nodes2, size, theme = Theme.dark } = options
-  const { framing } = frame
+  const { frame = Frame.window(), look = Look.nodes2, theme = Theme.dark } = options
   const { painter } = look
-  const pen = Pen.make(yield* Effect.mapError(Typeset.measure, (error) => failed(error)))
-  const arranged = arrange(view, painter, (text, type) => pen.width(text, type))
-  const { bounds } = arranged
-  const stage = framing.arrange(bounds, Option.fromUndefinedOr(size))
-  // A file can have its nodes anywhere.
-  if (!(Math.min(stage.width, stage.height) > 0 && Number.isFinite(stage.width * stage.height))) {
-    return yield* new DrawFailed({ reason: `no picture is ${stage.width} by ${stage.height} pixels` })
-  }
-  const { canvas, scale } = stage
-  // The workflow in the middle of the canvas.
-  const to = {
-    x: canvas.x + canvas.width / 2 - (bounds.x + bounds.width / 2) * scale,
-    y: canvas.y + canvas.height / 2 - (bounds.y + bounds.height / 2) * scale,
-    scale
-  }
-  const shown = {
-    x: (canvas.x - to.x) / scale,
-    y: (canvas.y - to.y) / scale,
-    width: canvas.width / scale,
-    height: canvas.height / scale
-  }
-  const isDrawable = Array.every([scale, to.x, to.y], (each) => Number.isFinite(each)) && Geometry.isFiniteBox(shown)
-  if (!isDrawable || Math.min(scale, shown.width, shown.height) <= 0) {
-    return yield* new DrawFailed({ reason: "its nodes are too far apart to fit in a picture" })
-  }
-  framing.draw(pen, theme, stage, {
+  const { arranged, pen, stage, to, window } = yield* Effect.mapError(Stage.make(view, options), (error) =>
+    failed(error)
+  )
+  const { scale } = to
+  frame.framing.draw(pen, theme, stage, {
+    result: resultOf(view),
     canvas: () =>
-      pen.group({ to }, () => drawCanvas(pen, theme, shown, scale * Math.min(1, sharpness(stage, options)))),
+      pen.group({ to }, () => drawCanvas(pen, theme, window, scale * Math.min(1, sharpness(stage, options)))),
     nodes: () => pen.group({ to }, () => drawWorkflow(pen, painter, theme, arranged))
   })
-  const { effects, fills } = framing.defs(theme, stage)
-  const { fills: made, groups, marks } = pen.drawing()
+  const { effects, fills, groups, marks } = pen.drawing()
   return Scene.modify(Scene.empty(stage.width, stage.height), () => ({
     marks,
     groups,
@@ -180,7 +228,7 @@ export const scene = Effect.fnUntraced(function* (
       ", "
     )}`,
     defs: {
-      fills: { ...canvasFills(theme), ...made, ...fills },
+      fills: { ...canvasFills(theme), ...fills },
       effects: { shadow: { _tag: "Blur", radius: painter.blur }, ...effects }
     }
   }))
@@ -237,7 +285,10 @@ export const png = Effect.fnUntraced(function* (
         "far away from the others. Give the picture a size, or draw an SVG"
     })
   }
-  const bytes = yield* Effect.mapError(Png.write(drawn, { scale, background: "transparent" }), (error) => failed(error))
+  const bytes = yield* softened(drawn, scale).pipe(
+    Effect.flatMap((ready) => Png.write(ready, { scale, background: "transparent" })),
+    Effect.mapError((error) => failed(error))
+  )
   // What the rasterizer gives is a PNG.
   return options.embed === false ? bytes : yield* Effect.orDie(PngMetadata.embed(bytes, { workflow: view.workflow }))
 })
@@ -252,9 +303,15 @@ const withoutLarge = (fonts: Text.Fonts["Service"]): Text.Fonts["Service"] => ({
     font.family === Fonts.wide || font.family === Fonts.korean ? Effect.succeed(font) : fonts.inline(font)
 })
 
+// Every typeface by its name alone.
+const withoutFiles = (fonts: Text.Fonts["Service"]): Text.Fonts["Service"] => ({
+  ...fonts,
+  inline: (font) => Effect.succeed(font)
+})
+
 /**
  * A workflow as an SVG that needs no other file: its typefaces and pictures
- * are in it.
+ * are in it, unless `typefaces` says otherwise.
  *
  * **Example** (Drawing an SVG that keeps the workflow to itself)
  *
@@ -284,7 +341,9 @@ export const svg = Effect.fnUntraced(function* (
 ): Effect.fn.Return<string, DrawFailed, Text.Fonts> {
   const drawn = yield* scene(view, options)
   const written = yield* Svg.writeSelfContained(drawn, { background: "transparent" }).pipe(
-    Effect.updateService(Text.Fonts, (fonts) => withoutLarge(fonts)),
+    Effect.updateService(Text.Fonts, (fonts) =>
+      options.typefaces === false ? withoutFiles(fonts) : withoutLarge(fonts)
+    ),
     Effect.mapError((error) => failed(error))
   )
   // Where typefaces are fully hinted, as in a bare Linux container, a browser
@@ -322,6 +381,6 @@ export const layerWith = (
  * @since 0.0.5
  * @category layers
  */
-export const layer: Layer.Layer<Png.Rasterizer | Text.Fonts, DrawFailed, FileSystem.FileSystem | Path.Path> = layerWith(
-  Fonts.noFiles
-)
+export const layer: Layer.Layer<Png.Rasterizer | Text.Fonts, DrawFailed, FileSystem.FileSystem | Path.Path> =
+  // Pure, so that a bundler leaves resvg out of a page that only draws SVGs.
+  /* @__PURE__ */ layerWith(Fonts.noFiles)

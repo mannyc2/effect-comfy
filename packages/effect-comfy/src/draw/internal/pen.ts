@@ -35,6 +35,7 @@ export interface Drawing {
   readonly marks: ReadonlyArray<Scene.Mark>
   readonly groups: ReadonlyArray<Scene.Group>
   readonly fills: Readonly<Record<string, Scene.FillDef>>
+  readonly effects: Readonly<Record<string, Scene.EffectDef>>
 }
 
 export interface Pen {
@@ -70,9 +71,14 @@ export interface Pen {
       readonly clip?: Box | undefined
       readonly radius?: number | undefined
       readonly opacity?: number | undefined
+      readonly effect?: string | undefined
     },
     draw: () => void
   ) => void
+  /** A paint, by its name. */
+  readonly paint: (fill: Scene.FillDef) => string
+  /** An effect, by its name. */
+  readonly effect: (effect: Scene.EffectDef) => string
   /** A paint that goes through these colors from left to right, by its name. */
   readonly gradient: (stops: ReadonlyArray<Scene.Stop>) => string
   /** How wide a line is, whatever its color. */
@@ -149,7 +155,8 @@ const arcOf = (at: Point, radius: number, from: number, to: number): Scene.Outli
 export const make = (measure: Text.Measure): Pen => {
   const marks: Array<Scene.Mark> = []
   const groups: Array<Scene.Group> = []
-  const gradients: Array<readonly [name: string, fill: Scene.FillDef]> = []
+  const fills: Array<readonly [name: string, fill: Scene.FillDef]> = []
+  const effects: Array<readonly [name: string, effect: Scene.EffectDef]> = []
   let part = { part: "canvas", role: "decoration" as Scene.Role, label: "" }
   let group: string | undefined
   let named = false
@@ -195,6 +202,11 @@ export const make = (measure: Text.Measure): Pen => {
     }
   }
   const draw = {
+    paint: (fill: Scene.FillDef): string => {
+      const name = `paint-${fills.length}`
+      fills.push([name, fill])
+      return name
+    },
     box: (box: Box, radius: number | Corners, paint: Scene.Paint) => {
       const { height, width, x, y } = box
       marks.push(
@@ -273,7 +285,7 @@ export const make = (measure: Text.Measure): Pen => {
       part = outer
       named = outerNamed
     },
-    group: ({ clip, opacity, radius, to }, inside) => {
+    group: ({ clip, effect, opacity, radius, to }, inside) => {
       const outer = group
       const [drawn, grouped] = [marks.length, groups.length]
       const id = `g${grouped}`
@@ -282,7 +294,8 @@ export const make = (measure: Text.Measure): Pen => {
         ...(outer === undefined ? {} : { parent: outer }),
         ...(to === undefined ? {} : { transform: [to.scale, 0, 0, to.scale, to.x, to.y] }),
         ...(clip === undefined ? {} : { clip: { _tag: "Rect", ...clip, ...(radius === undefined ? {} : { radius }) } }),
-        ...(opacity === undefined || opacity === 1 ? {} : { opacity })
+        ...(opacity === undefined || opacity === 1 ? {} : { opacity }),
+        ...(effect === undefined ? {} : { effect })
       })
       group = id
       inside()
@@ -291,12 +304,14 @@ export const make = (measure: Text.Measure): Pen => {
         groups.length = grouped
       }
     },
-    gradient: (stops) => {
-      const name = `gradient-${gradients.length}`
-      gradients.push([name, { _tag: "LinearGradient", angle: 0, stops }])
+    paint: draw.paint,
+    gradient: (stops) => draw.paint({ _tag: "LinearGradient", angle: 0, stops }),
+    effect: (effect) => {
+      const name = `effect-${effects.length}`
+      effects.push([name, effect])
       return name
     },
-    drawing: () => ({ marks, groups, fills: Record.fromEntries(gradients) })
+    drawing: () => ({ marks, groups, fills: Record.fromEntries(fills), effects: Record.fromEntries(effects) })
   }
 }
 

@@ -47,7 +47,10 @@ export const boxOf = ({ behind, box }: Pick<Label, "behind" | "box">): Box => ({
   height: box.height + behind * step
 })
 
-interface Stack extends Pick<Label, "link" | "side" | "end" | "socket"> {
+/** An end of a hidden link, and where its socket is. */
+export type HiddenEnd = Pick<Label, "link" | "side" | "end" | "socket">
+
+interface Stack extends HiddenEnd {
   readonly links: ReadonlyArray<Link>
 }
 
@@ -63,14 +66,7 @@ const inOrder = Array.sortBy<ReadonlyArray<Stack>>(
   Order.mapInput(Order.Number, ({ link }) => numeric(link.id))
 )
 
-const stacksOf = (wires: ReadonlyArray<Wire>): ReadonlyArray<Stack> => {
-  const ends = Array.flatMap(
-    Array.filter(wires, ({ link }) => link.hidden),
-    ({ from, link, to }: Wire) => [
-      { link, side: "Output" as const, end: link.from, socket: from },
-      { link, side: "Input" as const, end: link.to, socket: to }
-    ]
-  )
+const stacksOf = (ends: ReadonlyArray<HiddenEnd>): ReadonlyArray<Stack> => {
   const shared = Array.groupBy(ends, ({ end, link, side }) =>
     Array.join([side, end.nodeId, `${end.slot}`, Option.getOrElse(link.name, () => "")], "/")
   )
@@ -93,9 +89,22 @@ const textOf = ({ link, links }: Stack): string => {
 }
 
 /** The labels of the hidden links, each beside its socket or below the labels in its way. */
-export const labelsOf = (wires: ReadonlyArray<Wire>, measure: Measure): ReadonlyArray<Label> => {
+export const labelsOf = (wires: ReadonlyArray<Wire>, measure: Measure): ReadonlyArray<Label> =>
+  labelsAt(
+    Array.flatMap(
+      Array.filter(wires, ({ link }) => link.hidden),
+      ({ from, link, to }): ReadonlyArray<HiddenEnd> => [
+        { link, side: "Output", end: link.from, socket: from },
+        { link, side: "Input", end: link.to, socket: to }
+      ]
+    ),
+    measure
+  )
+
+/** The labels of these ends of hidden links. */
+export const labelsAt = (ends: ReadonlyArray<HiddenEnd>, measure: Measure): ReadonlyArray<Label> => {
   const labels: Array<Label> = []
-  for (const stack of stacksOf(wires)) {
+  for (const stack of stacksOf(ends)) {
     const { end, link, side, socket } = stack
     const text = textOf(stack)
     const behind = Math.min(2, stack.links.length - 1)

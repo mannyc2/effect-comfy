@@ -67,7 +67,7 @@ const place = (node: Node, measure: Measure): Omit<Placed, "badge" | "reach"> =>
   }
   const start = (slotRows > 0 ? slotRows * rowHeight + gap : 0) + 2
   const heights = divided(
-    Array.map(node.widgets, ({ kind }) => Litegraph.heightOf(kind, size.x)),
+    Array.map(node.widgets, (widget) => Litegraph.heightOf(widget, size.x)),
     size.y - start
   )
   const [bottom, widgets] = Array.mapAccum(
@@ -96,7 +96,8 @@ const place = (node: Node, measure: Measure): Omit<Placed, "badge" | "reach"> =>
     inputs: Array.map(node.inputs, (slot, index) =>
       Option.orElse(
         Option.map(rowOf(index), (row): Point => ({ x: x + 10, y: slotY(row) })),
-        () => Option.flatMap(slot.widget, (name) => widgetAt(name))
+        // The editor shows the socket of a widget only when a link feeds it.
+        () => (slot.linked ? Option.flatMap(slot.widget, (name) => widgetAt(name)) : Option.none())
       )
     ),
     outputs: Array.map(node.outputs, (_, row) => Option.some({ x: x + size.x - 9, y: slotY(row) })),
@@ -565,14 +566,23 @@ const drawCollapsedSocket = (
   )
 }
 
+// A light theme lightens every node, those with a color of their own too.
+const colorsOf: Painter["colorsOf"] = ({ classic, lighten }, node) => ({
+  header: Bodies.lighter(
+    Option.getOrElse(node.color, () => classic.bar),
+    lighten
+  ),
+  body: Bodies.lighter(
+    Option.getOrElse(node.background, () => classic.body),
+    lighten
+  )
+})
+
 const drawNode = (pen: Pen, theme: Theme, placed: Placed): void => {
   const { badge, box, inputs, node, outputs, widgets } = placed
   const { classic } = theme
   const { width, x, y } = box
-  // A light theme lightens every node, those with a color of their own too.
-  const shown = (color: string) => Bodies.lighter(color, theme.lighten)
-  const bar = shown(Option.getOrElse(node.color, () => classic.bar))
-  const own = shown(Option.getOrElse(node.background, () => classic.body))
+  const { body: own, header: bar } = colorsOf(theme, node)
   const body = node.mode === "Bypassed" ? "#ff00ff" : own
   // The canvas fades each thing it draws, so the body shows through the title bar.
   const strength = node.mode === "Bypassed" ? 0.2 : node.mode === "Muted" ? 0.4 : 1
@@ -635,9 +645,6 @@ const drawSockets = (pen: Pen, theme: Theme, { inputs, node, outputs }: Placed):
   const labeled = new Set(Litegraph.socketRows(node))
   for (const [index, slot] of node.inputs.entries()) {
     Option.map(Option.flatten(Array.get(inputs, index)), (at) => {
-      if (!labeled.has(index) && !slot.linked) {
-        return
-      }
       drawSlot(pen, theme, slot, at, undefined)
       if (labeled.has(index)) {
         pen.text({ x: at.x + 10, y: at.y + 5 }, slot.label, type)
@@ -655,6 +662,16 @@ const drawSockets = (pen: Pen, theme: Theme, { inputs, node, outputs }: Placed):
 /** The classic look. The canvas blurs in pixels of the screen, so its shadow is the one at 2x. */
 export const painter: Painter = {
   arrange,
+  colorsOf,
   drawNode: (pen, theme, placed) => drawNode(pen, theme, placed),
-  blur: 0.75
+  blur: 0.75,
+  // A text box that a link feeds keeps its place, with nothing in it but the socket.
+  foldedHeight: (_, { kind, linked }) =>
+    linked && Litegraph.isGrowing(kind) ? Option.some(widgetHeight + gap) : Option.none(),
+  textBox: { line: 11, above: 24, beside: 44 },
+  titleWidth: (node, measure) => Math.ceil(measure(Bodies.titleOn(node), titleType)) - titleRoom(node, 0),
+  proseHeight: (pen, theme, text, { most, width }) => {
+    const box = { x: 0, y: 0, width, height: most }
+    return Prose.draw(pen, text, inset(box), sheet(theme)) + 10
+  }
 }

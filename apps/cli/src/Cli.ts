@@ -81,9 +81,9 @@
  * it: `--help`, `--version`, and `codegen`, `models`, `convert`, `to-ts` or `draw` with
  * `--object-info` need neither.
  *
- * `COMFY_DRAW_LOOK`, `COMFY_DRAW_THEME`, `COMFY_DRAW_SIZE`,
- * `COMFY_DRAW_CAPTION`, `COMFY_DRAW_BACKDROP` and `COMFY_DRAW_FONT` stand in
- * for the flags of `comfy draw` with those names.
+ * `COMFY_DRAW_LAYOUT`, `COMFY_DRAW_LOOK`, `COMFY_DRAW_THEME`, `COMFY_DRAW_SIZE`,
+ * `COMFY_DRAW_CAPTION`, `COMFY_DRAW_BACKDROP`, `COMFY_DRAW_PADDING` and
+ * `COMFY_DRAW_FONT` stand in for the flags of `comfy draw` with those names.
  *
  * @since 0.0.0
  */

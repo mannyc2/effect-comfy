@@ -46,7 +46,10 @@ const paletteOf = (label: string, colors: ReadonlyArray<string>, width: number, 
 }
 
 /** The height of a widget's row so wide. */
-export const heightOf = ({ kind, label }: Widget, width: number, measure: Measure): Height =>
+export const heightOf = (widget: Widget, width: number, measure: Measure): Height =>
+  widget.height ?? kindHeight(widget, width, measure)
+
+const kindHeight = ({ kind, label }: Widget, width: number, measure: Measure): Height =>
   WidgetKind.$match(kind, {
     Number: () => 24,
     Slider: () => 24,
@@ -498,3 +501,11 @@ const sheet = ({ nodes2 }: Theme): Prose.Sheet => ({
   },
   rule: { margin: 10, color: nodes2.rule }
 })
+
+/** How high Markdown in a node of this width is, up to about `most`. */
+export const proseHeight = (
+  pen: Pen,
+  theme: Theme,
+  text: string,
+  { most, width }: { readonly width: number; readonly most: number }
+): number => Prose.draw(pen, text, { x: 0, y: 0, width: width - 2 * side, height: most }, sheet(theme)) + 8

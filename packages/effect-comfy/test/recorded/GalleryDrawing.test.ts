@@ -1,6 +1,6 @@
 /**
  * Every template of ComfyUI's gallery, and what is inside each of its
- * subgraphs, drawn in both looks.
+ * subgraphs, drawn in both looks, and some of them in each layout too.
  *
  * Checks what holds for any workflow: that nothing in it is left out, that all
  * of it is inside the picture, and that no text is of a value nobody meant to
@@ -16,12 +16,16 @@ import { NodeServices } from "@effect/platform-node"
 import * as Scene from "@effect-diagram/scene/Scene"
 import { assert, layer } from "@effect/vitest"
 import { Array, Effect, HashSet, Layer, Order, Predicate, Record, Schema, String } from "effect"
-import { Fonts, Frame, Look, WorkflowImage, WorkflowView } from "../../src/draw/index.ts"
+import { Fonts, Frame, Layout, Look, WorkflowImage, WorkflowView } from "../../src/draw/index.ts"
 import * as Names from "../../src/draw/internal/names.ts"
 import { EditorWorkflow, NodeSpec } from "../../src/workflow/index.ts"
 import * as Recording from "./Recording.ts"
 
 const looks = { classic: Look.classic, nodes2: Look.nodes2 }
+const layouts = { tidy: Layout.tidy, steps: Layout.steps, rows: Layout.rows, cards: Layout.cards }
+
+// Finding places takes longer than all else, so only one in so many is laid out anew.
+const every = 60
 
 /** Something to draw, with the text of the file that it is from. */
 interface Drawable {
@@ -144,6 +148,20 @@ for (const version of Recording.recorded) {
               )
             )
             assert.deepStrictEqual(Array.flatten(Array.flatten(problems)), [])
+            const some = Array.filter(drawables, (_, index) => index % every === 0)
+            const misplaced = yield* Effect.forEach(some, (each) =>
+              Effect.forEach(Record.toEntries(layouts), ([called, layout]) =>
+                Effect.gen(function* () {
+                  const view = yield* WorkflowImage.place(each.view, { layout, frame: Frame.none })
+                  const scene = yield* WorkflowImage.scene(view, { frame: Frame.none })
+                  return Array.map(
+                    problemsOf({ ...each, view }, scene),
+                    (problem) => `${each.name}, ${called}: ${problem}`
+                  )
+                })
+              )
+            )
+            assert.deepStrictEqual(Array.flatten(Array.flatten(misplaced)), [])
             const report = reportOf(version, templates.length, drawables)
             yield* Effect.promise(() =>
               expect(report).toMatchFileSnapshot(`./__snapshots__/gallery-drawing-${version}.txt`)

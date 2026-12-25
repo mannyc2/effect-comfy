@@ -17,7 +17,7 @@ import * as Litegraph from "./litegraph.ts"
 import { withMarks } from "./marks.ts"
 import { type Corners, drop, ellipsized, type Pen } from "./pen.ts"
 import { divided, type Height, least, titleHeight } from "./rows.ts"
-import { dotColor, drawDot, drawWidget, heightOf, labelType, side } from "./nodes2Widgets.ts"
+import { dotColor, drawDot, drawWidget, heightOf, labelType, proseHeight, side } from "./nodes2Widgets.ts"
 import type { Measure, Painter, Placed, PlacedWidget } from "./look.ts"
 import type { Theme } from "../Theme.ts"
 import { type Box, type Node, type Point, type Slot, type Widget, WidgetKind } from "../WorkflowView.ts"
@@ -205,14 +205,14 @@ const footerOf = (node: Node): number => (node.failed || Option.isSome(tabOf(nod
 // What a pin takes of a title bar, with the space before it.
 const pinWidth = (node: Node): number => (node.pinned ? 20 : 0)
 
+// What the badge of a node that does not run takes of it.
+const badgeWidth = (node: Node, measure: Measure): number =>
+  Option.match(badgeOf(node), { onNone: () => 0, onSome: ({ text }) => measure(text, { size: 12 }) + 30 })
+
 // What a node needs for its title bar and what is under it when it is collapsed:
 // 140 at least for one that failed or is unfolded, and 225 at most for any other.
 const collapsedWidth = (node: Node, measure: Measure): number => {
-  const beside = Option.match(badgeOf(node), {
-    onNone: () => 0,
-    onSome: ({ text }) => measure(text, { size: 12 }) + 30
-  })
-  const title = measure(node.title, { size: 12 }) + beside + pinWidth(node) + 60
+  const title = measure(node.title, { size: 12 }) + badgeWidth(node, measure) + pinWidth(node) + 60
   const tab = (text: string) => measure(text, { size: 12 }) + 40
   const tabs = Option.match(tabOf(node), {
     onNone: () => (node.failed ? tab(failure.text) - ring * 2 : 0),
@@ -430,15 +430,18 @@ const drawTabs = (pen: Pen, { nodes2 }: Theme, { box, node }: Placed): void => {
   )
 }
 
+// A light theme lightens the colors a node has of its own.
+const colorsOf: Painter["colorsOf"] = ({ lighten, nodes2 }, node) => {
+  const own = (color: Option.Option<string>, or: string) =>
+    Option.match(color, { onNone: () => or, onSome: (mine) => Bodies.lighter(mine, lighten) })
+  return { header: own(node.color, nodes2.header), body: own(node.background, nodes2.body) }
+}
+
 const drawNode = (pen: Pen, theme: Theme, placed: Placed): void => {
   const { badge, box, inputs, node, outputs, widgets } = placed
   const { nodes2 } = theme
   const { height, width, x, y } = box
-  // A light theme lightens the colors a node has of its own.
-  const own = (color: Option.Option<string>, or: string) =>
-    Option.match(color, { onNone: () => or, onSome: (mine) => Bodies.lighter(mine, theme.lighten) })
-  const header = own(node.color, nodes2.header)
-  const body = own(node.background, nodes2.body)
+  const { body, header } = colorsOf(theme, node)
   const corners = cornersOf(node, nodes2.radius)
   const isReroute = node.kind === "Reroute"
   const frame: Box = { ...box, height: height - (isReroute ? 0 : footerOf(node)) }
@@ -516,6 +519,13 @@ const drawNode = (pen: Pen, theme: Theme, placed: Placed): void => {
 /** The Nodes 2.0 look. */
 export const painter: Painter = {
   arrange,
+  colorsOf,
   drawNode: (pen, theme, placed) => drawNode(pen, theme, placed),
-  blur: 7
+  blur: 7,
+  foldedHeight: (node, widget) =>
+    hasRow(node, widget) && (!widget.linked || isKept(node, widget)) ? Option.none() : Option.some(0),
+  textBox: { line: 15, above: 34, beside: 52 },
+  titleWidth: (node, measure) =>
+    Math.ceil(measure(node.title, { size: 12 }) + badgeWidth(node, measure) + pinWidth(node) + 40),
+  proseHeight: (pen, theme, text, size) => proseHeight(pen, theme, text, size)
 }

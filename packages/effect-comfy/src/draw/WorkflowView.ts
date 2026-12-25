@@ -11,7 +11,7 @@
  *
  * `makePart` shows only some of a workflow, and `makeInside` what is in one of
  * its subgraphs. `withPictures`, `withHighlight`, `withFailure` and `withIds`
- * add to a view what the file does not say.
+ * add to a view what the file does not say, and `withoutNotes` leaves some out.
  *
  * @since 0.0.5
  */
@@ -195,6 +195,7 @@ export const WidgetKind: Data.TaggedEnum.Constructor<WidgetKind> = Kinds.WidgetK
  * whose own node shows it. `advanced` when Nodes 2.0 keeps it folded away, which
  * it does with no promoted one. `control` is what the editor does to its value
  * after each run, such as `randomize`, for one with a "control after generate".
+ * `height` is what a layout gave it in place of a share of the node's.
  *
  * @since 0.0.5
  * @category models
@@ -206,6 +207,7 @@ export interface Widget {
   readonly promoted: boolean
   readonly advanced: boolean
   readonly control: Option.Option<string>
+  readonly height?: number | undefined
   readonly kind: WidgetKind
 }
 
@@ -272,9 +274,21 @@ export interface Reroute extends Point {
 }
 
 /**
+ * A place that a layout leads a link through, and the way it runs there: 0 to
+ * the right, and a quarter turn, in radians, down.
+ *
+ * @since 0.0.7
+ * @category models
+ */
+export interface Bend extends Point {
+  readonly angle: number
+}
+
+/**
  * A link, from an output to an input, by way of the reroute dots in `through`.
  * One that is `hidden` shows as a label at each end, with the name it was given
- * or else its type.
+ * or else its type. `bends` are where a layout leads it around the nodes in its
+ * way, after its dots: the picture shows none there.
  *
  * @since 0.0.5
  * @category models
@@ -285,6 +299,7 @@ export interface Link {
   readonly from: End
   readonly to: End
   readonly through: ReadonlyArray<Reroute>
+  readonly bends?: ReadonlyArray<Bend> | undefined
   readonly hidden: boolean
   readonly name: Option.Option<string>
   readonly faded: boolean
@@ -410,6 +425,25 @@ export class AmbiguousName extends Schema.TaggedError<AmbiguousName, { readonly 
  * Array.map(view.nodes[2].widgets, ({ label }) => label) // => ["width", "height", "batch_size"]
  * ```
  *
+ * **Example** (Showing a class on its own, with its defaults)
+ *
+ * ```ts import.meta.vitest
+ * import { Array, Effect, Schema } from "effect"
+ * import { WorkflowView } from "effect-comfy/draw"
+ * import { Samples } from "effect-comfy/testing"
+ * import { EditorWorkflow, NodeSpec } from "effect-comfy/workflow"
+ *
+ * const specs = NodeSpec.fromObjectInfo(Schema.decodeUnknownSync(NodeSpec.ObjectInfo)(Samples.objectInfo))
+ * // A few classes have an input that only the editor can fill in, which this drops.
+ * const options = { unplaceable: "drop" } as const
+ * const alone = EditorWorkflow.fromApi({ "1": { class_type: "KSampler", inputs: {} } }, specs, options)
+ * const view = Effect.runSync(Effect.flatMap(alone, (editor) => WorkflowView.make(editor, specs)))
+ *
+ * view.nodes[0].inputs[0].label // => "model"
+ * view.nodes[0].outputs[0].label // => "LATENT"
+ * Array.map(view.nodes[0].widgets, ({ label }) => label).includes("sampler_name") // => true
+ * ```
+ *
  * @since 0.0.5
  * @category constructors
  */
@@ -438,8 +472,7 @@ export const make = Effect.fnUntraced(function* (
       Option.isSome(subgraph) || Record.has(virtual, node.type) ? Option.none() : Record.get(specs, node.type)
     // The editor makes a note and a partner's node yellow, until the file says
     // otherwise.
-    const isYellow =
-      node.type === "Note" || node.type === "MarkdownNote" || Option.exists(spec, ({ apiNode }) => apiNode === true)
+    const isYellow = Names.isNote(node.type) || Option.exists(spec, ({ apiNode }) => apiNode === true)
     const held = Record.get(known, `${node.id}`)
     const shared = Array.map(Option.isSome(subgraph) ? (subgraph.value.inputs ?? []) : [], ({ name }) => name)
     const widgets = widgetsOf(node, spec, shared)
@@ -847,6 +880,39 @@ export const withFailure = (view: WorkflowView, id: string): WorkflowView => {
 }
 
 /**
+ * Whether a node is a note of the workflow's author, which runs nothing.
+ *
+ * @since 0.0.7
+ * @category guards
+ */
+export const isNote = ({ classType }: Node): boolean => Names.isNote(classType)
+
+/**
+ * The view without the notes of its author, for a picture of what runs. The
+ * `workflow` of the view keeps them.
+ *
+ * **Example** (Leaving out a note)
+ *
+ * ```ts import.meta.vitest
+ * import { Array, Effect } from "effect"
+ * import { WorkflowView } from "effect-comfy/draw"
+ * import { EditorWorkflow } from "effect-comfy/workflow"
+ *
+ * const file = { nodes: [{ id: 1, type: "Note", widgets_values: ["Try 30 steps"] }, { id: 2, type: "KSampler" }], links: [] }
+ * const view = Effect.runSync(WorkflowView.make(Effect.runSync(EditorWorkflow.decode(file)), {}))
+ *
+ * Array.map(WorkflowView.withoutNotes(view).nodes, ({ classType }) => classType) // => ["KSampler"]
+ * ```
+ *
+ * @since 0.0.7
+ * @category combinators
+ */
+export const withoutNotes = (view: WorkflowView): WorkflowView => ({
+  ...view,
+  nodes: Array.filter(view.nodes, (node) => !isNote(node))
+})
+
+/**
  * The view with each node's id on a badge above it, as the editor shows it when
  * its settings ask for that.
  *
@@ -901,7 +967,8 @@ export const picture = (bytes: Uint8Array): Option.Option<Picture> =>
 /**
  * The view with pictures in some of its nodes, by the id ComfyUI has for the
  * node that made each (`nodeFor`): below its widgets, which is where the editor
- * shows what a `LoadImage` holds and a `SaveImage` made.
+ * shows what a `LoadImage` holds and a `SaveImage` made. One in place of another
+ * on a view from `WorkflowImage.place` has the room of the one before.
  *
  * **Example** (Showing the image a run made)
  *
@@ -944,15 +1011,21 @@ export const withPictures = (view: WorkflowView, pictures: Readonly<Record<strin
 // The classes that have a video, so that a picture on one is a frame of it.
 const films: ReadonlyArray<string> = ["LoadVideo", "SaveVideo", "SaveWEBM"]
 
-// A node with this picture at its end, in place of any it shows.
-const showing = (node: Node, shown: Picture): Node => ({
-  ...node,
-  widgets: [
-    ...Array.filter(node.widgets, ({ kind }) => !WidgetKind.$is("Picture")(kind)),
-    NodeWidgets.plain(
-      "picture",
-      "",
-      WidgetKind.Picture({ picture: shown, video: Array.contains(films, node.classType) })
-    )
-  ]
-})
+// A node with this picture at its end, in place of any it shows. On a node that
+// has its place already, that is in the room of the one before.
+const showing = (node: Node, shown: Picture): Node => {
+  const isPicture = ({ kind }: Widget) => WidgetKind.$is("Picture")(kind)
+  const widget = NodeWidgets.plain(
+    "picture",
+    "",
+    WidgetKind.Picture({ picture: shown, video: Array.contains(films, node.classType) })
+  )
+  const placed = Option.match(
+    Array.findFirst(node.widgets, (each) => isPicture(each)),
+    {
+      onNone: () => widget,
+      onSome: ({ height }) => ({ ...widget, height })
+    }
+  )
+  return { ...node, widgets: [...Array.filter(node.widgets, (each) => !isPicture(each)), placed] }
+}

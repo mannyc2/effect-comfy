@@ -6,11 +6,12 @@
  * @since 0.0.5
  */
 import * as Viewport from "@effect-diagram/scene/Viewport"
-import { Array, Option, Record } from "effect"
+import { Option, Predicate } from "effect"
 import type { Framing } from "./internal/frame.ts"
 import * as Icons from "./internal/icons.ts"
+import { readableScale } from "./internal/layout/cost.ts"
 import { ellipsized } from "./internal/pen.ts"
-import type { Theme } from "./Theme.ts"
+import * as Backdrop from "./Backdrop.ts"
 
 /**
  * A width and a height in pixels.
@@ -58,13 +59,18 @@ interface Room {
   readonly padding: number
   readonly bar: number
   readonly least: number
+  /** Whether someone chose the padding, which then stays as it is. */
+  readonly isAsked: boolean
 }
 
 // A small workflow is not blown up further than this in a large picture.
 const MOST = 1.5
 
+// The least of the room around a workflow that is left when its labels are small.
+const LEAST = 0.5
+
 const arranged =
-  ({ bar, least, margin, padding }: Room): Framing["arrange"] =>
+  ({ bar, isAsked, least, margin, padding }: Room): Framing["arrange"] =>
   (content, size) => {
     const around = 2 * (margin + padding)
     const unit = Option.match(size, {
@@ -78,16 +84,31 @@ const arranged =
         )
     })
     const top = Math.round(bar * unit)
+    // The room around gives way to labels that would be too small to read with it.
+    const fixed = isAsked ? 2 * padding * unit : 0
+    const kept = Option.match(size, {
+      onNone: () => 1,
+      onSome: ({ height, width }) => {
+        const left = Math.min(
+          width - fixed - readableScale * content.width,
+          height - top - fixed - readableScale * content.height
+        )
+        return Math.max(LEAST, Math.min(1, left / (around * unit - fixed)))
+      }
+    })
+    const inside = margin * unit * kept
+    const outside = padding * unit * (isAsked ? 1 : kept)
+    const both = 2 * (inside + outside)
     const scale = Option.match(size, {
       onNone: () => 1,
       onSome: ({ height, width }) =>
-        Math.min(MOST, (width - around * unit) / content.width, (height - around * unit - top) / content.height)
+        Math.min(MOST, (width - both) / content.width, (height - both - top) / content.height)
     })
-    const width = Math.ceil(Math.max(content.width * scale + 2 * margin * unit, least * unit))
-    const height = Math.ceil(content.height * scale + 2 * margin * unit)
+    const width = Math.ceil(Math.max(content.width * scale + 2 * inside, least * unit))
+    const height = Math.ceil(content.height * scale + 2 * inside)
     const whole = Option.getOrElse(size, () => ({
-      width: width + 2 * Math.round(padding * unit),
-      height: height + top + 2 * Math.round(padding * unit)
+      width: width + 2 * Math.round(outside),
+      height: height + top + 2 * Math.round(outside)
     }))
     return {
       ...whole,
@@ -104,14 +125,13 @@ const arranged =
 
 const bare: Framing = {
   arrange: (content, size) => {
-    const stage = arranged({ margin: 40, padding: 0, bar: 0, least: 0 })(content, size)
+    const stage = arranged({ margin: 40, padding: 0, bar: 0, least: 0, isAsked: true })(content, size)
     return { ...stage, canvas: { x: 0, y: 0, width: stage.width, height: stage.height } }
   },
   draw: (_pen, _theme, _stage, { canvas, nodes }) => {
     canvas()
     nodes()
-  },
-  defs: () => ({})
+  }
 }
 
 /**
@@ -131,12 +151,20 @@ export const none: Frame = { framing: bare }
  */
 export const transparent: Frame = { framing: { ...bare, draw: (_pen, _theme, _stage, { nodes }) => nodes() } }
 
+// The shadow of a window: close to it, and far below it, as from two lights.
+const shadows = [
+  { down: 3, blur: 5, alpha: 0.28 },
+  { down: 24, blur: 28, alpha: 0.42 }
+]
+
 /**
  * What `window` shows: `title` on a tab at the left of its bar, `caption` at
- * the right, and no bar without either. `backdrop` is the color behind the
- * window, several for a gradient from the top left to the bottom right, or an
- * empty list for a see-through one. Without it, it goes from the color of the
- * theme's MODEL wires to that of its IMAGE wires.
+ * the right, and no bar without either. `backdrop` is what the window stands on:
+ * one of `Backdrop`'s, or colors for `Backdrop.gradient`, an empty list for
+ * none. Without it, it goes from the color of the theme's MODEL wires to that of
+ * its IMAGE wires. `padding` is how far it goes around the window, in a picture
+ * of about 1200 by 1000 and in proportion in others. Without it that is 64, and
+ * down to 32 where the labels of the nodes would be too small to read otherwise.
  *
  * @since 0.0.5
  * @category models
@@ -144,7 +172,8 @@ export const transparent: Frame = { framing: { ...bare, draw: (_pen, _theme, _st
 export interface WindowOptions {
   readonly title?: string | undefined
   readonly caption?: string | undefined
-  readonly backdrop?: ReadonlyArray<string> | undefined
+  readonly backdrop?: Backdrop.Backdrop | ReadonlyArray<string> | undefined
+  readonly padding?: number | undefined
 }
 
 /**
@@ -173,22 +202,30 @@ export interface WindowOptions {
  * @since 0.0.5
  * @category frames
  */
-export const window = ({ backdrop, caption = "", title = "" }: WindowOptions = {}): Frame => {
+export const window = ({ backdrop, caption = "", padding, title = "" }: WindowOptions = {}): Frame => {
   const bar = title === "" && caption === "" ? 0 : 46
   const radius = 14
-  const colors = (theme: Theme): ReadonlyArray<string> =>
-    backdrop ?? Array.getSomes(Array.map(["MODEL", "IMAGE"], (type) => Record.get(theme.slots, type)))
+  const { painting } = Predicate.hasProperty(backdrop, "painting") ? backdrop : Backdrop.gradient(backdrop)
   const framing: Framing = {
-    arrange: arranged({ margin: 40, padding: 64, bar, least: bar === 0 ? 0 : 360 }),
+    arrange: arranged({
+      margin: 40,
+      padding: Math.max(0, padding ?? 64),
+      bar,
+      least: bar === 0 ? 0 : 360,
+      isAsked: padding !== undefined
+    }),
     draw: (pen, theme, { canvas, height, unit, width }, layers) => {
       const { icon, panel, raised, rule, value } = theme.nodes2
       const top = canvas.y - Math.round(bar * unit)
       const box = { x: canvas.x, y: top, width: canvas.width, height: canvas.y + canvas.height - top }
       const middle = (top + canvas.y) / 2
-      if (colors(theme).length > 0) {
-        pen.box({ x: 0, y: 0, width, height }, 0, { fill: "backdrop" })
+      painting(pen, { width, height, window: box, unit, theme, result: layers.result })
+      for (const { alpha, blur, down } of shadows) {
+        pen.box({ ...box, y: box.y + down * unit }, radius * unit, {
+          fill: `rgba(0,0,0,${alpha})`,
+          effect: pen.effect({ _tag: "Blur", radius: blur * unit })
+        })
       }
-      pen.box({ ...box, y: box.y + 18 * unit }, radius * unit, { fill: "rgba(0,0,0,0.45)", effect: "window" })
       pen.box(box, radius * unit, { fill: panel })
       pen.group({ clip: box, radius: radius * unit }, () => {
         layers.canvas()
@@ -239,19 +276,6 @@ export const window = ({ backdrop, caption = "", title = "" }: WindowOptions = {
         radius * unit - half,
         { fill: "none", stroke: theme.light ? "rgba(0,0,0,0.12)" : "rgba(255,255,255,0.12)", strokeWidth: unit }
       )
-    },
-    defs: (theme, { unit }) => {
-      const shown = colors(theme)
-      return {
-        fills: {
-          backdrop: {
-            _tag: "LinearGradient",
-            angle: 45,
-            stops: Array.map(shown, (color, index) => ({ offset: index / Math.max(1, shown.length - 1), color }))
-          }
-        },
-        effects: { window: { _tag: "Blur", radius: 22 * unit } }
-      }
     }
   }
   return { framing }

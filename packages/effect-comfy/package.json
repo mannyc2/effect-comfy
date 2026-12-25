@@ -73,6 +73,7 @@
       "types": "./dist/workflow/index.d.ts",
       "default": "./dist/workflow/index.js"
     },
+    "./fonts/*": "./fonts/*",
     "./package.json": "./package.json"
   },
   "publishConfig": {

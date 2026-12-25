@@ -1,4 +1,4 @@
-import { Frame, Theme, WorkflowImage } from "../../src/draw/index.ts"
+import { Frame, WorkflowImage } from "../../src/draw/index.ts"
 import type * as Scene from "@effect-diagram/scene/Scene"
 import { assert, describe, it, layer } from "@effect/vitest"
 import { Array, Effect, Option, Predicate, Record, String } from "effect"
@@ -32,11 +32,13 @@ const unitOf = (width: number, height: number) => Frame.window().framing.arrange
 
 const widthOf = (frame: Frame.Frame) => frame.framing.arrange({ width: 100, height: 100 }, Option.none()).canvas.width
 
-const stopsOf = (backdrop?: ReadonlyArray<string>) => {
-  const { framing } = Frame.window({ backdrop })
-  const { backdrop: fill } =
-    framing.defs(Theme.dark, framing.arrange({ width: 1, height: 1 }, Option.none())).fills ?? {}
-  return Predicate.isTagged(fill, "LinearGradient") ? Array.map(fill.stops, ({ color, offset }) => [color, offset]) : []
+// The room around a workflow this wide, in units, and the size of its labels.
+const roomOf = (width: number, padding?: number) => {
+  const { canvas, scale, unit } = Frame.window({ padding }).framing.arrange(
+    { width, height: 100 },
+    Option.some(Frame.sizes.og)
+  )
+  return { outside: canvas.x / unit, inside: (canvas.width - width * scale) / 2 / unit, label: 12 * scale }
 }
 
 describe("Frame.window", () => {
@@ -93,36 +95,44 @@ describe("Frame.window", () => {
         const [share, side] =
           content.width > 1 ? [content.width * scale, size.width] : [content.height * scale, size.height]
         assert.isAtLeast(share, side / 2 - 1)
-        assert.isAtLeast(canvas.x, 64 * unit - 1)
+        assert.isAtLeast(canvas.x, 32 * unit - 1)
       }
     }
+  })
+
+  it("has as much of its backdrop around it as asked for, in proportion to the picture", () => {
+    for (const [padding, expected] of [
+      [undefined, 64],
+      [128, 128],
+      [0, 0],
+      [-20, 0]
+    ]) {
+      const { canvas } = Frame.window({ padding }).framing.arrange({ width: 1000, height: 1000 }, Option.none())
+      assert.deepStrictEqual([canvas.x, canvas.y], [expected, expected])
+    }
+  })
+
+  it("gives up half of the room around a workflow for labels that would be small, and none for others", () => {
+    const [small, large] = [roomOf(4000), roomOf(1000)]
+    assert.isBelow(small.label, 9)
+    assert.approximately(small.outside, 32, 1)
+    assert.approximately(small.inside, 20, 1)
+    assert.isAbove(large.label, 9)
+    assert.approximately(large.outside, 64, 1)
+    assert.approximately(large.inside, 40, 1)
+    // As little as it takes for labels of nine pixels.
+    const between = roomOf(1430)
+    assert.approximately(between.label, 9, 0.01)
+    assert.isTrue(between.outside > 33 && between.outside < 63)
+    assert.approximately(roomOf(4000, 64).outside, 64, 1)
   })
 
   it("is wide enough for a title, however narrow the workflow is", () => {
     assert.deepStrictEqual([widthOf(Frame.window({ title: "flux" })), widthOf(Frame.window())], [360, 180])
   })
-
-  it("spreads the colors of its backdrop evenly", () => {
-    assert.deepStrictEqual(stopsOf(["red"]), [["red", 0]])
-    assert.deepStrictEqual(stopsOf(["red", "blue"]), [
-      ["red", 0],
-      ["blue", 1]
-    ])
-    assert.deepStrictEqual(
-      Array.map(stopsOf(["red", "lime", "blue"]), ([, offset]) => offset),
-      [0, 0.5, 1]
-    )
-    const { IMAGE, MODEL } = Theme.dark.slots
-    assert.deepStrictEqual(stopsOf(), [
-      [MODEL, 0],
-      [IMAGE, 1]
-    ])
-  })
 })
 
 const isText = Predicate.isTagged("Text")
-
-const isBackdrop = ({ paint }: Scene.Mark) => paint?.fill === "backdrop"
 
 const marksOf = Effect.fnUntraced(function* (options: Frame.WindowOptions) {
   const view = yield* viewOf({ nodes: [{ id: 1, type: "Reroute", size: [75, 26] }] })
@@ -154,13 +164,6 @@ layer(Env)("the bar of a window", ({ effect }) => {
         Array.map(short, ({ text }) => text),
         ["A name for this", "me"]
       )
-    })
-  )
-
-  effect("stands on its backdrop, unless it has none", () =>
-    Effect.gen(function* () {
-      assert.isTrue(Array.some(yield* marksOf({}), (mark) => isBackdrop(mark)))
-      assert.isFalse(Array.some(yield* marksOf({ backdrop: [] }), (mark) => isBackdrop(mark)))
     })
   )
 })

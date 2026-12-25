@@ -2,7 +2,20 @@ import { NodeServices } from "@effect/platform-node"
 import { Fonts, WorkflowImage } from "../../src/draw/index.ts"
 import * as Text from "@effect-diagram/text/Text"
 import { assert, describe, it, layer } from "@effect/vitest"
-import { Array, Context, Effect, FileSystem, Layer, Option, Path, PlatformError, Ref, Result, String } from "effect"
+import {
+  Array,
+  Context,
+  Effect,
+  FileSystem,
+  Layer,
+  Option,
+  Order,
+  Path,
+  PlatformError,
+  Ref,
+  Result,
+  String
+} from "effect"
 import { Base64 } from "effect/encoding"
 import * as Typeset from "../../src/draw/internal/typeset.ts"
 import { viewOf } from "./samples.ts"
@@ -176,6 +189,32 @@ layer(Layer.provideMerge(Fonts.layer, NodeServices.layer))("Fonts", (fonts) => {
       assert.strictEqual(yield* Ref.get(reads), 1)
       // No file was given for Korean, so whoever looks at the drawing has to have a face.
       assert.strictEqual((yield* provided.inline({ family: Fonts.korean, size: 12 })).src, undefined)
+    })
+  )
+
+  fonts.effect("takes its own files from anywhere, each once, and draws the same with them", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const read = yield* Ref.make<ReadonlyArray<string>>([])
+      const held = Fonts.layerFrom((file) =>
+        Ref.update(read, (files) => [...files, file]).pipe(
+          Effect.andThen(fs.readFile(path.join(import.meta.dirname, "../../fonts", file)))
+        )
+      )
+      const view = yield* note("a **bold** and an *italic* cat, `mono` \u{1f408} \u{732B}")
+      const drawn = yield* Effect.provideContext(WorkflowImage.svg(view), yield* Layer.build(held))
+      assert.strictEqual(drawn, yield* WorkflowImage.svg(view))
+      const folder = yield* fs.readDirectory(path.join(import.meta.dirname, "../../fonts"))
+      assert.deepStrictEqual(
+        Array.sort(yield* Ref.get(read), Order.String),
+        Array.sort(
+          Array.filter(folder, (name) => String.endsWith(name, ".ttf")),
+          Order.String
+        )
+      )
+      const refused = Fonts.layerFrom(() => Effect.fail("offline"))
+      assert.strictEqual(yield* Effect.flip(Effect.scoped(Layer.build(refused))), "offline")
     })
   )
 

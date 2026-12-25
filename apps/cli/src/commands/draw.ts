@@ -1,8 +1,14 @@
 /**
- * `comfy draw <workflow>`: draws a workflow the way ComfyUI's editor shows it,
+ * `comfy draw <workflow>`: draws a workflow with the nodes of ComfyUI's editor,
  * as a PNG or an SVG to share, without a browser. It writes `--out`, or else
  * `<name>.workflow.png` in this folder, and prints the name, or with `--copy`
  * puts the image on the clipboard.
+ *
+ * It lays the workflow out anew, so that it can be read in a picture, and leaves
+ * out the notes of its author, which are about the places the nodes had, unless
+ * asked for with `--notes` or by name. `--layout saved` shows it as it opens in
+ * the editor, notes and all. The workflow kept in the image is always the
+ * author's.
  *
  * `--only` draws some of its nodes and groups as if they were the workflow, and
  * `--subgraph` what is in one of its subgraphs. `--highlight` and `--ids` point
@@ -12,9 +18,9 @@
  * definitions of its node classes. They come from `--object-info`, or else from
  * ComfyUI. Without either the command draws what the file does say.
  *
- * `COMFY_DRAW_LOOK`, `COMFY_DRAW_THEME`, `COMFY_DRAW_SIZE`, `COMFY_DRAW_CAPTION`,
- * `COMFY_DRAW_BACKDROP` and `COMFY_DRAW_FONT` are what the flags of those names
- * are when they are left out.
+ * `COMFY_DRAW_LAYOUT`, `COMFY_DRAW_LOOK`, `COMFY_DRAW_THEME`, `COMFY_DRAW_SIZE`,
+ * `COMFY_DRAW_CAPTION`, `COMFY_DRAW_BACKDROP`, `COMFY_DRAW_PADDING` and
+ * `COMFY_DRAW_FONT` are what the flags of those names are when they are left out.
  */
 import {
   Array,
@@ -37,7 +43,7 @@ import type { ChildProcessSpawner } from "effect/process"
 import { RpcClient } from "effect/rpc"
 import { type ComfyClient, ComfyError } from "effect-comfy"
 import type { RpcCli } from "effect-comfy/cli"
-import { Fonts, Frame, Look, Theme, WorkflowView } from "effect-comfy/draw"
+import { Backdrop, Fonts, Frame, Layout, Look, Theme, WorkflowView } from "effect-comfy/draw"
 import { EditorWorkflow, NodeSpec } from "effect-comfy/workflow"
 import * as Clipboard from "../internal/clipboard.ts"
 import * as Image from "../internal/drawImage.ts"
@@ -72,19 +78,43 @@ const parseSize = (text: string): Option.Option<Frame.Size> =>
     () => Record.get<string, Frame.Size>(Frame.sizes, text)
   )
 
-const parseColors = (text: string): Option.Option<ReadonlyArray<string>> => {
-  const colors = Array.map(String.split(text, ","), (each) => String.trim(each))
-  return text === "none"
-    ? Option.some([])
-    : Array.every(colors, (each) => /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/iu.test(each))
-      ? Option.some(colors)
-      : Option.none()
+const backdrops: Readonly<Record<string, Backdrop.Backdrop>> = {
+  picture: Backdrop.picture(),
+  aurora: Backdrop.aurora(),
+  gradient: Backdrop.gradient(),
+  dots: Backdrop.dots,
+  blueprint: Backdrop.blueprint,
+  none: Backdrop.none
 }
+
+const backdropNames = Array.join(Record.keys(backdrops), ", ")
+
+// The name of a backdrop, or colors for a gradient, or for an aurora with its
+// name before them: `aurora:#b39ddb,#64b5f6`.
+const parseBackdrop = (text: string): Option.Option<Backdrop.Backdrop> =>
+  Option.orElse(Record.get(backdrops, text), () => {
+    const isAurora = String.startsWith(text, "aurora:")
+    const colors = Array.map(String.split(isAurora ? String.slice(text, "aurora:".length) : text, ","), (each) =>
+      String.trim(each)
+    )
+    return Array.every(colors, (each) => /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/iu.test(each))
+      ? Option.some(isAurora ? Backdrop.aurora(colors) : Backdrop.gradient(colors))
+      : Option.none()
+  })
 
 const sizes = Array.join(Record.keys(Frame.sizes), ", ")
 
 const looks = { nodes2: Look.nodes2, classic: Look.classic }
 const LookName = Schema.Literals(Struct.keys(looks))
+
+const layouts = {
+  tidy: Layout.tidy,
+  steps: Layout.steps,
+  rows: Layout.rows,
+  cards: Layout.cards,
+  saved: Layout.saved
+}
+const LayoutName = Schema.Literals(Struct.keys(layouts))
 
 const flags = {
   workflow: workflowArgument(
@@ -122,6 +152,17 @@ const flags = {
   ),
   ids: Flag.Boolean("ids").pipe(
     Flag.withDescription("Show the id of each node on a badge above it"),
+    Flag.withDefault(false)
+  ),
+  layout: Flag.Literals("layout", LayoutName.literals).pipe(
+    Flag.withDescription(
+      "Where the nodes go: tidy (default) for the easiest to read, steps for one column a step, rows for several rows, cards for nodes with labels in place of links, or saved for where the workflow has them, as one with more than 1,000 nodes and links always is"
+    ),
+    Flag.withFallbackConfig(Config.schema(LayoutName, "COMFY_DRAW_LAYOUT")),
+    Flag.withDefault("tidy")
+  ),
+  notes: Flag.Boolean("notes").pipe(
+    Flag.withDescription("Show the workflow's notes in a new layout too (--layout saved always does)"),
     Flag.withDefault(false)
   ),
   look: Flag.Literals("look", LookName.literals).pipe(
@@ -163,10 +204,23 @@ const flags = {
   backdrop: Flag.String("backdrop").pipe(
     Flag.withFallbackConfig(Config.String("COMFY_DRAW_BACKDROP")),
     Flag.filterMap(
-      (text) => parseColors(text),
-      () => 'one or more colors as "#b39ddb,#64b5f6", or none'
+      (text) => parseBackdrop(text),
+      () => `${backdropNames}, or one or more colors as "#b39ddb,#64b5f6"`
     ),
-    Flag.withDescription('Colors behind the window, as "#b39ddb,#64b5f6", or none (default: the theme\'s)'),
+    Flag.withDescription(
+      `What is behind the window: ${backdropNames}, or colors as "#b39ddb,#64b5f6", for soft lights "aurora:#b39ddb,#64b5f6" (default: the picture that the workflow made, blurred, or else a gradient in the theme's colors)`
+    ),
+    Flag.withDefault(Backdrop.picture())
+  ),
+  padding: Flag.Finite("padding").pipe(
+    Flag.withFallbackConfig(Config.Finite("COMFY_DRAW_PADDING")),
+    Flag.filter(
+      (padding) => padding >= 0,
+      () => "a number, 0 or more"
+    ),
+    Flag.withDescription(
+      "How much of the backdrop is around the window (default 64, or down to 32 where the text would be too small to read)"
+    ),
     Flag.optional
   ),
   bare: Flag.Boolean("bare").pipe(
@@ -250,6 +304,33 @@ const warnOfGuesses = Effect.fnUntraced(function* ({ guessed, unfit }: WorkflowV
   }
 })
 
+// The view without its notes, when it is laid out anew and nobody asked for one:
+// with `--notes`, or by a name that `--only` or `--highlight` has.
+const withNotesAsked = Effect.fnUntraced(function* (
+  view: WorkflowView.WorkflowView,
+  {
+    highlight,
+    layout,
+    notes,
+    only
+  }: Pick<Command.Command.Config.Infer<typeof flags>, "highlight" | "layout" | "notes" | "only">
+) {
+  const all = Array.filter(view.nodes, (node) => WorkflowView.isNote(node))
+  const isAsked =
+    layout === "saved" ||
+    notes ||
+    Array.isReadonlyArrayNonEmpty(only) ||
+    (Array.isReadonlyArrayNonEmpty(highlight) && Array.some(all, ({ faded }) => !faded)) ||
+    all.length === view.nodes.length
+  if (isAsked || all.length === 0) {
+    return view
+  }
+  yield* Console.error(
+    `The picture is without the workflow's ${all.length === 1 ? "note" : `${all.length} notes`}. Show ${all.length === 1 ? "it" : "them"} with --notes.`
+  )
+  return WorkflowView.withoutNotes(view)
+})
+
 // What there is to draw: the workflow, or some of it, or what is in a subgraph.
 const viewOf = Effect.fnUntraced(function* (
   workflow: EditorWorkflow.EditorWorkflow,
@@ -324,8 +405,10 @@ export const draw = <E, R, EH = never, RH = never>(
     const lit = Array.isReadonlyArrayNonEmpty(input.highlight)
       ? yield* here(WorkflowView.withHighlight(marked, input.highlight))
       : marked
-    const shown = input.ids ? WorkflowView.withIds(lit) : lit
+    const kept = yield* withNotesAsked(lit, input)
+    const shown = input.ids ? WorkflowView.withIds(kept) : kept
     const options = {
+      layout: layouts[input.layout],
       look: looks[input.look],
       theme,
       size: Option.getOrUndefined(input.size),
@@ -338,7 +421,8 @@ export const draw = <E, R, EH = never, RH = never>(
           : Frame.window({
               title: Option.getOrUndefined(Option.orElse(input.title, () => titleOf(source.title, view))),
               caption: input.caption,
-              backdrop: Option.getOrUndefined(input.backdrop)
+              backdrop: input.backdrop,
+              padding: Option.getOrUndefined(input.padding)
             })
     }
     const files = yield* fontsOf(input.font)
@@ -382,5 +466,5 @@ export const draw = <E, R, EH = never, RH = never>(
         (error) => printDeclared(error, "draw")
       )
     )
-  ).pipe(Command.withDescription("Draw a workflow as an image to share, the way ComfyUI's editor shows it."))
+  ).pipe(Command.withDescription("Draw a workflow as an image to share, with the nodes of ComfyUI's editor."))
 }

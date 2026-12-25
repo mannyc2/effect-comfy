@@ -2,7 +2,7 @@
 
 `effect-comfy/draw`, and `comfy draw` on top of it, make a picture of a workflow as ComfyUI's editor
 shows it, without a browser. The READMEs say how to use them. This note is for changing them: how a
-file becomes a picture, where the looks come from, how to check them against a newer ComfyUI, and
+file becomes a picture, how it is laid out, where the looks come from, how to check them against a newer ComfyUI, and
 what they leave out on purpose.
 
 ## From a file to a picture
@@ -16,18 +16,76 @@ what they leave out on purpose.
    `slots.ts`, `kinds.ts` and `nodeWidgets.ts` in `src/draw/internal/`. Whatever else a caller can ask
    for (some nodes only, the inside of a subgraph, a picture on a node, a highlight) is a function
    that gives another view, so no look has to know of it.
-3. **A look** finds the place of each socket and widget of a node (`arrange`), and then paints the
+3. **A `Layout`** can give the nodes other places first (below). What it gives is a view as well.
+4. **A look** finds the place of each socket and widget of a node (`arrange`), and then paints the
    node (`drawNode`). `nodes2.ts` and `nodes2Widgets.ts` are Nodes 2.0, `classic.ts` and
    `litegraph.ts` the classic look. Both share the links (`wires.ts`, `labels.ts`), the groups
    (`bodies.ts`), the panels beside what is in a subgraph, the notes (`markup.ts` reads one,
    `prose.ts` lays it out), result pictures, sound players and 3D views (`previews.ts`), the widgets
    that only Nodes 2.0 has an editor for (`editors.ts`) and the icons.
-4. **A pen** (`pen.ts`) is what they paint with: it puts down effect-diagram marks in canvas units,
+5. **A pen** (`pen.ts`) is what they paint with: it puts down effect-diagram marks in canvas units,
    and measures, cuts and wraps text.
-5. **`compose.ts`** paints the canvas and all that is on it, in the editor's order. A `Frame` says
-   where that goes in the picture and what is around it.
-6. **`WorkflowImage`** gives that scene, the SVG that effect-diagram writes of it, or the PNG that
+6. **`compose.ts`** paints the canvas and all that is on it, in the editor's order. A `Frame` says
+   where that goes in the picture and what is around it, and a `Backdrop` what a window stands on.
+7. **`WorkflowImage`** gives that scene, the SVG that effect-diagram writes of it, or the PNG that
    resvg (as WebAssembly) makes of the SVG, with the workflow where ComfyUI looks for it in a file.
+   Blurs are what takes resvg longest, seconds for `Backdrop.picture` at full size, so for a PNG `soften.ts`
+   first draws what is blurred behind the window at half the size. An SVG leaves the blur to whoever shows
+   it, and holds that picture twice.
+
+`stage.ts` is where a picture starts: it takes the layout, the look and the frame together, up to the
+place of every socket and of the whole in its picture. **`WorkflowGeometry`** starts there too and gives
+those places as data instead of drawing them, for a page that points at parts of the picture.
+
+## Laying a workflow out
+
+An author arranges a workflow to work in, on a canvas without an edge. In a picture of 1200 by 630
+pixels, half of the workflows we tried have labels smaller than 5.2 pixels, and for every ten links
+there are more than four places where one runs behind a node. So `Layout.tidy` finds other places,
+in `src/draw/internal/layout/`:
+
+1. `fit.ts` (beside that folder) makes each node as large as what it says: a preview without a picture
+   and an empty prompt shrink, and a long text ends after nine lines.
+2. `view.ts` turns the view into parts and wires (`graph.ts`), with the nodes in their groups, and what
+   is found back into a view.
+3. `groups.ts` lays out each group on its own, the innermost first, and then takes it for one large node.
+4. `flow.ts` does that for the parts of one group: `columns.ts` puts each to the right of what feeds it,
+   in columns of a bounded height; `place.ts` orders each column and moves its parts to where their
+   wires run level, with a lane for a wire that passes; `stacks.ts` puts nodes and groups below what feeds them,
+   `rows.ts` cuts the whole into rows, with the wires between them side by side (`turns.ts`), and
+   `cards.ts` leaves the wires out. What no wire joins, as two workflows in one file, `lots.ts` lays out
+   on its own, and puts below or beside the rest, wherever all of it is largest, in the order that the
+   author has it.
+5. `search.ts` does all of this for some dozens of shapes (heights of a column, rows, stacks), and keeps
+   the one that `cost.ts` finds the easiest to read in the picture that was asked for. Then it climbs
+   from there: it tries each group in other shapes, and each node and group a column further or nearer, a
+   little up or down, and in one column with what it has a wire to, below or above it. It keeps what makes
+   the cost at least 0.01 lower, and stops when nothing does, or after some hundreds of drawings, so a
+   workflow of 40 nodes takes about a second, and one with a dozen groups several. No such step leads from one row to two, so
+   it climbs from the best of each number of rows that is close to the best of all.
+
+The frame helps too: where labels would be smaller than 9 pixels, `Frame` gives up to half of the room
+around the workflow to it.
+
+**The cost** adds up what makes a picture hard to read. Labels of half the size count for 1, from 9
+pixels down; above that they gain half as much. Then, on average for each link, a node that it runs
+behind counts for 1, a crossing for 0.3, running back to the left for 0.8, and its length for up to
+0.6. Two nodes of one class that feed the same node, as the prompts of a sampler do, count for 0.8 when
+they are not in line. The weights are a judgement, so change them by looking at pictures and not at the
+number alone.
+
+It was tuned on 862 workflows, from ComfyUI's gallery, the subgraphs in it, and some 20 public
+repositories of custom nodes, and then scored on 557 that were kept apart, by family, so that no
+variant of one was in both. The nodes were those of Nodes 2.0, without notes:
+
+| Picture        | Cost as saved | Cost with `tidy` | Labels under 9 px, as saved | With `tidy` |
+| -------------- | ------------- | ---------------- | --------------------------- | ----------- |
+| `og`, 1200x630 | 1.59          | 0.40             | 82%                         | 44%         |
+| `square`       | 1.58          | 0.33             | 83%                         | 30%         |
+| `vertical`     | 1.62          | 0.30             | 85%                         | 23%         |
+
+The workflows are other people's, so they are not in this repo. A workflow of more than about 30 nodes
+stays too small to read at these sizes in any of the layouts.
 
 ## Where the looks come from
 
@@ -106,6 +164,9 @@ about 120,000 on), and what could take long is cut:
 
 - A PNG has at most 24 million pixels and is at most 8,000 long, so that it can still be posted and
   opened. A larger workflow has fewer pixels for each of its own.
+- A workflow is laid out in fewer shapes past 400 nodes and links, and past 1,000 it stays as it was
+  saved, except in `cards`. A node in groups around each other counts once more for each group but one,
+  since each is laid out.
 - A note's Markdown is read up to 16,384 characters. The time that Effect's parser takes grows with
   the square of the longest word.
 - A theme's picture behind the canvas repeats when it is square, at most 1,024 pixels wide, and made

@@ -9,7 +9,7 @@ MCP server, or behind an RPC host. Built on [effect-comfy](https://www.npmjs.com
 npm install --global effect-comfy-cli
 comfy --help
 comfy run workflow.json --out ./images   # a workflow saved or exported from ComfyUI
-comfy draw workflow.json                 # a picture of a workflow to share, as the editor shows it
+comfy draw workflow.json                 # a picture of a workflow to share, laid out to be read
 comfy trace show                         # how the last run went: each node's time, or why it failed
 comfy mcp                                # MCP tools over stdio
 ```

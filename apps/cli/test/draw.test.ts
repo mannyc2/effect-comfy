@@ -137,6 +137,8 @@ const envWith = <A, E, R>(fake: Layer.Layer<A, E, R>) =>
     TestConsole.layer
   )
 
+const noteOf = (id: number, text: string) => ({ id, type: "Note", pos: [0, id * 300], widgets_values: [text] })
+
 const isRefusal = Schema.is(Schema.Union([Unusable, NotDrawn]))
 
 // What the command says of something it was given, when it cannot use it.
@@ -146,7 +148,12 @@ const refusal = <E, R>(command: Effect.Effect<void, E, R>) =>
 // A chunk of compressed text that is not compressed text.
 const corrupt = (keyword: string) => Samples.pngChunk("zTXt", new TextEncoder().encode(`${keyword}\0\0no zlib`))
 
-const pictures = (svg: string) => Array.fromIterable(String.matchAll(svg, /href="data:image\/png/g)).length
+// The pictures on the nodes. The one behind the window is the second thing drawn,
+// on a gradient that shows where it is see-through.
+const pictures = (svg: string) =>
+  Array.fromIterable(String.matchAll(svg, /<image [^>]*href="data:image\/png[^>]*data-mark="m(?!1")/g)).length
+
+const hasPictureBehind = (svg: string) => /<image [^>]*data-mark="m1"/.test(svg)
 
 // The workflow an SVG holds.
 const heldBy = Effect.fnUntraced(function* (svg: string) {
@@ -427,6 +434,25 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
     })
   )
 
+  it.effect("puts the picture that a workflow made behind the window, unless asked for another backdrop", () =>
+    Effect.gen(function* () {
+      const file = yield* writeFiles({ "sampler.json": Samples.txt2imgEditor })
+      const drawn = Effect.fnUntraced(function* (...args: ReadonlyArray<string>) {
+        yield* draw([file("sampler.json"), "--out", file("a.svg"), ...args])
+        return yield* readText(file("a.svg"))
+      })
+      yield* draw([file("sampler.json"), "--out", file("cat.png"), "--size", "480x300"])
+      const shown = ["--picture", `9=${file("cat.png")}`]
+      assert.isTrue(hasPictureBehind(yield* drawn(...shown)))
+      assert.isFalse(hasPictureBehind(yield* drawn()))
+      for (const name of ["aurora", "gradient", "dots", "blueprint", "none", "aurora:#abcdef,#fedcba"]) {
+        const svg = yield* drawn(...shown, "--backdrop", name)
+        assert.deepStrictEqual([hasPictureBehind(svg), pictures(svg)], [false, 1])
+      }
+      assert.include(yield* drawn("--backdrop", "aurora:#abcdef,#fedcba"), "#fedcba")
+    })
+  )
+
   it.effect("draws some of the nodes, and keeps no more than those in the image", () =>
     Effect.gen(function* () {
       const file = yield* writeFiles({ "sampler.json": Samples.txt2imgEditor })
@@ -478,6 +504,59 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
     })
   )
 
+  it.effect("lays the workflow out anew, or as asked", () =>
+    Effect.gen(function* () {
+      const file = yield* writeFiles({ "sampler.json": Samples.txt2imgEditor })
+      const drawn = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
+        yield* draw([file("sampler.json"), "--out", file("a.svg"), ...args])
+        return yield* readText(file("a.svg"))
+      })
+      const unasked = yield* drawn([])
+      const [tidy, saved, ...others] = yield* Effect.forEach(["tidy", "saved", "steps", "rows", "cards"], (layout) =>
+        drawn(["--layout", layout])
+      )
+      assert.strictEqual(unasked, tidy)
+      assert.strictEqual(Array.dedupe([tidy, saved, ...others]).length, 5)
+      assert.strictEqual(yield* withConfig({ COMFY_DRAW_LAYOUT: "saved" })(drawn([])), saved)
+    })
+  )
+
+  it.effect("keeps the author's layout in an image that has another", () =>
+    Effect.gen(function* () {
+      const file = yield* writeFiles({ "sampler.json": Samples.txt2imgEditor })
+      yield* draw([file("sampler.json"), "--out", file("a.png"), "--scale", "0.5"])
+      const kept = Option.getOrThrow(yield* PngMetadata.text(yield* readBytes(file("a.png")), "workflow"))
+      assert.deepStrictEqual(yield* parseJson(kept), Samples.txt2imgEditor)
+    })
+  )
+
+  it.effect("leaves the notes out of a new layout, and says so, unless they are asked for", () =>
+    Effect.gen(function* () {
+      const file = yield* writeFiles({
+        "one.json": { nodes: [{ id: 1, type: "Sampler" }, noteOf(2, "Try thirty")], links: [] },
+        "two.json": { nodes: [{ id: 1, type: "Sampler" }, noteOf(2, "Try thirty"), noteOf(3, "Or forty")], links: [] },
+        "notes.json": { nodes: [noteOf(2, "Try thirty")], links: [] }
+      })
+      const shows = Effect.fnUntraced(function* (name: string, args: ReadonlyArray<string>) {
+        yield* draw([file(name), "--out", file("a.svg"), ...args])
+        return String.includes(yield* readText(file("a.svg")), ">Try thirty<")
+      })
+      assert.isFalse(yield* shows("one.json", []))
+      assert.isFalse(yield* shows("two.json", ["--highlight", "1"]))
+      assert.deepStrictEqual(
+        Array.filter(yield* stderr, (line) => String.includes(line, "note")),
+        [
+          "The picture is without the workflow's note. Show it with --notes.",
+          "The picture is without the workflow's 2 notes. Show them with --notes."
+        ]
+      )
+      for (const args of [["--notes"], ["--layout", "saved"], ["--only", "2"], ["--highlight", "2"]]) {
+        assert.isTrue(yield* shows("one.json", args), Array.join(args, " "))
+      }
+      assert.isTrue(yield* shows("notes.json", []))
+    })
+  )
+
   it.effect("draws the nodes alone, and a PNG as many times its size as asked", () =>
     Effect.gen(function* () {
       const file = yield* writeFiles({ "sampler.json": Samples.txt2imgEditor })
@@ -505,14 +584,15 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
         COMFY_DRAW_THEME: "light",
         COMFY_DRAW_SIZE: "og",
         COMFY_DRAW_CAPTION: "by me",
-        COMFY_DRAW_BACKDROP: "#abcdef"
+        COMFY_DRAW_BACKDROP: "#abcdef",
+        COMFY_DRAW_PADDING: "20"
       })
       const looks = ["--look", "classic", "--theme", "light", "--size", "og", "--caption", "by me"]
       const drawn = Effect.fnUntraced(function* (name: string, args: ReadonlyArray<string>, set: typeof settings) {
         yield* set(draw([file("sampler.json"), "--out", file(name), ...args]))
         return yield* readText(file(name))
       })
-      const asked = yield* drawn("a.svg", [...looks, "--backdrop", "#abcdef"], withConfig({}))
+      const asked = yield* drawn("a.svg", [...looks, "--backdrop", "#abcdef", "--padding", "20"], withConfig({}))
       assert.strictEqual(yield* drawn("b.svg", [], settings), asked)
       const other = yield* drawn("c.svg", ["--caption", "by them", "--size", "square"], settings)
       assert.include(other, ">by them<")
@@ -541,12 +621,16 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
   it.effect("says what a flag takes when it is given something else", () =>
     Effect.gen(function* () {
       const file = yield* writeFiles({ "sampler.json": Samples.txt2imgEditor })
+      const backdrops = 'picture, aurora, gradient, dots, blueprint, none, or one or more colors as "#b39ddb,#64b5f6"'
       for (const [flag, value, expected] of [
         ["--out", "/a.gif", "a file name that ends in .png or .svg"],
         ["--size", "1200", "og, square, landscape, vertical, slide, or pixels as 1200x630"],
         ["--scale", "0", "a number above 0"],
-        ["--backdrop", "#fff,blue", 'one or more colors as "#b39ddb,#64b5f6", or none'],
-        ["--look", "nodes3", '"nodes2" | "classic"']
+        ["--backdrop", "#fff,blue", backdrops],
+        ["--backdrop", "toString", backdrops],
+        ["--padding", "-1", "a number, 0 or more"],
+        ["--look", "nodes3", '"nodes2" | "classic"'],
+        ["--layout", "neat", '"tidy" | "steps" | "rows" | "cards" | "saved"']
       ] as const) {
         assert.deepStrictEqual(yield* wrongFlag(draw([file("sampler.json"), flag, value])), [
           `Invalid value for flag ${flag}: "${value}". Expected: ${expected}`
