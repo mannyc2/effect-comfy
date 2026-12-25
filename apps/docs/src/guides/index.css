@@ -135,8 +135,15 @@
   }
   .is-first .idea {
     grid-area: idea;
-    /* The drawing's canvas begins there, and goes on where the words are longer than the drawing is high. */
-    background: linear-gradient(90deg, transparent 42.143%, var(--canvas) 42.143%);
+    display: grid;
+    grid-template-rows: auto 1fr;
+  }
+  .is-first .idea::after {
+    /* The drawing's canvas goes on where the words are longer than the drawing is high. It begins inside the
+       drawing, whose own edge is between two pixels and shows as a light line. */
+    margin: -3px 0 0 42.143%;
+    background: var(--canvas);
+    content: "";
   }
   .is-first ol {
     grid-area: steps;
