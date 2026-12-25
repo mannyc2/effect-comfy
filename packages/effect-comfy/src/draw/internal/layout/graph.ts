@@ -8,10 +8,10 @@ import type { Bend, Point } from "../../WorkflowView.ts"
 import { largest } from "../lists.ts"
 
 /**
- * A thing to place. Only a `Node` is stacked. A `Port` is where wires cross the
- * edge of a group. One that is `pinned` is alone at that end of the drawing.
- * Parts with the same `like` are of one class. `was` is
- * where the workflow has it.
+ * A thing to place. A `Whole` has others in it, as a group has. A `Port` is where
+ * wires cross the edge of a group. One that is `pinned` is alone at that end of the
+ * drawing. Parts with the same `like` are of one class. `was` is where the workflow
+ * has it.
  */
 export interface Part {
   readonly id: string
@@ -51,20 +51,6 @@ export interface Plan {
   readonly places: ReadonlyMap<Part, Point>
   readonly ways: ReadonlyMap<string, ReadonlyArray<Bend>>
 }
-
-/**
- * How many columns to the right, and how far above where its wires run level, a
- * part is put, or that it is in one column with a part it has a wire to: below
- * one that feeds it, or above one that it feeds.
- */
-export interface Nudge {
-  readonly right: number
-  readonly up: number
-  readonly joins?: "Above" | "Below" | undefined
-}
-
-/** The parts to put elsewhere than a layout has them, by id. */
-export type Nudges = ReadonlyMap<string, Nudge>
 
 /** The ways a link can run where it bends. */
 export const right = 0

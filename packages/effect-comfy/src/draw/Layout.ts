@@ -54,7 +54,7 @@ export interface Layout {
  */
 export const saved: Layout = { style: "Saved" }
 
-const weights = { behind: 1, crossing: 0.3, back: 0.8, length: 0.6, twins: 0.8 }
+const weights = { behind: 1, crossing: 0.3, back: 0.8, length: 0.6, slant: 0.15, twins: 0.8 }
 
 /**
  * The easiest to read: it weighs how large the labels are against how clearly

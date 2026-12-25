@@ -5,7 +5,8 @@
  */
 import { Array } from "effect"
 import type { Bend, Point } from "../../WorkflowView.ts"
-import { down, left, movedBy, type Nudges, type Part, type Plan, placeOf, spacing, widest, type Wire } from "./graph.ts"
+import { at } from "../lists.ts"
+import { down, left, movedBy, type Part, type Plan, placeOf, spacing, widest, type Wire } from "./graph.ts"
 
 // The space that each output takes between two nodes when it runs there.
 const wireHeight = 7
@@ -81,40 +82,60 @@ interface Pair {
   readonly height: number
 }
 
-// The lowest two of these that can go below each other.
-const lowestPair = (next: Next, isWanted: (pair: Pair) => boolean): Pair | undefined => {
+// The lowest two that can go below each other and make the longest way shorter.
+const pairOf = (stacks: ReadonlyArray<Stack>, wires: ReadonlyArray<Wire>, most: number): Pair | undefined => {
+  const next = nextOf(stacks, wires, false)
+  const after = lengthsOf(next)
+  const before = lengthsOf(nextOf(stacks, wires, true))
+  const [ahead, behind] = [(stack: Stack) => after.get(stack) ?? 0, (stack: Stack) => before.get(stack) ?? 0]
+  const longest = Array.reduce(stacks, 0, (length, stack) => Math.max(length, ahead(stack)))
   let best: Pair | undefined
   for (const [above, feeds] of next) {
     for (const [below, sources] of feeds) {
-      const pair = { above, below, height: heightWith(above, below, sources.size) }
+      const height = heightWith(above, below, sources.size)
       if (
-        pair.height < (best?.height ?? Infinity) &&
-        isWanted(pair) &&
+        height <= most &&
+        height < (best?.height ?? Infinity) &&
+        behind(above) + ahead(below) > longest - 1 &&
         canStack(above) &&
         canStack(below) &&
         !isAround(next, above, below)
       ) {
-        best = pair
+        best = { above, below, height }
       }
     }
   }
   return best
 }
 
-// The lowest two that make the longest way shorter.
-const pairOnWay = (stacks: ReadonlyArray<Stack>, wires: ReadonlyArray<Wire>, most: number): Pair | undefined => {
-  const next = nextOf(stacks, wires, false)
-  const after = lengthsOf(next)
-  const before = lengthsOf(nextOf(stacks, wires, true))
-  const [ahead, behind] = [(stack: Stack) => after.get(stack) ?? 0, (stack: Stack) => before.get(stack) ?? 0]
-  const longest = Array.reduce(stacks, 0, (length, stack) => Math.max(length, ahead(stack)))
-  return lowestPair(next, ({ above, below, height }) => height <= most && behind(above) + ahead(below) > longest - 1)
+/**
+ * The parts in stacks, after two were put below each other so many times, or
+ * until there are no more that are no higher than `height` together.
+ */
+export const stacksOf = (
+  parts: ReadonlyArray<Part>,
+  wires: ReadonlyArray<Wire>,
+  { height, times }: { readonly height: number; readonly times: number }
+): ReadonlyArray<ReadonlyArray<Part>> => {
+  let stacks: ReadonlyArray<Stack> = Array.map(parts, (part) => ({ parts: [part], height: part.height }))
+  for (let count = 0; count < times; count += 1) {
+    const pair = pairOf(stacks, wires, height)
+    if (pair === undefined) {
+      break
+    }
+    const { above, below } = pair
+    const both = { parts: [...above.parts, ...below.parts], height: pair.height }
+    stacks = Array.flatMap(stacks, (stack) => (stack === above ? [both] : stack === below ? [] : [stack]))
+  }
+  return Array.map(stacks, (stack) => stack.parts)
 }
 
-/** The parts and wires that are left when some nodes are stacked, and how to get a plan of all from one of those. */
+/** The stacks as one part each, in their order, with the wires between those, and how to get a plan of all from one of these. */
 export interface Stacked {
-  readonly count: number
   readonly parts: ReadonlyArray<Part>
+  /** The part that this one is in, and what else is in that, from the top down. */
+  readonly wholeOf: (part: Part) => Part
+  readonly within: (whole: Part) => ReadonlyArray<Part>
   readonly wires: ReadonlyArray<Wire>
   readonly spread: (plan: Plan) => Plan
 }
@@ -145,95 +166,78 @@ const wayDown = (
   ]
 }
 
-/**
- * Stacks the parts that a nudge joins to another. Then it stacks two, so many
- * times or until there are no more to stack, where the two are no higher than
- * `height` together. `count` is how often it did that.
- */
-export const stacked = (
-  parts: ReadonlyArray<Part>,
-  wires: ReadonlyArray<Wire>,
-  { height, nudges, times }: { readonly height: number; readonly nudges: Nudges; readonly times: number }
-): Stacked => {
-  let stacks: ReadonlyArray<Stack> = Array.map(parts, (part) => ({ parts: [part], height: part.height }))
-  const join = ({ above, below, height: both }: Pair): void => {
-    const joined = { parts: [...above.parts, ...below.parts], height: both }
-    stacks = Array.flatMap(stacks, (stack) => (stack === above ? [joined] : stack === below ? [] : [stack]))
+// A part of a stack: the stack as one part, all in it, how far down this one is,
+// and the outputs that run into the space above it from what is over it.
+interface Layer {
+  readonly whole: Part
+  readonly parts: ReadonlyArray<Part>
+  readonly y: number
+  readonly arriving: ReadonlyArray<string>
+}
+
+const layersOf = (parts: ReadonlyArray<Part>, wires: ReadonlyArray<Wire>): ReadonlyArray<Layer> => {
+  const [first] = parts
+  if (first === undefined) {
+    return []
   }
-  for (const part of parts) {
-    const joins = nudges.get(part.id)?.joins
-    const pair =
-      joins === undefined
-        ? undefined
-        : lowestPair(nextOf(stacks, wires, false), ({ above, below }) =>
-            joins === "Below" ? below.parts[0] === part : above.parts.at(-1) === part
-          )
-    if (pair !== undefined) {
-      join(pair)
-    }
+  if (parts.length === 1) {
+    return [{ whole: first, parts, y: 0, arriving: [] }]
   }
-  let count = 0
-  for (let pair = pairOnWay(stacks, wires, height); count < times && pair !== undefined; count += 1) {
-    join(pair)
-    pair = pairOnWay(stacks, wires, height)
-  }
-  const wholes = new Map<Part, { readonly whole: Part; readonly parts: ReadonlyArray<Part>; readonly y: number }>()
-  // The outputs that run into the space above a node from the nodes over it.
-  const arriving = new Map<Part, ReadonlyArray<string>>()
-  for (const stack of stacks) {
-    const own = new Set(stack.parts)
-    const sourcesOf = (part: Part) =>
-      Array.dedupe(
-        Array.map(
-          Array.filter(wires, ({ from, to }) => to === part && own.has(from)),
-          ({ source }) => source
-        )
+  const own = new Set(parts)
+  const [height, tops] = Array.mapAccum(parts, 0, (end, part, index) => {
+    const arriving = Array.dedupe(
+      Array.map(
+        Array.filter(wires, ({ from, to }) => to === part && own.has(from)),
+        ({ source }) => source
       )
-    const [end, tops] = Array.mapAccum(stack.parts, 0, (y, part, index) => {
-      const sources = sourcesOf(part)
-      arriving.set(part, sources)
-      const top = index === 0 ? 0 : y + spacing.stack + sources.length * wireHeight
-      return [top + part.height, top] as const
-    })
-    const [first] = stack.parts
-    if (first !== undefined) {
-      const whole: Part =
-        stack.parts.length === 1 ? first : { ...first, kind: "Whole", width: widest(stack.parts), height: end }
-      for (const [part, y] of Array.zip(stack.parts, tops)) {
-        wholes.set(part, { whole, parts: stack.parts, y })
-      }
-    }
-  }
-  const wholeOf = (part: Part) => wholes.get(part) ?? { whole: part, parts: [part], y: 0 }
-  const [between, within] = [
-    Array.filter(wires, ({ from, to }) => wholeOf(from).whole !== wholeOf(to).whole),
-    Array.filter(wires, ({ from, to }) => wholeOf(from).whole === wholeOf(to).whole)
-  ]
+    )
+    const y = index === 0 ? 0 : end + spacing.stack + arriving.length * wireHeight
+    return [y + part.height, { y, arriving }] as const
+  })
+  const whole: Part = { ...first, kind: "Whole", width: widest(parts), height }
+  return Array.map(tops, (top) => ({ ...top, whole, parts }))
+}
+
+/** Each of these stacks as one part. */
+export const stacked = (stacks: ReadonlyArray<ReadonlyArray<Part>>, wires: ReadonlyArray<Wire>): Stacked => {
+  const layers = new Map(
+    Array.flatMap(stacks, (parts) =>
+      Array.map(layersOf(parts, wires), (layer, index) => [at(parts, index) ?? layer.whole, layer] as const)
+    )
+  )
+  const layerOf = (part: Part): Layer => layers.get(part) ?? { whole: part, parts: [part], y: 0, arriving: [] }
+  const wholes = new Map(Array.map(Array.fromIterable(layers.values()), ({ parts, whole }) => [whole, parts] as const))
+  const isWithin = ({ from, to }: Wire): boolean => layerOf(from).whole === layerOf(to).whole
   return {
-    count,
-    parts: Array.dedupe(Array.map(parts, (part) => wholeOf(part).whole)),
-    wires: Array.map(between, (wire) => {
-      const [from, to] = [wholeOf(wire.from), wholeOf(wire.to)]
-      return { ...wire, from: from.whole, out: wire.out + from.y, to: to.whole, into: wire.into + to.y }
+    parts: Array.fromIterable(wholes.keys()),
+    wholeOf: (part) => layerOf(part).whole,
+    within: (whole) => wholes.get(whole) ?? [whole],
+    wires: Array.flatMap(wires, (wire) => {
+      const [from, to] = [layerOf(wire.from), layerOf(wire.to)]
+      return from.whole === to.whole
+        ? []
+        : [{ ...wire, from: from.whole, out: wire.out + from.y, to: to.whole, into: wire.into + to.y }]
     }),
     spread: (plan) => {
-      const at = (part: Part): Point => {
-        const { whole, y } = wholeOf(part)
+      const cornerOf = (part: Part): Point => {
+        const { whole, y } = layerOf(part)
         return movedBy(placeOf(plan, whole), { x: 0, y })
       }
-      const ways = Array.map(within, (wire) => {
-        const [from, to] = [at(wire.from), at(wire.to)]
-        const { parts: own } = wholeOf(wire.to)
-        const passed = own.slice(own.indexOf(wire.from), own.indexOf(wire.to))
-        const index = (arriving.get(wire.to) ?? []).indexOf(wire.source)
-        const sources = arriving.get(wire.to)?.length ?? 0
-        const y = to.y - spacing.stack / 2 - (sources - index) * wireHeight
-        const ends = [from.y + wire.out, to.y + wire.into] as const
-        return [wire.name, wayDown({ ends, x: [from.x, from.x + widest(passed)] }, y, index)] as const
-      })
+      const ways = Array.map(
+        Array.filter(wires, (wire) => isWithin(wire)),
+        (wire) => {
+          const [from, to] = [cornerOf(wire.from), cornerOf(wire.to)]
+          const { arriving, parts: own } = layerOf(wire.to)
+          const passed = own.slice(own.indexOf(wire.from), own.indexOf(wire.to))
+          const index = arriving.indexOf(wire.source)
+          const y = to.y - spacing.stack / 2 - (arriving.length - index) * wireHeight
+          const ends = [from.y + wire.out, to.y + wire.into] as const
+          return [wire.name, wayDown({ ends, x: [from.x, from.x + widest(passed)] }, y, index)] as const
+        }
+      )
       return {
         ...plan,
-        places: new Map(Array.map(parts, (part) => [part, at(part)] as const)),
+        places: new Map(Array.map(Array.fromIterable(layers.keys()), (part) => [part, cornerOf(part)] as const)),
         ways: new Map([...plan.ways, ...ways])
       }
     }
