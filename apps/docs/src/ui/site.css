@@ -57,6 +57,7 @@
 @import "../lab/links/links.css" layer(parts);
 @import "../lab/pool/pool.css" layer(parts);
 @import "../lab/agent/agent.css" layer(parts);
+@import "../lab/poster/poster.css" layer(parts);
 @import "../lab/cuts/cuts.css" layer(parts);
 @import "../reference/reference.css" layer(pages);
 @import "../home/home.css" layer(pages);
@@ -64,5 +65,6 @@
 @import "../guides/guides.css" layer(pages);
 @import "../recipe/use.css" layer(parts);
 @import "../value/value.css" layer(parts);
+@import "../export/export.css" layer(parts);
 @import "../tools/tools.css" layer(pages);
 @import "../design/design.css" layer(pages);

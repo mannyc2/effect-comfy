@@ -1,0 +1,78 @@
+.poster {
+  display: grid;
+  gap: 1.5rem;
+}
+.poster-code {
+  min-width: 0;
+}
+.poster-stage {
+  container-type: size;
+  aspect-ratio: var(--shape);
+  max-width: 100%;
+  max-height: 80svh;
+  transition: opacity var(--quick);
+}
+/* A moment's wait is not worth a sign. */
+.poster-stage[aria-busy] {
+  opacity: 0.55;
+  transition-delay: 300ms;
+}
+/* As large as there is room, whatever its shape, and cut off at its edge as the file is. */
+.poster-stage svg {
+  display: block;
+  width: min(100cqw, 100cqh * var(--ratio));
+  height: auto;
+  aspect-ratio: var(--ratio);
+  margin-inline: auto;
+  overflow: hidden;
+}
+.poster[data-drag-over] .poster-stage {
+  outline: 3px dashed var(--strong-edge);
+  outline-offset: 0.5rem;
+}
+.poster-does {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1rem;
+  align-items: center;
+}
+.poster-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.poster-does p {
+  flex: 1;
+  min-width: 15rem;
+  color: var(--soft);
+  font-variant-numeric: tabular-nums;
+}
+@media (min-width: 64rem) {
+  .part:has(.poster) {
+    grid-template:
+      "words code" auto
+      "stage stage" auto
+      "does does" auto / minmax(0, 1fr) minmax(0, 33rem);
+    gap: 1.75rem 3rem;
+  }
+  .part-words:has(+ .part-figure > .poster) {
+    grid-area: words;
+    align-content: start;
+  }
+  .part-figure:has(> .poster),
+  .poster {
+    display: contents;
+  }
+  .poster-code {
+    grid-area: code;
+  }
+  .poster-stage {
+    grid-area: stage;
+    aspect-ratio: auto;
+    height: clamp(24rem, 100svh - 30.5rem, 38.5rem);
+    max-height: none;
+  }
+  .poster-does {
+    grid-area: does;
+  }
+}
