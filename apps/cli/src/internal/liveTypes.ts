@@ -124,7 +124,6 @@ export const layer = Layer.unwrap(
     }
 
     return ContentMapper.layer({
-      diagnosticSource: "comfy",
       options: Options,
       openProject: Effect.fnUntraced(function* ({ compilerOptions, options }) {
         if (writesDeclarations(compilerOptions)) {

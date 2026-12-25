@@ -826,10 +826,11 @@ older versions of TypeScript.
   file of its own. With `COMFY_BACKEND`, a host is no reason to miss anything. The rest comes with the next change that
   the mapper does see. Asking for everything now and then would find it, but each time ComfyUI looks through its folders
   for that.
-- **How long TypeScript waits.** An editor stands still while the mapper opens a project, so that takes five seconds at
-  most. What a slower ComfyUI has comes later, as a change. That can take minutes: a call about node classes or a
-  workflow may take five, and each of the quick ones that look for a change may take one. TypeScript 7.1 also gives the
-  mapper five seconds to start, which is why its program loads as little as it can.
+- **How long TypeScript waits.** An editor stands still while the mapper opens a project, so the mapper gives ComfyUI
+  five seconds at most. What a slower ComfyUI has comes later, as a change. That can take minutes: a call about node
+  classes or a workflow may take five, and each of the quick ones that look for a change may take one. TypeScript 7.1
+  itself waits five seconds for a mapper's first answer, and then reports an error. So the program gives that answer
+  before it loads the rest of its code, which can take longer than that on a busy computer.
 - **What a build gets.** Nothing, when it writes declaration files: TypeScript spells out the types it infers there, so
   whatever a program exports could name the files on somebody's server.
 

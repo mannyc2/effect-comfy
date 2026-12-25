@@ -832,8 +832,9 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   configuration and connect nowhere.
 - `apps/cli/src/liveTypesMain.ts`: the program TypeScript 7.1 runs to ask a ComfyUI for types ("Live types" in
   [workflows.md](workflows.md)). In `apps/cli/src/internal/`, `contentMapper.ts` is what any content mapper needs and
-  names no ComfyUI: TypeScript's protocol as an `RpcGroup`, which `RpcServer` serves over stdio. `serverTypes.ts`
-  writes what a ComfyUI has as declarations, and `liveTypes.ts` keeps them current for the projects that are open.
+  names no ComfyUI: TypeScript's protocol as an `RpcGroup`, which `RpcServer` serves over stdio, once
+  `contentMapperStart.ts` has answered the first message. `serverTypes.ts` writes what a ComfyUI has as declarations,
+  and `liveTypes.ts` keeps them current for the projects that are open.
 - `src/cli/RpcCli.ts`: `RpcCli.make(group, { name, client, expose, headers? })` derives
   `comfy get-system-stats` and `comfy queue-prompt --workflow '{...}' --front`, one
   subcommand per procedure in `expose`. Every command with a payload takes `--json '{...}'`, and
@@ -961,7 +962,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   browser settings among them.
 - `apps/cli/test/contentMapper.test.ts`, `serverTypes.test.ts` and `liveTypes.test.ts`: the protocol, with
   `fakeTypeScript.ts` at the other end; what is written for the fake's workflows; and a ComfyUI that changes, that is
-  not there or that does not answer. `liveTypesInTypeScript.test.ts` compiles a project with TypeScript 7.1 itself.
+  not there or that does not answer. `contentMapperStart.test.ts` starts the program itself, and
+  `liveTypesInTypeScript.test.ts` compiles a project with TypeScript 7.1.
 - `test/ComfyRpcs.test.ts`, `test/RpcGuards.test.ts`, `test/cli/RpcCli.test.ts`,
   `test/mcp/RpcMcp.test.ts`: against the fake ComfyUI, the in-process client, a caller's prompt id
   and the `PromptId` check; both retry cases (queued before the connection failed: one POST; lost

@@ -5,7 +5,6 @@ import { framed, start } from "./fakeTypeScript.ts"
 
 // Shouts a file's text, as a mapper of its own would read a language of its own.
 const shouting = ContentMapper.layer({
-  diagnosticSource: "shout",
   options: Schema.Struct({ mark: Schema.optionalKey(Schema.String) }),
   openProject: ({ compilerOptions, options: { mark = "!" } }) =>
     Effect.succeed({
@@ -25,13 +24,9 @@ const open = (projectHandle: string, options?: unknown) => ({
 const file = (projectHandle: string, content: string) => ({ fileName: "/project/a.shout", content, projectHandle })
 
 describe("ContentMapper", () => {
-  it.effect("introduces itself, then opens a project, gives code for its files and closes it", () =>
+  it.effect("opens a project, gives code for its files and closes it", () =>
     Effect.gen(function* () {
       const typescript = yield* start(shouting)
-      assert.deepStrictEqual(
-        yield* typescript.request("initialize", { locale: "en", positionEncodings: ["utf-8", "utf-16"] }),
-        { positionEncoding: "utf-16", diagnosticSource: "shout" }
-      )
       assert.deepStrictEqual(yield* typescript.request("openProject", open("p1", { mark: "?" })), {
         configIdentity: "mark ?, strict true",
         watchedFiles: ["/project/shout.json"],
@@ -96,7 +91,6 @@ describe("ContentMapper", () => {
     Effect.gen(function* () {
       const released = yield* Ref.make<ReadonlyArray<string>>([])
       const holding = ContentMapper.layer({
-        diagnosticSource: "hold",
         options: Schema.Struct({ name: Schema.String }),
         openProject: ({ options: { name } }) =>
           Effect.as(

@@ -7,7 +7,7 @@
  */
 import { NodeServices, NodeSocket } from "@effect/platform-node"
 import { assert, layer, vi } from "@effect/vitest"
-import { Effect, FileSystem, Layer, Path, Schema, Stream, String } from "effect"
+import { Effect, FileSystem, Layer, Path, Schema, Stream } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { ComfyClient, ComfyConnection, ComfySchema } from "effect-comfy"
@@ -16,7 +16,7 @@ import { EditorWorkflow } from "effect-comfy/workflow"
 import manifest from "../package.json" with { type: "json" }
 import { ephemeralLoopbackServer } from "./nodeServer.ts"
 
-// Compiling three times can take longer than a test of this package gets.
+// On a busy computer, compiling can take longer than a test of this package gets.
 vi.setConfig({ testTimeout: 60_000 })
 
 const Env = ComfyClient.layerFromConnection.pipe(
@@ -34,7 +34,7 @@ interface Project {
   readonly compilerOptions: Readonly<Record<string, unknown>>
 }
 
-const compileOnce = Effect.fnUntraced(function* (project: Project) {
+const compile = Effect.fnUntraced(function* (project: Project) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
@@ -106,10 +106,6 @@ const compileOnce = Effect.fnUntraced(function* (project: Project) {
     read: (file: string) => fs.readFileString(path.join(directory, file))
   }
 })
-
-// TypeScript 7.1 gives the mapper five seconds to start, or fails with this error. A busy computer can take longer.
-const compile = (project: Project) =>
-  Effect.repeat(compileOnce(project), { while: ({ errors }) => String.includes(errors, "error TS18069"), times: 2 })
 
 const success = ChildProcessSpawner.ExitCode(0)
 

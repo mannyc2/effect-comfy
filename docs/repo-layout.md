@@ -341,16 +341,16 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `@effect/sql-sqlite-node` from `examples/package.json`, `evals.db*` from `.gitignore`, the example's
   row in `examples/README.md`, and what `docs/effect-audit.md` says of it.
 - **Live types (the content mapper in `effect-comfy-cli`; `SavedWorkflow`, `SavedWorkflowCodegen`).** Delete
-  `apps/cli/src/liveTypesMain.ts`, the files in `apps/cli/src/internal/` that only it uses
-  (`contentMapper.ts`, `liveTypes.ts` and `serverTypes.ts`), their tests in `apps/cli/test/`
-  (`contentMapper.test.ts`, `liveTypes.test.ts`, `liveTypesInTypeScript.test.ts`, `serverTypes.test.ts` and
-  `fakeTypeScript.ts`), and in `packages/effect-comfy/` `src/SavedWorkflow.ts`, `src/SavedWorkflowInputs.ts`,
-  `src/graph/SavedWorkflowCodegen.ts` and their two tests, `live.comfy` and `live.d.comfy.ts`. Then drop their export
-  lines in `src/index.ts`, `src/graph/index.ts` and `src/graph/ModelNames.ts`; the two `live` entries from the
-  package's `files`; `typescript` from `apps/cli/package.json`; `compileMapped`, its call and the `typescript` of
-  `Manifest` in `scripts/check-dist.ts`; `typescript-7.1` from the root `package.json` and from `CONTRIBUTING.md`;
-  "Live types" in `docs/workflows.md`, "Types from your ComfyUI" in the package README with its row under "What it
-  promises" and what links to it.
+  `apps/cli/src/liveTypesMain.ts`, the files in `apps/cli/src/internal/` that only it uses (`contentMapper.ts`,
+  `contentMapperStart.ts`, `liveTypes.ts` and `serverTypes.ts`), their tests in `apps/cli/test/`
+  (`contentMapper.test.ts`, `contentMapperStart.test.ts`, `liveTypes.test.ts`, `liveTypesInTypeScript.test.ts`,
+  `serverTypes.test.ts` and `fakeTypeScript.ts`), and in `packages/effect-comfy/` `src/SavedWorkflow.ts`,
+  `src/SavedWorkflowInputs.ts`, `src/graph/SavedWorkflowCodegen.ts` and their two tests, `live.comfy` and
+  `live.d.comfy.ts`. Then drop their export lines in `src/index.ts`, `src/graph/index.ts` and
+  `src/graph/ModelNames.ts`; the two `live` entries from the package's `files`; `typescript` from
+  `apps/cli/package.json`; `compileMapped`, its call and the `typescript` of `Manifest` in `scripts/check-dist.ts`;
+  `typescript-7.1` from the root `package.json` and from `CONTRIBUTING.md`; "Live types" in `docs/workflows.md`,
+  "Types from your ComfyUI" in the package README with its row under "What it promises" and what links to it.
   `apps/cli/src/internal/client.ts` and `platform.ts` stay for `comfy`, and
   `src/graph/internal/declarationFile.ts` for `ModelCodegen`.
 - **Code generation (`NodeCodegen`, `GraphCodegen`, `comfy codegen`, `comfy to-ts`).** Remove live types

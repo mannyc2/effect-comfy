@@ -7,8 +7,10 @@
  * Nothing here knows ComfyUI. `layer` speaks the protocol over stdin and
  * stdout, reports wrong options where the project wrote them, and lets go of
  * what a project holds when TypeScript closes it. A mapper says what its options
- * are and how to open a project. TypeScript describes the protocol in
- * `schemas/contentmapper.schema.json`, in its npm package.
+ * are and how to open a project. The one message `layer` leaves out is the first,
+ * `initialize`, which `contentMapperStart.ts` answers before this is loaded.
+ * TypeScript describes the protocol in `schemas/contentmapper.schema.json`, in
+ * its npm package.
  *
  * It has only what a mapper that writes all of its code itself needs. One that
  * keeps parts of the file it is given also answers `transform` with `mappings`,
@@ -31,6 +33,7 @@ import {
   type Stdio
 } from "effect"
 import { Rpc, RpcGroup, RpcSerialization, RpcServer } from "effect/rpc"
+import { firstMessage, framed } from "./contentMapperStart.ts"
 
 // -----------------------------------------------------------------------------
 // Mappers
@@ -69,8 +72,6 @@ export const nothing: Mapping = {
 }
 
 export interface ContentMapper<Options, R> {
-  /** What TypeScript names the mapper by where it reports a wrong option. */
-  readonly diagnosticSource: string
   /** The mapper's `options` in `tsconfig.json`: `{}` for a project that gives none. */
   readonly options: Schema.Decoder<Options>
   /**
@@ -85,10 +86,6 @@ export interface ContentMapper<Options, R> {
 // -----------------------------------------------------------------------------
 
 const Protocol = RpcGroup.make(
-  Rpc.make("initialize", {
-    payload: { positionEncodings: Schema.Array(Schema.String) },
-    success: Schema.Struct({ positionEncoding: Schema.Literal("utf-16"), diagnosticSource: Schema.String })
-  }),
   Rpc.make("openProject", {
     payload: {
       projectHandle: Schema.String,
@@ -115,30 +112,9 @@ const Protocol = RpcGroup.make(
   Rpc.make("closeProject", { payload: { projectHandle: Schema.String }, success: Schema.Null })
 )
 
-const utf8 = { encoder: new TextEncoder(), decoder: new TextDecoder() }
-
-const blankLine = utf8.encoder.encode("\r\n\r\n")
-
-// The first message in `bytes`, and the bytes after it, once all of it is there.
-const firstMessage = (bytes: Uint8Array): Option.Option<readonly [message: Uint8Array, rest: Uint8Array]> => {
-  const header = bytes.findIndex((_, start) => blankLine.every((byte, i) => bytes[start + i] === byte))
-  if (header === -1) {
-    return Option.none()
-  }
-  const length = /^content-length: *(\d+)/imu.exec(utf8.decoder.decode(bytes.subarray(0, header)))?.[1]
-  const start = header + blankLine.length
-  // A header without a length leaves an empty message, which is no JSON, and is answered as such.
-  const end = start + Number(length ?? 0)
-  return bytes.length < end ? Option.none() : Option.some([bytes.subarray(start, end), bytes.subarray(end)])
-}
-
 const jsonRpc = RpcSerialization.jsonRpc({ controlMessages: false })
 
-/**
- * JSON-RPC framed as in the Language Server Protocol, which Effect has no
- * serialization for: each message follows a `Content-Length` header, its size
- * in bytes, and a blank line.
- */
+/** JSON-RPC framed as in the Language Server Protocol, which Effect has no serialization for. */
 export const serialization = RpcSerialization.RpcSerialization.of({
   ...jsonRpc,
   includesFraming: true,
@@ -147,11 +123,11 @@ export const serialization = RpcSerialization.RpcSerialization.of({
     let received = new Uint8Array()
     return {
       decode: (chunk) => {
-        received = Bytes.concat([received, Predicate.isString(chunk) ? utf8.encoder.encode(chunk) : chunk])
+        received = Bytes.concat([received, Buffer.from(chunk)])
         const decoded: Array<unknown> = []
         let next = firstMessage(received)
-        while (Option.isSome(next)) {
-          const [message, rest] = next.value
+        while (next !== undefined) {
+          const [message, rest] = next
           received = Bytes.concat([rest])
           decoded.push(...parser.decode(message))
           next = firstMessage(received)
@@ -160,11 +136,7 @@ export const serialization = RpcSerialization.RpcSerialization.of({
       },
       encode: (response) => {
         const json = parser.encode(response)
-        if (json === undefined) {
-          return undefined
-        }
-        const message = Predicate.isString(json) ? utf8.encoder.encode(json) : json
-        return Bytes.concat([utf8.encoder.encode(`Content-Length: ${message.length}`), blankLine, message])
+        return json === undefined ? undefined : framed(json)
       }
     }
   }
@@ -200,7 +172,6 @@ const handlers = <Options, R>(mapper: ContentMapper<Options, R>) =>
       })
 
       return Protocol.of({
-        initialize: () => Effect.succeed({ positionEncoding: "utf-16", diagnosticSource: mapper.diagnosticSource }),
         openProject: Effect.fnUntraced(function* ({ compilerOptions, options, projectHandle }) {
           const projectScope = yield* Scope.fork(scope)
           const decoded = decodeOptions(options ?? {})
