@@ -141,8 +141,9 @@ comfy draw workflow.json --theme nord.json --caption "28 steps" --no-embed
 - **Where it goes:** `--out` ending in `.png` or `.svg`, or `--copy` for the clipboard, on a Mac or, with
   `wl-copy` or `xclip`, on Linux.
 
-**The picture gives the workflow away**, prompts and file names included, unless you pass
-`--no-embed`; `--only` leaves out the rest of the workflow. The names of a node's values come from
+**The picture gives the workflow away**, prompts, notes and file names included, unless you pass
+`--no-embed`, and then what its nodes show can still be read. With `--only` or `--subgraph` the file has just that part. What
+other programs wrote in the pictures it shows, such as the workflow in a PNG that ComfyUI saved, is left out. The names of a node's values come from
 ComfyUI or `--object-info`, and without either the picture shows the values alone. Chinese, Japanese and
 Korean text takes a typeface of your system, or `--font`.
 

@@ -720,7 +720,9 @@ and without one it is a gradient in the colors of the theme.
 
 **The image holds the workflow** as its author saved it, prompts and file names included, so that ComfyUI opens it when the
 image is dropped on the editor. `embed: false` leaves it out. Many sites strip it from what is
-uploaded to them.
+uploaded to them. A view of a part (`makePart`, `makeInside`) has only that part to give, and `WorkflowView.picture` takes
+out what a picture's own file says, such as the workflow that made it. `WorkflowView.secrets` finds widgets such as
+`api_key`, which a workflow saves and shows as any other value.
 
 A view can be of some nodes only (`WorkflowView.makePart`) or of the inside of a subgraph
 (`makeInside`). It can show the pictures a run made on the nodes that made them (`withPictures`) and

@@ -3,7 +3,8 @@
  * someone who sees only that and its title.
  */
 import { Array, Number, Option, Predicate, String } from "effect"
-import { type Node, type Widget, WidgetKind } from "../WorkflowView.ts"
+import type { Node, Widget } from "../WorkflowView.ts"
+import { WidgetKind } from "./kinds.ts"
 
 // Values that say nothing: there is none, or the node finds one.
 const usual: ReadonlyArray<string> = ["", "auto", "default", "none"]
@@ -18,11 +19,12 @@ const fileName = (path: string): string => String.replace(String.replace(path, /
 const numberText = (value: number | string, places: number): string =>
   Predicate.isNumber(value) ? `${Number.round(value, places)}` : value
 
-// The widgets that a node shows values in: those that nothing is linked to, and those of its rows.
+// The widgets that a node shows values in: those that nothing is linked to, and those of its rows. A key is
+// never what a node is about.
 const valuesOf = ({ widgets }: Node): ReadonlyArray<Widget> =>
   Array.filter(
     Array.flatMap(widgets, (widget) => (WidgetKind.$is("Rows")(widget.kind) ? widget.kind.widgets : [widget])),
-    ({ linked }) => !linked
+    ({ linked, secret }) => !linked && secret !== true
   )
 
 const numberOf = (widgets: ReadonlyArray<Widget>, name: string): Option.Option<string> =>

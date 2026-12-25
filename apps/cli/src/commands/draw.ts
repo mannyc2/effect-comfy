@@ -7,8 +7,8 @@
  * It lays the workflow out anew, so that it can be read in a picture, and leaves
  * out the notes of its author, which are about the places the nodes had, unless
  * asked for with `--notes` or by name. `--layout saved` shows it as it opens in
- * the editor, notes and all. The workflow kept in the image is always the
- * author's.
+ * the editor, notes and all. The workflow kept in the image is the author's in any
+ * layout, and only the part that is drawn with `--only` and `--subgraph`.
  *
  * Where the size asked for would leave the text of the nodes too small to read, it
  * draws each as a small tile instead (`--look overview`), and says so. `--look
@@ -123,14 +123,16 @@ const LayoutName = Schema.Literals(Struct.keys(layouts))
 const flags = {
   workflow: workflowArgument(
     "workflow",
-    "A workflow file (either format, or a PNG that ComfyUI saved), - for one on stdin, saved:<path> for one saved in ComfyUI, or job:<id> for one that ComfyUI ran, with the pictures it made (job:last for the newest)"
+    "A workflow file (either format, or a PNG that ComfyUI saved), - for one on stdin, saved:<path> for one saved in ComfyUI, or job:<id> for one that ComfyUI ran, with the pictures it made (job:last for the newest). One that ComfyUI has is drawn with the pictures that its nodes load too"
   ),
   out: Flag.File("out").pipe(
     Flag.filterMap(
       (file) => parseTarget(file),
       () => "a file name that ends in .png or .svg"
     ),
-    Flag.withDescription("Write the image to this .png or .svg (default: <name>.workflow.png in this folder)"),
+    Flag.withDescription(
+      "Write the image to this .png or .svg (default: <name>.workflow.png in this folder). An .svg has the pictures in it at their full size"
+    ),
     Flag.optional
   ),
   copy: Flag.Boolean("copy").pipe(
@@ -146,7 +148,9 @@ const flags = {
   ),
   subgraph: Flag.String("subgraph").pipe(
     Flag.withMetavar("node"),
-    Flag.withDescription("Draw what is in this subgraph, by the id (12, or 12:5 for one in that) or title of its node"),
+    Flag.withDescription(
+      "Draw what is in this subgraph, by the id (12, or 12:5 for one in that) or title of its node. The image then holds only that subgraph"
+    ),
     Flag.optional
   ),
   highlight: Flag.String("highlight").pipe(
@@ -310,16 +314,52 @@ const warnOfGuesses = Effect.fnUntraced(function* ({ guessed, unfit }: WorkflowV
   }
 })
 
+// ComfyUI saves a key as any other value and shows it, and so does a drawing. With the
+// workflow in the file, so are those in its subgraphs, which the picture does not show.
+// The whole workflow tells which they are, also when only a part of it is drawn.
+const warnOfSecrets = Effect.fnUntraced(function* (
+  whole: EditorWorkflow.EditorWorkflow,
+  view: WorkflowView.WorkflowView,
+  specs: Readonly<Record<string, NodeSpec.NodeSpec>>,
+  embed: boolean
+) {
+  const shown = Array.map(view.nodes, ({ id, kind }) =>
+    Option.match(view.inside, {
+      onNone: () => id,
+      onSome: (inside) => (kind === "Inputs" ? inside.id : `${inside.id}:${id}`)
+    })
+  )
+  // The nodes of the file, each with what is in it.
+  const kept = Option.match(view.inside, {
+    onNone: () => Array.map(view.workflow.nodes, ({ id }) => `${id}`),
+    onSome: ({ id }) => [id]
+  })
+  const isKept = (nodeId: string) =>
+    embed && Array.some(kept, (id) => nodeId === id || String.startsWith(nodeId, `${id}:`))
+  yield* Effect.forEach(
+    Array.filter(
+      yield* WorkflowView.secrets(whole, specs),
+      ({ nodeId }) => isKept(nodeId) || Array.contains(shown, nodeId)
+    ),
+    ({ name, nodeId }) =>
+      Console.error(
+        `Node ${safe(nodeId)} has a value for ${safe(name)}. Look whether it is a key before you share this.`
+      ),
+    { discard: true }
+  )
+})
+
 // The view without its notes, when it is laid out anew and nobody asked for one:
 // with `--notes`, or by a name that `--only` or `--highlight` has.
 const withNotesAsked = Effect.fnUntraced(function* (
   view: WorkflowView.WorkflowView,
   {
+    embed,
     highlight,
     layout,
     notes,
     only
-  }: Pick<Command.Command.Config.Infer<typeof flags>, "highlight" | "layout" | "notes" | "only">
+  }: Pick<Command.Command.Config.Infer<typeof flags>, "embed" | "highlight" | "layout" | "notes" | "only">
 ) {
   const all = Array.filter(view.nodes, (node) => WorkflowView.isNote(node))
   const isAsked =
@@ -331,8 +371,11 @@ const withNotesAsked = Effect.fnUntraced(function* (
   if (isAsked || all.length === 0) {
     return view
   }
+  const [what, they] = all.length === 1 ? ["note", "it"] : [`${all.length} notes`, "them"]
   yield* Console.error(
-    `The picture is without the workflow's ${all.length === 1 ? "note" : `${all.length} notes`}. Show ${all.length === 1 ? "it" : "them"} with --notes.`
+    `The picture does not show the workflow's ${what}. Show ${they} with --notes.${
+      embed ? ` The workflow in the file still has ${they}, unless you pass --no-embed.` : ""
+    }`
   )
   return WorkflowView.withoutNotes(view)
 })
@@ -403,6 +446,7 @@ export const draw = <E, R, EH = never, RH = never>(
     const view = yield* here(viewOf(editor, specs, input))
     yield* warnOfLosses(lost)
     yield* warnOfGuesses(view)
+    yield* warnOfSecrets(editor, view, specs, input.embed)
     const pictures = yield* Pictures.gather({ source, view, specs, given: input.picture, comfy })
     const marked = Option.match(source.failed, {
       onNone: () => WorkflowView.withPictures(view, pictures),
@@ -448,7 +492,7 @@ export const draw = <E, R, EH = never, RH = never>(
     }
     if (input.copy) {
       yield* Clipboard.copyPng(Option.getOrThrow(png))
-      yield* Console.error("The image is on the clipboard.")
+      yield* Console.error(`The image is on the clipboard${input.embed ? ", with the workflow in it" : ""}.`)
     }
   })
   return Command.make(
