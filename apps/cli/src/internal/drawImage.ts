@@ -45,20 +45,21 @@ const settle = Effect.fnUntraced(function* (view: WorkflowView.WorkflowView, opt
   if (size === undefined || look === Look.overview || whole.height >= text.least) {
     return whole
   }
+  // Tiles are only larger closer together, so where the workflow has its nodes they take another layout.
   const isSaved = layout === Layout.saved
+  const tiles = yield* placedIn(view, { ...options, look: Look.overview, layout: isSaved ? Layout.tidy : layout })
+  // A workflow too large to lay out keeps its places in any look.
+  if (tiles.height < whole.height * 1.2) {
+    yield* Console.error(
+      `The text of the nodes is about ${pixels(whole.height)}. --only and --subgraph draw a part of the workflow.`
+    )
+    return whole
+  }
   if (look !== undefined || isSaved) {
     yield* Console.error(
       `The text of the nodes is about ${pixels(whole.height)}. For larger text, ` +
         `${isSaved ? "--layout tidy --look overview" : "--look overview"} draws each node as a tile ` +
         "with its title and one value."
-    )
-    return whole
-  }
-  const tiles = yield* placedIn(view, { ...options, look: Look.overview })
-  // Tiles gain nothing where the nodes stay as they were saved, as those of a very large workflow do.
-  if (tiles.height < whole.height * 1.2) {
-    yield* Console.error(
-      `The text of the nodes is about ${pixels(whole.height)}. --only and --subgraph draw a part of the workflow.`
     )
     return whole
   }

@@ -329,10 +329,13 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
         size: [200, 60]
       }))
       const file = yield* writeFiles({ "large.json": { nodes, links: [] } })
-      yield* draw([file("large.json"), "--out", file("a.svg"), "--size", "og"])
-      assert.deepStrictEqual(yield* stderr, [
+      const sized = [file("large.json"), "--out", file("a.svg"), "--size", "og"]
+      for (const args of [[], ["--look", "nodes2"], ["--layout", "saved"]]) {
+        yield* draw([...sized, ...args])
+      }
+      const said =
         "The text of the nodes is about 1 pixel high at this size. --only and --subgraph draw a part of the workflow."
-      ])
+      assert.deepStrictEqual(yield* stderr, [said, said, said])
       // Tiles have only the sockets with a link.
       assert.include(yield* readText(file("a.svg")), ">samples<")
     })
