@@ -25,8 +25,9 @@ import {
   Stream,
   SubscriptionRef
 } from "effect"
+import { PoolRouting } from "effect-comfy/pool"
 import { layerClient } from "./client.ts"
-import { HttpUrlFromString } from "./config.ts"
+import { comfyBackend, HttpUrlFromString } from "./config.ts"
 import * as ContentMapper from "./contentMapper.ts"
 import * as ServerTypes from "./serverTypes.ts"
 
@@ -36,10 +37,18 @@ const Options = Schema.Struct({ url: Schema.optionalKey(HttpUrlFromString) })
 const clientOf = (url: string | undefined) =>
   Layer.provide(layerClient, ConfigProvider.layerAdd(ConfigProvider.fromUnknown({ COMFYUI_URL: url })))
 
+// Sends the calls of `effect` to the one of a host's ComfyUIs that `COMFY_BACKEND` names, when it is set.
+const toBackend = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.flatMap(comfyBackend, (backend) =>
+    Option.isSome(backend) ? PoolRouting.withBackend(effect, backend.value) : effect
+  )
+
 // The declarations of a ComfyUI, kept current for as long as the scope is open.
 const follow = Effect.fnUntraced(function* (url: string | undefined) {
   const declarations = yield* SubscriptionRef.make(ContentMapper.emptyModule)
+  // What `declarations` were written from, or none to have the next look write them anew.
   const writtenFrom = yield* Ref.make(Option.none<ServerTypes.Contents>())
+  const writeAnew = Ref.set(writtenFrom, Option.none())
 
   const update = Effect.gen(function* () {
     const contents = yield* ServerTypes.contents
@@ -50,14 +59,13 @@ const follow = Effect.fnUntraced(function* (url: string | undefined) {
   })
   // Each look has a client of its own, since a client remembers a node class for a minute.
   const look = Layer.build(Layer.fresh(clientOf(url))).pipe(
-    Effect.flatMap((client) => Effect.provideContext(update, client)),
+    Effect.flatMap((client) => Effect.provideContext(toBackend(update), client)),
     Effect.scoped,
-    Effect.timeout("1 minute"),
     // The declarations stay, but are written anew once ComfyUI answers again:
     // it may have started with other node classes.
     Effect.catchCause((cause) =>
       Effect.andThen(
-        Ref.set(writtenFrom, Option.none()),
+        writeAnew,
         Effect.logWarning("ComfyUI did not say what it has, so its types stay as they were", cause)
       )
     )
@@ -65,6 +73,9 @@ const follow = Effect.fnUntraced(function* (url: string | undefined) {
 
   const looked = yield* Latch.make()
   yield* look.pipe(Effect.andThen(looked.open), Effect.repeat(Schedule.spaced("10 seconds")), Effect.forkScoped)
+  // A ComfyUI that restarts between two looks can have other node classes too, and `contents`
+  // does not show it. Not more often: ComfyUI is busy for a moment when it lists every class.
+  yield* Effect.forkScoped(Effect.forever(Effect.delay(writeAnew, "5 minutes")))
   // An editor stands still while a project opens, so what a slow ComfyUI has comes later.
   yield* Effect.timeoutOption(looked.await, "5 seconds")
   return declarations

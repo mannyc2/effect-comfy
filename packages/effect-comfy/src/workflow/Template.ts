@@ -1253,7 +1253,8 @@ export const make: (
     const own = Array.filter(declarations, (entry) => entry.parameter.address === parameter.address)
     return {
       ...parameter,
-      names: Array.appendAll(
+      // Settings can also describe an input under the name it has anyway.
+      names: Array.union(
         parameter.names,
         Array.map(own, ({ name }) => name)
       ),

@@ -1,9 +1,25 @@
 import { NodeServices, NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { ConfigProvider, Effect, Fiber, FileSystem, Layer, Logger, Queue, Ref, Schema, String } from "effect"
-import { FetchHttpClient, HttpClient, HttpClientError } from "effect/http"
+import {
+  Array,
+  ConfigProvider,
+  Context,
+  Effect,
+  Fiber,
+  FileSystem,
+  Layer,
+  Logger,
+  Queue,
+  Redacted,
+  Ref,
+  Schema,
+  String
+} from "effect"
+import { FetchHttpClient, HttpClient, HttpClientError, HttpRouter, HttpServer } from "effect/http"
 import { TestClock } from "effect/testing"
 import { ComfyClient, ComfyConnection, ComfySchema } from "effect-comfy"
+import { MultiHost } from "effect-comfy/host"
+import { ComfyBackends } from "effect-comfy/pool"
 import { FakeComfy, Samples } from "effect-comfy/testing"
 import { EditorWorkflow } from "effect-comfy/workflow"
 import * as LiveTypes from "../src/internal/liveTypes.ts"
@@ -25,7 +41,52 @@ const save = Effect.fnUntraced(function* (path: string) {
   yield* comfy("SaveWorkflow", { path: ComfySchema.WorkflowPath.make(path), workflow })
 })
 
+// Serves the fake, and one that has none of what the tests saved on it, as
+// `comfy serve` does with two `--backend`s. Gives the environment variables to reach it.
+const serveTwo = Effect.gen(function* () {
+  const { baseUrl } = yield* ComfyConnection.ComfyConnection
+  const other = yield* Effect.map(
+    Layer.build(Layer.fresh(FakeComfy.layer).pipe(Layer.provide(ephemeralLoopbackServer()))),
+    (built) => Context.get(built, ComfyConnection.ComfyConnection)
+  )
+  const host = HttpRouter.serve(MultiHost.layer({ token: FakeComfy.token }), {
+    disableListenLog: true,
+    disableLogger: true
+  })
+  const served = yield* Layer.build(
+    host.pipe(
+      Layer.provide(
+        ComfyBackends.layer({ mine: { connection: { baseUrl } }, other: { connection: { baseUrl: other.baseUrl } } })
+      ),
+      Layer.provideMerge(ephemeralLoopbackServer())
+    )
+  )
+  const { address } = Context.get(served, HttpServer.HttpServer)
+  assert("port" in address)
+  return {
+    COMFY_HOST_URL: `ws://127.0.0.1:${address.port}/rpc`,
+    COMFY_HOST_TOKEN: Redacted.value(FakeComfy.token)
+  }
+})
+
 const stampFile = "/home/ann/.cache/effect-comfy/changed"
+
+// Waits until the mapper has looked at ComfyUI, and sleeps for ten seconds.
+const lookEnds = TestClock.testClockWith((clock) =>
+  Effect.suspend(() => {
+    const { sleeps, timestamp } = clock.stateUnsafe()
+    return Array.some(sleeps, ([wakesAt]) => wakesAt === timestamp + 10_000)
+      ? Effect.void
+      : Effect.fail("still looking" as const)
+  })
+).pipe(Effect.eventually)
+
+// Moves the clock with no request under way, which would run out of time.
+const nextLook = Effect.andThen(lookEnds, TestClock.adjust("10 seconds"))
+
+// The calls a look makes one after another: the model folders, the saved
+// workflows, the node classes, and the saved workflows again.
+const oneByOne = /\/(?:models|userdata|object_info)$/u
 
 const Opened = Schema.Struct({
   configIdentity: Schema.String,
@@ -40,7 +101,7 @@ const Transformed = Schema.Struct({ text: Schema.String })
  */
 const typescript = Effect.fnUntraced(function* (environment: Readonly<Record<string, string | undefined>> = {}) {
   const http = yield* HttpClient.HttpClient
-  const comfyui = yield* Ref.make<"answers" | "refuses" | "hangs">("answers")
+  const comfyui = yield* Ref.make<"answers" | "is slow" | "refuses" | "hangs">("answers")
   const requests = yield* Queue.unbounded<string>()
   const stamps = yield* Queue.unbounded<string>()
   const warnings = yield* Queue.unbounded<unknown>()
@@ -51,14 +112,18 @@ const typescript = Effect.fnUntraced(function* (environment: Readonly<Record<str
         HttpClient.make((request) =>
           Effect.gen(function* () {
             yield* Queue.offer(requests, request.url)
-            const now = yield* Ref.get(comfyui)
-            return yield* now === "answers"
-              ? http.execute(request)
-              : now === "hangs"
-                ? Effect.never
-                : new HttpClientError.HttpClientError({
-                    reason: new HttpClientError.TransportError({ request, description: "connect ECONNREFUSED" })
-                  })
+            const answer = http.execute(request)
+            const answers = {
+              answers: answer,
+              "is slow": oneByOne.test(request.url) ? Effect.delay(answer, "40 seconds") : answer,
+              hangs: Effect.never,
+              refuses: Effect.fail(
+                new HttpClientError.HttpClientError({
+                  reason: new HttpClientError.TransportError({ request, description: "connect ECONNREFUSED" })
+                })
+              )
+            }
+            return yield* answers[yield* Ref.get(comfyui)]
           })
         )
       ),
@@ -140,6 +205,21 @@ layer(Env)("LiveTypes", (it) => {
     })
   )
 
+  it.effect("asks for everything every five minutes, since a restart between two looks shows nowhere else", () =>
+    Effect.gen(function* () {
+      const { open, requests, stamps, warnings } = yield* typescript()
+      yield* open({ url: yield* url })
+      yield* Queue.clear(requests)
+      yield* Effect.repeat(nextLook, { times: 30 })
+      yield* lookEnds
+      const everything = Array.filter(yield* Queue.clear(requests), (asked) => String.endsWith(asked, "/object_info"))
+      assert.lengthOf(everything, 1)
+      // It has what it had, so TypeScript is left alone.
+      assert.strictEqual(yield* Queue.size(stamps), 0)
+      assert.strictEqual(yield* Queue.size(warnings), 0)
+    })
+  )
+
   it.effect("adds nothing while no ComfyUI answers", () =>
     Effect.gen(function* () {
       const { comfyui, open, types } = yield* typescript()
@@ -168,6 +248,20 @@ layer(Env)("LiveTypes", (it) => {
     })
   )
 
+  it.effect("waits for a ComfyUI that takes minutes to say everything, as long as it goes on answering", () =>
+    Effect.gen(function* () {
+      const { comfyui, open, requests, stamps } = yield* typescript()
+      yield* Ref.set(comfyui, "is slow")
+      yield* Effect.forkScoped(open({ url: yield* url }))
+      const slowAnswer = Effect.andThen(
+        Effect.repeat(Queue.take(requests), { until: (asked) => oneByOne.test(asked) }),
+        TestClock.adjust("40 seconds")
+      )
+      yield* Effect.repeat(slowAnswer, { times: 3 })
+      yield* Queue.take(stamps)
+    })
+  )
+
   it.effect("adds nothing to a project whose build writes declaration files, which would hold the names", () =>
     Effect.gen(function* () {
       const { close, open, types } = yield* typescript({ COMFYUI_URL: yield* url })
@@ -186,6 +280,22 @@ layer(Env)("LiveTypes", (it) => {
       const { open, types } = yield* typescript({ COMFYUI_URL: yield* url })
       yield* open({ url: "http://127.0.0.1:1" })
       assert.include(yield* types, '"txt2img.json": {')
+    })
+  )
+
+  it.effect("asks the ComfyUI that `COMFY_BACKEND` names, of a host that serves several", () =>
+    Effect.gen(function* () {
+      yield* save("only/mine.json")
+      const host = yield* serveTwo
+      const typesOf = Effect.fnUntraced(function* (backend: string) {
+        const { open, types } = yield* typescript({ ...host, COMFY_BACKEND: backend })
+        yield* open({})
+        return yield* types
+      })
+      assert.include(yield* typesOf("mine"), '"only/mine.json": {')
+      const others = yield* typesOf("other")
+      assert.include(others, '"txt2img.json": {')
+      assert.notInclude(others, "only/mine.json")
     })
   )
 

@@ -633,9 +633,10 @@ Good to know:
 - **A model name is only suggested.** Any other string compiles.
 - **Your file names stay out of what you publish.** TypeScript would write these types into a build's
   declaration files, so a project with `declaration` or `composite` gets none of them, unless it has `noEmit` too.
-  Leave those two to the config you build with.
-- **Environment variables win over `url`:** `COMFYUI_URL`, `COMFYUI_USER`, `COMFY_HOST_URL` and
-  `COMFY_HOST_TOKEN`, as for the `comfy` command.
+  Leave those two to the config you build with. The texts saved in your workflows, such as prompts, are never part
+  of the types.
+- **Environment variables win over `url`:** `COMFYUI_URL`, `COMFYUI_USER`, `COMFY_HOST_URL`,
+  `COMFY_HOST_TOKEN` and `COMFY_BACKEND`, as for the `comfy` command.
 - **Delete the file `comfy models` wrote,** if you have one: TypeScript refuses the same names twice. Older versions
   of TypeScript ignore the setting, and that command is for them.
 - **When types are missing,** `TS_CONTENT_MAPPER_DEBUG=1 tsc --runExternalCode` shows why. It prints the names

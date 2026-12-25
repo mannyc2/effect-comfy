@@ -915,6 +915,17 @@ describe("Template.make", () => {
     })
   )
 
+  it.effect("gives a name once that the settings only describe", () =>
+    Effect.gen(function* () {
+      const template = yield* make(txt2img, {
+        params: { "Positive.text": { input: "6.text", description: "What to draw" } }
+      })
+      const prompt = parameterAt(template, "6.text")
+      assert.deepStrictEqual(prompt.names, ["Positive.text"])
+      assert.strictEqual(prompt.description, "What to draw")
+    })
+  )
+
   it.effect("rejects declared names and defaults that cannot work", () =>
     Effect.gen(function* () {
       const problems = yield* problemsOf(

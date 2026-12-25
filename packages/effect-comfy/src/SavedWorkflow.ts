@@ -34,6 +34,9 @@ export type Path = Suggesting<keyof SavedWorkflowInputs>
  * input has one, whatever it is called. An editor suggests names instead, and
  * only `RunTemplate` checks an address.
  *
+ * A node's id can be a word in a workflow written by hand. The addresses of its
+ * inputs are in `SavedWorkflowInputs`, with the names.
+ *
  * @since 0.0.7
  * @category models
  */

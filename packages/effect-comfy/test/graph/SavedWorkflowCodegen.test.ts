@@ -66,15 +66,9 @@ import type {} from "effect-comfy"
 declare module "effect-comfy" {
   interface SavedWorkflowInputs {
     "portraits/fox.json": {
-      /**
-       * What to paint
-       * Saved as "a red fox"
-       */
+      /** What to paint */
       "Positive.text": string
-      /**
-       * What to paint
-       * Saved as "a red fox"
-       */
+      /** What to paint */
       prompt: string
       /** Saved as 20 */
       "Made up.steps": number
@@ -114,10 +108,33 @@ declare module "effect-comfy" {
     assert.strictEqual(written(steps, { names: [] }), '"1.x": number')
   })
 
-  it("cuts a long value short, and leaves out one it cannot show", () => {
-    const long = written(text, { value: String.repeat("fox ", 100) })
-    assert.include(long, `Saved as "${String.repeat("fox ", 50)}"...`)
-    assert.strictEqual(written(text, { value: { nested: true } }), '"Made up.x": string')
+  it("writes each name once, and none that two inputs share, which RunTemplate refuses", () => {
+    assert.strictEqual(written(steps, { names: ["Made up.x", "Made up.x"] }), '"Made up.x": number')
+    const source = SavedWorkflowCodegen.generate([
+      described("a.json", [
+        parameter("c", steps, { names: ["a.b.c"] }),
+        parameter("b.c", text, { names: ["a.b.c", "prompt"] })
+      ])
+    ])
+    assert.include(source, '"a.json": {\n      "1.c": number\n      prompt: string\n    }')
+  })
+
+  it("writes the address too of a node whose id is no number, which SavedWorkflow.Addresses does not take", () => {
+    assert.strictEqual(
+      written(steps, { address: "loader.x", nodeId: "loader" }),
+      '"Made up.x": number\n"loader.x": number'
+    )
+    assert.strictEqual(written(steps, { address: "12:5.x", nodeId: "12:5" }), '"Made up.x": number')
+  })
+
+  it("says what a number, a switch or a choice is saved as, but repeats no prompt and no picture's name", () => {
+    const sampler = Combo.make({ options: ["euler", "ddim"], control: false })
+    const picture = Combo.make({ options: ["me.png"], control: false, upload: "image" })
+    assert.include(written(steps, { value: 20 }), "/** Saved as 20 */")
+    assert.include(written(Flag.make({}), { value: false }), "/** Saved as false */")
+    assert.include(written(sampler, { value: "ddim" }), '/** Saved as "ddim" */')
+    assert.strictEqual(written(text, { value: "a red fox" }), '"Made up.x": string')
+    assert.strictEqual(written(picture, { value: "me.png" }), '"Made up.x": string')
   })
 
   it("lets no name or text out of its place", () => {

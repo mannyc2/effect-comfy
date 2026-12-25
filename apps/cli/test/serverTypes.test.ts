@@ -1,6 +1,6 @@
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, Equal } from "effect"
-import { ComfyClient, ComfySchema } from "effect-comfy"
+import { Array, Effect, Equal, Layer } from "effect"
+import { ComfyClient, ComfyError, ComfySchema } from "effect-comfy"
 import { FakeComfy, Samples } from "effect-comfy/testing"
 import { EditorWorkflow } from "effect-comfy/workflow"
 import * as ServerTypes from "../src/internal/serverTypes.ts"
@@ -15,6 +15,21 @@ const save = Effect.fnUntraced(function* (path: string, model = "sd_xl_base_1.0.
   yield* comfy("SaveWorkflow", { path: ComfySchema.WorkflowPath.make(path), workflow: { ...editor, nodes } })
 })
 
+const txt2img = ComfySchema.TemplateSource.cases.Saved.make({ path: ComfySchema.WorkflowPath.make("txt2img.json") })
+
+// The fake, but answering with an error status when it is asked about `txt2img.json`.
+const layerAnswering = (status: number) =>
+  ComfyClient.layerReplacing((comfy) => ({
+    DescribeTemplate: (payload) =>
+      Equal.equals(payload.source, txt2img)
+        ? Effect.fail(
+            new ComfyError.ComfyRequestError({
+              reason: new ComfyError.ErrorStatus({ status, message: `answered ${status}` })
+            })
+          )
+        : comfy("DescribeTemplate", payload)
+  })).pipe(Layer.provide(FakeComfy.layerClient))
+
 layer(FakeComfy.layerClient)("ServerTypes", (it) => {
   it.effect("has the models, and the inputs of the workflows saved in either format", () =>
     Effect.gen(function* () {
@@ -28,14 +43,15 @@ layer(FakeComfy.layerClient)("ServerTypes", (it) => {
     })
   )
 
-  it.effect("says why ComfyUI cannot run a workflow, such as for a model it lacks", () =>
+  it.effect("says why ComfyUI cannot run a workflow, but not what is saved in it, which can be a prompt", () =>
     Effect.gen(function* () {
-      yield* save("lost.json", "gone.safetensors")
+      yield* save("shifted.json", "a prompt that an update moved here")
       const source = yield* ServerTypes.declarations
       assert.match(
         source,
-        /cannot run it as it is[^/]*gone\.safetensors[^/]*\*\/\n {4}"lost\.json": Record<string, unknown>/
+        /cannot run it as it is[^/]*4\.ckpt_name holds a value[^/]*\*\/\n {4}"shifted\.json": Record<string, unknown>/
       )
+      assert.notInclude(source, "a prompt that")
     })
   )
 
@@ -59,3 +75,22 @@ layer(FakeComfy.layerClientWith({ files: [] }))(
     )
   }
 )
+
+layer(layerAnswering(500))("ServerTypes, where a node class fails each time ComfyUI is asked about it", (it) => {
+  it.effect("lacks the inputs of the workflows that use it, and has the others", () =>
+    Effect.gen(function* () {
+      const source = yield* ServerTypes.declarations
+      assert.match(source, /answered 500\n {5}\*\/\n {4}"txt2img\.json": Record<string, unknown>/)
+      assert.include(source, '"api/upscale.json": {')
+    })
+  )
+})
+
+layer(layerAnswering(503))("ServerTypes, where every ComfyUI of a host is busy", (it) => {
+  it.effect("fails, and does not blame the workflow", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(ServerTypes.declarations)
+      assert.strictEqual(error.message, "answered 503")
+    })
+  )
+})

@@ -795,8 +795,9 @@ older versions of TypeScript.
 - **What it answers.** The model names, as `comfy models` writes them, and the inputs of each saved workflow. Those
   go into a second empty interface of the library, `SavedWorkflowInputs`, where `SavedWorkflow.make` looks up the
   path it is given. They are what `DescribeTemplate` says, so a workflow in either format has the names and types that
-  `RunTemplate` takes. For a workflow that ComfyUI cannot run, the documentation of its path says why, and it takes
-  any inputs.
+  `RunTemplate` takes. An editor also shows the number or choice each input was saved with, but no text, which can be
+  a prompt or a key. For a workflow that ComfyUI cannot run, the documentation of its path says why, and it takes any
+  inputs.
 - **One file of the library stands for the server.** A mapper is asked about files only, and never about `.json`, which
   TypeScript keeps to itself. So the modules of the two interfaces have TypeScript load `live.comfy`, and a project
   needs no file of its own. Its text is not read. Without a mapper, TypeScript reads `live.d.comfy.ts` in its place,
@@ -806,10 +807,13 @@ older versions of TypeScript.
   address (`6.text`) and a model's name are not: they may be right on the server that runs them.
 - **How TypeScript hears of a change.** It asks again when a file that the mapper named changes. So the mapper looks
   at ComfyUI every ten seconds: what is in each model folder, and when each workflow was saved. When that is not what
-  it was, it asks for everything anew, and writes to `~/.cache/effect-comfy/changed`, the file it named.
+  it was, it asks for everything anew. It does so every five minutes as well, since a ComfyUI that restarts between two
+  looks can have other nodes. When the types are not what they were, it writes to `~/.cache/effect-comfy/changed`, the
+  file it named.
 - **How long TypeScript waits.** An editor stands still while the mapper opens a project, so that takes five seconds at
-  most. What a slower ComfyUI has comes later, as a change. The mapper has five seconds to start, too, a limit of
-  TypeScript's own, which is why its program loads as little as it can.
+  most. What a slower ComfyUI has comes later, as a change. That can take minutes, as long as it answers each call
+  within one. The mapper has five seconds to start, too, a limit of TypeScript's own, which is why its program loads as
+  little as it can.
 - **What a build gets.** Nothing, when it writes declaration files: TypeScript spells out the types it infers there, so
   whatever a program exports could name the files on somebody's server.
 
