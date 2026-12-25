@@ -3,8 +3,10 @@ import { assert, layer } from "@effect/vitest"
 import {
   Array,
   Bytes,
+  Duration,
   Effect,
   Exit,
+  Fiber,
   Layer,
   MutableRef,
   Option,
@@ -20,7 +22,8 @@ import {
   Schema,
   Scope,
   Stream,
-  String
+  String,
+  SubscriptionRef
 } from "effect"
 import { HttpClient, HttpClientError, HttpClientRequest, type HttpServerError } from "effect/http"
 import { Socket } from "effect/socket"
@@ -2595,5 +2598,85 @@ layer(Layer.empty)("FakeComfy worker", (it) => {
       yield* turns
       assert.strictEqual(MutableRef.get(scheduled), settled)
     }).pipe(Effect.scoped)
+  )
+})
+
+layer(Layer.empty)("FakeComfy cache", (it) => {
+  it.effect("runs no node that an outcome says is cached, and sends what it put out before", () =>
+    withFake(
+      FakeComfy.layerClientWith(
+        always(
+          cases.Succeed.make({
+            cached: ["4", "6", "9"],
+            outputs: { "9": { images: [FakeComfy.outputImage] } }
+          })
+        )
+      ),
+      Effect.gen(function* () {
+        const comfy = yield* ComfyClient.ComfyClient
+        const events = yield* Stream.runCollect(comfy("Run", { workflow: Samples.txt2img }))
+        const ran: Ran = { events, error: Option.none() }
+        assert.deepStrictEqual(
+          Array.getSomes(
+            Array.map(events, (event) =>
+              Predicate.isTagged(event, "Cached") ? Option.some(event.nodes) : Option.none()
+            )
+          ),
+          [["4", "6", "9"]]
+        )
+        assert.deepStrictEqual(Array.sort(Array.dedupe(executingOf(ran)), Order.String), ["3", "5", "7", "8"])
+        assert.deepStrictEqual(ComfySchema.imagesOf(yield* ComfySchema.outputsOf(Stream.fromIterable(events))), [
+          FakeComfy.outputImage
+        ])
+      })
+    )
+  )
+})
+
+layer(Layer.empty)("FakeComfy time", (it) => {
+  it.effect("lets a node and its steps take their time, and hears an interrupt after the step that runs", () =>
+    withFake(
+      FakeComfy.layerClientWith(
+        always(
+          cases.Succeed.make({
+            takes: { "4": Duration.seconds(2) },
+            progress: {
+              "3": [
+                { value: 1, max: 3, takes: Duration.seconds(1) },
+                { value: 2, max: 3, takes: Duration.seconds(1) },
+                { value: 3, max: 3, takes: Duration.seconds(1) }
+              ]
+            }
+          })
+        )
+      ),
+      Effect.gen(function* () {
+        const comfy = yield* ComfyClient.ComfyClient
+        const promptId = yield* ComfySchema.randomPromptId
+        const seen = yield* SubscriptionRef.make<Ran>({ events: [], error: Option.none() })
+        const running = yield* comfy("Run", { workflow: Samples.txt2img, promptId }).pipe(
+          Stream.runForEach((event) =>
+            SubscriptionRef.update(seen, (ran) => ({ ...ran, events: [...ran.events, event] }))
+          ),
+          Effect.flip,
+          Effect.forkChild
+        )
+        const heard = (what: (ran: Ran) => boolean) =>
+          Stream.runHead(Stream.filter(SubscriptionRef.changes(seen), (ran) => what(ran)))
+        yield* heard((ran) => Array.contains(executingOf(ran), "4"))
+        yield* TestClock.adjust("2 seconds")
+        yield* heard((ran) => Array.contains(executingOf(ran), "3"))
+        yield* TestClock.adjust("1 second")
+        yield* heard((ran) => progressOf(ran).length === 1)
+        yield* comfy("Interrupt", { promptId })
+        yield* TestClock.adjust("1 second")
+        const error = yield* Fiber.join(running)
+        assert.deepStrictEqual(error, new ComfyError.RunInterrupted({ promptId, nodeId: "3" }))
+        assert.deepStrictEqual(progressOf(yield* SubscriptionRef.get(seen)), [
+          ["3", 1, 3],
+          ["3", 2, 3]
+        ])
+      })
+    )
   )
 })
