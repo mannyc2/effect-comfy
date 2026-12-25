@@ -578,8 +578,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
 `effect-comfy` entry point; each folder under `src/` is a subpath (`src/graph/` is
 `effect-comfy/graph`).
 
-- `src/ComfyRpcs.ts`: 51 procedures (the table above, without `GetQueueRemaining`, plus
-  `SearchNodes`, `ListModelFolders`, `ListJobs`, `GetJob`, `UploadMask`, `Run`,
+- `src/ComfyRpcs.ts`: 52 procedures (the table above, without `GetQueueRemaining`, plus
+  `SearchNodes`, `SuggestNodes`, `ListModelFolders`, `ListJobs`, `GetJob`, `UploadMask`, `Run`,
   `WatchPrompt`, `QueueStatus`, `Events`, and the template and saved workflow procedures in
   [workflows.md](workflows.md)), annotated with `OpenRpc.Description` and MCP hints, plus
   `ReactivityKeys`. `QueuePrompt` and `Run` take an optional `promptId` (`NewPromptId`),
@@ -592,6 +592,9 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   pool asks its backends, eight at a time, up to the first that has the file, since each keeps models
   of its own; when none does, it fails as a backend that could not answer did, or else with the
   `ModelMetadataNotFound` that found the most.
+  `SuggestNodes` ranks the classes of `/object_info` by what other workflows link to an output or input ("What
+  to link to a node" in [workflows.md](workflows.md)). A pool asks its backends for it in the same way, and
+  `NodeSlotNotFound` says whether the class, the input or the output is missing, and what there is.
   `GetFeatures` reads `/features` (`ComfySchema.ServerFeatures`): the flags it types
   (`supports_preview_metadata`, `max_upload_size`, `node_replacements`, `assets`) when they have that type,
   and every other flag as it comes, since custom nodes and newer servers add their own. A pool of
@@ -780,7 +783,7 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   [workflows.md](workflows.md) describes), `EditorWorkflow` (the editor's format and its
   conversion to the API format and back, `toApi` and `fromApi`, and `withValues`, which writes a
   prompt's values into the workflow it came from), `NodeSpec` (`/object_info` as
-  specs), `PngMetadata` and `Template`.
+  specs), `NodeSuggestions` (what to link to a node, for `SuggestNodes`), `PngMetadata` and `Template`.
 - `src/graph/Graph.ts`, `src/graph/NodeCodegen.ts`: writing a workflow by calling node classes
   (`Graph.compile`) and changing one with the typed builder (`Graph.build`), with `Graph.validate`, the
   offline check of any API workflow against node classes, `Graph.toSchema`, an Effect Schema of the

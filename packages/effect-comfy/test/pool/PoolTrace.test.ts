@@ -165,6 +165,7 @@ const callEverything = Effect.fnUntraced(function* (comfy: Comfy) {
   yield* comfy("GetFeatures").pipe(pinned)
   yield* comfy("GetObjectInfo", { nodeClass: "KSampler" })
   yield* comfy("SearchNodes", { query: secret, limit: 5, outputOnly: true })
+  yield* comfy("SuggestNodes", { nodeClass: "KSampler", localOnly: true, limit: 5 })
   yield* comfy("GetNodeReplacements")
   yield* comfy("ListModelFolders")
   yield* comfy("ListModels", { folder: "checkpoints" })

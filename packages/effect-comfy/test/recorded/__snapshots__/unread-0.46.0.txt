@@ -1,15 +1,13 @@
-ComfyUI 0.46.0: 41 keys the client does not read
+ComfyUI 0.46.0: 39 keys the client does not read
 
 GET /history: {key}.meta
 GET /history: {key}.status.completed
-GET /object_info: {key}.deprecated
 GET /object_info: {key}.dev_only
 GET /object_info: {key}.essentials_category
 GET /object_info: {key}.experimental
 GET /object_info: {key}.has_intermediate_output
 GET /object_info: {key}.input_order.hidden
 GET /object_info: {key}.is_input_list
-GET /object_info: {key}.output_matchtypes
 GET /object_info: {key}.output_tooltips
 GET /object_info: {key}.price_badge
 GET /object_info: {key}.search_aliases

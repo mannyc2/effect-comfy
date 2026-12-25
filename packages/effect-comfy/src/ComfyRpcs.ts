@@ -62,6 +62,7 @@ import {
   AssetsDisabled,
   ComfyRequestError,
   ModelMetadataNotFound,
+  NodeSlotNotFound,
   PromptNotFound,
   PromptValidationError,
   RunFailed,
@@ -73,6 +74,7 @@ import { ServerEvent } from "./ComfyEvents.ts"
 import { ObjectInfo } from "./workflow/NodeSpec.ts"
 import { ApiWorkflow } from "./workflow/ApiWorkflow.ts"
 import * as EditorWorkflow from "./workflow/EditorWorkflow.ts"
+import * as NodeSuggestions from "./workflow/NodeSuggestions.ts"
 import * as Template from "./workflow/Template.ts"
 
 /**
@@ -174,6 +176,40 @@ export const SearchNodes = Rpc.make("SearchNodes", {
   .annotate(
     OpenRpc.Description,
     "Search and summarize available ComfyUI node classes without fetching the full /object_info document. Follow up with GetObjectInfo({ nodeClass }) for full input details."
+  )
+  .annotate(Tool.Readonly, true)
+
+/**
+ * What to link to a node's inputs and outputs, the likeliest first: the
+ * server's classes (`GET /object_info`), ranked as
+ * `effect-comfy/workflow`'s `NodeSuggestions` ranks them. Without `input` or
+ * `output` it answers for every output, and for every input that has no widget.
+ *
+ * @since 0.0.8
+ * @category rpcs
+ */
+export const SuggestNodes = Rpc.make("SuggestNodes", {
+  payload: {
+    nodeClass: Schema.String.annotate({ description: "The node class to link to, such as KSampler" }),
+    input: Schema.optional(Schema.String).annotate({
+      description: "Only what can feed this input, such as positive. One with a widget, such as seed, has to be named"
+    }),
+    output: Schema.optional(Schema.String).annotate({
+      description: "Only what can take this output, by its name or its number, such as LATENT or 0"
+    }),
+    localOnly: Schema.optional(Schema.Boolean).annotate({
+      description: "Leave out ComfyUI's partner nodes, which run a company's paid API in place of the server"
+    }),
+    limit: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))).annotate({
+      description: "Maximum number of nodes for each input and output (defaults to 5)"
+    })
+  },
+  success: NodeSuggestions.Suggestions,
+  error: Schema.Union([NodeSlotNotFound, ComfyRequestError])
+})
+  .annotate(
+    OpenRpc.Description,
+    "Suggest which nodes to link to a node's inputs and outputs, the likeliest first, each with the input or output of it to link (slot is the number for a link in the API format). seen is how many of ComfyUI's templates and of popular custom nodes link the two this way; with 0 it is known only from the types. apiNode marks a paid partner node. Follow up with GetObjectInfo({ nodeClass }) for a node's full inputs."
   )
   .annotate(Tool.Readonly, true)
 
@@ -1368,6 +1404,7 @@ export class ComfyRpcs extends RpcGroup.make(
   GetFeatures,
   GetObjectInfo,
   SearchNodes,
+  SuggestNodes,
   GetNodeReplacements,
   ListModelFolders,
   ListModels,

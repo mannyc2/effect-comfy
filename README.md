@@ -27,6 +27,7 @@ bun run comfy run workflow.json --out ./images   # a workflow saved or exported 
 bun run comfy run saved:portraits/fox.json       # a workflow saved in ComfyUI
 bun run comfy run gallery:default                # a template from ComfyUI's gallery
 bun run comfy search-templates --query "remove background"  # the gallery's templates for a task, the best fit first
+bun run comfy suggest-nodes --node-class KSampler  # what to link to a node's inputs and outputs, the likeliest first
 bun run comfy list-workflows                     # the workflows saved in ComfyUI
 bun run comfy move-workflow --from fox.json --to portraits/fox.json --yes  # --yes on commands that change data
 bun run comfy run workflow.json --set Positive.text="a cat" --set 3.steps=30

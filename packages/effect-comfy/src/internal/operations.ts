@@ -20,6 +20,7 @@ import * as ComfyHttp from "./http.ts"
 import type * as Logs from "./logs.ts"
 import * as Prompts from "./prompts.ts"
 import { RawServerFeatures } from "./serverFeatures.ts"
+import { suggestNodes } from "./suggestNodes.ts"
 import type * as Templates from "./templates.ts"
 import { searchTemplates } from "./templateSearch.ts"
 import * as Wire from "./wire.ts"
@@ -122,6 +123,7 @@ export const makeProcedures = (services: BackendServices): BackendProcedures => 
       getJson(nodeClass === undefined ? "/object_info" : `/object_info/${ComfyHttp.pathPart(nodeClass)}`, ObjectInfo),
     SearchNodes: (options) =>
       Effect.map(getJson("/object_info", ObjectInfo), (info) => Wire.searchNodes(info, options)),
+    SuggestNodes: (asked) => Effect.flatMap(getJson("/object_info", ObjectInfo), (info) => suggestNodes(info, asked)),
     GetNodeReplacements: () =>
       getJson("/node_replacements", Wire.RawNodeReplacements).pipe(
         Effect.map((raw) => Wire.toNodeReplacements(raw)),
