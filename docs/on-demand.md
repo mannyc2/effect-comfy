@@ -123,7 +123,7 @@ seconds, or named in the error when it cannot be. The programs that come second 
 
 - It needs Linux or a Mac, and ComfyUI 0.46 or newer. On a Mac, Docker gives ComfyUI no GPU, so use a folder there.
 - If you copied `effect-comfy-bridge` into ComfyUI's `custom_nodes`, replace it with the new version or delete it.
-  ComfyUI loads that copy first, and with the one of 0.0.7 or older the start fails with `WithoutAddOn`.
+  ComfyUI loads that copy first, and with the one of 0.0.9 or older the start fails with `WithoutAddOn`.
 - For up to five seconds after ComfyUI was stopped by hand or crashed, a call can fail instead of starting it.
 - An image whose start script ignores its arguments never gets the add-on. The start then fails with
   `WithoutAddOn`, and the container is stopped again, since nothing else would. Give such an image its whole

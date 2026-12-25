@@ -715,7 +715,7 @@ Effect.gen(function* () {
   `ComfyClient.ifRunning`, for a display that asks again and again.
 - Single nodes work in it without installing the add-on, which this package brings.
 - It needs Linux or a Mac and ComfyUI 0.46 or newer, and installs neither ComfyUI nor Python.
-- A copy of `effect-comfy-bridge` in ComfyUI's `custom_nodes` has to be of 0.0.8 or newer too, or gone.
+- A copy of `effect-comfy-bridge` in ComfyUI's `custom_nodes` has to be of 0.0.10 or newer too, or gone.
 
 How it works, and what counts as use, is in
 [docs/on-demand.md](https://github.com/mannyc2/effect-comfy/blob/main/docs/on-demand.md).

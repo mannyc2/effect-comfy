@@ -361,7 +361,7 @@ export const withHeaders: {
  * Effect.runSync(read.pipe(ComfyClient.ifRunning)) // => Option.some("true")
  * ```
  *
- * @since 0.0.8
+ * @since 0.0.10
  * @category headers
  */
 export const ifRunning: <A, E, R, Self extends Effect.Effect<A, E, R> | Stream.Stream<A, E, R>>(self: Self) => Self =

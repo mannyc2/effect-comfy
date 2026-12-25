@@ -228,10 +228,10 @@ describe("LocalComfy.start", () => {
     )
   )
 
-  it.live("refuses a container of its name that it did not make", () =>
+  it.live.each(["exited", "created"] as const)("refuses a container of its name that it did not make, %s", (state) =>
     on({}, (machine) =>
       Effect.gen(function* () {
-        yield* machine.foreign
+        yield* machine.foreign(state)
         const error = yield* Effect.flip(LocalComfy.start(image))
         assert.instanceOf(error, LocalError.LauncherFailed)
         assert.include(error.message, "effect-comfy-8188 that effect-comfy did not make")

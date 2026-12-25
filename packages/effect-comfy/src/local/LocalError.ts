@@ -1,7 +1,7 @@
 /**
  * What starting or stopping a ComfyUI on demand fails with.
  *
- * @since 0.0.8
+ * @since 0.0.10
  */
 import { Match, Schema, String } from "effect"
 
@@ -11,7 +11,7 @@ const andLog = (text: string, log: string): string => (String.isEmpty(log) ? tex
  * `docker`, or ComfyUI's Python, could not be run, or refused. `command` is what
  * was run, without its arguments, and `log` what it said.
  *
- * @since 0.0.8
+ * @since 0.0.10
  * @category errors
  */
 export class LauncherFailed extends Schema.TaggedError<LauncherFailed, { readonly brand: unique symbol }>()(
@@ -19,7 +19,7 @@ export class LauncherFailed extends Schema.TaggedError<LauncherFailed, { readonl
   { command: Schema.String, log: Schema.String }
 ) {
   /**
-   * @since 0.0.8
+   * @since 0.0.10
    */
   override get message(): string {
     return andLog(`${this.command} failed`, this.log)
@@ -39,7 +39,7 @@ export class LauncherFailed extends Schema.TaggedError<LauncherFailed, { readonl
  *   `effect-comfy-bridge` in its `custom_nodes` folder came first.
  * - `OtherServer`: something that is not ComfyUI answers at the port.
  *
- * @since 0.0.8
+ * @since 0.0.10
  * @category errors
  */
 export class ComfyNotStarted extends Schema.TaggedError<ComfyNotStarted, { readonly brand: unique symbol }>()(
@@ -51,7 +51,7 @@ export class ComfyNotStarted extends Schema.TaggedError<ComfyNotStarted, { reado
   }
 ) {
   /**
-   * @since 0.0.8
+   * @since 0.0.10
    */
   override get message(): string {
     return andLog(

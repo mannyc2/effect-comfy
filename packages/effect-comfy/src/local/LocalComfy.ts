@@ -25,7 +25,7 @@
  * It needs Linux or a Mac. On a Mac, Docker gives ComfyUI no GPU, so use a
  * folder there.
  *
- * @since 0.0.8
+ * @since 0.0.10
  */
 import { Duration, Effect, Exit, type FileSystem, Formatter, Layer, Option, type Path, Schedule } from "effect"
 import { HttpClient, HttpClientError } from "effect/http"
@@ -42,7 +42,7 @@ import { ComfyNotStarted, type LauncherFailed } from "./LocalError.ts"
 /**
  * What a ComfyUI in Docker and one in a folder have in common.
  *
- * @since 0.0.8
+ * @since 0.0.10
  * @category models
  */
 export interface Options {
@@ -60,7 +60,7 @@ export interface Options {
 }
 
 /**
- * @since 0.0.8
+ * @since 0.0.10
  * @category models
  */
 export interface DockerOptions extends Options {
@@ -87,7 +87,7 @@ export interface DockerOptions extends Options {
 }
 
 /**
- * @since 0.0.8
+ * @since 0.0.10
  * @category models
  */
 export interface FolderOptions extends Options {
@@ -105,7 +105,7 @@ export interface FolderOptions extends Options {
 /**
  * Where a ComfyUI is and how long it stays. `docker` and `folder` make one.
  *
- * @since 0.0.8
+ * @since 0.0.10
  * @category models
  */
 export interface LocalComfy {
@@ -120,7 +120,7 @@ export interface LocalComfy {
 /**
  * What starting, using and stopping it needs, beside a way to send requests.
  *
- * @since 0.0.8
+ * @since 0.0.10
  * @category models
  */
 export type Platform = ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
@@ -133,7 +133,7 @@ const make = (options: Options, engineAt: (port: number) => Engine.Engine): Loca
 /**
  * A ComfyUI in a Docker container.
  *
- * @since 0.0.8
+ * @since 0.0.10
  * @category constructors
  */
 export const docker = ({ args, image, options, ...rest }: DockerOptions): LocalComfy =>
@@ -142,7 +142,7 @@ export const docker = ({ args, image, options, ...rest }: DockerOptions): LocalC
 /**
  * A ComfyUI in a folder of this computer.
  *
- * @since 0.0.8
+ * @since 0.0.10
  * @category constructors
  */
 export const folder = ({ args, path, python, ...rest }: FolderOptions): LocalComfy =>
@@ -171,7 +171,7 @@ const root = (self: LocalComfy): string => `http://127.0.0.1:${self.port}`
  * A ComfyUI that was started some other way is used as it is, and does not stop
  * when it is idle.
  *
- * @since 0.0.8
+ * @since 0.0.10
  * @category lifecycle
  */
 export const start: (
@@ -238,7 +238,7 @@ export const start: (
  * it, and waits until it has. Gives whether there was one: a ComfyUI that was
  * started some other way goes on.
  *
- * @since 0.0.8
+ * @since 0.0.10
  * @category lifecycle
  */
 export const stop = (self: LocalComfy): Effect.Effect<boolean, LauncherFailed, Platform> => self.engine.stop
@@ -267,7 +267,7 @@ const standsFor = (self: LocalComfy) =>
  * With a `NodeSession`, use `layer`: a session gives up on a call that takes
  * longer than `unreachableAfter`, which ComfyUI's start can.
  *
- * @since 0.0.8
+ * @since 0.0.10
  * @category layers
  */
 export const layerLazy = (
@@ -321,7 +321,7 @@ export const layerLazy = (
  * When the layer closes, ComfyUI stays for the next program, until it has been
  * idle for `stopAfter`.
  *
- * @since 0.0.8
+ * @since 0.0.10
  * @category layers
  */
 export const layer = (

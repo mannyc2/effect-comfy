@@ -61,7 +61,7 @@ export interface Machine {
   /** Ends the one that runs, as it does by itself. */
   readonly end: Effect.Effect<void>
   /** Puts a container of the name there that somebody else made. */
-  readonly foreign: Effect.Effect<void>
+  readonly foreign: (state: "created" | "exited") => Effect.Effect<void>
   /** Puts one there that was made this long ago and is not started. */
   readonly created: (ago: Duration.Input) => Effect.Effect<void>
   /** Has Docker make the next containers and fail to start them, as for a port in use. */
@@ -280,7 +280,7 @@ export const make = Effect.fnUntraced(function* (options?: {
       Option.match(one, { onNone: () => Effect.void, onSome: ({ running }) => Ref.set(running.stays, false) })
     ),
     end: endWith(0),
-    foreign: Effect.andThen(begin("nothing"), change({ ours: false, state: "exited" })),
+    foreign: (state) => Effect.andThen(begin("nothing"), change({ ours: false, state })),
     created: (ago) =>
       Effect.gen(function* () {
         yield* begin("nothing")

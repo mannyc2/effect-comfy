@@ -159,7 +159,8 @@ export const docker = ({ args, image, options }: Docker, port: number): Engine =
       onNone: () => true,
       onSome: (at) => Duration.isLessThan(DateTime.distance(at, now), startsWithin)
     })
-    return Option.some({ id, status, isOurs: mark === "ours", isStarting: status === "created" && isNew })
+    const isOurs = mark === "ours"
+    return Option.some({ id, status, isOurs, isStarting: isOurs && status === "created" && isNew })
   })
   const settled = Effect.repeat(container, {
     while: (found) => Option.exists(found, ({ isStarting }) => isStarting),

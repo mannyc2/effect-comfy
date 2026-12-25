@@ -167,7 +167,7 @@ export interface Options {
    * a ComfyUI that stops when nobody is connected to it can stop
    * (`effect-comfy/local`).
    *
-   * @since 0.0.8
+   * @since 0.0.10
    */
   readonly closeAfter?: Duration.Input | undefined
   /**
