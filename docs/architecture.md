@@ -3,8 +3,8 @@
 Status: implemented in `packages/effect-comfy` (the contract, the client over ComfyUI's REST API and
 WebSocket, the handlers with their `Reactivity` invalidations, `PromptState` and `QueueState`
 reducers, and the host with `/rpc`, `/images` and `/previews`) and `apps/cli` (the `comfy` command),
-tested against a fake ComfyUI that replays ComfyUI's message shapes. Next up: the Effect UI
-multi-host spike (see [effect-ui-plan.md](effect-ui-plan.md)).
+tested against a fake ComfyUI that replays ComfyUI's message shapes. `comfy app`, a web page with a
+small contract of its own, is in [app.md](app.md).
 Everything here was checked against the vendored Effect source at `repos/effect` (effect@4.2.0) and
 ComfyUI's source at commit `892d255`.
 
@@ -48,12 +48,12 @@ so the lint rules that flag them are off.
 ### What "Effect UI" is
 
 [Effect UI](https://ui.effect.website) (repo `Effect-TS/ui`) is the Effect team's own frontend
-framework, announced on November 26, 2026 and in public preview. What the launch article says
-(I have read the article, not the source):
+framework, announced on November 26, 2026 and in public preview. What the launch article says, and in
+the last point its source:
 
 - **Elm Architecture on Effect.** Components (`Html.component`) have a model, messages
   (`UiSchema.TaggedEnum`), commands and subscriptions. It has its own renderer (not React), no
-  third-party runtime dependencies, and a headless component kit (`@effect/ui-kit`).
+  third-party runtime dependencies, and a headless component kit (`effect/ui/kit`).
 - **One component tree, several hosts:** browser DOM, server HTML (SSR through a Vite plugin), an
   in-memory test host, a terminal host (`@effect/ui-opentui`) and React Native views without React
   (`@effect/ui-native`).
@@ -62,17 +62,23 @@ framework, announced on November 26, 2026 and in public preview. What the launch
   refetch on focus and reconnect), implemented with `toLayer`. Results are `AsyncResult` from
   `effect/reactivity`.
 - **Devtools with an MCP server**, so an agent can read a running app's message log and state.
-- **Not on npm yet** (snapshot builds from pkg.pr.new only). The site states no license and no
-  Effect version (its docs link points at Effect v4). It lists RPC as a planned integration; today
-  it names a shared `HttpApi` for server rendering.
+- **Part of `effect`** 4.2.0: `effect/ui`, `effect/ui/html` and `effect/ui/kit`. The terminal and native
+  hosts are packages of their own on npm. Nothing in it imports `effect/rpc`, so a query calls
+  an RPC client itself.
 
-What it changes here (the full plan is in [effect-ui-plan.md](effect-ui-plan.md)):
+What it changes here:
 
-- **Frontend: a consumer of the contract, not a replacement.** Queries and commands call
-  `ComfyClient`: `ComfyClient.layer` during server rendering, `ComfyClient.layerRemote` (RPC over
-  WebSocket) in the browser. Reads become `Query.Service`s, writes `Command.Service`s.
-- **Two contract additions.** A stream query must not queue work and must emit snapshots, so the
-  contract gains `WatchPrompt({ promptId })` and `QueueStatus` streams, and a pure `PromptState`
+- **Frontend: a consumer of a contract, not a replacement.** Reads become `Query.Service`s, writes
+  `Command.Service`s, and both call an RPC client. In `comfy app` that is a client of `AppRpcs`, since
+  its server owns the runs ([app.md](app.md)). In the older private apps it is `ComfyClient`:
+  `ComfyClient.layer` during server rendering, `ComfyClient.layerRemote` (RPC over WebSocket) in the
+  browser.
+- **Queries and commands are written by hand**, about ten lines each. A helper that makes them from an
+  `Rpc` would need casts: `Query.Service` wants schemas that need no services, and `Rpc.Any` no longer
+  says which do.
+- **Two contract additions.** A query runs whenever a component that uses it appears, so it must not queue
+  work, and each element of a stream query replaces its value, so the stream must emit snapshots. The
+  contract therefore has `WatchPrompt({ promptId })` and `QueueStatus` streams, and a pure `PromptState`
   reducer folds events into snapshots. `Run` stays for the CLI and MCP.
 - **Terminal app.** The OpenTUI host makes an interactive terminal app practical. Views are per
   host, so it shares queries, commands and reducers with the web app, not components. It is a
@@ -86,7 +92,7 @@ What it changes here (the full plan is in [effect-ui-plan.md](effect-ui-plan.md)
 
 | Surface                          | Free?                                                                                                 | What it actually takes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | -------------------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Frontend host (HTTP / WebSocket) | **Yes.**                                                                                              | `RpcServer.layerHttp({ group, path, protocol: "websocket" })` + a serialization layer + a platform HTTP server. Browser side: `RpcClient` over `BrowserSocket` or `FetchHttpClient`, and `AtomRpc.Service` for React/Vue/Solid, or Effect UI queries and commands that call the client ([effect-ui-plan.md](effect-ui-plan.md)). Streams, typed errors, interrupts and tracing go over the wire unchanged. JSON-RPC serialization and `OpenRpc.fromRpcGroup` cover non-TypeScript clients.                                                                                |
+| Frontend host (HTTP / WebSocket) | **Yes.**                                                                                              | `RpcServer.layerHttp({ group, path, protocol: "websocket" })` + a serialization layer + a platform HTTP server. Browser side: `RpcClient` over `BrowserSocket` or `FetchHttpClient`, and `AtomRpc.Service` for React/Vue/Solid, or Effect UI queries and commands that call the client (`apps/cli/web/logic/`). Streams, typed errors, interrupts and tracing go over the wire unchanged. JSON-RPC serialization and `OpenRpc.fromRpcGroup` cover non-TypeScript clients.                                                                                                 |
 | In-process library               | **Yes.**                                                                                              | `RpcTest.makeClient(group)` or `RpcClient.makeNoSerialization`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | MCP server                       | **No, but one generic adapter (about 220 lines, plus 300 lines of shared code) gets you most of it.** | Effect has no `RpcGroup → Toolkit` bridge. `RpcMcp.layer` builds one `Tool.make` per procedure from its schemas and annotations and registers it with `McpServer.toolkit`. Gaps it has to fill: a procedure without payload needs `Tool.EmptyParams`; streams have no MCP equivalent (it runs the stream, sends each element as a progress notification, returns `{ count, last }`); binary results need an image content mapper (not built yet).                                                                                                                         |
 | CLI                              | **No, but the same kind of adapter (about 600 lines) gets you most of it.**                           | No schema-to-command derivation in `effect/cli`. `RpcCli.make` walks each payload struct: plain fields (those JSON writes as a string, number, boolean or literal, so a date, a URL or a bigint too) become `--flag value` decoded with `Schema.toCodecStringTree`, and a boolean field is a bare `--flag`; anything else takes JSON. Output is JSON (one line per element for streams). Good enough for scripting; a pleasant human CLI (positional arguments, progress bars, `--out file.png` for images) still needs per-command annotations or hand-written commands. |
@@ -312,7 +318,8 @@ How the handlers do it:
 What each surface does with `Run`, with no extra code beyond the generic adapters: the CLI prints
 one JSON line per event; MCP sends each event as a progress notification (a preview without its
 bytes) and returns `{ count, last }`; a React component reads it as a pull atom via `AtomRpc`. Effect UI components watch
-`WatchPrompt` instead, since a query must not queue work (see effect-ui-plan.md).
+`WatchPrompt` instead, since a query must not queue work ("What Effect UI is" above). The page of `comfy app`
+watches its own server, which follows the prompt for it ([app.md](app.md)).
 
 ### Uploads named by their content
 
@@ -504,8 +511,8 @@ OpenAPI document, and `DomainEffectUI.make`, all on `effect/rpc`. That is our "o
 surfaces" idea, built by a team shipping it, so the direction holds. The details below are where
 it is ahead of our PoC.
 
-**Borrow** (items 1 to 7 are built, as What is built describes; item 8 waits for the
-Effect UI helper):
+**Borrow** (items 1 to 7 are built, as What is built describes; item 8 waits until there is a
+helper that makes Effect UI queries from a contract):
 
 1. **An `expose` list per surface.** `toCli`, `toMcp` and `toHttpApi` publish only the calls you
    list, and naming a call the API lacks is a type error. Our adapters publish every procedure.
@@ -547,9 +554,8 @@ Effect UI helper):
    message to the caller (`Schema.Defect`, no stack by default). A host reachable beyond
    localhost should give its procedures a defect schema that drops the message, or catch defects
    in middleware.
-8. **The Effect UI adapter's shape**, for the helper that [effect-ui-plan.md](effect-ui-plan.md)
-   defers: services derived per call, with per-command `invalidates`, `optimistic` and `writes` in
-   one config object.
+8. **The Effect UI adapter's shape**, for such a helper: services derived per call, with per-command
+   `invalidates`, `optimistic` and `writes` in one config object.
 
 **Leave:**
 
@@ -981,5 +987,10 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   for values, paths, editor conversion, the queue, codegen and every unary procedure, each seen to
   catch a planted bug.
 
-See [effect-ui-plan.md](effect-ui-plan.md) for the UI apps (`apps/console`, `apps/tui`,
-`apps/native`).
+See [app.md](app.md) for `comfy app`. `apps/console` (a browser, rendered on the server), `apps/tui` (a
+terminal) and `apps/native` (macOS, iOS and Android) are older and private: three views of one monitor of
+the queue, whose logic is `ConsoleMonitorLogic` in `packages/console-data`. `comfy app` shares no code with
+them. `apps/console` puts its pages and a `ComfyHost` on one `HttpRouter`, behind one login
+(`ComfyHost.layerRequireLogin`): a page that is rendered on the server holds what ComfyUI answered, so it needs
+the login as much as `/rpc` does. `apps/tui` runs on Bun, or on Node 26.4 with `--experimental-ffi`. The tests
+of all three run on plain Node.

@@ -125,12 +125,19 @@ packages/
     test/                 mirrors src/ (test/workflow/, test/graph/, ...)
       recorded/           the library and FakeComfy against recordings of a real ComfyUI
       fixtures/comfyui/   those recordings, one folder per ComfyUI version
-  console-data/           private: host-agnostic Effect UI queries, commands, and shared component logic (effect-ui-plan.md)
+  console-data/           private: host-agnostic Effect UI queries, commands, and shared component logic of the three
+                          private apps below (architecture.md)
 
 apps/                     composition roots: wire layers to a platform and run
-  cli/                    npm "effect-comfy-cli", bin "comfy" (run, mcp, serve, draw), and the content
+  cli/                    npm "effect-comfy-cli", bin "comfy" (run, app, mcp, serve, draw), and the content
                           mapper TypeScript runs; the one published app; depends on
                           @effect/platform-node or -bun
+    src/commands/         one file per hand-written command
+    src/app/              the server of `comfy app` (app.md): its workflows, runs, login and routes
+      contract/           the calls between that server and its page, and their schemas
+    web/                  the page of `comfy app`, bundled into dist/web
+      logic/              its calls, queries, commands and form, without a DOM
+      views/              its components, on effect/ui/html
   console/                private: Effect UI web console (SSR + hydration + ComfyHost on one HttpRouter)
   tui/                    private: Effect UI OpenTUI terminal monitor sharing ConsoleMonitorLogic
   native/                 private: Effect UI native Fabric monitor (macOS / iOS / Android) sharing ConsoleMonitorLogic
@@ -147,6 +154,9 @@ Why this shape:
   with subcommands (`comfy run`, `comfy mcp`, `comfy serve`) beats three packages that each wire
   the same layers. It sits in `apps/` because it is a composition root, as ratstack's `apps/cli`
   is, even though it is published.
+- **`comfy app` is a part of `apps/cli`, not an app or a package of its own.** Its page needs only `effect/ui`,
+  which is in `effect`, and is bundled when the CLI is built, so it brings no dependency. A published
+  CLI also can't depend on a private package.
 - **Libraries by entry point, apps by domain.** `packages/effect-comfy` keeps Effect's PascalCase
   modules, flat within each entry point. Apps follow ratstack and Effect UI's guide: `domain/`,
   `queries/`, `components/`, `pages/`, `platform/`, `main.ts`; `apps/cli` has `commands/`, one
@@ -159,8 +169,7 @@ Why this shape:
 - **`apps/` for products, `examples/` for demonstrations.** `apps/` holds what we ship;
   `examples/` holds single-file programs that show library users how to use the packages, as
   Effect's examples do. They import only through entry points and are tested against `FakeComfy`.
-  `console-data` is in `packages/` because two apps share it, but stays private while Effect UI is
-  not on npm.
+  `console-data` is in `packages/` because three apps share it, and is private as they are.
 - **`comfyui/` for what runs inside ComfyUI.** `effect-comfy-bridge` is a Python project that people
   install by copying its folder into `custom_nodes`, or from ComfyUI's registry, which packs that
   folder. So it needs nothing from outside it: it has its own `pyproject.toml`, `uv.lock`, tests, README
@@ -190,7 +199,9 @@ Why this shape:
   (`packages/effect-comfy/vitest.docs.config.ts`), and `scripts` for `scripts/**/*.test.ts`.
   `bun run test` runs them all, and `vitest --project effect-comfy` runs one.
 - **Build:** `bun run build` runs the `build` of every package and of `apps/cli`, each
-  `tsc -b tsconfig.json` into an emptied `dist/`.
+  `tsc -b tsconfig.json` into an emptied `dist/`. That of `apps/cli` then bundles the page of `comfy app`
+  with `bun build` into `dist/web/app.js`, so who installs the CLI needs neither Bun nor a build. It is `web`
+  because `tsc` writes `src/app/` to `dist/app/`.
 - **Gate:** `bun run check`, which CI's `check` job runs on Node 24 and `main` requires; the
   pre-commit hook runs its typecheck, lint and test, leaving the build and `check:dist` to CI.
   CI's `node-22` job runs the tests and `check:dist` on Node 22.19, the oldest the packages
@@ -279,6 +290,10 @@ anything. The library now has eleven entry points, chosen by what each one needs
   it waits for.
 - **Apps import entry points only.** A lint rule stops `apps/**` from reaching into
   `packages/**` by path.
+- **The two sides of `comfy app` meet in its contract.** `apps/cli/web/` imports from `apps/cli/src/` only
+  `app/contract/`, and `apps/cli/src/` nothing from `web/`. `src/app/contract/` imports `effect` and the
+  library's entry points, and nothing that needs Node, since it runs in the browser too. `web/logic/`
+  does not import `effect/ui/html`, so it can be tested, or used in a terminal later, without a DOM.
 - **The editor conversion stays whole.** `EditorWorkflow` keeps its schema and its converters,
   both ways, in one module: they need the schema's private classes as values, and `fromApi` writes
   widgets from the same tables `toApi` reads them with, so splitting it would need a re-export layer
@@ -469,7 +484,15 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `test/ImageInfo.test.ts`, then drop the export line in `src/index.ts`, the test "the image ComfyUI
   saved has the size its EmptyImage made" and its import in `test/recorded/Recorded.test.ts`, the
   paragraph in the package README and the `ImageInfo` line in `docs/effect-audit.md`'s `Bytes` row.
-- **Run records (`effect-comfy/records`: `RunRecord`, `RunRecorder`, `RunRecords`, `RunDiff`, `RunTimeline`).** Delete
+- **The web app (`comfy app`).** Delete `apps/cli/src/app/`, `apps/cli/web/`, `apps/cli/test/app/`,
+  `apps/cli/src/commands/app.ts` and `docs/app.md`. Then drop the `app` subcommand from
+  `apps/cli/src/Cli.ts` and what `main.ts` passes for it; the `bun build` step and the `dist/web` entries of
+  `files` in `apps/cli/package.json`; the overrides for `apps/cli/web/**` and `apps/cli/src/**` in
+  `.oxlintrc.json`; the check of the page in `scripts/check-dist.ts`; the sections on it in the two READMEs; and
+  what names it in `docs/architecture.md`, `docs/workflows.md` and `docs/effect-audit.md`. Nothing else
+  imports it. `leaveOnStop`, `withProblems` and `RunRecorder.newId` can stay: they are the library's own.
+- **Run records (`effect-comfy/records`: `RunRecord`, `RunRecorder`, `RunRecords`, `RunDiff`, `RunTimeline`).** Remove
+  the web app above first, which keeps its runs beside them. Then delete
   `packages/effect-comfy/src/records/`, `packages/effect-comfy/test/records/`,
   `packages/effect-comfy/test/fixtures/records/`, `packages/effect-comfy/test/recorded/RecordSettings.test.ts`,
   `apps/cli/test/records.test.ts`, `apps/cli/test/trace.test.ts`, `apps/cli/test/recording.ts`,

@@ -45,6 +45,7 @@ bun run comfy draw workflow.json                 # a picture of a workflow to sh
 bun run comfy draw job:last --copy               # the last run with its images, on the clipboard
 bun run comfy get-object-info > object_info.json # save the server's node list...
 bun run comfy codegen --out src/nodes.ts --check --object-info object_info.json  # ...and use it offline
+bun run comfy app workflow.json                  # a page in your browser: change settings, run, compare the results
 bun run comfy mcp                                # MCP tools over stdio
 bun run comfy mcp --readonly                     # read-only MCP tools only (no workflows or mutations)
 bun run comfy mcp portrait.json                  # plus a portrait tool taking its inputs
@@ -96,6 +97,22 @@ bun run comfy trace export --out run.json        # a timeline to open at https:/
 
 All but `export`, which writes JSON anyway, take `--json`. [docs/run-records.md](./docs/run-records.md) says
 what a record shows and what it hides.
+
+### A page for your workflow
+
+`comfy app` shows the settings of a workflow in your browser. You change some, run it, and compare the result
+with an earlier one:
+
+```sh
+comfy app portrait.json   # prints a link to open. The link works once
+```
+
+Every run is kept on your computer with its settings and its pictures, and you can take the settings of any run
+back. When you close the page or end the command, a run goes on in ComfyUI, and the app finds it again. It is not a
+node editor, and it can't save your changes back to the file yet.
+
+Only your own computer can open the page. Unlike a record, what the app keeps has your prompts in clear text.
+[docs/app.md](./docs/app.md) says where it is, how to delete it, and how to use the app from another computer.
 
 ### Drawing a workflow
 

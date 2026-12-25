@@ -534,8 +534,8 @@ and checks once more before it fails.
   `McpServer.layerStdio` as `registrations`, so they are listed before the first request;
   registering later would race the client's first `tools/list`. Like `RpcMcp`'s streaming tools, a
   template tool returns `{ count, last }`, so the agent gets `Succeeded` and its outputs.
-- **Effect UI console:** the Run page in `docs/effect-ui-plan.md` builds its form from
-  `DescribeTemplate`'s parameters instead of mapping `/object_info` in app code.
+- **`comfy app`:** the form of the page is made from `DescribeTemplate`'s parameters, and a run is a
+  `RunTemplate` that the app's server starts and follows ([app.md](app.md)).
 
 ## Layer 2: a typed builder
 
