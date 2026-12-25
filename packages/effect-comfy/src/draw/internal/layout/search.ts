@@ -107,7 +107,9 @@ const nudges: ReadonlyArray<Nudge> = [
   { right: 0, up: 80 },
   { right: 0, up: -80 },
   { right: 0, up: 400 },
-  { right: 0, up: -400 }
+  { right: 0, up: -400 },
+  { right: 0, up: 0, joins: "Below" },
+  { right: 0, up: 0, joins: "Above" }
 ]
 
 // How much better a drawing has to be for a group to have a shape of its own, or
@@ -249,10 +251,13 @@ export const search = (
         ...Array.map(own.nodes, (node) => node.id),
         ...Array.map(own.groups, (each) => partIdOf(each))
       ]) {
-        for (const { right, up } of nudges) {
+        for (const { joins, right, up } of nudges) {
           attempt(group, (from) => {
             const now = from.nudges.get(id) ?? unmoved
-            return { ...from, nudges: new Map(from.nudges).set(id, { right: now.right + right, up: now.up + up }) }
+            // The same once more takes it out again.
+            const next = joins === undefined ? now.joins : joins === now.joins ? undefined : joins
+            const nudge = { right: now.right + right, up: now.up + up, joins: next }
+            return { ...from, nudges: new Map(from.nudges).set(id, nudge) }
           })
         }
       }
@@ -270,10 +275,15 @@ export const search = (
     Array.filter(starts, ({ cost }) => cost < least + near),
     (start): Best => {
       best = start
-      reshape()
-      let isHigher = true
-      while (isHigher) {
-        isHigher = climb()
+      let isBetter = true
+      // A group can be better in another shape once parts have moved.
+      while (isBetter) {
+        const before = best.cost
+        reshape()
+        while (climb()) {
+          // Until no step helps.
+        }
+        isBetter = left > 0 && best.cost < before
       }
       return best
     }

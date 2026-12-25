@@ -217,7 +217,7 @@ const nameOf = ({ height, nudges, pull, rows, stacks }: Shape): string =>
   Array.join(
     [
       `${height} ${pull} ${rows} ${stacks}`,
-      ...Array.map(Array.fromIterable(nudges), ([id, { right: by, up }]) => `${id} ${by} ${up}`)
+      ...Array.map(Array.fromIterable(nudges), ([id, { joins = "", right: by, up }]) => `${id} ${by} ${up} ${joins}`)
     ],
     " "
   )

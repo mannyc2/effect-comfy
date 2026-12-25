@@ -267,6 +267,26 @@ layer(Env)("Layout", (it) => {
     })
   )
 
+  it.effect("tidy puts a group below the one that feeds it, where all is larger so", () =>
+    Effect.gen(function* () {
+      // Three groups of four steps, one after the other, saved in one long row.
+      const groups = Array.makeBy(3, (index): Group => ({
+        title: `Part ${index}`,
+        bounding: [index * 1200 + 280, -50, 1140, 200]
+      }))
+      const { view } = yield* placed(graph(12, chain(12), { groups }), {
+        layout: Layout.tidy,
+        size: Frame.sizes.square
+      })
+      const boxes = Array.map(view.groups, ({ box }) => box)
+      assert.strictEqual(boxes.length, 3)
+      for (const [above, below] of Array.zip(boxes, Array.drop(boxes, 1))) {
+        assert.strictEqual(below.x, above.x)
+        assert.isAtLeast(below.y, above.y + above.height)
+      }
+    })
+  )
+
   it.effect("cards goes by the size of the text alone, whatever feeds what", () =>
     Effect.gen(function* () {
       const file = graph(9, [[1, 7], [2, 7], [3, 8], [4, 8], [5, 9], [6, 9]]) // prettier-ignore

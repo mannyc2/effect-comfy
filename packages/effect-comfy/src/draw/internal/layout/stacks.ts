@@ -5,7 +5,7 @@
  */
 import { Array } from "effect"
 import type { Bend, Point } from "../../WorkflowView.ts"
-import { down, left, movedBy, type Part, type Plan, placeOf, spacing, widest, type Wire } from "./graph.ts"
+import { down, left, movedBy, type Nudges, type Part, type Plan, placeOf, spacing, widest, type Wire } from "./graph.ts"
 
 // The space that each output takes between two nodes when it runs there.
 const wireHeight = 7
@@ -71,32 +71,44 @@ const isAround = (next: Next, from: Stack, to: Stack): boolean => {
   return false
 }
 
-const canStack = ({ parts }: Stack): boolean => Array.every(parts, ({ kind }) => kind === "Node")
+// Nodes and groups can, but not what has its place at one side of all.
+const canStack = ({ parts }: Stack): boolean =>
+  Array.every(parts, ({ kind, pinned }) => kind !== "Port" && pinned === "No")
 
-// The two lowest that can go below each other and make the longest way shorter.
-const pairOf = (stacks: ReadonlyArray<Stack>, wires: ReadonlyArray<Wire>, most: number) => {
+interface Pair {
+  readonly above: Stack
+  readonly below: Stack
+  readonly height: number
+}
+
+// The lowest two of these that can go below each other.
+const lowestPair = (next: Next, isWanted: (pair: Pair) => boolean): Pair | undefined => {
+  let best: Pair | undefined
+  for (const [above, feeds] of next) {
+    for (const [below, sources] of feeds) {
+      const pair = { above, below, height: heightWith(above, below, sources.size) }
+      if (
+        pair.height < (best?.height ?? Infinity) &&
+        isWanted(pair) &&
+        canStack(above) &&
+        canStack(below) &&
+        !isAround(next, above, below)
+      ) {
+        best = pair
+      }
+    }
+  }
+  return best
+}
+
+// The lowest two that make the longest way shorter.
+const pairOnWay = (stacks: ReadonlyArray<Stack>, wires: ReadonlyArray<Wire>, most: number): Pair | undefined => {
   const next = nextOf(stacks, wires, false)
   const after = lengthsOf(next)
   const before = lengthsOf(nextOf(stacks, wires, true))
   const [ahead, behind] = [(stack: Stack) => after.get(stack) ?? 0, (stack: Stack) => before.get(stack) ?? 0]
   const longest = Array.reduce(stacks, 0, (length, stack) => Math.max(length, ahead(stack)))
-  let best: { readonly above: Stack; readonly below: Stack; readonly height: number } | undefined
-  for (const [above, feeds] of next) {
-    for (const [below, sources] of feeds) {
-      const height = heightWith(above, below, sources.size)
-      if (
-        height <= most &&
-        height < (best?.height ?? Infinity) &&
-        behind(above) + ahead(below) > longest - 1 &&
-        canStack(above) &&
-        canStack(below) &&
-        !isAround(next, above, below)
-      ) {
-        best = { above, below, height }
-      }
-    }
-  }
-  return best
+  return lowestPair(next, ({ above, below, height }) => height <= most && behind(above) + ahead(below) > longest - 1)
 }
 
 /** The parts and wires that are left when some nodes are stacked, and how to get a plan of all from one of those. */
@@ -134,21 +146,36 @@ const wayDown = (
 }
 
 /**
- * Stacks two nodes, so many times or until there are no more to stack, where the
- * two are no higher than `height` together. `count` is how often it did.
+ * Stacks the parts that a nudge joins to another. Then it stacks two, so many
+ * times or until there are no more to stack, where the two are no higher than
+ * `height` together. `count` is how often it did that.
  */
 export const stacked = (
   parts: ReadonlyArray<Part>,
   wires: ReadonlyArray<Wire>,
-  { height, times }: { readonly height: number; readonly times: number }
+  { height, nudges, times }: { readonly height: number; readonly nudges: Nudges; readonly times: number }
 ): Stacked => {
   let stacks: ReadonlyArray<Stack> = Array.map(parts, (part) => ({ parts: [part], height: part.height }))
+  const join = ({ above, below, height: both }: Pair): void => {
+    const joined = { parts: [...above.parts, ...below.parts], height: both }
+    stacks = Array.flatMap(stacks, (stack) => (stack === above ? [joined] : stack === below ? [] : [stack]))
+  }
+  for (const part of parts) {
+    const joins = nudges.get(part.id)?.joins
+    const pair =
+      joins === undefined
+        ? undefined
+        : lowestPair(nextOf(stacks, wires, false), ({ above, below }) =>
+            joins === "Below" ? below.parts[0] === part : above.parts.at(-1) === part
+          )
+    if (pair !== undefined) {
+      join(pair)
+    }
+  }
   let count = 0
-  for (let pair = pairOf(stacks, wires, height); count < times && pair !== undefined; count += 1) {
-    const { above, below } = pair
-    const both = { parts: [...above.parts, ...below.parts], height: pair.height }
-    stacks = Array.flatMap(stacks, (stack) => (stack === above ? [both] : stack === below ? [] : [stack]))
-    pair = pairOf(stacks, wires, height)
+  for (let pair = pairOnWay(stacks, wires, height); count < times && pair !== undefined; count += 1) {
+    join(pair)
+    pair = pairOnWay(stacks, wires, height)
   }
   const wholes = new Map<Part, { readonly whole: Part; readonly parts: ReadonlyArray<Part>; readonly y: number }>()
   // The outputs that run into the space above a node from the nodes over it.

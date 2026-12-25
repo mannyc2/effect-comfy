@@ -75,7 +75,8 @@ export const flow = (
       ({ name }) => name
     )
   )
-  const stack = stacks > 0 ? stacked(parts, forward, { height, times: stacks }) : undefined
+  const isJoined = Array.some(parts, ({ id }) => nudges.get(id)?.joins !== undefined)
+  const stack = stacks > 0 || isJoined ? stacked(parts, forward, { height, nudges, times: stacks }) : undefined
   const [ownParts, ownWires] = stack === undefined ? [parts, forward] : [stack.parts, stack.wires]
   const columns = nudged(columnsOf(ownParts, ownWires, { height, pull }), ownWires, nudges)
   const plan = placeRows(columns, ownWires, { count: rows, nudges })

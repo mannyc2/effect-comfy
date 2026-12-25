@@ -52,10 +52,15 @@ export interface Plan {
   readonly ways: ReadonlyMap<string, ReadonlyArray<Bend>>
 }
 
-/** How many columns to the right, and how far above where its wires run level, a part is put. */
+/**
+ * How many columns to the right, and how far above where its wires run level, a
+ * part is put, or that it is in one column with a part it has a wire to: below
+ * one that feeds it, or above one that it feeds.
+ */
 export interface Nudge {
   readonly right: number
   readonly up: number
+  readonly joins?: "Above" | "Below" | undefined
 }
 
 /** The parts to put elsewhere than a layout has them, by id. */

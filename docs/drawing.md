@@ -51,17 +51,18 @@ in `src/draw/internal/layout/`:
 3. `groups.ts` lays out each group on its own, the innermost first, and then takes it for one large node.
 4. `flow.ts` does that for the parts of one group: `columns.ts` puts each to the right of what feeds it,
    in columns of a bounded height; `place.ts` orders each column and moves its parts to where their
-   wires run level, with a lane for a wire that passes; `stacks.ts` puts small nodes under each other,
+   wires run level, with a lane for a wire that passes; `stacks.ts` puts nodes and groups below what feeds them,
    `rows.ts` cuts the whole into rows, with the wires between them side by side (`turns.ts`), and
    `cards.ts` leaves the wires out. What no wire joins, as two workflows in one file, `lots.ts` lays out
    on its own, and puts below or beside the rest, wherever all of it is largest, in the order that the
    author has it.
 5. `search.ts` does all of this for some dozens of shapes (heights of a column, rows, stacks), and keeps
    the one that `cost.ts` finds the easiest to read in the picture that was asked for. Then it climbs
-   from there: it tries each group in other shapes, and each node a column further or nearer and a little
-   up or down, and keeps what makes the cost at least 0.01 lower. It stops when nothing does, or after
-   some hundreds of drawings, so a workflow of 40 nodes takes about two thirds of a second. No such step leads
-   from one row to two, so it climbs from the best of each number of rows that is close to the best of all.
+   from there: it tries each group in other shapes, and each node and group a column further or nearer, a
+   little up or down, and in one column with what it has a wire to, below or above it. It keeps what makes
+   the cost at least 0.01 lower, and stops when nothing does, or after some hundreds of drawings, so a
+   workflow of 40 nodes takes about three quarters of a second. No such step leads from one row to two, so
+   it climbs from the best of each number of rows that is close to the best of all.
 
 The frame helps too: where labels would be smaller than 9 pixels, `Frame` gives up to half of the room
 around the workflow to it.
@@ -79,9 +80,9 @@ variant of one was in both. The nodes were those of Nodes 2.0, without notes:
 
 | Picture        | Cost as saved | Cost with `tidy` | Labels under 9 px, as saved | With `tidy` |
 | -------------- | ------------- | ---------------- | --------------------------- | ----------- |
-| `og`, 1200x630 | 1.59          | 0.42             | 82%                         | 47%         |
-| `square`       | 1.58          | 0.35             | 83%                         | 36%         |
-| `vertical`     | 1.62          | 0.32             | 85%                         | 26%         |
+| `og`, 1200x630 | 1.59          | 0.40             | 82%                         | 44%         |
+| `square`       | 1.58          | 0.33             | 83%                         | 30%         |
+| `vertical`     | 1.62          | 0.30             | 85%                         | 23%         |
 
 The workflows are other people's, so they are not in this repo. A workflow of more than about 30 nodes
 stays too small to read at these sizes in any of the layouts.
