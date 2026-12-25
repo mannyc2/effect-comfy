@@ -80,7 +80,8 @@ import { secureRandom } from "./internal/random.ts"
 export interface Options {
   /**
    * ComfyUI's address, such as `http://127.0.0.1:8188`. A path is kept, for
-   * servers behind a proxy; a query or a fragment is left out. A `ws:` or
+   * servers behind a proxy; a query or a fragment is left out. ComfyUI's own
+   * `/api` does not belong here: every request adds it. A `ws:` or
    * `wss:` address is read as its `http:` or `https:` twin; any other scheme
    * dies with an `InvalidOption` that does not repeat the address, which may
    * hold a password.

@@ -3163,8 +3163,9 @@ const TwiceRoutes = Layer.mergeAll(
   )
 )
 
-// The rest it has once: `/ws`, `/internal`, the static files of `/templates`,
-// and what it only ever had under `/api`.
+// The rest is here under one address: `/internal` and the static files of
+// `/templates`, which ComfyUI has once, `/ws`, which it says stays without
+// `/api`, and what it only ever had under `/api`.
 const OnceRoutes = Layer.mergeAll(
   AssetRoutes.Routes,
   HttpRouter.add(

@@ -48,5 +48,5 @@ USER comfy
 ENV HOME=/tmp
 EXPOSE 8188
 HEALTHCHECK --interval=2s --timeout=2s --start-period=120s --retries=60 \
-  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8188/system_stats', timeout=2)"
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8188/api/system_stats', timeout=2)"
 CMD ["sh", "-c", "mkdir -p /run/comfyui/user && cp -R /comfyui/input.dist /run/comfyui/input && exec python main.py --cpu --listen 0.0.0.0 --port 8188 --user-directory /run/comfyui/user --input-directory /run/comfyui/input --output-directory /run/comfyui/output --temp-directory /run/comfyui"]

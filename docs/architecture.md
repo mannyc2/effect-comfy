@@ -111,8 +111,9 @@ Caveats:
 ## Mapping ComfyUI onto an RpcGroup
 
 Each address is the one under `/api`. ComfyUI answers most of them without it too, logs a warning since
-0.50.0 when it is asked that way, and says it will remove those. Three have no copy under `/api`, and
-are asked as they are: `/ws`, `/internal/logs/...` and the gallery's files under `/templates/...`.
+0.50.0 when it is asked that way, and says it will remove those. Three
+are asked as they are: `/internal/logs/...` and the gallery's files under `/templates/...`, which have no
+copy under `/api`, and `/ws`, which ComfyUI says stays where it is.
 
 | ComfyUI                                                      | Procedure                                                                              | Notes                                                                       |
 | ------------------------------------------------------------ | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |

@@ -646,7 +646,7 @@ export const UploadMask = Rpc.make("UploadMask", {
 })
   .annotate(
     OpenRpc.Description,
-    "Upload a mask for an image already on ComfyUI (POST /upload/mask). ComfyUI stores the original image with the mask's alpha, not the mask itself, and returns the stored file reference. When the original is missing or of a folder type ComfyUI does not have, it writes nothing but still answers with the reference, so the reference does not prove the file exists. Without overwrite, a different file with the same name is stored under a new name; with overwrite, it replaces that file."
+    "Upload a mask for an image already on ComfyUI (POST /api/upload/mask). ComfyUI stores the original image with the mask's alpha, not the mask itself, and returns the stored file reference. When the original is missing or of a folder type ComfyUI does not have, it writes nothing but still answers with the reference, so the reference does not prove the file exists. Without overwrite, a different file with the same name is stored under a new name; with overwrite, it replaces that file."
   )
   .annotate(Tool.Destructive, true)
 

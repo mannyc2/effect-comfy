@@ -84,12 +84,11 @@ import {
 import {
   ComfyRequestError,
   PromptNotFound,
-  PromptValidationError,
+  type PromptValidationError,
   type RunFailed,
   type RunInterrupted
 } from "../ComfyError.ts"
 import type { ApiWorkflow } from "../workflow/ApiWorkflow.ts"
-import * as EditorWorkflow from "../workflow/EditorWorkflow.ts"
 import { type Followed, finish, isLast, react, Reaction, type Step } from "./follow.ts"
 import { makeGate } from "./gate.ts"
 import {
@@ -196,15 +195,6 @@ export const KeepTracebacks = Context.Reference<boolean>("effect-comfy/internal/
 // How long cancelling a prompt may take before it is given up, so a stream
 // over a ComfyUI that stopped answering still ends.
 const cancelTimeout = Duration.seconds(10)
-
-// ComfyUI answers a workflow as its editor saves it with a bare 500, which
-// reads as a server in trouble that another try might find well.
-const editorFormat = new PromptValidationError({
-  errorType: "editor_format",
-  message:
-    "This workflow is as ComfyUI's editor saves it, and this call takes ComfyUI's API format. Run the file with RunTemplate, which takes both, turn it into the API format with EditorWorkflow.toApi, or export it from ComfyUI with File > Export (API)",
-  nodeErrors: {}
-})
 
 const holds = (entries: ReadonlyArray<QueueEntry>, promptId: PromptId): boolean =>
   Array.some(entries, (entry) => entry.promptId === promptId)
@@ -340,9 +330,6 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
     })
 
     const queueAs = Effect.fnUntraced(function* (promptId: PromptId, queueing: Queueing, earlier?: number) {
-      if (EditorWorkflow.isEditorFormat(queueing.workflow)) {
-        return yield* editorFormat
-      }
       const body = {
         prompt: queueing.workflow,
         front: queueing.front,

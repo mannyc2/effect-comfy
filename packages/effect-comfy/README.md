@@ -8,15 +8,18 @@ A [ComfyUI](https://github.com/comfyanonymous/ComfyUI) client built on [Effect](
 
 ```sh
 npm install effect-comfy effect @effect/platform-node
+npm pkg set type=module
 # or: bun add effect-comfy effect @effect/platform-node
 ```
 
 `effect` (4.2.0 or newer in the 4.x line) is a peer dependency. `@effect/platform-node` gives a
 program in Node or Bun its files and its WebSocket; one for the browser does not need it.
+`npm pkg set type=module` says that your files use `import`: `npm init` writes the opposite, `commonjs`,
+and Node then refuses them.
 
 ## Usage
 
-Save a workflow from ComfyUI as `workflow.json`, put this beside it as `main.ts`, and run
+Export a workflow from ComfyUI (_File > Export_) as `workflow.json`, put this beside it as `main.ts`, and run
 `node main.ts` (or `bun main.ts`). It runs the workflow and saves the images it makes:
 
 ```ts
@@ -51,9 +54,10 @@ program.pipe(Effect.provide([Comfy, NodeServices.layer]), NodeRuntime.runMain)
 `ComfyClient` is one function for every ComfyUI operation in `ComfyRpcs`: `comfy("GetSystemStats")`,
 `comfy("GetQueue")` and so on. The later examples here leave out the imports and the layers.
 
-**ComfyUI writes two formats.** Save gives the editor's, and Export (API) the one ComfyUI runs.
+**ComfyUI writes two formats.** _File > Export_ gives the editor's, which _Save_ keeps too, and
+_File > Export (API)_ the one ComfyUI runs.
 `RunTemplate` takes both, and can set inputs by name. `Run` and `QueuePrompt` take the API format
-alone, and send it as it is; for a file from Save they fail with a `PromptValidationError` that says so.
+alone, and send it as it is; for the editor's they fail with a `PromptValidationError` that says so.
 
 `Run` and `RunTemplate` stream a run's events and end when the prompt does. Stopping the stream early,
 by interrupting it or taking fewer events, takes the prompt it queued off ComfyUI's queue or interrupts
