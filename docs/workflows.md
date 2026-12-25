@@ -798,7 +798,7 @@ older versions of TypeScript.
 - **What it answers.** The model names, as `comfy models` writes them, and the inputs of each saved workflow. Those
   go into a second empty interface of the library, `SavedWorkflowInputs`, where `SavedWorkflow.make` looks up the
   path it is given. They have the names and types that `RunTemplate` takes, and are worked out as it does. An editor also
-  shows the number or choice each input was saved with, but no text, which can be a prompt or a key. A workflow that
+  shows the number, switch or choice each input was saved with, but no text, which can be a prompt or a key. A workflow that
   ComfyUI cannot run takes any inputs, and the reason is in a comment beside its path. Editors do not show it, but
   `TS_CONTENT_MAPPER_DEBUG=1` has `tsc` print it.
 - **What it asks ComfyUI.** For all node classes at once, which the model names are in, then for each workflow with
@@ -817,11 +817,15 @@ older versions of TypeScript.
   address (`6.text`) and a model's name are not: they may be right on the server that runs them.
 - **How TypeScript hears of a change.** It asks again when a file that the mapper named changes. So the mapper looks
   at ComfyUI every ten seconds: what is in each model folder, when each workflow was saved, and whether ComfyUI has
-  started anew (`server_boot_id`), since it can have other nodes then. When that is not what it was, or the look before
-  failed, it asks for everything anew. It does so once more a minute later, for a new model that a host did not know of
-  yet: a host keeps a node class for that long, with the models it lists. When the types are not what they were, it writes
-  to `~/.cache/effect-comfy/changed`, the file it named, and again every five seconds for a minute, since TypeScript can
-  miss a change that comes before it has started to watch.
+  started anew (`server_boot_id`), since it can have other nodes then. It leaves out `custom_nodes` and `datasets`, which
+  ComfyUI names beside the model folders: it would list every file in them, and none is a model. A folder that ComfyUI
+  fails to read counts as empty. When what it finds is not what it was, or ComfyUI did not answer the look before, the
+  mapper asks for everything anew. It does so once more a minute later, for a new model that a host did not know of
+  yet: a host keeps a node class for that long, with the models it lists. When ComfyUI answers a look but not that, the
+  mapper asks again after 10 seconds, then 20, and so on up to five minutes, since ComfyUI goes through all its folders
+  each time. When the types are not what they were, it writes to `~/.cache/effect-comfy/live-types/changed`, the file it
+  named, and again every five seconds for a minute, since TypeScript can miss a change that comes before it has started
+  to watch. TypeScript watches no folder as close to the top of the disk as `/root/.cache/effect-comfy`.
 - **What it can miss.** New nodes after a restart that no look ran into, where nothing says that there was one: a ComfyUI
   older than 0.47 gives no such id, nor does a host with several. A model that one ComfyUI of such a host gets when
   another has it already, since the host lists the models of all as one. And the choices that a custom node reads from a

@@ -165,11 +165,8 @@ const handlers = <Options, R>(mapper: ContentMapper<Options, R>) =>
       const projects = yield* Ref.make(
         HashMap.empty<string, { readonly mapping: Mapping; readonly scope: Scope.Closeable }>()
       )
-      const decodeOptions = Schema.decodeUnknownResult(mapper.options, {
-        errors: "all",
-        onExcessProperty: "error",
-        reportInput: true
-      })
+      // Without `reportInput`, which would have TypeScript print a password or a token that was put there.
+      const decodeOptions = Schema.decodeUnknownResult(mapper.options, { errors: "all", onExcessProperty: "error" })
 
       return Protocol.of({
         openProject: Effect.fnUntraced(function* ({ compilerOptions, options, projectHandle }) {
