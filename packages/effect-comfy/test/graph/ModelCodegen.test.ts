@@ -1,5 +1,5 @@
 import { assert, describe, expectTypeOf, it } from "@effect/vitest"
-import { Effect, Record, Schema } from "effect"
+import { Array, Effect, Record, Schema } from "effect"
 import { Graph, ModelCodegen } from "../../src/graph/index.ts"
 import { NodeSpec } from "../../src/workflow/index.ts"
 
@@ -81,6 +81,22 @@ declare module "effect-comfy/graph" {
 }
 `
       )
+    })
+  )
+
+  it.effect("writes a long list once, and then as the type of the input it was written for", () =>
+    Effect.gen(function* () {
+      const files = ["COMBO", { options: Array.makeBy(20, (index) => `made-up-${index}.safetensors`) }]
+      const { source } = yield* written({
+        LoadLoraModel: {
+          loras: ["COMFY_DYNAMICGROUP_V3", { min: 0, max: 50, template: { required: { lora_name: files } } }]
+        },
+        LoraStack: { lora_1: files, lora_2: files }
+      })
+      assert.include(source, "made-up-19.safetensors")
+      assert.notMatch(source, /made-up-19[^]*made-up-19/u)
+      const first = 'ModelNames["LoadLoraModel"]["loras"]["lora_name"]'
+      assert.include(source, `    LoraStack: {\n      lora_1: ${first}\n      lora_2: ${first}\n    }`)
     })
   )
 

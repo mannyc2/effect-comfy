@@ -15,9 +15,9 @@
  *
  * @since 0.0.6
  */
-import { Array, Codegen, Option, Predicate, Record, Tuple } from "effect"
+import { Array, Predicate, Record } from "effect"
 import { InputSpec, type InputSlot, type NodeSpec } from "../workflow/NodeSpec.ts"
-import { block, declarationFile, member } from "./internal/declarationFile.ts"
+import { declarationFile, type Member } from "./internal/declarationFile.ts"
 import { type ComboSpec, fieldSlots, isFileList, literal, nodeSlots } from "./internal/nodeModule.ts"
 
 /**
@@ -31,40 +31,31 @@ export interface Generated {
   readonly classTypes: ReadonlyArray<string>
 }
 
-const { code } = Codegen
+// The names of a loader's files.
+const fileNames = (combo: ComboSpec): ReadonlyArray<string> =>
+  combo.upload === undefined && isFileList(combo)
+    ? Array.dedupe(Array.filter(combo.options, (choice) => Predicate.isString(choice)))
+    : []
 
-type Fragment = Codegen.Fragment
-
-// The names of a loader's files, as a union with a name per line.
-const fileNames = (combo: ComboSpec): Option.Option<Fragment> => {
-  const names = Array.dedupe(Array.filter(combo.options, (choice) => Predicate.isString(choice)))
-  return combo.upload === undefined && isFileList(combo) && Array.isReadonlyArrayNonEmpty(names)
-    ? Option.some(
-        code`\n  | ${Array.join(
-          Array.map(names, (name) => literal(name)),
-          "\n  | "
-        )}`
-      )
-    : Option.none()
-}
-
-// The inputs that list files, by name, with the fields of a DynamicGroup's rows
-// under it, or none when there are no such inputs.
-const inputNames = (slots: ReadonlyArray<InputSlot>): Option.Option<Fragment> => {
-  const inputs = Array.getSomes(
-    Array.map(slots, ({ name, spec }) =>
-      Option.map(
-        InputSpec.guards.Combo(spec)
-          ? fileNames(spec)
-          : InputSpec.guards.DynamicGroup(spec)
-            ? inputNames(fieldSlots(spec))
-            : Option.none(),
-        (names) => member(name, names)
-      )
-    )
+// The inputs that list files, each with a union that has a name per line, or
+// with the fields of a DynamicGroup's rows that do.
+const inputNames = (slots: ReadonlyArray<InputSlot>): ReadonlyArray<Member> =>
+  Array.filter(
+    Array.map(slots, ({ name, spec }): Member => {
+      if (InputSpec.guards.DynamicGroup(spec)) {
+        return { name, type: inputNames(fieldSlots(spec)) }
+      }
+      const names = InputSpec.guards.Combo(spec) ? fileNames(spec) : []
+      return {
+        name,
+        type: Array.join(
+          Array.map(names, (file) => `\n  | ${literal(file)}`),
+          ""
+        )
+      }
+    }),
+    ({ type }) => type.length > 0
   )
-  return Array.isReadonlyArrayNonEmpty(inputs) ? Option.some(block(inputs)) : Option.none()
-}
 
 /**
  * Writes the model names in `specs`, the node classes of a server
@@ -91,10 +82,9 @@ const inputNames = (slots: ReadonlyArray<InputSlot>): Option.Option<Fragment> =>
  * @category writing
  */
 export const generate = (specs: Readonly<Record<string, NodeSpec>>): Generated => {
-  const classes = Array.getSomes(
-    Array.map(Record.values(specs), (spec) =>
-      Option.map(inputNames(nodeSlots(spec)), (names) => Tuple.make(spec.classType, member(spec.classType, names)))
-    )
+  const classes = Array.filter(
+    Array.map(Record.values(specs), (spec) => ({ name: spec.classType, type: inputNames(nodeSlots(spec)) })),
+    ({ type }) => type.length > 0
   )
   return {
     source: declarationFile({
@@ -105,8 +95,8 @@ export const generate = (specs: Readonly<Record<string, NodeSpec>>): Generated =
       ],
       module: "effect-comfy/graph",
       name: "ModelNames",
-      members: Array.map(classes, ([, names]) => names)
+      members: classes
     }),
-    classTypes: Array.map(classes, ([classType]) => classType)
+    classTypes: Array.map(classes, ({ name }) => name)
   }
 }

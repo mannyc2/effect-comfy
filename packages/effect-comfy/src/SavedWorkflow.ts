@@ -12,7 +12,7 @@
  * `SavedWorkflowInputs` filled from the ComfyUI, TypeScript checks them as they
  * are written.
  *
- * @since 0.0.7
+ * @since 0.0.8
  */
 import { TemplateSource, WorkflowPath } from "./ComfySchema.ts"
 import type { SavedWorkflowInputs } from "./SavedWorkflowInputs.ts"
@@ -24,7 +24,7 @@ type Suggesting<Known> = Known | (string & {})
  * The path of a saved workflow: one that `SavedWorkflowInputs` names, which an
  * editor suggests, or any other.
  *
- * @since 0.0.7
+ * @since 0.0.8
  * @category models
  */
 export type Path = Suggesting<keyof SavedWorkflowInputs>
@@ -37,7 +37,7 @@ export type Path = Suggesting<keyof SavedWorkflowInputs>
  * A node's id can be a word in a workflow written by hand. The addresses of its
  * inputs are in `SavedWorkflowInputs`, with the names.
  *
- * @since 0.0.7
+ * @since 0.0.8
  * @category models
  */
 export type Addresses = Readonly<Record<`${number}.${string}` | `${number}:${string}`, unknown>>
@@ -46,7 +46,7 @@ export type Addresses = Readonly<Record<`${number}.${string}` | `${number}:${str
  * Values for the inputs of the saved workflow at `P`. An input left out keeps
  * the value it was saved with.
  *
- * @since 0.0.7
+ * @since 0.0.8
  * @category models
  */
 export type Params<P extends string> = P extends keyof SavedWorkflowInputs
@@ -56,7 +56,7 @@ export type Params<P extends string> = P extends keyof SavedWorkflowInputs
 /**
  * The `source` and `params` of a `RunTemplate` call.
  *
- * @since 0.0.7
+ * @since 0.0.8
  * @category models
  */
 export interface SavedWorkflow<P extends string> {
@@ -82,7 +82,7 @@ export interface SavedWorkflow<P extends string> {
  * fox.params // => { "Positive.text": "a fox in snow", "KSampler.steps": 30 }
  * ```
  *
- * @since 0.0.7
+ * @since 0.0.8
  * @category constructors
  */
 export const make = <const P extends Path>(path: P, params?: Params<P>): SavedWorkflow<P> => ({

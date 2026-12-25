@@ -5,29 +5,30 @@ import { FakeComfy, Samples } from "effect-comfy/testing"
 import { EditorWorkflow } from "effect-comfy/workflow"
 import * as ServerTypes from "../src/internal/serverTypes.ts"
 
-// Saves a workflow on the fake, whose checkpoint loader takes `model`.
-const save = Effect.fnUntraced(function* (path: string, model = "sd_xl_base_1.0.safetensors") {
+// Saves a workflow on the fake.
+const save = Effect.fnUntraced(function* (path: string, workflow: unknown = Samples.txt2imgEditor) {
   const comfy = yield* ComfyClient.ComfyClient
-  const editor = yield* EditorWorkflow.decode(Samples.txt2imgEditor)
-  const nodes = Array.map(editor.nodes, (node) =>
-    node.type === "CheckpointLoaderSimple" ? { ...node, widgets_values: [model] } : node
-  )
-  yield* comfy("SaveWorkflow", { path: ComfySchema.WorkflowPath.make(path), workflow: { ...editor, nodes } })
+  yield* comfy("SaveWorkflow", {
+    path: ComfySchema.WorkflowPath.make(path),
+    workflow: yield* EditorWorkflow.decode(workflow)
+  })
 })
+
+const saysWhy = (source: string, reason: string) =>
+  assert.include(source, `so it takes any:\n     * ${reason}\n     */\n    "txt2img.json": Record<string, unknown>`)
+
+const answered = (status: number) =>
+  new ComfyError.ComfyRequestError({
+    reason: new ComfyError.ErrorStatus({ status, message: `answered ${status}` })
+  })
 
 const txt2img = ComfySchema.TemplateSource.cases.Saved.make({ path: ComfySchema.WorkflowPath.make("txt2img.json") })
 
-// The fake, but answering with an error status when it is asked about `txt2img.json`.
-const layerAnswering = (status: number) =>
+// The fake, but failing with `error` when it is asked about `txt2img.json`.
+const layerFailing = (error: ComfyError.ComfyRequestError) =>
   ComfyClient.layerReplacing((comfy) => ({
     DescribeTemplate: (payload) =>
-      Equal.equals(payload.source, txt2img)
-        ? Effect.fail(
-            new ComfyError.ComfyRequestError({
-              reason: new ComfyError.ErrorStatus({ status, message: `answered ${status}` })
-            })
-          )
-        : comfy("DescribeTemplate", payload)
+      Equal.equals(payload.source, txt2img) ? Effect.fail(error) : comfy("DescribeTemplate", payload)
   })).pipe(Layer.provide(FakeComfy.layerClient))
 
 layer(FakeComfy.layerClient)("ServerTypes", (it) => {
@@ -43,13 +44,19 @@ layer(FakeComfy.layerClient)("ServerTypes", (it) => {
     })
   )
 
-  it.effect("says why ComfyUI cannot run a workflow, but not what is saved in it, which can be a prompt", () =>
+  it.effect("says why it does not know a workflow's inputs, but not what is saved in it, which can be a prompt", () =>
     Effect.gen(function* () {
-      yield* save("shifted.json", "a prompt that an update moved here")
+      const editor = yield* EditorWorkflow.decode(Samples.txt2imgEditor)
+      const nodes = Array.map(editor.nodes, (node) =>
+        node.type === "CheckpointLoaderSimple"
+          ? { ...node, widgets_values: ["a prompt that an update moved here"] }
+          : node
+      )
+      yield* save("shifted.json", { ...editor, nodes })
       const source = yield* ServerTypes.declarations
       assert.match(
         source,
-        /cannot run it as it is[^/]*4\.ckpt_name holds a value[^/]*\*\/\n {4}"shifted\.json": Record<string, unknown>/
+        /inputs are not known[^/]*4\.ckpt_name holds a value[^/]*\*\/\n {4}"shifted\.json": Record<string, unknown>/
       )
       assert.notInclude(source, "a prompt that")
     })
@@ -76,21 +83,53 @@ layer(FakeComfy.layerClientWith({ files: [] }))(
   }
 )
 
-layer(layerAnswering(500))("ServerTypes, where a node class fails each time ComfyUI is asked about it", (it) => {
-  it.effect("lacks the inputs of the workflows that use it, and has the others", () =>
+layer(layerFailing(answered(500)))("ServerTypes, where ComfyUI fails each time it is asked about a workflow", (it) => {
+  it.effect("lacks the inputs of that one, and has the others", () =>
     Effect.gen(function* () {
       const source = yield* ServerTypes.declarations
-      assert.match(source, /answered 500\n {5}\*\/\n {4}"txt2img\.json": Record<string, unknown>/)
+      saysWhy(source, "answered 500")
       assert.include(source, '"api/upscale.json": {')
     })
   )
 })
 
-layer(layerAnswering(503))("ServerTypes, where every ComfyUI of a host is busy", (it) => {
+const unreadable = new ComfyError.ComfyRequestError({
+  reason: new ComfyError.InvalidAnswer({
+    status: 200,
+    message: 'Expected a workflow, got "a prompt that was in the file"'
+  })
+})
+
+layer(layerFailing(unreadable))("ServerTypes, where a workflow's file holds something else", (it) => {
+  it.effect("says so without a word of what is in it", () =>
+    Effect.gen(function* () {
+      saysWhy(
+        yield* ServerTypes.declarations,
+        "The answer about it could not be read. The file may hold something else than a workflow."
+      )
+    })
+  )
+})
+
+layer(layerFailing(answered(503)))("ServerTypes, where every ComfyUI of a host is busy", (it) => {
   it.effect("fails, and does not blame the workflow", () =>
     Effect.gen(function* () {
       const error = yield* Effect.flip(ServerTypes.declarations)
       assert.strictEqual(error.message, "answered 503")
+    })
+  )
+})
+
+const layerWithoutFeatures = ComfyClient.layerReplacing(() => ({
+  GetFeatures: () => Effect.fail(answered(404))
+})).pipe(Layer.provide(FakeComfy.layerClient))
+
+layer(layerWithoutFeatures)("ServerTypes, of a ComfyUI from before it listed its features", (it) => {
+  it.effect("knows what it has all the same", () =>
+    Effect.gen(function* () {
+      const { bootId, workflows } = yield* ServerTypes.contents
+      assert.isUndefined(bootId)
+      assert.lengthOf(workflows, 2)
     })
   )
 })

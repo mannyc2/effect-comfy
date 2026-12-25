@@ -48,24 +48,30 @@ const follow = Effect.fnUntraced(function* (url: string | undefined) {
   const declarations = yield* SubscriptionRef.make(ContentMapper.emptyModule)
   // What `declarations` were written from, or none to have the next look write them anew.
   const writtenFrom = yield* Ref.make(Option.none<ServerTypes.Contents>())
-  const writeAnew = Ref.set(writtenFrom, Option.none())
+  // When to write them once more. A host keeps a node class for a minute, with the models it lists,
+  // so what is written right after a change can still lack a new model.
+  const againAt = yield* Ref.make(Option.none<DateTime.Utc>())
 
   const update = Effect.gen(function* () {
     const contents = yield* ServerTypes.contents
-    if (!Option.contains(yield* Ref.get(writtenFrom), contents)) {
+    const now = yield* DateTime.now
+    const hasChanged = !Option.contains(yield* Ref.get(writtenFrom), contents)
+    if (hasChanged || Option.exists(yield* Ref.get(againAt), (time) => DateTime.isLessThanOrEqualTo(time, now))) {
       yield* SubscriptionRef.set(declarations, yield* ServerTypes.declarations)
       yield* Ref.set(writtenFrom, Option.some(contents))
+      yield* Ref.set(againAt, hasChanged ? Option.some(DateTime.add(now, { minutes: 1 })) : Option.none())
     }
   })
-  // Each look has a client of its own, since a client remembers a node class for a minute.
+  // Each look has a client of its own, since a client keeps node classes for a minute too. It is made
+  // here, so that a look also fails when an environment variable cannot be read.
   const look = Layer.build(Layer.fresh(clientOf(url))).pipe(
     Effect.flatMap((client) => Effect.provideContext(toBackend(update), client)),
     Effect.scoped,
-    // The declarations stay, but are written anew once ComfyUI answers again:
-    // it may have started with other node classes.
+    // The declarations stay, but are written anew once ComfyUI answers again: it may have started
+    // with other node classes, which `contents` cannot always tell.
     Effect.catchCause((cause) =>
       Effect.andThen(
-        writeAnew,
+        Ref.set(writtenFrom, Option.none()),
         Effect.logWarning("ComfyUI did not say what it has, so its types stay as they were", cause)
       )
     )
@@ -73,9 +79,6 @@ const follow = Effect.fnUntraced(function* (url: string | undefined) {
 
   const looked = yield* Latch.make()
   yield* look.pipe(Effect.andThen(looked.open), Effect.repeat(Schedule.spaced("10 seconds")), Effect.forkScoped)
-  // A ComfyUI that restarts between two looks can have other node classes too, and `contents`
-  // does not show it. Not more often: ComfyUI is busy for a moment when it lists every class.
-  yield* Effect.forkScoped(Effect.forever(Effect.delay(writeAnew, "5 minutes")))
   // An editor stands still while a project opens, so what a slow ComfyUI has comes later.
   yield* Effect.timeoutOption(looked.await, "5 seconds")
   return declarations
@@ -113,6 +116,9 @@ export const layer = Layer.unwrap(
       yield* fs.makeDirectory(path.dirname(stampFile), { recursive: true })
       yield* fs.writeFileString(stampFile, DateTime.formatIso(yield* DateTime.now))
     }).pipe(Effect.ignore({ log: "Warn" }))
+    // TypeScript can miss a change that comes before it has started to watch, so it is told more than
+    // once. For a minute at most, since every open editor hears it, even when the one it is for does not.
+    const stamps = Effect.repeat(stamp, Schedule.upTo(Schedule.spaced("5 seconds"), { duration: "1 minute" }))
     if (!(yield* Effect.orElseSucceed(fs.exists(stampFile), () => false))) {
       yield* stamp
     }
@@ -126,10 +132,14 @@ export const layer = Layer.unwrap(
         }
         const latest = yield* RcMap.get(servers, options.url?.href)
         const declarations = yield* SubscriptionRef.get(latest)
-        const changed = Stream.runHead(Stream.filter(SubscriptionRef.changes(latest), (now) => now !== declarations))
-        // Until TypeScript closes the project, to open it again: it can miss a
-        // change that comes before it has started to watch.
-        yield* changed.pipe(Effect.andThen(Effect.repeat(stamp, Schedule.spaced("5 seconds"))), Effect.forkScoped)
+        // Until TypeScript closes the project, to open it again.
+        yield* SubscriptionRef.changes(latest).pipe(
+          Stream.changes,
+          Stream.filter((now) => now !== declarations),
+          Stream.switchMap(() => Stream.fromEffect(stamps)),
+          Stream.runDrain,
+          Effect.forkScoped
+        )
         return {
           identity: declarations,
           watchedFiles: [stampFile],

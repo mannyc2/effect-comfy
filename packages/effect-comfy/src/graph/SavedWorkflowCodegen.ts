@@ -7,32 +7,29 @@
  * title with its own name (`KSampler.steps`), when no other node has that title,
  * and those the workflow's settings give it. One with no name of its own is
  * written under its address (`6.text`). Its type takes the values `RunTemplate`
- * takes, but for a range, which TypeScript cannot say, and the server's files,
- * which come and go: any string stands for one, with the models it has suggested.
+ * takes, but for a range, which TypeScript cannot say, the server's files, which
+ * come and go: any string stands for one, with the models it has suggested, and
+ * the `__value__` around several choices in a prompt, for which a list will do.
  *
- * @since 0.0.7
+ * @since 0.0.8
  */
-import { Array, Codegen, Predicate, Result } from "effect"
+import { Array, Predicate, Result } from "effect"
 import { InputSpec } from "../workflow/NodeSpec.ts"
 import type { Description, Parameter } from "../workflow/Template.ts"
-import { block, declarationFile, member } from "./internal/declarationFile.ts"
-import { type ComboSpec, commentText, isFileList, valueLiteral } from "./internal/nodeModule.ts"
+import { declarationFile, type Member } from "./internal/declarationFile.ts"
+import { type ComboSpec, isFileList, valueLiteral } from "./internal/nodeModule.ts"
 
 /**
- * A saved workflow, and what `DescribeTemplate` says of it: its description, or
- * why there is none.
+ * A saved workflow, and its description, as `DescribeTemplate` gives it, or why
+ * there is none.
  *
- * @since 0.0.7
+ * @since 0.0.8
  * @category models
  */
 export interface Described {
   readonly path: string
   readonly description: Result.Result<Description, string>
 }
-
-const { code, docComment } = Codegen
-
-type Fragment = Codegen.Fragment
 
 const choiceType = (combo: ComboSpec): string => {
   const choices = Array.map(combo.options, (choice) => valueLiteral(choice))
@@ -73,14 +70,6 @@ const savedValue = ({ spec, value }: Parameter): string | undefined => {
     : undefined
 }
 
-const documented = (lines: ReadonlyArray<string | undefined>, declared: Fragment): Fragment =>
-  code`${docComment(
-    Array.map(
-      Array.filter(lines, (line) => line !== undefined),
-      (line) => commentText(line)
-    )
-  )}${declared}`
-
 // Whether `SavedWorkflow.Addresses` takes an address: the node has a number for its id, as the
 // editor gives it, or several with colons between them, inside a subgraph.
 const isNumbered = (address: string): boolean => /^\d+[.:]/u.test(address)
@@ -95,26 +84,28 @@ const namesOf = ({ address, names }: Parameter, parameters: ReadonlyArray<Parame
   return Array.dedupe(Array.isReadonlyArrayNonEmpty(own) && isNumbered(address) ? own : [...own, address])
 }
 
-const inputMembers = (parameters: ReadonlyArray<Parameter>): ReadonlyArray<Fragment> =>
+const inputMembers = (parameters: ReadonlyArray<Parameter>): ReadonlyArray<Member> =>
   Array.flatMap(parameters, (parameter) =>
-    Array.map(namesOf(parameter, parameters), (name) =>
-      documented([parameter.description, savedValue(parameter)], member(name, code` ${valueType(parameter.spec)}`))
-    )
+    Array.map(namesOf(parameter, parameters), (name) => ({
+      name,
+      about: Array.filter([parameter.description, savedValue(parameter)], (line) => line !== undefined),
+      type: ` ${valueType(parameter.spec)}`
+    }))
   )
 
-const workflowMember = ({ description, path }: Described): Fragment =>
+const workflowMember = ({ description, path }: Described): Member =>
   Result.match(description, {
-    onFailure: (message) =>
-      documented(
-        ["ComfyUI cannot run it as it is, so its inputs are not known:", message],
-        member(path, code` Record<string, unknown>`)
-      ),
-    onSuccess: ({ parameters }) => member(path, block(inputMembers(parameters)))
+    onFailure: (reason) => ({
+      name: path,
+      about: ["Its inputs are not known, so it takes any:", reason],
+      type: " Record<string, unknown>"
+    }),
+    onSuccess: ({ parameters }) => ({ name: path, type: inputMembers(parameters) })
   })
 
 /**
- * Writes `workflows` as a declaration file. A workflow that ComfyUI cannot run
- * is written too, with the reason, and takes any inputs.
+ * Writes `workflows` as a declaration file. A workflow without a description is
+ * written too, with the reason, and takes any inputs.
  *
  * **Example** (Writing the inputs of a saved workflow)
  *
@@ -131,7 +122,7 @@ const workflowMember = ({ description, path }: Described): Fragment =>
  * String.includes(source, '"KSampler.steps": number') // => true
  * ```
  *
- * @since 0.0.7
+ * @since 0.0.8
  * @category writing
  */
 export const generate = (workflows: ReadonlyArray<Described>): string =>

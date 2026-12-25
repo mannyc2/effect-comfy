@@ -2,24 +2,36 @@ import { NodeServices, NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import {
   Array,
+  Clock,
   ConfigProvider,
   Context,
+  Duration,
   Effect,
   Fiber,
   FileSystem,
   Layer,
   Logger,
+  Option,
   Queue,
+  Record,
   Redacted,
   Ref,
   Schema,
   String
 } from "effect"
-import { FetchHttpClient, HttpClient, HttpClientError, HttpRouter, HttpServer } from "effect/http"
+import {
+  FetchHttpClient,
+  HttpClient,
+  HttpClientError,
+  type HttpClientRequest,
+  HttpClientResponse,
+  HttpRouter,
+  HttpServer
+} from "effect/http"
 import { TestClock } from "effect/testing"
 import { ComfyClient, ComfyConnection, ComfySchema } from "effect-comfy"
 import { MultiHost } from "effect-comfy/host"
-import { ComfyBackends } from "effect-comfy/pool"
+import { ComfyBackends, ComfyRouter, PoolSchema } from "effect-comfy/pool"
 import { FakeComfy, Samples } from "effect-comfy/testing"
 import { EditorWorkflow } from "effect-comfy/workflow"
 import * as LiveTypes from "../src/internal/liveTypes.ts"
@@ -41,26 +53,35 @@ const save = Effect.fnUntraced(function* (path: string) {
   yield* comfy("SaveWorkflow", { path: ComfySchema.WorkflowPath.make(path), workflow })
 })
 
-// Serves the fake, and one that has none of what the tests saved on it, as
-// `comfy serve` does with two `--backend`s. Gives the environment variables to reach it.
+const mineId = PoolSchema.BackendId.make("mine")
+const otherId = PoolSchema.BackendId.make("other")
+
+// Serves the fake, and one that has neither KSampler nor what the tests saved on
+// the fake, as `comfy serve` does with two `--backend`s and `--userdata-backend
+// mine`. What either can answer goes to the other one. Gives the environment
+// variables to reach the host.
 const serveTwo = Effect.gen(function* () {
   const { baseUrl } = yield* ComfyConnection.ComfyConnection
   const other = yield* Effect.map(
-    Layer.build(Layer.fresh(FakeComfy.layer).pipe(Layer.provide(ephemeralLoopbackServer()))),
+    Layer.build(
+      Layer.fresh(FakeComfy.layerWith({ objectInfo: Record.remove(Samples.objectInfo, "KSampler") })).pipe(
+        Layer.provide(ephemeralLoopbackServer())
+      )
+    ),
     (built) => Context.get(built, ComfyConnection.ComfyConnection)
   )
-  const host = HttpRouter.serve(MultiHost.layer({ token: FakeComfy.token }), {
+  const backends = Layer.merge(
+    ComfyBackends.layer({ mine: { connection: { baseUrl } }, other: { connection: { baseUrl: other.baseUrl } } }),
+    Layer.succeed(
+      ComfyRouter.ComfyRouter,
+      ComfyRouter.ComfyRouter.of({ route: () => Effect.succeed([otherId, mineId]) })
+    )
+  )
+  const host = HttpRouter.serve(MultiHost.layer({ token: FakeComfy.token, userdataBackend: mineId }), {
     disableListenLog: true,
     disableLogger: true
   })
-  const served = yield* Layer.build(
-    host.pipe(
-      Layer.provide(
-        ComfyBackends.layer({ mine: { connection: { baseUrl } }, other: { connection: { baseUrl: other.baseUrl } } })
-      ),
-      Layer.provideMerge(ephemeralLoopbackServer())
-    )
-  )
+  const served = yield* Layer.build(host.pipe(Layer.provide(backends), Layer.provideMerge(ephemeralLoopbackServer())))
   const { address } = Context.get(served, HttpServer.HttpServer)
   assert("port" in address)
   return {
@@ -84,10 +105,6 @@ const lookEnds = TestClock.testClockWith((clock) =>
 // Moves the clock with no request under way, which would run out of time.
 const nextLook = Effect.andThen(lookEnds, TestClock.adjust("10 seconds"))
 
-// The calls a look makes one after another: the model folders, the saved
-// workflows, the node classes, and the saved workflows again.
-const oneByOne = /\/(?:models|userdata|object_info)$/u
-
 const Opened = Schema.Struct({
   configIdentity: Schema.String,
   watchedFiles: Schema.Array(Schema.String),
@@ -97,12 +114,28 @@ const Transformed = Schema.Struct({ text: Schema.String })
 
 /**
  * TypeScript with the mapper and one project, `environment` being the
- * environment variables. The test decides whether ComfyUI answers the mapper.
+ * environment variables. The test decides whether ComfyUI answers the mapper,
+ * and which `bootId` it does so with, or none, as one older than 0.47.
  */
 const typescript = Effect.fnUntraced(function* (environment: Readonly<Record<string, string | undefined>> = {}) {
   const http = yield* HttpClient.HttpClient
   const comfyui = yield* Ref.make<"answers" | "is slow" | "refuses" | "hangs">("answers")
+  const bootId = yield* Ref.make(Option.none<string>())
   const requests = yield* Queue.unbounded<string>()
+  const held = yield* Queue.unbounded<string>()
+  const answerTo = Effect.fnUntraced(function* (request: HttpClientRequest.HttpClientRequest) {
+    const boot = yield* Ref.get(bootId)
+    return Option.isSome(boot) && String.endsWith(request.url, "/features")
+      ? HttpClientResponse.fromWeb(request, Response.json({ server_boot_id: boot.value }))
+      : yield* http.execute(request)
+  })
+  // Holds the answer up once it is all there, so that a test that moves the clock interrupts no transfer.
+  const slowAnswerTo = Effect.fnUntraced(function* (request: HttpClientRequest.HttpClientRequest) {
+    const { arrayBuffer, status } = yield* answerTo(request)
+    const answer = new Response(yield* arrayBuffer, { status })
+    yield* Queue.offer(held, request.url)
+    return yield* Effect.delay(Effect.succeed(HttpClientResponse.fromWeb(request, answer)), "40 seconds")
+  })
   const stamps = yield* Queue.unbounded<string>()
   const warnings = yield* Queue.unbounded<unknown>()
   const mapper = yield* start(
@@ -112,10 +145,9 @@ const typescript = Effect.fnUntraced(function* (environment: Readonly<Record<str
         HttpClient.make((request) =>
           Effect.gen(function* () {
             yield* Queue.offer(requests, request.url)
-            const answer = http.execute(request)
             const answers = {
-              answers: answer,
-              "is slow": oneByOne.test(request.url) ? Effect.delay(answer, "40 seconds") : answer,
+              answers: answerTo(request),
+              "is slow": slowAnswerTo(request),
               hangs: Effect.never,
               refuses: Effect.fail(
                 new HttpClientError.HttpClientError({
@@ -138,7 +170,16 @@ const typescript = Effect.fnUntraced(function* (environment: Readonly<Record<str
   )
   return {
     comfyui,
+    bootId,
     requests,
+    /** Moves the clock once every request under way to a slow ComfyUI only waits for that. */
+    slowAnswers: Effect.gen(function* () {
+      yield* Queue.take(held)
+      // By now those that go together have all started.
+      const others = (yield* Queue.clear(requests)).length - 1
+      yield* Queue.takeN(held, others)
+      yield* TestClock.adjust("40 seconds")
+    }),
     /** An entry for each time the mapper wrote the file TypeScript watches. */
     stamps,
     /** An entry for each time ComfyUI did not say what it has. */
@@ -183,6 +224,39 @@ layer(Env)("LiveTypes", (it) => {
     })
   )
 
+  // Both a client and a host keep a node class for a minute, with the models it lists.
+  it.effect.each([
+    { server: "a ComfyUI", kept: "0 seconds", looks: 1 },
+    { server: "a host that still keeps its node classes", kept: "1 minute", looks: 7 }
+  ] as const)("offers a new model for a workflow's input too, from $server", ({ kept, looks }) =>
+    Effect.gen(function* () {
+      const isAdded = yield* Ref.make(false)
+      const http = HttpClient.transform(yield* HttpClient.HttpClient, (answer, request) =>
+        Effect.gen(function* () {
+          const isKept =
+            String.includes(request.url, "/object_info/") &&
+            (yield* Clock.currentTimeMillis) < Duration.toMillis(Duration.fromInputUnsafe(kept))
+          const { status, text } = yield* answer
+          const known = '"v1-5-pruned-emaonly.safetensors"'
+          const body =
+            isKept || !(yield* Ref.get(isAdded))
+              ? yield* text
+              : String.replaceAll(yield* text, known, `"new.safetensors", ${known}`)
+          return HttpClientResponse.fromWeb(request, new Response(body, { status }))
+        })
+      )
+      const { close, open, types } = yield* Effect.provideService(typescript(), HttpClient.HttpClient, http)
+      const options = { url: yield* url }
+      yield* open(options)
+      yield* Ref.set(isAdded, true)
+      yield* Effect.replicateEffect(nextLook, looks, { discard: true })
+      yield* lookEnds
+      yield* close
+      yield* open(options)
+      assert.match(yield* types, /"Load Checkpoint\.ckpt_name"[^:]*:[^:]*"new\.safetensors"/)
+    })
+  )
+
   it.effect("keeps the types of a ComfyUI that stops, and asks for everything once it runs again", () =>
     Effect.gen(function* () {
       const { close, comfyui, open, requests, types, warnings } = yield* typescript()
@@ -205,18 +279,44 @@ layer(Env)("LiveTypes", (it) => {
     })
   )
 
-  it.effect("asks for everything every five minutes, since a restart between two looks shows nowhere else", () =>
+  it.effect("asks for everything once ComfyUI has started anew, since it can have other node classes then", () =>
     Effect.gen(function* () {
-      const { open, requests, stamps, warnings } = yield* typescript()
+      const { bootId, open, requests, stamps } = yield* typescript()
+      const askedForEverything = Effect.map(Queue.clear(requests), (asked) =>
+        Array.some(asked, (each) => String.endsWith(each, "/object_info"))
+      )
+      const look = Effect.andThen(nextLook, lookEnds)
+      yield* Ref.set(bootId, Option.some("first"))
       yield* open({ url: yield* url })
-      yield* Queue.clear(requests)
-      yield* Effect.repeat(nextLook, { times: 30 })
-      yield* lookEnds
-      const everything = Array.filter(yield* Queue.clear(requests), (asked) => String.endsWith(asked, "/object_info"))
-      assert.lengthOf(everything, 1)
+      assert.isTrue(yield* askedForEverything)
+      yield* look
+      assert.isFalse(yield* askedForEverything)
+
+      yield* Ref.set(bootId, Option.some("second"))
+      yield* look
+      assert.isTrue(yield* askedForEverything)
+      yield* look
+      assert.isFalse(yield* askedForEverything)
       // It has what it had, so TypeScript is left alone.
       assert.strictEqual(yield* Queue.size(stamps), 0)
-      assert.strictEqual(yield* Queue.size(warnings), 0)
+    })
+  )
+
+  it.effect("has TypeScript ask again for a minute after a change, and after the next one", () =>
+    Effect.gen(function* () {
+      const { open, stamps } = yield* typescript()
+      yield* open({ url: yield* url })
+      yield* save("one.json")
+      yield* Effect.repeat(nextLook, { times: 7 })
+      yield* lookEnds
+      assert.isAbove((yield* Queue.clear(stamps)).length, 10)
+      yield* Effect.repeat(nextLook, { times: 3 })
+      yield* lookEnds
+      assert.strictEqual(yield* Queue.size(stamps), 0)
+
+      yield* save("another.json")
+      yield* nextLook
+      yield* Queue.take(stamps)
     })
   )
 
@@ -241,24 +341,24 @@ layer(Env)("LiveTypes", (it) => {
 
       yield* Ref.set(comfyui, "answers")
       // By then the mapper has given up on the first answer.
-      yield* TestClock.adjust("1 minute")
+      yield* TestClock.adjust("5 minutes")
       yield* Queue.take(warnings)
       yield* TestClock.adjust("10 seconds")
       yield* Queue.take(stamps)
     })
   )
 
-  it.effect("waits for a ComfyUI that takes minutes to say everything, as long as it goes on answering", () =>
+  it.effect("waits for a ComfyUI that takes minutes to say everything", () =>
     Effect.gen(function* () {
-      const { comfyui, open, requests, stamps } = yield* typescript()
+      const { comfyui, open, slowAnswers, stamps, warnings } = yield* typescript()
       yield* Ref.set(comfyui, "is slow")
       yield* Effect.forkScoped(open({ url: yield* url }))
-      const slowAnswer = Effect.andThen(
-        Effect.repeat(Queue.take(requests), { until: (asked) => oneByOne.test(asked) }),
-        TestClock.adjust("40 seconds")
-      )
-      yield* Effect.repeat(slowAnswer, { times: 3 })
-      yield* Queue.take(stamps)
+      const ending = yield* Effect.raceAllFirst([
+        Effect.as(Queue.take(stamps), "has the types"),
+        Effect.as(Queue.take(warnings), "gave up"),
+        Effect.forever(slowAnswers)
+      ])
+      assert.strictEqual(ending, "has the types")
     })
   )
 
@@ -294,8 +394,17 @@ layer(Env)("LiveTypes", (it) => {
       })
       assert.include(yield* typesOf("mine"), '"only/mine.json": {')
       const others = yield* typesOf("other")
-      assert.include(others, '"txt2img.json": {')
+      assert.include(others, '"txt2img.json": Record<string, unknown>')
       assert.notInclude(others, "only/mine.json")
+    })
+  )
+
+  it.effect("asks the one that a host has for saved workflows, about its node classes too, when it names none", () =>
+    Effect.gen(function* () {
+      yield* save("for/everyone.json")
+      const { open, types } = yield* typescript(yield* serveTwo)
+      yield* open({})
+      assert.include(yield* types, '"for/everyone.json": {')
     })
   )
 

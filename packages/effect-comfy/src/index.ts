@@ -114,7 +114,7 @@ export * as RunSse from "./RunSse.ts"
 /**
  * A workflow saved in ComfyUI, to run with values for its inputs.
  *
- * @since 0.0.7
+ * @since 0.0.8
  */
 export * as SavedWorkflow from "./SavedWorkflow.ts"
 
@@ -123,7 +123,7 @@ export * as SavedWorkflow from "./SavedWorkflow.ts"
  * Exported as it is, and not under a name of its own, because a declaration
  * file can add to an interface only where a module exports it directly.
  *
- * @since 0.0.7
+ * @since 0.0.8
  */
 export * from "./SavedWorkflowInputs.ts"
 

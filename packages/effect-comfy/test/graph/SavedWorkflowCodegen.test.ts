@@ -75,7 +75,7 @@ declare module "effect-comfy" {
     }
     "empty.json": {}
     /**
-     * ComfyUI cannot run it as it is, so its inputs are not known:
+     * Its inputs are not known, so it takes any:
      * Node 4 is a MadeUpLoader, which
      * the server does not have.
      */
@@ -102,6 +102,23 @@ declare module "effect-comfy" {
     assert.strictEqual(typeOf({ ...models, options: [] }), "(string & {})")
     // An input that takes uploads lists the user's own files, which are left out.
     assert.strictEqual(typeOf({ ...models, options: ["me.png"], upload: "image" }), "string")
+  })
+
+  it("writes a long list once, and then as the type of the input it was written for", () => {
+    const loras = Combo.make({
+      options: Array.makeBy(20, (index) => `made-up-${index}.safetensors`),
+      control: false
+    })
+    const source = SavedWorkflowCodegen.generate([
+      described("a.json", [parameter("x", loras, { names: ["Made up.x", "lora"] }), parameter("y", steps)]),
+      described("b.json", [parameter("x", loras), parameter("y", steps)])
+    ])
+    assert.lengthOf(String.split(source, "made-up-19.safetensors"), 2)
+    assert.include(source, 'lora: SavedWorkflowInputs["a.json"]["Made up.x"]\n      "Made up.y": number')
+    assert.include(
+      source,
+      '"b.json": {\n      "Made up.x": SavedWorkflowInputs["a.json"]["Made up.x"]\n      "Made up.y": number'
+    )
   })
 
   it("writes an input without a name of its own under its address", () => {

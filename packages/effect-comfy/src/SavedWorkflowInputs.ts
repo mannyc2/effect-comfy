@@ -20,7 +20,7 @@ export type {} from "../live.comfy"
  * }
  * ```
  *
- * @since 0.0.7
+ * @since 0.0.8
  * @category models
  */
 export interface SavedWorkflowInputs {}

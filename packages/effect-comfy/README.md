@@ -611,7 +611,8 @@ SavedWorkflow.make("portraits/fox.json", { "Positive.txt": "a fox in the snow" }
 SavedWorkflow.make("portraits/fox.json", { "KSampler.steps": "30" }) // an error: this one takes a number
 ```
 
-A workflow you save in ComfyUI, or a model you add, shows up within about ten seconds. To set it up:
+A workflow you save in ComfyUI, or a model you add, shows up within about ten seconds (through `comfy serve`, a
+model can take a minute longer). To set it up:
 
 1. Run `npm install --save-dev effect-comfy-cli`. It holds the program that TypeScript asks through, which
    needs Node 22.19 or newer.
@@ -633,16 +634,19 @@ Good to know:
 - **A model name is only suggested.** Any other string compiles.
 - **Your file names stay out of what you publish.** TypeScript would write these types into a build's
   declaration files, so a project with `declaration` or `composite` gets none of them, unless it has `noEmit` too.
-  Leave those two to the config you build with. The texts saved in your workflows, such as prompts, are never part
-  of the types.
+  Leave those two to the config you build with. What a text input holds, such as a prompt, is never part of the
+  types.
 - **Environment variables win over `url`:** `COMFYUI_URL`, `COMFYUI_USER`, `COMFY_HOST_URL`,
   `COMFY_HOST_TOKEN` and `COMFY_BACKEND`, as for the `comfy` command.
 - **Delete the file `comfy models` wrote,** if you have one: TypeScript refuses the same names twice. Older versions
   of TypeScript ignore the setting, and that command is for them.
-- **When types are missing,** `TS_CONTENT_MAPPER_DEBUG=1 tsc --runExternalCode` shows why. It prints the names
-  of your workflows and models too, so look before you share it. A ComfyUI that takes more than five seconds adds
-  nothing to a run of `tsc`, and its types get to an editor when it is done.
-- **Error TS18069** can mean that the program did not start within the five seconds TypeScript gives it, as on a very
+- **When types are missing,** or a workflow takes any inputs, `TS_CONTENT_MAPPER_DEBUG=1 tsc --runExternalCode` shows
+  why. It prints the names of your workflows and models too, so look before you share it. A ComfyUI that takes more
+  than five seconds adds nothing to a run of `tsc`, and its types get to an editor when it is done.
+- **When types look out of date,** restart the editor's TypeScript server. The program notices new custom nodes by
+  ComfyUI's restart, and a ComfyUI older than 0.47 does not say that it has restarted. Nor does a host with several,
+  unless `COMFY_BACKEND` names one of them.
+- **Error TS18069** can mean that the program did not start within the five seconds TypeScript 7.1 gives it, as on a very
   busy computer. Run `tsc` again, or restart the editor's TypeScript server.
 
 ## Drawing a workflow

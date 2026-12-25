@@ -2,7 +2,7 @@
  * What a ComfyUI has, as TypeScript declarations: its model files, and its
  * saved workflows with the inputs of each.
  */
-import { Array, type Cause, Effect, Result } from "effect"
+import { Array, type Cause, Effect, Predicate, Result } from "effect"
 import { ComfyClient, ComfyError, ComfySchema } from "effect-comfy"
 import { ModelCodegen, SavedWorkflowCodegen } from "effect-comfy/graph"
 import { NodeSpec, Template } from "effect-comfy/workflow"
@@ -10,30 +10,48 @@ import { NodeSpec, Template } from "effect-comfy/workflow"
 // How many model folders, or saved workflows, are asked for at once.
 const CONCURRENCY = 8
 
-// Gives up on a call that ComfyUI leaves open. Each has its own minute, since
-// all of them together can take a slow ComfyUI, or one with many workflows, longer.
-const inTime = <A, E, R>(call: Effect.Effect<A, E, R>) => Effect.timeout(call, "1 minute")
+// Gives up on a call that ComfyUI leaves open. Each has its own five minutes, since all of them
+// together can take a slow ComfyUI, or one with many workflows, longer.
+const inTime = <A, E, R>(call: Effect.Effect<A, E, R>) => Effect.timeout(call, "5 minutes")
 
 /** ComfyUI did not answer a call, or not in time. */
 export type Unanswered = ComfyError.ComfyRequestError | Cause.TimeoutError
 
 /**
- * The part of what a ComfyUI has that changes while it runs: the files in its
- * model folders, and its saved workflows with the time each was saved.
+ * The part of what a ComfyUI has that can change: the files in its model
+ * folders, its saved workflows with the time each was saved, and its node
+ * classes, which it reads as it starts.
  */
 export interface Contents {
+  /**
+   * Another one each time ComfyUI starts. There is none from one older than 0.47, nor from a host
+   * with several, unless the calls say which of them they are for.
+   */
+  readonly bootId: unknown
   readonly models: ReadonlyArray<ReadonlyArray<string>>
   readonly workflows: ReadonlyArray<ComfySchema.WorkflowEntry>
 }
 
-/** Takes a few quick requests. While it stays equal, so do `declarations`, unless ComfyUI restarts. */
+/**
+ * Takes a few quick requests, and says when `declarations` are worth asking for again. It does not
+ * show every change: a custom node can read its choices from a file of its own.
+ */
 export const contents: Effect.Effect<Contents, Unanswered, ComfyClient.ComfyClient> = Effect.gen(function* () {
   const comfy = yield* ComfyClient.ComfyClient
+  const { server_boot_id: bootId } = yield* inTime(
+    comfy("GetFeatures").pipe(
+      // 404 is from a ComfyUI that is older still, and 400 from a host that has to be told which one.
+      Effect.catchIf(
+        ({ status }) => status === 404 || status === 400,
+        () => Effect.succeed<ComfySchema.ServerFeatures>({})
+      )
+    )
+  )
   const folders = yield* inTime(comfy("ListModelFolders"))
   const models = yield* Effect.forEach(folders, (folder) => inTime(comfy("ListModels", { folder })), {
     concurrency: CONCURRENCY
   })
-  return { models, workflows: yield* inTime(comfy("ListWorkflows")) }
+  return { bootId, models, workflows: yield* inTime(comfy("ListWorkflows")) }
 })
 
 const missingFiles = (problems: ReadonlyArray<Template.Problem>): ReadonlyArray<string> =>
@@ -49,33 +67,41 @@ const reasonOf = (problem: Template.Problem): string =>
     ? `${problem.address} holds a value that this ComfyUI does not take, such as a file it does not have.`
     : Template.describeProblem(problem)
 
-const refused = (error: { readonly message: string }) => Effect.succeed(Result.fail(error.message))
+const refused = (reason: string) => Effect.succeed(Result.fail(reason))
 
-// A saved workflow's inputs, or why ComfyUI cannot run it.
+// A saved workflow's inputs, or why they are not known.
 const describe = Effect.fnUntraced(function* (path: ComfySchema.WorkflowPath) {
   const comfy = yield* ComfyClient.ComfyClient
   const source = ComfySchema.TemplateSource.cases.Saved.make({ path })
   const description = yield* inTime(comfy("DescribeTemplate", { source })).pipe(
     // The picture a workflow was saved with may be gone, and a run can upload
     // another. This lets off only inputs that take uploads: a missing model still counts.
-    Effect.catchTag("TemplateInvalid", ({ problems }) =>
-      inTime(comfy("DescribeTemplate", { source, uploading: missingFiles(problems) }))
-    ),
+    Effect.catchTag("TemplateInvalid", (invalid) => {
+      const uploading = missingFiles(invalid.problems)
+      return Array.isReadonlyArrayNonEmpty(uploading)
+        ? inTime(comfy("DescribeTemplate", { source, uploading }))
+        : Effect.fail(invalid)
+    }),
     Effect.map((described) => Result.succeed(described)),
     Effect.catchTags({
       TemplateInvalid: ({ problems }) =>
-        refused({
-          message: Array.join(
+        refused(
+          Array.join(
             Array.map(problems, (problem) => reasonOf(problem)),
             "\n"
           )
-        }),
-      ConversionFailed: (error) => refused(error),
-      WorkflowNotFound: (error) => refused(error),
-      // An error that passes, such as a busy host's, says nothing about the workflow. A 500
-      // does: ComfyUI gives it each time for a node class whose definition fails.
-      ComfyRequestError: (error) =>
-        ComfyError.isTransient(error) && error.status !== 500 ? Effect.fail(error) : refused(error)
+        ),
+      ConversionFailed: ({ message }) => refused(message),
+      WorkflowNotFound: ({ message }) => refused(message),
+      ComfyRequestError: (error) => {
+        // The error could quote the file.
+        if (Predicate.isTagged(error.reason, "InvalidAnswer")) {
+          return refused("The answer about it could not be read. The file may hold something else than a workflow.")
+        }
+        // An error that passes, such as a busy host's, says nothing about the workflow. A 500 may
+        // come each time, and one workflow must not keep the types of the others away.
+        return ComfyError.isTransient(error) && error.status !== 500 ? Effect.fail(error) : refused(error.message)
+      }
     })
   )
   return { path, description }
@@ -84,8 +110,8 @@ const describe = Effect.fnUntraced(function* (path: ComfySchema.WorkflowPath) {
 /** Fills `ModelNames` and `SavedWorkflowInputs`, the interfaces that effect-comfy leaves empty. */
 export const declarations: Effect.Effect<string, Unanswered, ComfyClient.ComfyClient> = Effect.gen(function* () {
   const comfy = yield* ComfyClient.ComfyClient
-  const nodeClasses = yield* inTime(comfy("GetObjectInfo", {}))
+  const specs = NodeSpec.fromObjectInfo(yield* inTime(comfy("GetObjectInfo", {})))
   const saved = yield* inTime(comfy("ListWorkflows"))
   const workflows = yield* Effect.forEach(saved, ({ path }) => describe(path), { concurrency: CONCURRENCY })
-  return `${ModelCodegen.generate(NodeSpec.fromObjectInfo(nodeClasses)).source}\n${SavedWorkflowCodegen.generate(workflows)}`
+  return `${ModelCodegen.generate(specs).source}\n${SavedWorkflowCodegen.generate(workflows)}`
 })

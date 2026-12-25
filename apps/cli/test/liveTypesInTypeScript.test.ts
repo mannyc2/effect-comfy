@@ -2,35 +2,39 @@
  * The live types as a user has them: TypeScript 7.1 compiles a project whose
  * `tsconfig.json` names this package as a content mapper.
  *
- * Error TS18069 here can mean that the computer was too busy to start the
- * mapper within the five seconds TypeScript gives it.
+ * An unused `@ts-expect-error` here can mean that the computer was too busy for
+ * the mapper to ask the fake what it has within five seconds.
  */
 import { NodeServices, NodeSocket } from "@effect/platform-node"
 import { assert, layer, vi } from "@effect/vitest"
-import { Effect, FileSystem, Layer, Path, Schema, Stream } from "effect"
+import { Effect, FileSystem, Layer, Path, Schema, Stream, String } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
-import { ComfyConnection } from "effect-comfy"
-import { FakeComfy } from "effect-comfy/testing"
+import { ComfyClient, ComfyConnection, ComfySchema } from "effect-comfy"
+import { FakeComfy, Samples } from "effect-comfy/testing"
+import { EditorWorkflow } from "effect-comfy/workflow"
 import manifest from "../package.json" with { type: "json" }
 import { ephemeralLoopbackServer } from "./nodeServer.ts"
 
-// Vitest ends a test after five seconds as well, before that error could show.
+// Compiling three times can take longer than a test of this package gets.
 vi.setConfig({ testTimeout: 60_000 })
 
-const Env = FakeComfy.layer.pipe(
+const Env = ComfyClient.layerFromConnection.pipe(
+  Layer.provideMerge(FakeComfy.layer),
   Layer.provideMerge(Layer.merge(ephemeralLoopbackServer(), NodeSocket.layerWebSocketConstructor)),
   Layer.provideMerge(Layer.merge(FetchHttpClient.layer, NodeServices.layer))
 )
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))
 
-/** Compiles a project with one module, `src/main.ts`. */
-const compile = Effect.fnUntraced(function* (project: {
+/** A project with one module, `src/main.ts`. */
+interface Project {
   readonly url: string
   readonly main: string
   readonly compilerOptions: Readonly<Record<string, unknown>>
-}) {
+}
+
+const compileOnce = Effect.fnUntraced(function* (project: Project) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
@@ -103,6 +107,10 @@ const compile = Effect.fnUntraced(function* (project: {
   }
 })
 
+// TypeScript 7.1 gives the mapper five seconds to start, or fails with this error. A busy computer can take longer.
+const compile = (project: Project) =>
+  Effect.repeat(compileOnce(project), { while: ({ errors }) => String.includes(errors, "error TS18069"), times: 2 })
+
 const success = ChildProcessSpawner.ExitCode(0)
 
 layer(Env, { timeout: "30 seconds" })("LiveTypes in TypeScript 7.1", (it) => {
@@ -111,6 +119,9 @@ layer(Env, { timeout: "30 seconds" })("LiveTypes in TypeScript 7.1", (it) => {
   it.effect("checks a workflow's inputs against the running ComfyUI", () =>
     Effect.gen(function* () {
       const { baseUrl } = yield* ComfyConnection.ComfyConnection
+      const comfy = yield* ComfyClient.ComfyClient
+      const workflow = yield* EditorWorkflow.decode(Samples.txt2imgEditor)
+      yield* comfy("SaveWorkflow", { path: ComfySchema.WorkflowPath.make("portraits/fox.json"), workflow })
       const { errors, exitCode } = yield* compile({
         url: baseUrl.href,
         compilerOptions: { noEmit: true },
@@ -120,6 +131,11 @@ import { SavedWorkflow } from "effect-comfy"
 SavedWorkflow.make("txt2img.json", { prompt: "a fox in snow", "KSampler.steps": 30 })
 // @ts-expect-error it has no input called that
 SavedWorkflow.make("txt2img.json", { "KSampler.stepz": 30 })
+
+// The files that this input takes are written for portraits/fox.json, and here as the type of its input.
+SavedWorkflow.make("txt2img.json", { "Load Checkpoint.ckpt_name": "not-there-yet.safetensors" })
+// @ts-expect-error it takes a file's name
+SavedWorkflow.make("txt2img.json", { "Load Checkpoint.ckpt_name": 1 })
 `
       })
       assert.strictEqual(errors, "")

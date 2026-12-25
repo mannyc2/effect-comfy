@@ -40,7 +40,7 @@ export * as NodeCodegen from "./NodeCodegen.ts"
  * Writes the workflows saved in a server, with the inputs of each, as a
  * declaration file.
  *
- * @since 0.0.7
+ * @since 0.0.8
  */
 export * as SavedWorkflowCodegen from "./SavedWorkflowCodegen.ts"
 
