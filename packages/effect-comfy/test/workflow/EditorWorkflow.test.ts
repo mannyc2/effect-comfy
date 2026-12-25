@@ -1477,7 +1477,7 @@ describe("EditorWorkflow.toApi", () => {
       assert.deepStrictEqual(
         Array.map(problems, (problem) => EditorWorkflow.describeProblem(problem)),
         [
-          "Node 1 is a UpscaleModelLoader, which this server does not have. Install the custom node that provides it, or remove node 1.",
+          "Node 1 is a UpscaleModelLoader, which this server does not have. Install the custom node that provides it, or remove node 1. If it is installed, ComfyUI's log says why it does not work.",
           "Node 2 (ExampleDynamic) saved 2 widget values where its class has 0. Open it in ComfyUI and save it again.",
           "Node 3's text: the editor picks one option of each {a|b} at random here when it queues; write the text it should send.",
           "Node 4's filename_prefix: the editor fills in %date:…% patterns here when it queues; write the prefix it should send.",
@@ -1921,7 +1921,7 @@ describe("EditorWorkflow.describeProblem", () => {
     ],
     UnknownNodeClass: [
       EditorWorkflow.Problem.cases.UnknownNodeClass.make({ nodeId: "1", classType: "UpscaleModelLoader" }),
-      "Node 1 is a UpscaleModelLoader, which this server does not have. Install the custom node that provides it, or remove node 1."
+      "Node 1 is a UpscaleModelLoader, which this server does not have. Install the custom node that provides it, or remove node 1. If it is installed, ComfyUI's log says why it does not work."
     ],
     WidgetsMismatch: [
       EditorWorkflow.Problem.cases.WidgetsMismatch.make({

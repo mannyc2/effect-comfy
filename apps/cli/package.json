@@ -31,6 +31,23 @@
     "effect": "4.2.0",
     "effect-comfy": "workspace:*"
   },
+  "typescript": {
+    "contentMapper": {
+      "compilerOptions": [
+        "declaration",
+        "composite",
+        "noEmit"
+      ],
+      "dynamicConfig": true,
+      "exec": [
+        "node",
+        "dist/liveTypesMain.js"
+      ],
+      "extensions": [
+        ".comfy"
+      ]
+    }
+  },
   "engines": {
     "node": ">=22.19.0"
   }

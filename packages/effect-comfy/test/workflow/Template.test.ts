@@ -915,6 +915,17 @@ describe("Template.make", () => {
     })
   )
 
+  it.effect("gives a name once that the settings only describe", () =>
+    Effect.gen(function* () {
+      const template = yield* make(txt2img, {
+        params: { "Positive.text": { input: "6.text", description: "What to draw" } }
+      })
+      const prompt = parameterAt(template, "6.text")
+      assert.deepStrictEqual(prompt.names, ["Positive.text"])
+      assert.strictEqual(prompt.description, "What to draw")
+    })
+  )
+
   it.effect("rejects declared names and defaults that cannot work", () =>
     Effect.gen(function* () {
       const problems = yield* problemsOf(
@@ -999,7 +1010,7 @@ describe("Template.describeProblem", () => {
     ],
     UnknownNodeClass: [
       Template.Problem.cases.UnknownNodeClass.make({ nodeId: "10", classType: "UpscaleModelLoader" }),
-      "Node 10 is a UpscaleModelLoader, which this server does not have. Install the custom node that provides it, or remove node 10."
+      "Node 10 is a UpscaleModelLoader, which this server does not have. Install the custom node that provides it, or remove node 10. If it is installed, ComfyUI's log says why it does not work."
     ],
     UnknownInput: [
       Template.Problem.cases.UnknownInput.make({ nodeId: "5", classType: "EmptyLatentImage", input: "widht" }),

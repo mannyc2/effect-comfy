@@ -19,6 +19,10 @@
  *   does not export fails here (TS4023), as it fails for a user who exports
  *   such a value from a project that writes declarations.
  * - Each package's `bin` runs with `--version`, which prints its version.
+ * - TypeScript 7.1 compiles that module too, through each content mapper the
+ *   packages hold. This fails when the mapper does not start or answer, and when
+ *   the packages lack the file it answers for: then its types never show up, and
+ *   nothing says why.
  *
  *   node scripts/check-dist.ts
  */
@@ -38,6 +42,9 @@ const Manifest = Schema.Struct({
   private: Schema.optional(Schema.Boolean),
   exports: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
   bin: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  typescript: Schema.optional(
+    Schema.Struct({ contentMapper: Schema.Struct({ extensions: Schema.Array(Schema.String) }) })
+  ),
   dependencies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   peerDependencies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   optionalDependencies: Schema.optional(Schema.Record(Schema.String, Schema.String))
@@ -68,13 +75,19 @@ process.stdout.write(JSON.stringify(exported))
 `
 
 // Runs a command, and gives what it printed on stdout, or fails with that
-// unless it exits with 0. Its stderr goes to ours.
-const run = Effect.fnUntraced(function* (step: string, cwd: string, command: string, args: ReadonlyArray<string>) {
+// unless it exits with 0. Its stderr goes to ours. `env` adds to our environment.
+const run = Effect.fnUntraced(function* (
+  step: string,
+  cwd: string,
+  command: string,
+  args: ReadonlyArray<string>,
+  env: Readonly<Record<string, string>> = {}
+) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+  const options = { cwd, env, extendEnv: true, stderr: "inherit", forceKillAfter: "5 seconds" } as const
   const [stdout, code] = yield* Effect.scoped(
-    Effect.flatMap(
-      spawner.spawn(ChildProcess.make(command, args, { cwd, stderr: "inherit", forceKillAfter: "5 seconds" })),
-      (handle) => Effect.all([Stream.mkString(Stream.decodeText(handle.stdout)), handle.exitCode], { concurrency: 2 })
+    Effect.flatMap(spawner.spawn(ChildProcess.make(command, args, options)), (handle) =>
+      Effect.all([Stream.mkString(Stream.decodeText(handle.stdout)), handle.exitCode], { concurrency: 2 })
     )
   ).pipe(Effect.mapError((error) => new CheckError({ step, message: error.message })))
   return code === ChildProcessSpawner.ExitCode(0)
@@ -266,6 +279,43 @@ const consumerModule = (exported: Readonly<Record<string, Readonly<Record<string
   return Array.join([...imports, ...values, ""], "\n")
 }
 
+// Compiles the consumer through a package's content mapper. No ComfyUI is
+// running for it to ask.
+const compileMapped = Effect.fnUntraced(function* (
+  root: string,
+  consumer: string,
+  name: string,
+  extensions: ReadonlyArray<string>
+) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const step = `compile through ${name}`
+  const project = path.join(consumer, "mapped")
+  yield* fs.makeDirectory(project)
+  yield* fs.writeFileString(
+    path.join(project, "tsconfig.json"),
+    yield* encodeJson({
+      compilerOptions: { noEmit: true, strict: true, module: "NodeNext", skipLibCheck: true, types: [] },
+      contentMappers: [{ package: name }],
+      files: ["../consumer.ts"]
+    })
+  )
+  const tsc = path.join(root, "node_modules", "typescript-7.1", "bin", "tsc")
+  const files = yield* run(step, project, tsc, ["--runExternalCode", "--listFiles"], {
+    HOME: project,
+    COMFYUI_URL: "http://127.0.0.1:1"
+  })
+  yield* Effect.forEach(
+    extensions,
+    (extension) =>
+      Array.some(String.split(files, "\n"), (file) => String.endsWith(file, extension))
+        ? Effect.void
+        : new CheckError({ step, message: `the packages lead TypeScript to no ${extension} file to ask it about` }),
+    { discard: true }
+  )
+  yield* Console.log(`Compiled a project through the content mapper of ${name}`)
+})
+
 const main = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
@@ -335,6 +385,13 @@ const main = Effect.gen(function* () {
               : new CheckError({ step: `${bin} --version`, message: `printed "${printed}", not v${manifest.version}` })
         )
       ),
+    { discard: true }
+  )
+
+  yield* Effect.forEach(
+    packages,
+    ({ manifest: { name, typescript } }) =>
+      typescript === undefined ? Effect.void : compileMapped(root, consumer, name, typescript.contentMapper.extensions),
     { discard: true }
   )
 })

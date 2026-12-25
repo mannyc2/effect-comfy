@@ -12,7 +12,7 @@
  *
  * @since 0.0.0
  */
-import { Array, Match, Option, Predicate, Record, Result, Schema, SchemaGetter, String, Struct } from "effect"
+import { Array, Effect, Match, Option, Predicate, Record, Result, Schema, SchemaGetter, String, Struct } from "effect"
 import { NullAsMissing } from "../internal/nullAsMissing.ts"
 import { bounded, Integer } from "../internal/numbers.ts"
 import * as DecimalText from "./internal/decimalText.ts"
@@ -53,7 +53,11 @@ export const NodeDefinition = Schema.Struct({
     )
   ),
   output: Schema.Array(Schema.Unknown),
-  output_name: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+  // ComfyUI sends whatever the class has for names, and the output types of one that has none, where a
+  // list of choices can be a type. Anything but a list of names is read as none.
+  output_name: Schema.optional(
+    Schema.NullOr(Schema.Array(Schema.String)).pipe(Schema.catchDecoding(() => Effect.succeedSome(null)))
+  ),
   // ComfyUI 0.46 sends `null` for an output whose node does not say (`[null]`).
   output_is_list: Schema.optional(Schema.NullOr(Schema.Array(Schema.NullOr(Schema.Boolean))))
 })

@@ -332,8 +332,8 @@ export const isEditorFormat: (workflow: unknown) => boolean = Format.isEditorFor
  *   subgraph in it contains itself.
  * - `GroupNodes`: the workflow uses legacy group nodes. Opening and saving
  *   it in the editor turns them into subgraphs.
- * - `UnknownNodeClass`: the server has no such class, and it is not an
- *   editor-only node with a handler.
+ * - `UnknownNodeClass`: the server has no such class, or its definition fails
+ *   there, and it is not an editor-only node with a handler.
  * - `WidgetsMismatch`: the node saved `actual` widget values where its class
  *   has `expected`, so they cannot be matched to inputs (the class changed
  *   since the workflow was saved, or a custom node adds widgets). As in the
