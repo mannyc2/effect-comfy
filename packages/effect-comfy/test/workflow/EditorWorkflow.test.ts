@@ -735,16 +735,25 @@ describe("EditorWorkflow.toApi", () => {
         Template.make(
           {
             "1": { class_type: "Mesh", inputs: { file: "toy.glb" } },
-            "2": { class_type: "CustomCombo", inputs: { choice: "a", indx: 0, option0: "a", option1: "a" } },
+            "2": { class_type: "CustomCombo", inputs: { choice: "a", indx: 0, option1: "a" } },
             "3": { class_type: "SaveGLB", inputs: { mesh: ["1", 0], filename_prefix: "3d/out", imag: "" } }
           },
           yield* givingClasses
         )
       )
       assert.deepStrictEqual(failure.problems, [
-        Template.Problem.cases.UnknownInput.make({ nodeId: "2", classType: "CustomCombo", input: "indx" }),
-        Template.Problem.cases.UnknownInput.make({ nodeId: "2", classType: "CustomCombo", input: "option0" }),
-        Template.Problem.cases.UnknownInput.make({ nodeId: "3", classType: "SaveGLB", input: "imag" })
+        Template.Problem.cases.UnknownInput.make({
+          nodeId: "2",
+          classType: "CustomCombo",
+          input: "indx",
+          closest: ["index"]
+        }),
+        Template.Problem.cases.UnknownInput.make({
+          nodeId: "3",
+          classType: "SaveGLB",
+          input: "imag",
+          closest: ["image"]
+        })
       ])
     })
   )
@@ -1137,8 +1146,9 @@ describe("EditorWorkflow.toApi", () => {
           }
         ]
       })
+      // The script's widget is sent too, as the editor sends it.
       const api = yield* EditorWorkflow.toApi(named, classes)
-      assert.deepStrictEqual(api["1"]?.inputs, { width: 640, height: 480, batch_size: 2 })
+      assert.deepStrictEqual(api["1"]?.inputs, { width: 640, height: 480, batch_size: 2, preview: "preview" })
       // Without names, it cannot tell whose the values are.
       const unnamed = yield* EditorWorkflow.decode({
         nodes: [{ id: 2, type: "Latent", widgets_values: [640, 480, "preview", 2] }]
@@ -1147,6 +1157,110 @@ describe("EditorWorkflow.toApi", () => {
       assert.deepStrictEqual(refused.problems, [
         EditorWorkflow.Problem.cases.WidgetsMismatch.make({ nodeId: "2", classType: "Latent", expected: 3, actual: 4 })
       ])
+    })
+  )
+
+  it.effect("sends the rows of a LoRA list, which its class does not declare, and a template takes them", () =>
+    Effect.gen(function* () {
+      // rgthree-comfy's Power Lora Loader: `/object_info` shows `model` and
+      // `clip`, its class takes any name, and its script saves these.
+      const custom = { python_module: "custom_nodes.rgthree-comfy" }
+      const classes = {
+        "Power Lora Loader (rgthree)": yield* definedAs("Power Lora Loader (rgthree)", {
+          ...custom,
+          output: ["MODEL", "CLIP"],
+          input: { required: {}, optional: { model: ["MODEL"], clip: ["CLIP"] } }
+        }),
+        Model: yield* definedAs("Model", { ...custom, output: ["MODEL"], input: { required: {} } }),
+        Keep: yield* definedAs("Keep", {
+          ...custom,
+          output: [],
+          output_node: true,
+          input: { required: { model: ["MODEL"] } }
+        })
+      }
+      const row = { on: true, lora: "styles/ink.safetensors", strength: 0.8, strengthTwo: null }
+      const off = { on: false, lora: "grain.safetensors", strength: 1, strengthTwo: null }
+      const values = {
+        divider: {},
+        PowerLoraLoaderHeaderWidget: { type: "PowerLoraLoaderHeaderWidget" },
+        lora_1: row,
+        lora_2: off,
+        "divider#1": {},
+        "\u2795 Add Lora": ""
+      }
+      const editor = yield* EditorWorkflow.decode({
+        nodes: [
+          { id: 1, type: "Model", outputs: [{ name: "MODEL", type: "MODEL", links: [1] }] },
+          {
+            id: 2,
+            type: "Power Lora Loader (rgthree)",
+            inputs: [
+              { name: "model", type: "MODEL", link: 1 },
+              { name: "clip", type: "CLIP", link: null }
+            ],
+            outputs: [{ name: "MODEL", type: "MODEL", links: [2] }],
+            widgets_values: Record.values(values),
+            widgets_values_named: values
+          },
+          { id: 3, type: "Keep", inputs: [{ name: "model", type: "MODEL", link: 2 }] }
+        ],
+        links: [
+          [1, 1, 0, 2, 0, "MODEL"],
+          [2, 2, 0, 3, 0, "MODEL"]
+        ]
+      })
+      for (const restoreNamed of [true, false]) {
+        const api = yield* EditorWorkflow.toApi(editor, classes).pipe(
+          Effect.provideService(EditorWorkflow.NamedValuesRestore, restoreNamed)
+        )
+        assert.deepStrictEqual(api["2"]?.inputs, { ...values, model: ["1", 0] })
+        const template = yield* Template.make(api, classes)
+        const ran = yield* Template.apply(template, {})
+        assert.deepStrictEqual(ran["2"]?.inputs["lora_1"], row)
+        // The picture it makes opens as it was.
+        assert.deepStrictEqual(yield* EditorWorkflow.withValues(editor, ran, classes), editor)
+      }
+    })
+  )
+
+  it.effect("sends what a custom node's script saves in an object by name, unless a link feeds it", () =>
+    Effect.gen(function* () {
+      // VideoHelperSuite's Video Combine, whose script adds the widgets of the format.
+      const classes = {
+        VHS_VideoCombine: yield* definedAs("VHS_VideoCombine", {
+          python_module: "custom_nodes.comfyui-videohelpersuite",
+          output: ["VHS_FILENAMES"],
+          output_node: true,
+          input: {
+            required: { frame_rate: ["FLOAT", { default: 8 }], format: [["image/gif", "video/h264-mp4"], {}] }
+          }
+        }),
+        Quality: yield* definedAs("Quality", {
+          python_module: "custom_nodes.example",
+          output: ["INT"],
+          input: { required: {} }
+        })
+      }
+      const editor = yield* EditorWorkflow.decode({
+        nodes: [
+          { id: 1, type: "Quality", outputs: [{ name: "INT", type: "INT", links: [1] }] },
+          {
+            id: 2,
+            type: "VHS_VideoCombine",
+            inputs: [{ name: "crf", type: "INT", link: 1, widget: { name: "crf" } }],
+            widgets_values: { frame_rate: 24, format: "video/h264-mp4", pix_fmt: "yuv420p", crf: 19 }
+          }
+        ],
+        links: [[1, 1, 0, 2, 0, "INT"]]
+      })
+      const api = yield* EditorWorkflow.toApi(editor, classes)
+      assert.deepStrictEqual(api["2"]?.inputs, {
+        frame_rate: 24,
+        format: "video/h264-mp4",
+        pix_fmt: "yuv420p",
+        crf: ["1", 0]
+      })
     })
   )
 
