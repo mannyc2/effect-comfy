@@ -9,5 +9,6 @@ export const ids = [
   "when-a-run-fails",
   "stop-and-retry",
   "test-without-a-gpu",
-  "share-one-comfyui"
+  "share-one-comfyui",
+  "several-gpus"
 ] as const

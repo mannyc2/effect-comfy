@@ -2,7 +2,7 @@
 title: Share one ComfyUI
 summary: Let a team or an app use one GPU, through a small server that asks for a token.
 section: When others depend on it
-next: stop-and-retry, follow-a-run
+next: several-gpus, stop-and-retry
 ---
 
 ::Result{file="paint"}
@@ -50,7 +50,7 @@ Mia wants two pictures, and asks for the second when the first is there. So Noah
 
 `GetQueue` and `QueueStatus` list who waits, in order. The place of your prompt in `pending` is how many go before it, besides the one that runs. With `front: true` a run goes ahead of all who wait, and anybody may do that.
 
-When one GPU isn't enough any more, `comfy serve` takes several ComfyUIs, each as `--backend name=url`, and gives a prompt to the one with the least to do.
+When one GPU isn't enough any more, `comfy serve` takes several ComfyUIs, each as `--backend name=url`, and gives a prompt to the one with the least to do. [Use several GPUs as one](/guides/several-gpus) has the rest.
 
 ## Be ready for a restart
 
