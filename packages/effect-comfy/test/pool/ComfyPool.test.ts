@@ -704,6 +704,38 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool routing by what a run ne
     }).pipe(Effect.scoped)
   )
 
+  it.effect("lists a template's problems on a backend that has its node classes, when one has", () =>
+    Effect.gen(function* () {
+      const { pool } = yield* twoBackendPool(
+        orderedRouter(() => [gpu0, gpu1], []),
+        undefined,
+        undefined,
+        // gpu-0 does not have the class.
+        {
+          backend: "gpu0",
+          path: "/object_info/CheckpointLoaderSimple",
+          answer: (request) => Effect.succeed(HttpClientResponse.fromWeb(request, Response.json({})))
+        }
+      )
+      const problemsOf = (changed: typeof Samples.txt2img) =>
+        Effect.map(
+          pool("DescribeTemplate", {
+            source: ComfySchema.TemplateSource.cases.Inline.make({ workflow: { ...Samples.txt2img, ...changed } }),
+            withProblems: true
+          }),
+          ({ problems }) => problems && Array.map(problems, (problem) => problem._tag)
+        )
+      const noModel = {
+        "4": { class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: "harbor-xl.safetensors" } }
+      }
+      assert.isUndefined(yield* problemsOf({}))
+      assert.deepStrictEqual(yield* problemsOf(noModel), ["UnknownChoice"])
+      // No backend has this one.
+      const noClass = { "50": { class_type: "UpscaleModelLoader", inputs: {} } }
+      assert.include(yield* problemsOf(noClass), "UnknownNodeClass")
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("works with a PromptDirectory written as a class", () =>
     Effect.gen(function* () {
       const inner = Context.get(yield* Layer.build(PromptDirectory.layerMemory()), PromptDirectory.PromptDirectory)

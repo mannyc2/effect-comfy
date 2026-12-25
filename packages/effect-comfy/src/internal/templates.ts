@@ -10,6 +10,9 @@
  * or mismatched widgets, only the classes involved are invalidated and
  * fetched again before checking once more.
  *
+ * `inspect` lists what it can of a workflow with problems, a missing class
+ * among them, looking once more as well before it reports them.
+ *
  * A class whose definition fails counts as one the server does not have, since
  * ComfyUI cannot run a node of it either. In a pool, another server then gets
  * the call, and the one with that class stays in use.
@@ -72,6 +75,12 @@ export class Templates extends Context.Service<
       settings: Template.Settings | undefined,
       options?: Template.MakeOptions
     ) => Effect.Effect<Template.Template, LoadError>
+    /** What `load` would read, with what is wrong with it in place of a failure (`Template.inspect`). */
+    readonly inspect: (
+      source: TemplateSource,
+      settings: Template.Settings | undefined,
+      options?: Template.MakeOptions
+    ) => Effect.Effect<Template.Description, LoadError>
     readonly run: (
       payload: Rpc.Payload<typeof ComfyRpcs.RunTemplate>
     ) => Stream.Stream<Rpc.SuccessChunk<typeof ComfyRpcs.RunTemplate>, Rpc.ErrorExit<typeof ComfyRpcs.RunTemplate>>
@@ -89,6 +98,42 @@ interface Made {
     readonly specs: Readonly<Record<string, NodeSpec.NodeSpec>>
   }>
 }
+
+/** A workflow in the API format, and what its template is made with. */
+interface Opened {
+  readonly api: ApiWorkflow
+  readonly specs: Readonly<Record<string, NodeSpec.NodeSpec>>
+  /** The call's settings, or else those a workflow in the editor's format carries, which may be unreadable. */
+  readonly settings: Effect.Effect<Template.Settings | undefined, Template.TemplateInvalid>
+  readonly source: Made["source"]
+}
+
+// A class the server does not have, for the converter: it leaves the values of
+// its nodes out, as it does those past the widgets of one of ComfyUI's own
+// classes (`module`), and keeps their links.
+const standIn = (classType: string): NodeSpec.NodeSpec => ({
+  classType,
+  displayName: classType,
+  module: "nodes",
+  outputNode: false,
+  inputs: [],
+  hidden: [],
+  outputs: []
+})
+
+// Converts a workflow as `toApi` does, but keeps the nodes whose class the
+// server does not have, for `Template.inspect` to report. With any other
+// problem it fails as `toApi` does.
+const toApiWithMissing = (editor: EditorWorkflow.EditorWorkflow, specs: Opened["specs"]) =>
+  Effect.catchTag(EditorWorkflow.toApi(editor, specs), "ConversionFailed", (failed) => {
+    const missing = Array.filter(failed.problems, (problem) => EditorWorkflow.Problem.guards.UnknownNodeClass(problem))
+    return missing.length < failed.problems.length
+      ? Effect.fail(failed)
+      : EditorWorkflow.toApi(editor, {
+          ...specs,
+          ...Record.fromIterableWith(missing, ({ classType }) => [classType, standIn(classType)])
+        })
+  })
 
 // More node classes than any server has, so the cache never evicts in use.
 const SPEC_CAPACITY = 4096
@@ -262,23 +307,43 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | 
         Effect.provideService(EditorWorkflow.NamedValuesRestore, restoreNamed)
       )
 
+    const open = Effect.fnUntraced(function* (
+      workflow: typeof Wire.AnyWorkflow.Type,
+      settings: Template.Settings | undefined,
+      missingClasses: "refuse" | "keep",
+      onApi: (api: ApiWorkflow) => Effect.Effect<void>
+    ): Effect.fn.Return<Opened, LoadError> {
+      if (!EditorWorkflow.isEditorFormat(workflow)) {
+        yield* onApi(workflow)
+        const own = yield* specsFor(Template.classTypes(workflow))
+        return { api: workflow, specs: own, settings: Effect.succeed(settings), source: Option.none() }
+      }
+      const editor = yield* EditorWorkflow.decode(workflow)
+      const specs = yield* specsFor(EditorWorkflow.classTypes(editor))
+      const api = yield* converting(
+        missingClasses === "keep" ? toApiWithMissing(editor, specs) : EditorWorkflow.toApi(editor, specs)
+      )
+      yield* onApi(api)
+      return {
+        api,
+        specs,
+        settings:
+          settings === undefined
+            ? Effect.map(EditorWorkflow.settings(editor), (own) => Option.getOrUndefined(own))
+            : Effect.succeed(settings),
+        source: Option.some({ editor, specs })
+      }
+    })
+
     const make = Effect.fnUntraced(function* (
       workflow: typeof Wire.AnyWorkflow.Type,
       settings: Template.Settings | undefined,
       options: Template.MakeOptions | undefined,
       onApi: (api: ApiWorkflow) => Effect.Effect<void>
     ): Effect.fn.Return<Made, LoadError> {
-      if (!EditorWorkflow.isEditorFormat(workflow)) {
-        yield* onApi(workflow)
-        const own = yield* specsFor(Template.classTypes(workflow))
-        return { template: yield* Template.make(workflow, own, settings, options), source: Option.none() }
-      }
-      const editor = yield* EditorWorkflow.decode(workflow)
-      const specs = yield* specsFor(EditorWorkflow.classTypes(editor))
-      const converted = yield* converting(EditorWorkflow.toApi(editor, specs))
-      yield* onApi(converted)
-      const own = settings ?? Option.getOrUndefined(yield* EditorWorkflow.settings(editor))
-      return { template: yield* Template.make(converted, specs, own, options), source: Option.some({ editor, specs }) }
+      const opened = yield* open(workflow, settings, "refuse", onApi)
+      const own = yield* opened.settings
+      return { template: yield* Template.make(opened.api, opened.specs, own, options), source: opened.source }
     })
 
     // What a run sends beside its prompt: the workflow it was made of too, with
@@ -321,6 +386,43 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | 
       )
     })
 
+    const inspect = Effect.fn("Templates.inspect")(function* (
+      source: TemplateSource,
+      settings: Template.Settings | undefined,
+      options?: Template.MakeOptions
+    ): Effect.fn.Return<Template.Description, LoadError> {
+      const workflow = yield* fetchSource(source)
+      const inspected = yield* Ref.make(Option.none<Template.Description>())
+      // Problems fail the check, so that it looks once more at the classes that
+      // may be stale. What it listed last is then the answer.
+      return yield* checked(
+        workflow,
+        Effect.fnUntraced(function* (onApi: (api: ApiWorkflow) => Effect.Effect<void>) {
+          const opened = yield* open(workflow, settings, "keep", onApi)
+          const own = yield* Effect.result(opened.settings)
+          const listed = yield* Template.inspect(opened.api, opened.specs, Result.getOrUndefined(own), options)
+          const problems = [
+            ...Result.match(own, { onFailure: (unreadable) => unreadable.problems, onSuccess: () => [] }),
+            ...(listed.problems ?? [])
+          ]
+          if (!Array.isReadonlyArrayNonEmpty(problems)) {
+            return listed
+          }
+          yield* Ref.set(inspected, Option.some({ ...listed, problems }))
+          return yield* new Template.TemplateInvalid({ problems })
+        })
+      ).pipe(
+        Effect.catchTag("TemplateInvalid", (invalid) =>
+          Effect.flatMap(Ref.get(inspected), (last) =>
+            Option.match(last, {
+              onNone: () => Effect.fail(invalid),
+              onSome: (description) => Effect.succeed(description)
+            })
+          )
+        )
+      )
+    })
+
     const run = (payload: Rpc.Payload<typeof ComfyRpcs.RunTemplate>) =>
       Stream.unwrap(
         Effect.gen(function* () {
@@ -330,12 +432,13 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | 
           const { applied, outputs, source, template } = yield* checked(
             fetched,
             Effect.fnUntraced(function* (onApi: (api: ApiWorkflow) => Effect.Effect<void>) {
-              // An input given a file need not hold one the server has: the
-              // workflow may come from a server that had another image.
+              // An input given a value or a file need not hold one the server
+              // has: the workflow may come from a server that had another model
+              // or image.
               const { source: own, template: made } = yield* make(
                 fetched,
                 payload.settings,
-                { uploading: Record.keys(uploads), outputs: payload.outputs },
+                { uploading: Record.keys(uploads), applying: Record.keys(params), outputs: payload.outputs },
                 onApi
               )
               const nodes =
@@ -403,6 +506,6 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | 
         })
       )
 
-    return Templates.of({ load, run })
+    return Templates.of({ load, inspect, run })
   })
 )

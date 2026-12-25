@@ -111,7 +111,7 @@ export const run: Subcommand<
       Flag.optional
     ),
     params: Flag.Boolean("params").pipe(
-      Flag.withDescription("List the inputs that can be set, with their types and values, and run nothing"),
+      Flag.withDescription("List the inputs that can be set, with their types and values, and run nothing. What is wrong with the workflow goes to stderr"),
       Flag.withDefault(false)
     ),
     front: Flag.Boolean("front").pipe(
@@ -143,11 +143,18 @@ export const run: Subcommand<
     const uploading = Record.keys(Option.getOrElse(input.upload, () => ({})))
 
     if (input.params) {
-      // Every error DescribeTemplate declares is printed.
-      const description = yield* comfy("DescribeTemplate", { source, settings, uploading }).pipe(
-        Effect.catch((error) => printDeclared(error, "DescribeTemplate"))
-      )
-      return yield* Console.log(yield* Schema.encodeEffect(DescriptionJson)(description))
+      // Every error DescribeTemplate declares is printed, and so are the
+      // workflow's problems, after the inputs that can be listed all the same.
+      const { problems = [], ...description } = yield* comfy("DescribeTemplate", {
+        source,
+        settings,
+        uploading,
+        withProblems: true
+      }).pipe(Effect.catch((error) => printDeclared(error, "DescribeTemplate")))
+      yield* Console.log(yield* Schema.encodeEffect(DescriptionJson)(description))
+      return Array.isReadonlyArrayNonEmpty(problems)
+        ? yield* printDeclared(new Template.TemplateInvalid({ problems }), "DescribeTemplate")
+        : undefined
     }
 
     const { out } = input
@@ -173,10 +180,11 @@ export const run: Subcommand<
     const runTemplate = Stream.unwrap(
       Effect.gen(function* () {
         // Typed values are read by their input's type, which the server knows.
+        // RunTemplate reports the problems that they do not replace.
         const params = Record.isEmptyRecord(input.set)
           ? {}
           : Template.valuesFromText(
-              (yield* comfy("DescribeTemplate", { source, settings, uploading })).parameters,
+              (yield* comfy("DescribeTemplate", { source, settings, uploading, withProblems: true })).parameters,
               input.set
             )
         const uploads = yield* Effect.forEach(

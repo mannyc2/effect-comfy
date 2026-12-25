@@ -1002,6 +1002,22 @@ const templatePayload = {
  * checked against the files the server has, as `RunTemplate` does not check
  * one it is given a file for.
  *
+ * A workflow with a problem fails the call, unless `withProblems` is set (since
+ * 0.0.8): what can be set is then listed all the same, with `problems` beside
+ * it. So a form can show an input that holds a model file the server does not
+ * have, and `RunTemplate` runs the workflow once `params` gives that input
+ * another. A node whose class the server does not have lists no inputs. These
+ * still fail the call:
+ *
+ * - `TemplateInvalid`: the workflow has no node to list the inputs of. It is
+ *   empty, or none of its entries is a node.
+ * - `ConversionFailed`: a workflow in the editor's format cannot be converted
+ *   to the API format, for a reason other than a missing class
+ *   (`EditorWorkflow.Problem`): legacy group nodes, saved values that do not
+ *   fit their class, a value only the editor can make when it queues, or a link
+ *   that leads nowhere.
+ * - `WorkflowNotFound` and `ComfyRequestError`.
+ *
  * @since 0.0.0
  * @category rpcs
  */
@@ -1011,6 +1027,10 @@ export const DescribeTemplate = Rpc.make("DescribeTemplate", {
     uploading: Schema.optional(Schema.Array(Schema.String)).annotate({
       description:
         "Names of the inputs a file will be uploaded for, as RunTemplate's uploads names them; their values are not checked against the files the server has"
+    }),
+    withProblems: Schema.optional(Schema.Boolean).annotate({
+      description:
+        "List the inputs of a workflow that has problems too (a model file or node class the server lacks, a value out of range), with the problems beside them, instead of failing"
     })
   },
   success: Template.Description,
@@ -1018,7 +1038,7 @@ export const DescribeTemplate = Rpc.make("DescribeTemplate", {
 })
   .annotate(
     OpenRpc.Description,
-    "Check a workflow (given, saved in ComfyUI, or from its template gallery) against the server and list every input that can be set, with its type, range, choices and current value, and the output nodes. Reports every problem at once."
+    "Check a workflow (given, saved in ComfyUI, or from its template gallery) against the server and list every input that can be set, with its type, range, choices and current value, and the output nodes. Reports every problem at once, as an error unless withProblems is set."
   )
   .annotate(Tool.Readonly, true)
 
@@ -1026,9 +1046,10 @@ export const DescribeTemplate = Rpc.make("DescribeTemplate", {
  * Set a template's values, upload its files, then run it as `Run` does. An
  * input given a file is not checked against the files the server has, so a
  * workflow saved where it held another image runs once one is uploaded for
- * it. The files are uploaded only when the workflow is queued: a retry whose
- * `promptId` ComfyUI already has uploads nothing again, unless that prompt
- * was interrupted and is queued again.
+ * it. Nor is the workflow's own value of an input that `params` sets: only the
+ * value that is sent counts. The files are uploaded only when the workflow is
+ * queued: a retry whose `promptId` ComfyUI already has uploads nothing again,
+ * unless that prompt was interrupted and is queued again.
  *
  * The files that ComfyUI saves open in its editor as they were made: a workflow
  * in the editor's format goes along with the prompt, its notes and groups

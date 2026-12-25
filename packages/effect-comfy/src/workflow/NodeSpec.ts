@@ -13,6 +13,7 @@
  * @since 0.0.0
  */
 import { Array, Effect, Match, Option, Predicate, Record, Result, Schema, SchemaGetter, String, Struct } from "effect"
+import * as FileList from "../internal/fileList.ts"
 import { NullAsMissing } from "../internal/nullAsMissing.ts"
 import { bounded, Integer } from "../internal/numbers.ts"
 import * as DecimalText from "./internal/decimalText.ts"
@@ -1098,6 +1099,14 @@ const someChoices = (options: ReadonlyArray<Choice>): Schema.Codec<unknown, unkn
   ])
 }
 
+// The value of an input the editor uploads files for: one of its choices, or a
+// file they leave out.
+const fileName = (options: ReadonlyArray<Choice>): Schema.Codec<unknown, unknown> =>
+  Schema.Union([
+    Schema.Literals(options),
+    Schema.String.check(Schema.makeFilter((name: string) => FileList.mayExist(name, options)))
+  ])
+
 /**
  * The schema a value for this input must pass, the same checks ComfyUI makes
  * when it validates a prompt: an integer or a finite number within `min` and
@@ -1108,6 +1117,11 @@ const someChoices = (options: ReadonlyArray<Choice>): Schema.Codec<unknown, unkn
  * A `multiselect` choice list also takes a list of its choices, and decoding
  * one gives it as a prompt holds it, `{ "__value__": [...] }`, which it takes
  * too.
+ *
+ * An input that uploads files (`upload`) lists only those at the top of
+ * ComfyUI's input folder. It also takes a file in a folder under it
+ * (`pets/cat.png`), or in the output or temp folder (`cat.png [output]`), which
+ * ComfyUI looks for itself when the workflow is queued.
  *
  * An integer can be past 2^53, as ComfyUI's seeds go to 2^64 - 1. JavaScript
  * holds such a number only to the nearest one it can, as in the editor, so
@@ -1140,7 +1154,13 @@ export const valueSchema = (spec: InputSpec): Option.Option<Schema.Codec<unknown
     String: () => Option.some(Schema.String),
     Boolean: () => Option.some(Schema.Boolean),
     Combo: (combo) =>
-      Option.some(combo.multiselect === true ? someChoices(combo.options) : Schema.Literals(combo.options)),
+      Option.some(
+        combo.multiselect === true
+          ? someChoices(combo.options)
+          : combo.upload === undefined
+            ? Schema.Literals(combo.options)
+            : fileName(combo.options)
+      ),
     DynamicCombo: ({ options }) => Option.some(Schema.Literals(Array.map(options, (option) => option.key))),
     DynamicGroup: () => Option.none(),
     Autogrow: () => Option.none(),

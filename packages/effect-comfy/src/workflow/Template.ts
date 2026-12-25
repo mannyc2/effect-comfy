@@ -8,7 +8,7 @@
  * `apply` sets values and returns a workflow ready to queue. Both report
  * every problem at once in one `TemplateInvalid`, before anything reaches
  * ComfyUI, which would silently ignore an input name its node does not
- * declare.
+ * declare. `inspect` lists the parameters of a workflow that has problems.
  *
  * A parameter answers to its address, `<nodeId>.<input>` (`"6.text"`), to
  * `<title>.<input>` (`"Positive.text"`) when one node has that title, and to
@@ -155,58 +155,6 @@ export const Template = Schema.Struct({
  * @category models
  */
 export type Template = typeof Template.Type
-
-/**
- * What a caller needs to set a template's values and read its results: the
- * template without its workflow. `settings` are the ones the template was
- * made with, given or read from a saved workflow.
- *
- * @since 0.0.0
- * @category models
- */
-export const Description = Schema.Struct({
-  settings: Schema.optional(Settings),
-  description: Schema.optional(Schema.String),
-  parameters: Schema.Array(Parameter),
-  outputs: Schema.Array(OutputNode)
-})
-
-/**
- * @since 0.0.0
- * @category models
- */
-export type Description = typeof Description.Type
-
-/**
- * What `DescribeTemplate` answers with, and what `TemplateTools.fields` turns
- * into a tool's input. A description cannot be applied, since `apply` needs
- * the workflow, so keep the `Template` to run it.
- *
- * **Example** (Describing a template without its workflow)
- *
- * ```ts import.meta.vitest
- * import { Effect, Predicate, Schema } from "effect"
- * import { Samples } from "effect-comfy/testing"
- * import { NodeSpec, Template } from "effect-comfy/workflow"
- *
- * const specs = NodeSpec.fromObjectInfo(Schema.decodeUnknownSync(NodeSpec.ObjectInfo)(Samples.objectInfo))
- * const template = Effect.runSync(Template.make(Samples.txt2img, specs, { description: "A cat in a hat" }))
- * const description = Template.describe(template)
- *
- * description.description // => "A cat in a hat"
- * description.outputs // => [{ nodeId: "9", classType: "SaveImage", title: "Save Image" }]
- * Predicate.hasProperty(description, "workflow") // => false
- * ```
- *
- * @since 0.0.0
- * @category models
- */
-export const describe = (template: Template): Description => ({
-  settings: template.settings,
-  description: template.description,
-  parameters: template.parameters,
-  outputs: template.outputs
-})
 
 // -----------------------------------------------------------------------------
 // Errors
@@ -486,6 +434,64 @@ export class TemplateInvalid extends Schema.TaggedError<TemplateInvalid, { reado
 
 const failIfAny = (problems: ReadonlyArray<Problem>): Effect.Effect<void, TemplateInvalid> =>
   Array.isReadonlyArrayNonEmpty(problems) ? Effect.fail(new TemplateInvalid({ problems })) : Effect.void
+
+// -----------------------------------------------------------------------------
+// Descriptions
+// -----------------------------------------------------------------------------
+
+/**
+ * What a caller needs to set a template's values and read its results: the
+ * template without its workflow. `settings` are the ones the template was
+ * made with, given or read from a saved workflow. `problems` (since 0.0.8) are
+ * what `inspect` found wrong with the workflow, left out when that is nothing.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const Description = Schema.Struct({
+  settings: Schema.optional(Settings),
+  description: Schema.optional(Schema.String),
+  parameters: Schema.Array(Parameter),
+  outputs: Schema.Array(OutputNode),
+  problems: Schema.optional(Schema.Array(Problem))
+})
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export type Description = typeof Description.Type
+
+/**
+ * What `DescribeTemplate` answers with, and what `TemplateTools.fields` turns
+ * into a tool's input. A description cannot be applied, since `apply` needs
+ * the workflow, so keep the `Template` to run it.
+ *
+ * **Example** (Describing a template without its workflow)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Predicate, Schema } from "effect"
+ * import { Samples } from "effect-comfy/testing"
+ * import { NodeSpec, Template } from "effect-comfy/workflow"
+ *
+ * const specs = NodeSpec.fromObjectInfo(Schema.decodeUnknownSync(NodeSpec.ObjectInfo)(Samples.objectInfo))
+ * const template = Effect.runSync(Template.make(Samples.txt2img, specs, { description: "A cat in a hat" }))
+ * const description = Template.describe(template)
+ *
+ * description.description // => "A cat in a hat"
+ * description.outputs // => [{ nodeId: "9", classType: "SaveImage", title: "Save Image" }]
+ * Predicate.hasProperty(description, "workflow") // => false
+ * ```
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const describe = (template: Template): Description => ({
+  settings: template.settings,
+  description: template.description,
+  parameters: template.parameters,
+  outputs: template.outputs
+})
 
 // -----------------------------------------------------------------------------
 // Reading a workflow
@@ -1065,6 +1071,10 @@ export const classTypes = (workflow: ApiWorkflow): ReadonlyArray<string> =>
  *   the upload replaces them, so a workflow saved on a server that had
  *   another image still runs. Names that mean no input taking uploads are
  *   left for `apply` to report.
+ * - `applying` (since 0.0.8): names of the inputs that `apply` will be given a
+ *   value for, as its `values` name them. Their values in the workflow, and
+ *   their declared defaults, are not checked at all: `apply` checks the values
+ *   that replace them. Names that mean no input are left for it to report.
  * - `outputs`: names of the output nodes the run will ask for, by id or
  *   title, as `outputNodes` reads them. Each name must match one output node
  *   (once every class is known), an empty list fails with `NoOutputNode`, and
@@ -1076,6 +1086,7 @@ export const classTypes = (workflow: ApiWorkflow): ReadonlyArray<string> =>
  */
 export interface MakeOptions {
   readonly uploading?: ReadonlyArray<string> | undefined
+  readonly applying?: ReadonlyArray<string> | undefined
   readonly outputs?: ReadonlyArray<string> | undefined
 }
 
@@ -1156,8 +1167,69 @@ export const make: (
   settings?: Settings,
   options?: MakeOptions
 ) => Effect.Effect<Template, TemplateInvalid> = Effect.fnUntraced(function* (workflow, specs, settings, options) {
+  const { problems, template } = examine(workflow, specs, settings, options)
+  yield* failIfAny(problems)
+  return template
+})
+
+/**
+ * Lists a workflow's parameters and output nodes as `make` does, but with what
+ * is wrong with it beside them (`Description.problems`) in place of failing: a
+ * form can then show the input that holds a model file the server does not
+ * have, and offer those it has.
+ *
+ * Each parameter has the value that would be sent, a wrong one too. A node
+ * whose class is missing from `specs` has no parameters, and a setting that
+ * names no single input adds nothing.
+ *
+ * It fails, with the problems `make` would report, only when no entry of the
+ * workflow is a node: the workflow is empty, in the editor's format, or no
+ * workflow at all.
+ *
+ * **Example** (Listing the inputs of a workflow whose image the server lacks)
+ *
+ * ```ts import.meta.vitest
+ * import { Array, Effect, Schema } from "effect"
+ * import { Samples } from "effect-comfy/testing"
+ * import { NodeSpec, Template } from "effect-comfy/workflow"
+ *
+ * const specs = NodeSpec.fromObjectInfo(Schema.decodeUnknownSync(NodeSpec.ObjectInfo)(Samples.objectInfo))
+ * const elsewhere = { ...Samples.upscale, "1": { class_type: "LoadImage", inputs: { image: "bird.png" } } }
+ * const description = Effect.runSync(Template.inspect(elsewhere, specs))
+ *
+ * description.parameters[0]?.value // => "bird.png"
+ * Array.map(description.problems ?? [], (problem) => problem._tag) // => ["UnknownChoice"]
+ * ```
+ *
+ * @since 0.0.8
+ * @category constructors
+ */
+export const inspect: (
+  workflow: ApiWorkflow,
+  specs: Readonly<Record<string, NodeSpec.NodeSpec>>,
+  settings?: Settings,
+  options?: MakeOptions
+) => Effect.Effect<Description, TemplateInvalid> = Effect.fnUntraced(function* (workflow, specs, settings, options) {
+  const { problems, template } = examine(workflow, specs, settings, options)
+  if (Record.isEmptyReadonlyRecord(template.workflow)) {
+    yield* failIfAny(problems)
+  }
+  return Array.isReadonlyArrayNonEmpty(problems) ? { ...describe(template), problems } : describe(template)
+})
+
+// A workflow read as a template, and everything wrong with it. The template is
+// ready for `apply` only when that is nothing.
+const examine = (
+  workflow: ApiWorkflow,
+  specs: Readonly<Record<string, NodeSpec.NodeSpec>>,
+  settings: Settings | undefined,
+  options: MakeOptions | undefined
+): { readonly template: Template; readonly problems: ReadonlyArray<Problem> } => {
   if (Format.isEditorFormat(workflow)) {
-    return yield* new TemplateInvalid({ problems: [Problem.cases.EditorFormat.make({})] })
+    return {
+      template: { workflow: {}, parameters: [], outputs: [] },
+      problems: [Problem.cases.EditorFormat.make({})]
+    }
   }
   const decoded = Array.map(Record.toEntries(workflow), ([node, entry]) =>
     Result.mapBoth(decodeNode(entry), {
@@ -1202,26 +1274,34 @@ export const make: (
     names: Array.filter(parameter.names, (name) => !HashSet.has(addresses, name))
   }))
   const index = nameIndex(nodes, found, addresses)
-  // The inputs uploads will set, by any name `apply` takes, a declared one too.
-  const replaced = Array.filterMap(options?.uploading ?? [], (name) => {
-    const declaration = Record.get(settings?.params ?? {}, name)
-    const meant = resolve(
-      nodes,
-      index,
-      found,
-      Option.match(declaration, { onNone: () => name, onSome: ({ input }) => input })
+  // The inputs with these names, by any name `apply` takes, a declared one too.
+  const named = (names: ReadonlyArray<string>): ReadonlyArray<Parameter> =>
+    Array.getSuccesses(
+      Array.map(names, (name) => {
+        const declaration = Record.get(settings?.params ?? {}, name)
+        return resolve(
+          nodes,
+          index,
+          found,
+          Option.match(declaration, { onNone: () => name, onSome: ({ input }) => input })
+        )
+      })
     )
-    return Result.isSuccess(meant) && takesUpload(meant.success)
-      ? Result.succeed(meant.success.address)
-      : Result.failVoid
-  })
-  // A value an upload replaces is not checked: the server need not have it.
+  // The inputs that uploads and `apply`'s values will set.
+  const replaced = Array.map(
+    [
+      ...Array.filter(named(options?.uploading ?? []), (parameter) => takesUpload(parameter)),
+      ...named(options?.applying ?? [])
+    ],
+    (parameter) => parameter.address
+  )
+  // A value that will be replaced is not checked: the server need not have it.
   const check = (parameter: Parameter, name: string, value: unknown) =>
     Array.contains(replaced, parameter.address) ? Result.succeed(value) : decodeValue(parameter, name, value)
 
   // Each declared name must mean exactly one settable input, must not
   // already mean another one, and its default must pass the input's checks
-  // unless an upload replaces it.
+  // unless it will be replaced.
   const declared = Array.map(Record.toEntries(settings?.params ?? {}), ([name, declaration]) =>
     Result.flatMap(resolve(nodes, index, found, declaration.input), (parameter) => {
       const others = Array.filterMap(
@@ -1231,13 +1311,27 @@ export const make: (
       if (Array.isReadonlyArrayNonEmpty(others)) {
         return Result.fail(Problem.cases.AmbiguousName.make({ name, candidates: [parameter.address, ...others] }))
       }
-      const defaultValue = Predicate.hasProperty(declaration, "default")
-        ? Result.map(check(parameter, name, declaration.default), (value) => Option.some(value))
-        : Result.succeed(Option.none<unknown>())
-      return Result.map(defaultValue, (value) => ({ name, declaration, parameter, value }))
+      const checked = Predicate.hasProperty(declaration, "default")
+        ? Option.some(check(parameter, name, declaration.default))
+        : Option.none()
+      return Result.succeed({
+        name,
+        declaration,
+        parameter,
+        value: Option.flatMap(checked, (each) => Result.getSuccess(each)),
+        problem: Option.flatMap(checked, (each) => Result.getFailure(each))
+      })
     })
   )
-  const [declarations, badDeclarations] = Array.separate(declared)
+  const declarations = Array.getSuccesses(declared)
+  const badDeclarations = Array.getSomes(
+    Array.map(declared, (each) =>
+      Result.match(each, {
+        onFailure: (problem): Option.Option<Problem> => Option.some(problem),
+        onSuccess: ({ problem }) => problem
+      })
+    )
+  )
   const defaults = Array.filterMap(declarations, ({ name, parameter, value }) =>
     Option.match(value, {
       onNone: () => Result.failVoid,
@@ -1262,7 +1356,14 @@ export const make: (
       description: Option.getOrUndefined(
         Array.findFirst(own, ({ declaration }) => Option.fromUndefinedOr(declaration.description))
       ),
-      value: Option.getOrElse(defaultOf(parameter), () => parameter.value)
+      // A default that fails its checks is what would be sent all the same.
+      value: Option.match(
+        Array.findFirst(own, ({ declaration, problem }) => Option.as(problem, declaration.default)),
+        {
+          onNone: () => Option.getOrElse(defaultOf(parameter), () => parameter.value),
+          onSome: (value) => value
+        }
+      )
     }
   })
   // A value in the workflow is checked unless a declared default replaces it.
@@ -1277,24 +1378,26 @@ export const make: (
     Array.isReadonlyArrayEmpty(malformed) &&
     Array.every(Record.values(nodes), (apiNode) => Record.has(specs, apiNode.class_type))
   const targetOutputs = selectOutputs(outputs, options?.outputs, allClassesKnown)
-  yield* failIfAny([
-    ...malformed,
-    ...Array.flatMap(read, ({ problems }) => problems),
-    ...(targetOutputs.noOutputNode ? [Problem.cases.NoOutputNode.make({})] : []),
-    ...targetOutputs.problems,
-    ...linkProblemsOf(nodes, specs, targetOutputs.checked),
-    ...badDeclarations,
-    ...conflicts,
-    ...badValues
-  ])
   return {
-    workflow: withValues(nodes, defaults),
-    settings,
-    description: settings?.description,
-    parameters,
-    outputs
+    template: {
+      workflow: withValues(nodes, defaults),
+      settings,
+      description: settings?.description,
+      parameters,
+      outputs
+    },
+    problems: [
+      ...malformed,
+      ...Array.flatMap(read, ({ problems }) => problems),
+      ...(targetOutputs.noOutputNode ? [Problem.cases.NoOutputNode.make({})] : []),
+      ...targetOutputs.problems,
+      ...linkProblemsOf(nodes, specs, targetOutputs.checked),
+      ...badDeclarations,
+      ...conflicts,
+      ...badValues
+    ]
   }
-})
+}
 
 // -----------------------------------------------------------------------------
 // Applying values

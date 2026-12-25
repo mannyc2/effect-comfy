@@ -18,6 +18,7 @@ import {
   Queue,
   Record,
   Redacted,
+  Result,
   Runtime,
   Schedule,
   Schema,
@@ -1161,6 +1162,34 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       yield* comfy(["run", file("upscale.json"), ...upload, "--set", "Upscale.scale_by=3"])
       assert.strictEqual((yield* queuedInputs("2"))["scale_by"], 3)
       assert.strictEqual((yield* queuedInputs("1"))["image"], "bird.png")
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("run lists and sets the inputs of a workflow whose model the server lacks", () =>
+    Effect.gen(function* () {
+      const elsewhere = Record.set(Samples.txt2img, "4", {
+        class_type: "CheckpointLoaderSimple",
+        inputs: { ckpt_name: "harbor-xl.safetensors" }
+      })
+      const { file } = yield* writeFiles({ "txt2img.json": yield* toJson(elsewhere) })
+      const error = yield* Effect.flip(comfy(["run", file("txt2img.json"), "--params"]))
+      assert.instanceOf(error, RpcCli.ProcedureFailed)
+      const description = yield* parseDescription(Array.join(yield* stdoutLines, "\n"))
+      assert.deepStrictEqual(
+        Array.filterMap(description.parameters, (parameter) =>
+          parameter.address === "4.ckpt_name" ? Result.succeed(parameter.value) : Result.failVoid
+        ),
+        ["harbor-xl.safetensors"]
+      )
+      assert.isUndefined(description.problems)
+      const printed = yield* parseTemplateInvalid(Array.join(yield* stderrLines, "\n"))
+      assert.deepStrictEqual(
+        Array.map(printed.problems, (problem) => problem._tag),
+        ["UnknownChoice"]
+      )
+
+      yield* comfy(["run", file("txt2img.json"), "--set", "4.ckpt_name=v1-5-pruned-emaonly.safetensors"])
+      assert.strictEqual((yield* queuedInputs("4"))["ckpt_name"], "v1-5-pruned-emaonly.safetensors")
     }).pipe(Effect.scoped)
   )
 

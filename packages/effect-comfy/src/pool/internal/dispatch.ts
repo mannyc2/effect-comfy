@@ -1361,10 +1361,31 @@ export const makeHandlers = (
 
     DescribeTemplate: Effect.fnUntraced(function* (payload: Rpc.Payload<typeof ComfyRpcs.DescribeTemplate>) {
       const ctx = yield* RoutingContext
-      if (TemplateSource.guards.Saved(payload.source) && options.storage === "local") {
-        return yield* runUserdataRead("DescribeTemplate", ctx, (handle) => handle.procedures.DescribeTemplate(payload))
+      const describe = (handle: BackendHandle) => handle.procedures.DescribeTemplate(payload)
+      const read = Effect.fnUntraced(function* (run: typeof describe) {
+        if (TemplateSource.guards.Saved(payload.source) && options.storage === "local") {
+          return yield* runUserdataRead("DescribeTemplate", ctx, (handle) => run(handle))
+        }
+        return yield* runPooledRead("DescribeTemplate", ctx, (handle) => run(handle))
+      })
+      if (payload.withProblems !== true) {
+        return yield* read(describe)
       }
-      return yield* runPooledRead("DescribeTemplate", ctx, (handle) => handle.procedures.DescribeTemplate(payload))
+      // A missing node class fails, as it does without `withProblems`, so that
+      // a backend that has it is asked. When none has, the first one answers.
+      return yield* Effect.catchTag(
+        read((handle) =>
+          Effect.flatMap(describe(handle), (description) => {
+            const problems = description.problems ?? []
+            return Array.isReadonlyArrayNonEmpty(problems) &&
+              Array.some(problems, (problem) => Template.Problem.guards.UnknownNodeClass(problem))
+              ? Effect.fail(new Template.TemplateInvalid({ problems }))
+              : Effect.succeed(description)
+          })
+        ),
+        "TemplateInvalid",
+        () => read(describe)
+      )
     }),
 
     RunTemplate: (payload: Rpc.Payload<typeof ComfyRpcs.RunTemplate>) =>
