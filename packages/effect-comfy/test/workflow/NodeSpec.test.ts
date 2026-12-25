@@ -517,6 +517,23 @@ describe("NodeSpec", () => {
     })
   )
 
+  it.effect("names outputs by their types when a class gives no list of names", () =>
+    Effect.gen(function* () {
+      const output = [["euler", "heun"], "MODEL"]
+      const namesFrom = (output_name: unknown) =>
+        Schema.decodeUnknownEffect(NodeSpec.NodeDefinition)({ name: "Pick", input: {}, output, output_name }).pipe(
+          Effect.map((definition) =>
+            Array.map(NodeSpec.fromDefinition("Pick", definition).outputs, (given) => given.name)
+          )
+        )
+      // A class without RETURN_NAMES: ComfyUI sends its types as the names.
+      assert.deepStrictEqual(yield* namesFrom(output), ["COMBO", "MODEL"])
+      // RETURN_NAMES = ("sampler"), which Python reads as a text.
+      assert.deepStrictEqual(yield* namesFrom("sampler"), ["COMBO", "MODEL"])
+      assert.deepStrictEqual(yield* namesFrom(["sampler", "model"]), ["sampler", "model"])
+    })
+  )
+
   it("reads each output's name and list flag by its place, past the end of either list or at a null", () => {
     const spec = NodeSpec.fromDefinition("Split", {
       name: "Split",

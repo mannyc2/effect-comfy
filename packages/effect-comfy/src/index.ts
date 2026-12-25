@@ -112,6 +112,22 @@ export * as RpcGuards from "./RpcGuards.ts"
 export * as RunSse from "./RunSse.ts"
 
 /**
+ * A workflow saved in ComfyUI, to run with values for its inputs.
+ *
+ * @since 0.0.8
+ */
+export * as SavedWorkflow from "./SavedWorkflow.ts"
+
+/**
+ * The saved workflows an editor suggests, and TypeScript checks the inputs of.
+ * Exported as it is, and not under a name of its own, because a declaration
+ * file can add to an interface only where a module exports it directly.
+ *
+ * @since 0.0.8
+ */
+export * from "./SavedWorkflowInputs.ts"
+
+/**
  * Uploads whose bytes come as a `Stream`.
  *
  * @since 0.0.4

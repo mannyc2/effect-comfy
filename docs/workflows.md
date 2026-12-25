@@ -464,12 +464,18 @@ It also sends what the editor sends beside a prompt: the workflow itself, as
 - It is made only when the prompt is queued, after the uploads, so a retry that finds its prompt
   does neither again.
 
+For a saved workflow, `SavedWorkflow.make(path, params)` gives the `source` and the `params`, which TypeScript
+checks when it knows the server ("Live types" below).
+
 ### Node definitions, cached
 
 The handlers need specs for the classes a template uses. They fetch `/object_info/{class}` per
 class, not the whole `/object_info` (which is large and lists every model file), and cache them
 in a `Cache` inside `ComfyHandlers`, not a new service. A class the server lacks is cached as
-absent; a failed fetch is not cached. A class is kept for a minute, and the cache starts over
+absent; a failed fetch is not cached. A class whose definition fails counts as absent too: ComfyUI
+answers 500 for it each time, but a 500 can also mean something else, so the handlers then look
+whether the whole `/object_info` has the class, which leaves out those that fail. A class is kept
+for a minute, and the cache starts over
 when the WebSocket has reconnected since it was filled (`ComfyConnection.connects` counts
 connections without opening the socket), because a restarted server may have new custom nodes.
 Combo lists change without a restart, when a model is downloaded or an image uploaded, so a
@@ -780,6 +786,55 @@ With this file in the project, an editor suggests the server's files where a loa
   folders whose name starts with a dot, so `.comfy/models.d.ts` would have to be listed.
 - **When it is out of date,** the suggestions are, and nothing else: run the command again after adding
   a model.
+
+### Live types: a content mapper
+
+TypeScript 7.1 runs a program that a package names, a _content mapper_, to get code for a file it cannot read
+itself. `effect-comfy-cli` has one for files that end in `.comfy`, which answers with what the running ComfyUI has.
+So there is no file to write, to keep out of git or to bring up to date. The package README says
+[how to set it up](../packages/effect-comfy/README.md#types-from-your-comfyui). `comfy models` stays, for
+older versions of TypeScript.
+
+- **What it answers.** The model names, as `comfy models` writes them, and the inputs of each saved workflow. Those
+  go into a second empty interface of the library, `SavedWorkflowInputs`, where `SavedWorkflow.make` looks up the
+  path it is given. They have the names and types that `RunTemplate` takes, and are worked out as it does. An editor also
+  shows the number or choice each input was saved with, but no text, which can be a prompt or a key. A workflow that
+  ComfyUI cannot run takes any inputs, and the reason is in a comment beside its path. Editors do not show it, but
+  `TS_CONTENT_MAPPER_DEBUG=1` has `tsc` print it.
+- **What it asks ComfyUI.** For all node classes at once, which the model names are in, then for each workflow with
+  `DescribeTemplate`. A host sends that to the ComfyUI it has for saved workflows (`--userdata-backend`), which also
+  runs them. When its ComfyUIs share their storage (`--storage shared`), both go to any of them, so the types can be
+  those of another ComfyUI than the one that runs the workflow. A host with several and neither of these options
+  refuses to list the workflows, and then there are no types. `COMFY_BACKEND` names one for everything the mapper
+  asks, with any host. The host has to be 0.0.8 or newer: an older one stops using a ComfyUI for a while when saved
+  workflows have a node class whose definition fails.
+- **One file of the library stands for the server.** A mapper is asked about files only, and never about `.json`, which
+  TypeScript keeps to itself. So the modules of the two interfaces have TypeScript load `live.comfy`, and a project
+  needs no file of its own. Its text is not read. Without a mapper, TypeScript reads `live.d.comfy.ts` in its place,
+  which adds nothing. A copy of each workflow in the project would have to be kept in step with ComfyUI, which is what
+  this is there to avoid.
+- **What is an error.** A wrong name or type for an input of a workflow that TypeScript knows. A path it does not know, an
+  address (`6.text`) and a model's name are not: they may be right on the server that runs them.
+- **How TypeScript hears of a change.** It asks again when a file that the mapper named changes. So the mapper looks
+  at ComfyUI every ten seconds: what is in each model folder, when each workflow was saved, and whether ComfyUI has
+  started anew (`server_boot_id`), since it can have other nodes then. When that is not what it was, or the look before
+  failed, it asks for everything anew. It does so once more a minute later, for a new model that a host did not know of
+  yet: a host keeps a node class for that long, with the models it lists. When the types are not what they were, it writes
+  to `~/.cache/effect-comfy/changed`, the file it named, and again every five seconds for a minute, since TypeScript can
+  miss a change that comes before it has started to watch.
+- **What it can miss.** New nodes after a restart that no look ran into, where nothing says that there was one: a ComfyUI
+  older than 0.47 gives no such id, nor does a host with several. A model that one ComfyUI of such a host gets when
+  another has it already, since the host lists the models of all as one. And the choices that a custom node reads from a
+  file of its own. With `COMFY_BACKEND`, a host is no reason to miss anything. The rest comes with the next change that
+  the mapper does see. Asking for everything now and then would find it, but each time ComfyUI looks through its folders
+  for that.
+- **How long TypeScript waits.** An editor stands still while the mapper opens a project, so the mapper gives ComfyUI
+  five seconds at most. What a slower ComfyUI has comes later, as a change. That can take minutes: a call about node
+  classes or a workflow may take five, and each of the quick ones that look for a change may take one. TypeScript 7.1
+  itself waits five seconds for a mapper's first answer, and then reports an error. So the program gives that answer
+  before it loads the rest of its code, which can take longer than that on a busy computer.
+- **What a build gets.** Nothing, when it writes declaration files: TypeScript spells out the types it infers there, so
+  whatever a program exports could name the files on somebody's server.
 
 ### Versioning
 

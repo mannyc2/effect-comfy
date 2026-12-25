@@ -5,8 +5,8 @@
  */
 import { Array, Option, Order } from "effect"
 import type { Point } from "../../WorkflowView.ts"
-import { largest } from "../lists.ts"
-import { flow, type Flow, type Shape } from "./flow.ts"
+import { at, largest } from "../lists.ts"
+import { type Arrangement, flow, type Flow, type Shape } from "./flow.ts"
 import { cornerOf, type Part, type Plan, shifted, spacing, type Wire, wiresAmong } from "./graph.ts"
 
 // The parts that wires join to each other, together.
@@ -103,19 +103,48 @@ const sizeOf = (sizes: ReadonlyArray<Size>, places: ReadonlyArray<Point>): Size 
   }
 }
 
-/**
- * The plan of parts that need not all be joined, each lot in this shape and all of
- * them in the order that the workflow has them. When a part has its place at one
- * side of all the others, they are one lot. `picture` is how many times as high as
- * wide the room for the plan is.
- */
-export const inLots = (parts: ReadonlyArray<Part>, wires: ReadonlyArray<Wire>, shape: Shape, picture: number): Flow => {
-  const isWhole = shape.labels || Array.some(parts, ({ pinned }) => pinned !== "No")
-  const lots = isWhole ? [parts] : Array.sort(joined(parts, wires), inOrder)
-  if (lots.length < 2) {
-    return flow(parts, wires, shape)
+/** The arrangement of each lot, from the first that the workflow has. */
+export type Arrangements = ReadonlyArray<Arrangement>
+
+/** A plan of all lots. */
+export interface Lots extends Omit<Flow, "arrangement"> {
+  readonly arrangements: Arrangements
+}
+
+/** The plan of a lot by its arrangement, and the parts that it is of. */
+export type Known = WeakMap<Arrangement, { readonly lot: ReadonlyArray<Part>; readonly plan: Flow }>
+
+// The plan of a lot, which is known when it has the same parts in the same arrangement again.
+const lotIn = (lot: ReadonlyArray<Part>, wires: ReadonlyArray<Wire>, form: Shape | Arrangement, known: Known): Flow => {
+  const before = "height" in form ? undefined : known.get(form)
+  if (before !== undefined && Array.every(lot, (part, index) => part === before.lot[index])) {
+    return before.plan
   }
-  const plans = Array.map(lots, (lot) => flow(lot, wiresAmong(lot, wires), shape))
+  const plan = flow(lot, wiresAmong(lot, wires), form)
+  known.set(plan.arrangement, { lot, plan })
+  return plan
+}
+
+/**
+ * The plan of parts that need not all be joined, each lot in this shape or in an
+ * arrangement of its own, and all of them in the order that the workflow has them.
+ * When a part has its place at one side of all the others, they are one lot.
+ * `picture` is how many times as high as wide the room for the plan is.
+ */
+export const inLots = (
+  parts: ReadonlyArray<Part>,
+  wires: ReadonlyArray<Wire>,
+  form: Shape | Arrangements,
+  { known, picture }: { readonly known: Known; readonly picture: number }
+): Lots => {
+  const isWhole = ("labels" in form && form.labels) || Array.some(parts, ({ pinned }) => pinned !== "No")
+  const lots = isWhole ? [parts] : Array.sort(joined(parts, wires), inOrder)
+  const formOf = (index: number): Shape | Arrangement => ("height" in form ? form : (at(form, index) ?? []))
+  if (lots.length < 2) {
+    const plan = flow(parts, wires, formOf(0))
+    return { ...plan, arrangements: [plan.arrangement] }
+  }
+  const plans = Array.map(lots, (lot, index) => lotIn(lot, wires, formOf(index), known))
   const all = [
     ...Array.map(
       reaches(
@@ -139,12 +168,13 @@ export const inLots = (parts: ReadonlyArray<Part>, wires: ReadonlyArray<Wire>, s
   }
   const [first = [], ...others] = all
   const best = Array.reduce(others, first, (least, each) => (extent(each) < extent(least) - 1 ? each : least))
-  const placed = Array.zipWith(plans, best, (plan, at) => shifted(plan, at))
+  const placed = Array.zipWith(plans, best, (plan, corner) => shifted(plan, corner))
   return {
     ...sizeOf(plans, best),
     places: new Map(Array.flatMap(placed, ({ places }) => Array.fromIterable(places))),
     ways: new Map(Array.flatMap(placed, (plan) => Array.fromIterable(plan.ways))),
     rows: Array.reduce(plans, 1, (most, { rows }) => Math.max(most, rows)),
-    stacks: Array.reduce(plans, 0, (sum, { stacks }) => sum + stacks)
+    stacks: Array.reduce(plans, 0, (sum, { stacks }) => sum + stacks),
+    arrangements: Array.map(plans, ({ arrangement }) => arrangement)
   }
 }

@@ -57,7 +57,7 @@ import { Graph } from "../src/graph/index.ts"
 import { ApiWorkflow, EditorWorkflow, Template } from "../src/workflow/index.ts"
 import { FakeComfy } from "../src/testing/index.ts"
 import * as Png from "../src/testing/internal/png.ts"
-import { subgraphEditor, txt2img, txt2imgEditor, upscale } from "../src/testing/Samples.ts"
+import { objectInfo, subgraphEditor, txt2img, txt2imgEditor, upscale } from "../src/testing/Samples.ts"
 import {
   FakeComfyNode,
   hostThrough,
@@ -3150,6 +3150,52 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
       yield* comfy("DescribeTemplate", { source: inline(elsewhere) })
       assert.deepStrictEqual(MutableRef.get(fetched), ["LoadImage"])
     }).pipe(Effect.scoped)
+  )
+
+  it.effect(
+    "counts a class whose definition fails as missing, which the list of all classes tells from other failures",
+    () =>
+      Effect.gen(function* () {
+        const { baseUrl } = yield* ComfyConnection.ComfyConnection
+        const http = yield* HttpClient.HttpClient
+        const lists = MutableRef.make(0)
+        const failing = HttpClient.make((request) => {
+          const path = new URL(request.url).pathname
+          if (path === "/object_info") {
+            MutableRef.update(lists, (times) => times + 1)
+            // It has no BrokenNode, and something in it cannot be read.
+            const all = Response.json({ ...objectInfo, Unreadable: {} })
+            return Effect.succeed(HttpClientResponse.fromWeb(request, all))
+          }
+          return Array.contains(["/object_info/BrokenNode", "/object_info/ImageScaleBy"], path)
+            ? Effect.succeed(
+                HttpClientResponse.fromWeb(request, new Response("Server got itself in trouble", { status: 500 }))
+              )
+            : http.execute(request)
+        })
+        const context = yield* Layer.build(
+          Layer.fresh(ComfyClient.layerFromConnection).pipe(
+            Layer.provideMerge(
+              ComfyConnection.layer({ baseUrl }).pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, failing)))
+            )
+          )
+        )
+        const comfy = Context.get(context, ComfyClient.ComfyClient)
+        const broken = inline({ "1": { class_type: "BrokenNode", inputs: {} } })
+        const problems = problemsOf(comfy("DescribeTemplate", { source: broken }))
+        const missing = Template.Problem.cases.UnknownNodeClass.make({ nodeId: "1", classType: "BrokenNode" })
+        assert.deepStrictEqual(yield* problems, [missing])
+        assert.deepStrictEqual(yield* problems, [missing])
+        assert.strictEqual(MutableRef.get(lists), 1)
+
+        const passing = yield* Effect.flip(comfy("DescribeTemplate", { source: inline(upscale) }))
+        assert.strictEqual(expectError(ComfyError.ComfyRequestError, passing).status, 500)
+
+        // The server can have other classes after a reconnect.
+        yield* Context.get(context, ComfyConnection.ComfyConnection).events
+        assert.deepStrictEqual(yield* problems, [missing])
+        assert.strictEqual(MutableRef.get(lists), 2)
+      }).pipe(Effect.scoped)
   )
 
   it.effect("fetches a missing or updated class again when converting an editor workflow", () =>

@@ -364,7 +364,9 @@ and opt-in `healthEndpoints` on `ComfyHost`):
     layer provided to `ComfyBackends`) classifies only transient failures (`ComfyError.isTransient`, ignoring
     user workflow errors) and pairs with `ExecutionPlan` (`Effect.withExecutionPlan` /
     `Stream.withExecutionPlan({ preventFallbackOnPartialStream: true })`) for safe read failover and strictly
-    pre-dispatch write failover (never failing over after an outcome-unknown `POST /prompt` failure).
+    pre-dispatch write failover (never failing over after an outcome-unknown `POST /prompt` failure). A node
+    class whose definition fails is a workflow error too: ComfyUI answers 500 for it each time, but templates
+    count it as missing, so a run goes on to a backend that has it and the first one stays in use.
     `PoolHooks.PoolHooks` observes health transitions, route decisions, failovers, and which backend took each
     call in the end (`onRouteSettled`) via `Effect.serviceOption`.
   - `PromptDirectory` tracks `PromptId -> BackendId`, and each file the pool knows of with every backend
@@ -795,6 +797,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   fails with `Outdated` or `Unreadable` when the file is not what the classes give.
   `src/graph/ModelCodegen.ts`, behind `comfy models`, writes a server's model names as a declaration
   file that adds to `ModelNames`, where the types of a node class find them for an editor to suggest.
+  `src/graph/SavedWorkflowCodegen.ts` writes its saved workflows the same way, with the inputs of each, into
+  `SavedWorkflowInputs`, where `src/SavedWorkflow.ts` finds them.
   `src/graph/GraphCodegen.ts`, behind `comfy to-ts`, goes the other way: a workflow as a module of
   calls of that module's classes, which makes the same workflow, laid out as oxfmt would. It
   shares the names of the classes and their outputs with `NodeCodegen` through
@@ -826,9 +830,14 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `--session-path`, `--cookie-auth` and `--allowed-origin`, or a `--config` file's `sessionPath`,
   `cookieAuth` and `allowedOrigins`, let browser pages call it, a flag winning over the file). `COMFYUI_URL` picks the server; `COMFY_HOST_URL`
   sends every other command through a host instead. `Cli.run` takes the client and the connection
-  as layers (`Cli.layerClient`, `Cli.layerConnection`), which a command builds only when it calls
+  as layers (`layerClient` and `layerConnection` of `src/internal/client.ts`), which a command builds only when it calls
   ComfyUI or serves it, so `--help`, `mcp --readonly` with templates, and a command refused for want of `--yes` read no
   configuration and connect nowhere.
+- `apps/cli/src/liveTypesMain.ts`: the program TypeScript 7.1 runs to ask a ComfyUI for types ("Live types" in
+  [workflows.md](workflows.md)). In `apps/cli/src/internal/`, `contentMapper.ts` is what any content mapper needs and
+  names no ComfyUI: TypeScript's protocol as an `RpcGroup`, which `RpcServer` serves over stdio, once
+  `contentMapperStart.ts` has answered the first message. `serverTypes.ts` writes what a ComfyUI has as declarations,
+  and `liveTypes.ts` keeps them current for the projects that are open.
 - `src/cli/RpcCli.ts`: `RpcCli.make(group, { name, client, expose, headers? })` derives
   `comfy get-system-stats` and `comfy queue-prompt --workflow '{...}' --front`, one
   subcommand per procedure in `expose`. Every command with a payload takes `--json '{...}'`, and
@@ -951,9 +960,13 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
 - `apps/cli/test/Cli.test.ts`: a derived command, `run` with `--out` and with a failing prompt,
   `serve` without a token and with one, its browser flags (a login, then `/rpc` with the cookie
   alone from an allowed origin and not from another, or not at all without `--cookie-auth`; values
-  it refuses), `mcp` over stdio, `Cli.layerClient` both ways, and the commands that read no
+  it refuses), `mcp` over stdio, `Client.layerClient` both ways, and the commands that read no
   configuration. `apps/cli/test/ServeMulti.test.ts`: multi-backend `serve`, a `--config` file's
   browser settings among them.
+- `apps/cli/test/contentMapper.test.ts`, `serverTypes.test.ts` and `liveTypes.test.ts`: the protocol, with
+  `fakeTypeScript.ts` at the other end; what is written for the fake's workflows; and a ComfyUI that changes, that is
+  not there or that does not answer. `contentMapperStart.test.ts` starts the program itself, and
+  `liveTypesInTypeScript.test.ts` compiles a project with TypeScript 7.1.
 - `test/ComfyRpcs.test.ts`, `test/RpcGuards.test.ts`, `test/cli/RpcCli.test.ts`,
   `test/mcp/RpcMcp.test.ts`: against the fake ComfyUI, the in-process client, a caller's prompt id
   and the `PromptId` check; both retry cases (queued before the connection failed: one POST; lost

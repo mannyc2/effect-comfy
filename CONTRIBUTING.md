@@ -27,21 +27,22 @@ commit that moves `repos/effect` to the matching `effect@<version>` tag.
 
 ## Stack (pinned exactly in the root package.json)
 
-| Tool                              | Version           | Role                                                          |
-| --------------------------------- | ----------------- | ------------------------------------------------------------- |
-| `effect`                          | 4.2.0             | Runtime (peer dependency `^4.2.0`)                            |
-| `typescript`                      | 7.0.2             | Native compiler (tsgo)                                        |
-| `@effect/tsgo`                    | 0.74.4            | Effect language service for TS 7, and Effect rules for oxlint |
-| `oxlint` + `oxlint-tsgolint`      | 1.95.0 / 7.0.2009 | Type-aware linting                                            |
-| `oxfmt`                           | 0.80.0            | Formatting                                                    |
-| `vitest` + `@effect/vitest`       | 5.1.2 / 4.2.0     | Tests                                                         |
-| `@effect/doctest`                 | 4.2.0             | Runs the examples in the library's JSDoc as tests             |
-| `alchemy` + `@alchemy.run/github` | 2.0.0-beta.88     | Release stack                                                 |
-| `oxlint-plugin-effect`            | 0.32.4            | Community Effect lint rules (tests, error handling)           |
-| `effect-oxlint`                   | 0.5.1             | What the repo's own lint rules are written with               |
-| `oxc-parser`                      | 0.164.0           | What those rules and the suppression list read files with     |
-| `lefthook`                        | 2.2.4             | Pre-commit gate                                               |
-| Bun                               | 1.4.5             | Package manager and script runner                             |
+| Tool                              | Version              | Role                                                          |
+| --------------------------------- | -------------------- | ------------------------------------------------------------- |
+| `effect`                          | 4.2.0                | Runtime (peer dependency `^4.2.0`)                            |
+| `typescript`                      | 7.0.2                | Native compiler (tsgo)                                        |
+| `typescript-7.1`                  | npm:typescript@7.1.2 | The live types' tests, until `typescript` is 7.1 itself       |
+| `@effect/tsgo`                    | 0.74.4               | Effect language service for TS 7, and Effect rules for oxlint |
+| `oxlint` + `oxlint-tsgolint`      | 1.95.0 / 7.0.2009    | Type-aware linting                                            |
+| `oxfmt`                           | 0.80.0               | Formatting                                                    |
+| `vitest` + `@effect/vitest`       | 5.1.2 / 4.2.0        | Tests                                                         |
+| `@effect/doctest`                 | 4.2.0                | Runs the examples in the library's JSDoc as tests             |
+| `alchemy` + `@alchemy.run/github` | 2.0.0-beta.88        | Release stack                                                 |
+| `oxlint-plugin-effect`            | 0.32.4               | Community Effect lint rules (tests, error handling)           |
+| `effect-oxlint`                   | 0.5.1                | What the repo's own lint rules are written with               |
+| `oxc-parser`                      | 0.164.0              | What those rules and the suppression list read files with     |
+| `lefthook`                        | 2.2.4                | Pre-commit gate                                               |
+| Bun                               | 1.4.5                | Package manager and script runner                             |
 
 Node: the published packages support Node `>=22.19`. Development uses Bun; tsc, oxlint and vitest
 still run on Node underneath, and CI's `check` uses Node 24 (`.nvmrc`) so `npm publish` can use

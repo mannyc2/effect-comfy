@@ -15,9 +15,10 @@
  *
  * @since 0.0.6
  */
-import { Array, Codegen, Option, Predicate, Record, Tuple } from "effect"
+import { Array, Predicate, Record } from "effect"
 import { InputSpec, type InputSlot, type NodeSpec } from "../workflow/NodeSpec.ts"
-import { type ComboSpec, fieldSlots, isFileList, literal, nodeSlots, propertyKey } from "./internal/nodeModule.ts"
+import { declarationFile, type Member } from "./internal/declarationFile.ts"
+import { type ComboSpec, fieldSlots, isFileList, literal, nodeSlots } from "./internal/nodeModule.ts"
 
 /**
  * A declaration file, and the node classes it has names for.
@@ -30,52 +31,30 @@ export interface Generated {
   readonly classTypes: ReadonlyArray<string>
 }
 
-const { code, docComment, indent, join } = Codegen
+// The names of a loader's files.
+const fileNames = (combo: ComboSpec): ReadonlyArray<string> =>
+  combo.upload === undefined && isFileList(combo)
+    ? Array.dedupe(Array.filter(combo.options, (choice) => Predicate.isString(choice)))
+    : []
 
-type Fragment = Codegen.Fragment
-
-const property = (name: string, type: Fragment): Fragment => code`${propertyKey(name)}:${type}`
-
-// ` { ... }` with a member per line, or nothing when there is none.
-const block = (members: ReadonlyArray<Fragment>): Option.Option<Fragment> =>
-  Array.isReadonlyArrayNonEmpty(members)
-    ? Option.some(
-        code` {\n  ${join(
-          Array.map(members, (member) => indent(member)),
-          "\n  "
-        )}\n}`
-      )
-    : Option.none()
-
-// The names of a loader's files, as a union with a name per line.
-const fileNames = (combo: ComboSpec): Option.Option<Fragment> => {
-  const names = Array.dedupe(Array.filter(combo.options, (choice) => Predicate.isString(choice)))
-  return combo.upload === undefined && isFileList(combo) && Array.isReadonlyArrayNonEmpty(names)
-    ? Option.some(
-        code`\n  | ${Array.join(
-          Array.map(names, (name) => literal(name)),
-          "\n  | "
-        )}`
-      )
-    : Option.none()
-}
-
-// The inputs that list files, by name, with the fields of a DynamicGroup's rows
-// under it.
-const inputNames = (slots: ReadonlyArray<InputSlot>): Option.Option<Fragment> =>
-  block(
-    Array.getSomes(
-      Array.map(slots, ({ name, spec }) =>
-        Option.map(
-          InputSpec.guards.Combo(spec)
-            ? fileNames(spec)
-            : InputSpec.guards.DynamicGroup(spec)
-              ? inputNames(fieldSlots(spec))
-              : Option.none(),
-          (names) => property(name, names)
+// The inputs that list files, each with a union that has a name per line, or
+// with the fields of a DynamicGroup's rows that do.
+const inputNames = (slots: ReadonlyArray<InputSlot>): ReadonlyArray<Member> =>
+  Array.filter(
+    Array.map(slots, ({ name, spec }): Member => {
+      if (InputSpec.guards.DynamicGroup(spec)) {
+        return { name, type: inputNames(fieldSlots(spec)) }
+      }
+      const names = InputSpec.guards.Combo(spec) ? fileNames(spec) : []
+      return {
+        name,
+        type: Array.join(
+          Array.map(names, (file) => `\n  | ${literal(file)}`),
+          ""
         )
-      )
-    )
+      }
+    }),
+    ({ type }) => type.length > 0
   )
 
 /**
@@ -103,22 +82,21 @@ const inputNames = (slots: ReadonlyArray<InputSlot>): Option.Option<Fragment> =>
  * @category writing
  */
 export const generate = (specs: Readonly<Record<string, NodeSpec>>): Generated => {
-  const classes = Array.getSomes(
-    Array.map(Record.values(specs), (spec) =>
-      Option.map(inputNames(nodeSlots(spec)), (names) => Tuple.make(spec.classType, property(spec.classType, names)))
-    )
+  const classes = Array.filter(
+    Array.map(Record.values(specs), (spec) => ({ name: spec.classType, type: inputNames(nodeSlots(spec)) })),
+    ({ type }) => type.length > 0
   )
-  const module = new Codegen.Module()
-  module.add(
-    code`declare module "effect-comfy/graph" {\n  interface ModelNames${indent(
-      Option.getOrElse(block(Array.map(classes, ([, names]) => names)), () => code` {}`)
-    )}\n}`
-  )
-  module.add(code`export {}`)
-  const header = docComment([
-    "The model names of a ComfyUI server, written by `comfy models` for the editor",
-    "to suggest. Everything compiles the same without this file. Do not commit it:",
-    "the names are those of the files on that server."
-  ])
-  return { source: `${header}\n${module.print()}`, classTypes: Array.map(classes, ([classType]) => classType) }
+  return {
+    source: declarationFile({
+      header: [
+        "The model names of a ComfyUI server, written by `comfy models` for the editor",
+        "to suggest. Everything compiles the same without this file. Do not commit it:",
+        "the names are those of the files on that server."
+      ],
+      module: "effect-comfy/graph",
+      name: "ModelNames",
+      members: classes
+    }),
+    classTypes: Array.map(classes, ({ name }) => name)
+  }
 }

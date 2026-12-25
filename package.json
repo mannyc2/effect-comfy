@@ -54,6 +54,7 @@
     "oxlint-plugin-effect": "0.32.4",
     "oxlint-tsgolint": "7.0.2009",
     "typescript": "7.0.2",
+    "typescript-7.1": "npm:typescript@7.1.2",
     "vitest": "5.1.2"
   },
   "engines": {

@@ -81,6 +81,9 @@ const readBytes = (file: string) => Effect.flatMap(FileSystem.FileSystem, (fs) =
 
 const texts = (lines: ReadonlyArray<unknown>) => Array.filter(lines, (line) => Predicate.isString(line))
 const stdout = Effect.map(TestConsole.logLines, (lines) => texts(lines))
+// A size in which the text of the sample can be read, and so nothing is said of that.
+const readable = ["--size", "og", "--scale", "1"]
+
 const stderr = Effect.map(TestConsole.errorLines, (lines) => texts(lines))
 
 // A picture that a workflow made, 64 by 48 pixels as far as its header says.
@@ -181,7 +184,7 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
   it.effect("draws a workflow with the definitions ComfyUI has, and prints the image's name", () =>
     Effect.gen(function* () {
       const file = yield* writeFiles({ "sampler.json": Samples.txt2imgEditor })
-      yield* draw([file("sampler.json"), "--out", file("out/sampler.png"), "--size", "480x300"])
+      yield* draw([file("sampler.json"), "--out", file("out/sampler.png"), ...readable])
       assert.deepStrictEqual(yield* stdout, [file("out/sampler.png")])
       assert.deepStrictEqual(yield* stderr, [])
       const { workflow } = yield* PngMetadata.textChunks(yield* readBytes(file("out/sampler.png")))
@@ -265,6 +268,76 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
         yield* refusal(offline([file("prompt.json"), "--out", file("b.svg")])),
         /prompt\.json: This is in the API format, .* Missing: .*KSampler.*pass --object-info/
       )
+    })
+  )
+
+  it.effect("draws an overview when the size asked for leaves the text too small to read, and says so", () =>
+    Effect.gen(function* () {
+      const file = yield* writeFiles({ "sampler.json": Samples.txt2imgEditor })
+      const { spawner } = yield* FakeClipboard.make({ osascript: 0 })
+      const drawn = Effect.fnUntraced(function* (
+        args: ReadonlyArray<string>,
+        config: Readonly<Record<string, string>> = {}
+      ) {
+        const before = (yield* stderr).length
+        yield* withConfig(config)(draw([file("sampler.json"), "--out", file("a.svg"), ...args])).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner)
+        )
+        const svg = yield* readText(file("a.svg"))
+        assert.strictEqual(String.includes(svg, ">sampler_name<"), !String.includes(svg, ">20 steps \u{b7} cfg 8<"))
+        return { said: Array.drop(yield* stderr, before), isOverview: !String.includes(svg, ">sampler_name<") }
+      })
+      const small = ["--size", "480x300"]
+      // Once, also for two images.
+      const { isOverview, said } = yield* drawn([...small, "--copy"])
+      assert.isTrue(isOverview)
+      const [why, ...rest] = said
+      assert.match(
+        why ?? "",
+        /^The text of the nodes would be about [2-6] pixels high at this size, .* --look nodes2 draws them whole\.$/
+      )
+      assert.deepStrictEqual(rest, ["The image is on the clipboard."])
+      // A look that was asked for stays, and so do the places of the workflow, where tiles would be as small.
+      const kept = [
+        yield* drawn([...small, "--look", "nodes2"]),
+        yield* drawn(small, { COMFY_DRAW_LOOK: "nodes2" }),
+        yield* drawn([...small, "--layout", "saved"])
+      ]
+      assert.deepStrictEqual(
+        Array.map(kept, (each) => each.isOverview),
+        [false, false, false]
+      )
+      const [asked, set, saved] = Array.map(kept, (each) => Array.join(each.said, "\n"))
+      assert.match(
+        asked ?? "",
+        /^The text of the nodes is about [2-6] pixels high at this size\. .*, --look overview draws/
+      )
+      assert.strictEqual(set, asked)
+      assert.include(saved, "--layout tidy --look overview draws")
+      assert.deepStrictEqual(yield* drawn([...small, "--look", "overview"]), { said: [], isOverview: true })
+      // Without a size, the picture is as large as the nodes need.
+      assert.deepStrictEqual(yield* drawn([]), { said: [], isOverview: false })
+    })
+  )
+
+  it.effect("draws the nodes whole when tiles would be no larger, as in a workflow too large to lay out", () =>
+    Effect.gen(function* () {
+      const nodes = Array.makeBy(1001, (index) => ({
+        id: index + 1,
+        type: "VAEDecode",
+        pos: [(index % 40) * 400, Math.floor(index / 40) * 200],
+        size: [200, 60]
+      }))
+      const file = yield* writeFiles({ "large.json": { nodes, links: [] } })
+      const sized = [file("large.json"), "--out", file("a.svg"), "--size", "og"]
+      for (const args of [[], ["--look", "nodes2"], ["--layout", "saved"]]) {
+        yield* draw([...sized, ...args])
+      }
+      const said =
+        "The text of the nodes is about 1 pixel high at this size. --only and --subgraph draw a part of the workflow."
+      assert.deepStrictEqual(yield* stderr, [said, said, said])
+      // Tiles have only the sockets with a link.
+      assert.include(yield* readText(file("a.svg")), ">samples<")
     })
   )
 
@@ -441,7 +514,7 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
         yield* draw([file("sampler.json"), "--out", file("a.svg"), ...args])
         return yield* readText(file("a.svg"))
       })
-      yield* draw([file("sampler.json"), "--out", file("cat.png"), "--size", "480x300"])
+      yield* draw([file("sampler.json"), "--out", file("cat.png"), ...readable])
       const shown = ["--picture", `9=${file("cat.png")}`]
       assert.isTrue(hasPictureBehind(yield* drawn(...shown)))
       assert.isFalse(hasPictureBehind(yield* drawn()))
@@ -568,7 +641,11 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
       yield* draw([file("sampler.json"), "--out", file("a.png"), "--transparent", "--scale", "0.5"])
       yield* draw([file("sampler.json"), "--out", file("b.png"), "--transparent", "--scale", "1"])
       const [width = 0, height = 0] = yield* sizeOf("a.png")
-      assert.deepStrictEqual(yield* sizeOf("b.png"), [2 * width, 2 * height])
+      const [wide = 0, high = 0] = yield* sizeOf("b.png")
+      // Half of an odd size is a whole number of pixels too.
+      assert.closeTo(wide, 2 * width, 1)
+      assert.closeTo(high, 2 * height, 1)
+      assert.isAbove(height, 0)
       yield* draw([file("sampler.json"), "--out", file("a.svg"), "--transparent"])
       yield* draw([file("sampler.json"), "--out", file("b.svg"), "--bare"])
       assert.notInclude(yield* readText(file("a.svg")), Theme.dark.canvas)
@@ -629,7 +706,7 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
         ["--backdrop", "#fff,blue", backdrops],
         ["--backdrop", "toString", backdrops],
         ["--padding", "-1", "a number, 0 or more"],
-        ["--look", "nodes3", '"nodes2" | "classic"'],
+        ["--look", "nodes3", '"nodes2" | "classic" | "overview"'],
         ["--layout", "neat", '"tidy" | "steps" | "rows" | "cards" | "saved"']
       ] as const) {
         assert.deepStrictEqual(yield* wrongFlag(draw([file("sampler.json"), flag, value])), [
@@ -644,7 +721,7 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
       const fs = yield* FileSystem.FileSystem
       const file = yield* writeFiles({ "sampler.json": Samples.txt2imgEditor })
       const { copies, spawner } = yield* FakeClipboard.make({ [program]: 0 })
-      yield* draw([file("sampler.json"), "--copy", "--size", "480x300"]).pipe(
+      yield* draw([file("sampler.json"), "--copy", ...readable]).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner)
       )
       const [copy, ...others] = yield* copies
@@ -663,7 +740,7 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
     Effect.gen(function* () {
       const file = yield* writeFiles({ "sampler.json": Samples.txt2imgEditor })
       const { copies, spawner } = yield* FakeClipboard.make({ "wl-copy": 1, xclip: 0 })
-      yield* draw([file("sampler.json"), "--copy", "--out", file("a.svg"), "--size", "480x300"]).pipe(
+      yield* draw([file("sampler.json"), "--copy", "--out", file("a.svg"), ...readable]).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner)
       )
       assert.deepStrictEqual(
@@ -679,7 +756,7 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
     Effect.gen(function* () {
       const file = yield* writeFiles({ "sampler.json": Samples.txt2imgEditor })
       const { spawner } = yield* FakeClipboard.make({ xclip: 1 })
-      const error = yield* draw([file("sampler.json"), "--copy", "--size", "480x300"]).pipe(
+      const error = yield* draw([file("sampler.json"), "--copy", ...readable]).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.flip
       )
@@ -695,7 +772,7 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
       const file = yield* writeFiles({ "sampler.json": Samples.txt2imgEditor })
       const first = yield* FakeClipboard.make({ "wl-copy": "hang", xclip: 0 })
       const fallback = yield* Effect.forkChild(
-        draw([file("sampler.json"), "--copy", "--size", "480x300"]).pipe(
+        draw([file("sampler.json"), "--copy", ...readable]).pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, first.spawner)
         )
       )
@@ -708,7 +785,7 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
       )
       const second = yield* FakeClipboard.make({ "wl-copy": "hang" })
       const failing = yield* Effect.forkChild(
-        draw([file("sampler.json"), "--copy", "--size", "480x300"]).pipe(
+        draw([file("sampler.json"), "--copy", ...readable]).pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, second.spawner),
           Effect.flip
         )
@@ -897,7 +974,7 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
   it.effect("makes images that the other commands read their workflow from", () =>
     Effect.gen(function* () {
       const file = yield* writeFiles({ "sampler.json": Samples.txt2imgEditor })
-      yield* draw([file("sampler.json"), "--out", file("a.png"), "--size", "480x300"])
+      yield* draw([file("sampler.json"), "--out", file("a.png"), ...readable])
       yield* comfy(["convert", file("sampler.json")])
       yield* comfy(["convert", file("a.png")])
       const [, fromFile, fromImage] = yield* stdout

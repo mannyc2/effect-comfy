@@ -37,9 +37,18 @@ export * as ModelCodegen from "./ModelCodegen.ts"
 export * as NodeCodegen from "./NodeCodegen.ts"
 
 /**
- * The model names an editor suggests, which `comfy models` adds a server's to.
- * Exported as it is, and not under a name of its own, because a declaration
- * file can add to an interface only where a module exports it directly.
+ * Writes the workflows saved in a server, with the inputs of each, as a
+ * declaration file.
+ *
+ * @since 0.0.8
+ */
+export * as SavedWorkflowCodegen from "./SavedWorkflowCodegen.ts"
+
+/**
+ * The model names an editor suggests, which `comfy models` and the content
+ * mapper of `effect-comfy-cli` add a server's to. Exported as it is, and not
+ * under a name of its own, because a declaration file can add to an interface
+ * only where a module exports it directly.
  *
  * @since 0.0.6
  */

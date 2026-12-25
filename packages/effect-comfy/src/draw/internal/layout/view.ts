@@ -75,7 +75,8 @@ const layNode = (node: Node, links: ReadonlyArray<Link>, { painter, pen, theme }
     Array.map(sockets, (socket) => Option.map(socket, ({ y }) => y - box.y))
   return {
     part: {
-      id: node.id,
+      // Apart from the ids of groups and ports, whatever a file calls its nodes.
+      id: `node ${node.id}`,
       kind: isPanel(node) ? "Whole" : "Node",
       width: box.width,
       height: box.height,
@@ -156,7 +157,7 @@ const labeled = (links: ReadonlyArray<Link>): ReadonlyArray<Link> => {
 export const laidOut = (given: WorkflowView, style: Style, room: Room): WorkflowView => {
   const view = style.labels ? { ...given, links: labeled(given.links) } : given
   const laid = new Map(Array.map(view.nodes, (node) => [node, layNode(node, view.links, room)] as const))
-  const nodeOf = lookup(Array.map(Array.fromIterable(laid.values()), (each) => [each.part.id, each] as const))
+  const nodeOf = lookup(Array.map(Array.fromIterable(laid), ([node, each]) => [node.id, each] as const))
   const links = Array.getSomes(
     Array.map(
       Array.filter(view.links, ({ from, hidden, to }) => (style.labels || !hidden) && from.nodeId !== to.nodeId),

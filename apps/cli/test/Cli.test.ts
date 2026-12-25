@@ -37,6 +37,7 @@ import { FakeComfy, Samples } from "effect-comfy/testing"
 import { GraphCodegen, NodeCodegen } from "effect-comfy/graph"
 import { ApiWorkflow, EditorWorkflow, NodeSpec, Template } from "effect-comfy/workflow"
 import * as Cli from "../src/Cli.ts"
+import * as Client from "../src/internal/client.ts"
 import { ReadonlyTemplates, readonlyTemplates } from "../src/commands/mcp.ts"
 import { exposed, MissingToken, missingToken } from "../src/commands/serve.ts"
 import { environment } from "../src/internal/gitIgnore.ts"
@@ -71,9 +72,9 @@ const comfy = Cli.run({
 const configured = Cli.run({
   version: "0.0.0",
   server,
-  client: Cli.layerClient,
-  logClient: Cli.layerLogClient,
-  connection: Cli.layerConnection
+  client: Client.layerClient,
+  logClient: Client.layerLogClient,
+  connection: Client.layerConnection
 })
 
 const withConfig = (config: Record<string, string>) =>
@@ -1465,10 +1466,10 @@ const statsThrough = (config: Record<string, string>) =>
     return line ?? ""
   })
 
-// `Cli.layerClient` and `Cli.layerConnection` call ComfyUI with `fetch`.
+// `Client.layerClient` and `Client.layerConnection` call ComfyUI with `fetch`.
 layer(Layer.mergeAll(Fake, FetchHttpClient.layer, NodeServices.layer, TestConsole.layer, SecureRandom.layerWebCrypto), {
   buildPerTest: true
-})("Cli.layerClient and Cli.layerConnection", (it) => {
+})("Client.layerClient and Client.layerConnection", (it) => {
   it.effect("mcp --readonly refuses workflow templates without reading files or connecting", () =>
     Effect.gen(function* () {
       const error = yield* configured(["mcp", "--readonly", "draw.json"]).pipe(
