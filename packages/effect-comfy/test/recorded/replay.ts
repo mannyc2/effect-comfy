@@ -149,9 +149,11 @@ const responseOf = (recorded: Recording.Exchange): Response => {
   return new Response(text, { status, headers: contentType === undefined ? {} : { "content-type": contentType } })
 }
 
-const routeOf = (method: string, url: string) => `${method} ${Array.headNonEmpty(String.split(url, "?"))}`
+const routeOf = (method: string, url: string) =>
+  `${method} ${String.replace(Array.headNonEmpty(String.split(url, "?")), /^\/api(?=\/)/, "")}`
 
-// ComfyUI as it answered `recorded`, to a client that asks the same route.
+// ComfyUI as it answered `recorded`, to a client that asks the same route. The
+// recorder asked for some without `/api`, and ComfyUI answers those the same.
 const answering = (recorded: Recording.Exchange) =>
   HttpClient.make((request) => {
     const asked = routeOf(request.method, new URL(request.url).pathname)

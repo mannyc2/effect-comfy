@@ -7,55 +7,62 @@ A [ComfyUI](https://github.com/comfyanonymous/ComfyUI) client built on [Effect](
 ## Install
 
 ```sh
-npm install effect-comfy effect
-# or: bun add effect-comfy effect
+npm install effect-comfy effect @effect/platform-node
+npm pkg set type=module
+# or: bun add effect-comfy effect @effect/platform-node
 ```
 
-`effect` (4.2.0 or newer in the 4.x line) is a peer dependency.
+`effect` (4.2.0 or newer in the 4.x line) is a peer dependency. `@effect/platform-node` gives a
+program in Node or Bun its files and its WebSocket; one for the browser does not need it.
+`npm pkg set type=module` says that your files use `import`: `npm init` writes the opposite, `commonjs`,
+and Node then refuses them.
 
 ## Usage
 
-`ComfyClient` is one function for every ComfyUI operation in `ComfyRpcs`. `Run` queues a workflow
-(in ComfyUI's API format) and streams its progress until it succeeds or fails.
+Export a workflow from ComfyUI (_File > Export_) as `workflow.json`, put this beside it as `main.ts`, and run
+`node main.ts` (or `bun main.ts`). It runs the workflow and saves the images it makes:
 
 ```ts
-import { NodeRuntime, NodeSocket } from "@effect/platform-node"
-import { Console, Effect, Layer, Stream } from "effect"
+import { NodeRuntime, NodeServices, NodeSocket } from "@effect/platform-node"
+import { Console, Effect, FileSystem, Layer, Path, Schema, Stream } from "effect"
 import { FetchHttpClient } from "effect/http"
-import { ComfyClient } from "effect-comfy"
+import { ComfyClient, ComfySchema } from "effect-comfy"
 
-declare const workflow: Record<string, unknown>
+const WorkflowFile = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
 
 const program = Effect.gen(function* () {
   const comfy = yield* ComfyClient.ComfyClient
-  yield* Console.log(yield* comfy("GetSystemStats"))
-  yield* comfy("Run", { workflow }).pipe(Stream.runForEach(Console.log))
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const workflow = yield* Schema.decodeEffect(WorkflowFile)(yield* fs.readFileString("workflow.json"))
+  const source = ComfySchema.TemplateSource.cases.Inline.make({ workflow })
+  const events = comfy("RunTemplate", { source }).pipe(Stream.tap((event) => Console.log(event._tag)))
+  const outputs = yield* ComfySchema.outputsOf(events)
+  for (const image of ComfySchema.imagesOf(outputs)) {
+    // ComfyUI names the file: keep its last part, so a name with a folder in it lands here too.
+    yield* fs.writeFile(path.basename(image.filename), yield* comfy("GetImage", image))
+  }
 })
 
 const Comfy = ComfyClient.layer({ baseUrl: new URL("http://127.0.0.1:8188") }).pipe(
   Layer.provide([FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor])
 )
 
-program.pipe(Effect.provide(Comfy), NodeRuntime.runMain)
+program.pipe(Effect.provide([Comfy, NodeServices.layer]), NodeRuntime.runMain)
 ```
 
-`Run` streams a run's events and ends when the prompt does. Stopping the stream early, by
-interrupting it or taking fewer events, takes the prompt it queued off ComfyUI's queue or interrupts
+`ComfyClient` is one function for every ComfyUI operation in `ComfyRpcs`: `comfy("GetSystemStats")`,
+`comfy("GetQueue")` and so on. The later examples here leave out the imports and the layers.
+
+**ComfyUI writes two formats.** _File > Export_ gives the editor's, which _Save_ keeps too, and
+_File > Export (API)_ the one ComfyUI runs.
+`RunTemplate` takes both, and can set inputs by name. `Run` and `QueuePrompt` take the API format
+alone, and send it as it is; for the editor's they fail with a `PromptValidationError` that says so.
+
+`Run` and `RunTemplate` stream a run's events and end when the prompt does. Stopping the stream early,
+by interrupting it or taking fewer events, takes the prompt it queued off ComfyUI's queue or interrupts
 it; a prompt it found under the caller's `promptId` is left alone. `WatchPrompt` follows a prompt
-without owning it. To get the images:
-
-```ts
-const saveImages = Effect.gen(function* () {
-  const comfy = yield* ComfyClient.ComfyClient
-  const fs = yield* FileSystem.FileSystem
-  const path = yield* Path.Path
-  const outputs = yield* ComfySchema.outputsOf(comfy("Run", { workflow }))
-  for (const image of ComfySchema.imagesOf(outputs)) {
-    // ComfyUI names the file: keep its last part, so a name with a folder in it lands here too.
-    yield* fs.writeFile(path.basename(image.filename), yield* comfy("GetImage", image))
-  }
-})
-```
+without owning it.
 
 `ComfySchema.randomPromptId` makes a prompt id to pass to `Run` or `QueuePrompt` before queueing.
 

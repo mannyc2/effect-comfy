@@ -2,7 +2,7 @@
  * Per-backend health & load monitor backed by `FiberMap<BackendId>`.
  *
  * Combines:
- * 1. Periodic jittered HTTP reconciliation (`GET /queue` + `GET /system_stats`)
+ * 1. Periodic jittered HTTP reconciliation (`GET /api/queue` + `GET /api/system_stats`)
  *    bounded by `healthCheckTimeout`, running through any attached
  *    `CircuitBreaker` so open circuits skip probes until `openDuration` elapses
  *    and then recover automatically via `HalfOpen` probes.

@@ -113,7 +113,7 @@ const nextLooks = (times: number) =>
 const timesAsked = (requests: Queue.Queue<string>) =>
   Effect.map(
     Queue.clear(requests),
-    (asked) => Array.filter(asked, (each) => String.endsWith(each, "/object_info")).length
+    (asked) => Array.filter(asked, (each) => String.endsWith(each, "/api/object_info")).length
   )
 
 const Opened = Schema.Struct({
@@ -136,7 +136,7 @@ const typescript = Effect.fnUntraced(function* (environment: Readonly<Record<str
   const held = yield* Queue.unbounded<"4 minutes" | "40 seconds">()
   const answerTo = Effect.fnUntraced(function* (request: HttpClientRequest.HttpClientRequest) {
     const boot = yield* Ref.get(bootId)
-    return Option.isSome(boot) && String.endsWith(request.url, "/features")
+    return Option.isSome(boot) && String.endsWith(request.url, "/api/features")
       ? HttpClientResponse.fromWeb(request, Response.json({ server_boot_id: boot.value }))
       : yield* http.execute(request)
   })
@@ -144,7 +144,7 @@ const typescript = Effect.fnUntraced(function* (environment: Readonly<Record<str
   const slowAnswerTo = Effect.fnUntraced(function* (request: HttpClientRequest.HttpClientRequest) {
     const { arrayBuffer, status } = yield* answerTo(request)
     const answer = new Response(yield* arrayBuffer, { status })
-    const time = String.endsWith(request.url, "/object_info") ? "4 minutes" : "40 seconds"
+    const time = String.endsWith(request.url, "/api/object_info") ? "4 minutes" : "40 seconds"
     yield* Queue.offer(held, time)
     return yield* Effect.delay(Effect.succeed(HttpClientResponse.fromWeb(request, answer)), time)
   })
@@ -161,7 +161,7 @@ const typescript = Effect.fnUntraced(function* (environment: Readonly<Record<str
               answers: answerTo(request),
               "is slow": slowAnswerTo(request),
               hangs: Effect.never,
-              "lists no nodes": String.endsWith(request.url, "/object_info")
+              "lists no nodes": String.endsWith(request.url, "/api/object_info")
                 ? Effect.succeed(HttpClientResponse.fromWeb(request, new Response("too large", { status: 502 })))
                 : answerTo(request),
               refuses: Effect.fail(
@@ -261,7 +261,7 @@ layer(Env)("LiveTypes", (it) => {
       const http = HttpClient.transform(yield* HttpClient.HttpClient, (answer, request) =>
         Effect.gen(function* () {
           const isKept =
-            String.includes(request.url, "/object_info/") &&
+            String.includes(request.url, "/api/object_info/") &&
             (yield* Clock.currentTimeMillis) < Duration.toMillis(Duration.fromInputUnsafe(kept))
           const { status, text } = yield* answer
           const known = '"v1-5-pruned-emaonly.safetensors"'
@@ -302,7 +302,7 @@ layer(Env)("LiveTypes", (it) => {
       yield* Ref.set(comfyui, "answers")
       yield* Queue.clear(requests)
       yield* TestClock.adjust("10 seconds")
-      yield* Effect.repeat(Queue.take(requests), { until: (asked) => String.endsWith(asked, "/object_info") })
+      yield* Effect.repeat(Queue.take(requests), { until: (asked) => String.endsWith(asked, "/api/object_info") })
     })
   )
 
@@ -310,7 +310,7 @@ layer(Env)("LiveTypes", (it) => {
     Effect.gen(function* () {
       const { bootId, open, requests, stamps } = yield* typescript()
       const askedForEverything = Effect.map(Queue.clear(requests), (asked) =>
-        Array.some(asked, (each) => String.endsWith(each, "/object_info"))
+        Array.some(asked, (each) => String.endsWith(each, "/api/object_info"))
       )
       const look = Effect.andThen(nextLook, lookEnds)
       yield* Ref.set(bootId, Option.some("first"))

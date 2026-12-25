@@ -831,7 +831,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
       const rejecting = Layer.succeed(
         HttpClient.HttpClient,
         HttpClient.make((request) =>
-          request.method === "POST" && new URL(request.url).pathname === "/prompt"
+          request.method === "POST" && new URL(request.url).pathname === "/api/prompt"
             ? Effect.succeed(
                 HttpClientResponse.fromWeb(
                   request,
@@ -1326,7 +1326,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
           HttpClient.make((request) =>
             Effect.gen(function* () {
               const isGpu0 = String.includes(request.url, b0.connection.baseUrl.host)
-              const isGpu0Prompt = isGpu0 && String.includes(request.url, "/prompt")
+              const isGpu0Prompt = isGpu0 && String.includes(request.url, "/api/prompt")
               if (MutableRef.get(cutGpu0) && isGpu0) {
                 return yield* new HttpClientError.HttpClientError({
                   reason: new HttpClientError.TransportError({ request, description: "gpu-0 disconnected" })

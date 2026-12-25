@@ -57,11 +57,11 @@ const toldIn = (text: string, at: number, isHeard: boolean): Option.Option<Seen>
   )
 
 const questionOf = (method: string, path: string): Option.Option<Question> =>
-  method === "POST" && path === "/prompt"
+  method === "POST" && path === "/api/prompt"
     ? Option.some("run")
-    : path === "/queue" || String.startsWith(path, "/history/")
+    : path === "/api/queue" || String.startsWith(path, "/api/history/")
       ? Option.some("find")
-      : String.startsWith(path, "/view")
+      : String.startsWith(path, "/api/view")
         ? Option.some("fetch")
         : Option.none()
 
@@ -72,7 +72,7 @@ const readQueue = Schema.decodeUnknownOption(Queue)
 
 /** Every run has a ComfyUI of its own, so what is in its queue is the program's prompt. */
 const placeIn = (path: string, text: string): Place | undefined =>
-  path === "/queue"
+  path === "/api/queue"
     ? Option.getOrUndefined(
         Option.map(readQueue(text), (queue) =>
           queue.queue_running.length > 0 ? "runs" : queue.queue_pending.length > 0 ? "waits" : undefined

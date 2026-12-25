@@ -256,7 +256,7 @@ layer(NodeSocket.layerWebSocketConstructor)("PoolLifecycle", (it) => {
       const joining = yield* Effect.forkChild(
         PoolLifecycle.join(gpu1, { connection: { baseUrl: pool.b.baseUrl } }).pipe(Effect.provide(pool.context))
       )
-      yield* pool.untilGets(pool.b.baseUrl, "/object_info", 1)
+      yield* pool.untilGets(pool.b.baseUrl, "/api/object_info", 1)
       yield* Fiber.interrupt(joining)
       assert.deepStrictEqual(yield* pool.backends.ids, [])
     }).pipe(Effect.scoped)
@@ -290,7 +290,7 @@ layer(NodeSocket.layerWebSocketConstructor)("PoolLifecycle", (it) => {
       const older = yield* Effect.forkChild(
         PoolLifecycle.join(gpu1, { connection: { baseUrl: pool.b.baseUrl } }).pipe(Effect.provide(pool.context))
       )
-      yield* pool.untilGets(pool.b.baseUrl, "/object_info", 1)
+      yield* pool.untilGets(pool.b.baseUrl, "/api/object_info", 1)
       yield* pool.dynamic.register(gpu1, { connection: { baseUrl: pool.a.baseUrl } })
       yield* Fiber.interrupt(older)
       assert.deepStrictEqual(yield* pool.backends.ids, [gpu1])
@@ -314,8 +314,8 @@ layer(NodeSocket.layerWebSocketConstructor)("PoolLifecycle", (it) => {
       yield* pool.hold(pool.a.baseUrl)
       const probing = yield* Effect.forkChild(pool.backends.probe(gpu0))
       const asking = yield* Effect.forkChild(pool.backends.refreshCapabilities(gpu0))
-      yield* pool.untilGets(pool.a.baseUrl, "/queue", 1)
-      yield* pool.untilGets(pool.a.baseUrl, "/object_info", 1)
+      yield* pool.untilGets(pool.a.baseUrl, "/api/queue", 1)
+      yield* pool.untilGets(pool.a.baseUrl, "/api/object_info", 1)
       const registering = yield* Effect.forkChild(
         pool.dynamic.register(gpu0, { connection: { baseUrl: pool.b.baseUrl } })
       )
@@ -343,7 +343,7 @@ layer(NodeSocket.layerWebSocketConstructor)("PoolLifecycle", (it) => {
       yield* pool.hold(pool.a.baseUrl)
       const routed = yield* Effect.forkChild(client("GetObjectInfo", {}))
       const pinned = yield* Effect.forkChild(client("GetObjectInfo", {}).pipe(PoolRouting.withBackend(gpu0)))
-      yield* pool.untilGets(pool.a.baseUrl, "/object_info", 2)
+      yield* pool.untilGets(pool.a.baseUrl, "/api/object_info", 2)
       const registering = yield* Effect.forkChild(
         pool.dynamic.register(gpu0, { connection: { baseUrl: pool.b.baseUrl } })
       )
@@ -363,7 +363,7 @@ layer(NodeSocket.layerWebSocketConstructor)("PoolLifecycle", (it) => {
   it.effect("leaves the pool without a backend that lists its classes but fails its health probe", () =>
     Effect.gen(function* () {
       const pool = yield* makePool
-      yield* pool.refuse(pool.a.baseUrl, "/queue")
+      yield* pool.refuse(pool.a.baseUrl, "/api/queue")
       const joining = yield* Effect.forkChild(
         Effect.flip(
           PoolLifecycle.join(
@@ -478,12 +478,12 @@ layer(NodeSocket.layerWebSocketConstructor)("PoolLifecycle", (it) => {
           handle.procedures.QueuePrompt({ workflow: workflow("Busy") })
         )
       )
-      const reads = yield* pool.getsOf(pool.a.baseUrl, "/queue")
+      const reads = yield* pool.getsOf(pool.a.baseUrl, "/api/queue")
       // Less than `checkAfter`, so no read of the queue is due before the deadline.
       const draining = yield* Effect.forkChild(
         Effect.flip(PoolLifecycle.drainWhenIdle(gpu0, { timeout: "4 seconds" }).pipe(Effect.provide(pool.context)))
       )
-      yield* pool.untilGets(pool.a.baseUrl, "/queue", reads + 1)
+      yield* pool.untilGets(pool.a.baseUrl, "/api/queue", reads + 1)
       yield* listening(pool.a.fake)
       // A change to the queue makes the drain read it again, once it has the first read.
       yield* Effect.scoped(
@@ -491,7 +491,7 @@ layer(NodeSocket.layerWebSocketConstructor)("PoolLifecycle", (it) => {
           handle.procedures.QueuePrompt({ workflow: workflow("Waits") })
         )
       )
-      yield* pool.untilGets(pool.a.baseUrl, "/queue", reads + 2)
+      yield* pool.untilGets(pool.a.baseUrl, "/api/queue", reads + 2)
       yield* TestClock.adjust("4 seconds")
       const error = expectError(PoolLifecycle.BackendNotIdle, yield* Fiber.join(draining))
       assert.strictEqual(error.inFlight, 0)

@@ -110,35 +110,38 @@ Caveats:
 
 ## Mapping ComfyUI onto an RpcGroup
 
-ComfyUI's API (also served under `/api/...`):
+Each address is the one under `/api`. ComfyUI answers most of them without it too, logs a warning since
+0.50.0 when it is asked that way, and says it will remove those. Three
+are asked as they are: `/internal/logs/...` and the gallery's files under `/templates/...`, which have no
+copy under `/api`, and `/ws`, which ComfyUI says stays where it is.
 
-| ComfyUI                                          | Procedure                                                                              | Notes                                                                       |
-| ------------------------------------------------ | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| `GET /system_stats`                              | `GetSystemStats`                                                                       |                                                                             |
-| `GET /features`                                  | `GetFeatures` → `ServerFeatures`                                                       | every flag, those it does not type as they come                             |
-| `GET /node_replacements`                         | `GetNodeReplacements` → `NodeReplacements`                                             | 404 (an older ComfyUI) → `{}`; unreadable entries left out                  |
-| `GET /object_info`, `/object_info/{class}`       | `GetObjectInfo({ nodeClass? })`                                                        | big; MCP should get a summarised variant                                    |
-| `GET /models`, `/models/{folder}`, `/embeddings` | `ListModelFolders`, `ListModels({ folder })`, `ListEmbeddings`                         |                                                                             |
-| `GET /view_metadata/{folder}?filename`           | `GetModelMetadata({ folder, filename })` → `ModelMetadata`                             | 404 → `ModelMetadataNotFound`, which the folder's listing tells apart       |
-| `POST /prompt`                                   | `QueuePrompt({ workflow, front?, promptId? })`                                         | 400 → `PromptValidationError`; outputs it leaves out → `Queued.nodeErrors`  |
-| `GET /prompt`                                    | `GetQueueRemaining`                                                                    |                                                                             |
-| `GET /queue`, `POST /queue {delete \| clear}`    | `GetQueue`, `CancelQueued({ promptIds })`, `ClearQueue`                                |                                                                             |
-| `POST /interrupt`                                | `Interrupt({ promptId })`, or `Interrupt({ any: true })` for whatever runs             | `Tool.Destructive`                                                          |
-| `POST /free`                                     | `FreeMemory({ unloadModels?, freeMemory? })`                                           |                                                                             |
-| `GET /history`, `/history/{id}`, `POST /history` | `GetHistory({ promptId?, maxItems? })`, `DeleteHistory`, `ClearHistory`                |                                                                             |
-| `GET /view?filename&subfolder&type`              | `GetImage(ImageRef)` → `Uint8Array`                                                    | JSON carries it as base64; `RpcSerialization.layerSchemaBinary` avoids that |
-| `GET /view?filename&subfolder&type`              | `GetImageStream(ImageRef)` → stream of `Uint8Array`                                    | chunks of at most 64 KiB; stopping the stream closes the request            |
-| `POST /upload/image`                             | `UploadImage({ image, filename, subfolder?, type?, overwrite? })` → `ImageRef`         | multipart on the ComfyUI side; `UploadStream` takes the bytes as a stream   |
-| `GET`, `POST /api/assets`                        | `ListAssets({ tagsAll?, nameContains?, sortBy?, limit?, after?, ... })`, `UploadAsset` | needs `--enable-assets`; upload is multipart                                |
-| `GET`, `PUT`, `DELETE /api/assets/{id}`          | `GetAsset`, `UpdateAsset({ id, name?, userMetadata?, previewId? })`, `DeleteAsset`     | deleting leaves the file on disk                                            |
-| `GET /api/assets/{id}/content`                   | `GetAssetContent({ id })`, `GetAssetContentStream({ id })`                             | as `GetImage` and `GetImageStream`                                          |
-| `HEAD /api/assets/hash/{hash}`                   | `HasAssetHash({ hash })` → `boolean`                                                   | 404 → `false`                                                               |
-| `POST /api/assets/from-hash`                     | `CreateAssetFromHash({ hash, name?, tags?, ... })`                                     | needs `--enable-asset-hashing` too; a miss → `AssetBlobNotFound`            |
-| `GET /api/tags`                                  | `ListAssetTags({ prefix?, includeUnused?, sortBy?, limit?, offset? })`                 |                                                                             |
-| `GET /api/assets/tags/refine`                    | `RefineAssetTags({ tagsAll?, tagsAny?, tagsNone?, nameContains?, limit? })`            | tag counts on matching assets, most used first                              |
-| `POST`, `DELETE /api/assets/{id}/tags`           | `AddAssetTags({ id, tags })`, `RemoveAssetTags({ id, tags })`                          |                                                                             |
-| `WS /ws?clientId=`                               | `Run` and `Events` streams, below                                                      |                                                                             |
-| `PATCH /internal/logs/subscribe`, `logs` (WS)    | `SubscribeLogs({ backlog? })` → stream of `LogEntry`                                   | `GET /internal/logs/raw` first with `backlog`; ComfyUI's own frontend's     |
+| ComfyUI                                                      | Procedure                                                                              | Notes                                                                       |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `GET /api/system_stats`                                      | `GetSystemStats`                                                                       |                                                                             |
+| `GET /api/features`                                          | `GetFeatures` → `ServerFeatures`                                                       | every flag, those it does not type as they come                             |
+| `GET /api/node_replacements`                                 | `GetNodeReplacements` → `NodeReplacements`                                             | 404 (an older ComfyUI) → `{}`; unreadable entries left out                  |
+| `GET /api/object_info`, `/api/object_info/{class}`           | `GetObjectInfo({ nodeClass? })`                                                        | big; MCP should get a summarised variant                                    |
+| `GET /api/models`, `/api/models/{folder}`, `/api/embeddings` | `ListModelFolders`, `ListModels({ folder })`, `ListEmbeddings`                         |                                                                             |
+| `GET /api/view_metadata/{folder}?filename`                   | `GetModelMetadata({ folder, filename })` → `ModelMetadata`                             | 404 → `ModelMetadataNotFound`, which the folder's listing tells apart       |
+| `POST /api/prompt`                                           | `QueuePrompt({ workflow, front?, promptId? })`                                         | 400 → `PromptValidationError`; outputs it leaves out → `Queued.nodeErrors`  |
+| `GET /api/prompt`                                            | `GetQueueRemaining`                                                                    |                                                                             |
+| `GET /api/queue`, `POST /api/queue {delete \| clear}`        | `GetQueue`, `CancelQueued({ promptIds })`, `ClearQueue`                                |                                                                             |
+| `POST /api/interrupt`                                        | `Interrupt({ promptId })`, or `Interrupt({ any: true })` for whatever runs             | `Tool.Destructive`                                                          |
+| `POST /api/free`                                             | `FreeMemory({ unloadModels?, freeMemory? })`                                           |                                                                             |
+| `GET /api/history`, `/api/history/{id}`, `POST /api/history` | `GetHistory({ promptId?, maxItems? })`, `DeleteHistory`, `ClearHistory`                |                                                                             |
+| `GET /api/view?filename&subfolder&type`                      | `GetImage(ImageRef)` → `Uint8Array`                                                    | JSON carries it as base64; `RpcSerialization.layerSchemaBinary` avoids that |
+| `GET /api/view?filename&subfolder&type`                      | `GetImageStream(ImageRef)` → stream of `Uint8Array`                                    | chunks of at most 64 KiB; stopping the stream closes the request            |
+| `POST /api/upload/image`                                     | `UploadImage({ image, filename, subfolder?, type?, overwrite? })` → `ImageRef`         | multipart on the ComfyUI side; `UploadStream` takes the bytes as a stream   |
+| `GET`, `POST /api/assets`                                    | `ListAssets({ tagsAll?, nameContains?, sortBy?, limit?, after?, ... })`, `UploadAsset` | needs `--enable-assets`; upload is multipart                                |
+| `GET`, `PUT`, `DELETE /api/assets/{id}`                      | `GetAsset`, `UpdateAsset({ id, name?, userMetadata?, previewId? })`, `DeleteAsset`     | deleting leaves the file on disk                                            |
+| `GET /api/assets/{id}/content`                               | `GetAssetContent({ id })`, `GetAssetContentStream({ id })`                             | as `GetImage` and `GetImageStream`                                          |
+| `HEAD /api/assets/hash/{hash}`                               | `HasAssetHash({ hash })` → `boolean`                                                   | 404 → `false`                                                               |
+| `POST /api/assets/from-hash`                                 | `CreateAssetFromHash({ hash, name?, tags?, ... })`                                     | needs `--enable-asset-hashing` too; a miss → `AssetBlobNotFound`            |
+| `GET /api/tags`                                              | `ListAssetTags({ prefix?, includeUnused?, sortBy?, limit?, offset? })`                 |                                                                             |
+| `GET /api/assets/tags/refine`                                | `RefineAssetTags({ tagsAll?, tagsAny?, tagsNone?, nameContains?, limit? })`            | tag counts on matching assets, most used first                              |
+| `POST`, `DELETE /api/assets/{id}/tags`                       | `AddAssetTags({ id, tags })`, `RemoveAssetTags({ id, tags })`                          |                                                                             |
+| `WS /ws?clientId=`                                           | `Run` and `Events` streams, below                                                      |                                                                             |
+| `PATCH /internal/logs/subscribe`, `logs` (WS)                | `SubscribeLogs({ backlog? })` → stream of `LogEntry`                                   | `GET /internal/logs/raw` first with `backlog`; ComfyUI's own frontend's     |
 
 ### Streaming progress
 
@@ -206,7 +209,7 @@ How the handlers do it:
   again, so that a ComfyUI that stops when nobody is connected can stop.
   ComfyUI's socket has no heartbeat and sends nothing while its queue is still, so a socket a
   tunnel, proxy or NAT dropped without closing would stay `Connected`. Once the socket has said
-  nothing for `probeAfter` (30 s; `false` turns it off), the connection reads `GET /prompt`, which
+  nothing for `probeAfter` (30 s; `false` turns it off), the connection reads `GET /api/prompt`, which
   gives the queue as the `status` message does, and every `probeAfter` while the silence lasts. It
   ends the socket, as Effect's `RpcClient` ends one whose pings go unanswered, and reconnects at
   once when ComfyUI does not answer within `connectTimeout` (or answers 408, 429 or 5xx), or when
@@ -257,8 +260,8 @@ How the handlers do it:
   out, an issue that is not an object is dropped, and `extra_info` keys other than ComfyUI's own
   are kept under their names.
 - `Run` owns only the prompt it queues itself, from the moment it posts it: when its stream stops
-  before the prompt ends, a finalizer takes the prompt off the queue (`POST /queue` with `delete`)
-  or, once it runs, interrupts it (`POST /interrupt` with its `prompt_id`). A prompt it found under
+  before the prompt ends, a finalizer takes the prompt off the queue (`POST /api/queue` with `delete`)
+  or, once it runs, interrupts it (`POST /api/interrupt` with its `prompt_id`). A prompt it found under
   the caller's id (another client's, or an earlier `Run`'s) is never cancelled, nor is anything
   while it is still looking the id up. A stream that failed because ComfyUI stopped answering
   leaves its prompt on the server only when the caller can find it again, by the caller's own id
@@ -272,7 +275,7 @@ How the handlers do it:
   handlers as a reference (`CallerGone`); in process nothing tells the two apart, so every
   interrupt cancels.
 - ComfyUI sends a prompt's events only to the socket whose client id queued it, so `Run` sends the
-  connection's client id with `POST /prompt`. It subscribes and drops stale events _before_ the
+  connection's client id with `POST /api/prompt`. It subscribes and drops stale events _before_ the
   POST, so no event of the new prompt is lost and none of an older one is mistaken for it.
 - The prompt id is chosen before sending, so a POST whose answer is lost is retried only after
   checking the queue and the history for that id: the workflow is queued once. A caller's own
@@ -338,13 +341,13 @@ as the only holder, so the pool copies the file again where the workflow runs.
 
 `ComfyUploads` deliberately stays on `UploadImage` and Web Crypto SHA-256 rather than switching to
 or auto-selecting the Assets API. In ComfyUI 0.48.0 both `--enable-assets` and
-`--enable-asset-hashing` are off by default, `GET /features` does not advertise hashing (and fails
+`--enable-asset-hashing` are off by default, `GET /api/features` does not advertise hashing (and fails
 with `BackendRequired` on a multi-backend pool), and workflow loaders such as `LoadImage` take a
 file path rather than an asset id or BLAKE3 hash. Even with assets enabled, `POST /api/assets`
 cannot replace `ComfyUploads`: it takes no `subfolder`, omits `preview_url` (leaving
 `ComfySchema.assetFile` `None`) for non-previewable MIME types (such as `.exr` or `.gz`) or bytes
 already stored under `models/`, and keeps bytes already in `output/` as `type: "output"`, which a
-`storage: "local"` pool refuses to replicate across backends. `POST /upload/image` always produces a
+`storage: "local"` pool refuses to replicate across backends. `POST /api/upload/image` always produces a
 loadable `input` `ImageRef`, skips disk rewrites on matching bytes, registers an asset automatically
 when `--enable-assets` is on, and uses native Web Crypto SHA-256 without bundling pure-JS BLAKE3.
 
@@ -359,7 +362,7 @@ and opt-in `healthEndpoints` on `ComfyHost`):
   - `ComfyBackends` builds one `Layer.fresh` bundle per validated `BackendId` inside a `LayerMap` (isolating
     each backend's `ComfyConnection`, `clientId`, WebSocket, and `specCache` while sharing platform services
     and a bounded live preview store), runs per-backend `FiberMap` monitors combining live WebSocket `Status`
-    events with jittered `GET /queue` and `GET /system_stats` probes, and tracks health, circuit state,
+    events with jittered `GET /api/queue` and `GET /api/system_stats` probes, and tracks health, circuit state,
     draining, and `inFlight` slots via `TxSubscriptionRef`.
   - `ComfyRouter` ranks eligible backends in preference order via pluggable layers (`layerLeastLoaded` with
     optional Power of Two Choices, smooth weighted `layerRoundRobin` over `TxRef`, `layerConsistentHash`,
@@ -369,7 +372,7 @@ and opt-in `healthEndpoints` on `ComfyHost`):
     layer provided to `ComfyBackends`) classifies only transient failures (`ComfyError.isTransient`, ignoring
     user workflow errors) and pairs with `ExecutionPlan` (`Effect.withExecutionPlan` /
     `Stream.withExecutionPlan({ preventFallbackOnPartialStream: true })`) for safe read failover and strictly
-    pre-dispatch write failover (never failing over after an outcome-unknown `POST /prompt` failure). A node
+    pre-dispatch write failover (never failing over after an outcome-unknown `POST /api/prompt` failure). A node
     class whose definition fails is a workflow error too: ComfyUI answers 500 for it each time, but it counts as
     missing (`internal/nodeClasses.ts`), so `GetObjectInfo` for that class and a run of a template go on to a
     backend that has it, and the first one stays in use. When no backend has the class and one did not
@@ -387,7 +390,7 @@ and opt-in `healthEndpoints` on `ComfyHost`):
   - Under `storage: "local"`, uploads travel with the writes that load them. A write goes where the router
     puts it, as any other does; before it is queued on a backend (the first candidate, or each one failover
     moves to), every upload it loads that the backend lacks is copied there from a backend holding it: `GET
-    /view` from the holder, then `POST /upload/image` under the same subfolder and name with `overwrite`, at
+    /view` from the holder, then `POST /api/upload/image` under the same subfolder and name with `overwrite`, at
     most four files at a time (`internal/replicate.ts`). The directory then records both backends. A keyed
     gate on `ComfyBackends` (`copyGate`, file and target) makes concurrent writes needing one file on one
     backend copy it once, and a later write finds it recorded and copies nothing. A copy that fails is a
@@ -566,7 +569,7 @@ Effect UI helper):
    - Alchemy leaves streams out of the tools. We keep progress notifications, because `Run` is the
      operation people want.
 6. **Retry-safe writes.** A Domain command carries a client-made id, and a failure whose outcome is
-   unknown returns that id so the retry can't apply the write twice. ComfyUI's `POST /prompt` now
+   unknown returns that id so the retry can't apply the write twice. ComfyUI's `POST /api/prompt` now
    takes a client-chosen `prompt_id` (a lowercase UUID, in `server.py` on ComfyUI's main branch).
    So `QueuePrompt` should take an optional `promptId` that the client fills from `Random`. After
    an unknown outcome, look for that id in the queue and history before posting again.
@@ -674,7 +677,7 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   preview when it names one, and `CreateAssetFromHash` to one that has the bytes.
 - `src/UploadStream.ts`: uploads whose bytes come as a `Stream`. Effect RPC sends a payload as one
   message, so no call through a host or pool can stream one. `UploadStream.direct` streams the file
-  to `POST /upload/image` over a `ComfyConnection` as `multipart/form-data` (written by
+  to `POST /api/upload/image` over a `ComfyConnection` as `multipart/form-data` (written by
   `internal/multipart.ts` as `fetch` encodes a form, so a name gets the escapes it would get there),
   holding one chunk at a time; it needs a runtime that streams request bodies (Node, Bun, Deno; not a
   browser, since Chrome streams them only over HTTP/2). `UploadStream.buffered` collects the stream
@@ -770,7 +773,7 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   auth-gated `GET /images/:filename` (proxying `/view` with `channel`) and
   `GET /previews/:promptId` (serving the latest cached preview per prompt), which take the
   bearer token or the session cookie. With `healthEndpoints: true`, `/readyz` reports whether
-  ComfyUI answered `GET /system_stats` (checked at most every five seconds, one check at a time)
+  ComfyUI answered `GET /api/system_stats` (checked at most every five seconds, one check at a time)
   and its WebSocket has not given up since it last connected; a socket that gave up is reopened
   when ComfyUI answers, and the host is ready again once it connects. `/healthz` runs no check.
 - `src/RunSse.ts`: a run's progress as server-sent events, for an app server on `effect/http` that
@@ -785,7 +788,7 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   carry no ComfyUI error body and no Python traceback. `test/RunSse.test.ts` serves it on Node's server
   over `FakeComfy` and reads it with the HTTP client.
 - `src/ComfyLifecycle.ts`: a ComfyUI that starts and stops with its machine. `waitUntilReady` asks for
-  `GET /object_info` at once, then every `interval`, until ComfyUI answers with the node classes given,
+  `GET /api/object_info` at once, then every `interval`, until ComfyUI answers with the node classes given,
   for at most `timeout` (then `NotReady`, with the last check's error or the classes the answer
   lacked). ComfyUI 0.46.4's `main.py` loads every node, custom nodes included, before it listens, so a
   ComfyUI that answers has its nodes, and a class missing from the answer is a custom node that failed
@@ -931,11 +934,11 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `send`, as a real socket's events never fire inside the call that caused them. `layerWith` and
   `layerClientWith` take `Options`: the `/object_info`, `/models` (with `modelMetadata`, what
   `/view_metadata` serves), `/system_stats`, `/features` and `/node_replacements` to answer, the
-  `files` its folders start with, whether the Assets API is on (`assets`, `assetHashing`), and `onPrompt`, which decides each prompt's `Outcome` as `POST /prompt`
+  `files` its folders start with, whether the Assets API is on (`assets`, `assetHashing`), and `onPrompt`, which decides each prompt's `Outcome` as `POST /api/prompt`
   validates it: `Reject` is that request's 400 with ComfyUI's validation report, while `Succeed`,
   `Fail` and `Interrupt` play when the prompt runs (progress steps, previews, outputs, files
   `/view` serves), and `Default` leaves it to the class types in the workflow. As ComfyUI 0.46.4's
-  `LoadImage`, `LoadAudio`, `LoadVideo`, `LoadLatent` and `Load3D` do, `POST /prompt` refuses a
+  `LoadImage`, `LoadAudio`, `LoadVideo`, `LoadLatent` and `Load3D` do, `POST /api/prompt` refuses a
   workflow whose loaders name a file it lacks (`internal/fileLoaders.ts`; queuing it with the report
   when some output is still valid), after replacing the classes ComfyUI renamed
   (`internal/replaceNodes.ts`); a prompt runs the nodes its valid outputs need. It keeps a log as ComfyUI's
@@ -945,7 +948,7 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   the terminal's size the first time, dropping one with no socket open, as `TerminalService` does. Its
   Assets API (`internal/assetRoutes.ts` over `internal/assetStore.ts`) keeps ComfyUI 0.48.0's records in
   memory, with real BLAKE3 digests (`internal/blake3.ts`), and makes an asset of each file a run writes;
-  `POST /prompt` writes `got prompt` first, and `Fake.log` writes any line. `Fake` lists the
+  `POST /api/prompt` writes `got prompt` first, and `Fake.log` writes any line. `Fake` lists the
   workflows it queued (`submittedWorkflows`), the files uploaded (`uploads`,
   `clearUploads`) and the client ids subscribed to the log (`logSubscribers`). `test/testing/FakeComfy.test.ts` runs each outcome over TCP and in memory and
   checks the two hear the same events and keep the same history. `src/testing/Samples.ts` holds

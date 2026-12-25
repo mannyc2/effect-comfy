@@ -178,7 +178,7 @@ layer(ReactiveEnv, { buildPerTest: true })("Reactivity and Events", (it) => {
       const cut = ComfyConnection.ComfyConnection.of({
         ...base,
         http: HttpClient.transform(base.http, (effect, request) =>
-          request.method === "POST" && String.endsWith(request.url, "/prompt")
+          request.method === "POST" && String.endsWith(request.url, "/api/prompt")
             ? Effect.andThen(Effect.andThen(effect, Deferred.succeed(accepted, undefined)), Effect.never)
             : effect
         )
@@ -242,7 +242,7 @@ layer(ReactiveEnv, { buildPerTest: true })("Reactivity and Events", (it) => {
       const traced = ComfyConnection.ComfyConnection.of({
         ...base,
         http: HttpClient.transform(base.http, (effect, request) =>
-          String.endsWith(request.url, "/interrupt")
+          String.endsWith(request.url, "/api/interrupt")
             ? Effect.tap(effect, () =>
                 Effect.sync(() => {
                   MutableRef.update(trace, (items) => [...items, "interrupt:done"])

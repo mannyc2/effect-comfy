@@ -1,6 +1,6 @@
 /**
  * A server's node classes, asked for one at a time with
- * `GET /object_info/{class}`.
+ * `GET /api/object_info/{class}`.
  *
  * ComfyUI answers 500 each time it is asked about a class whose definition
  * fails, and leaves that class out when it is asked about all of them. Such a
@@ -57,12 +57,12 @@ export const layer: Layer.Layer<NodeClasses, never, ComfyConnection | ComfyHttp>
 
     // The names of all classes whose definition works.
     const working = yield* Cache.makeWith(
-      (_all: "all") => Effect.map(getJson("/object_info", ClassNames), (info) => Record.keys(info)),
+      (_all: "all") => Effect.map(getJson("/api/object_info", ClassNames), (info) => Record.keys(info)),
       { capacity: 1, timeToLive: (exit) => timeToLive(exit) }
     )
     const askFor = (classType: string) =>
       Effect.catchIf(
-        getJson(`/object_info/${pathPart(classType)}`, NodeSpec.ObjectInfo),
+        getJson(`/api/object_info/${pathPart(classType)}`, NodeSpec.ObjectInfo),
         ({ status }) => status === 500,
         (error) =>
           Effect.flatMap(Cache.get(working, "all"), (names) =>

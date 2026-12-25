@@ -8,9 +8,11 @@ import { Array, Effect, Schema, Stream } from "effect"
 import type { Reactivity } from "effect/reactivity"
 import type { Rpc, RpcGroup } from "effect/rpc"
 import type { ComfyConnection } from "../ComfyConnection.ts"
+import { PromptValidationError } from "../ComfyError.ts"
 import { ServerEvent } from "../ComfyEvents.ts"
 import { type ComfyRpcs, ReactivityKeys } from "../ComfyRpcs.ts"
 import { type AssetId, type NodeReplacements, RunEvent, SystemStats } from "../ComfySchema.ts"
+import type { ApiWorkflow } from "../workflow/ApiWorkflow.ts"
 import * as EditorWorkflow from "../workflow/EditorWorkflow.ts"
 import { ObjectInfo } from "../workflow/NodeSpec.ts"
 import * as Template from "../workflow/Template.ts"
@@ -29,6 +31,19 @@ import * as Wire from "./wire.ts"
 const isPreview = ServerEvent.isAnyOf(["Preview", "UnlabeledPreview"])
 
 const Names = Schema.Array(Schema.String)
+
+// ComfyUI answers a workflow as its editor saves it with a bare 500, which
+// reads as a server in trouble that another try might find well.
+const editorFormat = new PromptValidationError({
+  errorType: "editor_format",
+  message:
+    "This workflow is as ComfyUI's editor saves it, and this call takes ComfyUI's API format. Run the file with RunTemplate, which takes both, turn it into the API format with EditorWorkflow.toApi, or export it from ComfyUI with File > Export (API)",
+  nodeErrors: {}
+})
+
+// Asked before anything else, so a ComfyUI that is started when needed is not
+// started for it.
+const inApiFormat = (workflow: ApiWorkflow) => (EditorWorkflow.isEditorFormat(workflow) ? editorFormat : Effect.void)
 
 /**
  * Direct in-fiber call signature for one `Rpc` definition: takes the decoded
@@ -119,15 +134,16 @@ export const makeProcedures = (services: BackendServices): BackendProcedures => 
   const storing = mutating([ReactivityKeys.objectInfo, ReactivityKeys.assets, ReactivityKeys.assetTags])
 
   return {
-    GetSystemStats: () => getJson("/system_stats", SystemStats),
-    GetFeatures: () => getJson("/features", RawServerFeatures),
+    GetSystemStats: () => getJson("/api/system_stats", SystemStats),
+    GetFeatures: () => getJson("/api/features", RawServerFeatures),
     GetObjectInfo: ({ nodeClass }) =>
-      nodeClass === undefined ? getJson("/object_info", ObjectInfo) : nodeClasses.definitionOf(nodeClass),
+      nodeClass === undefined ? getJson("/api/object_info", ObjectInfo) : nodeClasses.definitionOf(nodeClass),
     SearchNodes: (options) =>
-      Effect.map(getJson("/object_info", ObjectInfo), (info) => Wire.searchNodes(info, options)),
-    SuggestNodes: (asked) => Effect.flatMap(getJson("/object_info", ObjectInfo), (info) => suggestNodes(info, asked)),
+      Effect.map(getJson("/api/object_info", ObjectInfo), (info) => Wire.searchNodes(info, options)),
+    SuggestNodes: (asked) =>
+      Effect.flatMap(getJson("/api/object_info", ObjectInfo), (info) => suggestNodes(info, asked)),
     GetNodeReplacements: () =>
-      getJson("/node_replacements", Wire.RawNodeReplacements).pipe(
+      getJson("/api/node_replacements", Wire.RawNodeReplacements).pipe(
         Effect.map((raw) => Wire.toNodeReplacements(raw)),
         // A server older than node replacements has no such route, and
         // replaces no class in the prompts it is sent.
@@ -136,9 +152,9 @@ export const makeProcedures = (services: BackendServices): BackendProcedures => 
           () => Effect.succeed<NodeReplacements>({})
         )
       ),
-    ListModelFolders: () => getJson("/models", Names),
+    ListModelFolders: () => getJson("/api/models", Names),
     ListModels: ({ folder }) =>
-      getJson(`/models/${ComfyHttp.pathPart(folder)}`, Names).pipe(
+      getJson(`/api/models/${ComfyHttp.pathPart(folder)}`, Names).pipe(
         Effect.catchTag("ComfyRequestError", (error) =>
           ComfyHttp.errorByStatus(error, {
             404: () => ComfyHttp.errorStatus(404, `ComfyUI has no model folder named "${folder}"`, error.body)
@@ -146,29 +162,40 @@ export const makeProcedures = (services: BackendServices): BackendProcedures => 
         )
       ),
     GetModelMetadata: (model) => files.modelMetadata(model),
-    ListEmbeddings: () => getJson("/embeddings", Names),
-    QueuePrompt: (queueing) => prompts.queuePrompt(queueing).pipe(mutating([ReactivityKeys.queue])),
+    ListEmbeddings: () => getJson("/api/embeddings", Names),
+    QueuePrompt: (queueing) =>
+      Effect.andThen(inApiFormat(queueing.workflow), prompts.queuePrompt(queueing)).pipe(
+        mutating([ReactivityKeys.queue])
+      ),
     GetQueue: () => prompts.queue,
-    CancelQueued: ({ promptIds }) => postJson("/queue", { delete: promptIds }).pipe(mutating([ReactivityKeys.queue])),
-    ClearQueue: () => postJson("/queue", { clear: true }).pipe(mutating([ReactivityKeys.queue])),
+    CancelQueued: ({ promptIds }) =>
+      postJson("/api/queue", { delete: promptIds }).pipe(mutating([ReactivityKeys.queue])),
+    ClearQueue: () => postJson("/api/queue", { clear: true }).pipe(mutating([ReactivityKeys.queue])),
     Interrupt: ({ promptId }) =>
-      postJson("/interrupt", { prompt_id: promptId }).pipe(mutating([ReactivityKeys.queue, ReactivityKeys.history])),
+      postJson("/api/interrupt", { prompt_id: promptId }).pipe(
+        mutating([ReactivityKeys.queue, ReactivityKeys.history])
+      ),
     FreeMemory: ({ freeMemory, unloadModels }) =>
-      postJson("/free", { unload_models: unloadModels ?? true, free_memory: freeMemory ?? true }).pipe(
+      postJson("/api/free", { unload_models: unloadModels ?? true, free_memory: freeMemory ?? true }).pipe(
         mutating([ReactivityKeys.systemStats, ReactivityKeys.vram])
       ),
     GetHistory: (options) => prompts.history(options),
     ListJobs: (options) => prompts.listJobs(options),
     GetJob: ({ promptId }) => prompts.getJob(promptId),
     DeleteHistory: ({ promptIds }) =>
-      postJson("/history", { delete: promptIds }).pipe(mutating([ReactivityKeys.history])),
-    ClearHistory: () => postJson("/history", { clear: true }).pipe(mutating([ReactivityKeys.history])),
+      postJson("/api/history", { delete: promptIds }).pipe(mutating([ReactivityKeys.history])),
+    ClearHistory: () => postJson("/api/history", { clear: true }).pipe(mutating([ReactivityKeys.history])),
     GetImage: (ref) => files.image(ref),
     GetImageStream: (ref) => files.imageStream(ref),
     UploadImage: (uploading) => files.upload(uploading).pipe(storing),
     UploadMask: (uploading) => files.uploadMask(uploading).pipe(storing),
     Run: ({ extraData, workflow, ...queueing }) =>
-      notifyRun(prompts.run({ ...queueing, prompt: Effect.succeed({ workflow, extraData }) })),
+      Stream.unwrap(
+        Effect.as(
+          inApiFormat(workflow),
+          notifyRun(prompts.run({ ...queueing, prompt: Effect.succeed({ workflow, extraData }) }))
+        )
+      ),
     WatchPrompt: (watching) => prompts.watch(watching),
     QueueStatus: () => prompts.queueStatus,
     // ComfyUI's log reaches the connection while a `SubscribeLogs` runs on

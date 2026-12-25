@@ -26,7 +26,9 @@ const watched = Effect.fnUntraced(function* (options?: { readonly losesAnswer?: 
     )
   const http = HttpClient.transform(connection.http, (answer, request) =>
     Effect.gen(function* () {
-      yield* keep(`${request.method} ${String.split(new URL(request.url).pathname, "/")[1] ?? ""}`)
+      yield* keep(
+        `${request.method} ${String.split(String.replace(new URL(request.url).pathname, /^\/api/, ""), "/")[1] ?? ""}`
+      )
       const response = yield* answer
       return request.method === "POST" && (yield* Ref.getAndSet(loses, false))
         ? yield* new HttpClientError.HttpClientError({

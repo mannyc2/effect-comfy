@@ -147,13 +147,13 @@ export interface PoolOptions {
    */
   readonly idleTimeToLive?: Duration.Input | undefined
   /**
-   * Interval between periodic HTTP reconciliation probes (`GET /queue` and
-   * `GET /system_stats`). Set to `false` to disable periodic HTTP polling.
+   * Interval between periodic HTTP reconciliation probes (`GET /api/queue` and
+   * `GET /api/system_stats`). Set to `false` to disable periodic HTTP polling.
    * Default: `"15 seconds"` in `layer` (`false` in `layerFromConnection`).
    */
   readonly healthCheckInterval?: Duration.Input | false | undefined
   /**
-   * Timeout for each health probe request (`GET /queue` + `GET /system_stats`).
+   * Timeout for each health probe request (`GET /api/queue` + `GET /api/system_stats`).
    * Must be a positive finite duration. Default: `"5 seconds"`.
    */
   readonly healthCheckTimeout?: Duration.Input | undefined

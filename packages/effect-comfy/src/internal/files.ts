@@ -33,7 +33,7 @@ export interface Uploading {
   readonly overwrite?: boolean | undefined
 }
 
-/** A mask image to upload against an existing image on ComfyUI (`POST /upload/mask`). */
+/** A mask image to upload against an existing image on ComfyUI (`POST /api/upload/mask`). */
 export interface UploadingMask extends Uploading {
   readonly originalRef: ImageRef
 }
@@ -136,7 +136,7 @@ export const layer: Layer.Layer<Files, never, ComfyHttp> = Layer.effect(
     const { client, getJson, send } = yield* ComfyHttp
 
     const view = (ref: ImageRequest) =>
-      client.get("/view", {
+      client.get("/api/view", {
         urlParams: {
           filename: ref.filename,
           subfolder: ref.subfolder,
@@ -155,7 +155,7 @@ export const layer: Layer.Layer<Files, never, ComfyHttp> = Layer.effect(
 
     const upload = (uploading: Uploading) =>
       client
-        .post("/upload/image", {
+        .post("/api/upload/image", {
           body: HttpBody.formDataRecord({
             image: new File([uploading.image.slice()], uploading.filename),
             type: uploading.type ?? "input",
@@ -168,7 +168,7 @@ export const layer: Layer.Layer<Files, never, ComfyHttp> = Layer.effect(
     const uploadMask = (uploading: UploadingMask) =>
       Effect.flatMap(Effect.orDie(encodeImageRefJson(uploading.originalRef)), (originalRefJson) =>
         client
-          .post("/upload/mask", {
+          .post("/api/upload/mask", {
             body: HttpBody.formDataRecord({
               image: new File([uploading.image.slice()], uploading.filename),
               original_ref: originalRefJson,
@@ -180,7 +180,7 @@ export const layer: Layer.Layer<Files, never, ComfyHttp> = Layer.effect(
           .pipe(Effect.flatMap((response) => decodeJson(response, Wire.Uploaded)))
       )
 
-    const listWorkflows = getJson("/v2/userdata", Schema.Array(Wire.RawUserFile), { path: "workflows" }).pipe(
+    const listWorkflows = getJson("/api/v2/userdata", Schema.Array(Wire.RawUserFile), { path: "workflows" }).pipe(
       Effect.map((files) => Array.filterMap(files, (file) => Wire.toWorkflowEntry(file))),
       // ComfyUI answers 404 while the user has no workflows folder.
       Effect.catchIf(
@@ -241,7 +241,7 @@ export const layer: Layer.Layer<Files, never, ComfyHttp> = Layer.effect(
     // folder's listing tells which: no folder, no file, or a file without it.
     const missingModelPart = (folder: string, filename: string) =>
       getJson(
-        `/models/${pathPart(Option.getOrElse(Record.get(legacyModelFolders, folder), () => folder))}`,
+        `/api/models/${pathPart(Option.getOrElse(Record.get(legacyModelFolders, folder), () => folder))}`,
         Names
       ).pipe(
         Effect.map((files): ModelMetadataNotFound["missing"] =>
@@ -254,7 +254,7 @@ export const layer: Layer.Layer<Files, never, ComfyHttp> = Layer.effect(
       )
 
     const modelMetadata = ({ filename, folder }: { readonly folder: string; readonly filename: string }) =>
-      getJson(`/view_metadata/${pathPart(folder)}`, ModelMetadata, { filename }).pipe(
+      getJson(`/api/view_metadata/${pathPart(folder)}`, ModelMetadata, { filename }).pipe(
         Effect.catchIf(
           (error) => isNotFound(error),
           () =>

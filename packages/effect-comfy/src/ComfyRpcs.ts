@@ -106,7 +106,7 @@ const WatchErrors = Schema.Union([ComfyRequestError, PromptNotFound, RunFailed, 
 // -----------------------------------------------------------------------------
 
 /**
- * `GET /system_stats`.
+ * `GET /api/system_stats`.
  *
  * @since 0.0.0
  * @category rpcs
@@ -116,7 +116,7 @@ export const GetSystemStats = Rpc.make("GetSystemStats", { success: SystemStats,
   .annotate(Tool.Readonly, true)
 
 /**
- * `GET /features`: the server's feature flags, which differ from one server
+ * `GET /api/features`: the server's feature flags, which differ from one server
  * to the next, so a pool of several asks for a backend to be named.
  *
  * @since 0.0.4
@@ -130,7 +130,7 @@ export const GetFeatures = Rpc.make("GetFeatures", { success: ServerFeatures, er
   .annotate(Tool.Readonly, true)
 
 /**
- * `GET /object_info`, or `/object_info/{nodeClass}` for one node class. The
+ * `GET /api/object_info`, or `/object_info/{nodeClass}` for one node class. The
  * answer is empty when the server does not have that class. Since 0.0.8 it is
  * empty too when the class's definition fails there, for which ComfyUI
  * answers 500 each time, and leaves the class out of the answer for all.
@@ -154,7 +154,7 @@ export const GetObjectInfo = Rpc.make("GetObjectInfo", {
   .annotate(Tool.Readonly, true)
 
 /**
- * Summarizes and filters ComfyUI's node classes (`GET /object_info`) without
+ * Summarizes and filters ComfyUI's node classes (`GET /api/object_info`) without
  * sending the full multi-megabyte schema payload. Use `GetObjectInfo` with a
  * single `nodeClass` to inspect full input specs for a match.
  *
@@ -187,7 +187,7 @@ export const SearchNodes = Rpc.make("SearchNodes", {
 
 /**
  * What to link to a node's inputs and outputs, the likeliest first: the
- * server's classes (`GET /object_info`), ranked as
+ * server's classes (`GET /api/object_info`), ranked as
  * `effect-comfy/workflow`'s `NodeSuggestions` ranks them. Without `input` or
  * `output` it answers for every output, and for every input that has no widget.
  *
@@ -220,7 +220,7 @@ export const SuggestNodes = Rpc.make("SuggestNodes", {
   .annotate(Tool.Readonly, true)
 
 /**
- * `GET /node_replacements`: the classes ComfyUI renamed or retired, and what
+ * `GET /api/node_replacements`: the classes ComfyUI renamed or retired, and what
  * to use instead. A server without the route, older than node replacements,
  * replaces no class, so its answer is empty, not an error; its feature flags
  * (`GetFeatures`) say which it is (`node_replacements`).
@@ -239,7 +239,7 @@ export const GetNodeReplacements = Rpc.make("GetNodeReplacements", {
   .annotate(Tool.Readonly, true)
 
 /**
- * `GET /models`.
+ * `GET /api/models`.
  *
  * @since 0.0.0
  * @category rpcs
@@ -252,7 +252,7 @@ export const ListModelFolders = Rpc.make("ListModelFolders", {
   .annotate(Tool.Readonly, true)
 
 /**
- * `GET /models/{folder}`.
+ * `GET /api/models/{folder}`.
  *
  * @since 0.0.0
  * @category rpcs
@@ -266,7 +266,7 @@ export const ListModels = Rpc.make("ListModels", {
   .annotate(Tool.Readonly, true)
 
 /**
- * `GET /view_metadata/{folder}?filename=`: the `__metadata__` of a
+ * `GET /api/view_metadata/{folder}?filename=`: the `__metadata__` of a
  * `.safetensors` model file's header. ComfyUI answers 404 for every reason it
  * has none; `ModelMetadataNotFound` says which.
  *
@@ -290,7 +290,7 @@ export const GetModelMetadata = Rpc.make("GetModelMetadata", {
   .annotate(Tool.Readonly, true)
 
 /**
- * `GET /embeddings`.
+ * `GET /api/embeddings`.
  *
  * @since 0.0.0
  * @category rpcs
@@ -302,7 +302,7 @@ export const ListEmbeddings = Rpc.make("ListEmbeddings", {
   .annotate(OpenRpc.Description, "List the textual inversion embeddings.")
   .annotate(Tool.Readonly, true)
 
-// Optional `POST /prompt` metadata and scheduling fields shared across QueuePrompt, Run, and RunTemplate.
+// Optional `POST /api/prompt` metadata and scheduling fields shared across QueuePrompt, Run, and RunTemplate.
 const promptOptions = {
   queueNumber: Schema.optional(Schema.Finite).annotate({
     description:
@@ -319,7 +319,7 @@ const promptOptions = {
 }
 
 /**
- * `POST /prompt`.
+ * `POST /api/prompt`.
  *
  * @since 0.0.0
  * @category rpcs
@@ -348,7 +348,7 @@ export const QueuePrompt = Rpc.make("QueuePrompt", {
   .annotate(Tool.Destructive, false)
 
 /**
- * `GET /queue`.
+ * `GET /api/queue`.
  *
  * @since 0.0.0
  * @category rpcs
@@ -358,7 +358,7 @@ export const GetQueue = Rpc.make("GetQueue", { success: Queue, error: ComfyReque
   .annotate(Tool.Readonly, true)
 
 /**
- * `POST /queue { delete }`.
+ * `POST /api/queue { delete }`.
  *
  * @since 0.0.0
  * @category rpcs
@@ -374,7 +374,7 @@ export const CancelQueued = Rpc.make("CancelQueued", {
   .annotate(Tool.Destructive, true)
 
 /**
- * `POST /queue { clear }`.
+ * `POST /api/queue { clear }`.
  *
  * @since 0.0.0
  * @category rpcs
@@ -390,7 +390,7 @@ const otherTarget = Schema.optional(Schema.Never).annotate({ message: "Give eith
 const noTarget = "Give promptId, or any to interrupt whatever runs"
 
 /**
- * `POST /interrupt`: stops the prompt `promptId` if it is the one running, or,
+ * `POST /api/interrupt`: stops the prompt `promptId` if it is the one running, or,
  * with `{ any: true }`, whatever runs, which may be someone else's prompt.
  *
  * @since 0.0.0
@@ -422,7 +422,7 @@ export const Interrupt = Rpc.make("Interrupt", {
   .annotate(Tool.Destructive, true)
 
 /**
- * `POST /free`.
+ * `POST /api/free`.
  *
  * @since 0.0.0
  * @category rpcs
@@ -442,7 +442,7 @@ export const FreeMemory = Rpc.make("FreeMemory", {
   .annotate(Tool.Destructive, true)
 
 /**
- * `GET /history`, or `/history/{promptId}` for one prompt.
+ * `GET /api/history`, or `/history/{promptId}` for one prompt.
  *
  * @since 0.0.0
  * @category rpcs
@@ -519,7 +519,7 @@ export const GetJob = Rpc.make("GetJob", {
   .annotate(Tool.Readonly, true)
 
 /**
- * `POST /history { delete }`. Deleting is a postcondition: ComfyUI skips ids
+ * `POST /api/history { delete }`. Deleting is a postcondition: ComfyUI skips ids
  * it does not have, so a prompt already gone, or deleted twice, is not an
  * error.
  *
@@ -537,7 +537,7 @@ export const DeleteHistory = Rpc.make("DeleteHistory", {
   .annotate(Tool.Destructive, true)
 
 /**
- * `POST /history { clear }`.
+ * `POST /api/history { clear }`.
  *
  * @since 0.0.0
  * @category rpcs
@@ -546,7 +546,7 @@ export const ClearHistory = Rpc.make("ClearHistory", { error: ComfyRequestError 
   .annotate(OpenRpc.Description, "Delete the whole history. Output files stay on disk.")
   .annotate(Tool.Destructive, true)
 
-// What `GET /view` is asked for, the same whether it is read whole or as a stream.
+// What `GET /api/view` is asked for, the same whether it is read whole or as a stream.
 const viewing = {
   filename: Schema.String,
   subfolder: Schema.String,
@@ -562,7 +562,7 @@ const viewing = {
 }
 
 /**
- * `GET /view`.
+ * `GET /api/view`.
  *
  * @since 0.0.0
  * @category rpcs
@@ -576,7 +576,7 @@ export const GetImage = Rpc.make("GetImage", {
   .annotate(Tool.Readonly, true)
 
 /**
- * `GET /view`, as the bytes arrive, for a file too large to hold whole, such
+ * `GET /api/view`, as the bytes arrive, for a file too large to hold whole, such
  * as a video. Each chunk holds at most 64 KiB, whatever the transport gave,
  * so through a host each is one small message, and a host reads from ComfyUI
  * only a few chunks ahead of the caller. Stopping the stream closes the
@@ -599,7 +599,7 @@ export const GetImageStream = Rpc.make("GetImageStream", {
   .annotate(Tool.Readonly, true)
 
 /**
- * `POST /upload/image`.
+ * `POST /api/upload/image`.
  *
  * @since 0.0.0
  * @category rpcs
@@ -622,7 +622,7 @@ export const UploadImage = Rpc.make("UploadImage", {
   .annotate(Tool.Destructive, true)
 
 /**
- * `POST /upload/mask`: ComfyUI stores the original image that `originalRef`
+ * `POST /api/upload/mask`: ComfyUI stores the original image that `originalRef`
  * names, with the mask's alpha. When that original is missing, or of a folder
  * type ComfyUI does not have, it writes nothing and still answers with the
  * reference.
@@ -646,7 +646,7 @@ export const UploadMask = Rpc.make("UploadMask", {
 })
   .annotate(
     OpenRpc.Description,
-    "Upload a mask for an image already on ComfyUI (POST /upload/mask). ComfyUI stores the original image with the mask's alpha, not the mask itself, and returns the stored file reference. When the original is missing or of a folder type ComfyUI does not have, it writes nothing but still answers with the reference, so the reference does not prove the file exists. Without overwrite, a different file with the same name is stored under a new name; with overwrite, it replaces that file."
+    "Upload a mask for an image already on ComfyUI (POST /api/upload/mask). ComfyUI stores the original image with the mask's alpha, not the mask itself, and returns the stored file reference. When the original is missing or of a folder type ComfyUI does not have, it writes nothing but still answers with the reference, so the reference does not prove the file exists. Without overwrite, a different file with the same name is stored under a new name; with overwrite, it replaces that file."
   )
   .annotate(Tool.Destructive, true)
 
@@ -1142,7 +1142,7 @@ const overwrite = Schema.optional(Schema.Boolean).annotate({
 })
 
 /**
- * `GET /v2/userdata?path=workflows`, the workflow files only.
+ * `GET /api/v2/userdata?path=workflows`, the workflow files only.
  *
  * @since 0.0.0
  * @category rpcs
@@ -1155,7 +1155,7 @@ export const ListWorkflows = Rpc.make("ListWorkflows", {
   .annotate(Tool.Readonly, true)
 
 /**
- * `GET /userdata/workflows%2F{path}`.
+ * `GET /api/userdata/workflows%2F{path}`.
  *
  * @since 0.0.0
  * @category rpcs
@@ -1169,7 +1169,7 @@ export const GetWorkflow = Rpc.make("GetWorkflow", {
   .annotate(Tool.Readonly, true)
 
 /**
- * `POST /userdata/workflows%2F{path}?overwrite=`.
+ * `POST /api/userdata/workflows%2F{path}?overwrite=`.
  *
  * @since 0.0.0
  * @category rpcs
@@ -1192,7 +1192,7 @@ export const SaveWorkflow = Rpc.make("SaveWorkflow", {
   .annotate(Tool.Destructive, true)
 
 /**
- * `POST /userdata/workflows%2F{from}/move/workflows%2F{to}?overwrite=`.
+ * `POST /api/userdata/workflows%2F{from}/move/workflows%2F{to}?overwrite=`.
  *
  * @since 0.0.0
  * @category rpcs
@@ -1213,7 +1213,7 @@ export const MoveWorkflow = Rpc.make("MoveWorkflow", {
   .annotate(Tool.Destructive, true)
 
 /**
- * `DELETE /userdata/workflows%2F{path}`. A path with no workflow fails with
+ * `DELETE /api/userdata/workflows%2F{path}`. A path with no workflow fails with
  * `WorkflowNotFound`, also when it was just deleted: a caller who mistyped
  * the path learns that nothing was deleted. Catch it to delete idempotently.
  *

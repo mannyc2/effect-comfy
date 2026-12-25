@@ -433,7 +433,7 @@ layer(PlatformLayer)("Phase 4: dynamic pools, rate limiting, metrics/Prometheus,
       const failObjectInfoHttp = Layer.succeed(
         HttpClient.HttpClient,
         HttpClient.make((request) =>
-          String.includes(request.url, "/object_info")
+          String.includes(request.url, "/api/object_info")
             ? Effect.fail(
                 new HttpClientError.HttpClientError({
                   reason: new HttpClientError.TransportError({ request, description: "object_info timeout" })

@@ -148,7 +148,7 @@ export const LocatePrompt = Rpc.make("LocatePrompt", {
   .annotate(Tool.Readonly, true)
 
 /**
- * Per-backend `GET /system_stats` across the pool. Offline or circuit-open
+ * Per-backend `GET /api/system_stats` across the pool. Offline or circuit-open
  * backends report `Unavailable` rather than failing the whole snapshot.
  *
  * @since 0.0.3

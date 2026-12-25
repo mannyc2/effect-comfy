@@ -363,13 +363,13 @@ def test_on_demand_it_unloads_and_ends_once_nobody_uses_it():
         *("--volume", f"{HERE.parent}:{copy}:ro"),
     )
     with started(options=options, arguments=f"--extra-model-paths-config {copy}/on_demand/paths.yaml") as (it, name):
-        greeting = it.ask("/effect_comfy/greet", {})[1]
+        greeting = it.ask("/api/effect_comfy/greet", {})[1]
         assert (greeting["onDemand"], greeting["stays"]) == (True, True)
         # An open session keeps it, also with nothing to run.
         program = Program(it)
         program.call("ProbeCount", label="a")
         time.sleep(5)
-        assert it.ask("/effect_comfy/greet", {})[1]["stays"]
+        assert it.ask("/api/effect_comfy/greet", {})[1]["stays"]
         program.ask("sessions/close")
         ended = subprocess.run(["docker", "wait", name], capture_output=True, text=True, timeout=30, check=True)
         assert ended.stdout.strip() == "0"

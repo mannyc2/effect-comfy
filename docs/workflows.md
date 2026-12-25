@@ -24,16 +24,16 @@ reading of the code, not something it states.
 - `comfy run workflow.json [--front] [--out dir]` reads the file with
   `Argument.FileSchema(..., ComfyRpcs.Workflow)` and sends it as is. There is no way to change an
   input, so every variation needs its own exported file.
-- An editor-format file (what File → Save writes) also decodes as a `Record`, so it reaches
-  ComfyUI, which rejects it: its top-level keys (`nodes`, `links`, ...) have no `class_type`, so
-  validation fails with `missing_node_type` **(inferred)**.
+- An editor-format file (what File → Save writes) also decodes as a `Record`. ComfyUI fails on it
+  before it validates anything, and answers a bare 500, so `Run` and `QueuePrompt` send none: they fail
+  with a `PromptValidationError` whose `errorType` is `editor_format`. `RunTemplate` takes both formats.
 - `GetObjectInfo` returns `NodeDefinition`s, but `NodeDefinition` keeps each input spec as
   `unknown` and leaves out `input_order`, `python_module` and `output_is_list`.
 - `UploadImage` exists, so a run can upload its own input images.
 
 ## What ComfyUI gives us
 
-### The API format (`POST /prompt`)
+### The API format (`POST /api/prompt`)
 
 ```json
 {
@@ -63,7 +63,7 @@ reading of the code, not something it states.
   write both a `workflow` text chunk (editor format) and a `prompt` chunk (API format). `RunTemplate`
   sends it ("Setting values and running" below).
 
-### Node definitions (`GET /object_info`, `GET /object_info/{class}`)
+### Node definitions (`GET /api/object_info`, `GET /api/object_info/{class}`)
 
 Each class has `input.{required, optional, hidden}`, `input_order`, `output`, `output_name`,
 `output_is_list`, `output_node`, `python_module`, `category`, `display_name`, `description` and a
@@ -105,14 +105,14 @@ model and image files, so the raw response changes whenever someone adds a model
 
 ### User data (`app/user_manager.py`)
 
-| Route                                     | What it does                                                                 |
-| ----------------------------------------- | ---------------------------------------------------------------------------- |
-| `GET /v2/userdata?path=workflows`         | Recursive listing: `[{ name, path, type, size?, modified? }]`, folders first |
-| `GET /userdata?dir=workflows&full_info=…` | Older listing: paths, or `{ path, size, modified, created }`                 |
-| `GET /userdata/{file}`                    | The file, or 404                                                             |
-| `POST /userdata/{file}?overwrite=false`   | Write the raw body atomically; 409 if it exists and `overwrite=false`        |
-| `POST /userdata/{file}/move/{dest}`       | Move; 404 if missing, 409 on conflict                                        |
-| `DELETE /userdata/{file}`                 | 204, or 404                                                                  |
+| Route                                         | What it does                                                                 |
+| --------------------------------------------- | ---------------------------------------------------------------------------- |
+| `GET /api/v2/userdata?path=workflows`         | Recursive listing: `[{ name, path, type, size?, modified? }]`, folders first |
+| `GET /api/userdata?dir=workflows&full_info=…` | Older listing: paths, or `{ path, size, modified, created }`                 |
+| `GET /api/userdata/{file}`                    | The file, or 404                                                             |
+| `POST /api/userdata/{file}?overwrite=false`   | Write the raw body atomically; 409 if it exists and `overwrite=false`        |
+| `POST /api/userdata/{file}/move/{dest}`       | Move; 404 if missing, 409 on conflict                                        |
+| `DELETE /api/userdata/{file}`                 | 204, or 404                                                                  |
 
 - `{file}` is one path segment, so `workflows/a.json` is sent as `workflows%2Fa.json`. The server
   unquotes it, then once more when it still holds a `%` (`user_manager.py`), and refuses paths
@@ -591,7 +591,7 @@ from the saved one (`NodeCodegen.selectClasses`). `--module` then keeps those of
 Only the classes named are written: an input links by type, never by the class of the node it
 reads, so no class needs another. `--check` with the same flags compares just those classes.
 
-ComfyUI answers `GET /object_info/{class}` for a class it lacks with `{}`, so a misspelled class
+ComfyUI answers `GET /api/object_info/{class}` for a class it lacks with `{}`, so a misspelled class
 would otherwise give an empty module. A class the server or the list lacks, or whose definition
 fails there, fails the command with `MissingNodeClasses` before anything is written, naming each with
 the nearest classes by name or display name. A saved list offers every class it has; asked one class
@@ -1084,13 +1084,13 @@ core nodes too.
 
 ### Procedures over user data
 
-| Procedure        | Route                                          | Annotation  | Errors                               |
-| ---------------- | ---------------------------------------------- | ----------- | ------------------------------------ |
-| `ListWorkflows`  | `GET /v2/userdata?path=workflows`              | readonly    | `ComfyRequestError`                  |
-| `GetWorkflow`    | `GET /userdata/workflows%2F{path}`             | readonly    | `WorkflowNotFound`                   |
-| `SaveWorkflow`   | `POST /userdata/workflows%2F{path}?overwrite=` | destructive | `WorkflowExists`                     |
-| `MoveWorkflow`   | `POST /userdata/.../move/...?overwrite=`       | destructive | `WorkflowNotFound`, `WorkflowExists` |
-| `DeleteWorkflow` | `DELETE /userdata/workflows%2F{path}`          | destructive | `WorkflowNotFound`                   |
+| Procedure        | Route                                              | Annotation  | Errors                               |
+| ---------------- | -------------------------------------------------- | ----------- | ------------------------------------ |
+| `ListWorkflows`  | `GET /api/v2/userdata?path=workflows`              | readonly    | `ComfyRequestError`                  |
+| `GetWorkflow`    | `GET /api/userdata/workflows%2F{path}`             | readonly    | `WorkflowNotFound`                   |
+| `SaveWorkflow`   | `POST /api/userdata/workflows%2F{path}?overwrite=` | destructive | `WorkflowExists`                     |
+| `MoveWorkflow`   | `POST /api/userdata/.../move/...?overwrite=`       | destructive | `WorkflowNotFound`, `WorkflowExists` |
+| `DeleteWorkflow` | `DELETE /api/userdata/workflows%2F{path}`          | destructive | `WorkflowNotFound`                   |
 
 - Paths are relative to `workflows/` and encoded as one segment (`/` as `%2F`, `%` as `%25`).
   `WorkflowPath` refuses `..`, absolute paths, files other than `.json`, and hidden files and

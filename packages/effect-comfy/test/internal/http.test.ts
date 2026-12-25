@@ -138,8 +138,8 @@ describe("ComfyHttp", () => {
           return Effect.succeed(HttpClientResponse.fromWeb(request, answer))
         })
       )
-      yield* postJson("/interrupt", {})
-      yield* send(HttpClientRequest.delete("/userdata/workflows%2Fold.json"))
+      yield* postJson("/api/interrupt", {})
+      yield* send(HttpClientRequest.delete("/api/userdata/workflows%2Fold.json"))
       yield* send(HttpClientRequest.post("/empty"))
       assert.deepStrictEqual(
         Array.map(MutableRef.get(answers), (answer) => answer.bodyUsed),

@@ -19,20 +19,20 @@ const idsIn = (prompts: typeof Waiting.Type): ReadonlyArray<string> =>
     Array.map(prompts, ([, id]) => Option.filter(Option.fromUndefinedOr(id), (each) => Predicate.isString(each)))
   )
 
-const history = "/history/"
+const history = "/api/history/"
 
 /** What it asks for, if that is of use to someone who reads along. */
 const askIn = (method: string, path: string, text: string | undefined): Option.Option<Ask> => {
   switch (`${method} ${path}`) {
-    case "GET /queue":
+    case "GET /api/queue":
       return Option.some(Ask.cases.Look.make({}))
-    case "POST /prompt":
+    case "POST /api/prompt":
       return Option.map(promptIn(text), ({ prompt_id: prompt }) => Ask.cases.Run.make({ prompt }))
-    case "POST /interrupt":
+    case "POST /api/interrupt":
       return Option.map(promptIn(text), ({ prompt_id: prompt }) => Ask.cases.Stop.make({ prompt }))
-    case "POST /queue":
+    case "POST /api/queue":
       return Option.map(readCancel(text), ({ delete: prompts }) => Ask.cases.Cancel.make({ prompts }))
-    case "POST /upload/image":
+    case "POST /api/upload/image":
       return Option.some(Ask.cases.Keep.make({}))
     default:
       return method === "GET" && String.startsWith(path, history)

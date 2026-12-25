@@ -25,7 +25,7 @@ export const over = ({ fetch, WebSocket }: Network) => {
       prompt: workflow,
       client_id: id
     })
-    const asked = await fetch(`http://${comfy}/prompt`, {
+    const asked = await fetch(`http://${comfy}/api/prompt`, {
       method: "POST",
       body
     })
@@ -45,7 +45,7 @@ export const over = ({ fetch, WebSocket }: Network) => {
     )
 
     const answer = await fetch(
-      `http://${comfy}/history/${prompt}`
+      `http://${comfy}/api/history/${prompt}`
     )
     const { outputs } = (await answer.json())[prompt]
     const images = Object.values<any>(outputs).flatMap(
@@ -54,7 +54,7 @@ export const over = ({ fetch, WebSocket }: Network) => {
     return Promise.all(
       images.map((image) =>
         fetch(
-          `http://${comfy}/view?${new URLSearchParams(image)}`
+          `http://${comfy}/api/view?${new URLSearchParams(image)}`
         )
       )
     )

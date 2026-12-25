@@ -170,7 +170,7 @@ export class ComfyHttp extends Context.Service<
 >()("effect-comfy/internal/ComfyHttp") {}
 
 // The query parameters that hold a user's file names, tags or searches: those
-// of `GET /view`, then those of `GET /api/assets` and `GET /api/tags` (the
+// of `GET /api/view`, then those of `GET /api/assets` and `GET /api/tags` (the
 // cursor of a listing by name holds a name). Effect's HTTP client records each
 // request's URL on its span, with these redacted.
 const privateParams = ["filename", "subfolder", "name_contains", "tags_all", "tags_any", "tags_none", "after", "prefix"]

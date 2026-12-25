@@ -154,7 +154,7 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool model metadata", (it) =>
 
   it.effect("fails as the backend that could not answer did, when no other has the file", () =>
     Effect.gen(function* () {
-      const { pool } = yield* twoBackends(gpu0Models, gpu1Models, { drop: { backend: 1, path: "/view_metadata" } })
+      const { pool } = yield* twoBackends(gpu0Models, gpu1Models, { drop: { backend: 1, path: "/api/view_metadata" } })
       // gpu-0 has it, whatever gpu-1 does.
       assert.deepStrictEqual(
         yield* pool("GetModelMetadata", { folder: "loras", filename: "ink.safetensors" }),
@@ -234,7 +234,7 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool node suggestions", (it) 
     "come from the other backend when one can't be reached, and fail as it did when no other has the node",
     () =>
       Effect.gen(function* () {
-        const { pool } = yield* twoBackends({}, gpu1Nodes, { drop: { backend: 0, path: "/object_info" } })
+        const { pool } = yield* twoBackends({}, gpu1Nodes, { drop: { backend: 0, path: "/api/object_info" } })
         assert.include(followers(yield* pool("SuggestNodes", { nodeClass: "VAEDecode", limit: 100 })), "Sharpen")
         // gpu-0 might have had it.
         const error = yield* Effect.flip(pool("SuggestNodes", { nodeClass: "Sharpne" }))
@@ -288,7 +288,7 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool streamed downloads", (it
 
   it.effect("fails as the backend that could not answer did, when no other has the file", () =>
     Effect.gen(function* () {
-      const { own, pool } = yield* twoBackends({}, {}, { drop: { backend: 1, path: "/view" } })
+      const { own, pool } = yield* twoBackends({}, {}, { drop: { backend: 1, path: "/api/view" } })
       const ref = yield* own[0]("UploadImage", { image: video, filename: "clip.mp4", type: "output" })
       assert.isTrue(Bytes.Equivalence((yield* download(pool("GetImageStream", ref))).bytes, video))
       // gpu-1 might have had it.
@@ -299,7 +299,7 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool streamed downloads", (it
 
   it.effect("under shared storage, hands a read to the next backend only when the first could not answer", () =>
     Effect.gen(function* () {
-      const cut = yield* twoBackends({}, {}, { storage: "shared", drop: { backend: 0, path: "/view" } })
+      const cut = yield* twoBackends({}, {}, { storage: "shared", drop: { backend: 0, path: "/api/view" } })
       // Two fakes share no disk, so the file goes on the one the read ends up at.
       const ref = yield* cut.own[1]("UploadImage", { image: video, filename: "clip.mp4", type: "output" })
       assert.isTrue(Bytes.Equivalence((yield* download(cut.pool("GetImageStream", ref))).bytes, video))

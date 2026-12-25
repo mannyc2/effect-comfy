@@ -743,7 +743,7 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
       const hung = {
         ...connection,
         http: HttpClient.transform(connection.http, (answer, request) =>
-          String.endsWith(request.url, "/system_stats") ? Effect.andThen(asked.open, Effect.never) : answer
+          String.endsWith(request.url, "/api/system_stats") ? Effect.andThen(asked.open, Effect.never) : answer
         )
       }
       const host = yield* Layer.build(
@@ -809,7 +809,7 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
       const slow = {
         ...connection,
         http: HttpClient.transform(connection.http, (response, request) =>
-          String.endsWith(request.url, "/system_stats")
+          String.endsWith(request.url, "/api/system_stats")
             ? Effect.andThen(
                 Effect.andThen(
                   Ref.update(probes, (n) => n + 1),

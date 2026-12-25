@@ -350,7 +350,9 @@ describe("LocalComfy's layers", () => {
       Effect.gen(function* () {
         const { http } = yield* connectionOf(LocalComfy.layerLazy(image))
         assert.deepStrictEqual(yield* machine.commands, [])
-        const answers = yield* Effect.all([http.get("/system_stats"), http.get("/system_stats")], { concurrency: 2 })
+        const answers = yield* Effect.all([http.get("/api/system_stats"), http.get("/api/system_stats")], {
+          concurrency: 2
+        })
         assert.deepStrictEqual(
           Array.map(answers, ({ status }) => status),
           [200, 200]
@@ -366,10 +368,10 @@ describe("LocalComfy's layers", () => {
         const { http } = yield* connectionOf(
           LocalComfy.layerLazy(LocalComfy.docker({ image: "comfyui", stopAfter: "20 millis" }))
         )
-        yield* http.get("/system_stats")
+        yield* http.get("/api/system_stats")
         yield* machine.end
         // An answer stands for a while, so a call right after the end can still fail.
-        const answer = yield* Effect.retry(http.get("/system_stats"), {
+        const answer = yield* Effect.retry(http.get("/api/system_stats"), {
           schedule: Schedule.spaced("5 millis"),
           times: 200
         })
@@ -383,19 +385,19 @@ describe("LocalComfy's layers", () => {
     on({}, (machine) =>
       Effect.gen(function* () {
         const { http } = yield* connectionOf(LocalComfy.layerLazy(image))
-        const refused = yield* Effect.flip(ifRunning(http.get("/system_stats")))
+        const refused = yield* Effect.flip(ifRunning(http.get("/api/system_stats")))
         assert.isTrue(Predicate.isTagged(refused.reason, "TransportError"))
         assert.deepStrictEqual(yield* machine.commands, [])
 
-        const starting = yield* Effect.forkChild(http.get("/system_stats"))
+        const starting = yield* Effect.forkChild(http.get("/api/system_stats"))
         yield* TestClock.adjust("1 second")
         yield* Fiber.join(starting)
         const greetings = yield* machine.greetings
         // Longer than one answer stands for.
         yield* TestClock.adjust("6 seconds")
-        assert.strictEqual((yield* ifRunning(http.get("/system_stats"))).status, 200)
+        assert.strictEqual((yield* ifRunning(http.get("/api/system_stats"))).status, 200)
         assert.strictEqual(yield* machine.greetings, greetings)
-        yield* http.get("/system_stats")
+        yield* http.get("/api/system_stats")
         assert.strictEqual(yield* machine.greetings, greetings + 1)
       }).pipe(Effect.scoped)
     )
@@ -406,12 +408,12 @@ describe("LocalComfy's layers", () => {
       Effect.gen(function* () {
         const { events, http } = yield* connectionOf(LocalComfy.layerLazy(image))
         yield* machine.next(1)
-        const refused = yield* Effect.flip(http.get("/system_stats"))
+        const refused = yield* Effect.flip(http.get("/api/system_stats"))
         assert.isTrue(Predicate.isTagged(refused.reason, "TransportError"))
         const error = yield* Effect.flip(events)
         assert.instanceOf(error.reason, ComfyError.ComfyUnreachable)
         yield* machine.next("on demand")
-        assert.strictEqual((yield* http.get("/system_stats")).status, 200)
+        assert.strictEqual((yield* http.get("/api/system_stats")).status, 200)
       }).pipe(Effect.scoped)
     )
   )

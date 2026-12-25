@@ -13,7 +13,7 @@ There are two halves, which change together:
 ## A step is a prompt
 
 ComfyUI runs the nodes itself, through its own queue. `internal/assemble.ts` turns each call into a
-small prompt, and `POST /prompt` queues it:
+small prompt, and `POST /api/prompt` queues it:
 
 | Node               | What it does                                                                                                                          |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
@@ -35,7 +35,7 @@ session, and a prompt that a stranger queued under that name before must not rea
   not pass it to the node. Only the nodes that need it get it, because a custom node that takes any
   input, as some switches and loaders do, is passed this one too.
 - **ComfyUI queues the same prompt id twice** when it is posted twice, and a client that lost the
-  answer to `POST /prompt` has to post again. The add-on lets each step in once. The second post is
+  answer to `POST /api/prompt` has to post again. The add-on lets each step in once. The second post is
   turned away, and the library follows the first.
 - **A node that was run is not run again when it is read.** Its values are held, so a later step that
   reads the node itself uses those. Once they are released that fails with `ValueNotHeld`: running a
@@ -63,7 +63,7 @@ models, the prompt fails with an `IndexError`, and it can be anybody's.
 
 ComfyUI offers custom nodes nothing for that moment, so the add-on stands in front of the prompt
 queue's `get`, which the worker calls after every prompt, and wakes a worker that waits by setting a
-flag, as `POST /free` does. It holds no lock of ComfyUI's while a value goes. A route that looks at a
+flag, as `POST /api/free` does. It holds no lock of ComfyUI's while a value goes. A route that looks at a
 value hands its reference over in the same way, since the session can end meanwhile.
 
 ## What a program gets

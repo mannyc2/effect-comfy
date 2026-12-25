@@ -48,9 +48,9 @@ interface Sent {
   readonly path: string
 }
 
-const isUpload = (sent: Sent) => sent.method === "POST" && sent.path === "/upload/image"
-const isQueue = (sent: Sent) => sent.method === "POST" && sent.path === "/prompt"
-const isDownload = (sent: Sent) => sent.method === "GET" && sent.path === "/view"
+const isUpload = (sent: Sent) => sent.method === "POST" && sent.path === "/api/upload/image"
+const isQueue = (sent: Sent) => sent.method === "POST" && sent.path === "/api/prompt"
+const isDownload = (sent: Sent) => sent.method === "GET" && sent.path === "/api/view"
 
 const requestKinds = {
   upload: (sent: Sent) => isUpload(sent),
@@ -209,7 +209,7 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool copying uploads between 
       const onGpu2 = Array.filter(sent, (entry) => entry.backend === gpu2 && (isUpload(entry) || isQueue(entry)))
       assert.deepStrictEqual(
         Array.map(onGpu2, (entry) => entry.path),
-        ["/upload/image", "/upload/image", "/prompt"]
+        ["/api/upload/image", "/api/upload/image", "/api/prompt"]
       )
     }).pipe(Effect.scoped)
   )

@@ -757,7 +757,7 @@ const freshReadiness = Effect.fnUntraced(function* (
 
 /**
  * `layerHealthEndpoints` for `ComfyHost`, whose `/readyz` reports the ComfyUI
- * behind `connection` ready when it answered `GET /system_stats` with a
+ * behind `connection` ready when it answered `GET /api/system_stats` with a
  * success within two seconds, and the connection's WebSocket has not given up
  * without connecting since. One check stands for five seconds, and checks run
  * one at a time, so `/readyz` polling does not reach ComfyUI more often. It
@@ -775,7 +775,7 @@ export const layerConnectionHealth = (
     Effect.gen(function* () {
       const scope = yield* Effect.scope
       const http = HttpClient.filterStatusOk(connection.http)
-      const answers = ifRunning(http.get("/system_stats")).pipe(
+      const answers = ifRunning(http.get("/api/system_stats")).pipe(
         Effect.flatMap((response) => response.arrayBuffer),
         Effect.as(true),
         Effect.catchTag("HttpClientError", () =>

@@ -88,7 +88,7 @@ import {
 export interface Options {
   /** Where the module imports `Graph` from. Defaults to `effect-comfy/graph`. */
   readonly importFrom?: string | undefined
-  /** The ComfyUI version the definitions came from, from `GET /system_stats`. */
+  /** The ComfyUI version the definitions came from, from `GET /api/system_stats`. */
   readonly comfyui?: string | undefined
 }
 

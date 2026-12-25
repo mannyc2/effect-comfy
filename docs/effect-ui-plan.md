@@ -153,7 +153,7 @@ This needs two contract changes:
   page load would queue a workflow. The console queues with a command, then watches with
   `PromptProgress`. `Run` stays for the CLI and MCP.
 - **`QueueStatus`**, a stream of queue snapshots (running, pending, remaining) built from the
-  WebSocket `status` events plus `GET /queue`. One `Query.StreamService` with no args, shared by
+  WebSocket `status` events plus `GET /api/queue`. One `Query.StreamService` with no args, shared by
   every component that shows the queue.
 
 ### Commands (writes)

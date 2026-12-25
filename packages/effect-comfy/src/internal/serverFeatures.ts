@@ -1,5 +1,5 @@
 /**
- * ComfyUI's feature flags as it sends them: the answer to `GET /features`, and
+ * ComfyUI's feature flags as it sends them: the answer to `GET /api/features`, and
  * to a WebSocket's own `feature_flags` message.
  */
 import { Schema } from "effect"

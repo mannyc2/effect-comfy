@@ -64,7 +64,7 @@ export const make = (connection: ComfyConnection["Service"]) => {
   // ComfyUI answers a path it does not have with 404 or 405, as another server
   // at this address would, so it is asked for something it has.
   const missing = (error: ComfyRequestError): Effect.Effect<never, BridgeMissing | ComfyRequestError> =>
-    http.get("/system_stats").pipe(
+    http.get("/api/system_stats").pipe(
       Effect.catchTag("HttpClientError", (failed) => requestError(failed)),
       Effect.tap((response) => drain(response)),
       Effect.flatMap((response) => Effect.fail(isOk(response) ? new BridgeMissing({}) : error))

@@ -59,7 +59,7 @@ const isOk = ({ status }: HttpClientResponse.HttpClientResponse): boolean => sta
 export const greet = Effect.fnUntraced(function* (baseUrl: string) {
   const http = yield* HttpClient.HttpClient
   const answered = yield* Effect.result(
-    http.execute(HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(`${baseUrl}/effect_comfy/greet`), {}))
+    http.execute(HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(`${baseUrl}/api/effect_comfy/greet`), {}))
   )
   if (Result.isFailure(answered)) {
     return Option.none<Answer>()
@@ -74,7 +74,7 @@ export const greet = Effect.fnUntraced(function* (baseUrl: string) {
   // address, which ComfyUI's own files at `/` make a 405. Any other answer is of
   // an add-on in trouble. What a ComfyUI is made of is for `ComfyConnection` to check.
   const onDemand = answered.success.status !== 404 && answered.success.status !== 405
-  const stats = yield* Effect.option(http.get(`${baseUrl}/system_stats`))
+  const stats = yield* Effect.option(http.get(`${baseUrl}/api/system_stats`))
   return Option.map(stats, (response): Answer =>
     isOk(response) ? { comfyUI: true, onDemand, stays: true } : { comfyUI: false }
   )

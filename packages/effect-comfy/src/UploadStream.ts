@@ -56,7 +56,7 @@ export interface Upload<E> {
 }
 
 /**
- * Streams `upload` to ComfyUI's `POST /upload/image` over the `ComfyConnection`,
+ * Streams `upload` to ComfyUI's `POST /api/upload/image` over the `ComfyConnection`,
  * holding no more than one of its chunks at a time. A stream that fails
  * fails the upload with its own error, or its own defect, and ComfyUI stores
  * nothing.
@@ -105,7 +105,7 @@ export const direct = Effect.fnUntraced(function* <E>(
   }
   const body = Multipart.body(boundary, { fields, file: { name: "image", filename: upload.filename, content } })
   const client = ComfyHttp.statusOkClient((yield* ComfyConnection.ComfyConnection).http)
-  return yield* client.post("/upload/image", { body: HttpBody.stream(body, Multipart.contentType(boundary)) }).pipe(
+  return yield* client.post("/api/upload/image", { body: HttpBody.stream(body, Multipart.contentType(boundary)) }).pipe(
     Effect.flatMap((response) => ComfyHttp.decodeJson(response, Wire.Uploaded)),
     Effect.catchCause((cause) =>
       Effect.flatMap(Ref.get(failure), (failed) =>

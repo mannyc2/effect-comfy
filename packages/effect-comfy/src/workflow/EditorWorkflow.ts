@@ -1,7 +1,7 @@
 /**
  * ComfyUI's editor format, the JSON that File > Save, the workflow browser,
  * the template gallery and a PNG's `workflow` chunk hold, and its conversion
- * to the API format that `POST /prompt` takes.
+ * to the API format that `POST /api/prompt` takes.
  *
  * The schema is loose on purpose: it reads the parts the conversion needs
  * and keeps every other key as it is, so a workflow read with it can be

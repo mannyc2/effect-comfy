@@ -337,7 +337,7 @@ const unquote = Option.liftThrowable((text: string) => decodeURIComponent(text))
 // As ComfyUI reads a user data path: its router decodes the segment after
 // `/userdata/`, and `user_manager.py` decodes a path with a `%` in it once more.
 const comfyUserPath = (url: string): Option.Option<string> =>
-  Option.flatMap(unquote(String.slice(url, "/userdata/".length)), (once) =>
+  Option.flatMap(unquote(String.slice(url, "/api/userdata/".length)), (once) =>
     String.includes(once, "%") ? unquote(once) : Option.some(once)
   )
 

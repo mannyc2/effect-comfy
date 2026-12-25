@@ -81,7 +81,7 @@ const finishOldest = (model: Model): Model => {
 const serve = (model: Model, request: HttpClientRequest.HttpClientRequest) =>
   Effect.gen(function* () {
     const path = new URL(request.url).pathname
-    if (request.method === "POST" && path === "/prompt") {
+    if (request.method === "POST" && path === "/api/prompt") {
       const body = request.body
       const text = body instanceof HttpBody.Uint8Array ? new TextDecoder().decode(body.body) : ""
       const { prompt_id } = yield* Schema.decodeEffect(PostedPrompt)(text).pipe(Effect.orDie)
@@ -93,12 +93,12 @@ const serve = (model: Model, request: HttpClientRequest.HttpClientRequest) =>
       }
       return [queued, answer(request, 200, { prompt_id, number: model.next })] as const
     }
-    if (request.method === "GET" && path === "/queue") {
+    if (request.method === "GET" && path === "/api/queue") {
       const items = Array.map(model.queue, ({ number, promptId }) => [number, promptId, {}, {}, []])
       return [model, answer(request, 200, { queue_running: [], queue_pending: items })] as const
     }
-    if (request.method === "GET" && String.startsWith(path, "/history/")) {
-      const promptId = decodeURIComponent(String.slice(path, "/history/".length))
+    if (request.method === "GET" && String.startsWith(path, "/api/history/")) {
+      const promptId = decodeURIComponent(String.slice(path, "/api/history/".length))
       const entry = Option.map(Record.get(model.history, promptId), (number) => ({
         [promptId]: { prompt: [number, promptId, {}, {}, []], outputs: {}, status: { status_str: "success" } }
       }))
@@ -229,14 +229,14 @@ const handMade = (
 // `GET /history` with something that is not JSON.
 const unreadableHistory = handMade((request, path) =>
   Effect.gen(function* () {
-    if (request.method === "POST" && path === "/prompt") {
+    if (request.method === "POST" && path === "/api/prompt") {
       const { prompt_id } = yield* Schema.decodeEffect(PostedPrompt)(postedBody(request)).pipe(Effect.orDie)
       return answer(request, 200, { prompt_id, number: 1 })
     }
-    if (request.method === "GET" && path === "/queue") {
+    if (request.method === "GET" && path === "/api/queue") {
       return answer(request, 200, { queue_running: [], queue_pending: [] })
     }
-    if (request.method === "GET" && String.startsWith(path, "/history/")) {
+    if (request.method === "GET" && String.startsWith(path, "/api/history/")) {
       return HttpClientResponse.fromWeb(
         request,
         new Response("<html>not json", { headers: { "content-type": "application/json" } })
@@ -302,15 +302,15 @@ describe("Prompts.run", () => {
       const historyCalls = yield* Ref.make(0)
       const comfy = yield* handMade((request, path) =>
         Effect.gen(function* () {
-          if (request.method === "POST" && path === "/prompt") {
+          if (request.method === "POST" && path === "/api/prompt") {
             const { prompt_id } = yield* Schema.decodeEffect(PostedPrompt)(postedBody(request)).pipe(Effect.orDie)
             return answer(request, 200, { prompt_id, number: 1 })
           }
-          if (request.method === "GET" && path === "/queue") {
+          if (request.method === "GET" && path === "/api/queue") {
             return answer(request, 200, { queue_running: [], queue_pending: [] })
           }
-          if (request.method === "GET" && String.startsWith(path, "/history/")) {
-            const promptId = decodeURIComponent(String.slice(path, "/history/".length))
+          if (request.method === "GET" && String.startsWith(path, "/api/history/")) {
+            const promptId = decodeURIComponent(String.slice(path, "/api/history/".length))
             yield* Ref.update(historyCalls, (count) => count + 1)
             return answer(request, 200, {
               [promptId]: { prompt: [1, promptId, {}, {}, []], outputs: {}, status: { status_str: "success" } }
@@ -377,11 +377,11 @@ const PostedWorkflow = Schema.fromJsonString(
 // lists an empty queue.
 const leavesOut = handMade((request, path) =>
   Effect.gen(function* () {
-    if (request.method === "POST" && path === "/prompt") {
+    if (request.method === "POST" && path === "/api/prompt") {
       const { prompt, prompt_id } = yield* Schema.decodeEffect(PostedWorkflow)(postedBody(request)).pipe(Effect.orDie)
       return answer(request, 200, { prompt_id, number: 1, node_errors: Record.has(prompt, "4") ? leftOut : {} })
     }
-    if (request.method === "GET" && path === "/queue") {
+    if (request.method === "GET" && path === "/api/queue") {
       return answer(request, 200, { queue_running: [], queue_pending: [] })
     }
     return yield* Effect.die(`no ${request.method} ${path}`)
@@ -453,7 +453,7 @@ const oddReportRead: ComfySchema.NodeErrors = {
 // for the outputs it left out.
 const answersOddly = handMade((request, path) =>
   Effect.gen(function* () {
-    if (request.method === "POST" && path === "/prompt") {
+    if (request.method === "POST" && path === "/api/prompt") {
       const { prompt, prompt_id } = yield* Schema.decodeEffect(PostedWorkflow)(postedBody(request)).pipe(Effect.orDie)
       return Record.has(prompt, "4")
         ? answer(request, 400, {
@@ -500,7 +500,7 @@ describe("Prompts.queueStatus", () => {
       const refused = yield* Deferred.make<void>()
       const comfy = yield* handMade((request, path) =>
         Effect.gen(function* () {
-          if (request.method !== "GET" || path !== "/queue") {
+          if (request.method !== "GET" || path !== "/api/queue") {
             return yield* Effect.die(`no ${request.method} ${path}`)
           }
           if (yield* Ref.getAndSet(busy, false)) {
@@ -537,7 +537,7 @@ describe("Prompts.queueStatus", () => {
       const gates = yield* Queue.unbounded<Deferred.Deferred<void>>()
       const comfy = yield* handMade((request, path) =>
         Effect.gen(function* () {
-          if (request.method !== "GET" || path !== "/queue") {
+          if (request.method !== "GET" || path !== "/api/queue") {
             return yield* Effect.die(`no ${request.method} ${path}`)
           }
           const gate = yield* Deferred.make<void>()

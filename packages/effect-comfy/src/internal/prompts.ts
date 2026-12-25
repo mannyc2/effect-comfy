@@ -2,7 +2,7 @@
  * Queueing prompts and following them to the end.
  *
  * Queueing is safe to retry. Every workflow is sent with a prompt id (the
- * caller's, or a fresh UUID). When `POST /prompt` fails in transit, so that
+ * caller's, or a fresh UUID). When `POST /api/prompt` fails in transit, so that
  * ComfyUI may or may not have queued it, the id is looked up in the queue
  * and history, and the workflow posted once more only when it is in neither.
  * `queuePrompt` looks a caller's id up before the first post too, so a
@@ -21,7 +21,7 @@
  * only when it is queued.
  *
  * A stream follows a prompt from the WebSocket events ComfyUI sends to this
- * connection's client id, and decides how it ended from `GET /history`,
+ * connection's client id, and decides how it ended from `GET /api/history`,
  * which ComfyUI writes before it reports the prompt finished. It checks on
  * the prompt whenever the queue changes, the socket reconnects, or
  * `checkAfter` passes without news of the prompt, so a prompt whose events
@@ -275,8 +275,8 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
           )
       })
 
-    const rawQueue = getJson("/queue", Wire.RawQueue)
-    const historyOf = (promptId: PromptId) => getJson(`/history/${pathPart(promptId)}`, Wire.RawHistory)
+    const rawQueue = getJson("/api/queue", Wire.RawQueue)
+    const historyOf = (promptId: PromptId) => getJson(`/api/history/${pathPart(promptId)}`, Wire.RawHistory)
     const finished = (promptId: PromptId) =>
       Effect.map(historyOf(promptId), (history) => Wire.historyEntry(history, promptId))
 
@@ -316,7 +316,7 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
       readonly workflow_metadata: Readonly<Record<string, string>> | undefined
     }) {
       const keepTracebacks = yield* KeepTracebacks
-      const response = yield* raw.post("/prompt", { body: HttpBody.jsonUnsafe(body) })
+      const response = yield* raw.post("/api/prompt", { body: HttpBody.jsonUnsafe(body) })
       return yield* HttpClientResponse.matchStatus(response, {
         400: (rejected) =>
           Effect.flatMap(decodeJson(rejected, Wire.PromptRejected), (rejection) =>
@@ -382,12 +382,12 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
       Effect.gen(function* () {
         const before = yield* queue
         if (holds(before.pending, promptId)) {
-          yield* postJson("/queue", { delete: [promptId] })
+          yield* postJson("/api/queue", { delete: [promptId] })
         }
         // It may have started between the read and the delete.
         const after = holds(before.pending, promptId) ? yield* queue : before
         if (holds(after.running, promptId)) {
-          yield* postJson("/interrupt", { prompt_id: promptId })
+          yield* postJson("/api/interrupt", { prompt_id: promptId })
         }
       }).pipe(
         ifRunning,
@@ -702,7 +702,7 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
       queue,
       history: ({ promptId, maxItems }) =>
         Effect.map(
-          getJson(promptId === undefined ? "/history" : `/history/${pathPart(promptId)}`, Wire.RawHistory, {
+          getJson(promptId === undefined ? "/api/history" : `/api/history/${pathPart(promptId)}`, Wire.RawHistory, {
             max_items: maxItems
           }),
           (answer) => Wire.toHistory(answer)

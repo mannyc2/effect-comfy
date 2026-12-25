@@ -9,7 +9,7 @@
  * connection's `Reactivity`.
  *
  * Queueing is safe to retry: a workflow sent with a prompt id (the caller's,
- * or a fresh UUID) is queued once, even when the answer to `POST /prompt` is
+ * or a fresh UUID) is queued once, even when the answer to `POST /api/prompt` is
  * lost, and a `Run` with the id of a prompt ComfyUI already has follows that
  * prompt (one that was interrupted is queued again). `Run`, `RunTemplate` and
  * `WatchPrompt` end when ComfyUI's history says the prompt finished, also
@@ -27,7 +27,7 @@
  * file's or saved workflow's name, or an asset's name, tags, metadata or
  * content hash. A `Run`, `RunTemplate` or `WatchPrompt` adds its prompt id and
  * queue number once `Queued` reports them. Under it, the requests to ComfyUI
- * have Effect's HTTP client spans, which hide the names of `GET /view`'s files
+ * have Effect's HTTP client spans, which hide the names of `GET /api/view`'s files
  * and what assets are looked for by, and leave out the requests that name a
  * saved workflow or an asset's content hash in their path. A call that fails
  * ends its span with the error, whose message can quote ComfyUI's own, and that

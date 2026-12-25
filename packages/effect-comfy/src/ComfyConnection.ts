@@ -80,7 +80,8 @@ import { secureRandom } from "./internal/random.ts"
 export interface Options {
   /**
    * ComfyUI's address, such as `http://127.0.0.1:8188`. A path is kept, for
-   * servers behind a proxy; a query or a fragment is left out. A `ws:` or
+   * servers behind a proxy; a query or a fragment is left out. ComfyUI's own
+   * `/api` does not belong here: every request adds it. A `ws:` or
    * `wss:` address is read as its `http:` or `https:` twin; any other scheme
    * dies with an `InvalidOption` that does not repeat the address, which may
    * hold a password.
@@ -129,7 +130,7 @@ export interface Options {
   readonly unreachableAfter?: Duration.Input | undefined
   /**
    * How long the WebSocket goes without a message before the connection asks
-   * ComfyUI for its queue (`GET /prompt`) to learn whether the socket still
+   * ComfyUI for its queue (`GET /api/prompt`) to learn whether the socket still
    * works. ComfyUI sends every socket a `status` message as its queue
    * changes, so a socket that works hears of every change, and of every
    * prompt queued.
@@ -142,7 +143,7 @@ export interface Options {
    * queued through this connection since the socket last spoke. One probe is
    * not enough, as the `status` message may be on its way. A socket that
    * speaks while a probe runs works, whatever the answer. An answer the
-   * connection cannot read (from a server without `GET /prompt`, or one that
+   * connection cannot read (from a server without `GET /api/prompt`, or one that
    * refuses the request) says nothing of the queue.
    *
    * Probes come every `probeAfter` while the socket stays silent. A socket
@@ -379,7 +380,7 @@ const positiveDuration = (option: string, input: Duration.Input, alternative = "
         : invalid(option, input, `a finite duration longer than zero${alternative}`)
   })
 
-// What `GET /prompt` answers: the queue, as a `status` message gives it.
+// What `GET /api/prompt` answers: the queue, as a `status` message gives it.
 const QueueInfo = Schema.fromJsonString(Schema.Struct({ exec_info: Schema.Struct({ queue_remaining: Schema.Finite }) }))
 const decodeQueueInfo = Schema.decodeUnknownEffect(QueueInfo)
 
@@ -475,7 +476,7 @@ export const layerWithoutReactivity = (
       // ComfyUI sends every socket a `status` message as it queues a prompt,
       // after the request arrived, so a socket that spoke since heard of it.
       const queued = yield* Ref.make(Option.none<Duration.Duration>())
-      const promptUrl = HttpClientRequest.prependUrl(HttpClientRequest.post("/prompt"), base).url
+      const promptUrl = HttpClientRequest.prependUrl(HttpClientRequest.post("/api/prompt"), base).url
       const noteQueued = (sent: Duration.Duration, answer: HttpClientResponse.HttpClientResponse) =>
         answer.request.method === "POST" &&
         answer.request.url === promptUrl &&
@@ -544,10 +545,10 @@ export const layerWithoutReactivity = (
             yield* runHook((provided) => provided.onDisconnect)
           })
       )
-      // ComfyUI's queue as `GET /prompt` gives it, or `None` for an answer
+      // ComfyUI's queue as `GET /api/prompt` gives it, or `None` for an answer
       // that says nothing of it. Fails when ComfyUI does not answer within
       // `connectTimeout`, or answers that it cannot yet.
-      const probe = http.get("/prompt").pipe(
+      const probe = http.get("/api/prompt").pipe(
         // The body is read whatever the status, so the connection is free
         // for the next request; the status counts first, since the body of a
         // proxy's 502 may break off.

@@ -110,7 +110,7 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("ComfyLifecycle", (it) => {
       for (let second = 0; second < 3; second++) {
         yield* TestClock.adjust("1 second")
       }
-      assert.isAtLeast(yield* comfy.getsOf("/object_info"), 3)
+      assert.isAtLeast(yield* comfy.getsOf("/api/object_info"), 3)
       yield* Ref.set(comfy.up, true)
       yield* TestClock.adjust("1 second")
       yield* Fiber.join(ready)
@@ -205,16 +205,16 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("ComfyLifecycle", (it) => {
       const comfy = yield* startingClient({ up: true })
       const client = Context.get(comfy.context, ComfyClient.ComfyClient)
       const { promptId } = yield* client("QueuePrompt", { workflow: workflow("Busy") })
-      const reads = yield* comfy.getsOf("/queue")
+      const reads = yield* comfy.getsOf("/api/queue")
       // Less than `checkAfter`, so no read of the queue is due before the deadline.
       const drain = yield* Effect.forkChild(
         Effect.flip(Effect.provide(ComfyLifecycle.drainWhenIdle({ timeout: "4 seconds" }), comfy.context))
       )
-      yield* comfy.untilGets("/queue", reads + 1)
+      yield* comfy.untilGets("/api/queue", reads + 1)
       yield* listening
       // A change to the queue makes the drain read it again, once it has the first read.
       yield* client("QueuePrompt", { workflow: workflow("Waits") })
-      yield* comfy.untilGets("/queue", reads + 2)
+      yield* comfy.untilGets("/api/queue", reads + 2)
       yield* TestClock.adjust("4 seconds")
       const error = expectError(ComfyLifecycle.NotIdle, yield* Fiber.join(drain))
       assert.deepStrictEqual(
@@ -270,7 +270,7 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("ComfyLifecycle", (it) => {
       const built = yield* Effect.forkChild(
         Layer.build(ComfyLifecycle.layer().pipe(Layer.provide(Layer.succeedContext(comfy.context))))
       )
-      yield* comfy.untilGets("/object_info", 1)
+      yield* comfy.untilGets("/api/object_info", 1)
       yield* Fiber.interrupt(built)
       assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(built)))
     })
@@ -286,14 +286,14 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("ComfyLifecycle", (it) => {
         scope
       )
       yield* client("QueuePrompt", { workflow: workflow("Busy") })
-      const reads = yield* comfy.getsOf("/queue")
+      const reads = yield* comfy.getsOf("/api/queue")
       const closed = yield* Ref.make(false)
       const closing = yield* Effect.forkChild(Effect.andThen(Scope.close(scope, Exit.void), Ref.set(closed, true)))
       // The drain has read the queue, with the prompt running, and read it again after a change.
-      yield* comfy.untilGets("/queue", reads + 1)
+      yield* comfy.untilGets("/api/queue", reads + 1)
       yield* listening
       yield* client("QueuePrompt", { workflow: workflow("KSampler") })
-      yield* comfy.untilGets("/queue", reads + 2)
+      yield* comfy.untilGets("/api/queue", reads + 2)
       assert.isFalse(yield* Ref.get(closed))
       yield* (yield* FakeComfy.Fake).release
       yield* Fiber.join(closing)

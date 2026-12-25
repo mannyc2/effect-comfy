@@ -70,7 +70,7 @@ export const AnyWorkflow = Schema.Record(Schema.String, Schema.Unknown)
 // -----------------------------------------------------------------------------
 
 /**
- * `POST /prompt` queued the workflow. `node_errors` is `{}` unless ComfyUI
+ * `POST /api/prompt` queued the workflow. `node_errors` is `{}` unless ComfyUI
  * left out outputs that failed validation.
  */
 export const PromptAccepted = Schema.Struct({
@@ -79,7 +79,7 @@ export const PromptAccepted = Schema.Struct({
   node_errors: Schema.optional(Schema.Unknown)
 })
 
-/** `POST /prompt` refused the workflow (HTTP 400). */
+/** `POST /api/prompt` refused the workflow (HTTP 400). */
 export const PromptRejected = Schema.Struct({
   error: Schema.Struct({
     type: Schema.String,
@@ -242,7 +242,7 @@ export const toRejection = (
 /** A queue entry, or a history entry's `prompt`: `[number, prompt id, prompt, extra_data, outputs]`. */
 export const QueueItem = Schema.TupleWithRest(Schema.Tuple([Schema.Finite, PromptId]), [Schema.Unknown])
 
-/** `GET /queue`. */
+/** `GET /api/queue`. */
 export const RawQueue = Schema.Struct({
   queue_running: Schema.Array(QueueItem),
   queue_pending: Schema.Array(QueueItem)
@@ -309,7 +309,7 @@ const RawHistoryItem = Schema.Struct({
   )
 })
 
-/** `GET /history`, by prompt id. */
+/** `GET /api/history`, by prompt id. */
 export const RawHistory = Schema.Record(Schema.String, RawHistoryItem)
 
 const RawExecutionError = Schema.Struct({
@@ -570,7 +570,7 @@ export const searchNodes = (
 // Files
 // -----------------------------------------------------------------------------
 
-/** `POST /upload/image`: where the file was stored, under the name ComfyUI chose. */
+/** `POST /api/upload/image`: where the file was stored, under the name ComfyUI chose. */
 export const Uploaded = ImageRef.pipe(Schema.encodeKeys({ filename: "name" }))
 
 // -----------------------------------------------------------------------------
@@ -589,7 +589,7 @@ const WORKFLOWS = "workflows/"
 const userDataSegment = (path: WorkflowPath): string => pathPart(String.replaceAll(`${WORKFLOWS}${path}`, "%", "%25"))
 
 /** The address of a saved workflow. */
-export const workflowUrl = (path: WorkflowPath): string => `/userdata/${userDataSegment(path)}`
+export const workflowUrl = (path: WorkflowPath): string => `/api/userdata/${userDataSegment(path)}`
 
 /** The address that moves a saved workflow. */
 export const moveUrl = (from: WorkflowPath, to: WorkflowPath): string =>
@@ -601,7 +601,7 @@ export const writeParams = (overwrite: boolean | undefined) => ({
   full_info: "true"
 })
 
-/** An entry of `GET /v2/userdata`: `path` is relative to the user's folder, `modified` in seconds with a fraction. */
+/** An entry of `GET /api/v2/userdata`: `path` is relative to the user's folder, `modified` in seconds with a fraction. */
 export const RawUserFile = Schema.Struct({
   name: Schema.String,
   path: Schema.String,
@@ -709,7 +709,7 @@ export const galleryUrl = (name: GalleryName, module: GalleryName | undefined): 
 // Node replacements
 // -----------------------------------------------------------------------------
 
-/** What `GET /node_replacements` sends: lists of ComfyUI's `NodeReplace.as_dict()`, by the class each replaces. */
+/** What `GET /api/node_replacements` sends: lists of ComfyUI's `NodeReplace.as_dict()`, by the class each replaces. */
 export const RawNodeReplacements = Schema.Record(Schema.String, Schema.Unknown)
 
 // Custom nodes register replacements too, writing their mappings by hand,
