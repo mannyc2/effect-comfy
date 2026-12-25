@@ -730,6 +730,40 @@ export class ModelMetadataNotFound extends Schema.TaggedError<
 }
 
 /**
+ * `SuggestNodes` was asked about a node class that ComfyUI does not have, or
+ * about an input or output that the class does not have. `missing` says which,
+ * and `choices` what to ask for instead: the classes whose names are nearest,
+ * of which there may be none, or the outputs of the class, or those of its
+ * inputs that take a link.
+ *
+ * @since 0.0.8
+ * @category errors
+ */
+export class NodeSlotNotFound extends Schema.TaggedError<NodeSlotNotFound, { readonly brand: unique symbol }>()(
+  "NodeSlotNotFound",
+  {
+    nodeClass: Schema.String,
+    missing: Schema.Literals(["class", "input", "output"]),
+    /** The input or output that was asked for. */
+    slot: Schema.optional(Schema.String),
+    choices: Schema.Array(Schema.String)
+  }
+) {
+  /**
+   * @since 0.0.8
+   */
+  override get message(): string {
+    if (this.missing === "class") {
+      return Array.isReadonlyArrayNonEmpty(this.choices)
+        ? `ComfyUI has no node class "${this.nodeClass}". Did you mean ${Array.join(this.choices, " or ")}?`
+        : `ComfyUI has no node class "${this.nodeClass}". SearchNodes finds one by its name or by what it does.`
+    }
+    const has = Array.isReadonlyArrayNonEmpty(this.choices) ? Array.join(this.choices, ", ") : "none"
+    return `${this.nodeClass} has no ${this.missing} "${this.slot}". Its ${this.missing}s: ${has}.`
+  }
+}
+
+/**
  * A file `UploadStream.buffered` was to upload grew past `maxBytes`, the most
  * it holds before sending the file as one `UploadImage` call. It read no
  * further and sent nothing.

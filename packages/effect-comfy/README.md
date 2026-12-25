@@ -330,6 +330,17 @@ const withLora = Result.map(Graph.findSingle(saved, Nodes.CheckpointLoaderSimple
 )
 ```
 
+`SuggestNodes` says what to link to a node's inputs and outputs, for a menu or an agent that adds nodes:
+
+```ts
+comfy("SuggestNodes", { nodeClass: "KSampler", output: "LATENT" }) // VAEDecode's samples, then others that take it
+```
+
+It offers only classes that the server has and that take the link. The likeliest come first: those that
+ComfyUI's templates and the examples of popular custom nodes link there, by how many of them do (`seen`).
+`localOnly` leaves out partner nodes here too. `NodeSuggestions` (from `effect-comfy/workflow`) does the same
+over `NodeSpec`s in your own code.
+
 `Graph.toSchema(Nodes.KSampler)` is an Effect `Schema` of the values a class takes (its links left
 out), with each input's bounds, choices and default, and `Graph.toSchema(Nodes.KSampler.inputs.steps)`
 one input's: for a form, command line flags or an HTTP API whose decoded values a call of the class takes.
@@ -758,7 +769,7 @@ What is not in the picture:
 | `effect-comfy`          | The client: `ComfyClient`, `ComfyConnection`, `ComfyRpcs`, `ComfyError`, `ComfyHost`, `ComfyUploads`, `SavedWorkflow`, `RunSse`, `ComfyLifecycle`, ...                                                                           |
 | `effect-comfy/pool`     | In-process multi-backend pooling: `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PromptDirectory`, `PoolRouting`, `PoolAffinity`, `PoolLifecycle`                                                                                 |
 | `effect-comfy/host`     | Multi-backend fleet host & control plane: `MultiHost`, `ClusterClient`, `ClusterRpcs`, `HostObservability`                                                                                                                       |
-| `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                                                                                                                    |
+| `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `NodeSuggestions`, `PngMetadata`, `Template`                                                                                                 |
 | `effect-comfy/draw`     | A workflow as a picture: `WorkflowView`, `WorkflowImage`, `WorkflowGeometry`, `Layout`, `Look`, `Theme`, `Frame`, `Backdrop` and `Fonts`, with the packages named under [Drawing a workflow](#drawing-a-workflow)                |
 | `effect-comfy/graph`    | `Graph` (the typed builder), `NodeCodegen` (what `comfy codegen` writes), `ModelCodegen` (what `comfy models` writes), `SavedWorkflowCodegen` (the types of your saved workflows) and `GraphCodegen` (what `comfy to-ts` writes) |
 | `effect-comfy/records`  | A file for each run that says how it went: `RunRecorder` writes them, `RunRecords` keeps and finds them, `RunRecord` is the format, `RunDiff` compares two, and `RunTimeline` exports one                                        |

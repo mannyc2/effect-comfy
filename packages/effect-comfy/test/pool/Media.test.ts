@@ -12,7 +12,8 @@ import {
   PoolSchema,
   PromptDirectory
 } from "../../src/pool/index.ts"
-import { FakeComfy } from "../../src/testing/index.ts"
+import { FakeComfy, Samples } from "../../src/testing/index.ts"
+import type { NodeSuggestions } from "../../src/workflow/index.ts"
 import { nodeHttpServer } from "../FakeComfyNode.ts"
 
 const PlatformLayer = Layer.mergeAll(FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor)
@@ -165,6 +166,80 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool model metadata", (it) =>
       )
       assert.isTrue(isRequestError(flux) && Predicate.isTagged(flux.reason, "ComfyUnreachable"))
     }).pipe(Effect.scoped)
+  )
+})
+
+const withNode = (name: string): FakeComfy.Options => ({
+  objectInfo: {
+    ...Samples.objectInfo,
+    [name]: {
+      name,
+      python_module: `custom_nodes.${name}`,
+      input: { required: { image: ["IMAGE", {}] } },
+      output: ["IMAGE"]
+    }
+  }
+})
+
+// A custom node that only gpu-1 has.
+const gpu1Nodes = withNode("Sharpen")
+
+const followers = ({ outputs }: NodeSuggestions.Suggestions) =>
+  Array.flatMap(outputs, ({ to }) => Array.map(to, ({ classType }) => classType))
+
+const isSlotNotFound = Schema.is(ComfyError.NodeSlotNotFound)
+
+const notFound = (error: unknown) => (isSlotNotFound(error) ? [error.missing, error.choices] : error)
+
+layer(PlatformLayer, { buildPerTest: true })("ComfyPool node suggestions", (it) => {
+  it.effect("come from a backend that has the node, and are all of that backend", () =>
+    Effect.gen(function* () {
+      const { comfy, pool } = yield* twoBackends({}, gpu1Nodes)
+      assert.include(followers(yield* pool("SuggestNodes", { nodeClass: "Sharpen" })), "SaveImage")
+      assert.include(followers(yield* comfy("SuggestNodes", { nodeClass: "Sharpen" })), "SaveImage")
+      const from = (backend: string) =>
+        Effect.map(
+          pool("SuggestNodes", { nodeClass: "VAEDecode", limit: 100 }).pipe(PoolRouting.withBackend(backend)),
+          (found) => followers(found)
+        )
+      assert.notInclude(yield* from("gpu-0"), "Sharpen")
+      assert.include(yield* from("gpu-1"), "Sharpen")
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("fail with the answer that found the most when no backend has what was asked for", () =>
+    Effect.gen(function* () {
+      const { pool } = yield* twoBackends({}, gpu1Nodes)
+      const refused = (asked: { readonly nodeClass: string; readonly input?: string }) =>
+        Effect.map(Effect.flip(pool("SuggestNodes", asked)), (error) => notFound(error))
+      assert.deepStrictEqual(yield* refused({ nodeClass: "Sharpen", input: "mask" }), ["input", ["image"]])
+      assert.deepStrictEqual(yield* refused({ nodeClass: "Sharpne" }), ["class", ["Sharpen"]])
+      assert.deepStrictEqual(yield* refused({ nodeClass: "Nothing like it" }), ["class", []])
+      const pinned = pool("SuggestNodes", { nodeClass: "Sharpen" }).pipe(PoolRouting.withBackend("gpu-0"))
+      assert.deepStrictEqual(notFound(yield* Effect.flip(pinned)), ["class", []])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("say what a backend with the class lacks, though another has a class of a similar name", () =>
+    Effect.gen(function* () {
+      const { pool } = yield* twoBackends(withNode("Sharpener"), gpu1Nodes)
+      const asked = { nodeClass: "Sharpen", input: "mask" }
+      const pinned = pool("SuggestNodes", asked).pipe(PoolRouting.withBackend("gpu-0"))
+      assert.deepStrictEqual(notFound(yield* Effect.flip(pinned)), ["class", ["Sharpener"]])
+      assert.deepStrictEqual(notFound(yield* Effect.flip(pool("SuggestNodes", asked))), ["input", ["image"]])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect(
+    "come from the other backend when one can't be reached, and fail as it did when no other has the node",
+    () =>
+      Effect.gen(function* () {
+        const { pool } = yield* twoBackends({}, gpu1Nodes, { drop: { backend: 0, path: "/object_info" } })
+        assert.include(followers(yield* pool("SuggestNodes", { nodeClass: "VAEDecode", limit: 100 })), "Sharpen")
+        // gpu-0 might have had it.
+        const error = yield* Effect.flip(pool("SuggestNodes", { nodeClass: "Sharpne" }))
+        assert.isTrue(isRequestError(error) && Predicate.isTagged(error.reason, "ComfyUnreachable"))
+      }).pipe(Effect.scoped)
   )
 })
 
