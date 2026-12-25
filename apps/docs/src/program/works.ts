@@ -19,6 +19,8 @@ export interface Block {
 export interface Outage {
   readonly from: number
   readonly to: number
+  /** It wasn't running. */
+  readonly restarts?: true
 }
 
 export interface Lane {
@@ -48,12 +50,18 @@ export const lanesOf = (outputs: ReadonlyArray<Output>, until: number): Readonly
         Array.map(changes, (each, index) =>
           Output.guards.Joined(each) || each.at >= last
             ? Option.none()
-            : Option.some({ from: each.at, to: Math.min(last, changes[index + 1]?.at ?? last) })
+            : Option.some({
+                from: each.at,
+                to: Math.min(last, changes[index + 1]?.at ?? last),
+                ...(each.restarts === true && { restarts: true as const })
+              })
         )
       ),
       blocks: Array.getSomes(
         Array.map(own, ({ at, node, prompt }, index) => {
-          const to = Math.min(last, own[index + 1]?.at ?? last)
+          const isEnd = (each: Output) => each.at > at && Output.guards.Cut(each) && each.restarts === true
+          const stopped = Option.match(Array.findFirst(changes, isEnd), { onNone: () => last, onSome: (cut) => cut.at })
+          const to = Math.min(last, stopped, own[index + 1]?.at ?? last)
           return node === undefined || at >= last ? Option.none() : Option.some({ from: at, to, prompt, ...node })
         })
       )

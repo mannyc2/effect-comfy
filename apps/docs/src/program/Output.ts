@@ -78,9 +78,12 @@ export const Output = Schema.TaggedUnion({
   Unanswered: { ...at, call: Schema.Int },
   /** It tried to connect, and there was nobody. */
   Knocked: at,
-  /** Its machine can't be reached from now on. */
-  Cut: { ...at, server: Schema.String },
+  /** Its machine can't be reached from now on. If it restarts, all that it had is gone. */
+  Cut: { ...at, server: Schema.String, restarts: Schema.optional(Schema.Literal(true)) },
   Joined: { ...at, server: Schema.String },
+  /** Someone stopped the program, or something did, and then someone started it again. */
+  Stopped: { ...at, by: Schema.Literals(["ctrl-c", "kill"]) },
+  Started: at,
   Ended: at
 })
 export type Output = typeof Output.Type

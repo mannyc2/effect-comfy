@@ -56,6 +56,7 @@ export const record = Effect.fnUntraced(function* (folder: string, id: string) {
       args: wordsOf(Option.getOrElse(setup.args, () => "")),
       files: setup.files,
       away: setup.away,
+      stop: Option.getOrUndefined(setup.stop),
       hasTalk: Option.isSome(setup.talk),
       onTaken: (workflow) => {
         taken = Option.some(workflow)

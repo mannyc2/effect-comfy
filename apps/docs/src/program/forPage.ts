@@ -21,6 +21,16 @@ export interface Away {
   readonly host: string
   readonly from: number
   readonly to: Option.Option<number>
+  /** Whether it stopped itself: then it comes back with nothing in its queue or its history. */
+  readonly restarts: boolean
+}
+
+/** When a program is stopped, and when someone starts it again, in milliseconds: `// @stop kill 3000 4000`. */
+export interface Stop {
+  /** Ctrl+C lets it clean up. `kill` is any end that doesn't: `kill -9`, a crash, a power cut. */
+  readonly by: "ctrl-c" | "kill"
+  readonly at: number
+  readonly again: number
 }
 
 /** How a program is run. */
@@ -41,6 +51,7 @@ export interface Setup {
   readonly files: ReadonlyArray<readonly [path: string, address: string]>
   /** The servers that it can't reach all along. */
   readonly away: ReadonlyArray<Away>
+  readonly stop: Option.Option<Stop>
   /** Whether to show its workflow under it. */
   readonly hasGraph: boolean
   /** What it and ComfyUI say to each other, if that is to be seen, and whether it looks into the queue itself. */
@@ -48,6 +59,8 @@ export interface Setup {
   /** Whether to show how its prompts wait for each other. */
   readonly hasQueue: boolean
 }
+
+const timeOf = (text: string): number => Option.getOrElse(Number.parse(text), () => 0)
 
 export const setupOf = (source: string): Setup => {
   const notes = notesOf(String.split(source, "\n"))
@@ -74,8 +87,12 @@ export const setupOf = (source: string): Setup => {
       return [path, address] as const
     }),
     away: Array.map(all("away"), (text) => {
-      const [host, from = "", to = ""] = String.split(text, " ")
-      return { host, from: Option.getOrElse(Number.parse(from), () => 0), to: Number.parse(to) }
+      const [host, from = "", to = "", how] = String.split(text, " ")
+      return { host, from: timeOf(from), to: Number.parse(to), restarts: how === "restarts" }
+    }),
+    stop: Option.map(Array.head(all("stop")), (text) => {
+      const [by, at = "", again = ""] = String.split(text, " ")
+      return { by: by === "kill" ? "kill" : "ctrl-c", at: timeOf(at), again: timeOf(again) }
     }),
     hasGraph: has("graph"),
     talk: Option.map(Array.head(all("talk")), (text) => ({ looks: text === "looks" })),

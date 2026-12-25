@@ -13,8 +13,10 @@ export const Line = Schema.Struct({
   toldAt: Schema.Finite,
   /** It didn't get to the other side. */
   isLost: Schema.Boolean,
-  /** The way between them is cut. */
-  isOut: Schema.Boolean
+  /** The way between them is cut, or the program is gone. */
+  isOut: Schema.Boolean,
+  /** Nobody says it: it is what happens to the program. */
+  isAside: Schema.Boolean
 })
 export type Line = typeof Line.Type
 
@@ -50,7 +52,11 @@ interface Knocks extends Line {
   readonly _tag: "Knocks"
   readonly times: number
 }
-type Entry = Asking | Steps | Knocks
+/** What happens to the program itself. */
+interface Aside extends Line {
+  readonly _tag: "Aside"
+}
+type Entry = Asking | Steps | Knocks | Aside
 
 interface So {
   readonly lines: ReadonlyArray<Entry>
@@ -124,7 +130,8 @@ const asking = (ask: Ask, at: number, calls: ReadonlyArray<number>, isOut: boole
   tells: null,
   toldAt: at,
   isLost: false,
-  isOut
+  isOut,
+  isAside: false
 })
 
 /** Nobody is there, and it tries again and again. */
@@ -144,7 +151,8 @@ const knocks = (so: So, at: number): So =>
           tells: null,
           toldAt: at,
           isLost: true,
-          isOut: so.isOut
+          isOut: so.isOut,
+          isAside: false
         }),
       onSome: (known) => changed(so, known, { times: known.times + 1, asks: `Are you there? ${known.times + 1} times` })
     }
@@ -188,9 +196,9 @@ const tells = (
   }: { readonly at: number; readonly prompt: string; readonly isLost?: boolean | undefined },
   step: Option.Option<number>
 ): So => {
-  // What gets through is one line up to an outage, and another after it.
+  // What gets through is one line up to an outage or a stop, and another after it.
   const after = Option.match(
-    Array.findLastIndex(so.lines, (each) => each.isOut),
+    Array.findLastIndex(so.lines, (each) => each.isOut || each.isAside),
     { onNone: () => so.lines, onSome: (index) => Array.drop(so.lines, index + 1) }
   )
   const same = Array.findLast(
@@ -211,7 +219,8 @@ const tells = (
         tells: stepsOf(first, first, isDone),
         toldAt: at,
         isLost,
-        isOut: isLost
+        isOut: isLost,
+        isAside: false
       })
     },
     onSome: (known) => {
@@ -221,9 +230,11 @@ const tells = (
   })
 }
 
+const isOpen = ({ to }: Stay): boolean => to === null
+/** Changes the stay that a prompt is in. One that was stopped can come back, for another. */
 const stays = (so: So, prompt: string, change: (stay: Stay) => Stay): So => ({
   ...so,
-  stays: Array.map(so.stays, (stay) => (stay.prompt === prompt ? change(stay) : stay))
+  stays: Array.map(so.stays, (stay) => (stay.prompt === prompt && isOpen(stay) ? change(stay) : stay))
 })
 /** The last line that is what `is` says, or else the last one. */
 const lineWhere = ({ lines }: So, is: (line: Entry) => boolean): number =>
@@ -232,7 +243,19 @@ const lineWhere = ({ lines }: So, is: (line: Entry) => boolean): number =>
     () => Math.max(0, lines.length - 1)
   )
 const leaves = (so: So, prompt: string, to: number, isDone: boolean): So =>
-  stays(so, prompt, (stay) => (stay.to === null ? { ...stay, to: Math.max(stay.from, to), isDone } : stay))
+  stays(so, prompt, (stay) => ({ ...stay, to: Math.max(stay.from, to), isDone }))
+
+const aside = (so: So, at: number, asks: string): So =>
+  added(so, {
+    _tag: "Aside",
+    at,
+    asks,
+    tells: null,
+    toldAt: at,
+    isLost: false,
+    isOut: so.isOut,
+    isAside: true
+  })
 
 const callOf = (so: So, call: number): Option.Option<Asking> =>
   Array.findFirst(so.lines, (each): each is Asking => isAsking(each) && Array.contains(each.calls, call))
@@ -241,8 +264,15 @@ const next = (so: So, output: Output, looks: boolean): So =>
   Output.matchOrElse(
     output,
     {
-      Cut: () => ({ ...so, isOut: true }),
+      Cut: ({ restarts }) => {
+        const last = Math.max(0, so.lines.length - 1)
+        const lost = restarts === true ? Array.filter(so.stays, (stay) => isOpen(stay)) : []
+        return Array.reduce(lost, { ...so, isOut: true }, (each: So, { prompt }) => leaves(each, prompt, last, false))
+      },
       Joined: () => ({ ...so, isOut: false }),
+      Stopped: ({ at, by }) =>
+        by === "kill" ? aside({ ...so, isOut: true }, at, "It is killed") : aside(so, at, "You press Ctrl+C"),
+      Started: ({ at }) => aside({ ...so, isOut: false, known: [] }, at, "You start it again"),
       Knocked: ({ at }) => knocks(so, at),
       Asked: (each) => {
         const own = Option.match(Array.last(so.stays), { onNone: () => "", onSome: ({ prompt }) => prompt })
@@ -279,7 +309,7 @@ const next = (so: So, output: Output, looks: boolean): So =>
         }),
       Queued: ({ picture, prompt }) => {
         const from = lineWhere(so, (line) => isAsking(line) && Ask.guards.Run(line.ask) && line.ask.prompt === prompt)
-        const waits = Array.some(so.stays, ({ to }) => to === null)
+        const waits = Array.some(so.stays, (stay) => isOpen(stay))
         const stay: Stay = { prompt, picture, from, runs: waits ? null : from, to: null, isDone: false }
         return { ...so, stays: Array.append(so.stays, stay) }
       },
@@ -288,7 +318,8 @@ const next = (so: So, output: Output, looks: boolean): So =>
         if (node !== undefined) {
           return stays(so, prompt, (stay) => ({ ...stay, runs: stay.runs ?? Math.max(stay.from, last) }))
         }
-        if (Array.some(so.stays, (stay) => stay.prompt === prompt && stay.to !== null)) {
+        const own = Array.filter(so.stays, (stay) => stay.prompt === prompt)
+        if (own.length > 0 && !Array.some(own, (stay) => isOpen(stay))) {
           return so
         }
         const after = tells(so, { at, prompt, isLost }, Option.none())
@@ -320,7 +351,8 @@ export const talkOf = (outputs: ReadonlyArray<Output>, looks = false): Talk => {
       tells: each.tells,
       toldAt: each.toldAt,
       isLost: each.isLost,
-      isOut: each.isOut
+      isOut: each.isOut,
+      isAside: each.isAside
     })),
     stays: all
   }

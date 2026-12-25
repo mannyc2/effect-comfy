@@ -59,6 +59,7 @@ export const run = (id: string, { args, values }: Changes) =>
         caller: Option.getOrUndefined(Option.map(caller, (each) => partOf(each.program, each.setup.env))),
         files: setup.files,
         away: setup.away,
+        stop: Option.getOrUndefined(setup.stop),
         hasTalk: Option.isSome(setup.talk)
       })
     }).pipe(Effect.orDie)

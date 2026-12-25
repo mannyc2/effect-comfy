@@ -34,12 +34,12 @@ const LaneOf = <M>(h: Html.H<M>, { blocks, outages, server }: Lane, all: number)
     .key(server)
     .class("lane")
     .children(
-      Array.map(outages, ({ from, to }) =>
+      Array.map(outages, ({ from, restarts, to }) =>
         h.span
           .key(`out-${from}`)
           .class("lane-outage")
           .style({ "--at": `${from / all}`, "--long": `${(to - from) / all}` })
-          .children(h.span("out of reach"))
+          .children(h.span(restarts === true ? "starts again" : "out of reach"))
       ),
       Array.map(blocks, (block) => {
         const { from, name, prompt, to, type } = block

@@ -129,13 +129,13 @@ export const Talk = Html.component({
           .class("talk-words")
           .attr("aria-label", "What your program and ComfyUI say to each other")
           .children(
-            Array.map(said.lines, ({ asks, isLost, tells }, index) =>
+            Array.map(said.lines, ({ asks, isAside, isLost, tells }, index) =>
               h.li
                 .key(`${index}`)
                 .children(
                   Array.join(
                     [
-                      ...(asks === null ? [] : [`Your program: ${asks}`]),
+                      ...(asks === null ? [] : [isAside ? `${asks}.` : `Your program: ${asks}`]),
                       ...(tells === null ? [] : [`ComfyUI: ${tells}.`]),
                       ...(isLost ? ["This gets lost."] : [])
                     ],

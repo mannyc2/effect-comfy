@@ -73,7 +73,7 @@ const Said = (
 }
 
 const LineOf = (room: Room, line: Line, index: number, now: number): Marks => {
-  const { asks, at, isLost, isOut, tells, toldAt } = line
+  const { asks, at, isAside, isLost, isOut, tells, toldAt } = line
   const { column, comfy, size } = room
   const y = head + room.row * (index + 0.5)
   const right = room.width - comfy - 10
@@ -98,6 +98,9 @@ const LineOf = (room: Room, line: Line, index: number, now: number): Marks => {
           isOut
         }))
   ]
+  if (isAside) {
+    return words
+  }
   // From the words of one to the other side, or to the answer.
   const start = asks === null ? from - 9 : pad + widthOf(asks, size) + 9
   const whole = asks === null ? pad : tells === null && Option.isNone(column) ? right : from - 9
@@ -128,10 +131,26 @@ const LineOf = (room: Room, line: Line, index: number, now: number): Marks => {
 
 const smallOf = (picture: string): string => String.replace(String.replace(picture, "/pictures/", "small/"), /^\//, "")
 
+/** In which lane each prompt is: the first that is free by then, so that there are no more than prompts at once. */
+const lanesFor = (stays: ReadonlyArray<Stay>): ReadonlyArray<number> =>
+  Array.mapAccum(stays, Array.empty<number>(), (ends: ReadonlyArray<number>, { from, to }) => {
+    const lane = Option.getOrElse(
+      Array.findFirstIndex(ends, (end) => end < from),
+      () => ends.length
+    )
+    const end = to ?? Infinity
+    return [lane === ends.length ? [...ends, end] : Array.map(ends, (each, at) => (at === lane ? end : each)), lane]
+  })[1]
+
 /** On ComfyUI's side: hollow while the prompt waits, and solid while it runs. */
-const StayOf = (room: Room, stay: Stay, lane: number, lanes: number, last: number): Marks => {
+const StayOf = (
+  room: Room,
+  stay: Stay,
+  index: number,
+  { lane, lanes, last }: { readonly lane: number; readonly lanes: number; readonly last: number }
+): Marks => {
   const { from, isDone, picture, runs, to } = stay
-  const id = `stay ${lane}`
+  const id = `stay ${index}`
   const x = room.width - room.comfy / 2 + (lane - (lanes - 1) / 2) * 26
   const at = (line: number) => head + room.row * (line + 0.5)
   const [top, bottom] = [at(from) - 6, at(to ?? last) + (to === null ? room.row / 2 : 6)]
@@ -188,6 +207,8 @@ export interface Shown {
 export const talkScene = ({ lines, stays }: Talk, shown: Shown): Scene.Scene => {
   const room = roomFor(shown.width)
   const side = room.width - room.comfy
+  const lanes = lanesFor(stays)
+  const last = Math.max(0, lines.length - 1)
   const height = heightFor(shown.width, Math.max(shown.lines, lines.length))
   return bare({ width: room.width, height }, "What a program and ComfyUI say to each other", [
     ...Array.flatMap(outagesIn(lines), ([from, to], index) => {
@@ -205,7 +226,9 @@ export const talkScene = ({ lines, stays }: Talk, shown: Shown): Scene.Scene => 
       fill: "bright",
       anchor: "middle"
     }),
-    ...Array.flatMap(stays, (stay, lane) => StayOf(room, stay, lane, stays.length, Math.max(0, lines.length - 1))),
+    ...Array.flatMap(Array.zip(stays, lanes), ([stay, lane], index) =>
+      StayOf(room, stay, index, { lane, lanes: Math.max(...lanes) + 1, last })
+    ),
     ...Array.flatMap(lines, (line, index) => LineOf(room, line, index, shown.at))
   ])
 }
