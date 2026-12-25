@@ -161,6 +161,19 @@ describe("what run gives", () => {
     })
   )
 
+  it.live("takes a class that ComfyUI replaces for the one it runs", () =>
+    Effect.gen(function* () {
+      const { fake, session } = yield* opened()
+      const image = yield* session.run(Paint({ width: 8 }))
+      const saved = yield* session.report({ saved: Graph.unchecked("OldSave", { image }) })
+      assert.deepStrictEqual(saved, { saved: { images: [FakeComfy.outputImage] } })
+      assert.strictEqual(fake.runs("Save"), 1)
+      // ComfyUI would leave the new class out as well.
+      const error = yield* Effect.flip(session.report({ image: Graph.unchecked("OldPaint", { width: 8 }) }))
+      assert.deepStrictEqual(error, new SessionError.NotAnOutputNode({ classType: "OldPaint" }))
+    })
+  )
+
   it.live("refuses a node that is to report when its class is missing or its definition fails", () =>
     Effect.gen(function* () {
       const { fake, session } = yield* opened()

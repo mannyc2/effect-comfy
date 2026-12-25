@@ -192,6 +192,22 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool queueing a prompt once",
     })
   )
 
+  it.effect("GetObjectInfo does not call a class missing that a backend may have which does not answer", () =>
+    Effect.gen(function* () {
+      const { pool } = yield* poolOf((sent, answer) =>
+        sent.backend === gpu1 && sent.path === "/object_info/NotOnGpu0" ? unreachable(sent) : answer
+      )
+      const definition = pool("GetObjectInfo", { nodeClass: "NotOnGpu0" })
+      assert.deepStrictEqual(yield* PoolRouting.withBackend(definition, "gpu-0"), {})
+      assert.deepStrictEqual(
+        yield* Effect.flip(definition),
+        new ComfyError.ComfyRequestError({ reason: new ComfyError.ComfyUnreachable({}) })
+      )
+      // Its circuit is open now, so it is not asked.
+      assert.instanceOf(yield* Effect.flip(definition), PoolError.NoAvailableBackend)
+    })
+  )
+
   // Each client is built on its own, so all they share is what the service carries.
   it.effect.each(procedures)(
     "$procedure sent through two clients at once is queued once, on a pool that was passed on or copied",

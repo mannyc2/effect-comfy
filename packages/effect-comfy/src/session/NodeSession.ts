@@ -614,10 +614,29 @@ export const make = Effect.fnUntraced(function* (
     )
   }
 
+  const specOf = (classType: string) =>
+    Effect.map(comfy("GetObjectInfo", { nodeClass: classType }), (info) =>
+      Option.map(Record.get(info, classType), (definition) => NodeSpec.fromDefinition(classType, definition))
+    )
+
+  // The class that ComfyUI runs for a node of `classType`: of one it does not
+  // have, its first replacement, as `POST /prompt` puts that in its place.
+  const specOrReplacement = Effect.fnUntraced(function* (classType: string) {
+    const spec = yield* specOf(classType)
+    if (Option.isSome(spec)) {
+      return spec
+    }
+    const replacements = yield* comfy("GetNodeReplacements")
+    return yield* Option.match(
+      Option.flatMap(Record.get(replacements, classType), (all) => Array.head(all)),
+      { onNone: () => Effect.succeedNone, onSome: ({ newClass }) => specOf(newClass) }
+    )
+  })
+
   // Whether ComfyUI runs a node of a class though nothing reads it. Any other it
   // leaves out without a word, and so it can one whose definition fails, where it
-  // refuses a class it does not have. `GetObjectInfo` gives nothing for either, so
-  // both are refused here.
+  // refuses a class that it neither has nor replaces. `GetObjectInfo` gives nothing
+  // for either, so both are refused here.
   const runsAlone = Effect.fnUntraced(function* (
     classType: string,
     nodeId: string
@@ -625,9 +644,8 @@ export const make = Effect.fnUntraced(function* (
     if (outputNodes.has(classType)) {
       return true
     }
-    const info = yield* comfy("GetObjectInfo", { nodeClass: classType })
-    const definition = yield* Effect.mapError(
-      Effect.fromOption(Record.get(info, classType)),
+    const { outputNode } = yield* Effect.mapError(
+      Effect.flatMap(specOrReplacement(classType), (spec) => Effect.fromOption(spec)),
       () =>
         new PromptValidationError({
           message: `This ComfyUI does not have ${classType}. Install the custom node that provides it. If it is installed, ComfyUI's log says why it does not work.`,
@@ -636,7 +654,6 @@ export const make = Effect.fnUntraced(function* (
           nodeErrors: {}
         })
     )
-    const { outputNode } = NodeSpec.fromDefinition(classType, definition)
     if (outputNode) {
       outputNodes.add(classType)
     }

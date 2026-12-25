@@ -38,7 +38,6 @@ import { isNotFound } from "../../internal/http.ts"
 import { searchTemplates } from "../../internal/templateSearch.ts"
 import * as Wire from "../../internal/wire.ts"
 import type { ApiWorkflow } from "../../workflow/ApiWorkflow.ts"
-import type { ObjectInfo } from "../../workflow/NodeSpec.ts"
 import type { BackendHandle, ComfyBackends } from "../ComfyBackends.ts"
 import type { ComfyRouter } from "../ComfyRouter.ts"
 import {
@@ -81,6 +80,7 @@ import {
   findHashHolders,
   findImage,
   findModelMetadata,
+  firstScatterFailure,
   hasAssetHash,
   leaseForCall,
   locateHistory,
@@ -92,8 +92,8 @@ import {
   scatterByPromptIds,
   withBackend,
   withCallBackend,
-  withGuardedBackend,
-  withGuardedRead
+  withCircuitBackend,
+  withGuardedBackend
 } from "./scatter.ts"
 import { isReadyBackend } from "./eligibility.ts"
 import { copyKey, makeCopier } from "./replicate.ts"
@@ -890,22 +890,19 @@ export const makeHandlers = (
       const results = yield* Effect.forEach(
         others,
         (other) =>
-          withGuardedRead(backends, breaker, other, (handle) => handle.procedures.GetObjectInfo({ nodeClass })).pipe(
-            Effect.catchTags({
-              UnknownBackend: () => Effect.succeed<ObjectInfo>({}),
-              NoAvailableBackend: () => Effect.succeed<ObjectInfo>({}),
-              ComfyRequestError: () => Effect.succeed<ObjectInfo>({})
-            }),
-            Effect.map((info) => ({ id: other, info }))
-          ),
+          withCircuitBackend(backends, breaker, other, (handle) =>
+            Effect.map(handle.procedures.GetObjectInfo({ nodeClass }), (info) => ({ id: other, info }))
+          ).pipe(Effect.result),
         { concurrency: SCATTER_CONCURRENCY }
       )
-      const having = Array.findFirst(results, ({ info }) => !Record.isEmptyReadonlyRecord(info))
-      if (Option.isNone(having)) {
-        return primary.info
+      const [answered, errors] = Array.separate(results)
+      const having = Array.findFirst(Array.getSomes(answered), ({ info }) => !Record.isEmptyReadonlyRecord(info))
+      if (Option.isSome(having)) {
+        yield* nameBackends([having.value.id])
+        return having.value.info
       }
-      yield* nameBackends([having.value.id])
-      return having.value.info
+      // One that did not answer may have the class.
+      return Array.isReadonlyArrayNonEmpty(errors) ? yield* firstScatterFailure(errors) : primary.info
     }),
 
     SearchNodes: Effect.fnUntraced(function* (payload: Rpc.Payload<typeof ComfyRpcs.SearchNodes>) {

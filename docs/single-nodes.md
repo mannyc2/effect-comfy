@@ -44,9 +44,10 @@ session, and a prompt that a stranger queued under that name before must not rea
   for both outputs in one step. `report` holds none.
 - **ComfyUI leaves out a node that nothing reads**, without an error, unless its class is an output
   node. The library asks ComfyUI about the class of such a node, once, and fails with
-  `NotAnOutputNode` before anything runs. A class whose definition fails is left out in the same way,
-  where one that is not installed is refused, so the library refuses both, as ComfyUI does the second
-  (`PromptValidationError`, `missing_node_type`).
+  `NotAnOutputNode` before anything runs. Of a class that ComfyUI replaces (`GetNodeReplacements`), it
+  asks about the new one, which is what runs. A class whose definition fails is left out in the same
+  way, where one that ComfyUI neither has nor replaces is refused. The library refuses both, as ComfyUI
+  does the second (`PromptValidationError`, `missing_node_type`).
 - **`promptId` makes two calls one.** A program that may ask again, after a lost connection or from
   another try of its own, gives one. A step that was interrupted or refused is over, and its id fails
   with `PromptIdUsed`.

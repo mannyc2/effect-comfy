@@ -367,7 +367,8 @@ and opt-in `healthEndpoints` on `ComfyHost`):
     pre-dispatch write failover (never failing over after an outcome-unknown `POST /prompt` failure). A node
     class whose definition fails is a workflow error too: ComfyUI answers 500 for it each time, but it counts as
     missing (`internal/nodeClasses.ts`), so `GetObjectInfo` for that class and a run of a template go on to a
-    backend that has it, and the first one stays in use.
+    backend that has it, and the first one stays in use. When no backend has the class and one did not
+    answer, `GetObjectInfo` fails with that one's error, since it may have it.
     `PoolHooks.PoolHooks` observes health transitions, route decisions, failovers, and which backend took each
     call in the end (`onRouteSettled`) via `Effect.serviceOption`.
   - `PromptDirectory` tracks `PromptId -> BackendId`, and each file the pool knows of with every backend
