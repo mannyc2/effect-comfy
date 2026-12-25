@@ -1,0 +1,3 @@
+# In git, but not for someone who installs the add-on.
+tests/
+uv.lock

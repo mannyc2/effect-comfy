@@ -172,6 +172,7 @@
               {
                 "group": [
                   "**/graph/**",
+                  "**/session/**",
                   "**/pool/**",
                   "**/host/**",
                   "**/cli/**",
@@ -179,7 +180,7 @@
                   "**/eval/**",
                   "**/records/**"
                 ],
-                "message": "The client does not depend on effect-comfy/graph, /pool, /host, /cli, /mcp, /eval or /records."
+                "message": "The client does not depend on effect-comfy/graph, /session, /pool, /host, /cli, /mcp, /eval or /records."
               },
               {
                 "group": ["**/draw/**", "@effect-diagram/*", "@resvg/*"],
@@ -214,6 +215,7 @@
                   "**/pool/**",
                   "**/host/**",
                   "**/mcp/**",
+                  "**/session/**",
                   "**/records/**",
                   "**/internal/erasedRpc.ts",
                   "**/internal/files.ts",
@@ -267,6 +269,7 @@
                   "**/pool/**",
                   "**/host/**",
                   "**/mcp/**",
+                  "**/session/**",
                   "**/records/**",
                   "**/internal/erasedRpc.ts",
                   "**/internal/files.ts",
@@ -324,6 +327,7 @@
                   "**/pool/**",
                   "**/host/**",
                   "**/mcp/**",
+                  "**/session/**",
                   "**/records/**",
                   "**/eval/**",
                   "**/internal/erasedRpc.ts",
@@ -351,6 +355,44 @@
       }
     },
     {
+      "files": ["packages/effect-comfy/src/session/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/apps/**"],
+                "message": "Packages are libraries; apps depend on packages, never the other way round."
+              },
+              {
+                "group": ["**/testing/**"],
+                "message": "effect-comfy/testing is for tests; the library does not depend on it."
+              },
+              {
+                "group": [
+                  "**/records/**",
+                  "**/pool/**",
+                  "**/host/**",
+                  "**/ComfyHost.ts",
+                  "**/internal/host.ts",
+                  "**/cli/**",
+                  "**/mcp/**",
+                  "**/eval/**",
+                  "@effect/platform-*"
+                ],
+                "message": "effect-comfy/session talks to one ComfyUI, which holds its values: it uses the client and graph, no records, host or pool, no platform."
+              },
+              {
+                "group": ["**/draw/**", "@effect-diagram/*", "@resvg/*"],
+                "message": "Only effect-comfy/draw draws: what it draws with is an optional peer dependency, which nobody else must need."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "files": ["packages/effect-comfy/src/records/**"],
       "rules": {
         "no-restricted-imports": [
@@ -368,6 +410,7 @@
               {
                 "group": [
                   "**/graph/**",
+                  "**/session/**",
                   "**/pool/**",
                   "**/host/**",
                   "**/cli/**",
@@ -430,6 +473,7 @@
                   "**/ComfyHost.ts",
                   "**/internal/host.ts",
                   "**/graph/**",
+                  "**/session/**",
                   "**/cli/**",
                   "**/mcp/**",
                   "**/eval/**",
@@ -483,7 +527,7 @@
                 "message": "A record is kept only where the one who runs a workflow asks for it: what serves others writes down nothing they run."
               },
               {
-                "group": ["**/graph/**", "**/cli/**", "**/mcp/**", "**/eval/**", "@effect/platform-*"],
+                "group": ["**/graph/**", "**/session/**", "**/cli/**", "**/mcp/**", "**/eval/**", "@effect/platform-*"],
                 "message": "effect-comfy/host sits above the client, pool, and workflow, and stays platform-independent."
               },
               {
@@ -515,8 +559,8 @@
                 "message": "A record is kept only where the one who runs a workflow asks for it: what serves others writes down nothing they run."
               },
               {
-                "group": ["**/pool/**", "**/host/**", "**/eval/**"],
-                "message": "effect-comfy/cli and effect-comfy/mcp do not depend on effect-comfy/pool, /host or /eval."
+                "group": ["**/session/**", "**/pool/**", "**/host/**", "**/eval/**"],
+                "message": "effect-comfy/cli and effect-comfy/mcp do not depend on effect-comfy/session, /pool, /host or /eval."
               },
               {
                 "group": ["**/draw/**", "@effect-diagram/*", "@resvg/*"],
@@ -545,6 +589,7 @@
               {
                 "group": [
                   "**/graph/**",
+                  "**/session/**",
                   "**/pool/**",
                   "**/host/**",
                   "**/cli/**",
@@ -587,6 +632,7 @@
               {
                 "group": [
                   "**/graph/**",
+                  "**/session/**",
                   "**/pool/**",
                   "**/host/**",
                   "**/cli/**",
@@ -629,6 +675,7 @@
               {
                 "group": [
                   "**/graph/**",
+                  "**/session/**",
                   "**/pool/**",
                   "**/host/**",
                   "**/cli/**",

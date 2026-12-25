@@ -522,6 +522,72 @@ nor a Python traceback, but it holds the prompts, workflows and images that went
 server's error messages and log: they are your data, so read a
 cassette before you commit it.
 
+## Running single nodes
+
+A workflow runs as a whole. A session runs one node at a time, or a few as one step, so that a program
+can look at what came out and decide what to run next. Models stay loaded and pictures and latents
+stay in ComfyUI: the program holds references to them, and the next call takes those.
+
+It needs a small add-on in ComfyUI: copy the folder
+[`comfyui/effect-comfy-bridge`](https://github.com/mannyc2/effect-comfy/tree/main/comfyui/effect-comfy-bridge)
+into ComfyUI's `custom_nodes` and restart it. Without it, `NodeSession.layer` fails with
+`BridgeMissing`, and with a version that does not fit with `BridgeMismatch`.
+
+```ts
+import { ComfyConnection } from "effect-comfy"
+import { Graph } from "effect-comfy/graph"
+import { NodeSession, ValueInfo } from "effect-comfy/session"
+import * as Nodes from "./nodes.ts" // comfy codegen --out src/nodes.ts
+
+const program = Effect.gen(function* () {
+  const session = yield* NodeSession.NodeSession
+  const [model, clip, vae] = yield* session.run(
+    Nodes.CheckpointLoaderSimple({ ckpt_name: "v1-5-pruned-emaonly.safetensors" })
+  )
+  const { negative, positive } = yield* session.run({
+    positive: Nodes.CLIPTextEncode({ text: "a fox in the snow", clip }),
+    negative: Nodes.CLIPTextEncode({ text: "blurry", clip })
+  })
+  const latent_image = Nodes.EmptyLatentImage({ width: 512, height: 512 })
+  const sample = (seed: number) => session.run(Nodes.KSampler({ model, positive, negative, latent_image, seed }))
+
+  let latent = yield* sample(1)
+  if (ValueInfo.hasNaN(yield* session.inspect(latent))) {
+    latent = yield* sample(2) // the model is still loaded
+  }
+  const images = yield* session.run(Nodes.VAEDecode({ samples: latent, vae }))
+
+  // The nodes that made `images`, with the seed that worked, as an ordinary workflow.
+  return Graph.compile({ saved: Nodes.SaveImage({ images, filename_prefix: "fox" }) }).workflow
+})
+
+const Session = NodeSession.layer().pipe(
+  Layer.provide(ComfyConnection.layer({ baseUrl: new URL("http://127.0.0.1:8188") })),
+  Layer.provide([FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor])
+)
+
+program.pipe(Effect.provide(Session), NodeRuntime.runMain)
+```
+
+- **What `run` gives.** An `INT`, `FLOAT`, `STRING` or `BOOLEAN` output is a plain value. Anything else is
+  a `Held`, which any input of its type takes. `inspect` says what a held value is (its shape, type,
+  range, and whether it has NaN), `pictures` reads an `IMAGE` or `MASK` as PNG files, and `give` hands
+  ComfyUI a picture. `report` runs a node for what it saves, such as `SaveImage`.
+- **Each call runs its nodes once**, also when ComfyUI's cache has the answer or the connection drops as
+  the step is queued. Calling `run` again runs them again, `Effect.retry` too, unless both calls have
+  the same `promptId`. Reading a node that was run uses the values it gave. Asking for one output holds
+  only that one, and reading another of the same node then fails rather than run the node again.
+- **A step that fails leaves the earlier values as they were.** Give a paid node a step of its own, so
+  that another node's failure does not lose its result.
+- **Values are released** when the layer's scope closes: when the program ends, fails or is interrupted.
+  `release` lets go of one earlier. If the program is killed, ComfyUI lets go of them after the session's
+  `lease`, 5 minutes unless you set it.
+- **It talks to one ComfyUI, not to a host or a pool**, since the values are in one server's memory. The
+  compiler says so: `NodeSession.layer` needs a `ComfyConnection`.
+
+How it works, and what to know of ComfyUI's memory, is in
+[docs/single-nodes.md](https://github.com/mannyc2/effect-comfy/blob/main/docs/single-nodes.md).
+
 ## Drawing a workflow
 
 `effect-comfy/draw` makes a picture of a workflow to share, as ComfyUI's editor shows it but without a
@@ -628,6 +694,7 @@ What is not in the picture:
 | `effect-comfy/draw`     | A workflow as a picture: `WorkflowView`, `WorkflowImage`, `WorkflowGeometry`, `Layout`, `Look`, `Theme`, `Frame`, `Backdrop` and `Fonts`, with the packages named under [Drawing a workflow](#drawing-a-workflow) |
 | `effect-comfy/graph`    | `Graph` (the typed builder), `NodeCodegen` (what `comfy codegen` writes), `ModelCodegen` (what `comfy models` writes) and `GraphCodegen` (what `comfy to-ts` writes)                                              |
 | `effect-comfy/records`  | A file for each run that says how it went: `RunRecorder` writes them, `RunRecords` keeps and finds them, `RunRecord` is the format, `RunDiff` compares two, and `RunTimeline` exports one                         |
+| `effect-comfy/session`  | `NodeSession` (runs single nodes, with the `effect-comfy-bridge` add-on in ComfyUI), `ValueInfo` (what a value is) and `SessionError`                                                                             |
 | `effect-comfy/cli`      | `RpcCli`: any `RpcGroup` as command-line subcommands                                                                                                                                                              |
 | `effect-comfy/mcp`      | `RpcMcp` and `TemplateTools`: any `RpcGroup`, and workflows, as MCP tools                                                                                                                                         |
 | `effect-comfy/testing`  | `FakeComfy`, a fake ComfyUI to test against, on your server or in memory, `Samples`, the data it serves, `DryRun`, your code run without a GPU, and `Cassette`, a ComfyUI's answers recorded and replayed         |

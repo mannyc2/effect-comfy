@@ -14,6 +14,10 @@ The list should only shrink.
 - `packages/effect-comfy/src/internal/erasedRpc.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: `call` answers each of the group's procedures with what its schemas declare, or with another client's answer to it
 - `packages/effect-comfy/src/internal/erasedRpc.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: each handler is the caller's own for its procedure, or calls that procedure on a client of the same group
 - `packages/effect-comfy/src/internal/http.ts`, `oxlint-disable-next-line no-restricted-globals`: the one place that encodes, after the lone surrogates are gone
+- `packages/effect-comfy/src/session/NodeSession.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: `resultAt` gives what Results says for each node, which TypeScript cannot follow through a mapped tuple
+- `packages/effect-comfy/src/session/NodeSession.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: as for `run`, and a held value is never unexpected
+- `packages/effect-comfy/src/session/NodeSession.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: a report for each node given, by its name
+- `packages/effect-comfy/src/session/ValueInfo.ts`, `oxlint-disable-next-line effecttsgo/schema-number`: a node can give NaN or an infinity, which is worth knowing
 - `packages/effect-comfy/test/ComfyClient.handlers.test.ts`, `@ts-expect-error`: a replaced procedure keeps its answer
 - `packages/effect-comfy/test/ComfyClient.handlers.test.ts`, `@ts-expect-error`: a replaced procedure keeps its errors
 - `packages/effect-comfy/test/ComfyClient.handlers.test.ts`, `@ts-expect-error`: only a procedure of `ComfyRpcs` can be replaced
@@ -82,6 +86,12 @@ The list should only shrink.
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a dynamic input it cannot check takes nothing under its own name
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a CLIP the workflow has does not go where a MODEL goes
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: what reads a CLIP does not read a MODEL
+- `packages/effect-comfy/test/session/NodeSession.types.test.ts`, `@ts-expect-error`: an IMAGE is no MODEL
+- `packages/effect-comfy/test/session/NodeSession.types.test.ts`, `@ts-expect-error`: a MODEL is no number
+- `packages/effect-comfy/test/session/NodeSession.types.test.ts`, `@ts-expect-error`: a text is no number
+- `packages/effect-comfy/test/session/NodeSession.types.test.ts`, `@ts-expect-error`: nothing says which outputs the class has
+- `packages/effect-comfy/test/session/NodeSession.types.test.ts`, `@ts-expect-error`: a MODEL is no picture
+- `packages/effect-comfy/test/session/NodeSession.types.test.ts`, `@ts-expect-error`: a number is not held
 - `packages/effect-comfy/test/testing/memorySocket.test.ts`, `oxlint-disable-next-line effect-comfy/no-point-free`: removeEventListener finds a listener by identity, so both calls take the same function
 - `packages/effect-comfy/test/testing/memorySocket.test.ts`, `oxlint-disable-next-line effect-comfy/no-point-free`: removeEventListener finds a listener by identity, so both calls take the same function
 - `scripts/lint/files.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: oxlint runs a rule synchronously, and Effect's FileSystem is asynchronous
