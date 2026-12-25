@@ -200,6 +200,8 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
       assert.strictEqual(withBearer.status, 200)
       assert.strictEqual(withBearer.headers["content-type"], "image/png")
       assert.strictEqual(withBearer.headers["x-content-type-options"], "nosniff")
+      // A stored HTML or SVG file, opened as a page, runs no script as this host.
+      assert.strictEqual(withBearer.headers["content-security-policy"], "sandbox")
       assert.isTrue(Bytes.Equivalence(new Uint8Array(yield* withBearer.arrayBuffer), FakeComfy.imageBytes))
 
       // The session cookie from POST /session (for browser <img> tags) -> 200 PNG bytes

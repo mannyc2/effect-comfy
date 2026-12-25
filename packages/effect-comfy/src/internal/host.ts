@@ -503,12 +503,18 @@ export const parseImageRef = (
   })
 }
 
-/** Builds an immutable image HTTP response with MIME sniffing and nosniff headers. */
+/**
+ * Builds an immutable image HTTP response with MIME sniffing and nosniff
+ * headers. The file may be an HTML page or an SVG that a user stored: opened
+ * by its address, `sandbox` lets it run no script and gives it an origin of
+ * its own, so it cannot call the host with the reader's session cookie.
+ */
 export const imageSuccessResponse = (bytes: Uint8Array, filename: string): HttpServerResponse.HttpServerResponse =>
   HttpServerResponse.uint8Array(bytes, {
     contentType: mimeTypeOf(bytes, filename),
     headers: {
       "cache-control": "private, max-age=31536000, immutable",
+      "content-security-policy": "sandbox",
       "x-content-type-options": "nosniff"
     }
   })

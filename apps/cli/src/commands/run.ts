@@ -120,7 +120,7 @@ export const run: Subcommand<
     ),
     out: Flag.Directory("out").pipe(
       Flag.withDescription(
-        "When the prompt succeeds, save the files it saved in ComfyUI's output folder (images, video, audio) in this directory, in the same subfolders; previews are not saved"
+        'When the prompt succeeds, save the files it saved in ComfyUI\'s output folder (images, video, audio) in this directory, in the same subfolders; previews are not saved. A different file already there under the same name is kept, and the new one is saved as "name (2).png"'
       ),
       Flag.optional
     ),

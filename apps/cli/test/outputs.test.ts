@@ -1,6 +1,6 @@
 import { NodeHttpServer, NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, FileSystem, Layer, Path, Predicate } from "effect"
+import { Array, Effect, FileSystem, Layer, Order, Path, Predicate } from "effect"
 import { TestConsole } from "effect/testing"
 import { ComfyClient, type ComfySchema } from "effect-comfy"
 import { RpcCli } from "effect-comfy/cli"
@@ -67,6 +67,35 @@ layer(Env, { buildPerTest: true })("saveFiles", (it) => {
         Array.map(saved, (file) => `saved ${file}`)
       )
       assert.isFalse(yield* fs.exists(path.join(directory, preview.filename)))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("keeps a file already there under the same name, and saves another beside it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const outputs = { "9": { images: [portrait] } }
+      const saved = (name: string) => path.join(directory, "portraits", name)
+      // One ComfyUI after another that each number from 1, and the last one's answer again from its cache.
+      for (const picture of [1, 2, 3, 3]) {
+        yield* store(portrait, new Uint8Array([picture]))
+        yield* saveFiles(directory, outputs)
+      }
+      const names = ["fox_00001_.png", "fox_00001_ (2).png", "fox_00001_ (3).png"]
+      assert.deepStrictEqual(
+        Array.sort(yield* fs.readDirectory(saved("")), Order.String),
+        Array.sort(names, Order.String)
+      )
+      assert.deepStrictEqual(yield* Effect.forEach(names, (name) => fs.readFile(saved(name))), [
+        new Uint8Array([1]),
+        new Uint8Array([2]),
+        new Uint8Array([3])
+      ])
+      assert.deepStrictEqual(
+        yield* stderrLines,
+        Array.map([...names, "fox_00001_ (3).png"], (name) => `saved ${saved(name)}`)
+      )
     }).pipe(Effect.scoped)
   )
 

@@ -343,7 +343,7 @@ layer(Env, { buildPerTest: true })("the Interrupt tool", (it) => {
       })
       const { tools } = yield* session.listTools()
       assert.deepStrictEqual(tools[0]?.inputSchema.properties, {
-        promptId: { type: "string", description: "Interrupt only if this prompt is the one running" },
+        promptId: { type: "string", minLength: 1, description: "Interrupt only if this prompt is the one running" },
         any: {
           type: "boolean",
           enum: [true],
@@ -358,6 +358,7 @@ layer(Env, { buildPerTest: true })("the Interrupt tool", (it) => {
       }
       for (const [target, message] of [
         [{}, "Give promptId, or any to interrupt whatever runs"],
+        [{ promptId: "" }, "Give promptId, or any to interrupt whatever runs"],
         [{ promptId, any: true }, "Give either promptId or any, not both"]
       ] as const) {
         const refused = yield* interrupt(target)
