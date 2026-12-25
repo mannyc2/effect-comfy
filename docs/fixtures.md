@@ -68,8 +68,8 @@ the container's own Python convert it to JSON, with the PyYAML ComfyUI requires,
   task, and the templates marked with `apiNodes` are those that have partner nodes. When ComfyUI renames a
   tag, change the test's list.
 - `test/recorded/GalleryDrawing.test.ts`: every template, and what is inside each of its subgraphs,
-  drawn by `WorkflowImage` in both looks, with nothing left out and all of it in the picture. The
-  report, `__snapshots__/gallery-drawing-<version>.txt`, names the widgets that have only a label in
+  drawn by `WorkflowImage` in both looks, with nothing left out and all of it in the picture. What is
+  the same in several versions is drawn once, and a sample is laid out in each layout too. The report, `__snapshots__/gallery-drawing-<version>.txt`, names the widgets that have only a label in
   the place of what the editor draws, and the classes that ComfyUI does not define
   ([drawing.md](drawing.md)).
 - `test/recorded/Sheets.test.ts`: the workflows of `test/recorded/sheets/`, made for this, which have
