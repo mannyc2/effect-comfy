@@ -1,4 +1,4 @@
-/** The programs in `samples`, as the pages show them. Those in `samples/wrong` must not compile. */
+/** The programs in `samples`, as the pages show them. */
 import { Array, Effect, FileSystem, Record, String } from "effect"
 import { publishData } from "./files.ts"
 import { TypeScript } from "./typescript.ts"
@@ -20,11 +20,8 @@ const filesIn = Effect.fnUntraced(function* (folder: string) {
 
 export const samples = Effect.gen(function* () {
   const { read } = yield* TypeScript
-  const right = yield* Effect.forEach(yield* filesIn("samples"), ({ name, source }) =>
+  const all = yield* Effect.forEach(yield* filesIn("samples"), ({ name, source }) =>
     Effect.map(read(`${name}.ts`, source), (code) => [name, code] as const)
   )
-  const wrong = yield* Effect.forEach(yield* filesIn("samples/wrong"), ({ name, source }) =>
-    Effect.map(read(`${name}.ts`, source, { isWrong: true }), (code) => [name, code] as const)
-  )
-  yield* publishData("samples", Samples, Record.fromEntries([...right, ...wrong]))
+  yield* publishData("samples", Samples, Record.fromEntries(all))
 })

@@ -7,7 +7,7 @@ import { Array, Effect, Fiber, FileSystem, Layer, Option, Record, String } from 
 import { SecureRandom } from "effect/crypto"
 import { FetchHttpClient } from "effect/http"
 import { CommandsData, ErrorsData, Glossary, Index, LayersData, Listing, ModulePage } from "../../src/reference/Data.ts"
-import { fileOf } from "../../src/reference/peek/known.ts"
+import { namesOf } from "../../src/peek/leads.ts"
 import { publish, publishData } from "../files.ts"
 import { recordedVersions } from "../recordings.ts"
 import * as Compiler from "./compiler.ts"
@@ -206,7 +206,7 @@ const program = Effect.gen(function* () {
   ])
   const said = Array.flatMap(places, (to) =>
     Option.toArray(
-      Option.map(Option.all({ file: fileOf(to), each: known.known(to) }), ({ each, file }) => ({ to, file, each }))
+      Option.map(Option.all({ file: namesOf(to), each: known.known(to) }), ({ each, file }) => ({ to, file, each }))
     )
   )
   yield* Effect.forEach(

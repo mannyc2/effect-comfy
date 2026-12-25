@@ -256,11 +256,7 @@ export const CutsNoDeps = Html.component({
                     : (problem ?? resultOf(tries))
               )
           ),
-        h.p
-          .class("honest")
-          .children(
-            "The test shown is the one for effect-comfy. The script gets the same cuts and the same two checks from a test of its own, and vitest runs neither here."
-          )
+        h.p.class("honest").children("These checks run in your browser on a fake ComfyUI, without Vitest.")
       )
     )
   }

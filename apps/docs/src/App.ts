@@ -5,8 +5,9 @@ import { FocusLinked } from "./app/FocusLinked.ts"
 import { loading } from "./app/Loading.ts"
 import { MarkLeaving } from "./app/Leaving.ts"
 import { RecallMachine } from "./app/Machine.ts"
-import { MachineChoice } from "./app/MachineChoice.ts"
 import { Prepare } from "./app/Prepare.ts"
+import { Settings } from "./app/Settings.ts"
+import { RecallTheme } from "./app/Theme.ts"
 import { TypeHints } from "./app/TypeHints.ts"
 import { Connect } from "./comfy/Connect.ts"
 import { Drops } from "./open/Drops.ts"
@@ -14,7 +15,7 @@ import { Design } from "./pages/Design.ts"
 import { Guide, Guides } from "./pages/Guides.ts"
 import { Home } from "./pages/Home.ts"
 import { Recipe } from "./pages/Recipe.ts"
-import { Commands, Errors, Layers, Module, NamePeek, Reference } from "./pages/Reference.ts"
+import { Commands, Errors, Layers, Module, Reference } from "./pages/Reference.ts"
 import { ToolNode, ToolNodes } from "./pages/Tools.ts"
 import { Workflows } from "./pages/Workflows.ts"
 import { Yours } from "./pages/Yours.ts"
@@ -63,6 +64,9 @@ const sections = [
   { name: "reference", title: "Reference", href: () => DocsRoute.Reference.href() }
 ]
 
+/** What a link leads to, beside it. */
+const LinkPeek = Component.lazy("LinkPeek", () => import("./peek/LinkPeek.ts").then((module) => module.LinkPeek))
+
 const Licences = Component.lazy("Licences", () => import("./pages/Licences.ts").then((module) => module.Licences))
 
 export const App = Html.component({
@@ -77,7 +81,10 @@ export const App = Html.component({
   }),
   message: AppMessage
 }).make({
-  init: ($) => $.set({ route: $.props.route, next: null, from: null }).run(RecallMachine.make().pipe(Command.asNoop)),
+  init: ($) =>
+    $.set({ route: $.props.route, next: null, from: null })
+      .run(RecallMachine.make().pipe(Command.asNoop))
+      .run(RecallTheme.make().pipe(Command.asNoop)),
   update: {
     ChangedRoute: ($, { route }) =>
       subjectOf($.model.route) === subjectOf(route)
@@ -133,8 +140,8 @@ export const App = Html.component({
             .class("top-end")
             .children(
               Search(h, { key: "search" }),
-              MachineChoice(h, { key: "machine", props: { look: "button" } }),
-              h.a.class("top-link").attr("href", "https://github.com/mannyc2/effect-comfy").children("GitHub")
+              h.a.class("top-link").attr("href", "https://github.com/mannyc2/effect-comfy").children("GitHub"),
+              Settings(h, { key: "settings" })
             )
         ),
         h.main.attr("id", "main").children(
@@ -216,7 +223,7 @@ export const App = Html.component({
           ),
         TypeHints(h, { key: "types" }),
         Tips(h, { key: "tips" }),
-        NamePeek(h, { key: "names" }),
+        LinkPeek(h, { key: "links" }),
         Connect(h, { key: "connect" }),
         Drops(h, { key: "drops", props: { file: DocsRoute.guards.Yours(route) ? route.search.file : undefined } })
       )

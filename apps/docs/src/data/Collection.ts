@@ -38,9 +38,9 @@ export const Settings = Schema.Struct({
 export type Settings = typeof Settings.Type
 
 /**
- * What a run costs on the GPU that the others are compared with, and how often
- * people prefer what it makes. A benchmark would measure these. There is none
- * yet, so `scripts/collection/costs.ts` makes them up.
+ * What a run costs on the GPU that the others are compared with. A benchmark
+ * would measure this. There is none yet, so `scripts/collection/costs.ts`
+ * makes it up.
  */
 export const Cost = Schema.Struct({
   /** Seconds to read the model files, when they are not in memory. */
@@ -51,9 +51,7 @@ export const Cost = Schema.Struct({
   step: Schema.Finite,
   steps: Schema.Int,
   /** The most memory in use, in GB. */
-  memory: Schema.Finite,
-  /** The share of the comparisons with others of its task that it wins, from 0 to 1. */
-  preferred: Schema.Finite
+  memory: Schema.Finite
 })
 export type Cost = typeof Cost.Type
 
@@ -67,7 +65,7 @@ export const Recipe = Schema.Struct({
   family: Schema.optionalKey(Schema.String),
   /** The day it was published, as `2026-01-31`. */
   date: Schema.String,
-  /** How often it was opened in ComfyUI's gallery. */
+  /** How often it was used, as ComfyUI's gallery counts that. */
   opened: Schema.Int,
   /** The size of all its model files. */
   bytes: Schema.Finite,

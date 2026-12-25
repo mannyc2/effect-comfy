@@ -7,6 +7,7 @@ import { ChooseFile } from "../open/ChooseFile.ts"
 import { Place } from "../open/Place.ts"
 import { DocsRoute } from "../routes.ts"
 import { buttonClass } from "../ui/Button.ts"
+import { Goes } from "../ui/Goes.ts"
 import { Shot } from "../workflows/Shot.ts"
 
 export const Start = <M>(h: Html.H<M>, { all, kinds }: Kinds) =>
@@ -20,9 +21,9 @@ export const Start = <M>(h: Html.H<M>, { all, kinds }: Kinds) =>
           h.div
             .class("part-words")
             .children(
-              h.h2.attr("id", "start-title").children("Start with a workflow"),
+              h.h2.attr("id", "start-title").children("Open your own workflow"),
               h.p.children(
-                "Drop one of yours anywhere on this site: the JSON that ComfyUI saved, or a picture that it made. You get it as TypeScript, with its graph beside it and a word on what looks odd. It stays in your browser."
+                "Drop in a workflow file or a picture ComfyUI made, and get TypeScript, a graph and notes on likely problems. It all stays in your browser."
               ),
               h.div
                 .class("start-choose")
@@ -35,9 +36,9 @@ export const Start = <M>(h: Html.H<M>, { all, kinds }: Kinds) =>
       h.p
         .class("start-or")
         .children(
-          "Or take one of ",
-          h.a.attr("href", DocsRoute.Workflows.href()).children(`the ${all} on this site`),
-          ", or ",
+          "You can also pick one of ",
+          h.a.attr("href", DocsRoute.Workflows.href()).children(`the ${all} workflows on this site`),
+          ", or follow a guide to ",
           h.a
             .attr("href", DocsRoute.Guide.href({ params: { id: "write-a-workflow" } }))
             .children("write your first one"),
@@ -51,7 +52,7 @@ export const Start = <M>(h: Html.H<M>, { all, kinds }: Kinds) =>
               .attr("href", DocsRoute.Recipe.href({ params: { id } }))
               .children(
                 Shot(h, { id, picture }, { sizes: "(max-width: 40rem) 45vw, (max-width: 62rem) 30vw, 13rem" }),
-                h.strong(nameOf(task)),
+                h.strong(nameOf(task), Goes(h)),
                 h.span(name)
               ),
             h.a

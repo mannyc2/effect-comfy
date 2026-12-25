@@ -14,7 +14,7 @@ const scale = [
     sample: "A program says which services it needs, and a layer gives them.",
     use: "Everything that is read"
   },
-  { name: "--note", sample: "Times, memory and votes are made up.", use: "What goes beside it" },
+  { name: "--note", sample: "Times and memory are placeholders.", use: "What goes beside it" },
   { name: "--small", sample: "832 by 1216", use: "In a bar, and in a table" }
 ] as const
 

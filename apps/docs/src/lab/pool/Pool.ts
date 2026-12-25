@@ -200,7 +200,7 @@ export const PoolNoDeps = Html.component({
         h.div.class("pool-does").children(
           Ways(h, {
             key: "router",
-            asks: "Where should a prompt go?",
+            asks: "Choose how to route prompts",
             value: router,
             items: Array.map(ways, ({ label: name, value }) => ({
               value,
@@ -222,11 +222,7 @@ export const PoolNoDeps = Html.component({
       ),
       Drawing("wide"),
       Drawing("narrow"),
-      h.p
-        .class("honest")
-        .children(
-          "The three servers are pretend ones in this page, so the times are made up. Your program’s side is the real library."
-        )
+      h.p.class("honest").children("The servers and times are simulated. The routing is the real library.")
     )
   }
 })

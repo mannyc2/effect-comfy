@@ -1,4 +1,4 @@
-/** What runs are reckoned for, as a word in a sentence or a button in the header: a card, or your own ComfyUI. */
+/** What runs are reckoned for, as a word in a sentence or a field in the settings: a card, or your own ComfyUI. */
 import { Array, Schema } from "effect"
 import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
@@ -13,7 +13,7 @@ const yours = "yours"
 
 export const MachineChoice = Html.component({
   name: "MachineChoice",
-  props: Schema.Struct({ look: Schema.Literals(["word", "button"]) }),
+  props: Schema.Struct({ look: Schema.Literals(["word", "field"]) }),
   model: Schema.Null,
   message: Message,
   reads: { machine: Machine }

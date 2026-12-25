@@ -6,9 +6,7 @@ import { Kinds } from "./Kinds.ts"
 import { PageMissing, reader } from "./Pages.ts"
 import { RecipePage } from "./RecipePage.ts"
 import { Samples } from "./Samples.ts"
-import { Record as LineRecord } from "../lab/line/Record.ts"
 import { Record as PoolRecord } from "../lab/pool/Record.ts"
-import { Wiring } from "../lab/links/Wiring.ts"
 import { Drawn as AgentDrawn } from "../lab/agent/Drawn.ts"
 import { Drawn as CutsDrawn } from "../lab/cuts/Drawn.ts"
 import { Entries, Guide } from "../guides/Guide.ts"
@@ -59,14 +57,6 @@ export class GetProgram extends Query.Service<GetProgram>()("docs/GetProgram", {
           read(`programs/${id}`)
     )
   )
-}
-
-export class GetLine extends Query.Service<GetLine>()("docs/GetLine", { success: LineRecord, ...fixed }) {
-  static readonly layer = this.toLayer(Effect.map(reader(LineRecord), (read) => () => read("labs/line")))
-}
-
-export class GetLinks extends Query.Service<GetLinks>()("docs/GetLinks", { success: Wiring, ...fixed }) {
-  static readonly layer = this.toLayer(Effect.map(reader(Wiring), (read) => () => read("labs/links")))
 }
 
 export class GetAgent extends Query.Service<GetAgent>()("docs/GetAgent", { success: AgentDrawn, ...fixed }) {

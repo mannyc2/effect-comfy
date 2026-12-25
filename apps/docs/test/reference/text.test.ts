@@ -7,7 +7,7 @@ import { textOf } from "../../scripts/reference/markdown/document.ts"
 import { link, moduleTexts } from "../../scripts/reference/markdown/pages.ts"
 import { beginningOf, screenOf } from "../../scripts/reference/screens.ts"
 import type { Export, ModulePage, Sentence } from "../../src/reference/Data.ts"
-import { fileOf } from "../../src/reference/peek/known.ts"
+import { namesOf } from "../../src/peek/leads.ts"
 
 const nowhere = (_name: string) => Option.none()
 const words = (sentence: Sentence) =>
@@ -158,12 +158,12 @@ describe("a link", () => {
   })
 
   it("has a file that says what it leads to", () => {
-    assert.deepStrictEqual(fileOf("/reference/client/Notes#read"), Option.some("client/Notes"))
-    assert.deepStrictEqual(fileOf("/reference/client/Notes"), Option.some("client/Notes"))
-    assert.deepStrictEqual(fileOf("https://effect.website/docs/v4/api/effect/Effect#map"), Option.some("effect"))
-    assert.isTrue(Option.isNone(fileOf("/reference")))
-    assert.isTrue(Option.isNone(fileOf("/reference/errors")))
-    assert.isTrue(Option.isNone(fileOf("https://github.com")))
+    assert.deepStrictEqual(namesOf("/reference/client/Notes#read"), Option.some("client/Notes"))
+    assert.deepStrictEqual(namesOf("/reference/client/Notes"), Option.some("client/Notes"))
+    assert.deepStrictEqual(namesOf("https://effect.website/docs/v4/api/effect/Effect#map"), Option.some("effect"))
+    assert.isTrue(Option.isNone(namesOf("/reference")))
+    assert.isTrue(Option.isNone(namesOf("/reference/errors")))
+    assert.isTrue(Option.isNone(namesOf("https://github.com")))
   })
 })
 

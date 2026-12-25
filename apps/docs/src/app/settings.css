@@ -1,0 +1,33 @@
+.settings-place {
+  display: flex;
+}
+.settings {
+  display: grid;
+  gap: 1.1rem;
+  width: min(19rem, calc(100vw - 2rem));
+  padding: 1rem 1.15rem 1.2rem;
+}
+.settings-title {
+  font-size: 1.0625rem;
+  line-height: 1.3;
+  letter-spacing: 0;
+}
+.preference {
+  display: grid;
+  gap: 0.45rem;
+}
+.preference-name {
+  font-size: var(--small);
+  font-weight: 650;
+}
+.preference-note {
+  color: var(--soft);
+  font-size: var(--small);
+}
+.preference > .segments > .segment {
+  flex: 1;
+}
+.preference .choice-field,
+.preference .choice-trigger {
+  width: 100%;
+}

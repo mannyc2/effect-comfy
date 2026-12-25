@@ -9,6 +9,7 @@
 }
 /* It takes nothing from the text its button is in. */
 .popup {
+  text-align: start;
   text-indent: 0;
   color-scheme: inherit;
   max-width: min(26rem, calc(100vw - 2rem));

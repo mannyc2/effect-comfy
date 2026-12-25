@@ -3,7 +3,8 @@
  * puts out. The playhead can be dragged. Whoever shows the strip says where
  * the run is and whether it goes on, and hears each step that a replay comes
  * to. In a live run the playhead glides on by itself, but never past the step
- * that the run is at.
+ * that the run is at. Its button is over the canvas above it, as a video has
+ * it: there while someone points at that, or gets to it with the keyboard.
  */
 import { Array, Option, Schema, Predicate } from "effect"
 import { UiSchema } from "effect/ui"
@@ -61,6 +62,8 @@ export const Strip = Html.component({
   }),
   model: Schema.Struct({ at: Schema.Finite }),
   message: Message,
+  // After how long it took: what it took that on.
+  slots: ["on"],
   events: UiSchema.TaggedEnum({ RequestedPlay: {}, RequestedPause: {}, Reached: { moment: Moment } })
 }).make({
   init: ($) => ({ at: within($.props, 0) }),
@@ -144,9 +147,9 @@ export const Strip = Html.component({
             h.strong(isAtEnd ? short(seconds) : `${(at * seconds).toFixed(seconds < 20 ? 1 : 0)}\u{a0}s`),
             waits !== undefined
               ? h.span.children(waits)
-              : rate > 1.05 &&
-                  !isAtEnd &&
-                  h.span.children(`${rate < 10 ? rate.toFixed(1) : Math.round(rate)}\u{d7} as fast`)
+              : rate > 1.05 && !isAtEnd
+                ? h.span.children(`${rate < 10 ? rate.toFixed(1) : Math.round(rate)}\u{d7} as fast`)
+                : h.slots.on
           )
       )
   }

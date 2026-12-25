@@ -17,6 +17,9 @@
   font-size: var(--lead);
   line-height: 1.5;
 }
+.guide-head > .as-text {
+  margin-bottom: 1.25rem;
+}
 .rail,
 .guide-beside {
   display: none;

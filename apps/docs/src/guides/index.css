@@ -21,20 +21,31 @@
 .guides-part > ul {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 16.5rem), 1fr));
-  gap: 2.75rem 1.75rem;
+  gap: 1.25rem;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
+/* All of it is one link, so it looks like one thing. */
 .guide-link {
   position: relative;
   display: grid;
-  gap: 0.9rem;
+  align-content: start;
+  height: 100%;
+  overflow: hidden;
+  border: 1.5px solid var(--edge);
+  border-radius: var(--radius-large);
+  background: var(--raised);
+}
+.guide-link:hover {
+  border-color: var(--strong-edge);
+}
+.guide-link-words {
+  padding: 1rem 1.15rem 1.2rem;
 }
 .idea {
   overflow: hidden;
-  border-radius: var(--radius-large);
 }
 .idea svg {
   display: block;
@@ -75,21 +86,17 @@
   inset: 0;
   border-radius: var(--radius-large);
 }
-.guide-link:hover .guide-link-to {
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
-}
 .guide-link-to:focus-visible {
   outline: none;
 }
 .guide-link-to:focus-visible::after {
   outline: 2px solid var(--ink);
-  outline-offset: 4px;
+  outline-offset: -2px;
 }
 
 .guide-link.is-first {
-  gap: 1.5rem 3.5rem;
-  margin-top: 2.75rem;
+  height: auto;
+  margin-top: 2.25rem;
 }
 .is-first .guide-link-words > p {
   max-width: var(--measure);
@@ -105,13 +112,13 @@
   gap: 0.4rem;
   width: fit-content;
   margin: 0;
-  padding-left: 1.5rem;
+  padding: 0 1.15rem 1.4rem 2.65rem;
 }
 .is-first li::marker {
   color: var(--soft);
 }
 .is-first li a:not(:hover, :focus-visible) {
-  text-decoration: none;
+  text-decoration-color: var(--edge);
 }
 @media (min-width: 48rem) {
   .guides-part > .is-three {
@@ -124,12 +131,15 @@
   }
   .is-first .guide-link-words {
     grid-area: words;
-    margin-top: 1rem;
+    padding: 1.75rem 2rem 1rem;
   }
   .is-first .idea {
     grid-area: idea;
+    /* The drawing's canvas begins there, and goes on where the words are longer than the drawing is high. */
+    background: linear-gradient(90deg, transparent 42.143%, var(--canvas) 42.143%);
   }
   .is-first ol {
     grid-area: steps;
+    padding: 0 2rem 1.75rem 3.5rem;
   }
 }

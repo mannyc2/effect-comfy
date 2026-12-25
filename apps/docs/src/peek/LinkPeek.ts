@@ -1,15 +1,14 @@
-/** What a name is, beside a link to it, on every page of the site. */
+/** What a link leads to, beside it, on every page of the site: a name of the reference, a guide or a workflow. */
 import { Array, Option, Record, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Component, Mount, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { PreviewCard } from "effect/ui/kit"
-import { CodeBlock } from "../../ui/Code.ts"
-import type { Known, Named } from "../Data.ts"
-import { NameLink, Says } from "../Name.ts"
-import { GetKnown } from "../queries.ts"
+import { GetKnown } from "../reference/queries.ts"
+import { NameCard, PageCard } from "./cards.ts"
 import { card, FollowLinks, Pointed } from "./Following.ts"
-import { fileOf } from "./known.ts"
+import { GetFound } from "./GetFound.ts"
+import { areaOf, namesOf } from "./leads.ts"
 
 const Message = UiSchema.TaggedEnum({
   PointedAt: { pointed: Schema.NullOr(Pointed) },
@@ -17,31 +16,11 @@ const Message = UiSchema.TaggedEnum({
   Settled: { open: Schema.Boolean }
 })
 
-/** How many names a list in it shows. */
-const most = 4
+const leadOf = <A>(pointed: Pointed | null, read: (to: string) => Option.Option<A>): Option.Option<A> =>
+  Option.flatMap(Option.fromNullOr(pointed), ({ to }) => read(to))
 
-const List = <M>(h: Html.H<M>, words: string, names: ReadonlyArray<Named>) =>
-  h.p
-    .class("name-card-list")
-    .children(
-      `${words} `,
-      ...Array.flatMap(names.slice(0, most), ({ name, to }, index) => [
-        ...(index === 0 ? [] : [", "]),
-        h.code.key(to).children(NameLink(h, { name, to }))
-      ]),
-      names.length > most && ` and ${names.length - most} more`
-    )
-
-const Card = <M>(h: Html.H<M>, { from, name, provided = [], reasons = [], says, shape }: Known) => [
-  h.p.class("name-card-head").children(h.strong(name), h.span.children(from)),
-  says.length > 0 && h.p.children(Says(h, says)),
-  shape !== undefined && CodeBlock(h, shape),
-  provided.length > 0 && List(h, "Provided by", provided),
-  reasons.length > 0 && List(h, "Its reason is one of", reasons)
-]
-
-export const NamePeekNoDeps = Html.component({
-  name: "NamePeek",
+export const LinkPeekNoDeps = Html.component({
+  name: "LinkPeek",
   model: Schema.Struct({
     /** The last one that was pointed at. It stays while the card closes. */
     pointed: Schema.NullOr(Pointed),
@@ -54,8 +33,19 @@ export const NamePeekNoDeps = Html.component({
       args: ({ model }) =>
         Option.getOrUndefined(
           Option.map(
-            Option.flatMap(Option.fromNullishOr(model.pointed), ({ to }) => fileOf(to)),
+            leadOf(model.pointed, (to) => namesOf(to)),
             (file) => ({ file })
+          )
+        ),
+      restore: false
+    },
+    found: {
+      query: GetFound,
+      args: ({ model }) =>
+        Option.getOrUndefined(
+          Option.map(
+            leadOf(model.pointed, (to) => areaOf(to)),
+            (area) => ({ area })
           )
         ),
       restore: false
@@ -69,18 +59,29 @@ export const NamePeekNoDeps = Html.component({
     Settled: ($, { open }) => (open ? $.model : $.evolve({ pointed: null }))
   },
   view: (h, { open, pointed }) => {
-    const known = Option.flatMap(
-      Option.all({ pointed: Option.fromNullishOr(pointed), names: AsyncResult.value(h.queries.known) }),
-      ({ names, pointed: at }) => Record.get(names, at.to)
+    const to = pointed?.to ?? ""
+    const name = Option.map(
+      Option.flatMap(AsyncResult.value(h.queries.known), (names) => Record.get(names, to)),
+      (known) => NameCard(h, known)
     )
+    const page = Option.flatMap(
+      Option.all({ area: areaOf(to), found: AsyncResult.value(h.queries.found) }),
+      ({ area, found }) => {
+        const about = Array.filter(found, ({ href }) => href === to)
+        return Array.isReadonlyArrayNonEmpty(about)
+          ? Option.some(PageCard(h, { area, about, hasPicture: pointed?.isPictured === false }))
+          : Option.none()
+      }
+    )
+    const inside = Option.orElse(name, () => page)
     return h.div
-      .class("names")
+      .class("links")
       .onMount(FollowLinks().pipe(Mount.map((next) => Message.PointedAt({ pointed: next }))))
       .children(
         PreviewCard(h, {
           key: "card",
           props: {
-            open: open && Option.isSome(known),
+            open: open && Option.isSome(inside),
             anchor: pointed?.at,
             side: "bottom",
             align: "start",
@@ -101,11 +102,7 @@ export const NamePeekNoDeps = Html.component({
                 ?.children(
                   preview
                     .positioner(h.div)
-                    .children(
-                      preview
-                        .popup(h.div.class("popup", card))
-                        .children(Option.match(known, { onNone: () => null, onSome: (each) => Card(h, each) }))
-                    )
+                    .children(preview.popup(h.div.class("popup", card)).children(Option.getOrNull(inside)))
                 )
             )
         })
@@ -113,4 +110,4 @@ export const NamePeekNoDeps = Html.component({
   }
 })
 
-export const NamePeek = NamePeekNoDeps.pipe(Component.provide(GetKnown.layer))
+export const LinkPeek = LinkPeekNoDeps.pipe(Component.provide([GetKnown.layer, GetFound.layer]))

@@ -71,7 +71,7 @@
 }
 
 /* While a run plays, the lines light up as their nodes do. */
-.ran-waiting {
+.ran-waiting:not(.is-pointed) {
   opacity: 0.42;
 }
 .ran-now {
