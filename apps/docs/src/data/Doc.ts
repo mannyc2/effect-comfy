@@ -77,7 +77,9 @@ export const Input = Schema.Struct({
   value: Schema.optionalKey(Value),
   from: Schema.optionalKey(Source),
   /** For an input of a subgraph's node, the inputs inside that it is for. */
-  sets: Schema.optionalKey(Schema.Array(Key))
+  sets: Schema.optionalKey(Schema.Array(Key)),
+  /** What the author calls it there, when that is not its key. */
+  label: Schema.optionalKey(Schema.String)
 })
 export type Input = typeof Input.Type
 

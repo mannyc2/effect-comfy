@@ -236,7 +236,18 @@ const levelOf = Effect.fnUntraced(function* (
           ...Record.getSomes({ socket: Option.flatMap(slot, (each) => each.at) }),
           ...Record.getSomes({ value: Option.filter(value, (one) => isValue(one)) }),
           ...Record.getSomes({ from }),
-          ...(sets.length > 0 && { sets })
+          ...(sets.length > 0 && {
+            sets,
+            ...Record.getSomes({
+              label: Option.filter(
+                Option.map(
+                  Array.findFirst([...inputs, ...widgets], ({ name }) => name === key),
+                  (each) => each.label
+                ),
+                (label) => label !== key
+              )
+            })
+          })
         }
       }),
       outputs: Array.map(outputs, ({ at: socket, label, type }): Output => ({

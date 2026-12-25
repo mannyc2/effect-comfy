@@ -47,7 +47,7 @@ const settingOf = ({ name, spec, tooltip }: NodeSpec.InputSlot): Setting => {
     }),
     DynamicCombo: ({ options }): Setting => ({
       key: name,
-      type: "COMBO",
+      type: "COMFY_DYNAMICCOMBO_V3",
       ...about,
       choices: Array.map(options, ({ key }) => key)
     }),
