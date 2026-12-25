@@ -5,10 +5,10 @@
  */
 import { Array, Effect, Option, Order, Record, Schema, String } from "effect"
 import { ApiWorkflow, NodeSpec } from "effect-comfy/workflow"
-import type { Line, Setting } from "../../src/data/Doc.ts"
+import type { Line, Setting, Value } from "../../src/data/Doc.ts"
 import { classesOf } from "../../src/engine/classes.ts"
 import { type Specs, typescript } from "../../src/engine/code.ts"
-import { countsOf, type End, endsAt, socketFor } from "../../src/tools/nodes/counting.ts"
+import { countsOf, type End, endsAt, socketFor, tally } from "../../src/tools/nodes/counting.ts"
 import {
   type Entry,
   type Field,
@@ -25,6 +25,7 @@ import { publish, publishData } from "../files.ts"
 import { withStraight } from "../../src/tools/nodes/passing.ts"
 import { startValues } from "../../src/tools/nodes/values.ts"
 import { foldedNodes, openNode, rounded } from "./drawing.ts"
+import { broughtBy, fits, type Link, linksOf, outputType, plain, typesOf } from "./types.ts"
 
 /** As many of what is connected to a socket as a page can show. */
 const most = 12
@@ -33,42 +34,24 @@ const fitting = 3
 /** Of the templates that have a class. */
 const shown = 8
 
+/** The node of a program that gives what a page doesn't show the source of. */
+const nowhere = "0"
+
+/**
+ * What an input has to have that nobody knows a value to begin with for: a file
+ * of the reader's own, or what ComfyUI's widget for its type starts with.
+ */
+const standIn = ({ name, required, spec }: NodeSpec.InputSlot): Option.Option<readonly [string, unknown]> =>
+  !required
+    ? Option.none()
+    : NodeSpec.InputSpec.guards.Combo(spec)
+      ? Option.some([name, Option.getOrElse(Array.head(spec.options), () => "your-file")])
+      : NodeSpec.InputSpec.guards.Link(spec) && spec.default !== undefined
+        ? // A list as it is would be a link.
+          Option.some([name, Array.isArray(spec.default) ? { __value__: spec.default } : spec.default])
+        : Option.none()
+
 const toJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))
-
-/** What takes or gives anything has one name here, which the library writes in several ways. */
-const plain = (type: string): string => (String.startsWith(type, "COMFY_") ? "*" : type)
-const typesOf = (type: string): ReadonlyArray<string> => String.split(plain(type), ",")
-const fits = (one: string, other: string): boolean =>
-  plain(one) !== "*" && plain(other) !== "*" && Array.isArrayNonEmpty(Array.intersection(typesOf(one), typesOf(other)))
-
-interface Link {
-  readonly key: string
-  readonly type: string
-  readonly isRequired: boolean
-  readonly text: string | undefined
-}
-
-/** The inputs that only a wire can bring something to, with the first one of a list for all of it. */
-const linksOf = ({ inputs }: NodeSpec.NodeSpec): ReadonlyArray<Link> =>
-  Array.getSomes(
-    Array.map(inputs, (input) => {
-      const { spec } = input
-      const one = NodeSpec.InputSpec.guards.Link(spec)
-        ? Option.some(input)
-        : NodeSpec.InputSpec.guards.Autogrow(spec)
-          ? Array.head(NodeSpec.expandedInputs(input, undefined))
-          : Option.none()
-      return Option.map(
-        Option.filter(one, (each) => NodeSpec.InputSpec.guards.Link(each.spec)),
-        (each): Link => ({
-          key: each.name,
-          type: plain(NodeSpec.socketType(each)),
-          isRequired: NodeSpec.InputSpec.guards.Autogrow(spec) ? spec.required && spec.min > 0 : input.required,
-          text: input.tooltip ?? each.tooltip
-        })
-      )
-    })
-  )
 
 interface Class {
   readonly name: string
@@ -87,19 +70,10 @@ export const writeClasses = Effect.fnUntraced(function* (options: {
   readonly entries: ReadonlyArray<Found>
 }) {
   const { definitions, entries, specs } = options
-  const templates = Array.sortWith(
-    Array.getSomes(
-      Array.map(entries, ({ recipe, source }) =>
-        Option.map(source.workflow, (workflow) => ({
-          opened: recipe.opened,
-          id: recipe.id,
-          title: recipe.title,
-          workflow
-        }))
-      )
-    ),
-    ({ opened }) => -opened,
-    Order.Number
+  // Those that are opened most often first.
+  const templates = Array.map(
+    Array.sortWith(entries, ({ recipe }) => -recipe.opened, Order.Number),
+    ({ recipe: { id, title }, source: { workflow } }) => ({ id, title, workflow })
   )
   const folded = yield* foldedNodes(specs)
   const drawings = Record.fromEntries(
@@ -169,33 +143,74 @@ export const writeClasses = Effect.fnUntraced(function* (options: {
     others: Math.max(0, ends.length - most)
   })
 
-  /** The statement of a node, in a program that also makes what people connect to it most often. */
-  const statementOf = Effect.fnUntraced(function* (
+  const valuesOf = (name: string, key: string): Field["values"] =>
+    Option.getOrElse(
+      Option.flatMap(Record.get(uses, name), (each) => Record.get(each.values, key)),
+      () => []
+    )
+  const settingsOf = (name: string, inputs: Readonly<Record<string, Value>>): ReadonlyArray<Setting> =>
+    Option.match(Record.get(classesOf({ "1": { class_type: name, inputs } }, specs), name), {
+      onNone: () => [],
+      onSome: ({ settings }) => settings
+    })
+  const startsWith = (name: string, inputs: Readonly<Record<string, Value>>) =>
+    startValues(Array.map(settingsOf(name, inputs), (each) => ({ ...each, values: valuesOf(name, each.key) })))
+
+  /**
+   * A node with all that its class asks for, so that the code can call the
+   * class: `wires`, and one from `nowhere` for each input that still needs one.
+   */
+  const completeNode = (
     name: string,
-    inputs: ReadonlyArray<Socket>,
-    fields: ReadonlyArray<Field>
-  ) {
+    wires: Readonly<Record<string, readonly [string, number]>>
+  ): ApiWorkflow.ApiNode => {
+    const [inputs, links] = Option.match(Record.get(byName, name), {
+      onNone: () => [[], []],
+      onSome: (each) => [each.spec.inputs, each.links]
+    })
+    return {
+      class_type: name,
+      inputs: {
+        ...Record.fromEntries(
+          Array.map(
+            Array.filter(links, ({ isRequired }) => isRequired),
+            ({ key }) => [key, [nowhere, 0]] as const
+          )
+        ),
+        ...Record.fromEntries(
+          Array.getSomes(
+            Array.map(
+              Array.flatMap(inputs, (input) =>
+                NodeSpec.InputSpec.guards.DynamicGroup(input.spec) ? NodeSpec.expandedInputs(input, undefined) : [input]
+              ),
+              (input) => standIn(input)
+            )
+          )
+        ),
+        // Twice, since what is chosen for one input can add others.
+        ...startsWith(name, startsWith(name, {})),
+        ...wires
+      }
+    }
+  }
+
+  /** The statement of a node, in a program that also makes what people connect to it most often. */
+  const statementOf = Effect.fnUntraced(function* (name: string, inputs: ReadonlyArray<Socket>) {
     const sources = Array.getSomes(
       Array.map(inputs, ({ key, neighbors }) =>
         Option.map(Array.head(neighbors), ({ at, name: from }) => ({ key, from, output: Number(at) }))
       )
     )
     const prompt: ApiWorkflow.Nodes = {
-      ...Record.fromEntries(
-        Array.map(sources, ({ from }, index) => [`${index + 2}`, { class_type: from, inputs: {} }] as const)
-      ),
-      "1": {
-        class_type: name,
-        inputs: {
-          // Only what someone has to give.
-          ...startValues(Array.filter(fields, ({ usual }) => usual === undefined)),
-          ...Record.fromEntries(
-            Array.map(sources, ({ key, output }, index) => [key, [`${index + 2}`, output]] as const)
-          )
-        }
-      }
+      // A class that nobody knows, whose output fits everywhere.
+      [nowhere]: { class_type: "AnotherNode", inputs: {} },
+      ...Record.fromEntries(Array.map(sources, ({ from }, index) => [`${index + 2}`, completeNode(from, {})] as const)),
+      "1": completeNode(
+        name,
+        Record.fromEntries(Array.map(sources, ({ key, output }, index) => [key, [`${index + 2}`, output]] as const))
+      )
     }
-    const { lines, statements } = yield* typescript(prompt, specs, () => true)
+    const { lines, statements } = yield* typescript(prompt, specs, () => false)
     return Option.match(
       Array.findFirst(statements, ({ node }) => node === "1"),
       { onNone: (): ReadonlyArray<Line> => [], onSome: ({ from, to }) => lines.slice(from, to + 1) }
@@ -239,19 +254,12 @@ export const writeClasses = Effect.fnUntraced(function* (options: {
       )
     )
     const own = Record.get(uses, name)
-    const settings = Option.match(Record.get(classesOf({ "1": { class_type: name, inputs: {} } }, specs), name), {
-      onNone: (): ReadonlyArray<Setting> => [],
-      onSome: (each) => each.settings
-    })
-    const isLink = (key: string): boolean =>
-      Array.some(links, (link) => link.key === key) || Array.some(inputs, (input) => input.key === key)
+    // Some that a wire can come to have a widget of their own instead of a socket, such as a color.
+    const isSocket = (key: string): boolean => Array.some(inputs, (input) => input.key === key)
     const fields = Array.map(
-      Array.filter(settings, ({ key, type }) => !isLink(key) && type !== "rows" && type !== "list"),
+      Array.filter(settingsOf(name, {}), ({ key, type }) => !isSocket(key) && type !== "rows" && type !== "list"),
       (setting): Field => {
-        const values = Option.getOrElse(
-          Option.flatMap(own, (each) => Record.get(each.values, setting.key)),
-          () => []
-        )
+        const values = valuesOf(name, setting.key)
         return {
           ...setting,
           ...Record.getSomes({
@@ -289,7 +297,7 @@ export const writeClasses = Effect.fnUntraced(function* (options: {
       inputs,
       outputs,
       fields,
-      code: yield* statementOf(name, inputs, fields),
+      code: yield* statementOf(name, inputs),
       used: Array.map(
         Array.take(
           Array.filter(templates, ({ workflow }) =>
@@ -307,18 +315,46 @@ export const writeClasses = Effect.fnUntraced(function* (options: {
 
   const places = Record.fromEntries(Array.map(classes, ({ name }, index) => [name, index] as const))
   const placeOf = (name: string): number => Option.getOrElse(Record.get(places, name), () => -1)
-  /** An output that gives whatever comes to its node has the type of the input that it goes to. */
+  const everyWire = Array.flatMap(templates, ({ workflow }) =>
+    Array.flatMap(Record.values(workflow), ({ class_type: to, inputs }) =>
+      Array.getSomes(
+        Array.map(Record.toEntries(inputs), ([input, value]) =>
+          Option.flatMap(ApiWorkflow.followLink(workflow, value), (source) =>
+            Option.map(Record.get(workflow, source.id), ({ class_type: from }) => ({
+              from,
+              source,
+              to,
+              key: socketFor(socketsOf(to), input),
+              workflow
+            }))
+          )
+        )
+      )
+    )
+  )
+  /** The type of a wire. Where neither of its ends says it, it is what it brings in most workflows. */
   const typeOf = (from: string, output: number, to: string, key: string): string => {
-    const given = Option.match(
-      Option.flatMap(Record.get(byName, from), ({ spec }) => Array.get(spec.outputs, output)),
+    const given = outputType(specs, from, output)
+    const taken = Option.match(
+      Option.flatMap(drawingOf(to), ({ inputs }) => Array.findFirst(inputs, ({ name }) => name === key)),
       { onNone: () => "*", onSome: ({ type }) => plain(type) }
     )
-    return given !== "*"
-      ? given
-      : Option.match(
-          Option.flatMap(drawingOf(to), ({ inputs }) => Array.findFirst(inputs, ({ name }) => name === key)),
-          { onNone: () => "*", onSome: ({ type }) => plain(type) }
-        )
+    if (given !== "*" || (taken !== "*" && typesOf(taken).length === 1)) {
+      return given === "*" ? taken : given
+    }
+    const brought = Array.getSomes(
+      Array.map(
+        Array.filter(
+          everyWire,
+          (wire) => wire.from === from && wire.source.slot === output && wire.to === to && wire.key === key
+        ),
+        ({ source, workflow }) => broughtBy(specs, workflow, source)
+      )
+    )
+    return Option.match(Array.head(tally(brought, (type) => type)), {
+      onNone: () => taken,
+      onSome: ({ one }) => one
+    })
   }
   yield* publishData("nodes/index", NodeIndex, {
     flows: templates.length,

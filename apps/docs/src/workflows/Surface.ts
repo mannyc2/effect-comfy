@@ -16,12 +16,13 @@ import { Make, madeOf, nameOf, tasks } from "../data/Tasks.ts"
 import { near, short, spoken, waits } from "../data/Time.ts"
 import { Glance } from "../open/Glance.ts"
 import { DocsRoute, WorkflowsRoute } from "../routes.ts"
+import { Aloud } from "../ui/Aloud.ts"
 import { ButtonLink } from "../ui/Button.ts"
 import { Cable, Socket } from "../ui/Cable.ts"
 import { Choice } from "../ui/Choice.ts"
-import { Icon } from "../ui/Icon.ts"
+import { SearchField } from "../ui/SearchField.ts"
 import { Segments } from "../ui/Segments.ts"
-import { Canvas, hrefOf, type Tag } from "./Canvas.ts"
+import { Canvas, hrefOf, matches, type Tag } from "./Canvas.ts"
 import { answerOf, type By, type Field, fieldOf, frontOf, type Pin, prefer, scaleOf, type Timed } from "./field.ts"
 import { Shot } from "./Shot.ts"
 
@@ -249,6 +250,13 @@ export const Surface = Html.component({
           )
       )
     )
+    const noAnswer = Option.match(Array.head(front), {
+      onNone: () => `Nothing here fits on ${gpu.called}.`,
+      onSome: ({ fit, recipe }) =>
+        `Nothing is that quick on ${gpu.called}. ${recipe.title} takes ${spoken(fit.seconds)}.`
+    })
+    const isNoneFound =
+      find !== "" && !Array.some([...field.spots, ...field.out], ({ recipe }) => matches(recipe, find))
     const waitOptions = Array.contains(waits, seconds) ? waits : Array.sort([...waits, seconds], Order.Number)
     return h.div.class("surface").children(
       h.section.class("ask").children(
@@ -286,14 +294,7 @@ export const Surface = Html.component({
         make === "anything"
           ? Each(h, timed, seconds, pointing)
           : Option.match(answer, {
-              onNone: () =>
-                h.p.class("no-answer").children(
-                  Option.match(Array.head(front), {
-                    onNone: () => `Nothing here fits on ${gpu.called}.`,
-                    onSome: ({ fit, recipe }) =>
-                      `Nothing is that quick on ${gpu.called}. ${recipe.title} takes ${spoken(fit.seconds)}.`
-                  })
-                ),
+              onNone: () => h.p.class("no-answer").children(noAnswer),
               onSome: (found) => [
                 Answer(h, found),
                 h.ul.class("others").children(
@@ -302,24 +303,28 @@ export const Surface = Html.component({
                 )
               ]
             }),
-        h.p.class("honest").children("These times and votes are made up. Nobody has measured them yet.")
+        Aloud(
+          h,
+          make === "anything"
+            ? undefined
+            : Option.match(answer, {
+                onNone: () => noAnswer,
+                onSome: ({ fit, recipe }) => `${recipe.title}, done in ${spoken(fit.seconds)}`
+              })
+        ),
+        h.p.class("honest").children("These times, memory and votes are made up. Nobody has measured them yet.")
       ),
       h.section
         .class("field canvas-scope")
         .attrs({ "aria-label": "All recipes", "data-by": by })
         .children(
           h.div.class("field-bar").children(
-            h.label.class("find").children(
-              Icon(h, "search"),
-              h.input
-                .attrs({
-                  type: "search",
-                  placeholder: "Find a model",
-                  "aria-label": "Find a model or a part"
-                })
-                .value(find)
-                .on("input", ({ value }) => Message.TypedFind({ text: value }))
-            ),
+            SearchField(h, {
+              name: "Find a model or a part",
+              placeholder: "Find a model",
+              value: find,
+              onType: (text) => Message.TypedFind({ text })
+            }),
             Segments(h, {
               name: "Order by",
               value: by,
@@ -331,6 +336,10 @@ export const Surface = Html.component({
               onPick: (value) => Message.PickedBy({ by: value })
             })
           ),
+          h.p
+            .class("none-found")
+            .attr("role", "status")
+            .children(isNoneFound && `Nothing here has “${find}” in its name, its model or its parts.`),
           Canvas(h, {
             field,
             by,

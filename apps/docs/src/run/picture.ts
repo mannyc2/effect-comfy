@@ -1,9 +1,31 @@
 /** What a page can show of a file that a run made: the picture itself, or a frame of a video. */
-import { Effect, type Option, Schema } from "effect"
+import { Array, Effect, Option, Record, Schema, String } from "effect"
 import { asked } from "../app/asked.ts"
 
-const pictures = /\.(png|jpe?g|webp|gif|avif|bmp)$/i
-const videos = /\.(mp4|webm|mov|mkv)$/i
+/** What a browser can show, by the end of a file's name. */
+const types: Readonly<Record<string, string>> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+  gif: "image/gif",
+  avif: "image/avif",
+  bmp: "image/bmp",
+  mp4: "video/mp4",
+  webm: "video/webm",
+  mov: "video/quicktime",
+  mkv: "video/x-matroska",
+  mp3: "audio/mpeg",
+  flac: "audio/flac",
+  wav: "audio/wav"
+}
+
+/** The type of a file that a run made. A browser downloads any other than these: opened, it would be a page of this site. */
+export const typeOf = (name: string): string =>
+  Option.getOrElse(
+    Option.flatMap(Array.last(String.split(String.toLowerCase(name), ".")), (end) => Record.get(types, end)),
+    () => "application/octet-stream"
+  )
 
 class NoFrame extends Schema.TaggedError<NoFrame, { readonly brand: unique symbol }>()("NoFrame", {}) {}
 
@@ -34,8 +56,8 @@ const frameOf = Effect.fnUntraced(function* (href: string) {
 
 /** Something to show of a file at this address, unless there is nothing to see in it. */
 export const pictureOf = (name: string, bytes: Blob, href: string): Effect.Effect<Option.Option<Blob>> =>
-  pictures.test(name)
+  String.startsWith(typeOf(name), "image/")
     ? Effect.succeedSome(bytes)
-    : videos.test(name)
+    : String.startsWith(typeOf(name), "video/")
       ? Effect.option(Effect.timeout(frameOf(href), "10 seconds"))
       : Effect.succeedNone

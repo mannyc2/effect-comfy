@@ -62,7 +62,13 @@ export const modelsOf = (api: Api, editor: EditorWorkflow.EditorWorkflow): Reado
           ),
           () => ""
         ),
-        ...Record.getSomes({ url: Option.map(download, ({ url }) => url) })
+        // It is a link on the page, and the file is anybody's.
+        ...Record.getSomes({
+          url: Option.filter(
+            Option.map(download, ({ url }) => url),
+            (url) => /^https?:\/\//i.test(url)
+          )
+        })
       }
     }
   )

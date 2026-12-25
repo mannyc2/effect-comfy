@@ -38,7 +38,7 @@ export interface Counts {
 export const often = Order.flip(Order.mapInput(Order.Number, ({ count }: { readonly count: number }) => count))
 
 /** How often each of them is there. */
-const tally = <A>(all: ReadonlyArray<A>, nameOf: (each: A) => string) =>
+export const tally = <A>(all: ReadonlyArray<A>, nameOf: (each: A) => string) =>
   Array.sort(
     Array.map(Record.values(Array.groupBy(all, nameOf)), (same) => ({
       one: Array.headNonEmpty(same),

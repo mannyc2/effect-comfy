@@ -41,8 +41,8 @@ export const hasTypes = (lines: ReadonlyArray<Line>): boolean =>
 export const CodeBlock = <M>(h: Html.H<M>, { errors = [], lines }: Code) =>
   h.pre
     .class("code")
-    // Its names can be gone through with the arrow keys.
-    .attr("tabindex", hasTypes(lines) ? "0" : undefined)
+    // Its names can be gone through with the arrow keys. Without a name of its own, all of it would be read for one.
+    .attrs(hasTypes(lines) ? { tabindex: "0", role: "group", "aria-label": "Code" } : {})
     .children(
       h.code.children(
         Array.flatMap(lines, (line, index) => [

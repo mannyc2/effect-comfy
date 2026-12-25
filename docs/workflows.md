@@ -905,8 +905,10 @@ export const { workflow, ids } = Graph.compile({ saveImage })
   every node that nothing reads.
 - **Where each node is.** `Generated.nodes` has, for each node, where its statement, the names it
   declares and each of its inputs stand in the source, by the workflow's own ids and keys
-  (`loras.0.strength`), so that a program can link the code to the graph. `width` lays the code out
-  for other than 120 columns.
+  (`loras.0.strength`), so that a program can link the code to the graph. `keepDefault` says which
+  inputs to write although they hold their default. `width` lays the code out for other than 120
+  columns. With fewer, a node can get one name where its outputs had a name each (`loader.VAE`
+  instead of `vae`).
 - **The same workflow.** The module makes the workflow it was written from, up to the ids,
   which `Graph.compile` numbers from 1: the same classes, inputs and titles. A
   title the class would give is left out. `GraphCodegen.test.ts` checks this against every

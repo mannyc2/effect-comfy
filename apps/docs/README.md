@@ -23,13 +23,14 @@ template gallery, at the commit in `scripts/gallery.ts`.
 | `DOCS_JOBS`    | How many processes write the data. Without it all cores but two are used |
 | `DOCS_GALLERY` | A folder with the gallery's templates, instead of GitHub's               |
 | `DOCS_OUT`     | Where the pages go, instead of `dist`                                    |
-| `DOCS_REF`     | The commit or tag that the reference links to, instead of `main`         |
+| `DOCS_REF`     | The commit or tag that the reference links to. `GITHUB_SHA`, or `main`   |
 
 ## Where things are
 
 - `guides/*.md` are the words of the guides, and `samples/programs/guides` their programs. The build runs
   each program and each command against a fake ComfyUI, and the page shows what they really print. A
-  program that fails, or a link that leads nowhere, stops the build.
+  program that fails stops the build, unless it has a line `// @fails`, and so does a link that leads
+  nowhere.
 - `workflows` has our own workflows. All others come from the gallery.
 - `scripts` writes what the pages show into `.generated`: the reference from the library's types and
   comments, each workflow as code and as a drawing, the search, and all of it as Markdown for agents.

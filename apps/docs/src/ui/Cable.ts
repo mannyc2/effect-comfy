@@ -3,7 +3,7 @@
  * what runs through it. Both ends can move, with the page, with a camera or
  * on their own, so it is drawn from where they are on the screen.
  */
-import { Effect, Option, Schema, Stream } from "effect"
+import { Array, Effect, Option, Schema, Stream } from "effect"
 import { Component, Mount } from "effect/ui"
 import type { Html } from "effect/ui/html"
 
@@ -14,8 +14,8 @@ interface Point {
 type Ends = readonly [from: Point, to: Point]
 
 const swing = 460
-// Longer than anything here moves on its own.
-const awake = 1100
+// Longer than anything here moves on its own, with the moment that a camera waits before it goes.
+const awake = 1500
 
 // Below what stays at the top of the page, and above the edge of the window.
 const margin = { top: 76, bottom: 12 }
@@ -25,6 +25,37 @@ const between = (from: Point, to: Point, share: number): Point => ({
   x: from.x + (to.x - from.x) * share,
   y: from.y + (to.y - from.y) * share
 })
+
+/** A place on the screen as `origin` has it. What a camera has moved out of its room is at the edge where it went. */
+const within = (room: Element | null, { x, y }: Point, origin: DOMRect): Point => {
+  const edges: Partial<DOMRect> = room?.getBoundingClientRect() ?? {}
+  const { bottom = Infinity, left = -Infinity, right = Infinity, top = -Infinity } = edges
+  return {
+    x: Math.min(right, Math.max(left, x)) - origin.left,
+    y: Math.min(bottom, Math.max(top, y)) - origin.top
+  }
+}
+
+type Box = Pick<DOMRect, "bottom" | "left" | "right" | "top">
+
+const holds = (box: Box, { bottom, left, right, top }: Box, by = 0): boolean =>
+  box.left - by <= left && box.right + by >= right && box.top - by <= top && box.bottom + by >= bottom
+
+/**
+ * What is left of a cable that goes under some boxes and never leaves its row, as a `clip-path`.
+ * It isn't under the box that it leads to, or under one that this is in.
+ */
+export const clipOf = (row: Box, boxes: ReadonlyArray<Box>, end: Box): string => {
+  const over = Array.filter(boxes, (box) => !holds(box, end, 1))
+  // One in another would be cut out twice, which puts it back.
+  const outer = Array.filter(over, (box) => !Array.some(over, (other) => other !== box && holds(other, box)))
+  const around = ({ bottom, left, right, top }: Box) =>
+    `M${left - row.left} ${top - row.top}H${right - row.left}V${bottom - row.top}H${left - row.left}Z`
+  return `path(evenodd, "${Array.join(
+    Array.map([row, ...outer], (box) => around(box)),
+    ""
+  )}")`
+}
 
 const start = (svg: SVGSVGElement) => {
   const scope = svg.parentElement ?? svg
@@ -52,7 +83,8 @@ const start = (svg: SVGSVGElement) => {
       const one = { x: a.left + a.width / 2 - origin.left, y: height - origin.top }
       // It ends in the middle of a socket, and at the edge of anything else.
       const inset = to.hasAttribute("data-socket") ? b.width / 2 : 0
-      const two = { x: b.left + inset - origin.left, y: b.top + b.height / 2 - origin.top }
+      const room = to.closest("[data-cable-room]")
+      const two = within(room, { x: b.left + inset, y: b.top + b.height / 2 }, origin)
       const share = swung === undefined || still.matches ? 1 : Math.min(1, (now - swung.at) / swing)
       // The first time, it grows out of its socket.
       const [first, second] = swung?.ends ?? [one, one]
@@ -61,6 +93,12 @@ const start = (svg: SVGSVGElement) => {
       const bend = Math.max(40, Math.abs(end.x - x) * 0.5)
       for (const path of paths) {
         path.setAttribute("d", `M${x} ${y}C${x + bend} ${y} ${end.x - bend} ${end.y} ${end.x} ${end.y}`)
+      }
+      if (room !== null) {
+        const boxes = Array.map([...room.querySelectorAll("[data-cable-under]")], (each) =>
+          each.getBoundingClientRect()
+        )
+        svg.style.clipPath = clipOf(origin, boxes, b)
       }
       plug?.setAttribute("cx", `${end.x}`)
       plug?.setAttribute("cy", `${end.y}`)
@@ -125,7 +163,11 @@ const FollowCable = Mount.make(
     })
 )
 
-/** Draws it over the element that it is in. Both ends are selectors of what is in that element. */
+/**
+ * Draws it over the element that it is in. Both ends are selectors of what is in that element.
+ * If it leads into a `data-cable-room`, it ends at the edge of that when its end is out of
+ * sight, and goes under each `data-cable-under` in there.
+ */
 export const Cable = <M>(
   h: Html.H<M>,
   options: { readonly from: string; readonly to: Option.Option<string>; readonly wire: string }

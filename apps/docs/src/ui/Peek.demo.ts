@@ -19,7 +19,7 @@ export const PeekDemo = demo<Component.Props<typeof Peek>>({
   slots: { body: FileList(h, files) }
 })`,
   view: (h, { get, key }) =>
-    h.p(
+    h.div(
       "It needs ",
       Peek(h, {
         key,

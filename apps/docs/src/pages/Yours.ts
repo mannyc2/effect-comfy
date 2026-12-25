@@ -12,7 +12,8 @@ import { Place } from "../open/Place.ts"
 import { Relatives } from "../recipe/Relatives.ts"
 import { DocsRoute } from "../routes.ts"
 import { buttonClass } from "../ui/Button.ts"
-import { Icon } from "../ui/Icon.ts"
+import { IconButton } from "../ui/IconButton.ts"
+import { Rows } from "../ui/Row.ts"
 import { makeWorkbench } from "../workbench/Workbench.ts"
 
 const OpenedView = makeWorkbench({
@@ -34,33 +35,21 @@ const Shelf = <M>(h: Html.H<M>, cards: ReadonlyArray<Card>, onForget: (id: strin
     .attr("aria-labelledby", "shelf")
     .children(
       h.h2.attr("id", "shelf").children("Opened before"),
-      h.ul.children(
-        Array.map(cards, (card) =>
-          h.li.key(card.id).children(
-            h.a
-              .class("shelf-card")
-              .attr("href", DocsRoute.Yours.href({ search: { file: card.id } }))
-              .children(
-                Glance(h, card),
-                h.span.children(
-                  h.strong(card.recipe.title),
-                  h.span.children(card.recipe.summary),
-                  h.span.children(
-                    `${card.recipe.nodes} nodes, ${DateTime.formatLocal(DateTime.makeUnsafe(card.at), { dateStyle: "medium" })}`
-                  )
-                )
-              ),
-            h.button
-              .class("shelf-forget")
-              .attrs({
-                type: "button",
-                "aria-label": `Take ${card.recipe.title} off the list`,
-                title: "Take it off the list"
-              })
-              .on("click", onForget(card.id))
-              .children(Icon(h, "close"))
-          )
-        )
+      Rows(
+        h,
+        Array.map(cards, (card) => ({
+          key: card.id,
+          href: DocsRoute.Yours.href({ search: { file: card.id } }),
+          picture: Glance(h, card),
+          name: card.recipe.title,
+          words: card.recipe.summary,
+          end: `${card.recipe.nodes} nodes, ${DateTime.formatLocal(DateTime.makeUnsafe(card.at), { dateStyle: "medium" })}`,
+          action: IconButton(h, {
+            icon: "close",
+            name: `Take ${card.recipe.title} off the list`,
+            onPress: onForget(card.id)
+          })
+        }))
       )
     )
 
@@ -90,7 +79,11 @@ export const YoursNoDeps = Html.component({
       ? [Head.title(queries.page.value.recipe.title)]
       : [Head.title("Open your own workflow")],
   view: (h) => {
-    const cards = AsyncResult.isSuccess(h.queries.shelf) ? h.queries.shelf.value : []
+    const { shelf } = h.queries
+    const cards = AsyncResult.isSuccess(shelf) ? shelf.value : []
+    const noShelf = Option.map(AsyncResult.error(shelf), ({ message }) =>
+      h.section.class("shelf").children(h.p(message))
+    )
     /** The same two sides as a workflow has, to open the first one on. */
     const Empty = (title: string, words: string) =>
       h.div.class("viewer yours").children(
@@ -106,6 +99,7 @@ export const YoursNoDeps = Html.component({
                   ChooseFile(h, { key: "choose", props: { class: buttonClass() }, slots: { inside: "Choose a file" } })
                 )
             ),
+          Option.getOrNull(noShelf),
           Shelf(h, cards, (id) => Message.ClickedForget({ id })),
           h.section
             .class("whence")
@@ -114,13 +108,13 @@ export const YoursNoDeps = Html.component({
               h.dl.children(
                 h.dt("A picture"),
                 h.dd.children(
-                  "Anything in ComfyUI’s ",
+                  "A PNG in ComfyUI’s ",
                   h.code("output"),
-                  " folder has the workflow inside that made it, as long as nobody saved it anew."
+                  " folder has the workflow inside that made it, unless another program has saved it since."
                 ),
                 h.dt("A file"),
                 h.dd.children(
-                  "In ComfyUI, choose Export in the Workflow menu. What you saved is in ",
+                  "In ComfyUI, choose Export in the File menu. What you saved is in ",
                   h.code("user/default/workflows"),
                   "."
                 ),
@@ -134,7 +128,7 @@ export const YoursNoDeps = Html.component({
     return h.props.file === undefined
       ? Empty(
           "Open a workflow of yours",
-          "Drop a file anywhere on this site, or choose one: a JSON that ComfyUI saved, or a picture that it made. It stays in this browser."
+          "Drop a file anywhere on this site, or choose one: a JSON that ComfyUI saved, or a PNG that it made. It doesn’t leave your browser."
         )
       : AsyncResult.match(h.queries.page, {
           onInitial: () =>

@@ -36,7 +36,20 @@ export const mishaps: ReadonlyArray<{ readonly title: string; readonly errors: R
       "ComfyLifecycle.NotIdle",
       "PoolLifecycle.BackendNotReady",
       "PoolLifecycle.BackendNotIdle",
-      "PoolError.NoAvailableBackend"
+      "PoolError.NoAvailableBackend",
+      "SessionError.BridgeMissing",
+      "SessionError.BridgeMismatch"
+    ]
+  },
+  {
+    title: "A call of a session failed",
+    errors: [
+      "SessionError.SessionEnded",
+      "SessionError.ValueNotHeld",
+      "SessionError.NotAnOutputNode",
+      "SessionError.PromptIdUsed",
+      "SessionError.UnexpectedValue",
+      "SessionError.NotAPicture"
     ]
   },
   {
@@ -53,7 +66,9 @@ export const mishaps: ReadonlyArray<{ readonly title: string; readonly errors: R
       "ApiWorkflow.SingleNodeNotFound",
       "ApiWorkflow.UnknownNodes",
       "WorkflowView.UnknownName",
-      "WorkflowView.AmbiguousName"
+      "WorkflowView.AmbiguousName",
+      "RunRecords.RunNotFound",
+      "RunRecords.AmbiguousRun"
     ]
   },
   {
@@ -70,7 +85,9 @@ export const mishaps: ReadonlyArray<{ readonly title: string; readonly errors: R
       "Theme.ThemeInvalid",
       "NodeCodegen.Outdated",
       "NodeCodegen.Unreadable",
-      "Cassette.InvalidCassette"
+      "Cassette.InvalidCassette",
+      "RunRecords.RecordsUnavailable",
+      "RunRecord.UnreadableRecord"
     ]
   },
   {
@@ -80,8 +97,7 @@ export const mishaps: ReadonlyArray<{ readonly title: string; readonly errors: R
       "PoolError.BackendRequired",
       "Graph.NoNodeId",
       "Cassette.NoRecording",
-      "RpcCli.DefinitionError",
-      "RpcMcp.DefinitionError"
+      "RpcCli.DefinitionError"
     ]
   },
   {
@@ -90,14 +106,22 @@ export const mishaps: ReadonlyArray<{ readonly title: string; readonly errors: R
   }
 ]
 
+/** Thrown, or what a program dies with: no type of an effect has these, so there is no code that answers one. */
+const defects = ["ComfyConnection.InvalidOption", "Graph.NoNodeId", "Cassette.NoRecording"]
+
 /** An error by its module, as the lists above have it. */
 const calledIn = ({ module, name }: Entry) => `${module.name}.${name}`
 
-/** Those that no list above has. A test wants none. */
+/** The errors, each in the first module that has it. */
+const errorsIn = (entries: ReadonlyArray<Entry>) =>
+  Array.filter(entries, ({ kind, origin, to }) => kind === "error" && to === origin)
+
+/** Those that no list above has. */
 export const unplaced = (entries: ReadonlyArray<Entry>): ReadonlyArray<string> => {
   const placed = Array.flatMap(mishaps, ({ errors }) => errors)
-  return Array.flatMap(entries, (entry) =>
-    entry.kind === "error" && !Array.contains(placed, calledIn(entry)) ? [calledIn(entry)] : []
+  return Array.filter(
+    Array.map(errorsIn(entries), (entry) => calledIn(entry)),
+    (called) => !Array.contains(placed, called)
   )
 }
 
@@ -107,7 +131,7 @@ export const errorsOf = (options: {
   readonly catching: (entry: Entry) => Code
 }): ErrorsData => {
   const { catching, entries, pages } = options
-  const errors = Array.filter(entries, ({ kind }) => kind === "error")
+  const errors = errorsIn(entries)
   const isAlone = (name: string) => Array.filter(errors, (each) => each.name === name).length === 1
   const all = Array.map(mishaps, (mishap): Mishap => ({
     title: mishap.title,
@@ -120,7 +144,7 @@ export const errorsOf = (options: {
             to: entry.to,
             from: entry.module.from,
             id: isAlone(entry.name) ? entry.name : called,
-            catching: catching(entry)
+            ...(Array.contains(defects, called) ? {} : { catching: catching(entry) })
           })
         )
       )

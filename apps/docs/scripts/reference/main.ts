@@ -9,11 +9,12 @@ import { FetchHttpClient } from "effect/http"
 import { CommandsData, ErrorsData, Glossary, Index, LayersData, Listing, ModulePage } from "../../src/reference/Data.ts"
 import { fileOf } from "../../src/reference/peek/known.ts"
 import { publish, publishData } from "../files.ts"
+import { recordedVersions } from "../recordings.ts"
 import * as Compiler from "./compiler.ts"
 import { makeExports } from "./exports.ts"
 import { makeCatching, makeHandling } from "./handling.ts"
 import { listingOf } from "./listing.ts"
-import { errorsOf } from "./mishaps.ts"
+import { errorsOf, unplaced } from "./mishaps.ts"
 import { commandsOf, samples } from "./commands.ts"
 import { makeKnown } from "./known.ts"
 import { jsonOf } from "../../src/value/json.ts"
@@ -22,7 +23,7 @@ import * as Metrics from "../metrics.ts"
 import { tools } from "../../../cli/src/Cli.ts"
 import { callFor } from "./calls.ts"
 import { packageFolder, readLibrary } from "./library.ts"
-import { commandsText, errorsText, indexText, layersText, moduleText } from "./markdown/pages.ts"
+import { commandsText, errorsText, indexText, layersText, moduleTexts } from "./markdown/pages.ts"
 import * as Names from "./names.ts"
 import { placeOf } from "./names.ts"
 import { codesOf, indexOf, makePages } from "./pages.ts"
@@ -30,9 +31,11 @@ import * as Platforms from "./platforms.ts"
 import { relationsOf, usersOf } from "./relations.ts"
 import * as Samples from "./samples.ts"
 import { session } from "./session.ts"
+import { withoutSubject } from "./subjects.ts"
 import { terminal } from "./terminal.ts"
 import { makeTones } from "./tones.ts"
-import { makeValues } from "./values.ts"
+import { wantNone } from "./unlisted.ts"
+import { makeValues, unloaded } from "./values.ts"
 import { versionOrder } from "./versions.ts"
 
 /** Every address in the pages, wherever it is. */
@@ -54,6 +57,7 @@ const program = Effect.gen(function* () {
   )
   const root = yield* fs.realPath(packageFolder)
   const { entries: entryPoints, version } = yield* readLibrary(root)
+  yield* wantNone(unloaded(entryPoints), "`entryPoints` in scripts/reference/values.ts")
   const modules = Array.flatMap(entryPoints, ({ modules: inside }) => inside)
 
   const own = yield* Effect.gen(function* () {
@@ -72,6 +76,11 @@ const program = Effect.gen(function* () {
   }).pipe(Effect.provide(Names.layer(entryPoints)))
 
   const entries = Array.flatMap(own.pages, ({ entries: each }) => each)
+  yield* wantNone(unplaced(entries), "`mishaps` in scripts/reference/mishaps.ts")
+  yield* wantNone(
+    withoutSubject(Array.flatMap(entries, ({ name, procedure }) => (Option.isSome(procedure) ? [name] : []))),
+    "`subjects` in scripts/reference/subjects.ts"
+  )
   const codes = Array.dedupe(Array.flatMap(own.pages, ({ entries: each, module }) => codesOf(module, each)))
   const laid = yield* Samples.layOut(codes)
   yield* Samples.write(laid, entryPoints, Platforms.packages)
@@ -150,13 +159,15 @@ const program = Effect.gen(function* () {
   const pages = Array.map(own.pages, ({ entries: each, module }) => makes.pageOf(module, each))
   yield* Effect.forEach(
     pages,
-    (page) => {
-      const place = `reference/${page.entry}/${page.name}`
-      return Effect.all([publishData(place, ModulePage, page), publish(`${place}.md`, moduleText(page))])
-    },
+    (page) =>
+      Effect.andThen(
+        publishData(`reference/${page.entry}/${page.name}`, ModulePage, page),
+        Effect.forEach(moduleTexts(page), ([address, text]) => publish(`${address}.md`, text), { discard: true })
+      ),
     { concurrency: 8 }
   )
-  const index = indexOf({ version, entryPoints, find: own.names.inComment })
+  const comfys = yield* recordedVersions
+  const index = indexOf({ version, comfys, entryPoints, find: own.names.inComment })
   yield* publishData("reference/index", Index, index)
   yield* publish("reference.md", indexText(index))
 
@@ -180,8 +191,8 @@ const program = Effect.gen(function* () {
       { onNone: () => () => Option.none(), onSome: (module) => own.names.inComment(module) }
     )
   })
-  yield* publishData("reference/commands", CommandsData, commands.data)
-  yield* publish("reference/commands.md", commandsText(commands.data))
+  yield* publishData("reference/commands", CommandsData, commands)
+  yield* publish("reference/commands.md", commandsText(commands))
 
   const layersData = yield* layersOf(layers, known)
   yield* publishData("reference/layers", LayersData, layersData)

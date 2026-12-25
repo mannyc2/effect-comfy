@@ -45,6 +45,17 @@
 .onoff-track[data-checked] .onoff-thumb {
   transform: translateX(1rem);
 }
+/* Colors that someone chose for all pages leave out the grounds, and these are nothing else. */
+@media (forced-colors: active) {
+  .onoff-track {
+    padding: calc(0.1875rem - 1.5px);
+    border: 1.5px solid;
+  }
+  .onoff-thumb {
+    background: ButtonText;
+    forced-color-adjust: none;
+  }
+}
 @media (prefers-reduced-motion: no-preference) {
   .onoff-track {
     transition: background var(--quick);

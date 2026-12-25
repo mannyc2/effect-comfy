@@ -13,7 +13,7 @@ import { Beside, Output, Program } from "../src/program/Output.ts"
 import { contents } from "./comfy.ts"
 import { publishData } from "./files.ts"
 import { graphOf } from "./programs/graph.ts"
-import { layerShelf, record, workflowOf } from "./programs/record.ts"
+import { layerSite, record, workflowOf } from "./programs/record.ts"
 import * as Sources from "./programs/sources.ts"
 import { nodeSpecs } from "./specs.ts"
 import * as TypeScript from "./typescript.ts"
@@ -22,12 +22,15 @@ const folder = `${process.cwd()}/samples/programs`
 // Runs take as long as they take, so one that nothing changed for is kept.
 const keptIn = ".generated/programs"
 const engine = [
+  "../../packages/effect-comfy/src",
+  "node_modules/effect/package.json",
   "src/program",
   "src/lab/Network.ts",
   "src/engine/levels.ts",
   "src/engine/placement.ts",
   "src/engine/placing.ts",
   "scripts/comfy.ts",
+  "scripts/programs.ts",
   "scripts/programs",
   "samples/saved",
   "samples/files"
@@ -38,15 +41,34 @@ const isPicture = (name: string): boolean => /\.(?:png|jpe?g|webp)$/.test(name)
 const nameOf = ({ id, text }: Sources.Source): string =>
   Option.getOrElse(setupOf(text).name, () => `${String.replace(id, /^.*\//, "")}.ts`)
 
+/** A page would show these as they went, whatever its words say of them. */
+class ProgramsWrong extends Schema.TaggedError<ProgramsWrong, { readonly brand: unique symbol }>()("ProgramsWrong", {
+  problems: Schema.Array(Schema.String)
+}) {
+  override get message(): string {
+    return Array.join(this.problems, "\n")
+  }
+}
+
+/** One that is there to show a failure says so, with `// @fails`. */
+const problemOf = (id: string, fails: boolean, problem: Option.Option<string>): Option.Option<string> =>
+  Option.match(problem, {
+    onNone: () => (fails ? Option.some(`${id} says that it fails, and it doesn't.`) : Option.none()),
+    onSome: (text) => (fails ? Option.none() : Option.some(`${id} failed. ${text}`))
+  })
+
 const program = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
-  const { digestHex } = yield* Digest.Digest
+  const { digestHex: digest } = yield* Digest.Digest
+  const digestHex = (texts: ReadonlyArray<string>) =>
+    digest(Digest.sha256, new TextEncoder().encode(Array.join(texts, "\n")))
   const typescript = yield* TypeScript.TypeScript
   yield* contents
   yield* fs.makeDirectory(keptIn, { recursive: true })
   const { specs } = yield* nodeSpecs
   const sources = yield* Sources.read(folder)
-  const engineText = Array.flatten(yield* Effect.forEach(engine, (place) => Sources.textsIn(place)))
+  const engineTexts = Array.flatten(yield* Effect.forEach(engine, (place) => Sources.textsIn(place)))
+  const engineKey = yield* digestHex(Array.map(engineTexts, ([, text]) => text))
   const codeOf = ({ id, text }: Sources.Source) => typescript.read(`programs/${id}.ts`, withoutNotes(text))
 
   const filesOf = Effect.fnUntraced(function* ({ id, text }: Sources.Source) {
@@ -80,8 +102,7 @@ const program = Effect.gen(function* () {
     sources.programs,
     (source) =>
       Effect.gen(function* () {
-        const texts = [source.id, ...sources.allOf(source.id), ...Array.map(engineText, ([, each]) => each)]
-        const key = yield* digestHex(Digest.sha256, new TextEncoder().encode(Array.join(texts, "\n")))
+        const key = yield* digestHex([source.id, ...sources.allOf(source.id), engineKey])
         const file = `${keptIn}/${key}.json`
         const kept = yield* Effect.option(
           Effect.flatMap(fs.readFileString(file), (each) => Schema.decodeEffect(Kept)(each))
@@ -103,10 +124,16 @@ const program = Effect.gen(function* () {
       }),
     { concurrency: 12 }
   )
+  const problems = Array.getSomes(
+    Array.map(ran, ({ run, source }) =>
+      Option.flatMap(run, ({ problem }) => problemOf(source.id, setupOf(source.text).fails, problem))
+    )
+  )
+  yield* problems.length > 0 ? Effect.fail(new ProgramsWrong({ problems })) : Effect.void
   yield* Effect.forEach(
     ran,
     Effect.fnUntraced(function* ({ code, file, files, kept, run, source }) {
-      const { args, caller, hasGraph, hasQueue, open, talk } = setupOf(source.text)
+      const { caller, hasGraph, open, talk } = setupOf(source.text)
       const outputs = Option.getOrElse(
         Option.orElse(
           Option.map(run, (each) => each.outputs),
@@ -131,7 +158,6 @@ const program = Effect.gen(function* () {
         code,
         settings: settingsIn(code.source),
         outputs,
-        ...(Option.isSome(args) && { args: args.value }),
         ...(files.length > 0 && { files }),
         ...(Option.isSome(open) && { open: open.value }),
         ...Option.match(caller, {
@@ -139,8 +165,7 @@ const program = Effect.gen(function* () {
           onSome: (id) => ({ caller: nameOf({ id, text: sources.textOf(id) }) })
         }),
         ...(Option.isSome(graph) && { graph: graph.value }),
-        ...(Option.isSome(talk) && { talk: talk.value }),
-        ...(hasQueue && { hasQueue: true as const })
+        ...(Option.isSome(talk) && { talk: talk.value })
       }
       yield* fs.writeFileString(file, yield* Schema.encodeEffect(Kept)(whole))
       yield* publishData(`programs/${source.id}`, Program, whole)
@@ -155,7 +180,7 @@ const program = Effect.gen(function* () {
 NodeRuntime.runMain(
   program.pipe(
     Effect.provide(
-      Layer.mergeAll(TypeScript.layer, layerShelf, Digest.layerWebCrypto, Fonts.layer).pipe(
+      Layer.mergeAll(TypeScript.layer, layerSite, Digest.layerWebCrypto, Fonts.layer).pipe(
         Layer.provideMerge(NodeServices.layer)
       )
     )

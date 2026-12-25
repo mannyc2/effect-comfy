@@ -1,6 +1,7 @@
 ---
 title: Images, video and other files
 summary: Give a workflow pictures of yours, and get out what it made, however large that is.
+search: upload, download
 section: Runs you can rely on
 next: when-a-run-fails, follow-a-run
 ---
@@ -9,13 +10,13 @@ next: when-a-run-fails, follow-a-run
 
 ComfyUI works with files of its own: what you give it lies in its `input` folder, and what it makes in `output`. Your program puts a file into one and takes files out of the other.
 
-The workflow in `workflow.ts` paints a picture over. It loads the picture by its name on the server, which it gets as `image`.
+`workflow.ts` paints a picture over. It loads the picture by its name on the server, which it gets as `image`. Its `nodes.ts`, and `comfy.ts`, are those of [Get started](/guides/get-started), and `sketch.png` can be any picture of yours.
 
 ## Give it a picture
 
 ::Program{file="upload"}
 
-`UploadImage` sends the bytes and tells you where they are now. That is not always the name you gave: if another file has it, ComfyUI calls yours `sketch (1).png`. `ComfySchema.filePath` writes the place as `LoadImage` wants it.
+`UploadImage` sends the bytes of one picture and tells you where they are now. That is not always the name you gave: if another file has it, ComfyUI calls yours `sketch (1).png`. `ComfySchema.filePath` writes the place as `LoadImage` wants it.
 
 What a run gives you are places too, not pictures. A `type` of `output` is a file that `SaveImage` keeps. `temp` is one that `PreviewImage` shows, and that is gone when ComfyUI starts again.
 
@@ -25,7 +26,7 @@ What a run gives you are places too, not pictures. A `type` of `output` is a fil
 
 `GetImageStream` hands you a file in small pieces as they arrive, and `fs.sink` writes each of them down. So a video of two gigabytes needs no two gigabytes of memory. For a picture that you want to hold in your hand there is `GetImage`, which gives you all of its bytes.
 
-`imagesOf` finds pictures. `filesOf` finds every kind of file: a video, a sound, a 3D model. With a `nodeId` you get only what that node made.
+`imagesOf` finds pictures, and the videos that some nodes list among them. `filesOf` finds every kind of file: a sound and a 3D model too. With a `nodeId` you get only what that node made.
 
 ## Send a picture only once
 
@@ -74,4 +75,4 @@ ComfyUI takes files of up to 100 MiB, unless it was started with another `--max-
 - **Invalid image file.** The workflow loads a file that isn't in ComfyUI's `input` folder. The run fails with a `PromptValidationError`, and `ComfyError.missingInputFiles` names the files.
 - **Status 413.** The file is larger than ComfyUI takes.
 - **Status 404 from `GetImage`.** The file isn't there any more: someone deleted it, or it was a `temp` file and ComfyUI has started again since.
-- **Fewer files than you expected.** ComfyUI doesn't run a node again when nothing about it changed, but you still get what it made then. If a node is missing from the outputs altogether, nothing that saves a file comes after it.
+- **Fewer files than you expected.** ComfyUI doesn't run a node again when nothing about it changed, but you still get what it made then. Only nodes that save or show something are in the outputs.

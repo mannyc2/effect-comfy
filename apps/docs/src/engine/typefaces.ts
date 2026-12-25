@@ -1,5 +1,5 @@
 /** The typefaces that the text of a drawing is measured with, from this site. */
-import { Effect, Layer } from "effect"
+import { Context, Effect, Layer } from "effect"
 import { HttpClient } from "effect/http"
 import { Fonts } from "effect-comfy/draw"
 import mono from "effect-comfy/fonts/dejavu-sans-mono.ttf?url"
@@ -9,6 +9,8 @@ import medium from "effect-comfy/fonts/inter-500.ttf?url"
 import bold from "effect-comfy/fonts/inter-700.ttf?url"
 import boldItalic from "effect-comfy/fonts/inter-700-italic.ttf?url"
 import emoji from "effect-comfy/fonts/noto-emoji.ttf?url"
+import { Text } from "effect-diagram"
+import { once } from "../app/once.ts"
 
 const urls: Readonly<Record<Fonts.BundledFile, string>> = {
   "inter-400.ttf": regular,
@@ -29,4 +31,28 @@ export const layer = Layer.unwrap(
       )
     )
   )
+)
+
+/** Every letter of the face that prompts are in is this wide, for a size of 1. */
+const monoWidth = 0.602
+
+/** Other typefaces, of about the same widths, which need no file. */
+const rough = Text.Fonts.of({
+  ...Text.fontsBuiltin,
+  table: ({ family }) =>
+    Effect.succeed(
+      family === Fonts.mono
+        ? { ...Text.builtin, advance: () => monoWidth * Text.builtin.unitsPerEm, kern: () => 0 }
+        : Text.builtin
+    )
+})
+
+/**
+ * Gives the typefaces, which load when something is first drawn. While they
+ * don't, text is measured roughly, since a drawing that is a little off is
+ * better than none. The next one asks for them again.
+ */
+export const orRough = Effect.map(
+  once(Effect.map(Layer.build(layer), (fonts) => Context.get(fonts, Text.Fonts))),
+  (loaded) => Effect.orElseSucceed(loaded, () => rough)
 )

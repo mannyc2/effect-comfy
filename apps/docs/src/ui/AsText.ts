@@ -2,7 +2,7 @@
 import { Effect, Schema } from "effect"
 import { Command, UiSchema } from "effect/ui"
 import { Html, HtmlHead } from "effect/ui/html"
-import { NotCopied } from "./CopyText.ts"
+import { NotCopied } from "./WriteText.ts"
 
 /** Where the Markdown of the page at an address is. */
 const textOf = (href: string) => `${href}.md`

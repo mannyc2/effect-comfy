@@ -5,6 +5,7 @@ import {
   Clock,
   ConfigProvider,
   Console,
+  Context,
   Deferred,
   Effect,
   Exit,
@@ -24,6 +25,7 @@ import {
 } from "effect"
 import { ChildProcessSpawner } from "effect/process"
 import type { ApiWorkflow } from "effect-comfy/workflow"
+import type { DidNotLoad } from "../app/chunk.ts"
 import * as Net from "../lab/Network.ts"
 import * as Calls from "./calls.ts"
 import * as Comfy from "./comfy.ts"
@@ -32,6 +34,12 @@ import { type Away, lineMark, type Set } from "./forPage.ts"
 import { inspect } from "./inspect.ts"
 import { Output } from "./Output.ts"
 import { plain } from "./plain.ts"
+
+/** The files of the site by their addresses, from which a program and its ComfyUI have theirs. */
+export class Site extends Context.Service<
+  Site,
+  { readonly bytes: (address: string) => Effect.Effect<Uint8Array, DidNotLoad> }
+>()("docs/program/Site") {}
 
 /** What a module of `samples/programs` leaves for a page to run, as `forPage` makes it. */
 export const Module = Schema.Struct({
@@ -57,7 +65,6 @@ export const partOf = ({ make }: Module, env: Part["env"], set: Set = (_, value)
 
 /** A program, and what it finds when it starts. */
 export interface Start extends Part {
-  readonly args: ReadonlyArray<string>
   /** What runs while it does, from before it starts. */
   readonly beside: ReadonlyArray<Part>
   /** What calls it, for a server: it starts once that one listens, and when it has done, both have. */
@@ -69,6 +76,8 @@ export interface Start extends Part {
   readonly hasTalk?: boolean
   /** Hears of the workflows that it has a ComfyUI run. */
   readonly onTaken?: (workflow: ApiWorkflow.Nodes) => void
+  /** Hears what it failed with, if it does. */
+  readonly onFailed?: (problem: string) => void
 }
 
 /** A line is what `forPage` put before what the program prints. */
@@ -88,18 +97,13 @@ export const consoleWith = (console: Console.Console, own: Partial<Console.Conso
   ...own
 })
 
-// As many as any program here talks to: some by a port of its own machine, some by the name of theirs.
-const comfys: ReadonlyArray<readonly [port: number, name?: string]> = [
-  [8188],
-  [8189],
-  [8190],
-  [8188, "gpu-0"],
-  [8188, "gpu-1"]
-]
+// As many as any program here talks to: one on its own machine, and two on others.
+const comfys = ["127.0.0.1", "gpu-0", "gpu-1"]
+const port = 8188
 const layerComfys = Layer.effectDiscard(
   Effect.forEach(
     comfys,
-    ([port, name = "127.0.0.1"]) =>
+    (name) =>
       Layer.build(Comfy.layerAt(new URL(`http://${name}:${port}`)).pipe(Layer.provide(Net.layerServer(port, name)))),
     { concurrency: comfys.length }
   )
@@ -141,10 +145,10 @@ const running = (part: Part, says: Console.Console): Effect.Effect<End> =>
     Effect.provideService(Console.Console, says)
   )
 
-export const play = ({ args, away = [], beside, caller, env, files, hasTalk = false, main, onTaken }: Start) =>
-  Stream.callback<Output, never, Comfy.Shelf>((queue) =>
+export const play = ({ away = [], beside, caller, env, files, hasTalk = false, main, onFailed, onTaken }: Start) =>
+  Stream.callback<Output, DidNotLoad, Site>((queue) =>
     Effect.gen(function* () {
-      const shelf = yield* Comfy.Shelf
+      const shelf = yield* Site
       const clock = yield* Clock.Clock
       const console = yield* Console.Console
       let start = clock.currentTimeMillisUnsafe()
@@ -220,9 +224,12 @@ export const play = ({ args, away = [], beside, caller, env, files, hasTalk = fa
         })
       }
       let served = HashMap.empty<string, Uint8Array>()
+      const lacking = yield* Deferred.make<never, DidNotLoad>()
       const bytes = (address: string) =>
-        Effect.tap(shelf.bytes(address), (each) =>
-          Effect.sync(() => void (served = HashMap.set(served, address, each)))
+        shelf.bytes(address).pipe(
+          Effect.tap((each) => Effect.sync(() => void (served = HashMap.set(served, address, each)))),
+          // It is the page that has no such file, and not ComfyUI. So the program hears nothing of it, and is stopped.
+          Effect.catch((error) => Effect.andThen(Deferred.fail(lacking, error), Effect.never))
         )
       const given = yield* Effect.forEach(files, ([path, address]) =>
         Effect.map(shelf.bytes(address), (each) => [path, each] as const)
@@ -266,7 +273,7 @@ export const play = ({ args, away = [], beside, caller, env, files, hasTalk = fa
         Layer.succeed(
           Stdio.Stdio,
           Stdio.make({
-            args: Effect.succeed(args),
+            args: Effect.succeed([]),
             stdout: () => pipe(false),
             stderr: () => pipe(true),
             stdin: Stream.empty
@@ -360,12 +367,15 @@ export const play = ({ args, away = [], beside, caller, env, files, hasTalk = fa
         return yield* Effect.raceFirst(failed, running(caller, consoleOf("caller")))
       })
       // oxlint-disable-next-line effecttsgo/strict-effect-provide -- each run has a network, servers and files of its own
-      const exit = yield* isolated(Effect.provide(all, machine))
+      const exit = yield* Effect.raceFirst(isolated(Effect.provide(all, machine)), Deferred.await(lacking))
       // Node's `runMain` has nothing to say of a program that was stopped, either.
-      if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) {
-        print(problemOf(exit.cause), { isError: true })
+      const isFailed = Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)
+      if (isFailed) {
+        const problem = problemOf(exit.cause)
+        print(problem, { isError: true })
+        onFailed?.(problem)
       }
-      tell(Output.cases.Ended.make({ at: now() }))
+      tell(Output.cases.Ended.make({ at: now(), ...(isFailed && { how: "failed" }) }))
       Queue.endUnsafe(queue)
     })
   )

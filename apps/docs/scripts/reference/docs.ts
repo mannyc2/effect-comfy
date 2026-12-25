@@ -168,8 +168,9 @@ export const brief = (sentence: Sentence): Sentence => {
   if (lengthOf(sentence) <= longest) {
     return sentence
   }
+  // A sign in code, as in `protocol: "http"`, ends nothing.
   const text = Array.join(
-    Array.map(sentence, (part) => part.text),
+    Array.map(sentence, ({ code, text: each }) => (code === true ? String.repeat("x", each.length) : each)),
     ""
   )
   const near = String.slice(text, 0, longest + 1)

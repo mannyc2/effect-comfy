@@ -37,6 +37,29 @@ export const frameThrough = ({ x, y, zoom }: Lens, pane: Size): Frame => ({
   most: zoom
 })
 
+const overlap = (one: number, length: number, other: number, room: number): number =>
+  Math.max(0, Math.min(one + length / 2, other + room / 2) - Math.max(one - length / 2, other - room / 2))
+
+/** How much of a thing is in sight, from 0 to 1, in a pane of this size that shows this frame. */
+export const shareInSight = (frame: Frame, pane: Size, thing: Omit<Frame, "most">): number => {
+  const seen = frameThrough(lensFor(frame, pane), pane)
+  const across = overlap(thing.x, thing.width, seen.x, seen.width)
+  const down = overlap(thing.y, thing.height, seen.y, seen.height)
+  return (across * down) / (thing.width * thing.height)
+}
+
+/** This many times closer, or as far as it may go. What is at this point of the pane stays there. */
+export const zoomedAt = (
+  lens: Lens,
+  at: { readonly x: number; readonly y: number },
+  times: number,
+  { least, most }: { readonly least: number; readonly most: number }
+): Lens => {
+  const zoom = Math.min(most, Math.max(least, lens.zoom * times))
+  const share = zoom / lens.zoom
+  return { zoom, x: at.x - (at.x - lens.x) * share, y: at.y - (at.y - lens.y) * share }
+}
+
 // How much backing off is worth next to moving sideways. The paper finds 1.42 on average, for maps.
 const rho = 1.25
 

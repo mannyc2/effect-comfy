@@ -131,8 +131,15 @@
   cursor: pointer;
 }
 .choice-item[data-highlighted] {
-  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  background: var(--hover);
   outline: none;
+}
+/* Colors that someone chose for all pages leave out the grounds. */
+@media (forced-colors: active) {
+  .choice-item[data-highlighted] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 }
 .choice-item[data-selected] .choice-label {
   font-weight: 650;

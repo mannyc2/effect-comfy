@@ -18,26 +18,35 @@ const also = (selector: string): string =>
     String.replaceAll(/:focus-within(?![\w-])/g, `:is(:focus-within, :has(${counted("focus")}))`)
   )
 
-const rewrite = (rules: CSSRuleList): void => {
-  for (const rule of rules) {
-    if (rule instanceof CSSStyleRule) {
-      const next = also(rule.selectorText)
-      if (next !== rule.selectorText && !String.includes(rule.selectorText, "data-under")) {
-        rule.selectorText = next
-      }
-    }
-    if ("cssRules" in rule && rule.cssRules instanceof CSSRuleList) {
-      rewrite(rule.cssRules)
-    }
-  }
-}
+const styleRulesIn = (rules: CSSRuleList): ReadonlyArray<CSSStyleRule> =>
+  Array.flatMap(Array.fromIterable(rules), (rule) => [
+    ...(rule instanceof CSSStyleRule ? [rule] : []),
+    ...("cssRules" in rule && rule.cssRules instanceof CSSRuleList ? styleRulesIn(rule.cssRules) : [])
+  ])
 
-/** Makes the rules of the page count for its pictures. */
+/** Makes the rules of the page count for its pictures, until the page is left. */
+export const countPictures = Effect.acquireRelease(
+  Effect.sync(() =>
+    pipe(
+      Array.fromIterable(document.styleSheets),
+      Array.flatMap((sheet) => styleRulesIn(sheet.cssRules)),
+      Array.map((rule) => ({ rule, own: rule.selectorText })),
+      Array.filter(({ own, rule }) => {
+        rule.selectorText = also(own)
+        return rule.selectorText !== own
+      })
+    )
+  ),
+  (changed) =>
+    Effect.sync(() => {
+      for (const { own, rule } of changed) {
+        rule.selectorText = own
+      }
+    })
+)
+
 export const CountPictures = Mount.make("CountPictures", {}, (_: HTMLElement) =>
-  Effect.sync(() => {
-    Array.map(Array.fromIterable(document.styleSheets), (sheet) => rewrite(sheet.cssRules))
-    return Component.noop
-  })
+  Effect.as(countPictures, Component.noop)
 )
 
 /** Puts a part of a picture in a state. Without a part, it is the first element. */

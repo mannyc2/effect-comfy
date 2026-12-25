@@ -1,7 +1,7 @@
 /** One export of the library, read from its source, its types and the value it has. */
-import { Array, Effect, Option, Order, Predicate, Record, Schema, String } from "effect"
+import { Array, Effect, Option, Predicate, Record, Schema, String } from "effect"
 import type { Markdown } from "effect/ui/html"
-import type { ClassDeclaration, Expression, Node } from "typescript/unstable/ast"
+import type { ClassDeclaration, Expression, Node, TypeNode } from "typescript/unstable/ast"
 import {
   isArrowFunction,
   isCallExpression,
@@ -12,6 +12,7 @@ import {
   isPropertyAssignment,
   isTypeAliasDeclaration,
   isTypeLiteralNode,
+  isTypeQueryNode,
   isTypeReferenceNode,
   isUnionTypeNode,
   isVariableDeclaration
@@ -39,6 +40,8 @@ interface List {
 /** An export by itself, before the others say how they use it. */
 export interface Entry {
   readonly to: string
+  /** Where a mention of it leads: to another module, when this one passes on what that one has. */
+  readonly origin: string
   readonly name: string
   readonly module: Module
   readonly kind: Kind
@@ -83,12 +86,17 @@ const classKinds: ReadonlyArray<readonly [begins: string, kind: Kind]> = [
   ["Context.Service", "service"],
   ["Schema.TaggedError", "error"],
   ["RpcMiddleware.Service", "middleware"],
+  ["Context.Reference", "reference"],
   ["Schema.", "model"]
 ]
 
-// With everything at once, as a dual API is called outside a pipe.
-const mainOf = (signatures: ReadonlyArray<Signature>): Option.Option<Signature> =>
-  Array.last(Array.sortWith(signatures, ({ parameters }) => parameters.length, Order.Number))
+// With everything at once, as a dual API is called outside a pipe. One for an Effect and for a Stream has two.
+const fullOf = (signatures: ReadonlyArray<Signature>): ReadonlyArray<Signature> => {
+  const most = Math.max(0, ...Array.map(signatures, ({ parameters }) => parameters.length))
+  return Array.filter(signatures, ({ parameters }) => parameters.length === most)
+}
+
+const mainOf = (signatures: ReadonlyArray<Signature>): Option.Option<Signature> => Array.head(fullOf(signatures))
 
 const block = (members: ReadonlyArray<ReadonlyArray<Part>>): ReadonlyArray<Part> => [
   "{\n",
@@ -181,19 +189,27 @@ export const makeExports = Effect.fnUntraced(function* (values: Values) {
   const fieldOf = Effect.fnUntraced(function* (
     member: Pick<Member, "name" | "optional" | "parts" | "comment"> & {
       readonly signatures?: ReadonlyArray<Signature>
+      readonly type?: TypeNode | undefined
     },
     said: Option.Option<Said>,
     find: Find
   ) {
     const checks = Option.match(said, { onNone: () => [], onSome: (each) => each.checks })
-    const called = Option.flatMap(Option.fromNullishOr(member.signatures), (each) => mainOf(each))
+    // What a method returns, or what the member is by itself.
+    const returned = Option.orElse(
+      Option.map(
+        Option.flatMap(Option.fromNullishOr(member.signatures), (each) => mainOf(each)),
+        ({ returns }) => returns
+      ),
+      () => Option.map(Option.fromNullishOr(member.type), (type) => Returned.Type({ type }))
+    )
     const field: Field = {
       name: member.name,
       optional: member.optional,
       type: withoutUndefined(yield* writer.line(member.parts), member.optional),
       ...Record.getSomes({ docs: docsOf(member.comment, said, find) }),
       ...Record.getSomes({ since: Option.flatMap(member.comment, ({ since }) => since) }),
-      ...Record.getSomes({ channels: Option.isSome(called) ? yield* channelsOf(called.value) : Option.none() }),
+      ...Record.getSomes({ channels: Option.isSome(returned) ? yield* channelsOf(returned.value) : Option.none() }),
       ...(Array.isReadonlyArrayEmpty(checks) ? {} : { checks })
     }
     return field
@@ -222,16 +238,24 @@ export const makeExports = Effect.fnUntraced(function* (values: Values) {
     return given
   })
 
-  const channelsOf = Effect.fnUntraced(function* (signature: Signature) {
-    const read = yield* channels.ofReturned(signature.returns)
+  const channelsOf = Effect.fnUntraced(function* (returned: Returned) {
+    const read = yield* channels.ofReturned(returned)
     return Option.isSome(read) ? Option.some(yield* laid(read.value)) : Option.none<Channels>()
   })
 
-  /** The arguments of a function, each with its options. */
-  const argumentsOf = Effect.fnUntraced(function* ({ parameters }: Signature, find: Find) {
+  /** The arguments of a function, each with its options. The other `ways` to call it can take another type there. */
+  const argumentsOf = Effect.fnUntraced(function* (
+    { parameters }: Signature,
+    ways: ReadonlyArray<Signature>,
+    find: Find
+  ) {
     return yield* Effect.forEach(
       parameters,
-      Effect.fnUntraced(function* ({ initializer, name, questionToken, type }) {
+      Effect.fnUntraced(function* ({ initializer, name, questionToken, type }, index) {
+        const types = Array.dedupeWith(
+          Array.flatMap(ways, (way) => Option.toArray(Option.fromNullishOr(way.parameters[index]?.type))),
+          (one: TypeNode, other: TypeNode) => one.getText() === other.getText()
+        )
         const text = name.getText()
         const isNamed = /^[\w$]+$/.test(text)
         // What is worked on has a page of its own. Options are read where they are given.
@@ -239,7 +263,9 @@ export const makeExports = Effect.fnUntraced(function* (values: Values) {
           !isNamed || /options|settings|definition/i.test(text) || (type !== undefined && !isTypeReferenceNode(type))
         const argument: Fields = {
           name: isNamed ? text : "options",
-          type: type === undefined ? [{ text: "unknown" }] : yield* writer.line([type]),
+          type: yield* writer.line(
+            Array.isReadonlyArrayEmpty(types) ? [yield* typeAt(name)] : union(Array.map(types, (each) => [each]))
+          ),
           ...(questionToken !== undefined || initializer !== undefined ? { optional: true as const } : {}),
           fields: type !== undefined && isOptions ? yield* memberFields(yield* members.ofType(type), find) : []
         }
@@ -354,6 +380,13 @@ export const makeExports = Effect.fnUntraced(function* (values: Values) {
         has: Array.isReadonlyArrayEmpty(own) ? [] : [{ fields: yield* memberFields(own, find) }]
       } satisfies Body
     }
+    if (found === "reference") {
+      return {
+        ...nothing,
+        kind: found,
+        shape: yield* constant(name, [call?.typeArguments?.[0] ?? "unknown"])
+      } satisfies Body
+    }
     if (found === "middleware") {
       const definition = Array.findFirst(call?.arguments ?? [], (each) => isObjectLiteralExpression(each))
       const error = Option.flatMap(definition, ({ properties }) =>
@@ -378,6 +411,7 @@ export const makeExports = Effect.fnUntraced(function* (values: Values) {
           : Option.none()
       })
     )
+    const made = call !== undefined && isCallExpression(call.expression) ? call.expression : call
     const own = [
       ...(yield* schemaFields(fields, value, find)),
       ...(yield* Effect.forEach(getters, (getter) => fieldOf(getter, Option.none(), find)))
@@ -387,6 +421,7 @@ export const makeExports = Effect.fnUntraced(function* (values: Values) {
       kind: found,
       shape: yield* typed([
         `class ${name} `,
+        ...(found === "error" && made !== undefined ? ["extends ", made.expression, " "] : []),
         ...block([
           ...(found === "error" ? [[`_tag: "${name}"`]] : []),
           ...fieldParts(fields),
@@ -491,7 +526,7 @@ export const makeExports = Effect.fnUntraced(function* (values: Values) {
     const signature = Option.orElse(main, () => guessed)
     if (Option.isSome(signature)) {
       const { value } = signature
-      const read = yield* channelsOf(value)
+      const read = yield* channelsOf(value.returns)
       return {
         ...nothing,
         kind: Option.exists(read, ({ _tag }) => _tag === "Layer") ? "layer" : "function",
@@ -501,7 +536,7 @@ export const makeExports = Effect.fnUntraced(function* (values: Values) {
         ),
         channels: read,
         returns: Option.isNone(read) ? Option.some(yield* writer.line(returnParts(value.returns))) : Option.none(),
-        takes: yield* argumentsOf(value, find)
+        takes: yield* argumentsOf(value, Option.isSome(main) ? fullOf(signatures) : [value], find)
       } satisfies Body
     }
     const read = yield* channels.ofValue(node)
@@ -560,6 +595,10 @@ export const makeExports = Effect.fnUntraced(function* (values: Values) {
         ...(yield* modelOf(name, node.initializer, type, value, find))
       } satisfies Body
     }
+    // Constructors with the name of the type that they make: it says what there is to make.
+    if (Option.isSome(type) && isTypeAliasDeclaration(type.value) && !isTypeQueryNode(type.value.type)) {
+      return yield* typeOf(name, type.value, find)
+    }
     return yield* valueBody(name, node, find)
   })
 
@@ -579,10 +618,16 @@ export const makeExports = Effect.fnUntraced(function* (values: Values) {
       ...(name === undefined ? [] : [name]),
       ...Array.map(fields, (field) => field.name)
     ])
-    const { document, found } = takeOut(documentOf(text, find), known)
+    // A case of its own, such as `Slider`, is not what another module or Effect calls so.
+    const findOther: Find = (code) => (Array.contains(known, code) ? Option.none() : find(code))
+    const { document, found } = takeOut(
+      documentOf(text, (code) => findOther(code)),
+      known
+    )
     const entry: Entry = {
       ...body,
       to: placeOf(module, exported.name),
+      origin: names.originOf(module, exported),
       name: exported.name,
       module,
       category: Option.getOrElse(exported.comment.category, () => "models"),

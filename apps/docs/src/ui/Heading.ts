@@ -1,31 +1,28 @@
-/** A heading that can be linked to. The link is beside its words for a pointer that is over them. */
-import type { View } from "effect/ui"
+/** A heading that is a link to its own place on the page, for someone to pass on. */
+import type { Renderer } from "effect/ui"
 import type { Html } from "effect/ui/html"
 import { Icon } from "./Icon.ts"
 
-export const Heading = <M, R = never>(
+export const Heading = <M>(
   h: Html.H<M>,
   options: {
     readonly level: 2 | 3 | 4
-    /** Its place on the page, as in the page's address. */
+    /** The part of the page that it begins, as in the page's address. That part has the `id`. */
     readonly id: string
     readonly words: string
-    /** What goes at the end of its line, such as a button. */
-    readonly end?: View.Content<M, R> | undefined
+    /** Names its link, for what gives it the focus. */
+    readonly link?: Renderer.Ref<HTMLAnchorElement> | undefined
   }
 ) => {
-  const { end, id, level, words } = options
-  return h.div.class("heading").children(
-    h
-      .el(`h${level}`)
-      .attr("id", id)
-      .children(
-        words,
-        h.a
-          .class("heading-link")
-          .attrs({ href: `#${id}`, "aria-label": `Link to ${words}` })
-          .children(Icon(h, "link"))
-      ),
-    end
-  )
+  const { id, level, link, words } = options
+  const anchor = link === undefined ? h.a : h.a.ref(link)
+  return h
+    .el(`h${level}`)
+    .attr("class", "heading")
+    .children(
+      anchor
+        .class("heading-link")
+        .attr("href", `#${id}`)
+        .children(words, h.span.class("heading-sign").children(Icon(h, "link")))
+    )
 }

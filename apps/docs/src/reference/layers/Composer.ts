@@ -194,7 +194,8 @@ export const Composer = Html.component({
     const With = (key: string, choice: View.Content<typeof Message.Type>, sign: string) =>
       h.span.key(`${key}-with`).class("asked-part").children(choice, sign)
     const more = question.needs.length
-    const Sentence = h.p.class("asked").children(
+    // No `h.p`: a browser ends a paragraph where a `div` begins, and what opens under a choice is one.
+    const Sentence = h.div.class("asked").children(
       "My program needs ",
       ...Array.flatMap(question.needs, (service, at) => [
         With(`need-${at}`, Need(at, service), at === more - 1 ? "" : ","),

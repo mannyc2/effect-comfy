@@ -72,9 +72,25 @@ const refused: Check = ({ doc: { problems = [] } }) =>
     ...(node !== undefined && { at: { node, ...(input !== undefined && { input }) } })
   }))
 
+/** The texts that a run does read: those to follow, and those to avoid where `cfg` has them count. */
+const readIn = (workflow: Api) => {
+  const text = (node: string, key: string) =>
+    Option.flatMap(sourceOf(workflow, node, key), (source) => textFrom(workflow, source, 0))
+  return Array.getSomes(
+    Array.flatMap(Record.keys(workflow), (node) => [
+      text(node, "positive"),
+      Option.flatMap(
+        Option.filter(numberAt(workflow, node, "cfg"), (cfg) => cfg !== 1),
+        () => text(node, "negative")
+      )
+    ])
+  )
+}
+
 /** At a `cfg` of 1 ComfyUI leaves the negative prompt out. */
-const unread: Check = ({ workflow }) =>
-  Array.flatMap(samplingsOf(workflow), ({ nodeId }) => {
+export const unread = ({ workflow }: Pick<Examined, "workflow">): ReadonlyArray<Finding> => {
+  const read = readIn(workflow)
+  return Array.flatMap(samplingsOf(workflow), ({ nodeId }) => {
     const guided = Option.orElse(
       Option.map(numberAt(workflow, nodeId, "cfg"), (cfg) => ({ node: nodeId, cfg })),
       () =>
@@ -88,7 +104,8 @@ const unread: Check = ({ workflow }) =>
         ({ node }) =>
           Option.filter(
             Option.flatMap(sourceOf(workflow, node, "negative"), (source) => textFrom(workflow, source, 0)),
-            ({ text }) => String.trim(text) !== ""
+            // Some workflows make the negative one by emptying the positive one.
+            (each) => String.trim(each.text) !== "" && !Array.some(read, (other) => Equal.equals(other, each))
           )
       ),
       {
@@ -105,6 +122,7 @@ const unread: Check = ({ workflow }) =>
       }
     )
   })
+}
 
 /** A latent that is empty has nothing to keep. */
 const pale: Check = ({ workflow }) =>
@@ -283,7 +301,7 @@ const idle: Check = ({ workflow }) =>
             id: `idle ${node}`,
             weight: "likely",
             title: "This LoRA does nothing",
-            text: "Its strength is 0. ComfyUI still reads the file.",
+            text: "Its strength is 0, so ComfyUI skips it.",
             at: { node, input: first }
           }
         ]

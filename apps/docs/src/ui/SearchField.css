@@ -41,7 +41,7 @@
   display: grid;
   flex: none;
   place-items: center;
-  width: 2rem;
+  width: var(--control-small);
   padding: 0;
   border: 0;
   border-radius: 0 var(--radius-small) var(--radius-small) 0;

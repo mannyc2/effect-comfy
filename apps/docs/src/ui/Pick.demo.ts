@@ -34,7 +34,7 @@ export const PickDemo = demo<Component.Props<typeof Pick>>({
   }
 })`,
   view: (h, { get, key, take }) =>
-    h.p(
+    h.div(
       "It draws with ",
       Pick(h, {
         key,
@@ -60,7 +60,7 @@ export const PickDemo = demo<Component.Props<typeof Pick>>({
     name: "What is chosen, for those who hear the page.",
     value: "The one that is chosen.",
     options: "As those of a `Choice`. Each can also say what it is, in a sentence.",
-    look: "A `word` in a sentence, or the `cover` of all it lies on, such as a box of a drawing."
+    look: "A `word` in a sentence, the `field` of a form, or the `cover` of all it lies on, such as a box of a drawing."
   },
   keys: [
     [["\u{2193}", "\u{2191}"], "go through the ones that match"],

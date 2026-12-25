@@ -3,9 +3,9 @@ import { Array, Effect, Schema } from "effect"
 import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Button } from "./Button.ts"
-import { WriteText } from "./CopyText.ts"
 import { Icon, type IconName } from "./Icon.ts"
 import { iconButton } from "./IconButton.ts"
+import { WriteText } from "./WriteText.ts"
 
 const Rest = Command.make("Rest", { args: { seconds: Schema.Finite }, mode: "switch" }, ({ seconds }) =>
   Effect.sleep(`${seconds} seconds`)

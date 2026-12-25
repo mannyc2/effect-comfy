@@ -3,10 +3,9 @@
 import { readFileSync } from "node:fs"
 import { Array, Effect, FileSystem, Layer, Option, Schema, Stream } from "effect"
 import { ApiWorkflow } from "effect-comfy/workflow"
-import * as Comfy from "../../src/program/comfy.ts"
-import { forPage, setupOf, wordsOf } from "../../src/program/forPage.ts"
+import { forPage, setupOf } from "../../src/program/forPage.ts"
 import { Beside, Output } from "../../src/program/Output.ts"
-import { Module, partOf, play } from "../../src/program/play.ts"
+import { Module, partOf, play, Site } from "../../src/program/play.ts"
 
 const modules = {
   platform: `${process.cwd()}/src/program/platform.ts`,
@@ -23,8 +22,8 @@ Bun.plugin({
   }
 })
 
-export const layerShelf = Layer.effect(
-  Comfy.Shelf,
+export const layerSite = Layer.effect(
+  Site,
   Effect.map(FileSystem.FileSystem, (fs) => ({
     bytes: (address) =>
       fs.readFile(`.generated/public${address}`).pipe(
@@ -48,21 +47,24 @@ export const record = Effect.fnUntraced(function* (folder: string, id: string) {
   const beside = yield* Effect.forEach(setup.beside, (other) => load(other))
   const caller = yield* Effect.transposeOption(Option.map(setup.caller, (other) => load(other)))
   let taken = Option.none<ApiWorkflow.Nodes>()
+  let problem = Option.none<string>()
   const outputs = yield* Stream.runCollect(
     play({
       ...part,
       beside: Array.map(beside, (each) => each.part),
       caller: Option.getOrUndefined(Option.map(caller, (each) => each.part)),
-      args: wordsOf(Option.getOrElse(setup.args, () => "")),
       files: setup.files,
       away: setup.away,
       hasTalk: Option.isSome(setup.talk),
       onTaken: (workflow) => {
         taken = Option.some(workflow)
+      },
+      onFailed: (text) => {
+        problem = Option.some(text)
       }
     })
   )
-  return { outputs, taken }
+  return { outputs, taken, problem }
 })
 
 const readWorkflow = Schema.decodeUnknownOption(Schema.fromJsonString(ApiWorkflow.Nodes))

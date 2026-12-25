@@ -54,6 +54,8 @@ export const Strip = Html.component({
     names: Schema.Array(Named),
     mode: Schema.Literals(["live", "replay", "still"]),
     now: Moment,
+    /** Why its clock stands, while it does. */
+    waits: Schema.optional(Schema.String),
     /** Nothing else has run since, so the run can be gone through again. */
     broke: Schema.Boolean
   }),
@@ -83,7 +85,7 @@ export const Strip = Html.component({
     props.mode !== "still" && HtmlSubscription.onAnimationFrame((delta) => Message.Ticked({ delta }))
   ],
   view: (h, model) => {
-    const { broke, mode, names, now: moment, rate, recording } = h.props
+    const { broke, mode, names, now: moment, rate, recording, waits } = h.props
     const { seconds } = recording
     const at = within(h.props, model.at)
     const playing = mode !== "still"
@@ -140,9 +142,11 @@ export const Strip = Html.component({
           .class("strip-time")
           .children(
             h.strong(isAtEnd ? short(seconds) : `${(at * seconds).toFixed(seconds < 20 ? 1 : 0)}\u{a0}s`),
-            rate > 1.05 &&
-              !isAtEnd &&
-              h.span.children(`${rate < 10 ? rate.toFixed(1) : Math.round(rate)}\u{d7} as fast`)
+            waits !== undefined
+              ? h.span.children(waits)
+              : rate > 1.05 &&
+                  !isAtEnd &&
+                  h.span.children(`${rate < 10 ? rate.toFixed(1) : Math.round(rate)}\u{d7} as fast`)
           )
       )
   }

@@ -2,10 +2,10 @@
 import { Array, Data, Match, Option, Schema, Predicate, String } from "effect"
 import { type Place, type Question, Seen } from "./Seen.ts"
 
-/** One line of the record. What goes from one side to the other can get lost on the way. */
+/** One line of the record. What goes from one side to the other can get lost on the way. The cable goes `out` and `in`. */
 export const Row = Schema.Struct({
   id: Schema.String,
-  kind: Schema.Literals(["ask", "tell", "note"]),
+  kind: Schema.Literals(["ask", "tell", "out", "in"]),
   text: Schema.String,
   isLost: Schema.Boolean
 })
@@ -21,7 +21,7 @@ export interface Story {
   readonly isDone: boolean
   /** Whether the program heard from ComfyUI since the cable was last pulled. */
   readonly isBack: boolean
-  /** How often someone pulled the cable. */
+  /** How often the cable was out. */
   readonly pulls: number
   /** How often ComfyUI took the prompt. */
   readonly taken: number
@@ -200,8 +200,8 @@ const wordsOf = (id: string) =>
         text: times === 1 ? "Are you there?" : `Are you there? ${times} times`,
         isLost: true
       }),
-      Out: () => ({ kind: "note", text: "You pulled the cable", isLost: false }),
-      In: ({ after }) => ({ kind: "note", text: `Back in after ${(after / 1000).toFixed(1)} s`, isLost: false })
+      Out: () => ({ kind: "out", text: "The cable is out", isLost: false }),
+      In: ({ after }) => ({ kind: "in", text: `Back in after ${(after / 1000).toFixed(1)} s`, isLost: false })
     })
   )
 

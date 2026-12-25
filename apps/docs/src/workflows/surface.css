@@ -146,32 +146,14 @@
   justify-content: space-between;
   gap: 1rem;
 }
-.find {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
+.field-bar > .search-field {
   width: 15rem;
-  padding: 0 0.7rem;
-  border: 1px solid var(--canvas-edge);
-  border-radius: var(--radius);
-  background: #232327;
-  color: var(--canvas-soft);
 }
-.find:focus-within {
-  border-color: var(--strong-edge);
-}
-.find input {
-  width: 100%;
-  min-height: 2rem;
-  border: 0;
-  outline: 0;
-  background: none;
-  color: var(--ink);
-  font: inherit;
-  appearance: none;
-}
-.find input::placeholder {
-  color: var(--canvas-soft);
+.none-found {
+  position: absolute;
+  inset: 4rem 1.25rem auto;
+  z-index: 5;
+  overflow-wrap: anywhere;
 }
 
 .plot {

@@ -32,8 +32,9 @@ const program = Effect.gen(function* () {
     Effect.tapError((error) => Console.error(error.message)),
     Effect.retry({
       while: (error) =>
-        Predicate.isTagged(error, "ComfyRequestError") &&
-        ComfyError.isTransient(error),
+        Predicate.isTagged(error, "PromptNotFound") ||
+        (Predicate.isTagged(error, "ComfyRequestError") &&
+          ComfyError.isTransient(error)),
       schedule: Schedule.spaced("1 second"),
       times: 10
     })

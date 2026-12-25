@@ -30,17 +30,18 @@
   color: var(--soft);
 }
 
+/* Bars that have no room beside each other go on in a second row. */
 .bars-up {
   display: flex;
+  flex-wrap: wrap;
   align-items: stretch;
-  gap: 0.15rem;
+  gap: 0.75rem 0.15rem;
 }
 .bars-up .bar {
   display: grid;
-  flex: 1 1 0;
+  flex: 1 1 2.5rem;
   grid-template-rows: 3.25rem auto auto;
   justify-items: center;
-  min-width: 0;
   max-width: 4.5rem;
 }
 .bars-up .bar-room {
@@ -64,7 +65,7 @@
   grid-template-columns: minmax(6rem, 11rem) minmax(0, 1fr) auto;
   align-items: center;
   gap: 0.75rem;
-  min-height: 1.75rem;
+  min-height: var(--control-small);
   text-align: left;
 }
 .bars-along .bar-room {
@@ -76,6 +77,17 @@
 .bars-along .bar-fill {
   width: max(3px, var(--share) * 100%);
   height: 0.6rem;
+}
+/* Colors that someone chose for all pages leave out the grounds, and these are nothing else. */
+@media (forced-colors: active) {
+  .bar-fill,
+  .bar:is(:hover, :active) .bar-fill {
+    background: ButtonText;
+    forced-color-adjust: none;
+  }
+  .bar[aria-pressed="true"] .bar-fill {
+    background: Highlight;
+  }
 }
 @media (prefers-reduced-motion: no-preference) {
   .bar-fill {

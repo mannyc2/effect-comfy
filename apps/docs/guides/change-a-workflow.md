@@ -1,6 +1,7 @@
 ---
 title: Change an existing workflow
 summary: Set values, put a node between two others, and see what is different, without drawing it again.
+search: edit, modify, patch
 section: Workflows in your code
 next: images-and-files, follow-a-run
 ---
@@ -9,7 +10,9 @@ next: images-and-files, follow-a-run
 
 You have a workflow as a file, and want it a little different: another text, more steps, a LoRA in between. `RunTemplate` is enough to set values, as [run a workflow you saved](/guides/run-a-saved-workflow) shows. This guide is for all the rest.
 
-`poster.json` is a workflow in ComfyUI's API format: **File** and **Export (API)** in the editor. For the format that **Save** writes, `EditorWorkflow.toApi` makes one from the other.
+`poster.json` is in ComfyUI's API format. The editor writes it with **File** and **Export (API)**. What **Save** writes is another format, and `comfy convert saved.json --out poster.json` makes this one from it.
+
+`nodes.ts` and `comfy.ts` are those of [Get started](/guides/get-started).
 
 ## Read it
 
@@ -21,7 +24,7 @@ A workflow in this format is an object with a node for each number. `ApiWorkflow
 
 ::Program{file="patch"}
 
-Numbers change when somebody saves the file again, so look nodes up by what they are. `findSingle` finds the one with a title or a class, and fails if there is none, or more than one.
+The number of a node says nothing about it, and a node that somebody deletes and makes again gets another one. So look nodes up by what they are. `findSingle` finds the one with a title or a class, and fails if there is none, or more than one.
 
 `patch` gives you a new workflow with other values, and leaves `poster` as it was. A value of `undefined` takes an input away.
 
@@ -58,5 +61,5 @@ From there on it is a workflow like any that [you write yourself](/guides/write-
 
 - **SingleNodeNotFound.** No node is like that, or several are. The error names them. Give the one you mean a title in the editor, or pass `findSingle` a function that picks it.
 - **UnknownNodes.** You gave `patch` the number of a node that isn't there.
-- **The file has `nodes` and `links` in it.** That is the editor's own format. Export it with **Export (API)**, or use `EditorWorkflow.toApi`.
+- **The file has `nodes` and `links` in it.** That is the editor's own format. Export it with **Export (API)**, or run `comfy convert`. In a program, `EditorWorkflow.toApi` does the same, with the node definitions that `GetObjectInfo` gives.
 - **ComfyUI refuses the result.** `patch` sets what you give it, whether the node takes it or not. `ComfyPreflight.check` tells you before you queue, as in [write a workflow](/guides/write-a-workflow#mistakes-that-only-your-comfyui-knows).

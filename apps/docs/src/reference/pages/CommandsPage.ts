@@ -5,7 +5,7 @@ import { Component, Head } from "effect/ui"
 import { Html, HtmlHead } from "effect/ui/html"
 import { shellLines } from "../../engine/shell.ts"
 import { DocsRoute } from "../../routes.ts"
-import { Icon } from "../../ui/Icon.ts"
+import { Heading } from "../../ui/Heading.ts"
 import { Sample } from "../../ui/Sample.ts"
 import { BackToAll } from "../Around.ts"
 import { type Command, type CommandsData, type Flag, Written } from "../Data.ts"
@@ -91,7 +91,7 @@ const CommandView = <M>(h: Html.H<M>, command: Command) => {
           h.div
             .class("entry-head")
             .children(
-              h.h3.children(h.a.class("entry-link").attr("href", `#${id}`).children(`comfy ${name}`, Icon(h, "link"))),
+              Heading(h, { level: 3, id, words: `comfy ${name}` }),
               calls !== undefined &&
                 h.p.class("entry-meta").children(h.span.children("Calls ", h.code.children(NameLink(h, calls)))),
               Text(h, { of: id, document: docs, fences: {} })

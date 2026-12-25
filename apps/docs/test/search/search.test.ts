@@ -80,6 +80,21 @@ describe("what someone types", () => {
     assert.strictEqual(found("graph", all, (each) => each)[0]?.title, "GraphCodegen")
   })
 
+  it("finds a name with two letters the wrong way around", () => {
+    assert.isTrue(isFound("comfycleint", { title: "ComfyClient" }))
+    assert.isTrue(isFound("cleint", { title: "ComfyClient" }))
+    assert.isTrue(isFound("comfyclinet", { title: "ComfyClient.layer" }))
+    // Two such pairs are another word.
+    assert.isFalse(isFound("ocmfycleint", { title: "ComfyClient" }))
+  })
+
+  it("finds a procedure by its command's name", () => {
+    assert.deepStrictEqual(titles("get-queue", ["QueuePrompt", "GetQueue", "comfy get-queue"]), [
+      "GetQueue",
+      "comfy get-queue"
+    ])
+  })
+
   it("can have a letter left out, but not most of them", () => {
     assert.isTrue(isFound("cmfyclient", { title: "ComfyClient" }))
     assert.isFalse(isFound("cfct", { title: "ComfyConnection.layerWithoutReactivity" }))
@@ -87,6 +102,39 @@ describe("what someone types", () => {
 
   it("finds nothing by nothing in common", () => {
     assert.deepStrictEqual(titles("zebra", ["Run", "Queue"]), [])
+    assert.deepStrictEqual(titles("-", ["Run", "Queue"]), [])
+  })
+
+  it("prefers a page about something to a name that has the word in it", () => {
+    const all: ReadonlyArray<Findable> = [
+      { title: "UploadStream" },
+      { title: "Follow a run", about: "streams, next.js", isWhole: true }
+    ]
+    const first = (typed: string) => found(typed, all, (each) => each)[0]?.title
+    assert.strictEqual(first("stream"), "Follow a run")
+    assert.strictEqual(first("streams"), "Follow a run")
+    assert.strictEqual(first("next.js"), "Follow a run")
+    assert.strictEqual(first("uploadstream"), "UploadStream")
+  })
+
+  it("finds a text by its words, after what is called so", () => {
+    const all: ReadonlyArray<Findable> = [
+      { title: "Show how far it is", text: "progress browser" },
+      { title: "Progress" }
+    ]
+    const asked = (typed: string) =>
+      Array.map(
+        found(typed, all, (each) => each),
+        ({ title }) => title
+      )
+    assert.deepStrictEqual(asked("progress"), ["Progress", "Show how far it is"])
+    assert.deepStrictEqual(asked("progress in the browser"), ["Show how far it is"])
+  })
+
+  it("asks for a word that only fills when there is no other", () => {
+    assert.deepStrictEqual(titles("how streams work", ["Streams at work", "Streams"]), ["Streams at work"])
+    assert.deepStrictEqual(titles("to", ["to-ts", "Run"]), ["to-ts"])
+    assert.deepStrictEqual(titles("to-ts", ["nodes.ts", "comfy to-ts"]), ["comfy to-ts"])
   })
 })
 

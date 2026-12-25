@@ -1,9 +1,10 @@
-import { Number, Option, Predicate, String } from "effect"
+import { Number, Option, Predicate } from "effect"
 import type { Setting, Value } from "../data/Doc.ts"
 
+/** How many digits it has after the point. A small one is written as `2.5e-7`. */
 const digitsOf = (step: number): number => {
-  const [, digits = ""] = String.split(`${step}`, ".")
-  return digits.length
+  const [, digits = "", power = "0"] = /^[^.e]*(?:\.(\d+))?(?:e(.+))?$/.exec(`${step}`) ?? []
+  return Math.max(0, digits.length - globalThis.Number(power))
 }
 
 /** A number some steps up or down, as far as its class allows. What is no number has no steps. */

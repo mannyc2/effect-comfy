@@ -60,7 +60,8 @@ const Sentence = <M>(h: Html.H<M>, { asked, listing, onAsk }: Options<M>) => {
   /** A choice with the sign after it, which would begin a line without it. */
   const With = (part: Part, choice: View.Content<M>, sign: string) =>
     h.span.key(`${part}-with`).class("asked-part").children(choice, sign)
-  return h.p.class("asked").children(
+  // No `h.p`: a browser ends a paragraph where a `div` begins, and what opens under a choice is one.
+  return h.div.class("asked").children(
     "Show ",
     Word(
       "kind",

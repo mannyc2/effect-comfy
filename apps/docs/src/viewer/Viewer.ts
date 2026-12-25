@@ -4,10 +4,9 @@
  * flies there, into a subgraph if that is where it is. While a run plays, both
  * show how far it is.
  */
-import { Array, Option, Record, Schema, String } from "effect"
+import { Array, Effect, Equal, Option, Record, Schema, String } from "effect"
 import { Changes, none } from "../engine/changes.ts"
-import { Command, Mount, UiSchema } from "effect/ui"
-import type { View } from "effect/ui"
+import { Command, Component, Mount, type Renderer, UiSchema, type View } from "effect/ui"
 import { Html, HtmlCommand, HtmlKeyboard } from "effect/ui/html"
 import { Arrangement, Doc, edge, Key, type Line, type LinkedCode, type Statement as Lines } from "../data/Doc.ts"
 import { lastOf } from "../data/lastOf.ts"
@@ -15,14 +14,17 @@ import { Turn } from "../run/Recording.ts"
 import { Button } from "../ui/Button.ts"
 import { Cable } from "../ui/Cable.ts"
 import { CodeToken, lineOf } from "../ui/Code.ts"
-import { CopyText } from "../ui/CopyText.ts"
-import { Icon, type IconName } from "../ui/Icon.ts"
+import { CopyButton } from "../ui/CopyButton.ts"
+import type { IconName } from "../ui/Icon.ts"
+import { IconButton } from "../ui/IconButton.ts"
 import { Segments } from "../ui/Segments.ts"
-import { FrameOf } from "./Camera.ts"
+import { FrameOf, SizeOf } from "./Camera.ts"
+import { shareInSight, type Size } from "./flight.ts"
 import { ScrubNumbers, Steps } from "./Scrub.ts"
-import { endAt, type Handlers, Stage } from "./Stage.ts"
-import { itself, type Progress, type State, Statement, StatementRef } from "./Statements.ts"
+import { endAt, Stage } from "./Stage.ts"
+import { type CodeHandlers, EndRef, itself, type Progress, type State, Statement, StatementRef } from "./Statements.ts"
 import {
+  boxOf,
   canvasIn,
   closeUp,
   find,
@@ -30,6 +32,7 @@ import {
   type Found,
   type Frame,
   frameOf,
+  isAtOrIn,
   isIn,
   type Lighted,
   meant,
@@ -67,8 +70,13 @@ export const all: Look = { chosen: null, level: "", moved: null }
 const Message = UiSchema.TaggedEnum({
   Started: {},
   Picked: { focus: FocusOf, on: Schema.Literals(["code", "canvas"]) },
-  Pointed: { focus: FocusOf },
+  Pointed: { focus: FocusOf, on: Schema.Literals(["code", "canvas"]) },
   Left: {},
+  /** Someone has stayed at this in the code for a moment, or at nothing. */
+  Stayed: { focus: Schema.NullOr(FocusOf) },
+  /** The pane with the graph has this size. */
+  Sized: { size: SizeOf },
+  Folded: { of: Key },
   /** The canvas of a subgraph, or the outer one. */
   Entered: { level: Schema.String },
   MovedCamera: { frame: FrameOf },
@@ -76,15 +84,17 @@ const Message = UiSchema.TaggedEnum({
   ClickedZoom: { times: Schema.Finite },
   ClickedFit: {},
   PickedLanguage: { language: Schema.String },
-  ClickedCopy: {},
   ClickedReset: {},
   ClickedRun: {},
   PickedArrangement: { arrangement: Schema.String },
   ClickedSave: {},
   Arrived: { travel: Schema.Int },
   Scrubbed: { steps: Steps },
-  /** Of what is chosen, to the canvas it is on, and from there to the canvas around that. */
-  SteppedOut: {},
+  /**
+   * Of what is chosen, to the canvas it is on, and from there to the canvas around that.
+   * What had the focus in the code of a node is gone then.
+   */
+  SteppedOut: { from: Schema.NullOr(Schema.String) },
   PressedNothing: {},
   Showed: {}
 })
@@ -92,10 +102,19 @@ type Message = typeof Message.Type
 
 const inCode = {
   onPick: (focus: Focus) => Message.Picked({ focus, on: "code" }),
-  onPoint: (focus: Focus) => Message.Pointed({ focus }),
-  onLeave: Message.Left()
+  onPoint: (focus: Focus) => Message.Pointed({ focus, on: "code" }),
+  onLeave: Message.Left(),
+  onStepOut: (from: string) => Message.SteppedOut({ from }),
+  onFold: (of: Key) => Message.Folded({ of })
 }
-const onCanvas = { ...inCode, onPick: (focus: Focus) => Message.Picked({ focus, on: "canvas" }) }
+const onCanvas = {
+  onLeave: inCode.onLeave,
+  onPick: (focus: Focus) => Message.Picked({ focus, on: "canvas" }),
+  onPoint: (focus: Focus) => Message.Pointed({ focus, on: "canvas" })
+}
+
+/** A pointer that only crosses the code moves no camera. */
+const Stay = Command.make("docs/viewer/Stay", { mode: "switch" }, () => Effect.sleep("180 millis"))
 
 /** The innermost canvas that fills most of what the camera shows. */
 const around = (world: World, frame: Frame): Placed =>
@@ -142,6 +161,21 @@ const frameFor = (world: World, { chosen, level, moved }: Look, turn: Turn | und
   )
 }
 
+/** Where it is while someone points at this beside the graph: there, if most of it would be out of sight. */
+const frameToSee = (world: World, frame: Frame, focus: Focus | null, pane: Size | null): Frame => {
+  const { level } = around(world, frame)
+  return close(
+    Option.flatMap(Option.fromNullOr(focus), (each) =>
+      Option.filter(
+        Option.map(seen(world, each, level.id), ({ found }) => found),
+        (found) =>
+          !isAtOrIn(found.level.id, level.id) || (pane !== null && shareInSight(frame, pane, boxOf(found)) < 0.8)
+      )
+    ),
+    () => frame
+  )
+}
+
 type Row = { readonly line: Line } | { readonly statement: Lines; readonly found: Found }
 
 /** A row for each statement that writes a node, and for each other line. */
@@ -180,69 +214,90 @@ const Source = <M>(
     readonly turn: Turn | undefined
     readonly yours: Changes
     readonly odd: ReadonlyArray<Focus>
+    readonly unfolded: ReadonlyArray<Key>
     readonly card: View.Outlet
     readonly help: View.Outlet
-    readonly handlers: Handlers<M>
+    readonly handlers: CodeHandlers<M>
   }
 ) => {
-  const { card, chosen, handlers, help, odd, pointed, turn, yours } = options
+  const { card, chosen, handlers, help, odd, pointed, turn, unfolded, yours } = options
   const broke = turn?.broke === undefined ? undefined : `${turn.broke.type}: ${turn.broke.message}`
   const lit = pointed === null ? [] : together(world, pointed)
   const isPointed = (node: string) =>
     pointed !== null &&
     (pointed.node === node || isIn(node, pointed.node) || Array.some(lit, (each) => each.node === node))
-  return h.pre.class("code linked").children(
-    h.code.children(
-      Array.map(rowsOf(code, world), (row, index) => {
-        if ("line" in row) {
-          return h.div
-            .key(`line-${index}`)
-            .children(lineOf(h, row.line).children(Array.map(row.line, (token) => CodeToken(h, token))), "\n")
-        }
-        const { found, statement } = row
-        const { node } = statement
-        const isChosen = chosen?.node === node
-        const state: State = isChosen ? "chosen" : isPointed(node) ? "pointed" : "none"
-        const input = isChosen ? chosen.input : undefined
-        const isBroken = broke !== undefined && turn?.now?.node === node
-        const over = Option.getOrUndefined(
-          Option.map(
-            Array.findFirst(lit, (each) => each.node === node),
-            ({ key }) => key
+  return h.pre
+    .ref(CodeRef)
+    .class("code linked")
+    .attr("tabindex", "-1")
+    .children(
+      h.code.children(
+        Array.map(rowsOf(code, world), (row, index) => {
+          if ("line" in row) {
+            return h.div
+              .key(`line-${index}`)
+              .children(lineOf(h, row.line).children(Array.map(row.line, (token) => CodeToken(h, token))), "\n")
+          }
+          const { found, statement } = row
+          const { node } = statement
+          const isChosen = chosen?.node === node
+          const state: State = isChosen ? "chosen" : isPointed(node) ? "pointed" : "none"
+          const input = isChosen ? chosen.input : undefined
+          const isBroken = broke !== undefined && turn?.now?.node === node
+          const over = Option.getOrUndefined(
+            Option.map(
+              Array.findFirst(lit, (each) => each.node === node),
+              ({ key }) => key
+            )
           )
-        )
-        return h.div.key(node).children(
-          h.lazy(
-            Statement<M>,
-            statement,
-            code.lines,
-            found,
-            state,
-            input,
-            over,
-            progressOf(turn, node),
-            // As text, which stays equal while nothing changes.
-            Option.match(Record.get(yours, node), {
-              onNone: () => "",
-              onSome: (values) => Array.join(Record.keys(values), " ")
-            }),
-            Array.join(
-              Array.map(
-                Array.filter(odd, (each) => each.node === node),
-                (each) => each.input ?? itself
+          return h.div.key(node).children(
+            h.lazy(
+              Statement<M>,
+              statement,
+              code.lines,
+              found,
+              state,
+              input,
+              over,
+              progressOf(turn, node),
+              // As text, which stays equal while nothing changes.
+              Option.match(Record.get(yours, node), {
+                onNone: () => "",
+                onSome: (values) => Array.join(Record.keys(values), " ")
+              }),
+              Array.join(
+                Array.map(
+                  Array.filter(odd, (each) => each.node === node),
+                  (each) => each.input ?? itself
+                ),
+                " "
               ),
-              " "
-            ),
-            handlers,
-            isChosen && input !== undefined ? card : undefined,
-            isBroken ? broke : undefined,
-            isBroken ? help : undefined
+              Array.join(
+                Array.map(
+                  Array.filter(unfolded, (each) => each.node === node),
+                  ({ key }) => key
+                ),
+                " "
+              ),
+              handlers,
+              isChosen && input !== undefined ? card : undefined,
+              isBroken ? broke : undefined,
+              isBroken ? help : undefined
+            )
           )
-        )
-      })
+        })
+      )
     )
-  )
 }
+
+/** The file has to wait for the nodes, or is being written. */
+const isBusy = ({
+  file,
+  isArranging
+}: {
+  readonly file?: string | undefined
+  readonly isArranging?: boolean | undefined
+}) => isArranging === true || file === "writing"
 
 const lens: ReadonlyArray<readonly [IconName, string, Message]> = [
   ["plus", "Closer", Message.ClickedZoom({ times: 1.5 })],
@@ -250,7 +305,15 @@ const lens: ReadonlyArray<readonly [IconName, string, Message]> = [
   ["fit", "All of it", Message.ClickedFit()]
 ]
 
-const back = HtmlKeyboard.shortcuts([{ key: "Escape", message: Message.SteppedOut() }])
+const back = HtmlKeyboard.shortcuts([{ key: "Escape", message: Message.SteppedOut({ from: null }), whileTyping: true }])
+
+const stay = (focus: Focus | null) => Stay.make().pipe(Command.map(() => Message.Stayed({ focus })))
+
+const CodeRef = Html.ref("ViewerCode", "pre")
+
+/** What had the focus is gone, and this is in its place. */
+const focusOn = <N extends HTMLElement>(ref: Renderer.Ref<N>) =>
+  HtmlCommand.focus(ref, () => Component.noop, { preventScroll: true })
 
 export const Viewer = Html.component({
   name: "Viewer",
@@ -282,6 +345,10 @@ export const Viewer = Html.component({
     started: Schema.Boolean,
     language: Language,
     pointed: Schema.NullOr(FocusOf),
+    /** What the camera shows for as long as someone points at it in the code. */
+    sought: Schema.NullOr(FocusOf),
+    pane: Schema.NullOr(SizeOf),
+    unfolded: Schema.Array(Key),
     /** The last travel that is over. */
     arrived: Schema.Int
   }),
@@ -300,13 +367,19 @@ export const Viewer = Html.component({
   slots: ["lead", "after", "strip", "card", "help"]
 }).make({
   init: ($) =>
-    $.set({ started: false, language: "typescript", pointed: null, arrived: 0 }).run(
-      HtmlCommand.waitForPaint(() => Message.Started())
-    ),
+    $.set({
+      started: false,
+      language: "typescript",
+      pointed: null,
+      sought: null,
+      pane: null,
+      unfolded: [],
+      arrived: 0
+    }).run(HtmlCommand.waitForPaint(() => Message.Started())),
   update: ($, message) => {
     const world = worldOf($.props.doc)
     const { look } = $.props
-    const to = (next: Look) => $.evolve({ pointed: null }).emit({ _tag: "Looked", look: next })
+    const to = (next: Look) => $.evolve({ pointed: null, sought: null }).emit({ _tag: "Looked", look: next })
     const pick = (chosen: Focus) =>
       to({
         chosen,
@@ -336,8 +409,17 @@ export const Viewer = Html.component({
           }
         })
       },
-      Pointed: ({ focus }) => $.evolve({ pointed: meant(world, focus) }),
-      Left: () => $.evolve({ pointed: null }),
+      Pointed: ({ focus, on }) => {
+        const pointed = meant(world, focus)
+        return on === "canvas" ? $.evolve({ pointed }) : $.evolve({ pointed }).run(stay(pointed))
+      },
+      Left: () => $.evolve({ pointed: null }).run(stay(null)),
+      Stayed: ({ focus }) => $.evolve({ sought: focus }),
+      Sized: ({ size }) => $.evolve({ pane: size }),
+      Folded: ({ of }) => {
+        const others = Array.filter($.model.unfolded, (each) => !Equal.equals(each, of))
+        return $.evolve({ unfolded: others.length < $.model.unfolded.length ? others : [...others, of] })
+      },
       Entered: ({ level }) => to({ ...all, level }),
       MovedCamera: ({ frame }) => $.emit({ _tag: "Looked", look: { ...look, moved: frame } }),
       ClickedZoom: ({ times }) => {
@@ -347,12 +429,13 @@ export const Viewer = Html.component({
       },
       ClickedFit: () => to({ ...all, level: look.moved === null && look.chosen === null ? "" : look.level }),
       PressedNothing: () => (look.chosen === null ? $.model : to({ ...look, chosen: null })),
-      SteppedOut: () => {
+      SteppedOut: ({ from }) => {
         const above = Option.map(Array.last(pathTo(world, look.level)), ({ level }) => level.id)
-        return to({ ...all, level: look.chosen === null ? Option.getOrElse(above, () => "") : look.level })
+        const step = to({ ...all, level: look.chosen === null ? Option.getOrElse(above, () => "") : look.level })
+        return from === null ? step : step.run(focusOn(EndRef.at(from)))
       },
       PickedLanguage: ({ language }) => (isLanguage(language) ? $.evolve({ language }) : $.model),
-      ClickedReset: () => $.emit({ _tag: "RequestedReset" }),
+      ClickedReset: () => $.emit({ _tag: "RequestedReset" }).run(focusOn(CodeRef)),
       ClickedRun: () => $.emit({ _tag: "RequestedRun" }),
       PickedArrangement: ({ arrangement }) =>
         isArrangement(arrangement) ? $.emit({ _tag: "RequestedArrangement", arrangement }) : $.model,
@@ -362,11 +445,10 @@ export const Viewer = Html.component({
         const { input, node } = meant(world, { node: of.node, input: of.key })
         const step = isFirst ? pick({ node, input }) : $
         return input === undefined ? $.model : step.emit({ _tag: "RequestedSteps", of: { node, key: input }, by })
-      },
-      ClickedCopy: () => $.run(CopyText.make({ text: $.props.doc.code[$.model.language].source }).pipe(Command.asNoop))
+      }
     })
   },
-  view: (h, { arrived, language, pointed: own, started }) => {
+  view: (h, { arrived, language, pane, pointed: own, sought, started, unfolded }) => {
     const { doc, file, isArranging = false, isStale = false, look, odd = [], picture, title } = h.props
     const { travel, turn, words, yours = none } = h.props
     const { chosen, level } = look
@@ -381,7 +463,7 @@ export const Viewer = Html.component({
     const lightAt = (focus: Focus | null, canvas: string): Option.Option<Lighted> =>
       Option.flatMap(Option.fromNullOr(focus), (each) => seen(world, each, canvas))
     const held = lightAt(chosen, level)
-    const frame = frameFor(world, look, turn)
+    const frame = frameToSee(world, frameFor(world, look, turn), sought ?? words?.focus ?? null, pane)
     const inside = around(world, frame)
     const from =
       travel === undefined || travel.id <= arrived || inside.level.id !== "" ? undefined : travel.from.levels[0]
@@ -415,19 +497,16 @@ export const Viewer = Html.component({
                 ],
                 onPick: (value) => Message.PickedLanguage({ language: value })
               }),
-              h.div
-                .class("source-actions")
-                .children(
-                  !Record.isEmptyRecord(yours) &&
-                    Button(h, { look: "quiet", small: true, onPress: Message.ClickedReset() }).children(
-                      Icon(h, "undo"),
-                      "Undo all changes"
-                    ),
-                  Button(h, { look: "quiet", small: true, onPress: Message.ClickedCopy() }).children(
-                    Icon(h, h.isRunning(CopyText) ? "check" : "copy"),
-                    h.isRunning(CopyText) ? "Copied" : "Copy"
-                  )
-                )
+              h.div.class("source-actions").children(
+                !Record.isEmptyRecord(yours) &&
+                  Button(h, { look: "quiet", small: true, icon: "undo", onPress: Message.ClickedReset() }).children(
+                    "Undo all changes"
+                  ),
+                CopyButton(h, {
+                  key: "copy",
+                  props: { text: code.source, name: "Copy", look: "quiet", small: true }
+                })
+              )
             ),
             Source(h, code, world, {
               chosen,
@@ -435,6 +514,7 @@ export const Viewer = Html.component({
               turn,
               yours,
               odd,
+              unfolded,
               card: h.slots.card,
               help: h.slots.help,
               handlers: inCode
@@ -459,6 +539,7 @@ export const Viewer = Html.component({
             onRun: Message.ClickedRun(),
             handlers: onCanvas,
             onMove: (next) => Message.MovedCamera({ frame: next }),
+            onSize: (size) => Message.Sized({ size }),
             onLeaveAll: Message.PressedNothing(),
             name: `The graph of ${title}`
           }),
@@ -476,11 +557,15 @@ export const Viewer = Html.component({
                   ],
                   onPick: (value) => Message.PickedArrangement({ arrangement: value })
                 }),
-                h.button
+                Button(h, {
+                  look: "quiet",
+                  small: true,
+                  icon: "save",
+                  busy: isBusy(h.props),
+                  onPress: Message.ClickedSave()
+                })
                   .class("places-save")
-                  .attrs({ type: "button", disabled: isArranging || file === "writing" ? "" : undefined })
-                  .on("click", Message.ClickedSave())
-                  .children(Icon(h, "save"), "Save it like this"),
+                  .children("Save it like this"),
                 h.p
                   .attr("role", "status")
                   .children(
@@ -489,7 +574,7 @@ export const Viewer = Html.component({
                       : file === "writing"
                         ? "Writing the file"
                         : file === "refused"
-                          ? "The file can’t have these values"
+                          ? "The file couldn’t be written"
                           : ""
                   )
               ),
@@ -514,13 +599,7 @@ export const Viewer = Html.component({
             .class("lens")
             .attrs({ role: "group", "aria-label": "Zoom" })
             .children(
-              Array.map(lens, ([icon, name, message]) =>
-                h.button
-                  .key(icon)
-                  .attrs({ type: "button", "aria-label": name, title: name })
-                  .on("click", message)
-                  .children(Icon(h, icon))
-              )
+              Array.map(lens, ([icon, name, message]) => IconButton(h, { icon, name, onPress: message }).key(icon))
             ),
           h.slots.strip
         ),

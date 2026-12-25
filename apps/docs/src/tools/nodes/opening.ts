@@ -38,7 +38,7 @@ export class OpenChain extends Command.Service<OpenChain>()("docs/tools/OpenChai
         const file = nameOf(chain, (name) =>
           Option.match(Record.get(known, name), { onNone: () => name, onSome: ({ title }) => title })
         )
-        yield* put(new File([jsonOf(prompt, 2)], file, { type: "application/json" }))
+        yield* put({ file: new File([jsonOf(prompt, 2)], file, { type: "application/json" }), isOnDisk: false })
       })
     })
   )

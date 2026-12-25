@@ -4,6 +4,7 @@
  */
 import { Array, Config, Context, Effect, FileSystem, Layer, Path, Schedule, Schema } from "effect"
 import { FetchHttpClient, HttpClient } from "effect/http"
+import { folder as written, writeWhole } from "./files.ts"
 
 /** The commit that the collection is read from. A newer one is a change to look at, so it is set by hand. */
 export const commit = "0b7d926a3ea5e40a26e930dae06813d79c572b45"
@@ -42,17 +43,20 @@ const github = Layer.effect(
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
-    const kept = path.join(".generated", "gallery", commit)
-    yield* fs.makeDirectory(kept, { recursive: true })
+    const kept = path.join(written, "gallery", commit)
     const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient)
-    const fetched = Effect.fnUntraced(function* (file: string) {
-      const response = yield* client.get(
-        `https://raw.githubusercontent.com/Comfy-Org/workflow_templates/${commit}/templates/${file}`
-      )
-      const bytes = new Uint8Array(yield* response.arrayBuffer)
-      yield* fs.writeFile(path.join(kept, file), bytes)
-      return bytes
-    })
+    const fetched = Effect.fnUntraced(
+      function* (file: string) {
+        const response = yield* client.get(
+          `https://raw.githubusercontent.com/Comfy-Org/workflow_templates/${commit}/templates/${file}`
+        )
+        const bytes = new Uint8Array(yield* response.arrayBuffer)
+        yield* writeWhole(path.join(kept, file), bytes)
+        return bytes
+      },
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path)
+    )
     return Gallery.of({
       read: (file) =>
         fs.readFile(path.join(kept, file)).pipe(
@@ -80,13 +84,19 @@ export const Entry = Schema.Struct({
   tags: Schema.Array(Schema.String),
   models: Schema.optionalKey(Schema.Array(Schema.String)),
   size: Schema.optionalKey(Schema.Finite),
-  openSource: Schema.optionalKey(Schema.Boolean)
+  openSource: Schema.optionalKey(Schema.Boolean),
+  /** Who made it, or `ComfyUI`. */
+  username: Schema.optionalKey(Schema.String)
 })
 export type Entry = typeof Entry.Type
 
 const Index = Schema.fromJsonString(
   Schema.Array(Schema.Struct({ title: Schema.String, templates: Schema.Array(Entry) }))
 )
+
+/** Where someone can see a template of the gallery. */
+export const hrefOf = (name: string): string =>
+  `https://github.com/Comfy-Org/workflow_templates/blob/${commit}/templates/${name}.json`
 
 /** The workflows that run on your own machine, each with the group it is shown in first. */
 export const entries = Effect.gen(function* () {

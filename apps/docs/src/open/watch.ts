@@ -1,14 +1,17 @@
 /** What someone brings to a page: a file that they drag over it, drop on it or paste. */
 import { Data, Effect, Queue, Stream, String } from "effect"
 import { Mount } from "effect/ui"
+import type { Handed } from "./files.ts"
 
 export type Brought = Data.TaggedEnum<{
   /** It is over the page, and still in their hand. */
   Held: { readonly isPicture: boolean }
   TakenAway: {}
-  Given: { readonly file: File }
+  Given: Handed
+  /** More than one at once, and a page shows only one. */
+  Several: { readonly count: number }
 }>
-const { Given, Held, TakenAway } = Data.taggedEnum<Brought>()
+const { Given, Held, Several, TakenAway } = Data.taggedEnum<Brought>()
 
 const hasFiles = ({ dataTransfer }: DragEvent): boolean => dataTransfer?.types.includes("Files") === true
 
@@ -16,10 +19,19 @@ const inField = (target: EventTarget | null): boolean =>
   target instanceof Element && target.closest("input, textarea, select, [contenteditable]") !== null
 
 /** Text that could be a workflow gets the name that a file of it would have. */
-const written = (text: string): File | undefined =>
+const written = (text: string): Brought | undefined =>
   String.startsWith(String.trimStart(text), "{")
-    ? new File([text], "Pasted.json", { type: "application/json" })
+    ? Given({ file: new File([text], "Pasted.json", { type: "application/json" }), isOnDisk: false })
     : undefined
+
+const given = (files: FileList | undefined): Brought | undefined => {
+  const file = files?.[0]
+  return files === undefined || file === undefined
+    ? undefined
+    : files.length > 1
+      ? Several({ count: files.length })
+      : Given({ file, isOnDisk: true })
+}
 
 const start = (scope: HTMLElement, report: (brought: Brought) => void) => {
   const quiet = new AbortController()
@@ -63,14 +75,14 @@ const start = (scope: HTMLElement, report: (brought: Brought) => void) => {
   addEventListener(
     "drop",
     (event) => {
-      const file = event.defaultPrevented ? undefined : event.dataTransfer?.files[0]
-      if (file === undefined) {
+      const brought = event.defaultPrevented ? undefined : given(event.dataTransfer?.files)
+      if (brought === undefined) {
         lose()
         return
       }
       event.preventDefault()
       isHeld = false
-      report(Given({ file }))
+      report(brought)
     },
     { signal }
   )
@@ -81,10 +93,10 @@ const start = (scope: HTMLElement, report: (brought: Brought) => void) => {
       if (event.defaultPrevented || clipboardData === null || inField(target)) {
         return
       }
-      const file = clipboardData.files[0] ?? written(clipboardData.getData("text/plain"))
-      if (file !== undefined) {
+      const brought = given(clipboardData.files) ?? written(clipboardData.getData("text/plain"))
+      if (brought !== undefined) {
         event.preventDefault()
-        report(Given({ file }))
+        report(brought)
       }
     },
     { signal }

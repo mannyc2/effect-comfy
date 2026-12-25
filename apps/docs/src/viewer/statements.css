@@ -10,9 +10,23 @@
   border-radius: var(--radius) 0 0 var(--radius);
   scroll-margin: calc(var(--top) + 1.5rem) 0 5rem;
   cursor: pointer;
+  anchor-scope: --line-at;
 }
 .statement .line {
   padding-right: 2rem;
+}
+.statement .line.is-at {
+  anchor-name: --line-at;
+}
+/* A text that is longer than a window. */
+.statement .line.is-folded {
+  overflow: hidden;
+  max-height: 6lh;
+  mask-image: linear-gradient(#000 4lh, transparent);
+}
+.statement-fold {
+  justify-self: start;
+  margin: 0.2rem 0 0.35rem calc(2ch - 0.05rem);
 }
 .statement.is-pointed {
   background: color-mix(in srgb, var(--raised) 55%, transparent);
@@ -40,7 +54,10 @@
   user-select: none;
 }
 
-/* A value that you set. */
+/* A value that you set. The purple has too little contrast on paper. */
+.value.is-yours {
+  background: var(--raised);
+}
 .value.is-yours :is(.s, .n, .k) {
   color: light-dark(#8a3ffc, #d3b0ff);
   font-weight: 700;
@@ -83,7 +100,9 @@
 /* A statement puts something out, so it has a socket on its edge, as a node has. It goes along with the line you look at. */
 .statement-end {
   position: absolute;
+  /* Lines wrap, fold and have a card under them, so only the line knows where it is. This counts them where a browser has no anchors. */
   top: calc(0.28rem + var(--line) * 1lh);
+  top: anchor(--line-at top);
   right: -0.7rem;
   z-index: 4;
   width: 1.4rem;

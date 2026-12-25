@@ -77,6 +77,9 @@ const services = Templates.layer.pipe(
 )
 
 /**
+ * Answers every procedure of `ComfyRpcs` by asking ComfyUI over the
+ * `ComfyConnection` it is given.
+ *
  * @since 0.0.0
  * @category layers
  */

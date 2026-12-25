@@ -2,17 +2,30 @@
  * Opens a recipe's workflow again in the browser, with your values in it. The
  * code for that and the workflow's own file load when they are first needed.
  */
-import { Cache, Context, Effect, Layer, Schema } from "effect"
+import { Cache, Context, Effect, Exit, Layer, Schema } from "effect"
 import { Command } from "effect/ui"
+import { chunk, DidNotLoad } from "../app/chunk.ts"
 import { once } from "../app/once.ts"
 import { Arrangement, Doc } from "../data/Doc.ts"
-import { Pages } from "../data/Pages.ts"
+import { PageMissing, Pages } from "../data/Pages.ts"
+import { CannotRead } from "../open/files.ts"
 import { Changes } from "./changes.ts"
+
+const saysWhy = Schema.is(Schema.Union([DidNotLoad, CannotRead]))
+const isMissing = Schema.is(PageMissing)
 
 /** The workflow couldn't be drawn or written with these values. */
 export class CannotOpen extends Schema.TaggedError<CannotOpen, { readonly brand: unique symbol }>()("CannotOpen", {
   cause: Schema.Defect()
-}) {}
+}) {
+  override get message(): string {
+    return saysWhy(this.cause)
+      ? this.cause.message
+      : isMissing(this.cause)
+        ? "The workflow’s file did not load."
+        : "The workflow can’t be shown or saved with these values."
+  }
+}
 
 /** What works on one recipe's workflow. */
 export interface Opened {
@@ -36,14 +49,13 @@ const layer = Layer.effect(
     const pages = yield* Pages
     const started = yield* once(
       Effect.flatMap(
-        Effect.promise(() => import("./start.ts")),
+        chunk(() => import("./start.ts")),
         ({ start }) => start
       )
     )
 
-    const opened = yield* Cache.make({
-      capacity: 8,
-      lookup: (id: string) =>
+    const opened = yield* Cache.makeWith(
+      (id: string) =>
         Effect.gen(function* () {
           const [opener, file] = yield* Effect.all([started, pages.read(`recipes/${id}.open`)], {
             concurrency: "unbounded"
@@ -53,8 +65,10 @@ const layer = Layer.effect(
             draw: (changes: Changes, arrangement: Arrangement) => failing(draw(changes, arrangement)),
             write: (changes: Changes, arrangement: Arrangement) => failing(write(changes, arrangement))
           }
-        }).pipe(failing)
-    })
+        }).pipe(failing),
+      // A failure is not kept, so that the next one to ask tries again.
+      { capacity: 8, timeToLive: (exit) => (Exit.isSuccess(exit) ? "Infinity" : 0) }
+    )
     return Engine.of({ open: (id) => Cache.get(opened, id) })
   })
 )

@@ -30,6 +30,7 @@ export const FileListDemo = demo<ListedFile>({
     folder: "Where it goes. Files with the same one are together.",
     href: "Where to get it.",
     note: "How large it is, or another fact that fits beside its name.",
-    says: "What it is for, in a sentence."
+    says: "What it is for, or how it is, in a sentence.",
+    tone: "Colors that sentence: `good` where the file is there, `wrong` where it is missing."
   }
 })

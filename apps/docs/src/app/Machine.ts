@@ -91,6 +91,22 @@ export class Connect extends Command.Service<Connect>()("docs/Connect", {
   )
 }
 
+/** Whether the browser is going to ask someone about that call, and holds it until they have answered. */
+export class AsksFirst extends Command.Service<AsksFirst>()("docs/AsksFirst", {
+  args: { address: Schema.String },
+  success: Schema.Boolean,
+  mode: "switch"
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Reach,
+      ({ asksFirst }) =>
+        ({ address }) =>
+          asksFirst(address)
+    )
+  )
+}
+
 export class Disconnect extends Command.Service<Disconnect>()("docs/Disconnect") {
   static readonly layer = this.toLayer(Effect.map(changing, (change) => () => change({ server: null, isYours: false })))
 }
@@ -122,17 +138,21 @@ export class RecallMachine extends Command.Service<RecallMachine>()("docs/Recall
       const { reach } = yield* Reach
       return () =>
         Effect.gen(function* () {
-          const { address, gpu, isYours } = yield* Effect.flatMap(store.get(key), (found) => Effect.fromOption(found))
+          const kept = Effect.flatMap(store.get(key), (found) => Effect.fromOption(found))
+          const { address, gpu, isYours } = yield* kept
           registry.set(machineAtom, { gpu, address, server: null, isYours: false })
           if (isYours) {
             const server = yield* reach(address)
-            // Someone may have chosen something else since.
+            // Someone may have chosen something else since, also the card that is there already.
             const now = registry.get(machineAtom)
-            if (now.server === null && now.gpu === gpu) {
+            if (now.server === null && (yield* kept).isYours) {
               registry.set(machineAtom, { ...now, server, isYours })
             }
           }
-        }).pipe(Effect.ignore)
+        }).pipe(
+          // Every page starts with this, and none may stop because of it.
+          Effect.ignoreCause
+        )
     })
   )
 }
@@ -142,6 +162,7 @@ export const layer = Layer.mergeAll(
   ChooseGpu.layer,
   ChooseYours.layer,
   Connect.layer,
+  AsksFirst.layer,
   Disconnect.layer,
   AskForYours.layer,
   RecallMachine.layer

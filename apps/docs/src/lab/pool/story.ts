@@ -24,8 +24,9 @@ export interface Outage {
 export interface Lane {
   readonly blocks: ReadonlyArray<Block>
   readonly outages: ReadonlyArray<Outage>
-  /** Whether the client has a connection to it. */
+  /** Whether the client has a connection to it, and since when that is so. */
   readonly isReached: boolean
+  readonly since: number
 }
 export interface Story {
   readonly lanes: ReadonlyArray<Lane>
@@ -36,7 +37,7 @@ export interface Story {
 
 const none: ReadonlyArray<Time> = Array.map(orders, () => Option.none())
 const start: Story = {
-  lanes: Array.map(machines, () => ({ blocks: [], outages: [], isReached: true })),
+  lanes: Array.map(machines, () => ({ blocks: [], outages: [], isReached: true, since: 0 })),
   asked: none,
   got: none
 }
@@ -89,8 +90,9 @@ const next = (story: Story, seen: Seen): Story =>
         ...lane,
         outages: Array.map(lane.outages, (outage) => ({ ...outage, to: Option.orElseSome(outage.to, () => to) }))
       })),
-    Reached: ({ server }) => onLane(story, server, (lane) => ({ ...lane, isReached: true })),
-    Missed: ({ server }) => onLane(story, server, (lane) => ({ ...lane, isReached: false }))
+    Reached: ({ at: since, server }) => onLane(story, server, (lane) => ({ ...lane, isReached: true, since })),
+    Missed: ({ at: since, server }) =>
+      onLane(story, server, (lane) => (lane.isReached ? { ...lane, isReached: false, since } : lane))
   })
 
 export const storyOf = (seen: ReadonlyArray<Seen>): Story =>
@@ -141,22 +143,28 @@ export const memoryOf = ({ blocks }: Lane): Option.Option<{ readonly model: stri
       }))
   )
 
-/** For how long servers were out of reach before the program had all it asked for. */
-export const lostIn = (story: Story): number => {
+/** How many cables were out before the program had all it asked for, and for how long in all. */
+export const lostIn = (story: Story): { readonly count: number; readonly time: number } => {
   const last = lastOf(story)
-  return Array.reduce(
-    Array.flatMap(story.lanes, ({ outages }) => outages),
-    0,
-    (sum, { from, to }) =>
-      sum +
-      Math.max(
-        0,
-        Math.min(
-          last,
-          Option.getOrElse(to, () => last)
-        ) - from
-      )
+  const times = Array.map(story.lanes, ({ outages }) =>
+    Array.reduce(
+      outages,
+      0,
+      (sum, { from, to }) =>
+        sum +
+        Math.max(
+          0,
+          Math.min(
+            last,
+            Option.getOrElse(to, () => last)
+          ) - from
+        )
+    )
   )
+  return {
+    count: Array.countBy(times, (time) => time > 0),
+    time: Array.reduce(times, 0, (sum, time) => sum + time)
+  }
 }
 
 /** The prompts a program has asked for and not seen again, by where they are. */

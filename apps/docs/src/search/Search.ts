@@ -1,8 +1,9 @@
 /** The search from anywhere on the site: its button, and the keys that open it. */
 import { Schema } from "effect"
+import { AsyncResult } from "effect/reactivity"
 import { Component, UiSchema } from "effect/ui"
 import { Html, HtmlSubscription } from "effect/ui/html"
-import { Icon } from "../ui/Icon.ts"
+import { Button } from "../ui/Button.ts"
 
 const Palette = Component.lazy("Palette", () => import("./Palette.ts").then((module) => module.Palette))
 
@@ -30,14 +31,28 @@ export const Search = Html.component({
     ])
   ],
   view: (h, { isLoaded, isOpen }) =>
-    h.div
-      .class("search-place")
-      .children(
-        h.button
-          .class("search-open")
-          .attrs({ type: "button", "aria-label": "Search", "aria-keyshortcuts": "Meta+K Control+K /" })
-          .on("click", Message.Opened())
-          .children(Icon(h, "search"), h.span.children("Search")),
-        isLoaded && Palette(h, { props: { open: isOpen }, onEmit: { Closed: () => Message.Closed() } })
-      )
+    h.div.class("search-place").children(
+      Button(h, { look: "quiet", small: true, icon: "search", onPress: Message.Opened() })
+        .class("search-open")
+        .attrs({ "aria-label": "Search", "aria-keyshortcuts": "Meta+K Control+K /" })
+        .children(h.span("Search")),
+      isLoaded &&
+        Palette(h, {
+          props: { open: isOpen },
+          onEmit: { Closed: () => Message.Closed() },
+          fallback: (result) =>
+            h.div
+              .attr("role", "alert")
+              .children(
+                isOpen &&
+                  AsyncResult.isFailure(result) &&
+                  h.p
+                    .class("search-lost")
+                    .children(
+                      "The search did not load. ",
+                      h.a.attrs({ href: "", rel: "external" }).children("Load the page again")
+                    )
+              )
+        })
+    )
 })

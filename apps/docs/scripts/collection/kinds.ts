@@ -1,4 +1,4 @@
-/** Of what people make most, the workflow with its code here that they open most often. */
+/** Of what people make most, the workflow that they open most often. */
 import { Array, Option, Order } from "effect"
 import type { Recipe, Task } from "../../src/data/Collection.ts"
 import type { Kinds } from "../../src/data/Kinds.ts"
@@ -13,9 +13,8 @@ export const kindsOf = (recipes: ReadonlyArray<Recipe>): Kinds => ({
   kinds: Array.getSomes(
     Array.map(shown, (task) => {
       const alike = Array.filter(recipes, (recipe) => recipe.task === task)
-      const coded = Array.filter(alike, ({ coded: isCoded }) => isCoded)
       return Option.map(
-        Array.isArrayNonEmpty(coded) ? Option.some(Array.max(coded, byOpened)) : Option.none(),
+        Array.isArrayNonEmpty(alike) ? Option.some(Array.max(alike, byOpened)) : Option.none(),
         ({ family, id, picture, title }) => ({ task, others: alike.length - 1, id, name: family ?? title, picture })
       )
     })

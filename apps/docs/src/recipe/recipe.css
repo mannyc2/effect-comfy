@@ -9,6 +9,7 @@
 .lead-facts {
   margin-top: 0.9rem;
   max-width: 37rem;
+  text-wrap: pretty;
 }
 .lead-actions {
   display: flex;
@@ -26,27 +27,6 @@
   margin: 0;
   padding: 0.9rem 0 0;
 }
-.files {
-  display: grid;
-  gap: 0.6rem;
-  margin-top: 0.7rem;
-  padding: 0;
-  list-style: none;
-  font-size: var(--small);
-}
-.file-name,
-.file-folder {
-  display: block;
-  overflow-wrap: anywhere;
-  font-family: Recursive, monospace;
-  font-variation-settings:
-    "MONO" 1,
-    "CASL" 0;
-}
-.file-folder {
-  color: var(--soft);
-}
-
 .relatives {
   margin-top: 3rem;
   padding-right: 1.5rem;
@@ -98,12 +78,4 @@
     max-width: none;
     text-align: left;
   }
-}
-/* Whether the ComfyUI that is connected has a model file. */
-.file-state {
-  margin-inline-start: 0.7rem;
-  color: var(--good);
-}
-.file-state.is-missing {
-  color: var(--wrong);
 }

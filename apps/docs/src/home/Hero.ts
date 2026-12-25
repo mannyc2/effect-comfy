@@ -6,7 +6,7 @@ import { shellLines } from "../engine/shell.ts"
 import { Composer } from "../workbench/Composer.ts"
 import { makeWorkbench } from "../workbench/Workbench.ts"
 
-const install = "npm install effect-comfy effect"
+const install = "npm install effect-comfy effect @effect/platform-node"
 
 export const Hero = makeWorkbench({
   name: "Hero",
@@ -19,12 +19,14 @@ export const Hero = makeWorkbench({
         h.p
           .class("lead-summary")
           .children(
-            "Every node on your server becomes a function. The compiler refuses a link that doesn’t fit, and a run streams its progress until the images are yours."
+            "Every node on your server becomes a function. The compiler refuses a link that doesn’t fit, and a run streams its progress until the images are yours. effect-comfy is built on ",
+            h.a.attr("href", "https://effect.website").children("Effect"),
+            ", a TypeScript library for work that can fail, take long or be stopped halfway."
           ),
         h.div
           .class("hero-start")
           .children(
-            ButtonLink(h, { href: DocsRoute.Guides.href() }).children("Get started"),
+            ButtonLink(h, { href: DocsRoute.Guide.href({ params: { id: "get-started" } }) }).children("Get started"),
             Sample(h, { key: "install", props: { code: { source: install, lines: shellLines(install) } } })
           ),
         Composer(h, bench)

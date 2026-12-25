@@ -10,7 +10,10 @@ title: Stop and retry
 summary: What happens then.
 section: Runs you can rely on
 next: ""
+search: resume, api key
 ---
+
+Nobody waits here.
 
 ## Try again
 
@@ -29,15 +32,15 @@ next: ""
 `
 
 describe("what the search finds of a guide", () => {
-  it.effect("is the guide, its steps by what they say first, and each trouble as a result of its own", () =>
+  it.effect("is the guide, its steps by what they say, and each trouble as a result of its own", () =>
     Effect.gen(function* () {
-      const { parts, section, summary, title } = yield* readGuide("again", source)
+      const { intro, parts, search, section, summary, title } = yield* readGuide("again", source)
       const guide: Guide = {
         id: "again",
         title,
         summary,
         section,
-        intro: { blocks: [] },
+        intro: { blocks: intro },
         steps: Array.map(parts, (part, index) => {
           const { blocks, troubles } = withTroubles(part.blocks)
           return { id: `step-${index}`, title: part.title, words: { blocks }, troubles, meant: Record.empty() }
@@ -45,14 +48,23 @@ describe("what the search finds of a guide", () => {
         code: {},
         next: []
       }
-      assert.deepStrictEqual(entriesOf(guide), [
-        { title: "Stop and retry", section: "", href: "/guides/again", says: "What happens then.", isWhole: true },
+      assert.deepStrictEqual(entriesOf(guide, search), [
+        {
+          title: "Stop and retry",
+          section: "",
+          href: "/guides/again",
+          about: "resume, api key",
+          says: "What happens then.",
+          isWhole: true,
+          text: "nobody waits here"
+        },
         {
           title: "Try again",
           section: "Stop and retry",
           href: "/guides/again#step-0",
           words: "Run",
-          says: "Run waits."
+          says: "Run waits.",
+          text: "has same"
         },
         { title: "What happens when", section: "Stop and retry", href: "/guides/again#step-1", words: "Run" },
         {
@@ -60,7 +72,8 @@ describe("what the search finds of a guide", () => {
           section: "Stop and retry",
           href: "/guides/again#step-2",
           words: "promptId",
-          says: "Keep the promptId."
+          says: "Keep the promptId.",
+          text: "always"
         },
         { title: "It is gone", section: "Stop and retry", href: "/guides/again#step-2", words: "", says: "Look." }
       ])

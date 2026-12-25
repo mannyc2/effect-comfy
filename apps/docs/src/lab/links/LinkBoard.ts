@@ -5,8 +5,8 @@
  */
 import { Array, Option, Schema, String } from "effect"
 import { Scene, Transition } from "effect-diagram"
-import { Mount, UiSchema } from "effect/ui"
-import { Html } from "effect/ui/html"
+import { Component, Mount, UiSchema } from "effect/ui"
+import { Html, HtmlCommand } from "effect/ui/html"
 import type { Code, Line, Token } from "../../data/Doc.ts"
 import { type Between, Moving } from "../../diagram/Moving.ts"
 import { Button } from "../../ui/Button.ts"
@@ -21,6 +21,7 @@ const Message = UiSchema.TaggedEnum({
   ClickedRepair: {}
 })
 const isSource = Schema.is(Source)
+const CodeRef = Html.ref("LinkCode", "pre")
 
 const targets = Target.literals
 const sources = Source.literals
@@ -132,7 +133,9 @@ export const LinkBoard = Html.component({
       }),
     Picked: ($, { source, target }) =>
       isSource(source) ? $.evolve({ links: { ...$.model.links, [target]: source } }) : $.model,
-    ClickedRepair: ($) => $.evolve({ links: right })
+    // The button is gone, and with it the focus.
+    ClickedRepair: ($) =>
+      $.evolve({ links: right }).run(HtmlCommand.focus(CodeRef, () => Component.noop, { preventScroll: true }))
   },
   view: (h, { aim, links: kept }) => {
     const { boards, ways } = h.props
@@ -177,41 +180,45 @@ export const LinkBoard = Html.component({
     }
 
     const Written = ({ errors = [], lines }: Code) =>
-      h.pre.class("code").children(
-        h.code.children(
-          Array.flatMap(lines, (line, index) => {
-            const target = inputOf(line, index, lines)
-            return [
-              lineOf(h, line).children(
-                Array.map(line, (token, at) =>
-                  target !== undefined && at === valueAt
-                    ? h.span
-                        .class("wired")
-                        .attr("data-wire", typeOf(links[target]))
-                        .children(
-                          Choice(h, {
-                            key: target,
-                            props: {
-                              name: `What ${target} gets`,
-                              value: links[target],
-                              options: outputs,
-                              look: "code"
-                            },
-                            onEmit: { Picked: ({ value }) => Message.Picked({ target, source: value }) }
-                          })
-                        )
-                    : CodeToken(h, token)
+      h.pre
+        .ref(CodeRef)
+        .class("code")
+        .attrs({ tabindex: "-1", role: "group", "aria-label": "The code" })
+        .children(
+          h.code.children(
+            Array.flatMap(lines, (line, index) => {
+              const target = inputOf(line, index, lines)
+              return [
+                lineOf(h, line).children(
+                  Array.map(line, (token, at) =>
+                    target !== undefined && at === valueAt
+                      ? h.span
+                          .class("wired")
+                          .attr("data-wire", typeOf(links[target]))
+                          .children(
+                            Choice(h, {
+                              key: target,
+                              props: {
+                                name: `What ${target} gets`,
+                                value: links[target],
+                                options: outputs,
+                                look: "code"
+                              },
+                              onEmit: { Picked: ({ value }) => Message.Picked({ target, source: value }) }
+                            })
+                          )
+                      : CodeToken(h, token)
+                  )
+                ),
+                ...Array.map(
+                  Array.filter(errors, (error) => error.line === index),
+                  // What follows says the same of the types inside.
+                  ({ text }) => h.span.class("problem").children(Array.headNonEmpty(String.split(text, "\n")))
                 )
-              ),
-              ...Array.map(
-                Array.filter(errors, (error) => error.line === index),
-                // What follows says the same of the types inside.
-                ({ text }) => h.span.class("problem").children(Array.headNonEmpty(String.split(text, "\n")))
-              )
-            ]
-          })
+              ]
+            })
+          )
         )
-      )
 
     return h.div.class("links").children(
       h.div.class("links-canvas canvas-scope").children(

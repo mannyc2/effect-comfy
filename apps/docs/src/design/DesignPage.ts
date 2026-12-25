@@ -31,7 +31,7 @@ const Ground = <M>(h: Html.H<M>, id: keyof typeof grounds, words: string, ...con
   h.section
     .key(id)
     .class("foundation")
-    .attrs({ "data-part": id, "aria-labelledby": id })
+    .attrs({ id, "data-part": id, "aria-label": grounds[id] })
     .children(
       Heading(h, { level: 3, id, words: grounds[id] }),
       h.p.class("foundation-words").children(...said(h, words)),
@@ -118,7 +118,7 @@ export const Design = Html.component({
                     Ground(
                       h,
                       "colors",
-                      "Paper is for words and code. The canvas is ComfyUI’s, and only graphs and what they make are on it. There is no other color, since a color is a type here. Each number is the contrast of the ink it is written in, and none is under 4.5.",
+                      "Paper is for words and code. The canvas is ComfyUI’s, and only graphs and what they make are on it. What went wrong is red, what went well is green, and what someone changed is purple. The other colors are those of the wires. Each number is the contrast of the ink it is written in, and none is under 4.5.",
                       Colors(h)
                     ),
                     Ground(
@@ -134,12 +134,7 @@ export const Design = Html.component({
                       Voices(h, { key: "voices" }),
                       Scale(h)
                     ),
-                    Ground(
-                      h,
-                      "size",
-                      "What stands in a row has one height. Under a finger, each is a quarter higher.",
-                      Sizes(h)
-                    ),
+                    Ground(h, "size", "What stands in a row has one height. Under a finger, each is higher.", Sizes(h)),
                     Ground(
                       h,
                       "motion",

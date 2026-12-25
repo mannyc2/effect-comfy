@@ -4,8 +4,9 @@ import type { Markdown } from "effect/ui/html"
 import type { Guide } from "../../src/guides/Guide.ts"
 import { DocsRoute } from "../../src/routes.ts"
 import type { Entry } from "../../src/search/Entry.ts"
+import { isFiller } from "../../src/search/rank.ts"
 import { firstSentence } from "../reference/docs.ts"
-import { inlineCode } from "./words.ts"
+import { inlineCode, proseOf } from "./words.ts"
 
 const first = (words: Markdown.Document): string =>
   String.trim(
@@ -15,11 +16,27 @@ const first = (words: Markdown.Document): string =>
     )
   )
 
-export const entriesOf = ({ id, steps, summary, title }: Guide): ReadonlyArray<Entry> => {
+const wordsIn = (text: string): ReadonlyArray<string> =>
+  Array.dedupe(
+    Array.map(Array.fromIterable(String.matchAll(String.toLowerCase(text), /[\p{L}\p{N}]+/gu)), ([word]) => word)
+  )
+
+/** The entry with the words of its text that it doesn't have yet, so that the file stays small. */
+const withText = (entry: Entry, blocks: ReadonlyArray<Markdown.Block>): Entry => {
+  const has = wordsIn(`${entry.title} ${entry.words ?? ""} ${entry.says ?? ""}`)
+  const rest = Array.filter(
+    Array.difference(wordsIn(proseOf(blocks)), has),
+    (word) => word.length > 2 && !isFiller(word)
+  )
+  return rest.length === 0 ? entry : { ...entry, text: Array.join(rest, " ") }
+}
+
+/** `search` is what readers may call it. */
+export const entriesOf = ({ id, intro, steps, summary, title }: Guide, search = ""): ReadonlyArray<Entry> => {
   const page = DocsRoute.Guide.href({ params: { id } })
   const entry = (name: string, place: string, words: Markdown.Document): Entry => {
     const says = first(words)
-    return {
+    const found: Entry = {
       title: name,
       section: title,
       href: `${page}#${place}`,
@@ -27,9 +44,13 @@ export const entriesOf = ({ id, steps, summary, title }: Guide): ReadonlyArray<E
       // One that begins with a table has no first sentence.
       ...(says !== "" && { says })
     }
+    return withText(found, words.blocks)
   }
   return [
-    { title, section: "", href: page, says: summary, isWhole: true },
+    withText(
+      { title, section: "", href: page, ...(search !== "" && { about: search }), says: summary, isWhole: true },
+      intro.blocks
+    ),
     ...Array.flatMap(steps, ({ id: place, title: name, troubles = [], words }) =>
       troubles.length > 0
         ? Array.map(troubles, (each) => entry(first(each.problem), place, each.words))

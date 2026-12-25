@@ -1,12 +1,12 @@
 /** The worker that opens workflows and the shelf that keeps them, as one. */
 import { BrowserWorker } from "@effect/platform-browser"
-import { Array, Cache, Clock, Context, Effect, Layer, Schema } from "effect"
+import { Array, Cache, Clock, Context, Effect, Exit, Layer, Schema } from "effect"
 import { RpcClient, RpcClientError } from "effect/rpc"
 import { HtmlFiles } from "effect/ui/html"
 import type { Arrangement, Doc, Level } from "../data/Doc.ts"
 import type { RecipePage } from "../data/RecipePage.ts"
 import type { Changes } from "../engine/changes.ts"
-import { CannotRead } from "./files.ts"
+import { CannotRead, type Handed } from "./files.ts"
 import { NotHere } from "./Opener.ts"
 import { type Given, itsPicture, noPicture, type NotOpen, Opening } from "./Opening.ts"
 import * as Shelves from "./Shelf.ts"
@@ -20,6 +20,9 @@ const protocol = RpcClient.layerProtocolWorker({ minSize: 0, maxSize: 1, timeToL
 )
 
 const lost = new CannotRead({ reason: "The part of this page that opens files has stopped. Reload the page." })
+
+// Far more than a picture that ComfyUI makes. Someone can drop a film of any size, and it would be read whole.
+const mostBytes = 256 * 1024 ** 2
 
 /** The drawing has a stand-in for the picture that a file came with. In the page it is at an address of its own. */
 const withPicture = (doc: Doc, href: string): Doc => {
@@ -82,7 +85,11 @@ export const start = Effect.gen(function* () {
     )
     return (yield* opened(given)).page
   })
-  const pages = yield* Cache.make({ capacity: 12, lookup: (id: string) => open(id) })
+  const pages = yield* Cache.makeWith((id: string) => open(id), {
+    capacity: 12,
+    // What failed is tried again by whoever asks next.
+    timeToLive: (exit) => (Exit.isSuccess(exit) ? "Infinity" : 0)
+  })
 
   /** Asks the worker for something about a workflow, which it has to open again if it was stopped since. */
   const asked = <A>(id: string, request: Effect.Effect<A, NotOpen | CannotRead>) =>
@@ -100,12 +107,15 @@ export const start = Effect.gen(function* () {
     cards: shelf.cards,
     forget: (id: string) => Effect.andThen(shelf.forget(id), Cache.invalidate(pages, id)),
     page: (id: string) => Cache.get(pages, id),
-    take: Effect.fnUntraced(function* (file: File) {
+    take: Effect.fnUntraced(function* ({ file, isOnDisk }: Handed) {
+      if (file.size > mostBytes) {
+        return yield* new CannotRead({ reason: "This site opens files of up to 256 MB, and this one is larger." })
+      }
       const bytes = yield* Effect.mapError(
         HtmlFiles.readAsBytes(file),
         () => new CannotRead({ reason: "Your browser could not read this file." })
       )
-      const given: Given = { name: file.name, bytes, at: yield* Clock.currentTimeMillis }
+      const given: Given = { name: file.name, isOnDisk, bytes, at: yield* Clock.currentTimeMillis }
       const { card, page } = yield* opened(given)
       yield* shelf.keep(card, given)
       yield* Cache.set(pages, card.id, page)

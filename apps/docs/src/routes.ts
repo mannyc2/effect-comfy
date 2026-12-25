@@ -23,7 +23,7 @@ export const DocsRoute = Route.union({
     search: {
       make: Schema.optional(Make),
       /** The longest you want to wait, in seconds. */
-      in: Schema.optional(Schema.Finite),
+      in: Schema.optional(Schema.Finite.check(Schema.isGreaterThan(0))),
       by: Schema.optional(By),
       find: Schema.optional(Schema.String)
     }
@@ -63,6 +63,8 @@ export const DocsRoute = Route.union({
   }),
   /** The parts of the site at work. */
   Design: Route.make("/design"),
+  /** Whose the things are that others made. */
+  Licences: Route.make("/licences"),
   NotFound: Route.make("/*")
 })
 export type DocsRoute = typeof DocsRoute.Type

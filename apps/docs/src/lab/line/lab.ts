@@ -18,6 +18,8 @@ import { ComfyClient, ComfySchema } from "effect-comfy"
 import { FakeComfy } from "effect-comfy/testing"
 import * as Again from "../../../samples/again.ts"
 import { workflow } from "../../../samples/workflow.ts"
+import type { DidNotLoad } from "../../app/chunk.ts"
+import { GaveUp, type Lab } from "../bench.ts"
 import * as Net from "../Network.ts"
 import { type Place, type Question, Seen } from "./Seen.ts"
 
@@ -68,7 +70,7 @@ const Queue = Schema.fromJsonString(
 )
 const readQueue = Schema.decodeUnknownOption(Queue)
 
-/** Only this program uses this ComfyUI, so what is in its queue is the program's prompt. */
+/** Every run has a ComfyUI of its own, so what is in its queue is the program's prompt. */
 const placeIn = (path: string, text: string): Place | undefined =>
   path === "/queue"
     ? Option.getOrUndefined(
@@ -101,19 +103,13 @@ const seenIn = (traffic: Net.Traffic, at: number): Option.Option<Seen> =>
     Plugged: () => Option.some(Seen.cases.Plugged.make({ at }))
   })
 
-export interface Lab {
-  /** Asks for the picture, and tells all that happens until the program has it. */
-  readonly run: Stream.Stream<Seen>
-  readonly pull: Effect.Effect<void>
-  readonly plug: Effect.Effect<void>
-}
-
 // The library tries less often as time goes by. Nobody wants to wait for that here.
 const reconnect = Schedule.spaced("500 millis")
 
-/** Both sides, and the cable. ComfyUI makes the picture whose bytes these are. */
-export const make = (picture: { readonly href: string; readonly bytes: Effect.Effect<Uint8Array> }) =>
+/** Both sides, and the cable between them. ComfyUI makes the picture whose bytes these are. */
+export const make = (picture: { readonly href: string; readonly bytes: Effect.Effect<Uint8Array, DidNotLoad> }) =>
   Effect.gen(function* () {
+    const bytes = yield* picture.bytes
     const took = yield* PubSub.unbounded<void>()
     const fake = FakeComfy.layerWith({
       onPrompt: () =>
@@ -125,7 +121,7 @@ export const make = (picture: { readonly href: string; readonly bytes: Effect.Ef
               [nodeOf("KSampler")]: Array.makeBy(steps, (index) => ({ value: index + 1, max: steps, takes: pace.step }))
             },
             outputs: { [nodeOf("SaveImage")]: { images: [file] } },
-            files: [{ file, bytes: yield* picture.bytes }]
+            files: [{ file, bytes }]
           })
         })
     })
@@ -146,8 +142,11 @@ export const make = (picture: { readonly href: string; readonly bytes: Effect.Ef
         const start = clock.currentTimeMillisUnsafe()
         const now = () => clock.currentTimeMillisUnsafe() - start
         const promptId = yield* ComfySchema.randomPromptId
-        const program = Effect.orDie(Again.picture(promptId)).pipe(
-          Effect.map(() => Seen.cases.Got.make({ at: now(), href: picture.href })),
+        const program = Again.picture(promptId).pipe(
+          Effect.mapBoth({
+            onFailure: ({ message }) => new GaveUp({ reason: message }),
+            onSuccess: () => Seen.cases.Got.make({ at: now(), href: picture.href })
+          }),
           Effect.provide(both),
           Stream.fromEffect
         )
@@ -162,5 +161,5 @@ export const make = (picture: { readonly href: string; readonly bytes: Effect.Ef
         )
       })
     )
-    return { run, pull: pull(host), plug: plug(host) } satisfies Lab
+    return { run: () => run, move: (_, isIn) => (isIn ? plug(host) : pull(host)) } satisfies Lab<void, Seen>
   })

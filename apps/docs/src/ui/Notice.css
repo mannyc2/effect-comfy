@@ -3,6 +3,8 @@
   flex-wrap: wrap;
   align-items: flex-start;
   gap: 0.6rem 0.7rem;
+}
+.notice.is-box {
   padding: 0.85rem 1rem 0.95rem 0.9rem;
   border-radius: var(--radius);
   background: var(--ground);
@@ -11,7 +13,7 @@
   flex: 1 1 15rem;
   min-width: 0;
 }
-.notice.is-wrong {
+.notice.is-wrong.is-box {
   background: color-mix(in srgb, var(--wrong) 11%, var(--paper));
 }
 /* In the middle of the title's first line. */
@@ -31,13 +33,14 @@
 }
 .notice-title {
   font-weight: 650;
+  overflow-wrap: anywhere;
 }
 .notice-says {
   color: var(--soft);
   font-size: var(--note);
   line-height: 1.5;
 }
-.notice.is-wrong .notice-says {
+.notice.is-wrong.is-box .notice-says {
   color: color-mix(in srgb, var(--ink) 82%, var(--paper));
 }
 /* At the end of what it answers, or under it, in line with the words. */

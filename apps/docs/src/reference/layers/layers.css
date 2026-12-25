@@ -1,9 +1,4 @@
-/* The layers for a program: a sentence, the drawing of them, and their code. */
-.layers-lead {
-  max-width: var(--measure);
-  margin-top: 0.75rem;
-  color: var(--soft);
-}
+/* The layers for a program: the drawing of them, and their code. */
 .layers-composer {
   container-type: inline-size;
   margin-top: 1.75rem;

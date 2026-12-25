@@ -18,10 +18,23 @@ import {
   type Sentence
 } from "../../../src/reference/Data.ts"
 import { sourceOf } from "../../../src/reference/source.ts"
+import { firstSentence } from "../docs.ts"
+import { standing } from "../../../src/reference/standing.ts"
 import { escaped, fenced, hanging, quoted, textOf } from "./document.ts"
+
+/**
+ * Whether each export of a module has a file of its own. A procedure comes with a call and its answer, so all of them
+ * in one file are too much for who follows a link to one. Other modules have names that differ only in their capitals,
+ * which are one file on some computers.
+ */
+const isApart = (module: string): boolean => String.endsWith(module, "Rpcs")
 
 /** Where a page of the reference, or a guide, is as Markdown. Any other address stays as it is. */
 export const link = (to: string): string => {
+  const [, apart, name] = /^(\/reference\/\w+\/\w+)#(\w+)$/.exec(to) ?? []
+  if (apart !== undefined && isApart(apart)) {
+    return `${apart}/${name}.md`
+  }
   const [, page = "", part = ""] = /^(\/reference(?:\/[^?#]*)?|\/guides\/[^?#]+)(?:\?[^#]*)?(#.*)?$/.exec(to) ?? []
   return page === "" ? to : `${String.replace(page, /\/$/, "")}.md${part}`
 }
@@ -193,17 +206,24 @@ const usedBy = ({ kind, users }: Export): string => {
 
 const entryText = (
   each: Export,
-  options: { readonly names: KnownNames; readonly to: string; readonly catching?: string; readonly home?: string }
+  options: {
+    readonly names: KnownNames
+    readonly to: string
+    readonly catching?: string
+    readonly home?: string
+    /** The level of its heading. */
+    readonly level?: number
+  }
 ): string => {
-  const { catching, home, names, to } = options
+  const { catching, home, level = 3, names, to } = options
   const { call, channels, docs, examples, handling, has, isNext, kind, lists, name, returns, shape, since, takes } =
     each
   const { provided = [] } = known(names, to)
   return joined([
-    `### ${name}`,
+    `${String.repeat("#", level)} ${name}`,
     home,
     shape === undefined ? undefined : fenced("ts", shape.source),
-    textOf(docs, { under: 3, link }),
+    textOf(docs, { under: level, link }),
     ...fieldsText(takes, "Takes", names),
     ...(channels === undefined ? [] : channelsText(channels, names)),
     returns === undefined ? undefined : `Gives ${type(returns)}.`,
@@ -243,27 +263,66 @@ const grouped = <A extends { readonly group: string }>(all: ReadonlyArray<A>) =>
     all: Array.filter(all, ({ group }) => group === title)
   }))
 
-export const moduleText = ({ docs, entry, examples, exports, from, name, names }: ModulePage): string =>
-  page([
+/** The Markdown of a module's page, and of each export that has a file of its own, by the address without `.md`. */
+export const moduleTexts = ({
+  docs,
+  entry,
+  examples,
+  exports,
+  from,
+  name,
+  names
+}: ModulePage): ReadonlyArray<readonly [address: string, text: string]> => {
+  const address = `reference/${entry}/${name}`
+  const placeOf = (each: Export) => `/${address}#${each.name}`
+  const imported = fenced("ts", `import { ${name} } from "${from}"`)
+  const whole = page([
     `# ${name}`,
-    fenced("ts", `import { ${name} } from "${from}"`),
+    imported,
     textOf(docs, { under: 1, link }),
     ...Array.flatMap(examples, ({ code, title }) => [`${escaped(title)}:`, fenced("ts", code.source)]),
     ...Array.flatMap(grouped(exports), ({ all, title }) => [
       `## ${title}`,
-      ...Array.map(all, (each) => entryText(each, { names, to: `/reference/${entry}/${name}#${each.name}` }))
+      ...(isApart(name)
+        ? [
+            list(
+              Array.map(all, (each) => {
+                const says = sentence(firstSentence(each.docs))
+                return `${named({ name: each.name, to: placeOf(each) })}${says === "" ? "" : `: ${says}`}`
+              })
+            )
+          ]
+        : Array.map(all, (each) => entryText(each, { names, to: placeOf(each) })))
     ])
   ])
+  return [
+    [address, whole],
+    ...(isApart(name)
+      ? Array.map(exports, (each) => {
+          const home = `${imported}\n\nIn ${named({ name, to: `/${address}` })}.`
+          return [
+            `${address}/${each.name}`,
+            page([entryText(each, { names, to: placeOf(each), home, level: 1 })])
+          ] as const
+        })
+      : [])
+  ]
+}
 
 export const errorsText = ({ example, mishaps, names }: ErrorsData): string =>
   page([
     "# Errors",
-    "What goes wrong is a value with a tag and with what you need to act on it. The type of an effect lists the ones that it can fail with. Answer one by its tag, and it leaves the type, so the compiler tells you which are left.",
+    "Every error is a `Schema.TaggedError`: a value with a tag and with what you need to act on it. It has a schema, so it also reaches a client on another computer as it is. The type of an effect lists the ones that it can fail with. Answer one by its tag, and it leaves the type, so the compiler tells you which are left.",
     ...(example === undefined ? [] : [`${escaped(example.title)}:`, fenced("ts", example.code.source)]),
     ...Array.flatMap(mishaps, ({ errors, title }) => [
       `## ${escaped(title)}`,
       ...Array.map(errors, ({ catching, from, to, ...each }) =>
-        entryText(each, { names, to, catching: catching.source, home: `In ${named({ name: from, to })}.` })
+        entryText(each, {
+          names,
+          to,
+          ...(catching === undefined ? {} : { catching: catching.source }),
+          home: `In ${named({ name: from, to })}.`
+        })
       )
     ])
   ])
@@ -335,16 +394,16 @@ export const layersText = ({ doers, givers, names, services }: LayersData): stri
   ])
 }
 
-export const indexText = ({ entries, version }: Index): string =>
+export const indexText = (index: Index): string =>
   page([
     "# Reference",
-    `Every export of effect-comfy ${version}, by the entry point that it is imported from.`,
+    `Every export of effect-comfy, by the entry point that it is imported from. ${standing(index)}`,
     list([
       `[Errors](${link("/reference/errors")}): what each carries, which calls give it and how to answer it.`,
       `[Layers](${link("/reference/layers")}): every service, the layers that give it and what those need.`,
       `[The comfy command](${link("/reference/commands")}): every command with its flags, and one call of each.`
     ]),
-    ...Array.flatMap(entries, ({ from, id, modules, says }) => [
+    ...Array.flatMap(index.entries, ({ from, id, modules, says }) => [
       `## ${from}`,
       sentence(says),
       list(

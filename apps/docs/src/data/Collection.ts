@@ -81,9 +81,7 @@ export const Recipe = Schema.Struct({
   /** Where it is among the others when what is alike is close: both from 0 to 1. */
   place: Schema.Struct({ x: Schema.Finite, y: Schema.Finite }),
   /** The ids of the few that are most like it. */
-  kin: Schema.Array(Schema.String),
-  /** Whether it has a page with its code. One with custom nodes that this site doesn't know has none. */
-  coded: Schema.Boolean
+  kin: Schema.Array(Schema.String)
 })
 export type Recipe = typeof Recipe.Type
 

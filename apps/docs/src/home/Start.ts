@@ -36,9 +36,11 @@ export const Start = <M>(h: Html.H<M>, { all, kinds }: Kinds) =>
         .class("start-or")
         .children(
           "Or take one of ",
-          h.a.attr("href", DocsRoute.Workflows.href()).children(`the ${all} in ComfyUI’s gallery`),
+          h.a.attr("href", DocsRoute.Workflows.href()).children(`the ${all} on this site`),
           ", or ",
-          h.a.attr("href", DocsRoute.Guides.href()).children("write your first one"),
+          h.a
+            .attr("href", DocsRoute.Guide.href({ params: { id: "write-a-workflow" } }))
+            .children("write your first one"),
           "."
         ),
       h.ul.class("kinds").children(

@@ -1,6 +1,6 @@
 /**
- * What the search finds. Each area of the site writes a file of these,
- * `data/search/<area>.json`, and one that isn't there has nothing to find.
+ * What the search finds. Each area of the site has a file of these,
+ * `data/search/<area>.json`, and the search asks for all of them.
  */
 import { Schema } from "effect"
 
@@ -11,10 +11,14 @@ export const Entry = Schema.Struct({
   href: Schema.String,
   /** The name by which it is known inside what it is a part of. */
   own: Schema.optionalKey(Schema.String),
+  /** What it is about, in words that someone would type who doesn't know what it is called. */
+  about: Schema.optionalKey(Schema.String),
   /** Others that it is found by. */
   words: Schema.optionalKey(Schema.String),
   /** What it is, in a sentence. */
   says: Schema.optionalKey(Schema.String),
+  /** The words of its text that nothing above has, each once. */
+  text: Schema.optionalKey(Schema.String),
   /** It is a page, where others of its area are a part of one. */
   isWhole: Schema.optionalKey(Schema.Boolean)
 })

@@ -4,15 +4,15 @@
  * plays, and with other values if a reader puts some in the code. Until
  * someone runs it, it shows the run of the site's build.
  */
-import { Array, HashMap, Option, Record, Schema } from "effect"
+import { Array, Equal, HashMap, Option, Record, Schema } from "effect"
 import { Command, Component, type Renderer, UiSchema } from "effect/ui"
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html"
 import type { Line } from "../data/Doc.ts"
 import { FrameOf } from "../viewer/Camera.ts"
+import { Aloud } from "../ui/Aloud.ts"
 import { Button } from "../ui/Button.ts"
 import { CodeBlock } from "../ui/Code.ts"
-import { CopyText } from "../ui/CopyText.ts"
-import { Icon } from "../ui/Icon.ts"
+import { CopyButton } from "../ui/CopyButton.ts"
 import { keyOf } from "./forPage.ts"
 import { Graph, Look, whole } from "./Graph.ts"
 import { KeepInSight } from "./KeepInSight.ts"
@@ -21,6 +21,7 @@ import { Beside, Output, Program as ProgramOf, type Setting } from "./Output.ts"
 import { RunProgram } from "./Programs.ts"
 import { FieldRef, Picture, Row, ValueRef } from "./Row.ts"
 import { flat, lastOf, type Printed, type Saved, sourceWith, stretchesOf, telling, type Values } from "./rows.ts"
+import { sayingOf } from "./saying.ts"
 import { hasShell, Shell } from "./Shell.ts"
 import { Talk } from "./Talk.ts"
 import { talkOf } from "./talking.ts"
@@ -29,6 +30,7 @@ import { shownAt } from "./turns.ts"
 import { atWork, lanesOf } from "./works.ts"
 
 const ValueOf = Schema.Union([Schema.String, Schema.Finite])
+const ValuesOf = Schema.Record(Schema.String, ValueOf)
 const CodeRef = Html.ref("ProgramCode", "pre")
 
 /** What had the focus is gone, and this is in its place. */
@@ -38,10 +40,11 @@ const focus = <N extends HTMLElement>(ref: Renderer.Ref<N>) =>
 const Message = UiSchema.TaggedEnum({
   ClickedRun: {},
   ClickedStop: {},
-  ClickedCopy: {},
   /** Someone looks into one of the files beside it, or back into its own. */
   PickedFile: { name: Schema.NullOr(Schema.String) },
   Heard: { output: Output },
+  /** The page has no code or files to run it with. */
+  Failed: { problem: Schema.String },
   Ticked: { delta: Schema.Finite },
   /** Someone went back to a moment of the run, from 0 to 1. */
   Pointed: { at: Schema.Finite },
@@ -51,7 +54,6 @@ const Message = UiSchema.TaggedEnum({
   ClosedValue: {},
   /** Someone wants the value that was there before they typed. */
   CancelledValue: {},
-  TypedArgs: { args: Schema.String },
   ClickedReset: {},
   Unfolded: { from: Schema.Int },
   /** At a line that makes a node, or at the node. */
@@ -90,6 +92,8 @@ export const Program = Html.component({
     run: Schema.NullOr(
       Schema.Struct({
         id: Schema.String,
+        /** What it had in the place of values. */
+        values: ValuesOf,
         outputs: Schema.Array(Output),
         isRunning: Schema.Boolean,
         /** How long it has been going. */
@@ -99,10 +103,9 @@ export const Program = Html.component({
     /** The moment of a run that someone went back to, from 0 to 1. */
     moment: Schema.NullOr(Schema.Struct({ id: Schema.String, at: Schema.Finite })),
     /** What someone put in the place of values, each by its line's key and its column. */
-    values: Schema.Record(Schema.String, ValueOf),
+    values: ValuesOf,
     /** The value that they are at, and what they had put there earlier. */
     open: Schema.NullOr(Schema.Struct({ key: Schema.String, before: Schema.NullOr(ValueOf) })),
-    args: Schema.NullOr(Schema.String),
     unfolded: Schema.Array(Schema.Int),
     /** The file that someone opened of a version of the program, which is its own if it has no name. */
     file: Schema.NullOr(Schema.Struct({ id: Schema.String, name: Schema.NullOr(Schema.String) })),
@@ -117,7 +120,6 @@ export const Program = Html.component({
     moment: null,
     values: {},
     open: null,
-    args: null,
     unfolded: [],
     file: null,
     pointed: null,
@@ -125,31 +127,29 @@ export const Program = Html.component({
   }),
   update: {
     ClickedRun: ($) => {
-      const { args, open, values } = $.model
+      const { open } = $.model
+      const values = ownValues($.props, $.model.values)
       const step = $.evolve({
-        run: { id: $.props.id, outputs: [], isRunning: true, now: 0 },
+        run: { id: $.props.id, values, outputs: [], isRunning: true, now: 0 },
         moment: null,
         open: null,
         file: { id: $.props.id, name: null },
         look: whole
       }).run(
-        RunProgram.make({ id: $.props.id, values: ownValues($.props, values), args: args ?? undefined }).pipe(
-          Command.map((output) => Message.Heard({ output }))
+        RunProgram.make({ id: $.props.id, values }).pipe(
+          Command.match({
+            onSuccess: (output) => Message.Heard({ output }),
+            onFailure: ({ message: problem }) => Message.Failed({ problem })
+          })
         )
       )
       return open === null ? step : step.run(focus(ValueRef.at(open.key)))
     },
-    ClickedStop: ($) =>
-      $.evolve({ run: $.model.run && { ...$.model.run, isRunning: false } }).run(Command.interrupt(RunProgram)),
-    ClickedCopy: ($) => {
-      const { code, settings } = $.props
-      const other = Option.filter(fileOf($.props, $.model.file), (each) => Beside.guards.Code(each))
-      const text = Option.match(other, {
-        onNone: () => sourceWith(code, settings, ownValues($.props, $.model.values)),
-        onSome: (each) => each.code.source
-      })
-      return $.run(CopyText.make({ text }).pipe(Command.asNoop))
-    },
+    ClickedStop: ($) => $.evolve({ run: ended($.model.run, "stopped") }).run(Command.interrupt(RunProgram)),
+    Failed: ($, { problem }) =>
+      $.evolve({
+        run: ended($.model.run, "failed", (at) => [Output.cases.Printed.make({ at, text: problem, isError: true })])
+      }),
     Heard: ($, { output }) =>
       $.model.run === null
         ? $.model
@@ -182,8 +182,7 @@ export const Program = Html.component({
           }).run(focus(ValueRef.at(open.key)))
     },
     TypedValue: ($, { key, value }) => $.evolve({ values: Record.set($.model.values, key, value) }),
-    TypedArgs: ($, { args }) => $.evolve({ args }),
-    ClickedReset: ($) => $.evolve({ values: {}, args: null, run: null, moment: null }),
+    ClickedReset: ($) => $.evolve({ values: {}, run: null, moment: null }).run(focus(CodeRef)),
     PickedFile: ($, { name }) => $.evolve({ file: { id: $.props.id, name } }),
     Unfolded: ($, { from }) => $.evolve({ unfolded: [...$.model.unfolded, from] }).run(focus(CodeRef)),
     PointedNode: ($, { node }) => $.evolve({ pointed: node }),
@@ -197,7 +196,7 @@ export const Program = Html.component({
     model.run?.isRunning === true && HtmlSubscription.onAnimationFrame((delta) => Message.Ticked({ delta }))
   ],
   view: (h, model) => {
-    const { args, look, moment, open, pointed, run, unfolded, values } = model
+    const { look, moment, open, pointed, run, unfolded, values } = model
     const {
       code,
       file,
@@ -233,14 +232,14 @@ export const Program = Html.component({
     const pictures = Array.filter(lastOf(saved), ({ href }) => href !== undefined)
     const shell = {
       file,
-      args: args ?? h.props.args,
       caller: h.props.caller,
-      printed: Array.filter(printed, ({ line }) => line === undefined),
-      onType: (typed: string) => Message.TypedArgs({ args: typed }),
-      onRun: Message.ClickedRun()
+      printed: Array.filter(printed, ({ line }) => line === undefined)
     }
     const current = Option.flatMapNullishOr(isWithin ? Array.last(printed) : Option.none(), ({ line }) => line)
-    const isChanged = Record.size(ownValues(h.props, values)) > 0 || (args !== null && args !== h.props.args)
+    const now = ownValues(h.props, values)
+    const isChanged = Record.size(now) > 0
+    // What it did with other values isn't what the code beside it does.
+    const isStale = !Equal.equals(own?.values ?? {}, now)
     const places = HashMap.fromIterable(Array.map(settings, (each) => [keyOf(each.line, each.column), each] as const))
     const links = graph?.lines ?? []
     const picked = look.node === null ? [] : linesOn(links, look.node)
@@ -300,13 +299,7 @@ export const Program = Html.component({
       })
 
     return h.figure
-      .class(
-        "program",
-        isRunning && "is-running",
-        // What it did before someone changed it isn't what it does now.
-        isChanged && own === null && "is-stale",
-        folds && "is-folded"
-      )
+      .class("program", isRunning && "is-running", isStale && "is-stale", folds && "is-folded")
       .style({ "--lanes": `${lanes.length}` })
       .children(
         h.div.class("program-body").children(
@@ -326,21 +319,28 @@ export const Program = Html.component({
               ),
               isChanged &&
                 !isRunning &&
-                Button(h, { small: true, look: "quiet", onPress: Message.ClickedReset() }).children(
-                  Icon(h, "undo"),
+                Button(h, { small: true, look: "quiet", icon: "undo", onPress: Message.ClickedReset() }).children(
                   "Undo changes"
                 ),
-              h.button
-                .class("program-copy")
-                .attrs({ type: "button", "aria-label": h.isRunning(CopyText) ? "Copied" : "Copy the code" })
-                .on("click", Message.ClickedCopy())
-                .children(Icon(h, h.isRunning(CopyText) ? "check" : "copy")),
+              CopyButton(h, {
+                key: "copy",
+                props: {
+                  text: Option.match(
+                    Option.filter(other, (each) => Beside.guards.Code(each)),
+                    {
+                      onNone: () => sourceWith(code, settings, now),
+                      onSome: (each) => each.code.source
+                    }
+                  ),
+                  name: "Copy the code",
+                  small: true
+                }
+              }),
               isRunning
-                ? Button(h, { small: true, look: "outline", onPress: Message.ClickedStop() }).children(
-                    Icon(h, "stop"),
+                ? Button(h, { small: true, look: "outline", icon: "stop", onPress: Message.ClickedStop() }).children(
                     "Stop"
                   )
-                : Button(h, { small: true, onPress: Message.ClickedRun() }).children(Icon(h, "play"), "Run it")
+                : Button(h, { small: true, icon: "play", onPress: Message.ClickedRun() }).children("Run it")
             ),
             Scale(h, all)
           ),
@@ -360,7 +360,7 @@ export const Program = Html.component({
               h.pre
                 .ref(CodeRef)
                 .class("code program-code")
-                .attr("tabindex", "0")
+                .attrs({ tabindex: "0", role: "group", "aria-label": `The code of ${file}` })
                 .onMount(
                   KeepInSight({
                     rows: Array.map(wanted, (line) => `${line}`),
@@ -395,7 +395,7 @@ export const Program = Html.component({
                   pointed,
                   turn: shown?.turn,
                   picture: shown?.picture,
-                  isStale: isChanged && own === null,
+                  isStale,
                   handlers: {
                     onPick: ({ node }) => Message.PickedNode({ node }),
                     onPoint: ({ node }) => Message.PointedNode({ node }),
@@ -441,11 +441,28 @@ export const Program = Html.component({
             .children(
               Array.map(printed, (each, index) => h.li.key(`${index}`).children(each.text)),
               Array.map(lastOf(saved), ({ path }) => h.li.key(path).children(`It saved ${path}.`))
-            )
+            ),
+          Aloud(h, own === null ? undefined : sayingOf(own.outputs))
         )
       )
   }
 })
+
+interface Run {
+  readonly outputs: ReadonlyArray<Output>
+  readonly now: number
+}
+/** The run as it was when it stopped, with what there is to say of that. */
+const ended = <A extends Run>(
+  run: A | null,
+  how: "failed" | "stopped",
+  last: (at: number) => ReadonlyArray<Output> = () => []
+) =>
+  run && {
+    ...run,
+    outputs: [...run.outputs, ...last(run.now), Output.cases.Ended.make({ at: run.now, how })],
+    isRunning: false
+  }
 
 type Opened = { readonly id: string; readonly name: string | null } | null
 

@@ -11,7 +11,8 @@ import { Shot } from "./Shot.ts"
 
 const place = (x: number, y: number) => ({ "--x": `${x}`, "--y": `${y}` })
 
-const matches = ({ family, parts, summary, title }: Spot["recipe"], text: string): boolean =>
+/** Whether it has each of these words in its name, its model, its summary or its parts. */
+export const matches = ({ family, parts, summary, title }: Spot["recipe"], text: string): boolean =>
   pipe(
     String.split(String.toLowerCase(text), /\s+/),
     Array.every((word) =>
@@ -43,6 +44,7 @@ const Pictures = <M>(
       Array.sortWith(field.spots, ({ x }) => x, Order.Number),
       (spot) => {
         const { best, card, fit, recipe, size, x, y } = spot
+        const isFound = find === "" || matches(recipe, find)
         return h.li
           .key(recipe.id)
           .class("spot")
@@ -50,7 +52,8 @@ const Pictures = <M>(
             "data-best": best ? "" : undefined,
             "data-answer": recipe.id === answer ? "" : undefined,
             "data-arriving": recipe.id === from ? "" : undefined,
-            "data-dim": find !== "" && !matches(recipe, find) ? "" : undefined,
+            "data-dim": isFound ? undefined : "",
+            inert: isFound ? undefined : "",
             "data-unfit": fit.fits ? undefined : "",
             "data-own": card === undefined ? undefined : ""
           })

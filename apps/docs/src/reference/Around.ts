@@ -2,8 +2,8 @@
 import { Array, Option, String } from "effect"
 import type { Html } from "effect/ui/html"
 import { DocsRoute } from "../routes.ts"
-import { Choice } from "../ui/Choice.ts"
 import { Icon } from "../ui/Icon.ts"
+import { Pick } from "../ui/Pick.ts"
 import type { Around, ModulePage } from "./Data.ts"
 
 interface Place {
@@ -32,7 +32,7 @@ export const ModuleChoice = <M>(
 ) =>
   h.div.class("module-choice").children(
     BackToAll(h),
-    Choice(h, {
+    Pick(h, {
       key: "module",
       props: {
         name: "Module",

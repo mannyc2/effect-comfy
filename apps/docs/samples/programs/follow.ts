@@ -18,7 +18,7 @@ const save = Effect.fnUntraced(function* (outputs: ComfySchema.Outputs) {
 
 // ---cut---
 const tell = ComfySchema.RunEvent.match({
-  Queued: ({ queueNumber }) => Console.log("place", queueNumber),
+  Queued: ({ queueNumber }) => Console.log("number", queueNumber),
   Started: () => Console.log("it starts"),
   Cached: ({ nodes }) => Console.log("skips", nodes.length),
   Executing: ({ nodeId }) => Console.log("node", nodeId),

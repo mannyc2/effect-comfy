@@ -1,18 +1,20 @@
 /** A component of the kit at work: its code, whose values can be changed, what the code makes, and its states. */
 import { Array, Option, pipe, Predicate, Record, Schema } from "effect"
-import { Mount } from "effect/ui"
-import { Html } from "effect/ui/html"
+import { Component, Mount } from "effect/ui"
+import { Html, HtmlCommand } from "effect/ui/html"
 import { Box } from "../data/Doc.ts"
 import { Button } from "../ui/Button.ts"
 import { Heading } from "../ui/Heading.ts"
-import { Keys } from "../ui/Keys.ts"
 import { type Demo, DemoMessage, idOf, type Live } from "./demo.ts"
+import { Keys } from "./Keys.ts"
 import { read, Settings, writtenAs } from "./knobs.ts"
 import { MeasureContent } from "./measure.ts"
 import { Panel } from "./Panel.ts"
 import { Picture } from "./Picture.ts"
 import { demos, names } from "./registry.ts"
 import { said } from "./said.ts"
+
+const PlateRef = Html.ref("Plate", "div")
 
 const Sent = Schema.Struct({ words: Schema.String, times: Schema.Int })
 const Model = Schema.Struct({
@@ -104,7 +106,11 @@ export const Specimen = Html.component({
       }),
     Sent: ($, { words }) => $.evolve({ sent: again($.model.sent, words) }),
     Measured: ($, { box }) => $.evolve({ box }),
-    ClickedReset: ($) => $.evolve({ settings: {}, sent: null })
+    // What was pressed is gone, and the focus goes to what it changed.
+    ClickedReset: ($) =>
+      $.evolve({ settings: {}, sent: null }).run(
+        HtmlCommand.focus(PlateRef, () => Component.noop, { preventScroll: true })
+      )
   },
   view: (h, { box, sent, settings }) =>
     Option.match(Record.get(demos, h.props.demo), {
@@ -126,7 +132,7 @@ export const Specimen = Html.component({
         )
         return h.section
           .class("specimen", demo.isWide === true && "is-wide")
-          .attrs({ "data-part": id, "aria-labelledby": id })
+          .attrs({ id, "data-part": id, "aria-label": demo.name })
           .children(
             h.header
               .class("specimen-head")
@@ -134,8 +140,9 @@ export const Specimen = Html.component({
             h.div.class("specimen-bench").children(
               Panel(h, demo.code, settings),
               h.div
+                .ref(PlateRef)
                 .class("plate", demo.isOnCanvas === true && "canvas-scope")
-                .attrs({ role: "group", "aria-label": `${demo.name}, as the code makes it` })
+                .attrs({ tabindex: "-1", role: "group", "aria-label": `${demo.name}, as the code makes it` })
                 .children(
                   h.div
                     .class("plate-stage")

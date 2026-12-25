@@ -26,8 +26,11 @@ const postedIn = Schema.decodeUnknownOption(Posted)
 const noWorkflow = new CannotRead({
   reason: "There is no workflow in this file. Open a JSON file that ComfyUI saved, or a PNG that it made."
 })
-
-const inText = (text: string) => Effect.mapError(parsed(text), () => noWorkflow)
+// ComfyUI also puts the workflow in films, sound and other kinds of pictures.
+const neither = new CannotRead({
+  reason:
+    "This site reads JSON and PNG files, and this is neither. If ComfyUI made it, open it there, and save the workflow as a file."
+})
 
 /** What is wrong with the file is said as whoever read it says it. */
 const told = <A, E extends { readonly message: string }>(self: Effect.Effect<A, E>) =>
@@ -44,7 +47,11 @@ const inPng = Effect.fnUntraced(function* (bytes: Uint8Array) {
         new CannotRead({
           reason: "This PNG has no workflow in it. Many sites take it out of the pictures that people put there."
         }),
-      onSome: (text) => Effect.map(inText(text), (workflow) => ({ workflow, isResult: Option.isSome(prompt) }))
+      onSome: (text) =>
+        Effect.mapBoth(parsed(text), {
+          onFailure: () => new CannotRead({ reason: "The workflow in this PNG is not JSON that this site can read." }),
+          onSuccess: (workflow) => ({ workflow, isResult: Option.isSome(prompt) })
+        })
     }
   )
 })
@@ -77,7 +84,10 @@ export const read = Effect.fnUntraced(function* (
 ): Effect.fn.Return<Found, CannotRead> {
   const { isResult, workflow } = isPng(bytes)
     ? yield* inPng(bytes)
-    : { workflow: yield* inText(new TextDecoder().decode(bytes)), isResult: false }
+    : {
+        workflow: yield* Effect.mapError(parsed(new TextDecoder().decode(bytes)), () => neither),
+        isResult: false
+      }
   if (EditorWorkflow.isEditorFormat(workflow)) {
     return { editor: yield* told(EditorWorkflow.decode(workflow)), isResult }
   }

@@ -29,6 +29,7 @@ export const Seen = Schema.TaggedUnion({
   /** It says at which step it is, whether or not the program hears it. */
   Stepped: { ...at, step: Schema.Int, of: Schema.Int, isHeard: Schema.Boolean },
   Finished: { ...at, isHeard: Schema.Boolean },
+  /** The cable is out: since now, or since before the program asked, with which a run begins. */
   Pulled: at,
   Plugged: at,
   /** The program has the picture. */

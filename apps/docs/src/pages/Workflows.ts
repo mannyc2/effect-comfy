@@ -35,7 +35,7 @@ export const WorkflowsNoDeps = Html.component({
     Head.title("Workflows"),
     HtmlHead.meta({
       name: "description",
-      content: "The best ComfyUI workflow for what you want to make, on the GPU you have, in the time you want to wait."
+      content: "ComfyUI’s workflows by what they make, each as TypeScript that you can change, run and take along."
     })
   ],
   view: (h) =>

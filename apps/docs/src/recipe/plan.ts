@@ -1,8 +1,8 @@
 /** A run of a recipe with what you set in it: where it goes, and how the page's stand-in for ComfyUI is to play it. */
-import { Array, Number, Option, Order } from "effect"
+import { Array, Number, Option, Order, Record } from "effect"
 import { fitOf, type Gpu } from "../data/Gpus.ts"
 import type { RecipePage } from "../data/RecipePage.ts"
-import { type Changes, none } from "../engine/changes.ts"
+import type { Changes } from "../engine/changes.ts"
 import { subjectOf } from "../estimate/settings.ts"
 import type { Plan, Subject } from "../run/Heard.ts"
 import { rateOf, type Recording } from "../run/Recording.ts"
@@ -26,7 +26,10 @@ const paintingOf = ({ settings, workflow }: Setup, isAlone: boolean): Option.Opt
   }))
 }
 
-const pictureOf = (result: Option.Option<Result>): string | null =>
+/** The picture, and the node that shows it. */
+type Pictured = Pick<Result, "href" | "node">
+
+const pictureOf = (result: Option.Option<Pictured>): string | null =>
   Option.getOrNull(
     Option.filter(
       Option.map(result, ({ href }) => href),
@@ -63,14 +66,14 @@ export const planOf = ({
   result,
   setup
 }: {
-  readonly page: RecipePage
+  readonly page: { readonly recipe: Pick<RecipePage["recipe"], "task"> }
   readonly setup: Setup
   readonly changes: Changes
   readonly recording: Recording
   readonly gpu: Gpu
   /** Someone's own ComfyUI, if it runs there. */
   readonly at: string | null
-  readonly result: Option.Option<Result>
+  readonly result: Option.Option<Pictured>
 }): Plan => ({
   workflow: setup.workflow,
   at,
@@ -80,7 +83,7 @@ export const planOf = ({
   picture: pictureOf(result),
   // One that someone opened can come without a picture, and then there is nothing else to show.
   paint:
-    recipe.task !== "image" || (changes === none && pictureOf(result) !== null)
+    recipe.task !== "image" || (Record.isEmptyRecord(changes) && pictureOf(result) !== null)
       ? null
       : Option.getOrNull(paintingOf(setup, pictureOf(result) === null)),
   fails: failureOf(setup, recording, gpu)

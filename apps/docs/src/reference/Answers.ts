@@ -56,6 +56,9 @@ const Row = <M>(h: Html.H<M>, each: Listed, isAsked: (token: Token) => boolean) 
     )
 }
 
+export const countOf = (count: number): string =>
+  count === 0 ? "Nothing is all of that." : count === 1 ? "One export" : `${count} exports`
+
 export const Answers = <M>(
   h: Html.H<M>,
   options: {
@@ -78,11 +81,7 @@ export const Answers = <M>(
       h.div
         .class("answers-head")
         .children(
-          h.p
-            .attr("aria-live", "polite")
-            .children(
-              all.length === 0 ? "Nothing is all of that." : all.length === 1 ? "One export" : `${all.length} exports`
-            ),
+          h.p(countOf(all.length)),
           Button(h, { look: "quiet", small: true, onPress: onReset }).children("Start over")
         ),
       h.ul.children(Array.map(isLong ? all : all.slice(0, most), (each) => Row(h, each, (to) => isAsked(to)))),

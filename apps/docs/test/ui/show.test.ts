@@ -10,7 +10,6 @@ import { FileList } from "../../src/ui/FileList.ts"
 import { Heading } from "../../src/ui/Heading.ts"
 import { Icon, iconNames } from "../../src/ui/Icon.ts"
 import { IconButton } from "../../src/ui/IconButton.ts"
-import { Keys } from "../../src/ui/Keys.ts"
 import { Nothing } from "../../src/ui/Nothing.ts"
 import { Notice } from "../../src/ui/Notice.ts"
 import { Rows } from "../../src/ui/Row.ts"
@@ -90,32 +89,33 @@ layer(TestHost.layer(), { buildPerTest: true })("Show", (it) => {
     })
   )
 
-  it.effect.each([
-    ["wrong", "alert"],
-    ["doubt", "status"],
-    ["note", "status"]
-  ] as const)("Notice is read aloud when it is news: %s", ([weight, role]) =>
+  it.effect.each([["wrong"], ["doubt"], ["note"]] as const)("Notice says what is so, and what to do: %s", ([weight]) =>
     Effect.gen(function* () {
       const play = yield* open("", (h, { say }) =>
         Notice(h, {
           weight,
-          isNews: true,
           title: "The picture is too large",
           words: "It needs 14 GB.",
           actions: [Button(h, { onPress: say("smaller") }).children("Make it smaller")]
         })
       )
-      yield* play.expect(HtmlLocator.role(role)).toHaveText(/^The picture is too largeIt needs 14 GB\./)
+      yield* play.expect(Locator.className("notice")).toHaveText(/^The picture is too largeIt needs 14 GB\./)
       yield* play.click(button("Make it smaller"))
       yield* play.expect(sent).toHaveText("smaller")
     })
   )
 
-  it.effect("Notice that was there from the start is part of the page", () =>
+  it.effect("Notice can have a button for a title, where it is about something in sight", () =>
     Effect.gen(function* () {
-      const play = yield* open("", (h) => Notice(h, { weight: "wrong", title: "The picture is too large" }))
-      yield* play.expect(HtmlLocator.role("alert")).toBeAbsent()
-      yield* play.expect(Locator.text("The picture is too large")).toExist()
+      const play = yield* open("", (h, { say }) =>
+        Notice(h, {
+          weight: "doubt",
+          look: "plain",
+          title: Button(h, { look: "word", onPress: say("went") }).children("2,048 is large for it")
+        })
+      )
+      yield* play.click(button("2,048 is large for it"))
+      yield* play.expect(sent).toHaveText("went")
     })
   )
 
@@ -153,23 +153,17 @@ layer(TestHost.layer(), { buildPerTest: true })("Show", (it) => {
 
   it.effect.each([[2], [3], [4]] as const)("Heading can be linked to, at level %s", ([level]) =>
     Effect.gen(function* () {
-      const play = yield* open("", (h) =>
-        Heading(h, { level, id: "follow-a-run", words: "Follow a run", end: h.button.children("Copy") })
-      )
-      yield* play.expect(Locator.tag(`h${level}`)).toHaveAttribute("id", "follow-a-run")
-      yield* play.expect(link("Link to Follow a run")).toHaveAttribute("href", "#follow-a-run")
+      const play = yield* open("", (h) => Heading(h, { level, id: "follow-a-run", words: "Follow a run" }))
+      yield* play.expect(HtmlLocator.role("heading", { name: "Follow a run", level })).toExist()
+      yield* play.expect(link("Follow a run")).toHaveAttribute("href", "#follow-a-run")
     })
   )
 
-  it.effect("Keys and icons", () =>
+  it.effect("Icons are for the eye only", () =>
     Effect.gen(function* () {
       const play = yield* open("", (h) =>
-        h.div(
-          Keys(h, ["Ctrl", "K"]),
-          h.p.children(...Array.map(iconNames, (name) => h.span.key(name).children(Icon(h, name))))
-        )
+        h.p.children(...Array.map(iconNames, (name) => h.span.key(name).children(Icon(h, name))))
       )
-      yield* play.expect(Locator.tag("kbd")).toHaveCount(2)
       yield* play.expect(Locator.className("icon")).toHaveCount(iconNames.length)
       yield* play.expect(HtmlLocator.role("img")).toBeAbsent()
     })

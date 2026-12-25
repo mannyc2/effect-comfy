@@ -75,6 +75,12 @@ describe("shownAt", () => {
     assert.strictEqual(turn?.picture, 0.47)
   })
 
+  it("has no node at work after the end of a run that someone stopped", () => {
+    const stopped = [...run.slice(0, 5), Ended.make({ at: 70 })]
+    assert.isDefined(Option.getOrThrow(shownAt(stopped, 65)).turn)
+    assert.isTrue(Option.isNone(shownAt(stopped, 80)))
+  })
+
   it("has only the picture when the prompt is done, and goes on to the next", () => {
     assert.deepStrictEqual(Option.getOrThrow(shownAt(run, 100)), { turn: undefined, picture: "/pictures/one.webp" })
     const next = [...run, take(200, "two"), work(210, "4", near, "two")]

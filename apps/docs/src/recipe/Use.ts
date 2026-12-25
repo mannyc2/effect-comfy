@@ -1,26 +1,26 @@
 /** What someone does with a workflow outside this page: run it from their own code, a shell or an agent, or open it in ComfyUI. */
-import { Array, Option, Record, Schema } from "effect"
+import { Array, Option, Record, Schema, String } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, Component, UiSchema } from "effect/ui"
-import { Html } from "effect/ui/html"
-import { Tabs } from "effect/ui/kit"
+import { Html, HtmlSubscription } from "effect/ui/html"
 import { Arrangement } from "../data/Doc.ts"
 import { ModelFile } from "../data/RecipePage.ts"
 import { GetSamples } from "../data/queries.ts"
 import { Changes } from "../engine/changes.ts"
 import { WriteFile } from "../engine/Engine.ts"
-import { fileOf } from "../engine/fileOf.ts"
+import { fileOf, nameFor } from "../engine/fileOf.ts"
 import { quoted, shellLines } from "../engine/shell.ts"
 import { linesOf } from "../engine/tokens.ts"
 import { nameOf } from "../open/files.ts"
 import { Button } from "../ui/Button.ts"
-import { CopyText } from "../ui/CopyText.ts"
-import { Icon } from "../ui/Icon.ts"
+import { CopyButton } from "../ui/CopyButton.ts"
 import { Sample } from "../ui/Sample.ts"
 import { SaveFile } from "../ui/SaveFile.ts"
 import { Sheet } from "../ui/Sheet.ts"
+import { Tabs } from "../ui/Tabs.ts"
 import { jsonOf } from "../value/json.ts"
 import { Files } from "./Files.ts"
+import { givenTo } from "./given.ts"
 
 const Way = Schema.Literals(["typescript", "shell", "agent", "comfyui"])
 type Way = typeof Way.Type
@@ -37,22 +37,22 @@ const Message = UiSchema.TaggedEnum({
   Opened: {},
   Closed: {},
   PickedWay: { way: Schema.String },
+  Resized: { isNarrow: Schema.Boolean },
   Wrote: { editor: Schema.Unknown },
-  FailedToWrite: {},
-  ClickedDownload: {},
-  ClickedCopyCode: {}
+  FailedToWrite: { reason: Schema.String },
+  ClickedDownload: {}
 })
-
-/** The values that are not the workflow's own, for a command to set. */
-const settings = (changes: Changes): ReadonlyArray<string> =>
-  Array.flatMap(Record.toEntries(changes), ([node, values]) =>
-    Array.map(Record.toEntries(values), ([key, value]) => `--set ${quoted(`${node}.${key}=${value}`)}`)
-  )
 
 /** A command that is too long for a line goes on in the next ones. */
 const command = (start: string, rest: ReadonlyArray<string>): string => {
   const flat = Array.join([start, ...rest], " ")
   return flat.length <= 76 ? flat : Array.join([start, ...rest], " \\\n  ")
+}
+
+/** What an agent calls it: a name without spaces. */
+const toolName = (name: string): string => {
+  const plain = String.replaceAll(String.replaceAll(String.toLowerCase(name), /[^a-z0-9]+/g, "-"), /^-|-$/g, "")
+  return plain === "" ? "workflow" : plain
 }
 
 const asJson = (source: string) => ({ source, lines: linesOf(source, []) })
@@ -70,10 +70,12 @@ const UseView = Html.component({
     arrangement: Arrangement,
     /** Its TypeScript, with the changes. */
     source: Schema.String,
-    /** Someone's own file. They have it already, without the changes. */
+    /** Someone's own workflow. */
     own: Schema.optional(
       Schema.Struct({
         file: Schema.String,
+        /** They have that file, without the changes. */
+        isOnDisk: Schema.Boolean,
         /** It has nodes of which the page knows only what the file says. */
         isStrange: Schema.Boolean
       })
@@ -82,50 +84,68 @@ const UseView = Html.component({
   model: Schema.Struct({
     open: Schema.Boolean,
     way: Way,
+    /** There is no room for the ways beside what they open. */
+    isNarrow: Schema.Boolean,
     /** The file with the changes, once it is written. */
     file: Schema.NullOr(Schema.Struct({ editor: Schema.Unknown })),
-    failed: Schema.Boolean
+    /** Why there is none. */
+    failed: Schema.NullOr(Schema.String)
   }),
   message: Message,
   queries: { samples: { query: GetSamples, args: () => ({}) } }
 }).make({
-  init: () => ({ open: false, way: "typescript", file: null, failed: false }),
+  init: () => ({ open: false, way: "typescript", isNarrow: false, file: null, failed: null }),
   update: ($, message) => {
-    const { arrangement, changes, id, own, source } = $.props
+    const { arrangement, changes, id, own } = $.props
     const write = WriteFile.make({ id, changes, arrangement }).pipe(
-      Command.match({ onSuccess: (editor) => Message.Wrote({ editor }), onFailure: () => Message.FailedToWrite() })
+      Command.match({
+        onSuccess: (editor) => Message.Wrote({ editor }),
+        onFailure: ({ message: reason }) => Message.FailedToWrite({ reason })
+      })
     )
     return Message.match(message, {
       // The page can have changed since the last time.
-      Opened: () => $.evolve({ open: true, file: null, failed: false }).run(write),
+      Opened: () => $.evolve({ open: true, file: null, failed: null }).run(write),
       Closed: () => $.evolve({ open: false }),
       PickedWay: ({ way }) => (isWay(way) ? $.evolve({ way }) : $.model),
+      Resized: ({ isNarrow }) => $.evolve({ isNarrow }),
       Wrote: ({ editor }) => $.evolve({ file: { editor } }),
-      FailedToWrite: () => $.evolve({ failed: true }),
+      FailedToWrite: ({ reason }) => $.evolve({ failed: reason }),
       ClickedDownload: () =>
         $.model.file === null
           ? $.model
-          : $.run(SaveFile.make(fileOf({ id, file: own?.file, arrangement, editor: $.model.file.editor }))),
-      ClickedCopyCode: () => $.run(CopyText.make({ text: source }).pipe(Command.asNoop))
+          : $.run(SaveFile.make(fileOf({ id, file: own?.file, changes, arrangement }, $.model.file.editor)))
     })
   },
-  view: (h, { failed, file, open, way }) => {
-    const { changes, id, models, own, template, title } = h.props
-    const name = own === undefined ? id : nameOf(own.file)
-    // The file that this page gives has the changes in it. Any other is told them.
-    const source = own !== undefined ? own.file : template === undefined ? `${id}.json` : `gallery:${template}`
-    const from = quoted(source)
-    const set = own === undefined && template === undefined ? [] : settings(changes)
+  subscriptions: () => [
+    HtmlSubscription.onMediaQuery("(max-width: 56rem)", (isNarrow) => Message.Resized({ isNarrow }))
+  ],
+  view: (h, { failed, file, isNarrow, open, way }) => {
+    const { arrangement, changes, id, models, own, source, template, title } = h.props
+    const taken = { id, file: own?.file, changes, arrangement, template, isOnDisk: own?.isOnDisk === true }
+    // A server for agents, and what writes code, take a workflow as it is.
+    const [settable, fixed] = [givenTo({ canSet: true }, taken), givenTo({ canSet: false }, taken)]
     const shell = (key: string, text: string) =>
       Sample(h, { key, props: { code: { source: text, lines: shellLines(text) } } })
-    const download = Button(h, { look: "outline", onPress: Message.ClickedDownload() })
-      .disabled(file === null)
-      .children(Icon(h, "save"), own === undefined ? `Download ${name}.json` : "Download it")
-    const fileFirst = own === undefined &&
-      template === undefined && [
-        h.p.key("file-first").children("It is not in ComfyUI’s gallery, so take its file first."),
-        download
-      ]
+    const download =
+      failed === null
+        ? Button(h, { look: "outline", icon: "save", onPress: Message.ClickedDownload() })
+            .disabled(file === null)
+            .children(`Download ${nameFor(taken)}`)
+        : h.p.class("use-problem").children(failed)
+    const fileFirst = ({ isWritten }: { readonly isWritten: boolean }) =>
+      isWritten
+        ? [
+            h.p
+              .key("file-first")
+              .children(
+                settable.isWritten
+                  ? "Take its file first, and run the command in the folder where you put it."
+                  : "This command can’t set values, so take the file that has your changes, and run it in the folder where you put that."
+              ),
+            download
+          ]
+        : []
     const words = h.div.class("use-words")
 
     const inTypeScript = () =>
@@ -137,7 +157,7 @@ const UseView = Html.component({
         ),
         shell(
           "nodes",
-          "npm install effect-comfy effect @effect/platform-node\nnpx effect-comfy-cli codegen --out nodes.ts"
+          "npm install effect-comfy effect @effect/platform-node\nnpm pkg set type=module\nnpx effect-comfy-cli codegen --out nodes.ts"
         ),
         own?.isStrange === true
           ? [
@@ -146,18 +166,14 @@ const UseView = Html.component({
                 .children(
                   "Then write the workflow as code. Your ComfyUI knows its custom nodes, of which this page has only what your file says."
                 ),
-              shell("to-ts", `npx effect-comfy-cli to-ts ${from} --out workflow.ts`)
+              ...fileFirst(fixed),
+              shell("to-ts", `npx effect-comfy-cli to-ts ${quoted(fixed.source)} --out workflow.ts`)
             ]
           : [
               h.p.key("ours").children("Put the workflow in ", h.code("workflow.ts"), ", as this page has it now."),
-              Button(h, { look: "outline", onPress: Message.ClickedCopyCode() })
-                .key("copy")
-                .children(
-                  Icon(h, h.isRunning(CopyText) ? "check" : "copy"),
-                  h.isRunning(CopyText) ? "Copied" : "Copy workflow.ts"
-                )
+              CopyButton(h, { key: "copy", props: { text: source, name: "Copy workflow.ts", look: "outline" } })
             ],
-        h.p.children("Then run it. Every file that it makes is saved beside the program."),
+        h.p.children("Then run it with ", h.code("node run.ts"), ". It saves every file beside the program."),
         AsyncResult.match(h.queries.samples, {
           onInitial: () => null,
           onFailure: () => null,
@@ -169,31 +185,39 @@ const UseView = Html.component({
       )
     const inShell = () =>
       words.children(
-        fileFirst,
+        fileFirst(settable),
         h.p.children(
           "This runs it on your ComfyUI, shows how far it is, and saves what it makes in ",
           h.code("out"),
           "."
         ),
-        shell("run", command(`npx effect-comfy-cli run ${from}`, [...set, "--out out"])),
+        shell("run", command(`npx effect-comfy-cli run ${quoted(settable.source)}`, [...settable.set, "--out out"])),
         h.p.children("To see everything that ", h.code("--set"), " can change:"),
-        shell("params", `npx effect-comfy-cli run ${from} --params`)
+        shell("params", `npx effect-comfy-cli run ${quoted(settable.source)} --params`)
       )
-    const inAgent = () =>
-      words.children(
-        fileFirst,
+    const inAgent = () => {
+      const called = own === undefined ? id : toolName(nameOf(own.file))
+      return words.children(
+        fileFirst(fixed),
         h.p.children(
           "The agent gets this workflow as a tool that takes its inputs, and more tools for the queue, the models and the pictures. In Claude Code:"
         ),
-        shell("claude", command(`claude mcp add ${id} --`, [`npx effect-comfy-cli mcp ${from}`])),
-        h.p.children("Any other agent that speaks MCP takes the same command in its settings:"),
+        shell("claude", command(`claude mcp add ${called} --`, [`npx effect-comfy-cli mcp ${quoted(fixed.source)}`])),
+        h.p.children(
+          String.startsWith(fixed.source, "gallery:")
+            ? "Any other agent that speaks MCP takes the same command in its settings:"
+            : "Any other agent that speaks MCP takes the same command in its settings, with the full path of the file:"
+        ),
         Sample(h, {
           key: "mcp",
           props: {
-            code: asJson(`"${id}": {\n  "command": "npx",\n  "args": ["effect-comfy-cli", "mcp", ${jsonOf(source)}]\n}`)
+            code: asJson(
+              `"${called}": {\n  "command": "npx",\n  "args": ["effect-comfy-cli", "mcp", ${jsonOf(fixed.source)}]\n}`
+            )
           }
         })
       )
+    }
     const inEditor = () =>
       words.children(
         h.p.children(
@@ -201,7 +225,7 @@ const UseView = Html.component({
             ? "Drop this file on ComfyUI’s editor. It is the workflow as this page shows it."
             : "Drop this file on ComfyUI’s editor. It has your changes in it."
         ),
-        failed ? h.p.class("use-problem").children("The file couldn’t be written with these values.") : download,
+        download,
         models.length > 0 && [
           h.p
             .key("models")
@@ -223,24 +247,21 @@ const UseView = Html.component({
       onOpen: Message.Opened(),
       onClose: Message.Closed(),
       body: () =>
-        Tabs(h, {
-          key: "ways",
-          props: { value: way, orientation: "vertical", tabs: Array.map(ways, ([value]) => ({ value })) },
-          onEmit: { Selected: ({ value }) => Message.PickedWay({ way: value }) },
-          view: (tabs) =>
-            tabs.root(h.div.class("use")).children(
-              tabs
-                .list(h.div.class("use-ways").attr("aria-label", "Where"))
-                .children(
-                  Array.map(ways, ([value, called]) =>
-                    tabs.tab({ element: h.button.key(value).class("use-way"), value }).children(called)
-                  )
-                ),
-              Array.map(ways, ([value]) =>
-                tabs.panel({ element: h.div.key(value).class("use-way-in"), value })?.children(shown[value]())
-              )
-            )
-        })
+        h.div.class("use").children(
+          Tabs(h, {
+            key: "ways",
+            name: "Where",
+            // In a row the arrow keys go to the sides, so it isn't for the stylesheet to say.
+            look: isNarrow ? "bar" : "column",
+            value: way,
+            tabs: Array.map(ways, ([value, name]) => ({
+              value,
+              name,
+              body: shown[value]()
+            })),
+            onPick: (value) => Message.PickedWay({ way: value })
+          })
+        )
     })
   }
 })

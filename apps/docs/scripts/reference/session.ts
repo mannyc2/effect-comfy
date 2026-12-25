@@ -108,6 +108,7 @@ export const calls = Effect.gen(function* () {
       payload: { source: { _tag: "Saved", path: "txt2img.json" } },
       command: ["run", "saved:txt2img.json", "--params"]
     },
+    { procedure: "SearchTemplates", payload: { query: "text to image", limit: 2 } },
     { procedure: "ListTemplates" },
     { procedure: "GetJob", payload: { promptId: id } },
     { procedure: "ListJobs", payload: { status: ["completed"], limit: 2 } },

@@ -32,8 +32,11 @@ The list should only shrink.
 - `apps/docs/src/value/json.ts`, `oxlint-disable-next-line effecttsgo/global-json`: all that comes here was JSON before or is as plain, so it can't fail
 - `apps/docs/src/viewer/Statements.ts`, `oxlint-disable-next-line max-params`: `h.lazy` compares each argument with the last one, so an object of them would always be new
 - `apps/docs/src/workflows/Canvas.ts`, `oxlint-disable-next-line max-params`: `h.lazy` compares each argument with the last one, so an object of them would always be new
+- `apps/docs/test/painter/Studio.test.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: Node has no canvas, and the painter asks this one for nothing else
 - `apps/docs/test/program/forPage.test.ts`, `oxlint-disable-next-line typescript/no-implied-eval`: the code of this file, whose imports lead nowhere
 - `apps/docs/test/program/inspect.test.ts`, `oxlint-disable-next-line effect/noNewError`: a program can print one
+- `apps/docs/test/reference/small/src/Shelf.ts`, `oxlint-disable-next-line effect/noThrowStatement`: nobody runs it, and only what never returns fits both signatures
+- `apps/docs/vite.config.ts`, `oxlint-disable-next-line effecttsgo/strict-effect-provide`: Vite calls it, so each time is a program of its own
 - `examples/src/07-share-comfyui.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: the example picks Node's HTTP server, as an app would
 - `packages/effect-comfy/live.d.comfy.ts`, `oxlint-disable-next-line unicorn/require-module-specifiers`: a file that exports nothing is not a module
 - `packages/effect-comfy/src/SavedWorkflowInputs.ts`, `oxlint-disable-next-line unicorn/require-module-specifiers`: the file has nothing to export

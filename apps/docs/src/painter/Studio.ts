@@ -360,19 +360,16 @@ export const makeStudio = Effect.fnUntraced(function* (canvas: OffscreenCanvas) 
   }
 
   /** The room of a size: one that is there, or a new one in place of the one that was used the longest ago. */
-  const roomFor = (
-    rooms: ReadonlyArray<{ readonly room: Room; readonly key: string }>,
-    width: number,
-    height: number
-  ) => {
-    const same = Array.findFirst(rooms, ({ room }) => room.main.width === width && room.main.height === height)
+  const roomFor = (width: number, height: number) => {
+    const same = Array.findFirst(hung, ({ room }) => room.main.width === width && room.main.height === height)
     if (Option.isSome(same)) return same.value.room
-    const last = Array.get(rooms, 1)
+    const last = Array.get(hung, 1)
     if (Option.isSome(last)) discardRoom(last.value.room)
     return makeRoom(width, height)
   }
 
-  let hung: ReadonlyArray<{ readonly room: Room; readonly key: string }> = []
+  /** Two rooms at most, the one used last first, each with the picture that is in it once all of it is painted. */
+  let hung: ReadonlyArray<{ readonly room: Room; readonly key?: string }> = []
   let inner: Room | undefined
 
   // The sheet of trees is the same for every layout, but WebGL draws nothing without one.
@@ -405,8 +402,13 @@ export const makeStudio = Effect.fnUntraced(function* (canvas: OffscreenCanvas) 
     const page = { width: Math.max(1, Math.round(width * share)), height: Math.max(1, Math.round(height * share)) }
     const layout = compose(page)
     yield* ready(Array.dedupe(passesOf(layout)))
-    const room = roomFor(hung, page.width, page.height)
-    hung = Array.filter(hung, (each) => each.room !== room)
+    const room = roomFor(page.width, page.height)
+    // It hangs before it is painted, so that nothing is lost or used after its end when someone stops the painting.
+    const others = Array.take(
+      Array.filter(hung, (each) => each.room !== room),
+      1
+    )
+    hung = [{ room }, ...others]
     if (layout.within) {
       const { layout: content } = layout.within
       const tall = Math.round(Math.min(900, Math.max(room.main.width, room.main.height) * 0.8))
@@ -420,7 +422,7 @@ export const makeStudio = Effect.fnUntraced(function* (canvas: OffscreenCanvas) 
       yield* work(paintIn(inner, { ...content, frame: [half, top, 1 / Math.min(wide, tall), layout.frame[3]] }))
     }
     yield* work(paintIn(room, layout, inner?.scene))
-    hung = [{ room, key }, ...Array.take(hung, 1)]
+    hung = [{ room, key }, ...others]
     return room
   })
 

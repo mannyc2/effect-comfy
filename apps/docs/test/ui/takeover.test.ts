@@ -106,4 +106,14 @@ layer(TestHost.layer(), { buildPerTest: true })("a page from the server", (it) =
       assert.strictEqual(textIn(container, "output"), "")
     }).pipe(Effect.scoped)
   )
+
+  it.effect("keeps the focus in a field that its cross empties", () =>
+    Effect.gen(function* () {
+      const { container } = yield* ssr(Fields, {})
+      yield* TestHost.settle
+      const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true })
+      container.querySelector(".search-clear")?.dispatchEvent(press)
+      assert.isTrue(press.defaultPrevented)
+    }).pipe(Effect.scoped)
+  )
 })

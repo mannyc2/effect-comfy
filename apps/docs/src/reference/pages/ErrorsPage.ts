@@ -25,7 +25,11 @@ const Lead = <M>(h: Html.H<M>, { example }: ErrorsData) =>
           h.div
             .class("prose")
             .children(
-              h.p("What goes wrong is a value with a tag and with what you need to act on it."),
+              h.p.children(
+                "Every error is a ",
+                h.code("Schema.TaggedError"),
+                ": a value with a tag and with what you need to act on it. It has a schema, so it also reaches a client on another computer as it is."
+              ),
               h.p(
                 "The type of an effect lists the ones that it can fail with. Answer one by its tag, and it leaves the type, so the compiler tells you which are left."
               )

@@ -19,7 +19,8 @@ import { ApiWorkflow } from "effect-comfy/workflow"
 import * as Draw from "../../../samples/draw.ts"
 import * as Fewest from "../../../samples/pool.ts"
 import * as ByModel from "../../../samples/pool-by-model.ts"
-import type { Lab } from "../bench.ts"
+import type { DidNotLoad } from "../../app/chunk.ts"
+import { GaveUp, type Lab } from "../bench.ts"
 import { saidIn } from "../messages.ts"
 import * as Net from "../Network.ts"
 import { type Machine, machines, type Order, orders, pace } from "./order.ts"
@@ -40,7 +41,8 @@ const readNodes = Schema.decodeUnknownEffect(ApiWorkflow.Nodes)
 const layerServer = Effect.fnUntraced(function* (
   { name, slow }: Machine,
   options: {
-    readonly bytes: (order: Order) => Effect.Effect<Uint8Array>
+    /** The picture of each order. */
+    readonly pictures: ReadonlyArray<Uint8Array>
     readonly onTake: (took: {
       readonly id: string
       readonly prompt: number
@@ -78,7 +80,7 @@ const layerServer = Effect.fnUntraced(function* (
             }))
           },
           outputs: { [nodeOf(workflow, "SaveImage")]: { images: [file] } },
-          files: [{ file, bytes: yield* options.bytes(order) }]
+          files: Array.map(Option.toArray(Array.get(options.pictures, prompt)), (bytes) => ({ file, bytes }))
         })
       })
   }).pipe(Layer.provide(Net.layerServer(port, name)))
@@ -88,10 +90,11 @@ const layerServer = Effect.fnUntraced(function* (
 const apart = <A, E, R>(layer: Layer.Layer<A, E, R>) =>
   Effect.provideService(Layer.build(layer), Layer.CurrentMemoMap, Layer.makeMemoMapUnsafe())
 
-export const make = (bytes: (order: Order) => Effect.Effect<Uint8Array>) =>
+export const make = (bytes: (order: Order) => Effect.Effect<Uint8Array, DidNotLoad>) =>
   Effect.gen(function* () {
+    const pictures = yield* Effect.forEach(orders, (order) => bytes(order), { concurrency: orders.length })
     const clock = yield* Clock.Clock
-    const seen = yield* Queue.unbounded<Seen, Cause.Done>()
+    const seen = yield* Queue.unbounded<Seen, GaveUp | Cause.Done>()
     const prompts = yield* Ref.make(HashMap.empty<string, number>())
     let start = clock.currentTimeMillisUnsafe()
     const now = () => clock.currentTimeMillisUnsafe() - start
@@ -101,7 +104,7 @@ export const make = (bytes: (order: Order) => Effect.Effect<Uint8Array>) =>
     const { plug, pull, traffic } = yield* Effect.provide(Net.Network, network)
     yield* Effect.forEach(machines, (machine, server) =>
       layerServer(machine, {
-        bytes,
+        pictures,
         onTake: ({ id, loads, prompt }) =>
           Effect.map(
             Ref.update(prompts, (all) => HashMap.set(all, id, prompt)),
@@ -174,7 +177,10 @@ export const make = (bytes: (order: Order) => Effect.Effect<Uint8Array>) =>
             }),
           { concurrency: 6, discard: true }
         ).pipe(Effect.provide(pool))
-      }).pipe(Effect.provide(network), Effect.orDie)
+      }).pipe(
+        Effect.provide(network),
+        Effect.mapError(({ message }) => new GaveUp({ reason: message }))
+      )
 
     return {
       run: (router) =>
@@ -182,7 +188,7 @@ export const make = (bytes: (order: Order) => Effect.Effect<Uint8Array>) =>
           Effect.gen(function* () {
             start = clock.currentTimeMillisUnsafe()
             yield* Effect.forkScoped(watch, { startImmediately: true })
-            yield* Effect.forkScoped(Effect.ensuring(draw(router), Queue.end(seen)))
+            yield* Effect.forkScoped(Queue.into(draw(router), seen))
             return Stream.fromQueue(seen)
           })
         ),

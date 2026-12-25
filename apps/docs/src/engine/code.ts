@@ -50,7 +50,7 @@ export const typescript = Effect.fnUntraced(function* (
   const { nodes, source } = yield* GraphCodegen.generate(workflow, specs, {
     width,
     omitDefaults: true,
-    writeDefault: isShown
+    keepDefault: isShown
   })
   const marks = Array.flatMap(nodes, ({ inputs, names, nodeId }): ReadonlyArray<Mark> => {
     const wireOf = (output: number) =>

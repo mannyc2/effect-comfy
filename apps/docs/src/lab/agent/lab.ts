@@ -6,6 +6,7 @@
 import {
   Array,
   Cause,
+  Deferred,
   Duration,
   Effect,
   Layer,
@@ -25,6 +26,7 @@ import { ApiWorkflow } from "effect-comfy/workflow"
 import { McpProtocol, McpTest } from "effect/ai"
 import { Base64 } from "effect/encoding"
 import { paint } from "../../../samples/tool.ts"
+import type { DidNotLoad } from "../../app/chunk.ts"
 import { pictureOf } from "../../program/pictures.ts"
 import * as Net from "../Network.ts"
 import { Seen } from "./Seen.ts"
@@ -90,11 +92,23 @@ const heardIn = (message: string): Option.Option<Seen> =>
         ? Option.some(Seen.cases.Stepped.make({ step: event.value, of: event.max }))
         : Option.none()
   )
+/** What went wrong, without where. */
+const problemOf = (cause: Cause.Cause<unknown>): string =>
+  String.takeLeft(
+    Array.join(
+      Array.map(Cause.prettyErrors(cause), ({ message }) => message),
+      " "
+    ),
+    200
+  )
+
 const Progress = Schema.Struct({ message: Schema.String })
 const readProgress = Schema.decodeUnknownOption(Progress)
 
-export const make = (bytes: (file: string) => Effect.Effect<Uint8Array>) =>
+export const make = (bytes: (file: string) => Effect.Effect<Uint8Array, DidNotLoad>) =>
   Effect.gen(function* () {
+    /** Which picture it is only comes out once ComfyUI has the prompt. If it doesn't load, that ends the call. */
+    const lacking = yield* Deferred.make<never, DidNotLoad>()
     const made = yield* Ref.make(Option.none<Made>())
     const server = FakeComfy.layerWith({
       onPrompt: ({ workflow }) =>
@@ -103,6 +117,9 @@ export const make = (bytes: (file: string) => Effect.Effect<Uint8Array>) =>
           const picture = madeBy(nodes)
           yield* Ref.set(made, Option.some(picture))
           const file = { filename: "paint_00001_.png", subfolder: "", type: "output" } as const
+          const whole = yield* bytes(fileOf(picture.text, picture.width, picture.height)).pipe(
+            Effect.catch((error) => Effect.andThen(Deferred.fail(lacking, error), Effect.never))
+          )
           return FakeComfy.Outcome.cases.Succeed.make({
             takes: { [idOf(nodes, "CheckpointLoaderSimple")]: pace.loads, [idOf(nodes, "VAEDecode")]: pace.saves },
             progress: {
@@ -113,7 +130,7 @@ export const make = (bytes: (file: string) => Effect.Effect<Uint8Array>) =>
               }))
             },
             outputs: { [idOf(nodes, "SaveImage")]: { images: [file] } },
-            files: [{ file, bytes: yield* bytes(fileOf(picture.text, picture.width, picture.height)) }]
+            files: [{ file, bytes: whole }]
           })
         })
     }).pipe(Layer.provide(Net.layerServer(8188)))
@@ -179,14 +196,9 @@ export const make = (bytes: (file: string) => Effect.Effect<Uint8Array>) =>
           Effect.gen(function* () {
             const seen = yield* Queue.unbounded<Seen, Cause.Done>()
             yield* agent(ask, (each) => void Queue.offerUnsafe(seen, each)).pipe(
+              Effect.raceFirst(Deferred.await(lacking)),
               Effect.catchCause((cause) =>
-                Effect.sync(
-                  () =>
-                    void Queue.offerUnsafe(
-                      seen,
-                      Seen.cases.Failed.make({ text: String.takeLeft(Cause.pretty(cause), 200) })
-                    )
-                )
+                Effect.sync(() => void Queue.offerUnsafe(seen, Seen.cases.Failed.make({ text: problemOf(cause) })))
               ),
               Effect.ensuring(Queue.end(seen)),
               Effect.scoped,

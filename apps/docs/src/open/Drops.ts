@@ -10,10 +10,10 @@ import { Html, HtmlFiles, HtmlSubscription } from "effect/ui/html"
 import { Dialog } from "effect/ui/kit"
 import { Card } from "../data/Opened.ts"
 import { DocsRoute } from "../routes.ts"
-import { Button } from "../ui/Button.ts"
+import { Button, buttonClass } from "../ui/Button.ts"
 import { Cable } from "../ui/Cable.ts"
 import { GetOpened, Glimpse, TakeFile } from "./commands.ts"
-import { accepted } from "./files.ts"
+import { accepted, Handed } from "./files.ts"
 import { Inbox } from "./Inbox.ts"
 import { WatchHands } from "./watch.ts"
 
@@ -36,7 +36,8 @@ type State = typeof State.Type
 const Message = UiSchema.TaggedEnum({
   Held: { isPicture: Schema.Boolean },
   TakenAway: {},
-  Given: { file: TheFile },
+  Given: Handed.fields,
+  GivenSeveral: { count: Schema.Int },
   Glimpsed: { href: Schema.String },
   Took: { card: Card },
   /** Its page has all that it shows. */
@@ -83,7 +84,7 @@ const refused = <M>(
                           .class("drop-buttons")
                           .children(
                             Button(h, { onPress: onAnother }).children("Choose another file"),
-                            dialog.close(h.button.class("button button-quiet")).children("Close")
+                            dialog.close(h.button.class(buttonClass({ look: "quiet" }))).children("Close")
                           )
                       )
                   )
@@ -123,11 +124,11 @@ export const DropsNoDeps = Html.component({
     const { state } = $.model
     const stop = (next: State) =>
       $.evolve({ state: next }).run(Command.interrupt(TakeFile)).run(Command.interrupt(Glimpse))
-    const take = (file: File) =>
+    const take = ({ file, isOnDisk }: Handed) =>
       $.evolve({ state: State.Reading({ name: file.name, picture: null, id: null }) })
         .run(Glimpse.make({ file }).pipe(Command.map((href) => Message.Glimpsed({ href }))))
         .run(
-          TakeFile.make({ file }).pipe(
+          TakeFile.make({ file, isOnDisk }).pipe(
             Command.match({
               onSuccess: (card) => Message.Took({ card }),
               onFailure: ({ reason }) => Message.Refused({ reason })
@@ -137,7 +138,9 @@ export const DropsNoDeps = Html.component({
     return Message.match(message, {
       Held: ({ isPicture }) => (isReading(state) ? $.model : $.evolve({ state: State.Held({ isPicture }) })),
       TakenAway: () => (State.guards.Held(state) ? $.evolve({ state: State.Idle() }) : $.model),
-      Given: ({ file }) => take(file),
+      Given: (handed) => take(handed),
+      GivenSeveral: ({ count }) =>
+        stop(State.Refused({ name: `${count} files`, reason: "This site opens one file at a time." })),
       Glimpsed: ({ href }) => (isReading(state) ? $.evolve({ state: { ...state, picture: href } }) : $.model),
       Took: ({ card: { id } }) =>
         !isReading(state) ? $.model : $.props.file === id ? stop(State.Idle()) : $.evolve({ state: { ...state, id } }),
@@ -149,13 +152,14 @@ export const DropsNoDeps = Html.component({
       Moved: () => (isReading(state) && state.id === $.props.file ? stop(State.Idle()) : $.model),
       Refused: ({ reason }) => (isReading(state) ? stop(State.Refused({ name: state.name, reason })) : $.model),
       ClickedAnother: () => $.run(HtmlFiles.pick(({ files }) => Message.Picked({ files }), { accept: accepted })),
-      Picked: ({ files }) => Option.match(Array.head(files), { onNone: () => $.model, onSome: (file) => take(file) }),
+      Picked: ({ files }) =>
+        Option.match(Array.head(files), { onNone: () => $.model, onSome: (file) => take({ file, isOnDisk: true }) }),
       Closed: () => stop(State.Idle())
     })
   },
   subscriptions: ({ model: { state }, props }) => [
     Subscription.make("inbox", "all", () =>
-      Stream.unwrap(Effect.map(Inbox, ({ files }) => Stream.map(files, (file) => Message.Given({ file }))))
+      Stream.unwrap(Effect.map(Inbox, ({ files }) => Stream.map(files, (handed) => Message.Given(handed))))
     ),
     Subscription.make("page", props.file ?? "", () => Stream.succeed(Message.Moved())),
     isReading(state) && HtmlSubscription.shortcuts([{ key: "Escape", message: Message.Closed() }])
@@ -170,8 +174,10 @@ export const DropsNoDeps = Html.component({
             Predicate.isTagged(brought, "Held")
               ? Message.Held({ isPicture: brought.isPicture })
               : Predicate.isTagged(brought, "Given")
-                ? Message.Given({ file: brought.file })
-                : Message.TakenAway()
+                ? Message.Given({ file: brought.file, isOnDisk: brought.isOnDisk })
+                : Predicate.isTagged(brought, "Several")
+                  ? Message.GivenSeveral({ count: brought.count })
+                  : Message.TakenAway()
           )
         )
       )

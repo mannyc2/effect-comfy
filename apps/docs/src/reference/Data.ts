@@ -215,8 +215,8 @@ export const Mishap = Schema.Struct({
       from: Schema.String,
       /** Its name on this page, where another module has one of the same name. */
       id: Schema.String,
-      /** Code that answers it. */
-      catching: Code
+      /** Code that answers it, when an effect can fail with it. */
+      catching: Schema.optionalKey(Code)
     })
   )
 })
@@ -337,6 +337,8 @@ export type Glossary = typeof Glossary.Type
 /** The entry points and their modules. */
 export const Index = Schema.Struct({
   version: Schema.String,
+  /** The versions of ComfyUI that it is tested with, the oldest first. */
+  comfys: Schema.Array(Schema.String),
   entries: Schema.Array(
     Schema.Struct({
       id: Schema.String,

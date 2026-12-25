@@ -13,6 +13,8 @@ import { shellLines } from "../../src/engine/shell.ts"
 import { linesOf } from "../../src/engine/tokens.ts"
 import { Entries, Exhibit, Guide, type Step } from "../../src/guides/Guide.ts"
 import { ids } from "../../src/guides/ids.ts"
+import { Index } from "../../src/reference/Data.ts"
+import { standing } from "../../src/reference/standing.ts"
 import * as Found from "../../src/search/Entry.ts"
 import { placeOf } from "../../src/ui/Prose.ts"
 import { Output, Program } from "../../src/program/Output.ts"
@@ -27,6 +29,7 @@ import * as Sessions from "./sessions.ts"
 import { allBlocks, inlineCode, islands, linksIn, readGuide, type Text, withTroubles, WrongGuide } from "./words.ts"
 
 const readProgram = Schema.decodeEffect(Schema.fromJsonString(Program))
+const readIndex = Schema.decodeEffect(Schema.fromJsonString(Index))
 
 const isIsland = (block: Markdown.Block, name: keyof typeof islands): block is Markdown.Island =>
   Predicate.isTagged(block, "Island") && block.name === name
@@ -77,7 +80,7 @@ const picturesIn = (outputs: ReadonlyArray<Output>) =>
   )
 
 /** What a run of a program leaves behind, as someone finds it who ran it from a terminal. */
-const resultOf = ({ args, file, outputs }: Program): Exhibit => {
+const resultOf = ({ file, outputs }: Program): Exhibit => {
   const saved = picturesIn(outputs)
   // One that saves nothing has still had ComfyUI make something.
   const made = Array.dedupe(
@@ -87,7 +90,7 @@ const resultOf = ({ args, file, outputs }: Program): Exhibit => {
     )
   )
   return Exhibit.cases.Result.make({
-    command: Array.flatten(shellLines(`node ${file}${args === undefined ? "" : ` ${args}`}`)),
+    command: Array.flatten(shellLines(`node ${file}`)),
     printed: Array.map(
       Array.filter(outputs, (each) => Output.guards.Printed(each)),
       ({ isError = false, text }) => ({ text, isError })
@@ -247,9 +250,15 @@ const checkLinks = Effect.fnUntraced(function* (texts: ReadonlyArray<readonly [i
 
 const program = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
+  const index = yield* Effect.flatMap(fs.readFileString(".generated/public/data/reference/index.json"), (json) =>
+    readIndex(json)
+  )
   const texts = yield* Effect.forEach(ids, (id) =>
     Effect.map(
-      Effect.flatMap(fs.readFileString(`guides/${id}.md`), (source) => readGuide(id, source)),
+      Effect.flatMap(fs.readFileString(`guides/${id}.md`), (source) =>
+        // The first guide says this, and it changes with each release.
+        readGuide(id, String.replaceAll(source, "{{standing}}", standing(index)))
+      ),
       (text) => [id, text] as const
     )
   )
@@ -277,7 +286,7 @@ const program = Effect.gen(function* () {
   yield* publishData(
     "search/guides",
     Found.Entries,
-    Array.flatMap(guides, (guide) => entriesOf(guide))
+    Array.flatMap(Array.zip(guides, texts), ([guide, [, { search }]]) => entriesOf(guide, search))
   )
 })
 

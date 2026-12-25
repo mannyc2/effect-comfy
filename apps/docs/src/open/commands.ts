@@ -4,14 +4,14 @@ import { Command, Query } from "effect/ui"
 import { Card } from "../data/Opened.ts"
 import { RecipePage } from "../data/RecipePage.ts"
 import { CannotOpen, commands, Engine } from "../engine/Engine.ts"
-import { CannotRead } from "./files.ts"
+import { CannotRead, Handed } from "./files.ts"
 import { NotHere, Opener } from "./Opener.ts"
 
 const Shelved = Query.Tag("docs/open/Shelf")
 
 /** Opens a file, and puts it on the shelf. Of several, the last one counts. */
 export class TakeFile extends Command.Service<TakeFile>()("docs/open/TakeFile", {
-  args: { file: Schema.instanceOf(File) },
+  args: Handed.fields,
   success: Card,
   error: CannotRead,
   mode: "switch",
@@ -21,8 +21,8 @@ export class TakeFile extends Command.Service<TakeFile>()("docs/open/TakeFile", 
     Effect.map(
       Opener,
       ({ take }) =>
-        ({ file }) =>
-          take(file)
+        (handed) =>
+          take(handed)
     )
   )
 }
@@ -65,7 +65,9 @@ export class GetOpened extends Query.Service<GetOpened>()("docs/open/GetOpened",
   args: { id: Schema.String },
   success: RecipePage,
   error: Schema.Union([NotHere, CannotRead]),
-  staleTime: "Infinity"
+  staleTime: "Infinity",
+  // One that wasn't there is, once someone opens it again.
+  tags: [Shelved]
 }) {
   static readonly layer = this.toLayer(
     Effect.map(
@@ -79,6 +81,7 @@ export class GetOpened extends Query.Service<GetOpened>()("docs/open/GetOpened",
 
 export class GetShelf extends Query.Service<GetShelf>()("docs/open/GetShelf", {
   success: Schema.Array(Card),
+  error: CannotRead,
   staleTime: 0,
   tags: [Shelved]
 }) {

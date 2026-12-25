@@ -27,6 +27,8 @@ export interface Member {
   readonly comment: Option.Option<Comment>
   /** The ways to call it, for a method. */
   readonly signatures: ReadonlyArray<Signature>
+  /** Its type, as the source writes it. */
+  readonly type?: TypeNode | undefined
 }
 
 /** Some members with a name of their own: a case of a union. */
@@ -52,7 +54,8 @@ const memberOf = (node: Node): Option.Option<Member> => {
       optional: node.postfixToken !== undefined,
       parts: [node.type],
       comment,
-      signatures: signaturesIn(node.type)
+      signatures: signaturesIn(node.type),
+      type: node.type
     })
   }
   if (isMethodSignatureDeclaration(node) && node.type !== undefined) {
@@ -83,6 +86,24 @@ const literals = (node: TypeNode | undefined): ReadonlyArray<string> =>
 
 /** The cases of a union of objects, each by the `_tag` it has. */
 const casesOf = (node: TypeNode): ReadonlyArray<Case> => {
+  // `Data.TaggedEnum<{ … }>` has them by their names.
+  if (isTypeReferenceNode(node) && node.typeName.getText() === "Data.TaggedEnum") {
+    return Array.flatMap(node.typeArguments ?? [], (all) =>
+      isTypeLiteralNode(all)
+        ? Array.flatMap(all.members, (member) =>
+            isPropertySignatureDeclaration(member) && isTypeLiteralNode(member.type)
+              ? [
+                  {
+                    name: nameOf(member.name),
+                    comment: commentOn(member),
+                    members: Array.getSomes(Array.map(member.type.members, (field) => memberOf(field)))
+                  }
+                ]
+              : []
+          )
+        : []
+    )
+  }
   if (!isUnionTypeNode(node)) {
     return []
   }

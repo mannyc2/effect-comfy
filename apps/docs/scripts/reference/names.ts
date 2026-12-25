@@ -24,7 +24,7 @@ import type { Known } from "../../src/reference/Data.ts"
 import { readComment } from "./comments.ts"
 import { Compiler, type CompilerError, declarationKey } from "./compiler.ts"
 import { brief, documentOf, firstSentence } from "./docs.ts"
-import type { Entry, Module } from "./library.ts"
+import type { Entry, Exported, Module } from "./library.ts"
 
 /** The address of a module, or of an export in it, on this site. */
 export const placeOf = ({ entry, name }: Pick<Module, "entry" | "name">, exported?: string): string =>
@@ -36,6 +36,8 @@ export class Names extends Context.Service<
     /** Where each of these names in the source leads. */
     readonly ofNodes: (nodes: ReadonlyArray<Node>) => Effect.Effect<ReadonlyArray<Option.Option<string>>, CompilerError>
     readonly ofSymbol: (symbol: Symbol) => Effect.Effect<Option.Option<string>, CompilerError>
+    /** Where a mention of this export leads: to the first module that has it, when another passes it on. */
+    readonly originOf: (module: Module, exported: Exported) => string
     /** Where a name in a comment of this module leads. */
     readonly inComment: (module: Module) => (code: string) => Option.Option<string>
     /** Where a name of Effect's leads: `DateTime.Utc`. */
@@ -54,10 +56,10 @@ const isEffects = (path: string) => /\/node_modules\/(?:effect|@effect|@?effect-
 /** The entry point, the module and the page of a declaration file of Effect's, or of effect-diagram's. */
 const moduleOf = (path: string) =>
   String.includes(path, "effect-diagram/")
-    ? Option.map(String.match(path, /(\w+)\.d\.ts$/), ([, module = ""]) => ({
+    ? Option.map(String.match(path, /@effect-diagram\/(\w+)\/.*?(\w+)\.d\.ts$/), ([, name = "", module = ""]) => ({
         // The file has another name than what it is exported as.
         module: module === "rasterizer" ? "Png" : module,
-        from: "effect-diagram",
+        from: `@effect-diagram/${name}`,
         page: "https://github.com/mannyc2/effect-diagram"
       }))
     : Option.flatMap(
@@ -116,6 +118,12 @@ const written = (entries: ReadonlyArray<Entry>) => {
     )
   )
 }
+
+/**
+ * What a comment means by these alone is seldom the export that is called so:
+ * they are types of ComfyUI's, or parts of what it is about.
+ */
+const seldomNames = new Set(["Boolean", "Config", "Files", "Head", "Inputs", "Number", "Reroute", "String"])
 
 /** The names of this library that a comment can write by themselves. */
 const glossaryOf = (entries: ReadonlyArray<Entry>) => {
@@ -250,12 +258,19 @@ export const layer = (entries: ReadonlyArray<Entry>) =>
             { concurrency: 16 }
           )
         }),
+        originOf: (module, { keys, name }) =>
+          Option.getOrElse(
+            Array.findFirst(keys, (key) => Option.fromNullishOr(own.get(key))),
+            () => placeOf(module, name)
+          ),
         inComment: (module) => {
           const here = new Map(Array.map(module.exports, ({ name }) => [name, placeOf(module, name)]))
           return (code) =>
             Option.firstSomeOf(
-              Array.map([here, qualified, alone, modules], (each) => Option.fromNullishOr(each.get(code)))
-            ).pipe(Option.orElse(() => texts.get(code) ?? Option.none()))
+              Array.map(seldomNames.has(code) ? [here] : [here, qualified, alone, modules], (each) =>
+                Option.fromNullishOr(each.get(code))
+              )
+            ).pipe(Option.orElse(() => (seldomNames.has(code) ? Option.none() : (texts.get(code) ?? Option.none()))))
         },
         ofEffect: (code) => inEffect(code),
         titleOf: (to) => titles.get(to) ?? to,

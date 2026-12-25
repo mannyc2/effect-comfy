@@ -7,31 +7,35 @@ import { AsyncResult } from "effect/reactivity"
 import { Command, Component, Query, Router, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Combobox, Dialog } from "effect/ui/kit"
-import { reader } from "../data/Pages.ts"
+import { PageMissing, reader } from "../data/Pages.ts"
+import { Aloud } from "../ui/Aloud.ts"
+import { Button } from "../ui/Button.ts"
 import { Icon } from "../ui/Icon.ts"
+import { iconButton } from "../ui/IconButton.ts"
 import { AreaId, areas, Entries, type Entry } from "./Entry.ts"
 import { marked } from "./marked.ts"
 import { type Area, resultsOf } from "./results.ts"
 
 const Areas = Schema.Array(Schema.Struct({ id: AreaId, entries: Entries }))
 
-class GetAreas extends Query.Service<GetAreas>()("docs/search/GetAreas", { success: Areas, staleTime: "Infinity" }) {
+class GetAreas extends Query.Service<GetAreas>()("docs/search/GetAreas", {
+  success: Areas,
+  error: PageMissing,
+  staleTime: "Infinity"
+}) {
   static readonly layer = this.toLayer(
     Effect.map(
       reader(Entries),
       (read) => () =>
-        Effect.forEach(
-          areas,
-          ({ id }) =>
-            Effect.map(
-              // One that isn't written yet has nothing to find.
-              Effect.orElseSucceed(read(`search/${id}`), () => []),
-              (entries) => ({ id, entries })
-            ),
-          { concurrency: 8 }
-        )
+        Effect.forEach(areas, ({ id }) => Effect.map(read(`search/${id}`), (entries) => ({ id, entries })), {
+          concurrency: 8
+        })
     )
   )
+}
+
+class AskAgain extends Command.Service<AskAgain>()("docs/search/AskAgain", { invalidates: () => [GetAreas] }) {
+  static readonly layer = this.toLayer(() => Effect.void)
 }
 
 class GoTo extends Command.Service<GoTo>()("docs/search/GoTo", { args: { href: Schema.String } }) {
@@ -48,6 +52,7 @@ class GoTo extends Command.Service<GoTo>()("docs/search/GoTo", { args: { href: S
 const Message = UiSchema.TaggedEnum({
   Typed: { text: Schema.String },
   Picked: { value: Schema.String },
+  AskedAgain: {},
   Closed: {}
 })
 
@@ -61,6 +66,9 @@ const isCode = (id: string) => Array.some(areas, (area) => area.id === id && are
 
 /** Two areas can lead to one address, and an area can have two names for it. */
 const valueOf = (id: AreaId, { href, title }: Entry): string => `${id} ${href} ${title}`
+
+/** There can be more of them than there is room for. */
+const shownOf = (count: number): string => (count === 1 ? "One result shown" : `${count} results shown`)
 
 /** The title with the typed words marked in it. */
 const Title = <M>(h: Html.H<M>, title: string, typed: string) =>
@@ -82,6 +90,7 @@ export const PaletteNoDeps = Html.component({
   update: ($, message) =>
     Message.match(message, {
       Typed: ({ text }) => $.evolve({ typed: text }),
+      AskedAgain: () => $.run(AskAgain.make().pipe(Command.asNoop)),
       Closed: () => $.set({ typed: "" }).emit({ _tag: "Closed" }),
       Picked: ({ value }) => {
         const [, href = "/"] = String.split(value, " ")
@@ -89,7 +98,8 @@ export const PaletteNoDeps = Html.component({
       }
     }),
   view: (h, { typed }) => {
-    const all: ReadonlyArray<Area> = Option.getOrElse(AsyncResult.value(h.queries.areas), () => [])
+    const asked = h.queries.areas
+    const all: ReadonlyArray<Area> = Option.getOrElse(AsyncResult.value(asked), () => [])
     const isTyped = String.trim(typed) !== ""
     const shown = isTyped ? resultsOf(typed, all) : Array.filter(all, ({ id }) => id === "pages")
     const byValue = new Map(
@@ -98,6 +108,17 @@ export const PaletteNoDeps = Html.component({
     const items = Array.flatMap(shown, ({ entries, id }) =>
       Array.map(entries, (entry) => ({ value: valueOf(id, entry), label: entry.title, group: id }))
     )
+
+    /** What stands in for the list while it is empty. */
+    const Instead = () =>
+      AsyncResult.isSuccess(asked)
+        ? isTyped && "Nothing here has that name."
+        : AsyncResult.isFailure(asked) && !asked.waiting
+          ? [
+              "The search did not load. ",
+              Button(h, { look: "word", onPress: Message.AskedAgain() }).children("Try again")
+            ]
+          : "Loading"
 
     const Row = (id: string, { says, section, title }: Entry) => [
       h.span.class("search-title", isCode(id) && "is-code").children(Title(h, title, typed)),
@@ -152,14 +173,10 @@ export const PaletteNoDeps = Html.component({
                                   .attrs({ "aria-label": "Search", placeholder: "Search", spellcheck: "false" })
                               )
                             ),
-                            dialog
-                              .close(h.button.class("search-close"))
-                              .attr("aria-label", "Close")
-                              .children(Icon(h, "close"))
+                            dialog.close(iconButton(h, { name: "Close" })).children(Icon(h, "close"))
                           ),
-                        combobox
-                          .empty(h.div.class("search-none"))
-                          .children(isTyped && all.length > 0 && "Nothing here has that name."),
+                        combobox.empty(h.div.class("search-none")).children(Instead()),
+                        Aloud(h, isTyped && items.length > 0 ? shownOf(items.length) : undefined),
                         combobox
                           .list(h.div.class("search-results"))
                           .children(
@@ -192,4 +209,4 @@ export const PaletteNoDeps = Html.component({
   }
 })
 
-export const Palette = PaletteNoDeps.pipe(Component.provide([GetAreas.layer, GoTo.layer]))
+export const Palette = PaletteNoDeps.pipe(Component.provide([GetAreas.layer, AskAgain.layer, GoTo.layer]))

@@ -76,7 +76,7 @@ const callOf = (tool: string, sent: Values): ReadonlyArray<Line> => {
 
 const statusOf = ({ failure, picture, sent, steps }: Story): string =>
   Option.isSome(failure)
-    ? failure.value
+    ? "It got no picture"
     : Option.match(steps, {
         onNone: () => (Option.isSome(sent) ? "ComfyUI loads the model" : "The agent reads what the tool takes"),
         onSome: ({ of, step }) => (Option.isSome(picture) ? `Done in ${of} steps` : `Step ${step} of ${of}`)
@@ -91,7 +91,14 @@ export const AgentNoDeps = Html.component({
   init: ({ props }) => ({ ...usual, seen: props.drawn.seen }),
   update: ($, message) => {
     const ask = (next: { readonly wish: WishId; readonly picked: ReadonlyArray<Param> }) =>
-      $.set({ ...next, seen: [] }).run(RunAgent.make(next).pipe(Command.map((seen) => Message.Saw({ seen }))))
+      $.set({ ...next, seen: [] }).run(
+        RunAgent.make(next).pipe(
+          Command.match({
+            onSuccess: (seen) => Message.Saw({ seen }),
+            onFailure: ({ message: text }) => Message.Saw({ seen: Seen.cases.Failed.make({ text }) })
+          })
+        )
+      )
     return Message.match(message, {
       Set: ({ isOn, param }) =>
         ask({
@@ -196,7 +203,11 @@ export const AgentNoDeps = Html.component({
           h.p.class("ways-asks").children("And answers"),
           h.p
             .attr("role", "status")
-            .children(Option.isSome(story.picture) ? wish.says(sent) : "It waits for the picture."),
+            .children(
+              Option.isSome(story.picture)
+                ? wish.says(sent)
+                : Option.getOrElse(story.failure, () => "It waits for the picture.")
+            ),
           h.div
             .class("agent-picture")
             .style({ "--shape": `${shape.width} / ${shape.height}` })

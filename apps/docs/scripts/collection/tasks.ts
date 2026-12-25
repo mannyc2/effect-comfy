@@ -1,4 +1,4 @@
-/** What a workflow of the gallery is for, and the model it is built around, by what the gallery says of it. */
+/** What a workflow of the gallery is for, and the model it is built around, by what the gallery says of it. Its nodes can say otherwise. */
 import { Array, Option } from "effect"
 import type { Task } from "../../src/data/Collection.ts"
 

@@ -6,11 +6,12 @@ import { Locator, TestHost } from "effect/ui/testing"
 
 import type { Code } from "../../src/data/Doc.ts"
 import { settingsIn } from "../../src/program/forPage.ts"
+import { DidNotLoad } from "../../src/app/chunk.ts"
 import { Output } from "../../src/program/Output.ts"
 import { Program } from "../../src/program/Program.ts"
 import { RunProgram } from "../../src/program/Programs.ts"
 
-const { Began, Ended, Printed, Saved } = Output.cases
+const { Began, Ended, Printed, Saved, Stepped, Worked } = Output.cases
 
 /** Code whose lines are in these tokens. */
 const codeOf = (lines: ReadonlyArray<ReadonlyArray<string>>): Code => ({
@@ -67,7 +68,7 @@ layer(TestHost.layer(), { buildPerTest: true })("Program", (it) => {
       const { asked, play, tell } = yield* opened(fox)
       yield* play.expect(printed).toHaveText("fox.pngIt saved fox.png.")
       yield* play.click(button("Run it"))
-      assert.deepStrictEqual(asked, [{ id: "fox", values: {}, args: undefined }])
+      assert.deepStrictEqual(asked, [{ id: "fox", values: {} }])
       yield* play.expect(printed).toHaveText("")
       yield* tell(Began.make({ at: 0 }))
       yield* tell(Printed.make({ at: 900, line: 2, text: "other.png" }))
@@ -88,10 +89,63 @@ layer(TestHost.layer(), { buildPerTest: true })("Program", (it) => {
       yield* play.expect(field).toHaveValue("a fox")
       yield* play.type(field, 'a "red" boat')
       yield* play.press("Enter")
-      assert.deepStrictEqual(asked, [{ id: "fox", values: { "0:22": 'a "red" boat' }, args: undefined }])
+      assert.deepStrictEqual(asked, [{ id: "fox", values: { "0:22": 'a "red" boat' } }])
       const changed = button('Change a "red" boat')
       yield* play.expect(changed).toHaveText('"a \\"red\\" boat"')
       yield* play.expect(changed).toBeFocused()
+    })
+  )
+
+  it.effect("has nothing at work any more once someone stops it", () =>
+    Effect.gen(function* () {
+      const { play, tell } = yield* opened(fox)
+      yield* play.click(button("Run it"))
+      yield* tell(Began.make({ at: 0 }))
+      const node = { id: "3", name: "KSampler", type: "LATENT" }
+      yield* tell(Worked.make({ at: 800, server: "127.0.0.1:8188", prompt: "one", node }))
+      yield* tell(Stepped.make({ at: 900, prompt: "one", step: 1, steps: 20 }))
+      yield* play.expect(time).toHaveAttribute("aria-valuetext", "KSampler, the start")
+      yield* play.click(button("Stop"))
+      yield* play.expect(button("Run it")).toExist()
+      yield* play.expect(time).toHaveAttribute("aria-valuetext", "the start")
+    })
+  )
+
+  it.effect("says that what is shown is of other values than those in the code, also after a run with new ones", () =>
+    Effect.gen(function* () {
+      const { play, tell } = yield* opened(fox)
+      const stale = Locator.className("is-stale")
+      const steps = (from: string, to: string) =>
+        Effect.gen(function* () {
+          yield* play.click(button(`Change ${from}`))
+          yield* play.type(field, to)
+          yield* play.blur(field)
+        })
+      yield* play.expect(stale).toBeAbsent()
+      yield* steps("20", "8")
+      yield* play.expect(stale).toExist()
+      yield* play.click(button("Run it"))
+      yield* tell(Began.make({ at: 0 }))
+      yield* tell(Ended.make({ at: 1000 }))
+      yield* play.expect(stale).toBeAbsent()
+      yield* steps("8", "9")
+      yield* play.expect(stale).toExist()
+      yield* steps("9", "8")
+      yield* play.expect(stale).toBeAbsent()
+    })
+  )
+
+  it.effect("says why it doesn't run, next to the code, which stays", () =>
+    Effect.gen(function* () {
+      const lost = new DidNotLoad({ cause: "offline" })
+      const play = yield* HtmlPlay.make(
+        Program.pipe(Component.provide(RunProgram.toLayer(() => Stream.fail(lost)))),
+        fox
+      )
+      yield* play.click(button("Run it"))
+      yield* play.expect(printed).toHaveText(lost.message)
+      yield* play.expect(shown).toHaveText(/^const asked = /)
+      yield* play.expect(button("Run it")).toExist()
     })
   )
 
@@ -115,6 +169,8 @@ layer(TestHost.layer(), { buildPerTest: true })("Program", (it) => {
 
       yield* play.click(button("Undo changes"))
       yield* play.expect(button("Change 20")).toExist()
+      // The button is gone, and the focus is in the code.
+      yield* play.expect(shown).toBeFocused()
     })
   )
 
@@ -142,7 +198,7 @@ layer(TestHost.layer(), { buildPerTest: true })("Program", (it) => {
       yield* play.type(field, "8")
       yield* play.click(button("Copy the code"))
       assert.deepStrictEqual(copied, [String.replace(code.source, "20", "8")])
-      yield* play.expect(button("Copied")).toExist()
+      yield* play.expect(Locator.className("copy-said")).toHaveText("Copied")
     })
   )
 
@@ -162,7 +218,7 @@ layer(TestHost.layer(), { buildPerTest: true })("Program", (it) => {
       })
       yield* play.expect(button("Change 8")).toExist()
       yield* play.click(button("Run it"))
-      assert.deepStrictEqual(asked, [{ id: "next", values: { "1:38": 8 }, args: undefined }])
+      assert.deepStrictEqual(asked, [{ id: "next", values: { "1:38": 8 } }])
     })
   )
 
@@ -188,18 +244,6 @@ layer(TestHost.layer(), { buildPerTest: true })("Program", (it) => {
       yield* play.expect(printed).toHaveText("")
       yield* play.press("End")
       yield* play.expect(printed).toHaveText("fox.pngIt saved fox.png.")
-    })
-  )
-
-  it.effect("gives it what someone types after its name", () =>
-    Effect.gen(function* () {
-      const { asked, play } = yield* opened({ ...fox, args: '"a fox"' })
-      const line = HtmlLocator.role("textbox", { name: "What fox.ts is given" })
-      yield* play.expect(line).toHaveValue('"a fox"')
-      yield* play.focus(line)
-      yield* play.type(line, '"a boat" --steps 8')
-      yield* play.press("Enter")
-      assert.deepStrictEqual(asked, [{ id: "fox", values: {}, args: '"a boat" --steps 8' }])
     })
   )
 })

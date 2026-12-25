@@ -27,7 +27,8 @@ export const Picture = Html.component({
         onNone: () => h.div,
         onSome: ({ demo, state: { at, settings = {}, under } }) => {
           const live: Live = {
-            key: "picture",
+            // A part can make an id of its key.
+            key: `picture-${h.props.state}`,
             get: (knob) => read(settings, knob),
             take: () => () => DemoMessage.ClickedReset(),
             say: () => DemoMessage.ClickedReset()

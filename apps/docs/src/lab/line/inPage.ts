@@ -6,8 +6,7 @@ import * as Lab from "./lab.ts"
 import { picture } from "./picture.ts"
 import { told } from "./told.ts"
 
-export const make = Effect.gen(function* () {
-  const { plug, pull, run } = yield* Lab.make({ href: picture, bytes: bytesAt(picture) })
-  return { plug, pull, run: told(run).pipe(Stream.provide(Text.layerCanvas)) }
-})
-export type InPage = Effect.Success<typeof make>
+export const make = Effect.map(Lab.make({ href: picture, bytes: bytesAt(picture) }), ({ move, run }) => ({
+  move,
+  run: () => told(run()).pipe(Stream.provide(Text.layerCanvas))
+}))

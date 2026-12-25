@@ -6,12 +6,9 @@ import { Array, Option } from "effect"
 import type { Html } from "effect/ui/html"
 import type { ModelFile } from "../data/RecipePage.ts"
 import type { Finding } from "../describe/findings.ts"
-import { Button, ButtonLink } from "../ui/Button.ts"
-import { Icon, type IconName } from "../ui/Icon.ts"
+import { Remark } from "../value/Remark.ts"
 import { find, type World, worldOf } from "../viewer/world.ts"
 import { ask, type Asked, type Bench } from "./Workbench.ts"
-
-const icons: Readonly<Record<Finding["weight"], IconName>> = { refused: "alert", likely: "alert", known: "note" }
 
 /** Where the workflow says to get a file that is missing. */
 const sourceOf = (models: ReadonlyArray<ModelFile>, { file }: Finding): Option.Option<string> =>
@@ -29,42 +26,30 @@ const Row = (
     source
   }: { readonly finding: Finding; readonly name: string; readonly source: Option.Option<string> }
 ) => {
-  const { at, fix, id, text, title, weight } = finding
+  const { at, id, title } = finding
   const type = Option.map(find(world, at ?? null), ({ node }) => node.type)
   const point = at === undefined ? ask.leave : ask.point({ focus: at, from: `[data-words="${name}"]` })
   return h.li
     .key(id)
-    .class("finding", `is-${weight}`)
+    .class("finding")
     .attr("data-wire", Option.getOrUndefined(type))
     .on("pointerenter", point)
     .on("pointerleave", ask.leave)
     .children(
-      Icon(h, icons[weight]),
-      h.div
-        .class("finding-words")
-        .children(
-          h.h3.children(
-            at === undefined
-              ? title
-              : h.button
-                  .class("finding-title")
-                  .attr("type", "button")
-                  .on("click", ask.look(at))
-                  .on("focus", point)
-                  .on("blur", ask.leave)
-                  .children(title)
-          ),
-          h.p(text)
-        ),
-      (fix !== undefined || Option.isSome(source)) &&
-        h.div
-          .class("finding-fix")
-          .children(
-            Option.isSome(source) &&
-              ButtonLink(h, { look: "outline", small: true, href: source.value }).children("Download"),
-            fix !== undefined &&
-              Button(h, { look: "outline", small: true, onPress: ask.setAll(fix.values) }).children(fix.label)
-          ),
+      Remark(h, finding, {
+        title:
+          at === undefined
+            ? undefined
+            : h.button
+                .class("finding-title")
+                .attr("type", "button")
+                .on("click", ask.look(at))
+                .on("focus", point)
+                .on("blur", ask.leave)
+                .children(title),
+        source,
+        onSetAll: (values) => ask.setAll(values)
+      }),
       at !== undefined && h.span.class("finding-end").attrs({ "data-words": name, "aria-hidden": "true" })
     )
 }

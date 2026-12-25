@@ -1,8 +1,7 @@
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect } from "effect"
+import { Effect } from "effect"
 import { HtmlLocator } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
-import { Files } from "../../src/ui/Files.ts"
 import { Fold } from "../../src/ui/Fold.ts"
 import { Peek } from "../../src/ui/Peek.ts"
 import { Sheet } from "../../src/ui/Sheet.ts"
@@ -53,22 +52,6 @@ layer(TestHost.layer(), { buildPerTest: true })("Open", (it) => {
       yield* play.expect(tab(/^workflow.ts/)).toBeFocused()
       yield* play.expect(panel).toHaveText("yield* client.run")
       yield* play.expect(sent).toHaveText("")
-    })
-  )
-
-  it.effect("Files are tabs in a box", () =>
-    Effect.gen(function* () {
-      const play = yield* open("a.ts", (h, { set, value }) =>
-        Files(h, {
-          key: "files",
-          open: `${value}`,
-          files: Array.map(["a.ts", "b.ts"], (name) => ({ name, body: h.p.children(`the text of ${name}`) })),
-          onOpen: set
-        })
-      )
-      yield* play.click(tab("b.ts"))
-      yield* play.expect(panel).toHaveText("the text of b.ts")
-      yield* play.expect(sent).toHaveText("b.ts")
     })
   )
 

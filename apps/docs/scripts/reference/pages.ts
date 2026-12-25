@@ -79,7 +79,7 @@ export const makePages = (options: {
     )
 
   const exportOf = (entry: Entry): Export => {
-    const by = users(entry.to)
+    const by = users(entry.origin)
     const built = together(entry)
     return {
       name: entry.name,
@@ -187,10 +187,12 @@ export type Pages = ReturnType<typeof makePages>
 /** Every entry point with its modules, and what each is in a sentence. */
 export const indexOf = (options: {
   readonly version: string
+  readonly comfys: ReadonlyArray<string>
   readonly entryPoints: ReadonlyArray<EntryPoint>
   readonly find: (module: Module) => Find
 }): Index => ({
   version: options.version,
+  comfys: options.comfys,
   entries: Array.map(options.entryPoints, ({ comment, from, id, modules }) => ({
     id,
     from,

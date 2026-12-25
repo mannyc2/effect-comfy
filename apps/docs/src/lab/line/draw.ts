@@ -10,8 +10,11 @@ type Mark = Scene.Mark
 
 const over = { side: "over", at: "you", and: "comfy" } as const
 
-const stepOf = ({ id, isLost, kind, text }: Row): NonNullable<Model_["steps"]>[number] =>
-  kind === "note"
+const isNote = ({ kind }: Row): boolean => kind === "out" || kind === "in"
+
+const stepOf = (row: Row): NonNullable<Model_["steps"]>[number] => {
+  const { id, isLost, kind, text } = row
+  return isNote(row)
     ? { type: "note", id, ...over, text }
     : {
         type: "message",
@@ -20,6 +23,7 @@ const stepOf = ({ id, isLost, kind, text }: Row): NonNullable<Model_["steps"]>[n
         text,
         ...(isLost && { head: "cross" })
       }
+}
 
 /** How much closer the rows are than the type sets them, as many of them have to be seen at once. */
 const closer = 9
@@ -30,25 +34,25 @@ const lineIn = (y: number, height: number, x: number): Scene.Outline => ({
 
 /** A time without a connection is one field, from the words that begin it to those that end it. */
 const outages = (rows: ReadonlyArray<Row>, marks: ReadonlyArray<Mark>, end: number): ReadonlyArray<Mark> => {
-  const notes = Array.filter(rows, ({ kind }) => kind === "note")
-  const box = (id: string) =>
+  const box = ({ id }: Row) =>
     Option.filter(
       Array.findFirst(marks, (mark) => mark.part === `steps/${id}` && Predicate.isTagged(mark, "Rect")),
       (mark) => Predicate.isTagged(mark, "Rect")
     )
   return Array.getSomes(
-    Array.map(Array.chunksOf(notes, 2), ([out, back]) =>
+    Array.map(rows, (out, index) =>
       Option.map(
-        Option.flatMap(Option.fromUndefinedOr(out), ({ id }) => box(id)),
+        Option.filter(box(out), () => out.kind === "out"),
         (first): Mark => {
+          const back = Array.findFirst(Array.drop(rows, index), ({ kind }) => kind === "in")
           const bottom = Option.match(
-            Option.flatMap(Option.fromUndefinedOr(back), ({ id }) => box(id)),
+            Option.flatMap(back, (row) => box(row)),
             { onNone: () => end, onSome: ({ height, y }) => y + height }
           )
           return {
             _tag: "Rect",
-            id: `outages/${out?.id ?? ""}`,
-            part: `outages/${out?.id ?? ""}`,
+            id: `outages/${out.id}`,
+            part: `outages/${out.id}`,
             role: "group",
             x: first.x,
             y: first.y,
@@ -83,10 +87,9 @@ const finished = (scene: Scene.Scene, rows: ReadonlyArray<Row>): Scene.Scene => 
       return []
     }
     if (Predicate.isTagged(mark, "Text")) {
-      const font =
-        Option.getOrUndefined(Array.get(rows, index))?.kind === "note"
-          ? Struct.assign(mark.font, { weight: 600 })
-          : mark.font
+      const font = Option.exists(Array.get(rows, index), (row) => isNote(row))
+        ? Struct.assign(mark.font, { weight: 600 })
+        : mark.font
       return [{ ...mark, font, y: up(index, mark.y) }]
     }
     if (Predicate.isTagged(mark, "Rect")) {

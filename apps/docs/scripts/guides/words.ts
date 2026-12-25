@@ -9,7 +9,9 @@ const Frontmatter = Schema.Struct({
   summary: Schema.String,
   section: Section,
   /** The guides to go on with, by their ids. */
-  next: Schema.String
+  next: Schema.String,
+  /** What readers look for that the guide is about and doesn't call so: `resume, overnight`. */
+  search: Schema.optionalKey(Schema.String)
 })
 
 /** What the text can have beside it, besides code. */
@@ -38,6 +40,7 @@ export interface Part {
 
 export interface Text extends Pick<typeof Frontmatter.Type, "title" | "summary" | "section"> {
   readonly next: ReadonlyArray<string>
+  readonly search: string
   readonly intro: ReadonlyArray<Markdown.Block>
   readonly parts: ReadonlyArray<Part>
 }
@@ -114,6 +117,7 @@ export const readGuide = Effect.fnUntraced(function* (id: string, source: string
       Array.map(String.split(about.next, ","), (each) => String.trim(each)),
       (each) => each !== ""
     ),
+    search: about.search ?? "",
     intro,
     parts
   }
@@ -148,6 +152,13 @@ export const linksIn = (blocks: ReadonlyArray<Markdown.Block>): ReadonlyArray<st
     )
   return Array.flatMap(allBlocks(blocks), (block) => inInlines(inlinesOf(block)))
 }
+
+/** All that the blocks say, without their code blocks. */
+export const proseOf = (blocks: ReadonlyArray<Markdown.Block>): string =>
+  Array.join(
+    Array.flatMap(allBlocks(blocks), (block) => Array.map(inlinesOf(block), (each) => textOf([each]))),
+    " "
+  )
 
 const codeIn = (inlines: ReadonlyArray<Markdown.Inline>): ReadonlyArray<string> =>
   Array.flatMap(inlines, (each) =>

@@ -14,7 +14,7 @@
   outline: 1px solid var(--ink);
 }
 .composer .textbox {
-  min-height: 2.875rem;
+  min-height: var(--control-large);
   max-height: 11rem;
   padding: 0.5rem 0.6rem;
   border: 0;

@@ -10,7 +10,6 @@ import {
   setupOf,
   shownLines,
   withoutNotes,
-  wordsOf,
   written
 } from "../../src/program/forPage.ts"
 import { Module, partOf } from "../../src/program/play.ts"
@@ -18,7 +17,7 @@ import { suite } from "../../src/program/tests.ts"
 
 const modules = { platform: "/page/platform.ts", tests: "/page/tests.ts" }
 
-const program = `// @args "a fox" --steps 12
+const program = `// @env GREETING hello
 // @file boat.json /data/files/boat.json
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
 import {
@@ -65,7 +64,6 @@ describe("the notes at the top of a program", () => {
       Array.join(
         [
           "// @name paint.ts",
-          '// @args "a fox" --steps 12',
           "// @beside guides/share/host",
           "// @beside guides/share/other",
           "// @caller guides/share/paint",
@@ -77,7 +75,7 @@ describe("the notes at the top of a program", () => {
           "// @away 127.0.0.1:8189 400",
           "// @graph",
           "// @talk",
-          "// @queue",
+          "// @fails",
           'import { Effect } from "effect"',
           "// @env LATE a comment further down is a comment"
         ],
@@ -86,7 +84,6 @@ describe("the notes at the top of a program", () => {
     )
     assert.deepStrictEqual(setup, {
       name: Option.some("paint.ts"),
-      args: Option.some('"a fox" --steps 12'),
       beside: ["guides/share/host", "guides/share/other"],
       caller: Option.some("guides/share/paint"),
       open: Option.some("guides/share/workflow"),
@@ -98,31 +95,13 @@ describe("the notes at the top of a program", () => {
       ],
       hasGraph: true,
       talk: Option.some({ looks: false }),
-      hasQueue: true
+      fails: true
     })
   })
 
   it("aren't for the reader or the compiler", () => {
     assert.isTrue(String.startsWith(withoutNotes(program), "import { NodeRuntime, NodeServices } from"))
-    assert.strictEqual(withoutNotes("const a = 1\n// @args b"), "const a = 1\n// @args b")
-  })
-})
-
-describe("wordsOf", () => {
-  it("splits a command line as a shell does", () => {
-    const lines: ReadonlyArray<readonly [line: string, words: ReadonlyArray<string>]> = [
-      ["", []],
-      ["  a   b ", ["a", "b"]],
-      ['"a fox" --steps 12', ["a fox", "--steps", "12"]],
-      ["'it is \"red\"' x", ['it is "red"', "x"]],
-      ['"say \\"hi\\"" \\\\', ['say "hi"', "\\"]],
-      ["a\\ b c", ["a b", "c"]],
-      ["--prompt=\"a fox\"' at night'", ["--prompt=a fox at night"]],
-      ['--negative "" --steps 4', ["--negative", "", "--steps", "4"]]
-    ]
-    for (const [line, words] of lines) {
-      assert.deepStrictEqual(wordsOf(line), words, line)
-    }
+    assert.strictEqual(withoutNotes("const a = 1\n// @env b"), "const a = 1\n// @env b")
   })
 })
 

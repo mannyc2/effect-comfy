@@ -8,13 +8,22 @@ import type { RecipePage } from "../data/RecipePage.ts"
 import { DocsRoute } from "../routes.ts"
 import type { Broke } from "../run/Run.ts"
 
+/** What is left to do when ComfyUI didn't do what the page asked. */
+const afterRequest = ({ isLost, type }: Broke, yours: Server | undefined): string => {
+  if (yours === undefined) {
+    return "Try it once more."
+  }
+  if (!isLost) {
+    return "The terminal that ComfyUI runs in may say more."
+  }
+  const silent = type === "ComfyUnreachable" ? `Nothing answers at ${shortOf(yours.address)} now. ` : ""
+  return `${silent}If the run had started, it may go on there without this page. Once ComfyUI answers, run this again: the page follows the run that is there, and starts a new one only if there is none.`
+}
+
 /** Something like it that has enough memory. */
 const Smaller = <M>(h: Html.H<M>, { gpu, near, recipe }: Pick<RecipePage, "near" | "recipe"> & { readonly gpu: Gpu }) =>
   Option.match(
-    Array.findFirst(
-      near,
-      ({ recipe: { coded, cost, task } }) => coded && task === recipe.task && fitOf(cost, gpu).fits
-    ),
+    Array.findFirst(near, ({ recipe: { cost, task } }) => task === recipe.task && fitOf(cost, gpu).fits),
     {
       onNone: () => ["Nothing like it fits on this card either."],
       onSome: ({ recipe: { cost, id, title } }) => [
@@ -34,7 +43,8 @@ export const Broken = <M>(
     readonly yours: Server | undefined
   }
 ) => {
-  const { type } = options.broke
+  const { broke, yours } = options
+  const { type } = broke
   const words = h.p.class("broken")
   return String.includes(type, "OutOfMemory")
     ? words.children(
@@ -49,17 +59,19 @@ export const Broken = <M>(
           h.code("ComfyPreflight.check(workflow)"),
           " finds this before you send it."
         )
-      : type === "ComfyRequestError"
-        ? words.children(
-            options.yours === undefined
-              ? "Try it once more."
-              : `Nothing answers at ${shortOf(options.yours.address)} now. Start ComfyUI again, then run this once more.`
-          )
+      : type === "ComfyUnreachable" || type === "ErrorStatus" || type === "InvalidAnswer"
+        ? words.children(afterRequest(broke, yours))
         : type === "RunInterrupted"
           ? words.children("Someone stopped it in ComfyUI.")
-          : words.children(
-              "In your program this is a ",
-              h.code("RunFailed"),
-              ", with the node that raised it and ComfyUI’s own traceback."
-            )
+          : type === "PromptNotFound"
+            ? words.children("It was taken out of the queue, or ComfyUI started again. Run it once more.")
+            : type === "DidNotLoad"
+              ? null
+              : words.children(
+                  "In your program this is a ",
+                  h.code("RunFailed"),
+                  ", with the node that raised it and what Python said. ",
+                  h.code("GetJob"),
+                  " has the traceback."
+                )
 }

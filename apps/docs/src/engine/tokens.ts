@@ -16,7 +16,7 @@ const words = String.split(
 const values = ["true", "false", "null"]
 
 const grammar =
-  /(?<c>\/\/[^\n]*|\/\*[\s\S]*?\*\/)|(?<s>"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`)|(?<n>(?<![\w$])-?\d[\w.]*)|(?<w>[\p{L}_$][\p{L}\p{N}_$]*)|(?<p>[^\s\p{L}\p{N}_$"`]+?)|(?<space>\s+)/gu
+  /(?<c>\/\/[^\n]*|\/\*[\s\S]*?\*\/)|(?<s>"(?:[^"\\]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`)|(?<n>(?<![\w$])-?\d[\w.]*)|(?<w>[\p{L}_$][\p{L}\p{N}_$]*)|(?<p>[^\s\p{L}\p{N}_$"`]+?)|(?<space>\s+)/gu
 
 // An input can be called what TypeScript has a word for, such as `from`.
 const kindOf = (found: RegExpMatchArray, isInput: boolean): Token["kind"] => {

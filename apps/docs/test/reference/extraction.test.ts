@@ -17,6 +17,7 @@ const at = {
   Notes: "/reference/client/Notes#Notes",
   NoteNotFound: "/reference/client/NoteError#NoteNotFound",
   NoteLocked: "/reference/client/NoteError#NoteLocked",
+  Files: "/reference/client/Shelf#Files",
   FileSystem: `${effect}/FileSystem#FileSystem`
 }
 
@@ -69,7 +70,12 @@ layer(Library.layer)("an export", (it) => {
           ["layer", "layer"],
           ["layerMemory", "layer"],
           ["NoteNotFound", "error"],
-          ["NoteLocked", "error"]
+          ["NoteLocked", "error"],
+          ["Files", "reference"],
+          ["Place", "type"],
+          ["Look", "model"],
+          ["unlessLocked", "function"],
+          ["next", "function"]
         ]
       )
     })
@@ -149,6 +155,49 @@ layer(Library.layer)("an export", (it) => {
     })
   )
 
+  it.effect("for an effect and for a stream takes both, and gives what the first way does", () =>
+    Effect.gen(function* () {
+      const { entry } = yield* Small
+      const unlessLocked = entry("Shelf.unlessLocked")
+      assert(Predicate.isTagged(channelsOf(unlessLocked), "Effect"))
+      assert.deepStrictEqual(
+        Array.map(unlessLocked.takes, ({ name, type = [] }) => [name, textOf(type)]),
+        [
+          ["self", "Effect<A, E, R> | Stream<A, E, R>"],
+          ["title", "string"]
+        ]
+      )
+    })
+  )
+
+  it.effect("has the type and the value of an argument that says only what it is by default", () =>
+    Effect.gen(function* () {
+      const { entry } = yield* Small
+      const { shape, takes } = entry("Shelf.next")
+      assert.strictEqual(Option.getOrThrow(shape).source, "next: (last = 0) => number")
+      assert.deepStrictEqual(
+        Array.map(takes, ({ name, optional, type = [] }) => ({ name, optional, type: textOf(type) })),
+        [{ name: "last", optional: true, type: "number" }]
+      )
+    })
+  )
+
+  it.effect("that can be one of several has each, also those that the source writes elsewhere", () =>
+    Effect.gen(function* () {
+      const { entry } = yield* Small
+      const casesOf = (name: string) =>
+        Array.map(entry(name).has, ({ fields, name: called }) => [called, Array.map(fields, (field) => field.name)])
+      assert.deepStrictEqual(casesOf("Shelf.Place"), [
+        ["Note", ["height"]],
+        ["Drawer", []]
+      ])
+      assert.deepStrictEqual(casesOf("Shelf.Look"), [
+        ["Plain", []],
+        ["Framed", ["width"]]
+      ])
+    })
+  )
+
   it.effect("has the names of its type lead to what they are", () =>
     Effect.gen(function* () {
       const { entry } = yield* Small
@@ -167,11 +216,40 @@ layer(Library.layer)("an export", (it) => {
     })
   )
 
+  it.effect("that is an error says that it is one of Schema's", () =>
+    Effect.gen(function* () {
+      const { entry } = yield* Small
+      const { lines, source } = Option.getOrThrow(entry("NoteError.NoteNotFound").shape)
+      assert.strictEqual(
+        source,
+        'class NoteNotFound extends Schema.TaggedError {\n  _tag: "NoteNotFound"\n  title: string\n}'
+      )
+      assert.deepStrictEqual(
+        Array.flatMap(lines, (line) => linksIn(line)),
+        [["Schema.TaggedError", `${effect}/Schema#TaggedError`]]
+      )
+    })
+  )
+
   it.effect("has the names in its comment lead there too", () =>
     Effect.gen(function* () {
       const { entry } = yield* Small
       assert.deepStrictEqual(linksOf(entry("Notes.read")), [at.Note, at.Notes, at.NoteNotFound])
       assert.deepStrictEqual(linksOf(entry("NoteError.NoteLocked")), [`${effect}/Effect#retry`])
+    })
+  )
+
+  it.effect("has no link for a case of its own, or for a word that seldom means the export called so", () =>
+    Effect.gen(function* () {
+      const { entry, modules, names } = yield* Small
+      // Its case `Note` is not `Notes.Note`.
+      assert.deepStrictEqual(linksOf(entry("Shelf.Place")), [at.Files])
+      const linkIn = (name: string) => {
+        const module = Option.getOrThrow(Array.findFirst(modules, (each) => each.name === name))
+        return names.inComment(module)("Files")
+      }
+      assert.deepStrictEqual(linkIn("Shelf"), Option.some(at.Files))
+      assert.deepStrictEqual(linkIn("Notes"), Option.none())
     })
   )
 
@@ -199,6 +277,13 @@ layer(Library.layer)("an export", (it) => {
         },
         { name: "count", optional: false, type: "Effect<number>", checks: undefined, says: undefined }
       ])
+      // One that is an effect by itself gives as much as one that has to be called.
+      assert.deepStrictEqual(
+        Array.flatMap(entry("Notes.Notes").has, ({ fields }) =>
+          Array.map(fields, ({ channels }) => Predicate.isTagged(channels, "Effect"))
+        ),
+        [true, true]
+      )
       assert.deepStrictEqual(fieldsOf(entry("NoteError.NoteLocked")), [
         { name: "title", optional: false, type: "string", checks: undefined, says: undefined },
         { name: "by", optional: true, type: "string", checks: undefined, says: undefined }

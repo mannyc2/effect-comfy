@@ -1,6 +1,7 @@
 /**
- * One of many: as a word in a sentence, or as all of what it lies on, such as
- * a box of a drawing. What opens under it has a field to find the one you mean.
+ * One of many: as a word in a sentence, as a field of a form, or as all of what
+ * it lies on, such as a box of a drawing. What opens under it has a field to
+ * find the one you mean.
  */
 import { Array, Option, Predicate, Schema, String } from "effect"
 import { UiSchema, type View } from "effect/ui"
@@ -46,7 +47,7 @@ export const Pick = Html.component({
     name: Schema.String,
     value: Schema.String,
     options: Schema.Array(PickOption),
-    look: Schema.optional(Schema.Literals(["word", "cover"]))
+    look: Schema.optional(Schema.Literals(["word", "field", "cover"]))
   }),
   model: Schema.Struct({ open: Schema.Boolean, typed: Schema.String }),
   message: Message,
@@ -82,18 +83,20 @@ export const Pick = Html.component({
         Settled: () => undefined
       },
       view: (combobox) =>
-        h.span.class("choice", look === "cover" ? "pick-cover" : "choice-word").children(
+        h.span.class("choice", look === "cover" ? "pick-cover" : `choice-${look}`).children(
           combobox
             .trigger(h.button.class("choice-trigger"))
             .attr("aria-label", name)
             .children(
-              look === "word" && combobox.value(h.span.class("choice-value")),
+              look !== "cover" && combobox.value(h.span.class("choice-value")),
               combobox.icon(h.span.class("choice-icon")).children(Icon(h, "down"))
             ),
           combobox.positioner(h.div.class("popup-place")).children(
             combobox
               .popup(
-                h.div.class("popup pick-popup", Array.some(options, ({ says }) => says !== undefined) && "is-wide")
+                h.div
+                  .class("popup pick-popup", Array.some(options, ({ says }) => says !== undefined) && "is-wide")
+                  .attr("aria-label", name)
               )
               .children(
                 h.div
@@ -107,7 +110,7 @@ export const Pick = Html.component({
                     )
                   ),
                 combobox.empty(h.div.class("pick-none")).children("There is none by that name."),
-                combobox.list(h.div.class("pick-list")).children(
+                combobox.list(h.div.class("pick-list").attr("aria-label", name)).children(
                   Array.map(combobox.items, ({ label, value: each }) => {
                     const { note, says } = Option.getOrElse(optionOf(each), (): Partial<PickOption> => ({}))
                     return combobox.item({ element: h.div.class("choice-item"), value: each }).children(

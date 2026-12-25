@@ -2,6 +2,7 @@
 import { Array, String } from "effect"
 import { Exhibit, type Guide, type Step, Turn } from "../../src/guides/Guide.ts"
 import type { Line } from "../../src/data/Doc.ts"
+import { Beside } from "../../src/program/Output.ts"
 import { DocsRoute } from "../../src/routes.ts"
 import { fenced, hanging, textOf } from "../reference/markdown/document.ts"
 import { link } from "../reference/markdown/pages.ts"
@@ -34,16 +35,40 @@ const turn = (each: Turn): string =>
     Opened: ({ file: name, lines: all }) => file(name, lines(all))
   })
 
-const exhibit = (shown: Exhibit): string =>
+const beside = Beside.match({
+  Code: ({ code, name }) => file(name, code.source),
+  Picture: ({ href, name }) => `\`${name}\` is [this picture](${href}).`
+})
+
+const exhibit = (shown: Exhibit, others: ReadonlyArray<Beside>): string =>
   Exhibit.match(shown, {
-    Program: ({ program }) => file(program.file, program.code.source),
+    Program: ({ program }) =>
+      joined([file(program.file, program.code.source), ...Array.map(others, (each) => beside(each))]),
     Terminal: ({ turns }) => joined(Array.map(turns, (each) => turn(each))),
     Samples: ({ samples }) => joined(Array.map(samples, ({ source }) => fenced("ts", String.trimEnd(source)))),
-    // Pictures, for the most part, and the step that made them has the program.
-    Result: () => ""
+    Result: ({ command, pictures, printed }) => {
+      const saved = Array.map(
+        Array.filter(pictures, ({ name }) => name !== ""),
+        ({ name }) => `\`${name}\``
+      )
+      return joined([
+        turn(Turn.cases.Asked.make({ line: command, output: Array.map(printed, ({ text }) => [{ text }]) })),
+        saved.length > 0 ? `It saves ${Array.join(saved, ", ")}.` : ""
+      ])
+    }
   })
 
-const step = ({ exhibit: shown, title, troubles = [], words }: Step): string =>
+/** The files beside each step's program that no step before it had. */
+const othersOf = (steps: ReadonlyArray<Step>): ReadonlyArray<ReadonlyArray<Beside>> => {
+  const [, all] = Array.mapAccum(steps, Array.empty<string>(), (before: ReadonlyArray<string>, { exhibit: shown }) => {
+    const files = shown !== undefined && Exhibit.guards.Program(shown) ? (shown.program.files ?? []) : []
+    const others = Array.filter(files, ({ name }) => !Array.contains(before, name))
+    return [[...before, ...Array.map(others, ({ name }) => name)], others]
+  })
+  return all
+}
+
+const step = ({ exhibit: shown, title, troubles = [], words }: Step, others: ReadonlyArray<Beside>): string =>
   joined([
     `## ${title}`,
     textOf(words, { link: (to) => link(to) }),
@@ -54,7 +79,7 @@ const step = ({ exhibit: shown, title, troubles = [], words }: Step): string =>
       }),
       "\n"
     ),
-    shown === undefined ? "" : exhibit(shown)
+    shown === undefined ? "" : exhibit(shown, others)
   ])
 
 const address = (id: string): string => link(DocsRoute.Guide.href({ params: { id } }))
@@ -67,13 +92,17 @@ export const guideList = (guides: ReadonlyArray<Pick<Guide, "id" | "title" | "su
   )
 
 /** One guide, with the others to go on with. */
-export const guideText = ({ intro, next, steps, summary, title }: Guide, all: ReadonlyArray<Guide>): string => {
+export const guideText = (
+  { intro, next, opening, steps, summary, title }: Guide,
+  all: ReadonlyArray<Guide>
+): string => {
   const following = Array.getSomes(Array.map(next, (id) => Array.findFirst(all, (each) => each.id === id)))
   return `${joined([
     `# ${title}`,
     summary,
     textOf(intro, { link: (to) => link(to) }),
-    ...Array.map(steps, (each) => step(each)),
+    opening === undefined ? "" : `You run the finished program like this:\n\n${exhibit(opening, [])}`,
+    ...Array.zipWith(steps, othersOf(steps), (each, others) => step(each, others)),
     following.length > 0 ? `## Go on with\n\n${guideList(following)}` : ""
   ])}\n`
 }

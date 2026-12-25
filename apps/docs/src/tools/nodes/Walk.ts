@@ -233,7 +233,7 @@ export const WalkNoDeps = Html.component({
         h.div
           .class("page")
           .children(
-            h.h1("There is no such node"),
+            h.h1("There is no such node, or it did not load"),
             h.p.children(h.a.attr("href", DocsRoute.ToolNodes.href()).children("Find one"))
           ),
       onSuccess: ({ value }) => {

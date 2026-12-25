@@ -476,7 +476,7 @@ describe("GraphCodegen classes it cannot check", () => {
       )
 
       const seen = yield* rebuild(workflow, yield* samples, {
-        writeDefault: (nodeId, input) => nodeId === "1" && input !== "batch_size"
+        keepDefault: (nodeId, input) => nodeId === "1" && input !== "batch_size"
       })
       assert.include(seen.source, "Nodes.EmptyLatentImage({ width: 512, height: 768 })\n")
       assert.include(seen.source, "Nodes.EmptyLatentImage()\n")
@@ -874,7 +874,7 @@ describe("GraphCodegen spans", () => {
     })
   )
 
-  it.effect("are of the same code, however wide its lines are", () =>
+  it.effect("are of the same nodes and inputs when lines have fewer columns", () =>
     Effect.gen(function* () {
       const specs = yield* specsOf(dynamicClasses)
       const wide = yield* GraphCodegen.generate(dynamicWorkflow, specs)
@@ -892,6 +892,39 @@ describe("GraphCodegen spans", () => {
       // A call with no room after the name of its node goes below it.
       const tight = yield* GraphCodegen.generate(dynamicWorkflow, specs, { width: 36 })
       assert.include(tight.source, "const batchImages =\n  Nodes.BatchImages({\n")
+    })
+  )
+
+  it.effect("name a node rather than its outputs when a line has no room for their names", () =>
+    Effect.gen(function* () {
+      const narrow = yield* GraphCodegen.generate(yield* sampleTxt2img, yield* samples, { width: 60 })
+      assert.deepStrictEqual(
+        Option.map(Array.head(spansOf(narrow)), ({ names }) => names),
+        Option.some([["checkpointLoaderSimple", Option.none()]])
+      )
+      assert.include(narrow.source, "vae: checkpointLoaderSimple.VAE")
+    })
+  )
+
+  it.effect("break a class's name in brackets off when it has no room, as the formatter does", () =>
+    Effect.gen(function* () {
+      const classType = "Image Save|a class of a pack with a long name"
+      const specs = yield* specsOf({
+        [classType]: { name: classType, input: { required: { quality: ["INT", {}] } }, output: [], output_node: true },
+        [`${classType}, bare`]: { name: `${classType}, bare`, input: {}, output: [], output_node: true }
+      })
+      const generated = yield* GraphCodegen.generate(
+        {
+          "1": { class_type: classType, inputs: { quality: 90 }, _meta: { title: "Save" } },
+          "2": { class_type: `${classType}, bare`, inputs: {}, _meta: { title: `${classType}, bare` } }
+        },
+        specs,
+        { width: 66 }
+      )
+      const [save, bare] = Array.map(generated.nodes, (node) => codeAt(generated.source, node))
+      assert.strictEqual(save, `const save = Nodes[\n  "${classType}"\n]({ quality: 90 }, "Save")`)
+      // A call that is given nothing goes below the name of its node.
+      assert.strictEqual(bare, `const imageSaveAClassOfAPackWithALongNameBare =\n  Nodes["${classType}, bare"]()`)
     })
   )
 })

@@ -21,6 +21,12 @@ import { runnerLayer } from "./run/Runner.ts"
 
 const fromJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Any))
 
+/** A browser that blocks cookies throws when a page only looks for its storage. */
+const keptLayer = Layer.catchCause(
+  KeyValueStore.layerStorage(() => localStorage),
+  () => KeyValueStore.layerMemory
+)
+
 const Main = Layer.unwrap(
   Effect.gen(function* () {
     const root = yield* Effect.fromNullishOr(document.querySelector<HTMLElement>("#app"))
@@ -42,7 +48,7 @@ const Main = Layer.unwrap(
       Layer.provide(Reach.layer),
       Layer.provide(Comfys.layer),
       Layer.provide(FetchHttpClient.layer),
-      Layer.provideMerge([AtomRegistry.layer, KeyValueStore.layerStorage(() => localStorage)])
+      Layer.provideMerge([AtomRegistry.layer, keptLayer])
     )
   ])
 )

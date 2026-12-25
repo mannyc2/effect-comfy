@@ -12,13 +12,13 @@ export const line = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const bytes = yield* fs.readFile(`public${picture}`)
   const seen = yield* Effect.gen(function* () {
-    const { plug, pull, run } = yield* make({ href: picture, bytes: Effect.succeed(bytes) })
-    yield* pull.pipe(
+    const { move, run } = yield* make({ href: picture, bytes: Effect.succeed(bytes) })
+    yield* move(0, false).pipe(
       Effect.delay("3 seconds"),
-      Effect.andThen(Effect.delay(plug, "1.8 seconds")),
+      Effect.andThen(Effect.delay(move(0, true), "1.8 seconds")),
       Effect.forkScoped({ startImmediately: true })
     )
-    return yield* Stream.runCollect(run)
+    return yield* Stream.runCollect(run())
   }).pipe(Effect.scoped, skippingTime)
   yield* publishData("labs/line", Record, { seen, drawings: yield* drawBoth(storyOf(seen).rows) })
 })

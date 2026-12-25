@@ -4,9 +4,9 @@ import { MarkdownParser } from "effect/ui/html"
 import { brief, documentOf, firstSentence, takeOut } from "../../scripts/reference/docs.ts"
 import { jsonOf } from "../../src/value/json.ts"
 import { textOf } from "../../scripts/reference/markdown/document.ts"
-import { link } from "../../scripts/reference/markdown/pages.ts"
+import { link, moduleTexts } from "../../scripts/reference/markdown/pages.ts"
 import { beginningOf, screenOf } from "../../scripts/reference/screens.ts"
-import type { Sentence } from "../../src/reference/Data.ts"
+import type { Export, ModulePage, Sentence } from "../../src/reference/Data.ts"
 import { fileOf } from "../../src/reference/peek/known.ts"
 
 const nowhere = (_name: string) => Option.none()
@@ -70,6 +70,17 @@ describe("a comment's text", () => {
       short(`Turns the errors of many servers into those of one server (NoteNotFound becomes 404, ${long}, ${long})`),
       "Turns the errors of many servers into those of one server."
     )
+    // A colon in code ends nothing.
+    assert.strictEqual(
+      words(
+        brief([
+          { text: "Connects to a host that is served with " },
+          { text: 'protocol: "http"', code: true },
+          { text: `, ${long}, ${long}` }
+        ])
+      ),
+      `Connects to a host that is served with protocol: "http", ${long}\u{2026}`
+    )
   })
 
   it("leaves what a list says of fields to the fields", () => {
@@ -90,12 +101,60 @@ describe("a comment's text", () => {
   })
 })
 
+const run: Export = {
+  name: "Run",
+  kind: "procedure",
+  group: "Procedures",
+  since: "0.0.1",
+  source: { file: "ComfyRpcs.ts", from: 1, to: 2 },
+  docs: parsed("Runs a workflow. Then more."),
+  examples: [],
+  takes: [],
+  has: [],
+  lists: [],
+  users: { gives: [], takes: [], fails: [], needs: [], holds: [] }
+}
+const module: ModulePage = {
+  entry: "client",
+  name: "ComfyRpcs",
+  from: "effect-comfy",
+  since: "0.0.1",
+  source: "ComfyRpcs.ts",
+  says: [],
+  docs: parsed("The procedures."),
+  examples: [],
+  exports: [run],
+  fences: {},
+  names: {},
+  around: []
+}
+
+describe("a module as Markdown", () => {
+  it("has a file for each procedure, and lists them", () => {
+    const [[address, list] = ["", ""], [apart, text] = ["", ""]] = moduleTexts(module)
+    assert.strictEqual(address, "reference/client/ComfyRpcs")
+    assert.include(list, "- [`Run`](/reference/client/ComfyRpcs/Run.md): Runs a workflow.\n")
+    assert.notInclude(list, "Then more.")
+    assert.strictEqual(apart, "reference/client/ComfyRpcs/Run")
+    assert.isTrue(String.startsWith(text, "# Run\n"))
+    assert.include(text, "Runs a workflow. Then more.")
+  })
+
+  it("is one file otherwise", () => {
+    const texts = moduleTexts({ ...module, name: "Notes" })
+    assert.lengthOf(texts, 1)
+    assert.include(texts[0]?.[1] ?? "", "### Run\n")
+  })
+})
+
 describe("a link", () => {
   it("leads to the Markdown of a page from another's", () => {
     assert.strictEqual(link("/reference/client/Notes#read"), "/reference/client/Notes.md#read")
     assert.strictEqual(link("/reference/errors"), "/reference/errors.md")
     assert.strictEqual(link("/reference/layers?for=Notes"), "/reference/layers.md")
     assert.strictEqual(link("https://effect.website/docs"), "https://effect.website/docs")
+    assert.strictEqual(link("/reference/client/ComfyRpcs"), "/reference/client/ComfyRpcs.md")
+    assert.strictEqual(link("/reference/client/ComfyRpcs#Run"), "/reference/client/ComfyRpcs/Run.md")
   })
 
   it("has a file that says what it leads to", () => {

@@ -2,7 +2,7 @@
 import { Array, Option, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, Component, Head, Router, Subscription, UiSchema } from "effect/ui"
-import { Html, HtmlHead } from "effect/ui/html"
+import { Html, HtmlCommand, HtmlHead } from "effect/ui/html"
 import { DocsRoute, ToolNodesRoute } from "../../routes.ts"
 import { Button } from "../../ui/Button.ts"
 import { Nothing } from "../../ui/Nothing.ts"
@@ -12,7 +12,7 @@ import { knownOf } from "../nodes/known.ts"
 import { GetFlows, GetNodes } from "../nodes/queries.ts"
 import { Answer } from "./Answer.ts"
 import { Bay } from "./Bay.ts"
-import { List } from "./List.ts"
+import { List, ListedRef } from "./List.ts"
 import { listOf } from "./listing.ts"
 import { countWith, nothing, type Picked, rowsOf, typesOf } from "./types.ts"
 import { type Way, waysIn } from "./ways.ts"
@@ -31,9 +31,12 @@ const Message = UiSchema.TaggedEnum({
   LetGo: {},
   Pointed: { pointed: Pointed },
   Left: {},
-  AskedForAll: {},
+  /** The rest of the list, which begins with this node. */
+  AskedForAll: { next: Schema.String },
   AskedForRare: {}
 })
+
+const ListRef = Html.ref("NodesList", "section")
 
 /** As many as a page of the list has at first. */
 const first = 40
@@ -101,11 +104,16 @@ export const FinderNoDeps = Html.component({
       ),
     LetGo: ($) =>
       $.evolve({ isAll: false }).run(
-        Router.patchSearch(DocsRoute, $.props.route, { have: undefined, want: undefined }).pipe(Command.asNoop)
+        Router.patchSearch(DocsRoute, $.props.route, { have: undefined, want: undefined }).pipe(Command.asNoop),
+        // What was pressed is gone.
+        HtmlCommand.focus(ListRef, () => Component.noop, { preventScroll: true })
       ),
     Pointed: ($, { pointed }) => $.evolve({ pointed }),
     Left: ($) => $.evolve({ pointed: null }),
-    AskedForAll: ($) => $.evolve({ isAll: true }),
+    AskedForAll: ($, { next }) =>
+      $.evolve({ isAll: true }).run(
+        HtmlCommand.focus(ListedRef.at(next), () => Component.noop, { preventScroll: true })
+      ),
     AskedForRare: ($) => $.evolve({ hasRare: !$.model.hasRare })
   },
   subscriptions: ({ queries }) => [
@@ -145,7 +153,7 @@ export const FinderNoDeps = Html.component({
           h.div.class("nodes-head").children(
             h.h1("Nodes"),
             h.p.children(
-              `ComfyUI has ${index.entries.length.toLocaleString("en")} of them. Its ${index.flows} templates use ${used}.`
+              `ComfyUI has ${index.entries.length.toLocaleString("en")} of them. The ${index.flows} workflows here use ${used}.`
             ),
             SearchField(h, {
               name: "Find a node",
@@ -191,8 +199,9 @@ export const FinderNoDeps = Html.component({
               )
           ),
           h.section
+            .ref(ListRef)
             .class("nodes-list")
-            .attr("aria-label", "What goes with it")
+            .attrs({ "aria-label": "What goes with it", tabindex: "-1" })
             .children(
               (hasPicked || find !== "") &&
                 h.p
@@ -215,9 +224,12 @@ export const FinderNoDeps = Html.component({
                 onLeave: Message.Left()
               }),
               !isAll &&
-                list.length > first &&
-                Button(h, { look: "outline", onPress: Message.AskedForAll() }).children(
-                  `Show all ${list.length.toLocaleString("en")}`
+                Option.getOrNull(
+                  Option.map(Array.get(list, first), ({ name: next }) =>
+                    Button(h, { look: "outline", onPress: Message.AskedForAll({ next }) }).children(
+                      `Show all ${list.length.toLocaleString("en")}`
+                    )
+                  )
                 )
             )
         )

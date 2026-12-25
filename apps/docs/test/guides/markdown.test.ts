@@ -3,6 +3,7 @@ import { Array, Effect } from "effect"
 import { guideText, siteText } from "../../scripts/guides/markdown.ts"
 import { readGuide, withTroubles } from "../../scripts/guides/words.ts"
 import { Exhibit, type Guide, Turn } from "../../src/guides/Guide.ts"
+import { Beside, type Program } from "../../src/program/Output.ts"
 
 const source = `---
 title: Stop and retry
@@ -53,6 +54,20 @@ const made = Effect.gen(function* () {
   return guide
 })
 
+const program = (name: string, files: Program["files"]): Exhibit =>
+  Exhibit.cases.Program.make({
+    program: {
+      id: name,
+      file: `${name}.ts`,
+      code: { source: `run(${name})`, lines: [] },
+      settings: [],
+      outputs: [],
+      files
+    },
+    rows: [],
+    lit: []
+  })
+
 describe("a guide as Markdown", () => {
   it.effect("has its words, what its commands print, and links to other Markdown", () =>
     Effect.gen(function* () {
@@ -93,6 +108,77 @@ const a = 1
 ## Go on with
 
 - [Again](/guides/again.md): Once more.
+`
+      )
+    })
+  )
+
+  it.effect("has each file that its programs need once, and how to run it", () =>
+    Effect.gen(function* () {
+      const guide = yield* made
+      const comfy = Beside.cases.Code.make({ name: "comfy.ts", code: { source: "const Comfy = 1", lines: [] } })
+      const sketch = Beside.cases.Picture.make({ name: "sketch.png", href: "/data/files/sketch.png" })
+      const step = { words: { blocks: [] }, meant: {} }
+      const text = guideText(
+        {
+          ...guide,
+          opening: Exhibit.cases.Result.make({
+            command: [{ text: "node b.ts" }],
+            printed: [{ text: "made it", isError: false }],
+            pictures: [{ name: "b.png", frames: [{ at: 0, href: "/b.png" }] }]
+          }),
+          steps: [
+            { ...step, id: "a", title: "A", exhibit: program("a", [comfy]) },
+            { ...step, id: "b", title: "B", exhibit: program("b", [sketch, comfy]) }
+          ]
+        },
+        []
+      )
+      assert.strictEqual(
+        text,
+        `# Stop and retry
+
+What happens then.
+
+\`Run\` waits.
+
+You run the finished program like this:
+
+\`\`\`sh
+node b.ts
+\`\`\`
+
+It prints:
+
+\`\`\`
+made it
+\`\`\`
+
+It saves \`b.png\`.
+
+## A
+
+\`a.ts\`:
+
+\`\`\`ts
+run(a)
+\`\`\`
+
+\`comfy.ts\`:
+
+\`\`\`ts
+const Comfy = 1
+\`\`\`
+
+## B
+
+\`b.ts\`:
+
+\`\`\`ts
+run(b)
+\`\`\`
+
+\`sketch.png\` is [this picture](/data/files/sketch.png).
 `
       )
     })

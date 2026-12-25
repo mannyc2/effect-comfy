@@ -80,7 +80,7 @@
 .specimen {
   margin-top: 3.25rem;
 }
-:is(.foundation, .specimen-head) > .heading > h3 {
+:is(.foundation, .specimen-head) > h3 {
   font-size: 1.375rem;
 }
 .foundation-words,
@@ -139,6 +139,10 @@ button.knob {
 }
 .knob:focus-within {
   box-shadow: 0 0 0 1.5px var(--ink);
+}
+/* Colors that someone chose for all pages leave out the shadow, and show this. */
+.knob-field:focus-within {
+  outline: 2px solid transparent;
 }
 .knob-field {
   white-space: nowrap;
@@ -333,6 +337,26 @@ button.knob {
 }
 .specimen-options:empty {
   display: none;
+}
+.keys {
+  display: inline-flex;
+  gap: 0.2rem;
+  white-space: nowrap;
+}
+.keys > kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.6em;
+  height: 1.6em;
+  padding: 0 0.4em;
+  border: 1px solid var(--edge);
+  border-bottom-width: 2px;
+  border-radius: 0.35em;
+  background: var(--raised);
+  color: var(--soft);
+  font: inherit;
+  font-size: 0.8125em;
+  line-height: 1;
 }
 
 @media (min-width: 88rem) {

@@ -2,15 +2,16 @@
 import { Array, Option, String, Predicate } from "effect"
 import { Scene } from "effect-diagram"
 import { DiagramView } from "effect-diagram/ui"
-import { Mount } from "effect/ui"
+import { Component, Mount } from "effect/ui"
 import type { Html } from "effect/ui/html"
 import { type Box, edge, type Input, type Level, type Node, type Point, type Wire } from "../data/Doc.ts"
 import type { Turn } from "../run/Recording.ts"
-import { frameStyle, MoveCamera } from "./Camera.ts"
+import { frameStyle, MoveCamera, Seen } from "./Camera.ts"
 import { Icon } from "../ui/Icon.ts"
 import { Develop, Previews } from "./Develop.ts"
 import { numberName } from "./Scrub.ts"
 import { bare } from "./bare.ts"
+import type { Size } from "./flight.ts"
 import { Travel } from "./Travel.ts"
 import {
   type Focus,
@@ -212,6 +213,7 @@ const Spot = <M>(
   return h.div
     .key(node.id)
     .class("spot-node", state !== "none" && `is-${state}`)
+    .attr("data-cable-under", "")
     .style(at(node.box))
     .on("pointerenter", onPoint({ node: node.id }))
     .on("pointerleave", onLeave)
@@ -271,6 +273,8 @@ export const Stage = <M>(
     readonly onRun: M
     readonly handlers: Handlers<M>
     readonly onMove: (frame: Frame) => M
+    /** The pane has another size, or its first. */
+    readonly onSize?: ((size: Size) => M) | undefined
     /** Someone pressed where there is nothing. */
     readonly onLeaveAll: M
     readonly name: string
@@ -289,6 +293,7 @@ export const Stage = <M>(
     onLeaveAll,
     onMove,
     onRun,
+    onSize,
     picture,
     pointed,
     turn,
@@ -413,7 +418,8 @@ export const Stage = <M>(
     .attrs({
       tabindex: "0",
       role: "group",
-      "aria-label": name,
+      "aria-label": `${name}. The arrow keys move the view.`,
+      "data-cable-room": "",
       "data-lit": Option.isSome(pointed)
         ? "pointed"
         : running !== undefined
@@ -425,7 +431,11 @@ export const Stage = <M>(
     .style(frameStyle(frame))
     .on("click", onLeaveAll)
     .onMount(
-      MoveCamera({ frame, whole, closest, isEscort: from !== undefined }).pipe(Mount.map((moved) => onMove(moved)))
+      MoveCamera({ frame, whole, closest, isEscort: from !== undefined }).pipe(
+        Mount.map((seen) =>
+          Seen.guards.Moved(seen) ? onMove(seen.frame) : onSize === undefined ? Component.noop : onSize(seen.size)
+        )
+      )
     )
     .children(
       h.div.class("world").children(

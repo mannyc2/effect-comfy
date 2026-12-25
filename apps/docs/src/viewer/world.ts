@@ -156,7 +156,7 @@ export interface Lighted {
 
 /** Whether a node or a canvas is in a subgraph, however deep. */
 export const isIn = (node: string, subgraph: string): boolean => String.startsWith(node, `${subgraph}:`)
-const isAtOrIn = (level: string, outer: string): boolean => outer === "" || level === outer || isIn(level, outer)
+export const isAtOrIn = (level: string, outer: string): boolean => outer === "" || level === outer || isIn(level, outer)
 
 /**
  * Where someone on a canvas sees what they look at. A value that a subgraph
@@ -218,6 +218,9 @@ export const frameOf = (placed: Placed): Frame => framed(placed, placed.level.bo
 
 /** A node with what is around it, as large as the editor shows it. */
 export const closeUp = ({ node, place }: Found): Frame => framed({ place }, node.box, 90, 1.1)
+
+/** Just the node. */
+export const boxOf = ({ node, place }: Found): Frame => framed({ place }, node.box, 0, 1)
 
 /** The canvas of a subgraph, if it is the node of one. */
 export const canvasIn = (world: World, node: string): Option.Option<Placed> =>

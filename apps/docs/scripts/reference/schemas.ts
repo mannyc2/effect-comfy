@@ -37,16 +37,17 @@ export interface SchemaField extends Typed {
   readonly comment: Option.Option<Comment>
 }
 
+/** One of the values that a union of them can be. */
+interface SchemaCase {
+  readonly name: string
+  readonly comment: Option.Option<Comment>
+  readonly fields: ReadonlyArray<SchemaField>
+}
+
 /** What a schema is made of, for a page to list. */
 export type SchemaBody = Data.TaggedEnum<{
   Fields: { readonly fields: ReadonlyArray<SchemaField> }
-  Cases: {
-    readonly cases: ReadonlyArray<{
-      readonly name: string
-      readonly comment: Option.Option<Comment>
-      readonly fields: ReadonlyArray<SchemaField>
-    }>
-  }
+  Cases: { readonly cases: ReadonlyArray<SchemaCase> }
   Other: { readonly type: Typed }
 }>
 export const SchemaBody = Data.taggedEnum<SchemaBody>()
@@ -374,24 +375,40 @@ export const makeSchemas = Effect.gen(function* () {
     return yield* ofType(node)
   })
 
-  const casesOf = Effect.fnUntraced(function* (cases: ObjectLiteralExpression) {
-    return Array.flatten(
-      yield* Effect.forEach(
-        cases.properties,
-        Effect.fnUntraced(function* (property) {
-          return isPropertyAssignment(property)
-            ? [
-                {
-                  name: property.name.getText(),
-                  comment: commentOn(property),
-                  fields: yield* fieldsOf(property.initializer)
-                }
-              ]
-            : []
-        })
+  // The cases as they are written, or those that a name or a spread stands for.
+  const casesOf: (cases: Expression) => Effect.Effect<ReadonlyArray<SchemaCase>, CompilerError> = Effect.fnUntraced(
+    function* (cases: Expression) {
+      if (isAsExpression(cases)) {
+        return yield* casesOf(cases.expression)
+      }
+      if (isIdentifier(cases) || isPropertyAccessExpression(cases)) {
+        const initializer = yield* initializerOf(cases)
+        return Option.isSome(initializer) ? yield* casesOf(initializer.value) : []
+      }
+      if (!isObjectLiteralExpression(cases)) {
+        return []
+      }
+      return Array.flatten(
+        yield* Effect.forEach(
+          cases.properties,
+          Effect.fnUntraced(function* (property) {
+            if (isSpreadAssignment(property)) {
+              return yield* casesOf(property.expression)
+            }
+            return isPropertyAssignment(property)
+              ? [
+                  {
+                    name: property.name.getText(),
+                    comment: commentOn(property),
+                    fields: yield* fieldsOf(property.initializer)
+                  }
+                ]
+              : []
+          })
+        )
       )
-    )
-  })
+    }
+  )
 
   /** What a schema is made of. */
   const bodyOf: (node: Expression) => Effect.Effect<SchemaBody, CompilerError> = Effect.fnUntraced(function* (
@@ -412,9 +429,17 @@ export const makeSchemas = Effect.gen(function* () {
         if (name === "StructWithRest") {
           return yield* bodyOf(first)
         }
-        if (name === "TaggedUnion" && isObjectLiteralExpression(first)) {
+        if (name === "TaggedUnion") {
           return SchemaBody.Cases({ cases: yield* casesOf(first) })
         }
+      }
+    }
+    // Another name for a schema that has no page: what that one is made of.
+    if (isPropertyAccessExpression(node) && node.expression.getText() !== "Schema") {
+      const [place = Option.none()] = yield* names.ofNodes([node.name])
+      const initializer = Option.isSome(place) ? Option.none() : yield* initializerOf(node.name)
+      if (Option.isSome(initializer)) {
+        return yield* bodyOf(initializer.value)
       }
     }
     return SchemaBody.Other({ type: yield* typeOf(node) })

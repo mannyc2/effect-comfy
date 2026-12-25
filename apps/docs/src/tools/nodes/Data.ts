@@ -1,7 +1,7 @@
 /**
  * What the site knows of ComfyUI's node classes: what each takes and gives, as
  * a drawing and as code, and what the templates connect it with and set it to.
- * `scripts/classes.ts` writes it.
+ * `scripts/nodes/classes.ts` writes it.
  */
 import { Schema } from "effect"
 import { Scene } from "effect-diagram"

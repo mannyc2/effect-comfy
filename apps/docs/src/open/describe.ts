@@ -86,6 +86,7 @@ export const describe = (options: {
   readonly id: string
   /** The name of its file. */
   readonly file: string
+  readonly isOnDisk: boolean
   /** When it was opened, in milliseconds. */
   readonly at: number
   /** The file is a picture that the workflow made. */
@@ -99,7 +100,7 @@ export const describe = (options: {
   readonly size: { readonly width: number; readonly height: number }
   readonly others: Others
 }): RecipePage => {
-  const { at, doc, editor, file, id, isResult, others, size, unknown, workflow } = options
+  const { at, doc, editor, file, id, isOnDisk, isResult, others, size, unknown, workflow } = options
   const models = completed(modelsOf(workflow, editor), others.files)
   const task = taskOf(workflow)
   const family = familyOf(models, others.files)
@@ -146,8 +147,7 @@ export const describe = (options: {
     kin: Array.map(
       Array.filter(Array.take(near, 2), ({ likeness }) => likeness > 0.3),
       ({ recipe: other }) => other.id
-    ),
-    coded: true
+    )
   }
   return {
     recipe,
@@ -168,6 +168,7 @@ export const describe = (options: {
     ...Record.getSomes({ norms: normsOf(others.recipes, Option.getOrUndefined(family)) }),
     opened: {
       file,
+      isOnDisk,
       at,
       isResult,
       ...packsOf(editor, unknown),

@@ -4,12 +4,14 @@ import { AsyncResult } from "effect/reactivity"
 import { Command, Component, Head, Router, UiSchema } from "effect/ui"
 import { Html, HtmlHead } from "effect/ui/html"
 import { DocsRoute, ReferenceRoute } from "../../routes.ts"
-import { Answers } from "../Answers.ts"
-import { isAsked } from "../asked.ts"
+import { Answers, countOf } from "../Answers.ts"
+import { answersTo, isAsked } from "../asked.ts"
 import { Finder, Part } from "../Finder.ts"
 import { Modules } from "../Modules.ts"
+import { Aloud } from "../../ui/Aloud.ts"
 import { alternate } from "../../ui/AsText.ts"
 import { PageTitle } from "../PageTitle.ts"
+import { standing } from "../standing.ts"
 import { GetIndex, GetListing } from "../queries.ts"
 import { Arrive } from "../Arrive.ts"
 
@@ -75,12 +77,19 @@ export const ReferenceNoDeps = Html.component({
         const listing = AsyncResult.value(h.queries.listing)
         return h.div.class("reference").children(
           PageTitle(h, { title: "Reference", href: DocsRoute.Reference.href() }),
+          h.p.class("page-lead").children(standing(index)),
           Finder(h, {
             asked,
             listing,
             version: index.version,
             onAsk: (part, value) => Message.Asked({ part, value })
           }),
+          Aloud(
+            h,
+            isAsked(asked)
+              ? Option.getOrUndefined(Option.map(listing, (all) => countOf(answersTo(all, asked).length)))
+              : undefined
+          ),
           isAsked(asked)
             ? Option.match(listing, {
                 onNone: () =>

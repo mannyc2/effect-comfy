@@ -12,7 +12,7 @@ import type { Line, Token } from "../../data/Doc.ts"
 import { Moving } from "../../diagram/Moving.ts"
 import { Button } from "../../ui/Button.ts"
 import { CodeBlock, CodeToken, lineOf } from "../../ui/Code.ts"
-import { Files } from "../../ui/Files.ts"
+import { Tabs } from "../../ui/Tabs.ts"
 import { Ways } from "../../ui/Ways.ts"
 import { type FormName, forms, Part, sceneOf, turns } from "./draw.ts"
 import { Drawn } from "./Drawn.ts"
@@ -24,6 +24,7 @@ import { Tried, Tries, Way } from "./Tried.ts"
 const Message = UiSchema.TaggedEnum({
   ClickedRun: {},
   Saw: { tried: Tried },
+  Failed: { problem: Schema.String },
   PickedWay: { way: Schema.String },
   OpenedFile: { name: Schema.String },
   /** Someone looks at one of the runs, or no longer. */
@@ -79,6 +80,8 @@ export const CutsNoDeps = Html.component({
     tries: Tries,
     /** The round that is on. */
     live: Schema.optional(Schema.Array(Tried)),
+    /** Why the last round didn't start. */
+    problem: Schema.optional(Schema.String),
     file: Schema.String,
     row: Schema.NullOr(Schema.Int),
     meant: Schema.Array(Part),
@@ -97,9 +100,15 @@ export const CutsNoDeps = Html.component({
   }),
   update: {
     ClickedRun: ($) =>
-      $.evolve({ live: [], row: null }).run(
-        RunCuts.make({ way: $.model.way }).pipe(Command.map((tried) => Message.Saw({ tried })))
+      $.evolve({ live: [], problem: undefined, row: null }).run(
+        RunCuts.make({ way: $.model.way }).pipe(
+          Command.match({
+            onSuccess: (tried) => Message.Saw({ tried }),
+            onFailure: ({ message: problem }) => Message.Failed({ problem })
+          })
+        )
       ),
+    Failed: ($, { problem }) => $.evolve({ live: undefined, problem, version: $.model.version + 1 }),
     Saw: ($, { tried }) => {
       const { live, tries, version, way } = $.model
       if (live === undefined) {
@@ -112,13 +121,15 @@ export const CutsNoDeps = Html.component({
     },
     PickedWay: ($, { way }) =>
       isWay(way)
-        ? $.evolve({ way, live: undefined, row: null, version: $.model.version + 1 }).run(Command.interrupt(RunCuts))
+        ? $.evolve({ way, live: undefined, problem: undefined, row: null, version: $.model.version + 1 }).run(
+            Command.interrupt(RunCuts)
+          )
         : $.model,
     OpenedFile: ($, { name }) => $.evolve({ file: name }),
     Pointed: ($, { row }) => ($.model.live === undefined ? $.evolve({ row, version: $.model.version + 1 }) : $.model),
     Meant: ($, { parts }) => $.evolve({ meant: parts, version: $.model.version + 1 })
   },
-  view: (h, { file, live, meant, row, tries: kept, version, way }) => {
+  view: (h, { file, live, meant, problem, row, tries: kept, version, way }) => {
     const { programs, test } = h.props.drawn
     const isRunning = live !== undefined
     const tries = live ?? kept[way]
@@ -199,17 +210,20 @@ export const CutsNoDeps = Html.component({
 
     return h.div.class("cuts").children(
       h.div.class("cuts-code").children(
-        Files(h, {
+        Tabs(h, {
           key: "files",
-          open: file,
-          files: [
+          name: "Files",
+          look: "box",
+          value: file,
+          tabs: [
             {
+              value: "paint.test.ts",
               name: "paint.test.ts",
               body: h.pre.class("code").children(h.code.children(Array.map(test.lines, (line) => Test(line))))
             },
-            { name: "paint.ts", body: CodeBlock(h, programs[way]) }
+            { value: "paint.ts", name: "paint.ts", body: CodeBlock(h, programs[way]) }
           ],
-          onOpen: (name) => Message.OpenedFile({ name })
+          onPick: (name) => Message.OpenedFile({ name })
         })
       ),
       h.div.class("cuts-does").children(
@@ -239,8 +253,13 @@ export const CutsNoDeps = Html.component({
                   ? `Run ${Math.min(tries.length + 1, moments.length)} of ${moments.length}`
                   : row !== null && Option.isSome(pointed)
                     ? cameOf(way, pointed.value)
-                    : resultOf(tries)
+                    : (problem ?? resultOf(tries))
               )
+          ),
+        h.p
+          .class("honest")
+          .children(
+            "The test shown is the one for effect-comfy. The script gets the same cuts and the same two checks from a test of its own, and vitest runs neither here."
           )
       )
     )

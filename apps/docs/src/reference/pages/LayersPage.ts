@@ -50,7 +50,7 @@ export const LayersNoDeps = Html.component({
         h.div.class("layers").children(
           PageTitle(h, { title: "Layers", href: DocsRoute.Layers.href() }),
           h.p
-            .class("layers-lead")
+            .class("page-lead")
             .children(
               "A program says which services it needs, and a layer gives them. Many layers need others in turn."
             ),

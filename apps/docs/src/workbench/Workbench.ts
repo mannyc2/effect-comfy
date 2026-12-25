@@ -2,9 +2,9 @@
  * A workflow to work on: its code and its graph, the values you set in it, and
  * what it makes when you run it. Around that, each page has words of its own.
  */
-import { Array, Option, Record, Schema } from "effect"
+import { Array, Equal, Option, Record, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { Command, UiSchema, type View } from "effect/ui"
+import { Command, Component, UiSchema, type View } from "effect/ui"
 import { Html, HtmlCommand } from "effect/ui/html"
 import type { ApiWorkflow } from "effect-comfy/workflow"
 import { AskForYours, type Chosen, gpuFor, Machine, yoursIn } from "../app/Machine.ts"
@@ -29,14 +29,18 @@ import { endOf, Moment, rateOf, type Recording, recordingOf, type Turn, turnOf }
 import { begin, broken, heard, Made, madeWith, movedTo, paceOf, replayed, Run } from "../run/Run.ts"
 import { RunWorkflow } from "../run/Runner.ts"
 import { type Named, Strip } from "../run/Strip.ts"
+import { waitOf } from "../run/waiting.ts"
+import { Aloud } from "../ui/Aloud.ts"
+import { Button } from "../ui/Button.ts"
+import { Notice } from "../ui/Notice.ts"
 import { SaveFile } from "../ui/SaveFile.ts"
-import { type About, ValueCard } from "../value/Card.ts"
-import { jsonOf } from "../value/json.ts"
+import { type About, CardRef, ValueCard } from "../value/Card.ts"
 import { stepped } from "../value/step.ts"
 import { RollSeed } from "../value/RollSeed.ts"
 import { all as whole, Look, Viewer, Words } from "../viewer/Viewer.ts"
 import { find, inputOf, together, worldOf } from "../viewer/world.ts"
 import { remarksOf, remarksOn } from "./remarks.ts"
+import { sayingOf } from "./saying.ts"
 
 const Message = UiSchema.TaggedEnum({
   /** The page is up, and shows what the workflow makes. */
@@ -76,7 +80,9 @@ const Message = UiSchema.TaggedEnum({
   Drew: { doc: Doc },
   /** Its nodes are somewhere else than they were, and the page is ready to show how they get there. */
   Departed: { doc: Doc },
-  FailedDraw: {}
+  FailedDraw: { reason: Schema.String },
+  /** Someone wants it to be tried once more. */
+  RequestedDraw: {}
 })
 
 const namesOf = lastOf((doc: Doc): ReadonlyArray<Named> =>
@@ -156,7 +162,7 @@ interface State {
 const clockOf = (page: RecipePage, { changes, ran, run }: State, gpu: Gpu) => {
   const setup = setupOf(page, changes)
   // Without a change, someone who asks for a run wants to see all of it.
-  const isAgain = ran !== null && jsonOf(ran) !== jsonOf(changes)
+  const isAgain = ran !== null && !Equal.equals(ran, changes)
   const kept = isAgain ? keptOf(setupOf(page, ran).workflow, setup.workflow) : nothing
   const recording: Recording = run?.recording ?? recordingFor(setup.takes, setup.cost, gpu, kept)
   return { setup, recording }
@@ -224,6 +230,8 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
       changes: Changes,
       /** The workflow drawn with that. Until it is, the page shows the last one. */
       drawn: Schema.NullOr(Doc),
+      /** Why it couldn't be drawn as it is set now. */
+      undrawn: Schema.NullOr(Schema.String),
       arrangement: Arrangement,
       words: Schema.NullOr(Words),
       /** The file that someone asked for: it takes a moment, and can't have every value. */
@@ -258,6 +266,7 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
         look: whole,
         changes: none,
         drawn: null,
+        undrawn: null,
         arrangement: $.props.doc.arrangement,
         words: null,
         file: null,
@@ -289,14 +298,22 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
       }
       const draw = (next: { readonly changes: Changes; readonly arrangement: Arrangement }) =>
         Reopen.make({ id: recipe.id, ...next }).pipe(
-          Command.match({ onSuccess: (drawn) => Message.Drew({ doc: drawn }), onFailure: () => Message.FailedDraw() })
+          Command.match({
+            onSuccess: (drawn) => Message.Drew({ doc: drawn }),
+            onFailure: ({ message: reason }) => Message.FailedDraw({ reason })
+          })
         )
       const arrange = (next: Arrangement) =>
         Record.isEmptyRecord(changes) && next === doc.arrangement
           ? $.evolve({ arrangement: next, ...show(doc) }).run(Command.interrupt(Reopen))
-          : $.evolve({ arrangement: next }).run(draw({ changes, arrangement: next }))
+          : $.evolve({ arrangement: next, undrawn: null }).run(draw({ changes, arrangement: next }))
+      /** Without the run that was there. One that still goes on is stopped with it. */
+      const stopped = { run: null, watched: false }
       const set = (next: Changes) => {
-        const step = $.evolve({ changes: next, words: null, file: null, run: null, watched: false }).run(
+        if (Equal.equals(next, changes)) {
+          return $.evolve({})
+        }
+        const step = $.evolve({ ...stopped, changes: next, undrawn: null, words: null, file: null }).run(
           Command.interrupt(RunWorkflow)
         )
         return Record.isEmptyRecord(next) && arrangement === doc.arrangement
@@ -343,7 +360,7 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
           return next.chosen?.input === undefined ? step : step.run(WarmUp.make({ id: recipe.id }).pipe(Command.asNoop))
         },
         // What ran somewhere else says nothing of a run here, and another ComfyUI has kept none of it.
-        ChangedMachine: () => $.evolve({ run: null, watched: false, ran: null }).run(Command.interrupt(RunWorkflow)),
+        ChangedMachine: () => $.evolve({ ...stopped, ran: null }).run(Command.interrupt(RunWorkflow)),
         RequestedConnect: () => $.run(AskForYours.make({ open: true }).pipe(Command.asNoop)),
         RequestedRun: () => runIt(),
         RequestedPlay: () =>
@@ -352,7 +369,7 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
             : $.evolve({ look: { ...look, moved: null }, run: replayed(run), watched: true }),
         RequestedPause: () =>
           run?.mode === "live"
-            ? $.evolve({ run: null, watched: false }).run(Command.interrupt(RunWorkflow))
+            ? $.evolve(stopped).run(Command.interrupt(RunWorkflow))
             : $.evolve({ run: run === null ? null : { ...run, mode: "still" } }),
         Reached: ({ moment }) => {
           const { recording } = clockOf($.props, $.model, gpu)
@@ -363,27 +380,22 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
           if (run === null) {
             return $.model
           }
-          const text = jsonOf(changes)
-          const before = Option.getOrElse(madeWith(made, text), (): Made => ({
-            changes: text,
-            href: null,
-            by: "recipe",
-            took: null,
-            kept: 0,
-            file: null
-          }))
+          const next = heard(run, event)
+          const step = $.evolve({ run: next })
+          // What someone else made with the same values is no picture of this run.
+          const before = Option.getOrElse(
+            Option.filter(madeWith(made, changes), ({ by }) => by === next.by),
+            (): Made => ({ changes, href: null, by: next.by, took: null, kept: 0, file: null })
+          )
           const others = Array.filter(made, (each) => each !== before)
-          const next = $.evolve({ run: heard(run, event) })
-          return Heard.guards.Queued(event)
-            ? next.evolve({ made: [{ ...before, by: event.by, took: null, file: null }, ...others] })
-            : Heard.guards.Executed(event) && event.file !== undefined
-              ? next.evolve({ made: [{ ...before, href: event.href ?? null, file: event.file }, ...others] })
-              : Heard.guards.Succeeded(event)
-                ? next.evolve({
-                    ran: changes,
-                    made: [{ ...before, took: event.at ?? null, kept: run.recording.kept.length }, ...others]
-                  })
-                : next
+          return Heard.guards.Executed(event) && event.file !== undefined
+            ? step.evolve({ made: [{ ...before, href: event.href ?? null, file: event.file, took: null }, ...others] })
+            : Heard.guards.Succeeded(event)
+              ? step.evolve({
+                  ran: changes,
+                  made: [{ ...before, took: event.at ?? null, kept: run.recording.kept.length }, ...others]
+                })
+              : step
         },
         Broke: ({ error }) => (run === null ? $.model : $.evolve({ run: broken(run, error) })),
         SetValue: ({ keys, value }) => set(withValue(changes, workflowOf(doc), keys, value)),
@@ -406,7 +418,9 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
               withValue(all, workflowOf(doc), together(worldOf(doc), { node: of.node, input: of.key }), value)
             )
           ),
-        ResetValue: ({ keys }) => set(without(changes, keys)),
+        ResetValue: ({ keys }) =>
+          // The button is gone, and with it the focus.
+          set(without(changes, keys)).run(HtmlCommand.focus(CardRef, () => Component.noop, { preventScroll: true })),
         ResetAll: () => set(none),
         RequestedSeed: ({ keys }) =>
           $.run(RollSeed.make().pipe(Command.map((value) => Message.SetValue({ keys, value })))),
@@ -422,7 +436,7 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
           ),
         WroteFile: ({ editor }) =>
           $.evolve({ file: null }).run(
-            SaveFile.make(fileOf({ id: recipe.id, file: $.props.opened?.file, arrangement, editor }))
+            SaveFile.make(fileOf({ id: recipe.id, file: $.props.opened?.file, changes, arrangement }, editor))
           ),
         FailedToWrite: () => $.evolve({ file: "refused" }),
         PointedAtWords: ({ words }) => $.evolve({ words }),
@@ -433,11 +447,12 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
             : $.run(WaitForPage.make().pipe(Command.map(() => Message.Departed({ doc: next })))),
         Departed: ({ doc: next }) => (next.arrangement === arrangement ? $.evolve(show(next)) : $.model),
         // It stays as it is drawn, and the switch says so.
-        FailedDraw: () => $.evolve({ arrangement: ($.model.drawn ?? doc).arrangement })
+        FailedDraw: ({ reason }) => $.evolve({ arrangement: ($.model.drawn ?? doc).arrangement, undrawn: reason }),
+        RequestedDraw: () => $.evolve({ undrawn: null }).run(draw({ changes, arrangement }))
       })
     },
     view: (h, model) => {
-      const { arrangement, changes, drawn, file, look, made, ran, run, travel, watched, words } = model
+      const { arrangement, changes, drawn, file, look, made, ran, run, travel, undrawn, watched, words } = model
       const { doc: own, near, recipe } = h.props
       const doc = drawn ?? own
       const gpu = gpuFor(h.reads.machine)
@@ -450,7 +465,7 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
       const findings = remarksOf(h.props, doc, setup)
       const all = allFindings(findings, lacking)
       const mode = run?.mode ?? "still"
-      const latest = madeWith(made, jsonOf(changes))
+      const latest = madeWith(made, changes)
       const picture = Option.getOrUndefined(Option.flatMap(latest, ({ href }) => Option.fromNullOr(href)))
       const isStale = !Record.isEmptyRecord(changes) && picture === undefined
       const bench: Bench = {
@@ -476,6 +491,14 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
           )
         )
       }
+      const trouble =
+        undrawn !== null &&
+        Notice(h, {
+          weight: "wrong",
+          title: "The code and the graph are as they were",
+          words: undrawn,
+          actions: [Button(h, { look: "outline", small: true, onPress: Message.RequestedDraw() }).children("Try again")]
+        }).attr("role", "alert")
       return Viewer(h, {
         props: {
           title: recipe.title,
@@ -506,7 +529,12 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
           RequestedSteps: ({ by, of }) => Message.SteppedValue({ by, of })
         },
         slots: {
-          lead: options.lead(h, bench),
+          // It goes where someone set a value, if that is open.
+          lead: [
+            options.lead(h, bench),
+            Option.isNone(about) && trouble,
+            Aloud(h, sayingOf({ run, changes, ran, made: latest }))
+          ],
           help:
             run?.broke === undefined || run.broke === null
               ? null
@@ -516,12 +544,13 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
             Option.map(about, ({ keys, ...rest }) =>
               ValueCard(
                 h,
-                { ...rest, remarks: remarksOn(all, keys) },
+                { ...rest, trouble, remarks: remarksOn(all, keys) },
                 {
                   onSet: (value) => Message.SetValue({ keys, value }),
                   onSetAll: (values) => ask.setAll(values),
                   onReset: Message.ResetValue({ keys }),
                   onRoll: Message.RequestedSeed({ keys }),
+                  onLeave: Message.Looked({ look: { ...look, chosen: null, moved: null } }),
                   onGo: (node) => Message.Looked({ look: { chosen: { node }, level: "", moved: null } })
                 }
               )
@@ -535,6 +564,7 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
               names: namesOf(doc),
               mode,
               now: run?.moment ?? endOf(recording),
+              waits: waitOf(run, setup.takes),
               broke: isBroken(run)
             },
             onEmit: {
