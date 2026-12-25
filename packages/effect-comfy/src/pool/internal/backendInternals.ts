@@ -73,7 +73,8 @@ export interface BackendInternals {
    * another call through this pool copies it there, until `settled` says
    * the backend holds it or the other call lets go. This is what keeps
    * writes that need the same upload on the same backend from copying it
-   * twice, which would rewrite the file under a run already reading it.
+   * twice, which would rewrite the file under a run already reading it. An
+   * upload holds it too, for the backend it goes to and for its name.
    */
   readonly copyGate: CopyGate
 }

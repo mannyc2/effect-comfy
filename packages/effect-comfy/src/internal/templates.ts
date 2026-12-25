@@ -46,7 +46,7 @@ import { ObjectInfo } from "../workflow/NodeSpec.ts"
 import * as EditorWorkflow from "../workflow/EditorWorkflow.ts"
 import * as NodeSpec from "../workflow/NodeSpec.ts"
 import * as Template from "../workflow/Template.ts"
-import { Files } from "./files.ts"
+import { Files, StoreUpload } from "./files.ts"
 import { ComfyHttp, pathPart } from "./http.ts"
 import { Prompts } from "./prompts.ts"
 import * as Wire from "./wire.ts"
@@ -355,6 +355,7 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | 
           const workflow = Record.isEmptyReadonlyRecord(uploads)
             ? Effect.succeed(applied)
             : Effect.gen(function* () {
+                const store = yield* StoreUpload
                 const uploaded = yield* connection.reactivity.withBatch(
                   Effect.all(
                     Record.map(uploads, (upload) =>
@@ -364,8 +365,11 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | 
                           ComfyRpcs.ReactivityKeys.assets,
                           ComfyRpcs.ReactivityKeys.assetTags
                         ],
-                        Effect.map(files.upload({ image: upload.bytes, filename: upload.filename }), (answer) =>
-                          filePath(answer)
+                        Effect.map(
+                          store({ image: upload.bytes, filename: upload.filename }, (filename) =>
+                            files.upload({ image: upload.bytes, filename })
+                          ),
+                          (answer) => filePath(answer)
                         )
                       )
                     ),

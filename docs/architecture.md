@@ -397,7 +397,24 @@ and opt-in `healthEndpoints` on `ComfyHost`):
       Outputs and temp files are never copied, since each backend numbers its own outputs from 1 and a copy
       would replace one of them: a write loading outputs the pool knows of is offered to the router only among
       the backends holding all of them.
-    - Limits: the directory cannot tell when a backend's disk was wiped under the same id, so it may skip a
+    - So one output name can be a different picture on each backend. Every answer that lists outputs (run
+      events, history, jobs, `Events`) names the backend on each file, `ImageRef.backend`
+      (`internal/fileOrigins.ts`), and `GetImage`, `GetImageStream`, `UploadMask` and the host's
+      `/images/:filename?backend=` read it there. For a ref without one, the directory keeps every backend that
+      made a file of the name, and with no record the pool asks them all; when there are several, the call
+      fails with `BackendRequired`, which carries the `file`, rather than give one of them. A workflow names an
+      output as text (`ComfyUI_00001_.png [output]`), where no backend fits, so a run that loads such a name
+      fails the same way unless it is pinned. Under shared storage a name is one file, and `backend` is ignored.
+    - An upload's name is one file in the whole pool (`internal/uploadNames.ts`). ComfyUI stores a different
+      file under a free name (`photo (1).png`) unless told to overwrite, but sees only its own folder. So an
+      upload without `overwrite` goes first to a backend that has a file of its name, which compares the two;
+      sent to any other (pinned, a mask, a `RunTemplate`'s, or no holder takes work), the pool compares its
+      bytes with the holder's file, and picks a name nobody in the pool has when they differ. Uploads that may
+      end up with one name are stored one at a time.
+    - Limits: the pool keeps apart the uploads it knows of, so not from a file that reached a backend another
+      way, or before a restart with the in-memory directory: a copy replaces such a file of the same name
+      (`ComfyUploads` names a file after its bytes, which avoids this). The directory cannot tell when a
+      backend's disk was wiped under the same id, so it may skip a
       copy the backend needs (ComfyUI then reports the file missing); a re-upload under the same name on the
       same backend during a copy is not seen; an artifact entry 0.0.3 persisted with one backend is dropped
       when `layerKeyValueStore` hydrates.
