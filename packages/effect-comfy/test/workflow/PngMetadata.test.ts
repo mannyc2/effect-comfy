@@ -106,6 +106,26 @@ describe("PngMetadata", () => {
     })
   )
 
+  // ComfyUI v0.48.0: `IsChangedCache.get` (execution.py) sets a node's
+  // `is_changed` to what its class gives, or `NaN` when that fails, in the
+  // prompt that SaveImage writes with `json.dumps`.
+  it.effect("reads the workflow of an image made with a node that has to run each time", () =>
+    Effect.gen(function* () {
+      const inputs = String.raw`"inputs": {"text": "NaN, \"-Infinity\" \\", "scale": -Infinity, "seed": 1}`
+      const image = png(
+        pngText(
+          "prompt",
+          `{"1": {${inputs}, "class_type": "Random", "is_changed": [NaN]}, "2": {${inputs}, "class_type": "Broken", "is_changed": NaN}}`
+        )
+      )
+      const read = { text: 'NaN, "-Infinity" \\', scale: null, seed: 1 }
+      assert.deepStrictEqual(yield* PngMetadata.workflow(image), {
+        "1": { inputs: read, class_type: "Random" },
+        "2": { inputs: read, class_type: "Broken" }
+      })
+    })
+  )
+
   it.effect("says why it cannot read a file", () =>
     Effect.gen(function* () {
       const notPng = yield* Effect.flip(PngMetadata.workflow(new TextEncoder().encode("GIF89a")))
