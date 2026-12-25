@@ -1,0 +1,335 @@
+/*
+ * A guide: its words in steps, and beside them what the step is about. What
+ * is beside is under each step's words instead, where the window is narrow or
+ * where no script can follow the reading.
+ */
+.guide {
+  display: grid;
+  grid-template-columns: minmax(0, var(--measure));
+  justify-content: center;
+  padding: 1.5rem var(--gutter) 4rem;
+}
+:is(.guide, .guide-steps) > * {
+  min-width: 0;
+}
+.guide-summary {
+  margin: 0.75rem 0 1.25rem;
+  font-size: var(--lead);
+  line-height: 1.5;
+}
+.rail,
+.guide-beside {
+  display: none;
+}
+
+.step {
+  margin-top: 3.25rem;
+}
+:is(.step, .rest) {
+  scroll-margin-top: 1rem;
+  /* A link to it gives it the focus, for the next Tab to go on from there. */
+  outline: none;
+}
+:is(.step, .rest) > h2 {
+  margin-bottom: 0.8rem;
+  font-size: 1.5rem;
+}
+.step-exhibit {
+  margin-top: 1.4rem;
+}
+/* A way across for someone who goes by keyboard, and who else would first pass all other steps. */
+.across {
+  display: none;
+}
+/* A piece of code whose lines light up when someone points at it. */
+.means {
+  margin: 0 -0.1em;
+  padding: 0.1em 0.25em;
+  border-radius: 0.25rem;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+
+/* What comes after the last program: its heading on the left where there is room, and the rest beside it. */
+.rest {
+  margin-top: 3.25rem;
+}
+.rest-words {
+  display: grid;
+  gap: 1.25rem;
+}
+.rest-words .prose > :is(p, ul, ol) {
+  max-width: var(--measure);
+}
+.troubles > div {
+  display: grid;
+  gap: 0.3rem 2rem;
+  padding: 0.9rem 0;
+  border-bottom: 1px solid var(--edge);
+}
+.troubles > div:first-child {
+  padding-top: 0.2rem;
+}
+.troubles dt {
+  font-weight: 700;
+  line-height: 1.4;
+}
+.troubles dd {
+  margin: 0;
+}
+
+.guide-next ul {
+  gap: 0.25rem;
+  margin: -0.7rem -0.8rem 0;
+  padding: 0;
+  list-style: none;
+}
+.guide-next a {
+  display: grid;
+  gap: 0.1rem;
+  padding: 0.7rem 0.8rem;
+  border-radius: var(--radius);
+  color: var(--soft);
+  text-decoration: none;
+}
+.guide-next a:hover {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.guide-next strong {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.terminal {
+  padding: 0.6rem 0;
+  border-radius: var(--radius-large);
+  background: color-mix(in srgb, var(--ink) 5%, var(--paper));
+}
+.terminal-turn {
+  padding: 0.5rem 0;
+}
+.terminal-asked {
+  position: relative;
+  padding: 0 3.25rem 0 1.25rem;
+}
+.terminal-asked .code {
+  font-weight: 600;
+}
+.terminal-asked .line::before {
+  content: "$ ";
+  color: var(--soft);
+  font-weight: 400;
+}
+.terminal-word {
+  display: inline-block;
+  max-width: 100%;
+  text-indent: 0;
+}
+.terminal-asked .sample-copy {
+  top: -0.4rem;
+  right: 0.6rem;
+}
+.terminal-output {
+  margin-top: 0.4rem;
+  padding: 0 1.25rem;
+  color: var(--soft);
+}
+.terminal-line {
+  display: block;
+}
+.terminal-line.is-error {
+  color: var(--wrong);
+}
+.terminal-file {
+  position: relative;
+  margin: 0.5rem 0.6rem;
+  padding: 0.65rem;
+  border-radius: var(--radius);
+  background: light-dark(var(--raised), var(--paper));
+}
+.terminal-file > p {
+  margin-bottom: 0.4rem;
+  color: var(--soft);
+  font-size: var(--small);
+}
+
+/* What a program leaves behind: what it printed, and its pictures as large as they fit. */
+.result {
+  display: grid;
+  gap: 0.9rem;
+}
+.result-pictures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 0.9rem;
+}
+.result-pictures img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: var(--radius-large);
+}
+.result-pictures figcaption {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-top: 0.4rem;
+  color: var(--soft);
+  font-size: var(--small);
+}
+.result-again {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.1rem 0.4rem;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: opacity 0.2s;
+}
+.result-again:hover {
+  color: var(--ink);
+}
+.result-again.is-playing:not(:focus-visible) {
+  opacity: 0;
+}
+.result-again .icon {
+  width: 0.95rem;
+  height: 0.95rem;
+}
+@media (scripting: none) {
+  .guide :is(.sample-copy, .result-again) {
+    display: none;
+  }
+}
+/* Pieces of code on their own, one under the other. */
+.samples {
+  display: grid;
+  gap: 1rem;
+}
+
+@media (min-width: 62rem) and (scripting: enabled) {
+  .guide {
+    grid-template-columns: minmax(0, 25rem) minmax(0, 46rem);
+    column-gap: clamp(2.25rem, 4vw, 3.5rem);
+    padding-bottom: 0;
+  }
+  /* Someone who goes to a short step has it over the line that `Reading.ts` looks at, not the next one. */
+  .guide-words > .step {
+    min-height: calc(40dvh - 8.5rem);
+    /* Its heading is level with the name of the file beside it. */
+    scroll-margin-top: -0.5rem;
+  }
+  /* What is beside the last step stays in view for as long as someone reads it. */
+  .guide-words > .step:last-child {
+    min-height: calc(100dvh - var(--top) - 2rem);
+  }
+  :is(.guide-steps, .guide-rest, .rest) {
+    display: grid;
+    grid-column: -3 / -1;
+    grid-template-columns: subgrid;
+  }
+  .guide-rest {
+    padding-bottom: 6rem;
+  }
+  .rest {
+    margin-top: 0;
+    padding-top: 3.25rem;
+    scroll-margin-top: -3.75rem;
+  }
+  .troubles > div {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  }
+  .step-exhibit {
+    display: none;
+  }
+  .guide-beside {
+    position: sticky;
+    top: calc(var(--top) + 0.75rem);
+    display: flex;
+    flex-direction: column;
+    height: calc(100dvh - var(--top) - 2rem);
+  }
+  .guide-beside > * {
+    display: flex;
+    flex-direction: column;
+    max-height: 100%;
+  }
+  .guide-words > .step {
+    position: relative;
+  }
+  .across {
+    position: absolute;
+    bottom: -2.6rem;
+    left: 0;
+    display: block;
+    clip-path: inset(50%);
+  }
+  .guide-beside > .across {
+    right: 0.7rem;
+    bottom: 0.5rem;
+    left: auto;
+    background: var(--paper);
+  }
+  .across:has(:focus-visible) {
+    clip-path: none;
+  }
+  .guide-beside :is(.program-code, .terminal, .samples) {
+    overflow-y: auto;
+  }
+  /* The whole of each picture, on a window that is wider than high too. */
+  .guide-beside .result-pictures {
+    max-width: calc((100dvh - var(--top) - 10rem) * var(--pictures));
+  }
+}
+@media (min-width: 88rem) and (scripting: enabled) {
+  .guide {
+    grid-template-columns: 11.5rem minmax(0, 25rem) minmax(0, 44rem);
+  }
+  .rail {
+    position: sticky;
+    top: calc(var(--top) + 0.75rem);
+    display: grid;
+    grid-row: 1 / span 2;
+    align-content: start;
+    align-self: start;
+    gap: 1.5rem;
+    max-height: calc(100dvh - var(--top) - 1rem);
+    padding-bottom: 2rem;
+    overflow-y: auto;
+    font-size: var(--note);
+    line-height: 1.35;
+  }
+}
+.rail h2 {
+  color: var(--soft);
+  font-size: var(--small);
+  font-weight: 700;
+  letter-spacing: 0;
+}
+.rail ul {
+  display: grid;
+  margin-top: 0.3rem;
+  padding: 0;
+  list-style: none;
+}
+.rail a {
+  display: block;
+  padding: 0.28rem 0;
+  color: var(--soft);
+  text-decoration: none;
+}
+.rail a:is(:hover, [aria-current], .is-read) {
+  color: var(--ink);
+}
+.rail a[aria-current] {
+  font-weight: 650;
+}
+.rail .rail-steps {
+  margin: 0.15rem 0 0.5rem;
+  padding-left: 0.8rem;
+  border-left: 1.5px solid var(--edge);
+  font-size: var(--small);
+}

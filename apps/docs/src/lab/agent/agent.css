@@ -1,0 +1,201 @@
+.agent {
+  display: grid;
+  gap: 1.75rem;
+}
+/* It goes to the page's edge, and what is beyond the last nodes goes on past it. */
+.agent-canvas {
+  display: grid;
+  align-content: center;
+  margin-inline: calc(-1 * var(--gutter));
+  padding: 2.25rem var(--gutter);
+  overflow: hidden;
+  container-type: inline-size;
+}
+.agent-board {
+  position: relative;
+  aspect-ratio: var(--w) / var(--h);
+  container-type: inline-size;
+}
+.agent-board.is-wide {
+  display: none;
+}
+.agent-board .moving,
+.agent-board .moving svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+/* The tool is ours, so it is a card of the page's own paper. Its size is in units of the drawing. */
+.agent-tool {
+  --u: calc(100cqw / var(--w));
+  position: absolute;
+  left: calc(var(--x) * var(--u));
+  top: calc(var(--y) * var(--u));
+  width: calc(var(--width) * var(--u));
+  padding-bottom: calc(8 * var(--u));
+  border-radius: calc(11 * var(--u));
+  background: #ecedf0;
+  color: #1b1b1f;
+  font-size: calc(16 * var(--u));
+  line-height: 1.2;
+  --ink: #1b1b1f;
+  --raised: #fafbfc;
+  --strong-edge: #7d808a;
+}
+.agent-tool-name {
+  display: flex;
+  align-items: center;
+  height: calc(var(--top) * var(--u));
+  padding-inline: calc(16 * var(--u));
+  font-size: calc(19 * var(--u));
+  font-weight: 750;
+}
+.agent-tool-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: calc(var(--row) * var(--u));
+  padding-inline: calc(16 * var(--u));
+}
+.agent-tool-row .onoff {
+  flex: 1;
+  gap: calc(10 * var(--u));
+  min-height: calc(var(--row) * var(--u));
+}
+.agent-tool-row .onoff-track {
+  width: calc(36 * var(--u));
+  height: calc(22 * var(--u));
+  padding: calc(3 * var(--u));
+}
+.agent-tool-row .onoff-thumb {
+  width: calc(16 * var(--u));
+  height: calc(16 * var(--u));
+}
+.agent-tool-row .onoff-track[data-checked] .onoff-thumb {
+  transform: translateX(calc(14 * var(--u)));
+}
+/* Where its wire starts. */
+.agent-tool-row::after {
+  content: "";
+  position: absolute;
+  right: calc(-6 * var(--u));
+  width: calc(12 * var(--u));
+  height: calc(12 * var(--u));
+  border: calc(2.5 * var(--u)) solid #1b1b1b;
+  border-radius: 50%;
+  background: #7d808a;
+}
+.agent-tool-row.is-on::after {
+  background: #ecedf0;
+}
+
+.agent-code .code {
+  padding-right: 1rem;
+}
+
+.agent-talk {
+  display: grid;
+  gap: 2rem;
+}
+.agent-asks,
+.agent-call,
+.agent-answer {
+  display: grid;
+  gap: 0.75rem;
+  align-content: start;
+  justify-items: start;
+  min-width: 0;
+}
+.agent-asks .ways,
+.agent-call .code,
+.agent-progress {
+  width: 100%;
+}
+.agent-call .code {
+  min-height: calc(6 * 1.4rem);
+}
+.agent-progress {
+  display: grid;
+  gap: 0.5rem;
+  max-width: 24rem;
+  color: var(--soft);
+  font-size: var(--small);
+  font-variant-numeric: tabular-nums;
+}
+.agent-bar {
+  height: 0.375rem;
+  border-radius: 1rem;
+  background: linear-gradient(var(--ink), var(--ink)) no-repeat 0 / calc(var(--done) * 100%) 100%
+    color-mix(in srgb, var(--ink) 14%, transparent);
+}
+.agent-picture {
+  height: 15rem;
+  max-width: 100%;
+  aspect-ratio: var(--shape);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  overflow: hidden;
+}
+.agent-picture img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.agent .honest {
+  margin: 0;
+}
+@media (min-width: 40rem) {
+  .agent-board.is-wide {
+    display: block;
+  }
+  .agent-board.is-narrow {
+    display: none;
+  }
+  .agent-talk {
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  }
+  .agent-asks {
+    grid-row: span 2;
+  }
+}
+/* The words and the code go beside the canvas, so all of it is in one grid. */
+@media (min-width: 76rem) {
+  .part:has(.agent) {
+    --side: max(var(--gutter), calc((100vw - 84rem) / 2 + var(--gutter)));
+    grid-template:
+      "words canvas" auto
+      "code canvas" 1fr
+      "talk talk" auto
+      "honest honest" auto / minmax(0, 29rem) minmax(0, 1fr);
+    gap: 1.75rem 3rem;
+  }
+  .part-words:has(+ .part-figure > .agent) {
+    grid-area: words;
+  }
+  .part-figure:has(> .agent),
+  .agent {
+    display: contents;
+  }
+  .agent-code {
+    grid-area: code;
+    min-height: 28.5rem;
+  }
+  .agent-canvas {
+    grid-area: canvas;
+    margin-inline: 0 calc(-1 * var(--side));
+    padding: 2.25rem var(--side) 2.25rem 2rem;
+  }
+  .agent-talk {
+    grid-area: talk;
+    grid-template-columns: minmax(0, 29rem) minmax(0, 1fr) 22.5rem;
+    gap: 3rem;
+  }
+  .agent-asks {
+    grid-row: auto;
+  }
+  .agent .honest {
+    grid-area: honest;
+  }
+}

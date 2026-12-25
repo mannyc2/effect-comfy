@@ -749,6 +749,10 @@ export const layerWithoutReactivity = (
   )
 
 /**
+ * Reaches the ComfyUI at `baseUrl`, by HTTP and by one WebSocket. The
+ * WebSocket opens on the first `events` call, and again when it drops, on the
+ * `reconnect` schedule.
+ *
  * Dies with `InvalidOption` when `connectTimeout`, `checkAfter`,
  * `unreachableAfter` or `closeAfter` is not a finite duration longer than zero, `probeAfter`
  * is neither that nor `false`, or `checkAfter` is not shorter than

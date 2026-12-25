@@ -1,0 +1,55 @@
+.fold > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: var(--control-small);
+  border-radius: var(--radius-small);
+  color: var(--soft);
+  cursor: pointer;
+  list-style: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.fold > summary::-webkit-details-marker {
+  display: none;
+}
+.fold > summary:hover,
+.fold[open] > summary {
+  color: var(--ink);
+}
+.fold > summary > .icon {
+  width: 1rem;
+  height: 1rem;
+  stroke-width: 2;
+}
+.fold[open] > summary > .icon {
+  rotate: 180deg;
+}
+.fold-content {
+  padding-top: 0.35rem;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fold > summary {
+    transition: color var(--quick);
+  }
+  .fold > summary > .icon {
+    transition: rotate 0.2s var(--ease);
+  }
+  .fold {
+    interpolate-size: allow-keywords;
+  }
+  .fold::details-content {
+    block-size: 0;
+    overflow: clip;
+    /* The ring of what is focused in it goes past its edge. */
+    overflow-clip-margin: 6px;
+    opacity: 0;
+    transition:
+      block-size 0.24s var(--ease),
+      opacity 0.2s,
+      content-visibility 0.24s allow-discrete;
+  }
+  .fold[open]::details-content {
+    block-size: auto;
+    opacity: 1;
+  }
+}

@@ -1,0 +1,72 @@
+/*
+ * From one page to another. The canvas stays the canvas, wherever a page has
+ * it, and a picture goes to where the next page shows it: into the node that
+ * made it.
+ */
+:root:active-view-transition-type(page) {
+  & :is(.viewer > .table, .surface > .field, .drops-canvas:not(.is-held)) {
+    view-transition-name: canvas;
+  }
+  /* What waits for a file is over all of the page. */
+  & .site:has(.drops-canvas) :is(.viewer > .table, .surface > .field) {
+    view-transition-name: none;
+  }
+  & :is(.level > .made-picture > .made, .level > div > .made, .drop-picture, [data-leaving], [data-arriving] img) {
+    view-transition-name: made;
+  }
+  & .site:is(:has([data-leaving]), :has(.drop-picture)) .level .made {
+    view-transition-name: none;
+  }
+}
+/* Words never lie over other words: the old ones go, and then the new ones come. */
+::view-transition {
+  background: var(--paper);
+}
+::view-transition-old(root) {
+  animation: page-goes 0.09s linear both;
+}
+::view-transition-new(root) {
+  animation: page-comes 0.24s 0.07s var(--ease) both;
+}
+@keyframes page-goes {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes page-comes {
+  from {
+    opacity: 0;
+  }
+}
+::view-transition-image-pair(canvas) {
+  overflow: clip;
+  background: var(--canvas);
+}
+::view-transition-old(canvas),
+::view-transition-new(canvas) {
+  width: 100%;
+  height: 100%;
+  object-fit: none;
+  object-position: 50% 50%;
+}
+/* Both are dark, and the browser's own way adds their light up. The new one comes over the old one instead. */
+::view-transition-old(canvas) {
+  animation: none;
+}
+::view-transition-new(canvas) {
+  animation: canvas-comes 0.3s both;
+}
+@keyframes canvas-comes {
+  from {
+    opacity: 0;
+  }
+}
+::view-transition-group(made) {
+  z-index: 1;
+}
+::view-transition-old(made),
+::view-transition-new(made) {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}

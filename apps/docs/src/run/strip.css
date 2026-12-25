@@ -1,0 +1,125 @@
+/* A run along a clock, under the graph that it is a run of. */
+.strip {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 0.9rem;
+  align-items: center;
+  padding: 0.7rem 1rem 0.8rem 0.8rem;
+  border-top: 1px solid var(--canvas-edge);
+  background: #232427;
+  font-size: var(--small);
+}
+.strip-play {
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--canvas-ink);
+  color: var(--canvas);
+  cursor: pointer;
+}
+.strip-play:hover {
+  background: #fff;
+}
+.strip-play .icon {
+  width: 1.3rem;
+  height: 1.3rem;
+  fill: currentColor;
+}
+.strip-control {
+  padding: 0.35rem 0;
+  touch-action: none;
+  cursor: ew-resize;
+}
+.strip-track {
+  position: relative;
+  height: 1.9rem;
+}
+.stretches {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 5px;
+  background: #34363c;
+}
+.stretch {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--from) * 100%);
+  width: max(1.5px, calc(var(--share) * 100% - 1.5px));
+  overflow: hidden;
+  container-type: inline-size;
+  background: color-mix(in oklch, var(--wire) 82%, #1b1b1b);
+  color: #17181b;
+}
+.stretch[data-steps] {
+  background-image: linear-gradient(90deg, transparent calc(100% - 1.5px), rgb(27 27 27 / 0.42) 0);
+  background-size: calc(100% / var(--steps)) 100%;
+}
+.stretch span {
+  display: none;
+  overflow: hidden;
+  padding: 0 0.55rem;
+  font-weight: 650;
+  line-height: 1.9rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@container (min-width: 4.2rem) {
+  .stretch span {
+    display: block;
+  }
+}
+/* What hasn't run yet. */
+.strip-rest {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: calc(var(--at) * 100%);
+  border-radius: 0 5px 5px 0;
+  background: rgb(35 36 39 / 0.74);
+  pointer-events: none;
+}
+.strip-head {
+  position: absolute;
+  top: -0.3rem;
+  bottom: -0.3rem;
+  left: var(--slider-thumb-position);
+  width: 3px;
+  margin-left: -1.5px;
+  border-radius: 2px;
+  background: #fff;
+  box-shadow: 0 0 0 2px #232427;
+}
+.strip-head::before {
+  content: "";
+  position: absolute;
+  inset: -0.2rem -0.7rem;
+}
+.strip-head:focus-within {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+}
+.strip-time {
+  min-width: 3.6rem;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.strip-time strong {
+  display: block;
+  font-size: 1rem;
+  color: #fff;
+}
+.strip-time span {
+  color: var(--canvas-soft);
+}
+
+.strip[data-broke] .strip-head {
+  background: #ff5b4f;
+}

@@ -1,0 +1,30 @@
+/* What the compiler says of the name that the pointer is over. */
+.hint {
+  position: fixed;
+  z-index: 20;
+  top: calc(var(--bottom) + 0.35rem);
+  left: 0;
+  max-width: min(35rem, 100vw - 1.5rem);
+  max-height: 45vh;
+  padding: 0.6rem 0.85rem;
+  overflow: hidden;
+  border: 1px solid var(--strong-edge);
+  border-radius: var(--radius-small);
+  background: var(--raised);
+  box-shadow: var(--lift);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  /* At the name, but never past the edge of the window. */
+  translate: clamp(0.75rem, var(--left) - 0.4rem, 100vw - 100% - 0.75rem) 0;
+}
+.hint.is-above {
+  top: calc(var(--top) - 0.35rem);
+  translate: clamp(0.75rem, var(--left) - 0.4rem, 100vw - 100% - 0.75rem) -100%;
+}
+.code .is-told {
+  border-radius: 0.2rem;
+  background: color-mix(in srgb, var(--ink) 13%, transparent);
+}

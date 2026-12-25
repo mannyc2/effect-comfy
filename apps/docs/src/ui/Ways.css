@@ -1,0 +1,75 @@
+.ways {
+  display: grid;
+  gap: 0.6rem;
+}
+.ways-asks {
+  font-weight: 650;
+}
+.ways-all {
+  display: grid;
+  gap: 0.5rem;
+}
+.way {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 0.75rem;
+  padding: 0.7rem 0.9rem;
+  border: 1.5px solid var(--edge);
+  border-radius: var(--radius);
+  background: none;
+  line-height: 1.4;
+  text-align: start;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.way:hover {
+  border-color: var(--strong-edge);
+  background: var(--hover);
+}
+.way:active {
+  background: var(--pressed);
+}
+.way:focus-visible {
+  outline-offset: 2px;
+}
+.way[data-checked] {
+  border-color: var(--ink);
+  background: var(--raised);
+}
+.way[data-disabled] {
+  border-color: var(--edge);
+  background: none;
+  color: var(--soft);
+  cursor: default;
+}
+/* In the middle of the first line, however many there are. */
+.way-dot {
+  width: 1rem;
+  height: 1rem;
+  margin-top: calc((1lh - 1rem) / 2);
+  border: 1.5px solid var(--strong-edge);
+  border-radius: 50%;
+}
+.way:hover:not([data-disabled]) > .way-dot {
+  border-color: var(--ink);
+}
+.way[data-checked] > .way-dot,
+.way[data-checked]:hover > .way-dot {
+  border: 0.3rem solid var(--ink);
+}
+.way-note {
+  grid-column: 2;
+  color: var(--soft);
+  font-size: var(--small);
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .way {
+    transition:
+      background var(--quick),
+      border-color var(--quick);
+  }
+  .way-dot {
+    transition: border-width var(--quick) var(--ease);
+  }
+}

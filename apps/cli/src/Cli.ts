@@ -76,17 +76,30 @@
  * - `COMFYUI_USER`: the user whose saved workflows to use, on a ComfyUI
  *   started with `--multi-user`.
  *
- * `comfy run` keeps its records in `COMFY_RECORD_DIR`, or else in
- * `effect-comfy/runs` in `XDG_STATE_HOME` (`~/.local/state` when unset).
- * `COMFY_RECORD=false` turns them off.
- *
  * A command reads them, and connects, only when it calls ComfyUI or serves
  * it: `--help`, `--version`, and `codegen`, `models`, `convert`, `to-ts` or `draw` with
  * `--object-info` need neither.
  *
- * `COMFY_DRAW_LAYOUT`, `COMFY_DRAW_LOOK`, `COMFY_DRAW_THEME`, `COMFY_DRAW_SIZE`,
- * `COMFY_DRAW_CAPTION`, `COMFY_DRAW_BACKDROP`, `COMFY_DRAW_PADDING` and
- * `COMFY_DRAW_FONT` stand in for the flags of `comfy draw` with those names.
+ * Others are for one command, most of them for a flag that is left out:
+ *
+ * - `COMFY_HOST_PORT`: the port that `comfy serve` listens on, for `--port`.
+ * - `COMFY_HOST_MAX_PAYLOAD`: the most bytes in one message to `comfy serve`,
+ *   for `--max-payload`.
+ * - `COMFY_RECORD`: whether `comfy run` keeps a record of each run, for
+ *   `--record`. `false` turns records off.
+ * - `COMFY_RECORD_DIR`: the folder of the records of `comfy run`, in place of
+ *   `effect-comfy/runs` in `XDG_STATE_HOME` (`~/.local/state` when unset).
+ * - `COMFY_DRAW_LAYOUT`: where `comfy draw` puts the nodes, for `--layout`.
+ * - `COMFY_DRAW_LOOK`: how `comfy draw` draws the nodes, for `--look`.
+ * - `COMFY_DRAW_THEME`: the colors of `comfy draw`, for `--theme`.
+ * - `COMFY_DRAW_SIZE`: the size that an image of `comfy draw` fits in, for `--size`.
+ * - `COMFY_DRAW_CAPTION`: the words in the bar of the window that `comfy draw`
+ *   draws, for `--caption`.
+ * - `COMFY_DRAW_BACKDROP`: what `comfy draw` puts behind the window, for `--backdrop`.
+ * - `COMFY_DRAW_PADDING`: how much of the backdrop `comfy draw` leaves around the
+ *   window, for `--padding`.
+ * - `COMFY_DRAW_FONT`: the font file of `comfy draw` for Chinese, Japanese and
+ *   Korean text, for `--font`.
  *
  * @since 0.0.0
  */

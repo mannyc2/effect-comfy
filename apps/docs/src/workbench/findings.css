@@ -1,0 +1,89 @@
+/* What is odd about a workflow. Each has its end at the edge of the sheet, where a cable to its node begins. */
+.findings {
+  margin-top: 1.75rem;
+}
+.findings h2 {
+  font-size: 1.1875rem;
+}
+.findings ul {
+  display: grid;
+  margin: 0.35rem 0 0 -0.75rem;
+  padding: 0;
+  list-style: none;
+}
+/* A page's words keep away from the canvas, and these go up to it. */
+.lead .findings ul {
+  margin-right: -2rem;
+}
+.finding {
+  position: relative;
+  padding: 0.65rem 1.75rem 0.7rem 0.75rem;
+  border-radius: var(--radius) 0 0 var(--radius);
+}
+/* Two answers have no room beside the words. */
+.finding .notice-actions:has(> :nth-child(2)) {
+  flex: 0 0 calc(100% - 1.95rem);
+}
+.finding-title {
+  position: static;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+/* All of the row is the button. */
+.finding-title::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.finding-title:focus-visible {
+  outline: none;
+}
+.finding-title:focus-visible::after {
+  outline: 2px solid var(--focus, currentColor);
+  outline-offset: -2px;
+  border-radius: var(--radius) 0 0 var(--radius);
+}
+/* Over the button that all of the row is. */
+.finding .notice-actions {
+  position: relative;
+  z-index: 1;
+}
+/* A socket on the edge, as the statements of the code have. */
+.finding-end {
+  position: absolute;
+  top: calc(50% - 0.36rem);
+  right: -0.36rem;
+  z-index: 4;
+  width: 0.72rem;
+  height: 0.72rem;
+  border-radius: 50%;
+  background: var(--wire);
+  box-shadow: 0 0 0 2px var(--canvas);
+}
+@media (hover: hover) {
+  .finding:hover {
+    background: color-mix(in srgb, var(--raised) 55%, transparent);
+  }
+}
+@media (max-width: 62rem) {
+  .lead .findings ul {
+    margin-right: 0;
+  }
+  .finding {
+    border-radius: var(--radius);
+  }
+  .finding-end {
+    display: none;
+  }
+}
+@media (max-width: 40rem) {
+  .finding {
+    padding-right: 0.75rem;
+  }
+}

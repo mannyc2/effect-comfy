@@ -1,0 +1,483 @@
+/* All nodes on the sheet, and on the canvas what leads from one type to another. */
+.nodes-page {
+  grid-template-rows: auto 1fr;
+}
+.nodes-head {
+  padding: 1.75rem 2.25rem 0 var(--gutter);
+}
+.nodes-head > p {
+  margin: 0.8rem 0 1.4rem;
+}
+.nodes-page > .table {
+  grid-area: 1 / 2 / 3 / 3;
+}
+.nodes-list {
+  padding: 0 2.25rem 3rem var(--gutter);
+}
+
+.listed-words {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.9rem;
+  align-items: baseline;
+  margin: 1.2rem 0 0;
+}
+.listed {
+  margin: 0.9rem -0.75rem 1.2rem;
+  padding: 0;
+  list-style: none;
+}
+.listed a {
+  display: grid;
+  grid-template-columns: 3.7rem minmax(0, 1fr) auto 2.6rem;
+  gap: 0.65rem;
+  align-items: center;
+  min-height: var(--control);
+  padding: 0.2rem 0.75rem;
+  border-radius: var(--radius-small);
+  color: inherit;
+  text-decoration: none;
+}
+.listed a:hover {
+  background: var(--hover);
+}
+.listed-dots {
+  display: flex;
+  gap: 3px;
+}
+.listed-dots:first-child {
+  justify-content: flex-end;
+}
+.listed-dots > span {
+  flex: none;
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  background: var(--wire);
+}
+.listed-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.listed mark {
+  background: none;
+  color: inherit;
+  font-weight: 750;
+}
+.listed-count {
+  color: var(--soft);
+  font-size: var(--small);
+  text-align: right;
+}
+
+/* ---- The canvas */
+.bay-room {
+  container: bay / size;
+  min-height: 0;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+}
+.bay {
+  --row: clamp(27px, calc((100cqh - 6.5rem) / var(--rows)), 38px);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  align-content: center;
+  min-height: 100%;
+  box-sizing: border-box;
+  padding: 1rem;
+  font-family: Inter, sans-serif;
+  font-size: 12px;
+}
+.bay-head {
+  display: flex;
+  grid-row: 1;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-direction: row-reverse;
+  margin: 0 0 0.6rem;
+  padding: 0 1.1rem 0 0.75rem;
+  color: var(--canvas-soft);
+  font-size: 11px;
+}
+.bay-head.is-want {
+  flex-direction: row;
+  grid-column: 3;
+  padding: 0 0.75rem 0 1.1rem;
+}
+.bay-head h2 {
+  margin: 0;
+  color: var(--canvas-ink);
+  font-family: inherit;
+  font-size: 1.0625rem;
+  font-weight: 700;
+  letter-spacing: normal;
+}
+.bay-types {
+  display: grid;
+  grid-row: 2;
+  grid-auto-rows: var(--row);
+  align-content: start;
+}
+.bay-types.is-want {
+  grid-column: 3;
+}
+.bay-link {
+  display: none;
+}
+.bay-type {
+  position: relative;
+  display: flex;
+  flex-direction: row-reverse;
+  gap: 1.1rem;
+  align-items: center;
+  justify-content: space-between;
+  margin: 1px 0;
+  padding: 0 1.1rem 0 0.75rem;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--canvas-ink);
+  font: inherit;
+  cursor: pointer;
+}
+.is-want > .bay-type {
+  flex-direction: row;
+  padding: 0 0.75rem 0 1.1rem;
+}
+.bay-type::after {
+  content: "";
+  position: absolute;
+  top: calc(50% - 5px);
+  right: -5px;
+  z-index: 1;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--wire);
+  box-shadow: 0 0 0 2px var(--canvas);
+}
+.is-want > .bay-type::after {
+  right: auto;
+  left: -5px;
+}
+.bay-type[data-wire="nothing"]::after {
+  background: var(--canvas);
+  box-shadow: inset 0 0 0 2px #878a94;
+}
+.bay-type:hover {
+  background: var(--canvas-raised);
+  color: #fff;
+}
+.bay-type[data-pressed] {
+  background: var(--canvas-raised);
+  box-shadow: inset 0 0 0 1.5px var(--wire);
+  color: #fff;
+  font-weight: 700;
+}
+.bay-type:focus-visible {
+  outline: 2.5px solid #fff;
+  outline-offset: 1px;
+}
+.bay-type.is-empty:not([data-pressed]) {
+  color: #8f9097;
+}
+.bay-count {
+  color: var(--canvas-soft);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.bay-middle {
+  position: relative;
+  grid-row: 2;
+  grid-column: 2;
+  height: calc(var(--row) * var(--rows));
+}
+.bay-middle svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.bay-middle path {
+  fill: none;
+  stroke: var(--wire);
+  vector-effect: non-scaling-stroke;
+}
+.bay-turns {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.bay-turns stop {
+  stop-color: var(--wire);
+}
+.bay-turns path {
+  stroke: revert-layer;
+  opacity: 0.5;
+}
+.bay-turns path.is-lit {
+  opacity: 1;
+}
+.bay-turns path.is-dim {
+  opacity: 0.05;
+}
+.bay-turns.is-away path {
+  opacity: 0;
+}
+
+.bay-one {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+}
+.bay-one path {
+  stroke-width: 3;
+}
+.bay-one > .folded {
+  position: relative;
+  top: calc(var(--at) * 100% - 14px);
+  z-index: 1;
+}
+
+.bay-ways {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: 2.75rem minmax(0, 1fr) 2.75rem;
+}
+/* The room is for the names of what gets there. */
+.has-both :is(.bay-count, .bay-head > span) {
+  display: none;
+}
+.bay-ways .folded {
+  padding: 0 10px;
+  font-size: 11.5px;
+}
+.bay-ways .folded-title::before {
+  content: none;
+}
+.bay-ways-list {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bay-ways-list > li {
+  position: absolute;
+  top: calc(var(--at) * 100% - 14px);
+  left: 0;
+  right: 0;
+}
+.bay-way {
+  position: relative;
+  display: flex;
+  color: inherit;
+  text-decoration: none;
+}
+.bay-way::before {
+  content: "";
+  position: absolute;
+  inset: -8px 0 -22px;
+}
+.bay-part {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.bay-part > .folded {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.bay-wire {
+  flex: 1 1 1.4rem;
+  align-self: center;
+  min-width: 1.15rem;
+  height: var(--weight);
+  background: var(--wire);
+}
+.bay-way > .bay-wire {
+  flex: 0 0 0.75rem;
+  min-width: 0;
+}
+.bay-times {
+  position: absolute;
+  top: 31px;
+  left: 1.45rem;
+  color: var(--canvas-soft);
+  font-size: 11px;
+}
+.bay-way:focus-visible {
+  outline: 2.5px solid #fff;
+  outline-offset: 5px;
+  border-radius: 12px;
+}
+.bay-ways :is(path, .bay-way) {
+  transition: opacity 0.15s;
+}
+.bay-ways :is(path, .bay-way).is-dim {
+  opacity: 0.35;
+}
+
+.bay-strip {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  box-sizing: border-box;
+  height: 5rem;
+  padding: 0 1.75rem;
+  border-top: 1px solid #2d2e32;
+  color: var(--canvas-soft);
+  font-family: Inter, sans-serif;
+  font-size: 0.8125rem;
+}
+.bay-strip > p {
+  flex: none;
+  min-width: 9.5rem;
+  margin: 0;
+}
+.bay-rare {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
+  cursor: pointer;
+}
+.bay-rare:hover {
+  color: #fff;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .bay-turns path {
+    transition: opacity 0.25s;
+  }
+  /* From what someone has to what they want, all at once. */
+  .bay-ways {
+    animation: ways-come 0.62s var(--ease);
+  }
+  .bay-one {
+    animation: one-comes 0.18s ease-out;
+  }
+}
+@keyframes ways-come {
+  from {
+    clip-path: inset(-20px 100% -20px -20px);
+  }
+  to {
+    clip-path: inset(-20px -20px -20px -20px);
+  }
+}
+@keyframes one-comes {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (max-width: 62rem) {
+  .nodes-page {
+    grid-template-rows: none;
+  }
+  .nodes-page > .table {
+    grid-area: auto;
+    order: 0;
+    height: auto;
+    margin-top: 1.5rem;
+  }
+  /* Someone who types looks for a name. */
+  .nodes-page.is-finding > .table {
+    order: 1;
+  }
+  .nodes-head,
+  .nodes-list {
+    padding-right: var(--gutter);
+  }
+  .bay-room {
+    container: bay / inline-size;
+    overflow: visible;
+  }
+  .bay {
+    --row: 34px;
+    padding: 1.1rem 0.75rem;
+  }
+  .bay-head {
+    padding: 0 1rem 0 0.4rem;
+  }
+  .bay-head.is-want {
+    padding: 0 0.4rem 0 1rem;
+  }
+  .bay-type {
+    padding: 0 1rem 0 0.4rem;
+  }
+  .is-want > .bay-type {
+    padding: 0 0.4rem 0 1rem;
+  }
+
+  .bay-strip {
+    height: auto;
+    padding: 0.95rem 1.25rem 1.1rem;
+    flex-wrap: wrap;
+  }
+  .bay-strip .seen {
+    margin-right: -1.25rem;
+  }
+}
+
+@container bay (max-width: 54rem) {
+  /* With both picked, what gets from one to the other is under them, and as wide as the canvas. */
+  .has-both .bay-type:not([data-pressed]) {
+    display: none;
+  }
+  .has-both .bay-link {
+    display: grid;
+    grid-area: 2 / 2;
+    grid-template-columns: 1fr 1fr;
+    align-self: center;
+    height: 4px;
+  }
+  .bay-link > span {
+    background: var(--wire);
+  }
+  .has-both .bay-middle {
+    grid-row: 3;
+    grid-column: 1 / -1;
+    height: auto;
+    margin-top: 0.9rem;
+  }
+  .has-both .bay-middle svg {
+    display: none;
+  }
+  .bay-ways {
+    position: static;
+    display: block;
+  }
+  .bay-ways-list > li {
+    position: static;
+    padding: 0.65rem 0 0.8rem;
+  }
+  .bay-way {
+    flex-wrap: wrap;
+    row-gap: 0.4rem;
+  }
+  .bay-way::before {
+    inset: -6px 0 -4px;
+  }
+  .bay-part {
+    flex: 0 0 auto;
+    max-width: 100%;
+  }
+  .bay-wire {
+    flex: 0 0 1.15rem;
+  }
+  .bay-times {
+    position: static;
+    flex: 0 0 100%;
+    order: -1;
+  }
+}

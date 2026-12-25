@@ -1,0 +1,65 @@
+/* A node that is folded, as the drawings have it. The bars are all that is left of its sockets. */
+.folded,
+.folded-ends {
+  position: relative;
+  height: 28px;
+}
+.folded {
+  display: block;
+  box-sizing: border-box;
+  padding: 0 14px 0 32px;
+  border-radius: 12px;
+  background: #202121;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.4);
+  color: #c9cace;
+  font-family: Inter, sans-serif;
+  font-size: 12px;
+  line-height: 28px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.folded::before,
+.folded::after,
+.folded-ends::before,
+.folded-ends::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  width: 8px;
+  height: 20px;
+  border-radius: 4px;
+  background: #aaa;
+}
+.folded::before,
+.folded-ends::before {
+  left: -4px;
+}
+.folded::after,
+.folded-ends::after {
+  right: -4px;
+}
+.folded-title {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.folded-title::before {
+  content: "";
+  position: absolute;
+  left: 13px;
+  top: 10px;
+  width: 5px;
+  height: 5px;
+  border: solid #a0a0a0;
+  border-width: 0 1.33px 1.33px 0;
+  transform: rotate(-45deg);
+}
+a.folded:is(:hover, :focus-visible),
+a:is(:hover, :focus-visible) > .folded {
+  color: #fff;
+  background: #2c2d2f;
+}
+a.folded:focus-visible {
+  outline: 2.5px solid #fff;
+  outline-offset: 2px;
+}

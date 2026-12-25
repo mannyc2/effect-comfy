@@ -840,6 +840,37 @@ export const nodeFor = (view: WorkflowView, id: string): Option.Option<string> =
   )
 
 /**
+ * One group of a workflow with all that is in it, as the editor counts it, for
+ * `EditorWorkflow.pick`. A title can be that of several groups and nodes, all
+ * of which `makePart` takes: this is of the one group.
+ *
+ * **Example** (Taking one group out of a workflow)
+ *
+ * ```ts import.meta.vitest
+ * import { Array, Effect } from "effect"
+ * import { WorkflowView } from "effect-comfy/draw"
+ * import { EditorWorkflow } from "effect-comfy/workflow"
+ *
+ * const editor = Effect.runSync(
+ *   EditorWorkflow.decode({
+ *     nodes: [
+ *       { id: 1, type: "Note", title: "Prompts", pos: [500, 40], size: [100, 40] },
+ *       { id: 2, type: "Note", pos: [20, 40], size: [100, 40] }
+ *     ],
+ *     groups: [{ title: "Prompts", bounding: [0, 0, 200, 200] }]
+ *   })
+ * )
+ * const view = Effect.runSync(WorkflowView.make(editor, {}))
+ *
+ * Array.map(view.groups, (group) => WorkflowView.partInGroup(view, group)) // => [{ nodes: ["2"], groups: [0] }]
+ * ```
+ *
+ * @since 0.0.8
+ * @category getters
+ */
+export const partInGroup = (view: WorkflowView, group: Group): EditorWorkflow.Part => Names.partIn(view, [group.box])
+
+/**
  * The view with the nodes and groups of these names as they are and all else
  * faded, the links to other nodes too. Names are as for `makePart`.
  *

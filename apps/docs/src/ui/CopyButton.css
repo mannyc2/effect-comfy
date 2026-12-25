@@ -1,0 +1,40 @@
+.copy {
+  position: relative;
+  display: inline-flex;
+}
+/* It takes no line of its own: the button and what is said are placed by what they are in. */
+.copy.is-corner {
+  display: contents;
+}
+/* For those who hear the page: others see it in the button and beside it. */
+.copy-said {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.copy [data-copy="Copied"] .icon {
+  color: var(--good);
+}
+.copy [data-copy="Refused"] .icon {
+  color: var(--wrong);
+}
+.copy .button-solid .icon {
+  color: inherit;
+}
+.copy-words {
+  display: grid;
+  gap: inherit;
+}
+.copy-words > span {
+  grid-area: 1 / 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: inherit;
+}
+.copy-words > [aria-hidden="true"] {
+  visibility: hidden;
+}

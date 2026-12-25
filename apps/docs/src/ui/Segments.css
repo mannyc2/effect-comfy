@@ -1,0 +1,75 @@
+.segments {
+  --inset: 3px;
+  position: relative;
+  display: inline-flex;
+  max-width: 100%;
+  min-height: var(--control);
+  padding: var(--inset);
+  border-radius: var(--radius);
+  background: var(--groove);
+}
+.segment {
+  position: relative;
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 0 0.75rem;
+  border: 0;
+  border-radius: calc(var(--radius) - var(--inset));
+  background: none;
+  color: var(--soft);
+  font-size: var(--small);
+  line-height: 1.2;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.segment:hover {
+  color: var(--ink);
+}
+.segment:active:not([data-pressed]) {
+  background: var(--hover);
+}
+.segment:focus-visible {
+  outline-offset: 0;
+}
+.segment[data-pressed] {
+  background: var(--thumb);
+  color: var(--ink);
+  font-weight: 650;
+}
+/* Where the browser can hold one thing to another, what lies under the one that is on slides to the next. */
+@supports (anchor-scope: --segment) and (left: anchor(left)) {
+  .segments {
+    anchor-scope: --segment;
+  }
+  .segments::before {
+    content: "";
+    position: absolute;
+    inset: anchor(top) anchor(right) anchor(bottom) anchor(left);
+    position-anchor: --segment;
+    border-radius: calc(var(--radius) - var(--inset));
+    background: var(--thumb);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
+  }
+  .segment[data-pressed] {
+    anchor-name: --segment;
+    background: none;
+  }
+  .segments:not(:has([data-pressed]))::before {
+    display: none;
+  }
+}
+/* Colors that someone chose for all pages leave out the grounds. */
+@media (forced-colors: active) {
+  .segment[data-pressed] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .segment {
+    transition: color var(--quick);
+  }
+  .segments::before {
+    transition: inset 0.2s var(--ease);
+  }
+}

@@ -1,0 +1,126 @@
+/** A guide as Markdown, for who reads it without a browser. It is at the page's address with `.md` after it. */
+import { Array, String } from "effect"
+import { Exhibit, type Guide, type Step, Turn } from "../../src/guides/Guide.ts"
+import type { Line } from "../../src/data/Doc.ts"
+import { Beside } from "../../src/program/Output.ts"
+import { DocsRoute } from "../../src/routes.ts"
+import { fenced, hanging, textOf } from "../reference/markdown/document.ts"
+import { link } from "../reference/markdown/pages.ts"
+
+const joined = (parts: ReadonlyArray<string>, between = "\n\n"): string =>
+  Array.join(
+    Array.filter(parts, (part) => String.isNonEmpty(part)),
+    between
+  )
+
+const plain = (line: Line): string =>
+  Array.join(
+    Array.map(line, ({ text }) => text),
+    ""
+  )
+const lines = (all: ReadonlyArray<Line>): string =>
+  Array.join(
+    Array.map(all, (line) => plain(line)),
+    "\n"
+  )
+
+/** Code under the name of the file that it is in. */
+const file = (name: string, source: string): string =>
+  `\`${name}\`:\n\n${fenced(String.endsWith(name, ".json") ? "json" : "ts", String.trimEnd(source))}`
+
+const turn = (each: Turn): string =>
+  Turn.match(each, {
+    Asked: ({ line, output }) =>
+      joined([fenced("sh", plain(line)), output.length > 0 ? `It prints:\n\n${fenced("", lines(output))}` : ""]),
+    Opened: ({ file: name, lines: all }) => file(name, lines(all))
+  })
+
+const beside = Beside.match({
+  Code: ({ code, name }) => file(name, code.source),
+  Picture: ({ href, name }) => `\`${name}\` is [this picture](${href}).`
+})
+
+const exhibit = (shown: Exhibit, others: ReadonlyArray<Beside>): string =>
+  Exhibit.match(shown, {
+    Program: ({ program }) =>
+      joined([file(program.file, program.code.source), ...Array.map(others, (each) => beside(each))]),
+    Terminal: ({ turns }) => joined(Array.map(turns, (each) => turn(each))),
+    Samples: ({ samples }) => joined(Array.map(samples, ({ source }) => fenced("ts", String.trimEnd(source)))),
+    Result: ({ command, pictures, printed }) => {
+      const saved = Array.map(
+        Array.filter(pictures, ({ name }) => name !== ""),
+        ({ name }) => `\`${name}\``
+      )
+      return joined([
+        turn(Turn.cases.Asked.make({ line: command, output: Array.map(printed, ({ text }) => [{ text }]) })),
+        saved.length > 0 ? `It saves ${Array.join(saved, ", ")}.` : ""
+      ])
+    }
+  })
+
+/** The files beside each step's program that no step before it had. */
+const othersOf = (steps: ReadonlyArray<Step>): ReadonlyArray<ReadonlyArray<Beside>> => {
+  const [, all] = Array.mapAccum(steps, Array.empty<string>(), (before: ReadonlyArray<string>, { exhibit: shown }) => {
+    const files = shown !== undefined && Exhibit.guards.Program(shown) ? (shown.program.files ?? []) : []
+    const others = Array.filter(files, ({ name }) => !Array.contains(before, name))
+    return [[...before, ...Array.map(others, ({ name }) => name)], others]
+  })
+  return all
+}
+
+const step = ({ exhibit: shown, title, troubles = [], words }: Step, others: ReadonlyArray<Beside>): string =>
+  joined([
+    `## ${title}`,
+    textOf(words, { link: (to) => link(to) }),
+    joined(
+      Array.map(troubles, ({ problem, words: answer }) => {
+        const text = textOf(answer, { link: (to) => link(to) })
+        return `- **${textOf(problem, { link: (to) => link(to) })}.** ${hanging(text, 2)}`
+      }),
+      "\n"
+    ),
+    shown === undefined ? "" : exhibit(shown, others)
+  ])
+
+const address = (id: string): string => link(DocsRoute.Guide.href({ params: { id } }))
+
+/** A list of guides, each with what it is for. */
+export const guideList = (guides: ReadonlyArray<Pick<Guide, "id" | "title" | "summary">>): string =>
+  joined(
+    Array.map(guides, ({ id, summary, title }) => `- [${title}](${address(id)}): ${summary}`),
+    "\n"
+  )
+
+/** One guide, with the others to go on with. */
+export const guideText = (
+  { intro, next, opening, steps, summary, title }: Guide,
+  all: ReadonlyArray<Guide>
+): string => {
+  const following = Array.getSomes(Array.map(next, (id) => Array.findFirst(all, (each) => each.id === id)))
+  return `${joined([
+    `# ${title}`,
+    summary,
+    textOf(intro, { link: (to) => link(to) }),
+    opening === undefined ? "" : `You run the finished program like this:\n\n${exhibit(opening, [])}`,
+    ...Array.zipWith(steps, othersOf(steps), (each, others) => step(each, others)),
+    following.length > 0 ? `## Go on with\n\n${guideList(following)}` : ""
+  ])}\n`
+}
+
+/** What there is on the site, for an agent that comes to it first: https://llmstxt.org. */
+export const siteText = (guides: ReadonlyArray<Guide>): string =>
+  `${joined([
+    "# effect-comfy",
+    "> A TypeScript client for ComfyUI, built on Effect 4: run saved workflows, write new ones with types, and follow each run to its pictures.",
+    "The library is `effect-comfy` on npm, and the command `comfy` comes with `effect-comfy-cli`. It needs Effect 4, whose API is not that of Effect 3. Every page here is Markdown.",
+    `## Guides\n\n${guideList(guides)}`,
+    `## Reference\n\n${joined(
+      [
+        `- [All exports](${link(DocsRoute.Reference.href())}): every module by the entry point that it is imported from, with a link to its page.`,
+        `- [Errors](${link(DocsRoute.Errors.href())}): what each carries, which calls give it and how to answer it.`,
+        `- [Layers](${link(DocsRoute.Layers.href())}): every service, the layers that give it and what those need.`,
+        `- [The comfy command](${link(DocsRoute.Commands.href())}): every command with its flags.`
+      ],
+      "\n"
+    )}`
+  ])}\n`

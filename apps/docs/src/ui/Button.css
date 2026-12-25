@@ -1,0 +1,130 @@
+.button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: var(--control-large);
+  padding: 0.3rem 1.25rem;
+  border: 1.5px solid transparent;
+  border-radius: var(--radius);
+  background: none;
+  font-weight: 650;
+  line-height: 1.25;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.button .icon {
+  stroke-width: 2;
+}
+/* An icon has air around it already. */
+.button-with-icon {
+  padding-inline-start: 1.05rem;
+}
+.button:focus-visible {
+  outline-offset: 2px;
+}
+.button-solid {
+  background: var(--ink);
+  color: var(--paper);
+}
+.button-solid:hover {
+  background: color-mix(in srgb, var(--ink) 86%, var(--paper));
+}
+.button-solid:active {
+  background: color-mix(in srgb, var(--ink) 74%, var(--paper));
+}
+.button-outline {
+  border-color: var(--strong-edge);
+}
+.button-outline:hover {
+  border-color: var(--ink);
+  background: var(--hover);
+}
+.button-outline:active {
+  background: var(--pressed);
+}
+.button-quiet {
+  color: var(--soft);
+  font-weight: 400;
+}
+.button-quiet .icon {
+  stroke-width: 1.75;
+}
+.button-quiet:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.button-quiet:active {
+  background: var(--pressed);
+}
+.button-small {
+  gap: 0.4rem;
+  min-height: var(--control-small);
+  padding: 0.2rem 0.7rem;
+  border-radius: var(--radius-small);
+  font-size: var(--small);
+}
+.button-small.button-with-icon {
+  padding-inline-start: 0.55rem;
+}
+/* Within text it is a word, with the line of a link. */
+.button-word {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0.2em;
+  font: inherit;
+  text-align: inherit;
+  text-decoration: underline 1.5px var(--strong-edge);
+  text-underline-offset: 0.2em;
+}
+.button-word:hover {
+  text-decoration-color: currentColor;
+}
+.button-word:active {
+  background: var(--pressed);
+}
+
+.button:is(:disabled, [data-disabled]) {
+  cursor: default;
+}
+.button:is(:disabled, [data-disabled]):not([data-busy]) {
+  opacity: 0.45;
+}
+.button-solid:is(:disabled, [data-disabled]) {
+  background: var(--ink);
+}
+.button-outline:is(:disabled, [data-disabled]) {
+  border-color: var(--strong-edge);
+  background: none;
+}
+.button-quiet:is(:disabled, [data-disabled]) {
+  background: none;
+  color: var(--soft);
+}
+/* What it waits for runs along under its words. */
+.button > .busy-wire {
+  position: absolute;
+  inset: auto 0.9rem 0.3rem;
+  width: auto;
+}
+.button-small > .busy-wire {
+  inset: auto 0.55rem 0.15rem;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .button {
+    transition:
+      background var(--quick),
+      border-color var(--quick),
+      color var(--quick),
+      scale var(--quick) var(--ease);
+  }
+  .button:not(.button-word, :disabled, [data-disabled]):active {
+    scale: 0.98;
+  }
+}

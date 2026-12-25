@@ -1,0 +1,23 @@
+@import "./folded.css";
+@import "./nodes/nodes.css";
+@import "./finder/finder.css";
+
+/* The editor has a color for these types too. */
+[data-wire="CLIP_VISION_OUTPUT"] {
+  --wire: #ad7452;
+}
+[data-wire="GUIDER"] {
+  --wire: #66ffff;
+}
+[data-wire="NOISE"] {
+  --wire: #b0b0b0;
+}
+[data-wire="SAMPLER"] {
+  --wire: #ecb4b4;
+}
+[data-wire="SIGMAS"] {
+  --wire: #cdffcd;
+}
+[data-wire="STYLE_MODEL"] {
+  --wire: #c2ffae;
+}

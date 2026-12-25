@@ -1,0 +1,271 @@
+/* The window as a canvas, with a node in the middle that waits for a file. */
+.drops-canvas {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background:
+    radial-gradient(circle, #353535 1px, transparent 1.4px) 0 0 / 22px 22px,
+    var(--canvas);
+}
+.drops-window {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 1.5rem;
+  font-family: Inter, sans-serif;
+}
+.drops-canvas.is-held {
+  pointer-events: none;
+}
+.drop-node {
+  position: relative;
+  width: min(23rem, 100%);
+  border-radius: 14px;
+  background: #262729;
+  box-shadow: 0 24px 60px rgb(0 0 0 / 0.5);
+}
+.drop-title {
+  margin: 0;
+  padding: 0.8rem 1.1rem 0.7rem;
+  font:
+    600 1rem/1.35 Inter,
+    sans-serif;
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
+}
+.drop-body {
+  display: grid;
+  gap: 1rem;
+  padding: 0 0.9rem 0.9rem;
+}
+.drop-body p {
+  padding: 0 0.2rem;
+  line-height: 1.5;
+}
+.drop-room {
+  display: grid;
+  place-items: center;
+  height: 12rem;
+  border: 2px dashed #55565c;
+  border-radius: 10px;
+  color: var(--canvas-soft);
+}
+.drop-picture {
+  display: block;
+  justify-self: center;
+  max-width: 100%;
+  max-height: min(26rem, 60svh);
+  border-radius: 8px;
+}
+.drop-node.is-refused {
+  box-shadow:
+    0 0 0 3px #ff5b4f,
+    0 24px 60px rgb(0 0 0 / 0.5);
+}
+.drop-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.drop-socket {
+  position: absolute;
+  left: -7px;
+  top: calc(50% - 7px);
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #64b5f6;
+}
+/* What is held, where the pointer is. */
+.drop-hand {
+  position: fixed;
+  left: var(--hand-x);
+  top: var(--hand-y);
+  width: 0;
+  height: 0;
+}
+
+.whence {
+  margin-top: 2.5rem;
+  padding-right: 2rem;
+}
+.whence dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.75rem 1.5rem;
+  max-width: 36rem;
+  margin: 0.9rem 0 0;
+}
+.whence dt {
+  font-weight: 650;
+}
+.whence dd {
+  margin: 0;
+  color: var(--soft);
+}
+
+/* The same canvas on the page where you open one, with pictures to try it with. */
+.place {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto auto;
+  grid-template-rows: minmax(0, 1fr) auto;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem clamp(3rem, 9vw, 8rem);
+  grid-row: 1 / -1;
+  min-height: 0;
+  padding: 1.5rem 1.5rem 1.75rem;
+  background: radial-gradient(circle, #353535 1px, transparent 1.4px) 0 0 / 22px 22px;
+  font-family: Inter, sans-serif;
+}
+.place > .cable {
+  z-index: 1;
+}
+.place-examples {
+  display: grid;
+  gap: 1.1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.place-examples li:nth-child(2) {
+  margin-left: 2.75rem;
+  margin-right: -2.75rem;
+}
+.place-example {
+  position: relative;
+  display: grid;
+  width: clamp(8rem, 22vh, 13rem);
+  padding: 0 0.4rem 0.4rem;
+  border: 0;
+  border-radius: 10px;
+  background: #262729;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.place-name {
+  overflow: hidden;
+  padding: 0.4rem 0.25rem;
+  color: var(--canvas-soft);
+  font-size: 0.75rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.place-example img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 6px;
+}
+.place-socket {
+  position: absolute;
+  top: calc(50% - 5px);
+  right: -5px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #64b5f6;
+}
+.place-example:hover .place-name {
+  color: var(--canvas-ink);
+}
+.place-yours {
+  display: block;
+  width: 15rem;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.place-yours > span:not(.drop-socket) {
+  display: grid;
+}
+.place-yours .drop-room {
+  height: 9.5rem;
+  font-size: 0.875rem;
+}
+.place-yours:hover .drop-room {
+  border-color: var(--canvas-soft);
+  color: var(--canvas-ink);
+}
+.place-yours .drop-socket {
+  background: #85878f;
+}
+.place-yours.is-taken .drop-socket {
+  background: #64b5f6;
+}
+.place-hint {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--canvas-soft);
+  font-size: 0.875rem;
+  text-align: center;
+}
+.place-hint.is-problem {
+  color: var(--wrong);
+}
+@media (max-width: 62rem) {
+  .place {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 1rem var(--gutter);
+  }
+  .place-yours,
+  .place > .cable,
+  .place-socket {
+    display: none;
+  }
+  .place-examples {
+    grid-template-columns: repeat(3, minmax(0, 11rem));
+    justify-content: center;
+    gap: 0.6rem;
+  }
+  .place-examples li:nth-child(2) {
+    margin: 0;
+  }
+  .place-example {
+    width: 100%;
+  }
+}
+.shelf {
+  margin-top: 2.5rem;
+  padding-right: 1.5rem;
+}
+.shelf > .rows {
+  margin-top: 0.8rem;
+}
+.glance {
+  width: 5rem;
+  height: 3.75rem;
+  border-radius: var(--radius-small);
+  background: var(--canvas);
+  object-fit: cover;
+}
+@media (max-width: 40rem) {
+  .shelf,
+  .whence {
+    padding-right: 0;
+  }
+}
+.row-picture > .glance {
+  width: 100%;
+  height: 100%;
+}
+svg.glance {
+  padding: 5px;
+}
+.glance path {
+  fill: none;
+  stroke-width: 3;
+}
+/* A node's title bar is nearly as dark as the canvas. */
+.glance rect {
+  filter: brightness(2.1);
+}
+.opened-lead h1 {
+  overflow-wrap: anywhere;
+}

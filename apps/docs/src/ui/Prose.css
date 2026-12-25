@@ -1,0 +1,118 @@
+.prose {
+  display: grid;
+  gap: 1rem;
+}
+.prose > * {
+  min-width: 0;
+}
+.prose :is(ul, ol) {
+  display: grid;
+  gap: 0.6rem;
+  padding-left: 1.15rem;
+}
+.prose li::marker {
+  color: var(--soft);
+}
+.prose li > :is(p, ul, ol) + * {
+  margin-top: 0.5rem;
+}
+.prose strong {
+  font-weight: 700;
+}
+.prose h3 {
+  margin-top: 0.75rem;
+}
+.prose blockquote {
+  margin: 0;
+  color: var(--soft);
+}
+/* A name stays in one piece, unless it is longer than a line. */
+.prose :is(p, li, td) code {
+  display: inline-block;
+  max-width: 100%;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.prose :is(p, li, td) code.prose-phrase {
+  display: inline;
+}
+.prose-phrase > span:not(.is-long) {
+  white-space: nowrap;
+}
+/* There can be many names that lead to the reference, so they are quieter than other links. */
+.prose a > code {
+  text-decoration: underline 1px color-mix(in srgb, var(--strong-edge) 75%, transparent);
+  text-underline-offset: 0.22em;
+}
+.prose a:hover > code {
+  text-decoration-color: currentColor;
+}
+/* What a table's rows are about is one name each. */
+.prose td:first-child code {
+  overflow-wrap: normal;
+}
+.prose-table {
+  container: prose-table / inline-size;
+  overflow-x: auto;
+}
+.prose table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--note);
+  line-height: 1.45;
+}
+.prose :is(th, td) {
+  padding: 0.6rem 1rem 0.6rem 0;
+  border-bottom: 1px solid var(--edge);
+  text-align: left;
+  vertical-align: top;
+}
+.prose th {
+  color: var(--soft);
+  font-weight: 600;
+}
+/* Where columns would be a few words wide, each row stands on its own, and its cells say what they are. */
+@container prose-table (max-width: 30rem) {
+  .prose table,
+  .prose tbody {
+    display: block;
+  }
+  .prose thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .prose tr {
+    display: grid;
+    gap: 0.35rem;
+    padding: 0.8rem 0;
+    border-bottom: 1px solid var(--edge);
+  }
+  .prose tr:first-child {
+    padding-top: 0;
+  }
+  .prose td {
+    padding: 0;
+    border: 0;
+  }
+  .prose td:first-child {
+    font-weight: 700;
+  }
+  .prose td:not(:first-child) {
+    padding-left: 8rem;
+  }
+  .prose td:not(:first-child)::before {
+    float: left;
+    width: 8rem;
+    margin-left: -8rem;
+    color: var(--soft);
+  }
+  .prose td:nth-child(2)::before {
+    content: var(--column-2);
+  }
+  .prose td:nth-child(3)::before {
+    content: var(--column-3);
+  }
+}

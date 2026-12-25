@@ -30,6 +30,7 @@ import {
 } from "./HostSchema.ts"
 
 const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0))
+const backendId = BackendId.annotate({ description: "A backend's id, from ListBackends" })
 
 /**
  * Reactivity invalidation keys emitted by cluster and prompt mutations.
@@ -117,9 +118,13 @@ export const ClusterQueueStatus = Rpc.make("ClusterQueueStatus", {
  */
 export const GetClusterHistory = Rpc.make("GetClusterHistory", {
   payload: {
-    promptId: Schema.optional(PromptId),
-    backendId: Schema.optional(BackendId),
-    maxItems: Schema.optional(PositiveInt)
+    promptId: Schema.optional(PromptId).annotate({ description: "Return only this prompt" }),
+    backendId: Schema.optional(BackendId).annotate({
+      description: "Return only the prompts of this backend: an id from ListBackends"
+    }),
+    maxItems: Schema.optional(PositiveInt).annotate({
+      description: "Return only this many of the newest prompts"
+    })
   },
   success: Schema.Array(ClusterHistoryEntry),
   error: Schema.Union([ComfyRequestError, UnknownBackend])
@@ -135,7 +140,7 @@ export const GetClusterHistory = Rpc.make("GetClusterHistory", {
  * @category rpcs
  */
 export const LocatePrompt = Rpc.make("LocatePrompt", {
-  payload: { promptId: PromptId },
+  payload: { promptId: PromptId.annotate({ description: "The prompt to look for" }) },
   success: PromptLocation,
   error: Schema.Union([PromptNotFound, ComfyRequestError])
 })
@@ -163,7 +168,7 @@ export const GetClusterSystemStats = Rpc.make("GetClusterSystemStats", {
  * @category rpcs
  */
 export const ClusterEvents = Rpc.make("ClusterEvents", {
-  payload: { previews: Schema.optional(Schema.Boolean) },
+  payload: { previews: Schema.optional(Schema.Boolean).annotate({ description: "Also send live preview images" }) },
   success: ClusterEvent,
   error: ComfyRequestError,
   stream: true
@@ -183,7 +188,7 @@ export const ClusterEvents = Rpc.make("ClusterEvents", {
  * @category rpcs
  */
 export const DrainBackend = Rpc.make("DrainBackend", {
-  payload: { backendId: BackendId },
+  payload: { backendId },
   error: UnknownBackend
 })
   .annotate(OpenRpc.Description, "Drain a backend so no new pooled work routes to it while active streams finish.")
@@ -196,7 +201,7 @@ export const DrainBackend = Rpc.make("DrainBackend", {
  * @category rpcs
  */
 export const UndrainBackend = Rpc.make("UndrainBackend", {
-  payload: { backendId: BackendId },
+  payload: { backendId },
   error: UnknownBackend
 })
   .annotate(OpenRpc.Description, "Return a drained backend to active rotation.")
@@ -210,7 +215,7 @@ export const UndrainBackend = Rpc.make("UndrainBackend", {
  * @category rpcs
  */
 export const ResetCircuit = Rpc.make("ResetCircuit", {
-  payload: { backendId: BackendId },
+  payload: { backendId },
   error: UnknownBackend
 })
   .annotate(OpenRpc.Description, "Reset a backend's circuit breaker and probe failure state back to Closed.")

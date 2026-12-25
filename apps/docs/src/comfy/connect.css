@@ -1,0 +1,35 @@
+.connect p {
+  margin: 0;
+}
+.connect-note {
+  margin-top: -0.35rem;
+  color: var(--soft);
+  font-size: var(--note);
+}
+.connect-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.35rem 1.1rem;
+  margin: 0;
+}
+.connect-facts > dt {
+  color: var(--soft);
+}
+.connect-facts > dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.connect-end {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+}
+/* Yours is connected, and runs go there. */
+.machine.is-yours > .choice-button > .choice-trigger::before {
+  content: "";
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-inline-end: 0.15rem;
+  border-radius: 50%;
+  background: var(--good);
+}

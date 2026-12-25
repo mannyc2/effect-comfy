@@ -1,0 +1,277 @@
+/* The picture, beside what there is to set and the buttons that save it. */
+.export {
+  display: grid;
+  grid-template:
+    "stage settings" minmax(0, 1fr)
+    "stage save" auto / minmax(0, 1fr) 24.5rem;
+  height: 100%;
+  min-height: 0;
+  container-type: inline-size;
+}
+.export-stage {
+  grid-area: stage;
+  position: relative;
+  min-width: 0;
+  min-height: 22rem;
+}
+.export-view {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: safe center;
+  overflow: hidden;
+  padding: clamp(1rem, 3vw, 2.5rem);
+  container-type: size;
+}
+/* What is see-through in the file is see-through here. */
+.export-view.is-clear {
+  background: repeating-conic-gradient(#232427 0 25%, #2c2d31 0 50%) 0 0 / 1.5rem 1.5rem;
+}
+.export-picture {
+  width: min(100cqw, 100cqh * var(--ratio));
+  aspect-ratio: var(--ratio);
+  transition: opacity var(--quick);
+}
+.export-stage[aria-busy] .export-picture {
+  opacity: 0.55;
+  transition: opacity 0.3s 0.25s;
+}
+.export-picture svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  text-rendering: geometricPrecision;
+}
+/* As large as it is, to be scrolled. */
+.export-view.is-zoomed {
+  overflow: auto;
+}
+.is-zoomed .export-picture {
+  width: var(--width);
+}
+.export-zoom {
+  position: absolute;
+  right: 1rem;
+  bottom: 1rem;
+  border-radius: var(--radius-small);
+  background: var(--canvas);
+}
+.export-wait {
+  color: var(--soft);
+}
+
+.export-settings {
+  grid-area: settings;
+  display: grid;
+  align-content: start;
+  gap: 1.1rem;
+  min-height: 0;
+  overflow: auto;
+  padding: 1.5rem 1.5rem 1.25rem;
+  scrollbar-width: thin;
+}
+/* Something is held over the panel, to be dropped on it. */
+.export[data-drag-over] .export-stage {
+  outline: 3px dashed #64b5f6;
+  outline-offset: -0.75rem;
+}
+.export-name {
+  margin-bottom: 0.5rem;
+  color: var(--soft);
+  font-size: var(--small);
+  font-weight: 400;
+  font-variation-settings: "CASL" 0;
+}
+.export-chosen {
+  margin-left: 0.6rem;
+  color: var(--ink);
+}
+.export-pair {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+.export-made {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  white-space: nowrap;
+}
+.export-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 2.25rem;
+  font-size: var(--note);
+}
+.export-title {
+  flex: 1;
+  min-width: 0;
+  max-width: 15rem;
+  height: 2.25rem;
+  padding: 0 0.7rem;
+  border: 1.5px solid var(--strong-edge);
+  border-radius: var(--radius-small);
+  background: var(--raised);
+  color: var(--ink);
+  font: inherit;
+}
+
+.tiles-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(3.3rem, 1fr));
+  gap: 0.35rem;
+}
+.tile {
+  display: grid;
+  justify-items: center;
+  gap: 0.35rem;
+  padding: 0.55rem 0.2rem 0.4rem;
+  border: 1.5px solid transparent;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--ink) 6%, var(--paper));
+  color: var(--soft);
+  font-size: 0.78rem;
+  line-height: 1.2;
+  cursor: pointer;
+}
+.tiles-row.is-swatches {
+  grid-template-columns: repeat(7, 1fr);
+  gap: 0.2rem;
+  margin: 0 -0.2rem;
+}
+.is-swatches .tile {
+  padding: 0.2rem;
+  background: none;
+}
+.is-swatches .tile-art {
+  width: 100%;
+  height: auto;
+}
+.tile:hover {
+  color: var(--ink);
+}
+.tile[data-checked] {
+  border-color: var(--ink);
+  background: var(--raised);
+  color: var(--ink);
+}
+.tile-art {
+  display: grid;
+  place-items: center;
+  height: 1.75rem;
+}
+.art-node {
+  fill: currentColor;
+  opacity: 0.62;
+}
+.art-wire {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.25;
+  opacity: 0.8;
+}
+.art-shape {
+  fill: color-mix(in srgb, currentColor 20%, transparent);
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+.art-loose {
+  stroke-dasharray: 3 2.5;
+}
+
+/* What is behind the window, as small as this. The colors are those of the wires. */
+.ground {
+  width: 100%;
+  height: 1.75rem;
+  border-radius: 0.3rem;
+  border: 1px solid color-mix(in srgb, var(--ink) 22%, transparent);
+}
+.ground[data-ground="picture"] {
+  background:
+    radial-gradient(circle at 28% 30%, #f3c98b, transparent 55%),
+    radial-gradient(circle at 80% 75%, #3f6f5c, transparent 60%), #6d8fb3;
+}
+.ground[data-ground="gradient"] {
+  background: linear-gradient(135deg, #b39ddb, #64b5f6);
+}
+.ground[data-ground="aurora"] {
+  background:
+    radial-gradient(circle at 10% 0%, #b39ddb, transparent 70%),
+    radial-gradient(circle at 100% 25%, #64b5f6, transparent 60%),
+    radial-gradient(circle at 75% 110%, #ff9cf9, transparent 60%), #17132b;
+}
+.ground[data-ground="dots"] {
+  background: radial-gradient(circle, #ffffff70 1px, transparent 1.4px) 0 0 / 0.42rem 0.42rem #0c0c0f;
+}
+.ground[data-ground="blueprint"] {
+  background:
+    linear-gradient(#ffffff55 0 0) 0 0.35rem / 100% 1px no-repeat,
+    linear-gradient(#ffffff55 0 0) 0 1.2rem / 100% 1px no-repeat,
+    linear-gradient(#ffffff55 0 0) 0.5rem 0 / 1px 100% no-repeat,
+    linear-gradient(#ffffff55 0 0) 2.15rem 0 / 1px 100% no-repeat,
+    #0c0c0f;
+}
+.ground[data-ground="canvas"] {
+  background: var(--canvas);
+}
+.ground[data-ground="nothing"] {
+  background: repeating-conic-gradient(#8a8c94 0 25%, #c9cbd2 0 50%) 0 0 / 0.55rem 0.55rem;
+}
+
+.export .onoff {
+  justify-self: start;
+  font-size: var(--note);
+}
+
+.export-save {
+  grid-area: save;
+  display: grid;
+  gap: 0.75rem;
+  padding: 1rem 1.5rem 1.25rem;
+  border-top: 1px solid var(--edge);
+}
+.export-pixels {
+  color: var(--soft);
+  font-variant-numeric: tabular-nums;
+}
+.export-buttons {
+  display: flex;
+  gap: 0.5rem;
+}
+.export-buttons .button {
+  padding: 0 0.95rem;
+  white-space: nowrap;
+}
+.export-buttons .button-solid {
+  flex: 1;
+}
+.export-buttons .button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.export-word {
+  min-height: 1.4em;
+  color: var(--soft);
+  font-size: var(--small);
+  line-height: 1.4;
+}
+.export-word.is-wrong {
+  color: var(--wrong);
+}
+
+@media (max-width: 56rem) {
+  .export {
+    grid-template: "stage" auto "save" auto "settings" auto / minmax(0, 1fr);
+    height: auto;
+  }
+  .export-stage {
+    height: min(60vh, 32rem);
+  }
+  .export-save {
+    border-top: 0;
+    border-bottom: 1px solid var(--edge);
+  }
+}

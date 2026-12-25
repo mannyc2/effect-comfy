@@ -83,7 +83,8 @@ Some calls are only about the ComfyUI that runs. They never start one, are no us
 ComfyUI is stopped: following a prompt that is queued already (`WatchPrompt`), the checks on a prompt or the queue
 after the first, a session's calls once it is open, the live types of an editor, and calls marked with
 `ComfyClient.ifRunning`, also through a host. Any other call starts it, `Interrupt` and `FreeMemory` too. The
-`/readyz` of `comfy serve` says that it is not ready while ComfyUI is stopped: ask `/healthz` whether to send it calls.
+`/readyz` of `comfy serve --health-endpoints` says that it is not ready while ComfyUI is stopped: ask `/healthz`
+whether to send it calls.
 
 A pool (`effect-comfy/pool`) listens to its ComfyUIs all the time, so one that it uses never stops.
 

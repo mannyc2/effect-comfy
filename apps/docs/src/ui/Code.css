@@ -1,0 +1,68 @@
+.code {
+  font-size: 0.875rem;
+  line-height: 1.4rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+}
+@media (max-width: 40rem) {
+  .code {
+    --hang: 2;
+  }
+}
+.code > code {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.line {
+  display: block;
+  min-height: 1lh;
+  /* What wraps goes under the line it is part of. */
+  padding-left: calc((var(--indent) + var(--hang, 4)) * 1ch);
+  text-indent: calc((var(--indent) + var(--hang, 4)) * -1ch);
+}
+.k,
+.p {
+  color: var(--soft);
+}
+/* A long call can wrap after its dots and brackets. */
+.p::after {
+  content: "\200b";
+}
+.whole {
+  white-space: nowrap;
+}
+.c {
+  color: var(--soft);
+  font-variation-settings:
+    "MONO" 1,
+    "CASL" 1;
+}
+.gives {
+  color: var(--good);
+}
+.e {
+  color: var(--wrong);
+}
+.s,
+.n {
+  color: light-dark(#3a4a63, #c4d3ea);
+}
+.wired {
+  font-weight: 600;
+  text-decoration: underline 2.5px light-dark(color-mix(in oklch, var(--wire) 84%, #000), var(--wire));
+  text-underline-offset: 0.26em;
+  text-decoration-skip-ink: none;
+}
+.wrong {
+  text-decoration: underline wavy 1.5px var(--wrong);
+  text-underline-offset: 0.26em;
+}
+.problem {
+  display: block;
+  margin: 0.5rem 0 0.35rem;
+  padding: 0.6rem 0.8rem;
+  border-radius: var(--radius-small);
+  background: color-mix(in srgb, var(--wrong) 11%, var(--paper));
+  color: var(--wrong);
+}

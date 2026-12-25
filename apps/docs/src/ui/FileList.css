@@ -1,0 +1,48 @@
+.filelist {
+  display: grid;
+  gap: 1.1rem;
+  min-width: 0;
+}
+.filelist-folder {
+  margin-bottom: 0.3rem;
+  color: var(--soft);
+  font-size: var(--small);
+  font-weight: 400;
+  font-variation-settings:
+    "MONO" 1,
+    "CASL" 0;
+}
+.filelist ul {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0;
+  list-style: none;
+}
+.filelist-file {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 1.5rem;
+  align-items: baseline;
+}
+/* The end of a file's name says which one it is, so it is never cut. */
+.filelist-name {
+  justify-self: start;
+  overflow-wrap: anywhere;
+}
+.filelist-note {
+  color: var(--soft);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.filelist-says {
+  grid-column: 1 / -1;
+  color: var(--soft);
+  font-size: var(--small);
+  line-height: 1.45;
+}
+.filelist-says.is-good {
+  color: var(--good);
+}
+.filelist-says.is-wrong {
+  color: var(--wrong);
+}
