@@ -1,6 +1,7 @@
 /** What the page asks of the worker that opens workflows. A large one takes a second or two, in which the page has to go on. */
 import { Schema } from "effect"
 import { Rpc, RpcGroup } from "effect/rpc"
+import { NodeSpec } from "effect-comfy/workflow"
 import { Arrangement, Doc } from "../data/Doc.ts"
 import { Card } from "../data/Opened.ts"
 import { Placements } from "../data/Placements.ts"
@@ -37,7 +38,13 @@ export const Opening = RpcGroup.make(
     }),
     error: Schema.Union([NotOpen, CannotRead])
   }),
-  Rpc.make("Write", { payload: Asked, success: Schema.Unknown, error: Schema.Union([NotOpen, CannotRead]) })
+  Rpc.make("Write", { payload: Asked, success: Schema.Unknown, error: Schema.Union([NotOpen, CannotRead]) }),
+  /** The classes of its nodes, as the site knows them, or as the file lets us guess. */
+  Rpc.make("Define", {
+    payload: { id: Schema.String },
+    success: NodeSpec.ObjectInfo,
+    error: Schema.Union([NotOpen, CannotRead])
+  })
 )
 
 /**

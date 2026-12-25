@@ -3,6 +3,7 @@
  * What does it is loaded when the first file comes, or when a page shows one.
  */
 import { Context, Effect, Layer, Schema } from "effect"
+import type { NodeSpec } from "effect-comfy/workflow"
 import { once } from "../app/once.ts"
 import type { Arrangement, Doc } from "../data/Doc.ts"
 import type { Card } from "../data/Opened.ts"
@@ -29,6 +30,8 @@ export class Opener extends Context.Service<
       changes: Changes,
       arrangement: Arrangement
     ) => Effect.Effect<unknown, NotHere | CannotRead>
+    /** The classes of its nodes. Those that the site doesn't know are a guess from the file. */
+    readonly definitions: (id: string) => Effect.Effect<NodeSpec.ObjectInfo, NotHere | CannotRead>
     readonly cards: Effect.Effect<ReadonlyArray<Card>>
     readonly forget: (id: string) => Effect.Effect<void>
   }
@@ -48,6 +51,7 @@ export const layer = Layer.effect(
       page: (id) => Effect.flatMap(started, ({ page }) => page(id)),
       draw: (id, changes, arrangement) => Effect.flatMap(started, ({ draw }) => draw(id, changes, arrangement)),
       write: (id, changes, arrangement) => Effect.flatMap(started, ({ write }) => write(id, changes, arrangement)),
+      definitions: (id) => Effect.flatMap(started, ({ definitions }) => definitions(id)),
       cards: Effect.flatMap(started, ({ cards }) => cards),
       forget: (id) => Effect.flatMap(started, ({ forget }) => forget(id))
     })
@@ -62,6 +66,7 @@ export const layerNone = Layer.succeed(
     page: (id) => Effect.fail(new NotHere({ id })),
     draw: (id) => Effect.fail(new NotHere({ id })),
     write: (id) => Effect.fail(new NotHere({ id })),
+    definitions: (id) => Effect.fail(new NotHere({ id })),
     cards: Effect.succeed([]),
     forget: () => Effect.void
   })

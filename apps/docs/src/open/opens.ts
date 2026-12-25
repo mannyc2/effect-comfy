@@ -202,6 +202,7 @@ export const layer = Opening.toLayer(
 
     return Opening.of({
       Open,
+      Define: ({ id }) => Effect.map(entryOf(id), ({ definitions }) => definitions),
       Draw: Effect.fnUntraced(function* ({ arrangement, changes, id }) {
         const entry = yield* entryOf(id)
         const { doc, found } = yield* drawn(entry, changes, arrangement)

@@ -16,6 +16,7 @@ export const start = Effect.gen(function* () {
     const { editor, workflow } = original
     const specs = NodeSpec.fromObjectInfo(definitions)
     return {
+      definitions,
       draw: (changes: Changes, arrangement: Arrangement) =>
         open({ ...original, specs, changes, arrangement, ...(arrangement === "tidy" && { placements }) }).pipe(
           Effect.map(({ doc }) => doc),

@@ -8,11 +8,12 @@ import { Arrangement } from "../data/Doc.ts"
 import { ModelFile } from "../data/RecipePage.ts"
 import { GetSamples } from "../data/queries.ts"
 import { Changes } from "../engine/changes.ts"
-import { WriteFile } from "../engine/Engine.ts"
+import { GetDefinitions, WriteFile } from "../engine/Engine.ts"
 import { fileOf } from "../engine/fileOf.ts"
 import { quoted, shellLines } from "../engine/shell.ts"
 import { linesOf } from "../engine/tokens.ts"
 import { nameOf } from "../open/files.ts"
+import { DocsRoute } from "../routes.ts"
 import { Button } from "../ui/Button.ts"
 import { CopyText } from "../ui/CopyText.ts"
 import { Icon } from "../ui/Icon.ts"
@@ -22,9 +23,7 @@ import { Sheet } from "../ui/Sheet.ts"
 import { jsonOf } from "../value/json.ts"
 import { Files } from "./Files.ts"
 
-const ExportPanel = Component.lazy("ExportPanel", () =>
-  import("../export/ExportPanel.ts").then((module) => module.ExportPanel)
-)
+const Panel = Component.lazy("PicturePanel", () => import("../picture/Panel.ts").then((module) => module.Panel))
 
 const Way = Schema.Literals(["typescript", "shell", "agent", "comfyui", "picture"])
 type Way = typeof Way.Type
@@ -94,7 +93,13 @@ const UseView = Html.component({
     failed: Schema.Boolean
   }),
   message: Message,
-  queries: { samples: { query: GetSamples, args: () => ({}) } }
+  queries: {
+    samples: { query: GetSamples, args: () => ({}) },
+    definitions: {
+      query: GetDefinitions,
+      args: ({ model: { open, way }, props: { id } }) => (open && way === "picture" ? { id } : undefined)
+    }
+  }
 }).make({
   init: () => ({ open: false, way: "typescript", file: null, failed: false }),
   update: ($, message) => {
@@ -220,16 +225,35 @@ const UseView = Html.component({
           Files(h, models).key("files")
         ]
       )
-    const inPicture = () =>
-      h.div.class("use-picture canvas-scope").children(
-        file === null
-          ? null
-          : ExportPanel(h, {
-              key: jsonOf(changes),
-              props: { title, editor: file.editor, ...(picture !== null && { pictures: [picture] }) },
-              fallback: () => h.p.class("use-wait").children("Loading what draws it…")
-            })
-      )
+    const inPicture = () => {
+      const { definitions } = h.queries
+      return failed || AsyncResult.isFailure(definitions)
+        ? words.children(h.p.class("use-problem").children("The workflow couldn’t be drawn with these values."))
+        : h.div
+            .class("use-picture canvas-scope")
+            .children(
+              file === null || !AsyncResult.isSuccess(definitions)
+                ? h.p.key("wait").class("use-wait").children("Loading what draws it")
+                : Panel(h, {
+                    key: jsonOf(changes),
+                    props: {
+                      title,
+                      editor: file.editor,
+                      definitions: definitions.value,
+                      pictures: picture === null ? [] : [picture]
+                    },
+                    fallback: () => h.p.class("use-wait").children("Loading what draws it")
+                  }),
+              h.p
+                .key("more")
+                .class("use-more")
+                .children(
+                  h.a
+                    .attr("href", DocsRoute.Picture.href({ search: { of: id } }))
+                    .children("Draw it from the command line, or in your repository")
+                )
+            )
+    }
     const shown = { typescript: inTypeScript, shell: inShell, agent: inAgent, comfyui: inEditor, picture: inPicture }
 
     return Sheet(h, {

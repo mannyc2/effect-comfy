@@ -97,12 +97,13 @@ const failing = <A>(self: Effect.Effect<A, NotHere | CannotRead>) =>
 
 const engine = Layer.effect(
   Engine,
-  Effect.map(Opener, ({ draw, write }) =>
+  Effect.map(Opener, ({ definitions, draw, write }) =>
     Engine.of({
       open: (id) =>
         Effect.succeed({
           draw: (changes, arrangement) => failing(draw(id, changes, arrangement)),
-          write: (changes, arrangement) => failing(write(id, changes, arrangement))
+          write: (changes, arrangement) => failing(write(id, changes, arrangement)),
+          definitions: failing(definitions(id))
         })
     })
   )

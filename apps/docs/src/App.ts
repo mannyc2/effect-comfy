@@ -170,7 +170,12 @@ export const App = Html.component({
                 props: params,
                 fallback: loading(h, DocsRoute.print(route))
               }),
-            Tools: () => Tools(h, { key: DocsRoute.printPath(route), fallback: loading(h, DocsRoute.print(route)) }),
+            Tools: (asked) =>
+              Tools(h, {
+                key: DocsRoute.printPath(route),
+                props: { route: asked },
+                fallback: loading(h, DocsRoute.print(route))
+              }),
             ToolNodes: (asked) =>
               ToolNodes(h, {
                 key: DocsRoute.printPath(route),
@@ -226,7 +231,7 @@ export const App = Html.component({
         Tips(h, { key: "tips" }),
         NamePeek(h, { key: "names" }),
         Connect(h, { key: "connect" }),
-        Drops(h, { key: "drops", props: { file: DocsRoute.guards.Yours(route) ? route.search.file : undefined } })
+        Drops(h, { key: "drops", props: { route } })
       )
   }
 })

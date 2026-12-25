@@ -3,7 +3,8 @@
  * code for that and the workflow's own file load when they are first needed.
  */
 import { Cache, Context, Effect, Layer, Schema } from "effect"
-import { Command } from "effect/ui"
+import { Command, Query } from "effect/ui"
+import { NodeSpec } from "effect-comfy/workflow"
 import { once } from "../app/once.ts"
 import { Arrangement, Doc } from "../data/Doc.ts"
 import { Pages } from "../data/Pages.ts"
@@ -20,6 +21,8 @@ export interface Opened {
   readonly draw: (changes: Changes, arrangement: Arrangement) => Effect.Effect<Doc, CannotOpen>
   /** The file, as ComfyUI's editor saves it. */
   readonly write: (changes: Changes, arrangement: Arrangement) => Effect.Effect<unknown, CannotOpen>
+  /** The classes of its nodes. */
+  readonly definitions: Effect.Effect<NodeSpec.ObjectInfo, CannotOpen>
 }
 
 export class Engine extends Context.Service<
@@ -48,8 +51,9 @@ const layer = Layer.effect(
           const [opener, file] = yield* Effect.all([started, pages.read(`recipes/${id}.open`)], {
             concurrency: "unbounded"
           })
-          const { draw, write } = yield* opener(file)
+          const { definitions, draw, write } = yield* opener(file)
           return {
+            definitions: Effect.succeed(definitions),
             draw: (changes: Changes, arrangement: Arrangement) => failing(draw(changes, arrangement)),
             write: (changes: Changes, arrangement: Arrangement) => failing(write(changes, arrangement))
           }
@@ -93,6 +97,23 @@ export class WriteFile extends Command.Service<WriteFile>()("docs/WriteFile", {
   )
 }
 
+/** What ComfyUI says of the workflow's nodes, for what draws it from its file. */
+export class GetDefinitions extends Query.Service<GetDefinitions>()("docs/GetDefinitions", {
+  args: { id: Schema.String },
+  success: NodeSpec.ObjectInfo,
+  error: CannotOpen,
+  staleTime: "Infinity"
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Engine,
+      ({ open }) =>
+        ({ id }) =>
+          Effect.flatMap(open(id), ({ definitions }) => definitions)
+    )
+  )
+}
+
 /** Loads what the first change would have to wait for. */
 export class WarmUp extends Command.Service<WarmUp>()("docs/WarmUp", { args: { id: Schema.String } }) {
   static readonly layer = this.toLayer(
@@ -106,7 +127,7 @@ export class WarmUp extends Command.Service<WarmUp>()("docs/WarmUp", { args: { i
 }
 
 /** What the pages ask an engine for. */
-export const commands = Layer.mergeAll(Reopen.layer, WriteFile.layer, WarmUp.layer)
+export const commands = Layer.mergeAll(Reopen.layer, WriteFile.layer, GetDefinitions.layer, WarmUp.layer)
 
 /** For the workflows of this site. */
 export const engineLayer = Layer.provide(commands, layer)

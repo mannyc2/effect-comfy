@@ -47,7 +47,8 @@ export const DocsRoute = Route.union({
     }
   }),
   Module: Route.make("/reference/:entry/:module", { params: { entry: Schema.String, module: Schema.String } }),
-  Tools: Route.make("/tools"),
+  /** The way into the tools, with a workflow that someone opened to use them on. */
+  Tools: Route.make("/tools", { search: { file: Schema.optional(Schema.String) } }),
   /** ComfyUI's nodes: by their names, by what they take and give, and by what gets from one thing to another. */
   ToolNodes: Route.make("/tools/nodes", {
     search: {
@@ -79,6 +80,7 @@ export const WorkflowsRoute = DocsRoute.subset(["Workflows"])
 /** The route of the reference's index: so is what you look for. */
 export const ReferenceRoute = DocsRoute.subset(["Reference"])
 
+export const ToolsRoute = DocsRoute.subset(["Tools"])
 export const ToolNodesRoute = DocsRoute.subset(["ToolNodes"])
 export const ToolNodeRoute = DocsRoute.subset(["ToolNode"])
 export const CompareRoute = DocsRoute.subset(["Compare"])

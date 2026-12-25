@@ -31,25 +31,58 @@ const start = (scope: HTMLElement, report: (brought: Brought) => void) => {
       report(TakenAway())
     }
   }
+  const hold = (event: DragEvent): void => {
+    const { clientX, clientY, dataTransfer } = event
+    // A part of the page that takes files itself has said so by now.
+    if (event.defaultPrevented || !hasFiles(event) || dataTransfer === null) {
+      lose()
+      return
+    }
+    event.preventDefault()
+    dataTransfer.dropEffect = "copy"
+    scope.style.setProperty("--hand-x", `${clientX}px`)
+    scope.style.setProperty("--hand-y", `${clientY}px`)
+    if (!isHeld) {
+      isHeld = true
+      report(Held({ isPicture: String.startsWith(dataTransfer.items[0]?.type ?? "", "image/") }))
+    }
+  }
+  const take = (event: DragEvent): void => {
+    const file = event.defaultPrevented ? undefined : event.dataTransfer?.files[0]
+    if (file === undefined) {
+      lose()
+      return
+    }
+    event.preventDefault()
+    isHeld = false
+    report(Given({ file }))
+  }
+  addEventListener("dragover", (event) => hold(event), { signal })
+  addEventListener("drop", (event) => take(event), { signal })
+  // Here a file is opened, even over a part that would take it for something else.
+  const first = { capture: true, signal }
+  const isOver = (event: DragEvent): boolean =>
+    hasFiles(event) && event.target instanceof Element && event.target.closest("[data-opens-files]") !== null
+  addEventListener("dragenter", (event) => isOver(event) && event.stopPropagation(), first)
   addEventListener(
     "dragover",
     (event) => {
-      const { clientX, clientY, dataTransfer } = event
-      // A part of the page that takes files itself has said so by now.
-      if (event.defaultPrevented || !hasFiles(event) || dataTransfer === null) {
-        lose()
-        return
-      }
-      event.preventDefault()
-      dataTransfer.dropEffect = "copy"
-      scope.style.setProperty("--hand-x", `${clientX}px`)
-      scope.style.setProperty("--hand-y", `${clientY}px`)
-      if (!isHeld) {
-        isHeld = true
-        report(Held({ isPicture: String.startsWith(dataTransfer.items[0]?.type ?? "", "image/") }))
+      if (isOver(event)) {
+        event.stopPropagation()
+        hold(event)
       }
     },
-    { signal }
+    first
+  )
+  addEventListener(
+    "drop",
+    (event) => {
+      if (isOver(event)) {
+        event.stopPropagation()
+        take(event)
+      }
+    },
+    first
   )
   addEventListener(
     "dragleave",
@@ -57,20 +90,6 @@ const start = (scope: HTMLElement, report: (brought: Brought) => void) => {
       if (relatedTarget === null) {
         lose()
       }
-    },
-    { signal }
-  )
-  addEventListener(
-    "drop",
-    (event) => {
-      const file = event.defaultPrevented ? undefined : event.dataTransfer?.files[0]
-      if (file === undefined) {
-        lose()
-        return
-      }
-      event.preventDefault()
-      isHeld = false
-      report(Given({ file }))
     },
     { signal }
   )

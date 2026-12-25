@@ -1,0 +1,140 @@
+.picture-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 1.25rem 3rem;
+  padding: 1.75rem var(--gutter) 1.5rem;
+}
+.picture-head > div:first-child {
+  flex: 1 1 28rem;
+  display: grid;
+  gap: 0.5rem;
+}
+.picture-head h1 {
+  font-size: clamp(2rem, 1.4rem + 2vw, 2.75rem);
+}
+.picture-lead {
+  max-width: 48rem;
+  color: var(--soft);
+}
+.picture-which {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.5rem;
+}
+/* From one side of the page to the other, and no taller than what is left of the window. */
+.picture-stage {
+  background: var(--canvas);
+  color: var(--ink);
+}
+.picture-panel {
+  position: relative;
+}
+.picture-panel > .export {
+  height: clamp(36rem, 100svh - 17.5rem, 50rem);
+}
+.picture-panel .export-settings {
+  gap: 0.9rem;
+  padding-top: 1.25rem;
+}
+@media (min-width: 56.01rem) {
+  .picture-panel :is(.export-settings, .export-save) {
+    border-left: 1px solid var(--edge);
+  }
+}
+.picture-first {
+  position: absolute;
+  inset: 0 24.5rem 0 0;
+  display: grid;
+  place-items: safe center;
+  overflow: hidden;
+  padding: clamp(1rem, 3vw, 2.5rem);
+  container-type: size;
+  background: var(--canvas);
+}
+.picture-why {
+  max-width: 40rem;
+  margin-inline: auto;
+  padding: 2rem var(--gutter) 0;
+  text-align: center;
+}
+.picture-wait,
+.picture-failed {
+  display: grid;
+  place-items: center;
+  min-height: 24rem;
+  color: var(--soft);
+}
+.picture-failed {
+  position: absolute;
+  inset: 0;
+  background: var(--canvas);
+}
+.picture-command {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.1rem var(--gutter);
+  border-bottom: 1px solid var(--edge);
+  background: var(--ground);
+}
+.picture-command > code {
+  padding-top: 0.35rem;
+  font-size: var(--note);
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+.picture-flag,
+.picture-file {
+  border-radius: 0.3em;
+}
+.picture-build {
+  display: grid;
+  gap: 2rem 3.5rem;
+  max-width: 90rem;
+  margin-inline: auto;
+  padding: 4.5rem var(--gutter) 0;
+}
+.picture-words {
+  display: grid;
+  align-content: start;
+  gap: 0.9rem;
+  min-width: 0;
+}
+.picture-build > * {
+  min-width: 0;
+}
+@media (min-width: 64rem) {
+  .picture-build {
+    grid-template-columns: minmax(0, 26rem) minmax(0, 1fr);
+  }
+}
+@media (max-width: 56rem) {
+  .picture-panel > .export {
+    height: auto;
+  }
+  /* Most pictures are wide, and this is as high as one that is square. */
+  .picture-panel .export-stage,
+  .picture-first {
+    height: min(60vh, 92vw);
+    min-height: 0;
+  }
+  .picture-first {
+    inset: 0 0 auto;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .picture-flag.is-new {
+    animation: picture-flag 1.6s var(--ease);
+  }
+}
+@keyframes picture-flag {
+  0%,
+  30% {
+    background: color-mix(in srgb, var(--ink) 20%, transparent);
+    box-shadow: 0 0 0 0.25em color-mix(in srgb, var(--ink) 20%, transparent);
+  }
+}

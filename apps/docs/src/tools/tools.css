@@ -1,6 +1,8 @@
 @import "./folded.css";
 @import "./nodes/nodes.css";
 @import "./finder/finder.css";
+@import "./picture/picture.css";
+@import "./index/index.css";
 
 /* The editor has a color for these types too. */
 [data-wire="CLIP_VISION_OUTPUT"] {

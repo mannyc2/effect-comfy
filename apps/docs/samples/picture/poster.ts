@@ -22,7 +22,7 @@ export const poster = Effect.fnUntraced(function* (
     layout: Layout.tidy,
     look: Look.nodes2,
     theme: Theme.dark,
-    size: Frame.sizes.og,
+    size: Frame.sizes.square,
     frame: Frame.window({
       title: "Galaxy in a bottle",
       backdrop: Backdrop.picture()

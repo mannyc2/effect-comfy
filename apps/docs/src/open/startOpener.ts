@@ -119,6 +119,7 @@ export const start = Effect.gen(function* () {
       return withPicture(doc, addressOf(id))
     }),
     write: (id: string, changes: Changes, arrangement: Arrangement) =>
-      asked(id, heard(client.Write({ id, changes, arrangement })))
+      asked(id, heard(client.Write({ id, changes, arrangement }))),
+    definitions: (id: string) => asked(id, heard(client.Define({ id })))
   }
 })
