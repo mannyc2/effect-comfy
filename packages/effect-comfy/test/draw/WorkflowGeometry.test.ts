@@ -5,7 +5,7 @@ import { Array, Effect, Option, Predicate, Record } from "effect"
 import { Samples } from "../../src/testing/index.ts"
 import { Env, loraStack, open, specs, specsOf, stackOf, viewOf } from "./samples.ts"
 
-const looks = { nodes2: Look.nodes2, classic: Look.classic }
+const looks = { nodes2: Look.nodes2, classic: Look.classic, overview: Look.overview }
 
 const byId = (geometry: WorkflowGeometry.WorkflowGeometry, id: string) =>
   Effect.orDie(Effect.fromOption(Array.findFirst(geometry.nodes, (node) => node.id === id)))
@@ -123,7 +123,7 @@ layer(Env)("WorkflowGeometry", (it) => {
   it.effect("lists what a node does not show, without a place", () =>
     Effect.gen(function* () {
       const names = ["width", "height", "batch_size"]
-      for (const [name, look] of Record.toEntries(looks)) {
+      for (const [name, look] of Record.toEntries({ nodes2: Look.nodes2, classic: Look.classic })) {
         const shown = yield* byId(yield* WorkflowGeometry.make(yield* viewOf(fed()), { look }), "2")
         assert.deepStrictEqual(namesOf(shown.widgets), names)
         // Nodes 2.0 shows only the socket of a widget that a link feeds.
@@ -143,6 +143,12 @@ layer(Env)("WorkflowGeometry", (it) => {
         assert.isTrue(Array.every(closed.widgets, (widget) => Option.isNone(widget.box)))
         assert.deepStrictEqual(namesOf(closed.inputs), namesOf(shown.inputs))
       }
+      // A tile of the overview shows none, and only the sockets with a link.
+      const tile = yield* byId(yield* WorkflowGeometry.make(yield* viewOf(fed()), { look: Look.overview }), "2")
+      assert.deepStrictEqual(namesOf(tile.widgets), names)
+      assert.isTrue(Array.every(tile.widgets, (widget) => Option.isNone(widget.box)))
+      const placed = Array.filter([...tile.inputs, ...tile.outputs], ({ at }) => Option.isSome(at))
+      assert.deepStrictEqual(namesOf(placed), ["width"])
     })
   )
 

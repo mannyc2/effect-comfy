@@ -8,7 +8,7 @@ import * as Curves from "../../src/draw/internal/layout/curves.ts"
 import { drawn, Env, linesOf, measure, nodeOf, open, specsOf, viewOf } from "./samples.ts"
 
 const layouts = { tidy: Layout.tidy, steps: Layout.steps, rows: Layout.rows, cards: Layout.cards }
-const looks = { nodes2: Look.nodes2, classic: Look.classic }
+const looks = { nodes2: Look.nodes2, classic: Look.classic, overview: Look.overview }
 
 type Edge = readonly [from: number, to: number]
 
@@ -598,7 +598,7 @@ layer(Env)("Layout", (it) => {
       edges: Schema.Array(Schema.Tuple([Whole(8), Whole(8)])).check(Schema.isMaxLength(12)),
       groups: Schema.Array(Schema.Tuple([Whole(12), Whole(8), Whole(10), Whole(8)])).check(Schema.isMaxLength(4)),
       layout: Schema.Literals(["tidy", "steps", "rows", "cards"]),
-      look: Schema.Literals(["nodes2", "classic"])
+      look: Schema.Literals(["nodes2", "classic", "overview"])
     },
     ({ edges, groups, layout, look, nodes: places }) =>
       Effect.gen(function* () {

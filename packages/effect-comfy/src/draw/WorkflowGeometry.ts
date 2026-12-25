@@ -7,8 +7,8 @@
  * pointer. `make` takes what `WorkflowImage.svg` takes and finds the same places.
  *
  * All of it is in the units of the canvas, in which a node has the size that
- * ComfyUI's editor gives it. `picture` says where a point of the canvas is in the
- * picture.
+ * ComfyUI's editor gives it, or `Look.overview` its tile. `picture` says where a
+ * point of the canvas is in the picture.
  *
  * @since 0.0.7
  */

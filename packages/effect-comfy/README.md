@@ -698,6 +698,11 @@ picture of the size you ask for: `tidy` is the easiest to read, `steps` has a co
 `rows` goes on in rows below, and `cards` puts the nodes close together with labels in place of the
 links. `WorkflowView.withoutNotes` leaves out the author's notes, as `comfy draw` does with these.
 
+`Look.nodes2` and `Look.classic` are the editor's two looks. From about 20 nodes on, their text is too small
+to read in a picture of 1200 by 630 pixels. `Look.overview` is for those: each node is a tile with its title
+and the one value that tells most of it, such as the model it loads or the first words of a prompt. Give it
+a new layout too, since with `Layout.saved` the tiles are as far apart as the whole nodes were.
+
 `Backdrop.picture` puts the image that the workflow made behind the window, blurred, when the view shows
 one (`WorkflowView.withPictures`). The others are `aurora`, `gradient`, `dots`, `blueprint` and `none`,
 and without one it is a gradient in the colors of the theme.
