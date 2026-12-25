@@ -46,6 +46,8 @@ export const Pick = Html.component({
     /** What is chosen, for those who hear the page. */
     name: Schema.String,
     value: Schema.String,
+    /** How the chosen one is written, where that isn't its label. */
+    shown: Schema.optionalKey(Schema.String),
     options: Schema.Array(PickOption),
     look: Schema.optional(Schema.Literals(["word", "field", "cover"]))
   }),
@@ -61,7 +63,7 @@ export const Pick = Html.component({
     Picked: ($, { value }) => $.evolve({ open: false }).emit({ _tag: "Picked", value })
   },
   view: (h, { open, typed }) => {
-    const { look = "word", name, options, value } = h.props
+    const { look = "word", name, options, shown, value } = h.props
     const optionOf = (each: unknown) => Array.findFirst(options, (option) => option.value === each)
     return Combobox(h, {
       props: {
@@ -91,7 +93,10 @@ export const Pick = Html.component({
             .trigger(h.button.class("choice-trigger"))
             .attr("aria-label", name)
             .children(
-              look !== "cover" && combobox.value(h.span.class("choice-value")),
+              look !== "cover" &&
+                (shown === undefined
+                  ? combobox.value(h.span.class("choice-value"))
+                  : h.span.class("choice-value").children(shown)),
               combobox.icon(h.span.class("choice-icon")).children(Icon(h, "down"))
             ),
           combobox.positioner(h.div.class("popup-place")).children(

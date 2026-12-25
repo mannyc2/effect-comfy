@@ -1,18 +1,23 @@
-/** Follows the pointer and the focus over the links of the page that lead to a name of the reference. */
+/** Follows the pointer and the focus over the links of the page that lead to something there is a card of. */
 import { Array, Effect, Option, Queue, Schema, Stream } from "effect"
 import { Mount } from "effect/ui"
-import { fileOf } from "./known.ts"
+import { areaOf, namesOf } from "./leads.ts"
 
 /** A link that is pointed at. */
 export const Pointed = Schema.Struct({
   to: Schema.String,
+  /** It shows a picture itself. */
+  isPictured: Schema.Boolean,
   /** Where it is in the window. */
   at: Schema.Struct({ x: Schema.Finite, y: Schema.Finite, width: Schema.Finite, height: Schema.Finite })
 })
 export type Pointed = typeof Pointed.Type
 
 /** The card, over which the pointer may go without closing it. */
-export const card = "name-card"
+export const card = "link-card"
+
+/** On what says as much of its links as a card would. */
+export const saysAll = { "data-says-all": "" }
 
 /** How long, in milliseconds, the pointer rests on a link before the card opens, and when it is open for another. */
 const rest = { first: 320, next: 140 }
@@ -21,17 +26,28 @@ const leave = 220
 const isOver = (box: DOMRect, { clientX: x, clientY: y }: { readonly clientX: number; readonly clientY: number }) =>
   x >= box.left && x <= box.right && y >= box.top && y <= box.bottom
 
+const hasCard = (link: HTMLAnchorElement, to: string): boolean =>
+  Option.isSome(namesOf(to)) ||
+  (Option.isSome(areaOf(to)) &&
+    // Not for another place on the same page, nor for a button, which says what it does.
+    link.pathname !== location.pathname &&
+    link.closest("[data-says-all], .button, dialog") === null)
+
 const pointedAt = (link: HTMLAnchorElement, event?: PointerEvent): Option.Option<Pointed> => {
   const to = link.getAttribute("href") ?? ""
-  if (Option.isNone(fileOf(to))) {
+  if (!hasCard(link, to)) {
     return Option.none()
   }
-  // A name that wraps is in two places.
+  // One that wraps is in two places.
   const boxes = Array.fromIterable(link.getClientRects())
   const over = event === undefined ? Option.none() : Array.findFirst(boxes, (box) => isOver(box, event))
   return Option.map(
     Option.orElse(over, () => Array.head(boxes)),
-    ({ height, width, x, y }) => ({ to, at: { x, y, width, height } })
+    ({ height, width, x, y }) => ({
+      to,
+      isPictured: link.querySelector("img, canvas") !== null,
+      at: { x, y, width, height }
+    })
   )
 }
 

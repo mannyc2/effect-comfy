@@ -20,11 +20,6 @@ export const Layers = Component.lazy("Layers", () =>
   import("../reference/pages/LayersPage.ts").then((module) => module.Layers)
 )
 
-/** What a name is, beside every link to it. */
-export const NamePeek = Component.lazy("NamePeek", () =>
-  import("../reference/peek/NamePeek.ts").then((module) => module.NamePeek)
-)
-
 /** The pages for the build to write. */
 export const referencePaths = ({ entries }: Index): ReadonlyArray<string> => [
   DocsRoute.Reference.href(),

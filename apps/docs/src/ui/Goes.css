@@ -1,0 +1,24 @@
+.goes {
+  margin-inline-start: 0.35em;
+  color: var(--soft);
+  white-space: nowrap;
+}
+.goes > .icon {
+  width: 0.95em;
+  height: 0.95em;
+  stroke-width: 2.1;
+  vertical-align: -0.12em;
+}
+a:is(:hover, :focus-visible) .goes,
+.goes-from:hover .goes {
+  color: inherit;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .goes > .icon {
+    transition: translate var(--quick) var(--ease);
+  }
+  a:is(:hover, :focus-visible) .goes > .icon,
+  .goes-from:hover .goes > .icon {
+    translate: 0.2em;
+  }
+}

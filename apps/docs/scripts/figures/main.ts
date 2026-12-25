@@ -6,13 +6,11 @@ import * as Gallery from "../gallery.ts"
 import * as TypeScript from "../typescript.ts"
 import { agent } from "./agent.ts"
 import { cuts } from "./cuts.ts"
-import { line } from "./line.ts"
-import { links } from "./links.ts"
 import * as Metrics from "../metrics.ts"
 import { pool } from "./pool.ts"
 
 NodeRuntime.runMain(
-  Effect.all([line, pool, agent, cuts, links], { discard: true }).pipe(
+  Effect.all([pool, agent, cuts], { discard: true }).pipe(
     Effect.provide(
       Layer.mergeAll(Fonts.layer, Gallery.layer, Metrics.layer, TypeScript.layer).pipe(
         Layer.provideMerge(NodeServices.layer)

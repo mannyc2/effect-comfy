@@ -74,7 +74,7 @@ export const Place = Html.component({
         ? h.p
             .key("hint")
             .class("place-hint")
-            .children("No file at hand? Each of these pictures has its workflow inside.")
+            .children("No file at hand? Try one of these pictures. Each has its workflow inside.")
         : h.p.key("problem").class("place-hint is-problem").attr("role", "alert").children(problem),
       Cable(h, {
         from: Option.match(at, { onNone: () => ":not(*)", onSome: (index) => `[data-cable="example-${index}"]` }),

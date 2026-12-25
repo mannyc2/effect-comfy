@@ -8,6 +8,7 @@ import { Command, Component, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Code, type Line, type Token } from "../../data/Doc.ts"
 import { Moving } from "../../diagram/Moving.ts"
+import { FigureView, Views } from "../../home/Views.ts"
 import { Button } from "../../ui/Button.ts"
 import { CodeToken, lineOf } from "../../ui/Code.ts"
 import { OnOff } from "../../ui/OnOff.ts"
@@ -21,6 +22,7 @@ import { isOver, type Story, storyOf } from "./story.ts"
 import { Param, params, usual, type Values, WishId, wishes, wishOf } from "./wishes.ts"
 
 const Message = UiSchema.TaggedEnum({
+  PickedView: { view: FigureView },
   Set: { param: Param, isOn: Schema.Boolean },
   Asked: { wish: Schema.String },
   ClickedAgain: {},
@@ -85,13 +87,18 @@ const statusOf = ({ failure, picture, sent, steps }: Story): string =>
 export const AgentNoDeps = Html.component({
   name: "Agent",
   props: Schema.Struct({ drawn: Drawn, code: Code }),
-  model: Schema.Struct({ wish: WishId, picked: Schema.Array(Param), seen: Schema.Array(Seen) }),
+  model: Schema.Struct({
+    view: FigureView,
+    wish: WishId,
+    picked: Schema.Array(Param),
+    seen: Schema.Array(Seen)
+  }),
   message: Message
 }).make({
-  init: ({ props }) => ({ ...usual, seen: props.drawn.seen }),
+  init: ({ props }) => ({ view: "demo" as const, ...usual, seen: props.drawn.seen }),
   update: ($, message) => {
     const ask = (next: { readonly wish: WishId; readonly picked: ReadonlyArray<Param> }) =>
-      $.set({ ...next, seen: [] }).run(
+      $.evolve({ ...next, seen: [] }).run(
         RunAgent.make(next).pipe(
           Command.match({
             onSuccess: (seen) => Message.Saw({ seen }),
@@ -100,6 +107,7 @@ export const AgentNoDeps = Html.component({
         )
       )
     return Message.match(message, {
+      PickedView: ({ view }) => $.evolve({ view }),
       Set: ({ isOn, param }) =>
         ask({
           wish: $.model.wish,
@@ -110,7 +118,7 @@ export const AgentNoDeps = Html.component({
       Saw: ({ seen }) => $.evolve({ seen: [...$.model.seen, seen] })
     })
   },
-  view: (h, { picked, seen, wish: asked }) => {
+  view: (h, { picked, seen, view, wish: asked }) => {
     const { code, drawn } = h.props
     const story = storyOf(seen)
     const wish = wishOf(asked)
@@ -171,20 +179,30 @@ export const AgentNoDeps = Html.component({
 
     return h.div.class("agent").children(
       h.div.class("agent-canvas canvas-scope").children(Array.map(forms, (name) => Board(name))),
-      h.div.class("agent-code").children(Sample(h, { key: "code", props: { code: codeWith(code, picked) } })),
+      h.div.class("agent-side").children(
+        Views(h, { value: view, onPick: (each) => Message.PickedView({ view: each }) }),
+        view === "code"
+          ? h.div
+              .key("code")
+              .class("agent-code")
+              .children(Sample(h, { key: "code", props: { code: codeWith(code, picked) } }))
+          : h.div
+              .key("asks")
+              .class("agent-asks")
+              .children(
+                Ways(h, {
+                  key: "wish",
+                  asks: "Ask the agent",
+                  value: asked,
+                  items: Array.map(wishes, ({ asks, id }) => ({ value: id, label: asks })),
+                  onPick: (picks) => Message.Asked({ wish: picks })
+                }),
+                Button(h, { look: "outline", small: true, onPress: Message.ClickedAgain() }).children("Ask again")
+              )
+      ),
       h.div.class("agent-talk").children(
-        h.div.class("agent-asks").children(
-          Ways(h, {
-            key: "wish",
-            asks: "What do you ask the agent for?",
-            value: asked,
-            items: Array.map(wishes, ({ asks, id }) => ({ value: id, label: asks })),
-            onPick: (picks) => Message.Asked({ wish: picks })
-          }),
-          Button(h, { look: "outline", small: true, onPress: Message.ClickedAgain() }).children("Ask again")
-        ),
         h.div.class("agent-call").children(
-          h.p.class("ways-asks").children("It calls your tool"),
+          h.p.class("ways-asks").children("The agent calls your tool"),
           h.pre
             .class("code")
             .children(
@@ -200,7 +218,7 @@ export const AgentNoDeps = Html.component({
             .children(h.span.class("agent-bar").attr("aria-hidden", "true"), h.p(statusOf(story)))
         ),
         h.div.class("agent-answer").children(
-          h.p.class("ways-asks").children("And answers"),
+          h.p.class("ways-asks").children("The agent answers"),
           h.p
             .attr("role", "status")
             .children(
@@ -225,11 +243,7 @@ export const AgentNoDeps = Html.component({
             )
         )
       ),
-      h.p
-        .class("honest")
-        .children(
-          "The agent’s words and wishes are written by hand. Its call, the progress and the answer go through the library’s MCP server, to a pretend ComfyUI in this page."
-        )
+      h.p.class("honest").children("Agent lines are scripted. The tool call is real, on a fake ComfyUI.")
     )
   }
 })

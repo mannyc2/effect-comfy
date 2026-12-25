@@ -12,10 +12,50 @@
 .start-choose {
   margin-top: 0.5rem;
 }
+/* One place to drop a file, and under it, small, the pictures to try it with. */
 .start .place {
   grid-row: auto;
+  grid-template: "yours" auto "hint" auto "examples" auto / minmax(0, 27rem);
+  gap: 0.75rem;
   padding: 0;
   background: none;
+}
+.start .place-yours {
+  display: block;
+  grid-area: yours;
+  width: 100%;
+  box-shadow: none;
+}
+.start .place-yours .drop-room {
+  height: 6.5rem;
+}
+.start .place-hint {
+  grid-area: hint;
+  text-align: left;
+}
+.start .place-examples {
+  grid-area: examples;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+.start .place-examples li:nth-child(2) {
+  margin: 0;
+}
+.start .place-example {
+  width: 100%;
+  padding: 0;
+  background: none;
+}
+.start .place-example img {
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+}
+.start .place-example:hover img {
+  outline: 2px solid var(--canvas-ink);
+  outline-offset: 2px;
+}
+.start :is(.place-name, .place-socket, .drop-socket, .place > .cable) {
+  display: none;
 }
 .start-or {
   max-width: none;
@@ -53,10 +93,6 @@
 .kind strong {
   color: var(--ink);
 }
-.kind:hover strong {
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
-}
 .kind-others {
   color: var(--soft);
   font-size: var(--note);
@@ -71,9 +107,6 @@
   }
   .start .place {
     justify-content: end;
-  }
-  .start .place-example {
-    width: 9.75rem;
   }
 }
 @media (max-width: 62rem) {

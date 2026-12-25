@@ -1,32 +1,48 @@
 /* A run along a clock, under the graph that it is a run of. */
 .strip {
+  position: relative;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 0.9rem;
   align-items: center;
-  padding: 0.7rem 1rem 0.8rem 0.8rem;
+  padding: 0.7rem 1rem 0.8rem;
   border-top: 1px solid var(--canvas-edge);
   background: #232427;
   font-size: var(--small);
 }
 .strip-play {
+  position: absolute;
+  left: 1rem;
+  bottom: calc(100% + 1rem);
+  z-index: 2;
   display: grid;
   place-items: center;
-  width: 2.5rem;
-  height: 2.5rem;
+  width: 3rem;
+  height: 3rem;
   padding: 0;
   border: 0;
   border-radius: 50%;
   background: var(--canvas-ink);
   color: var(--canvas);
+  box-shadow: var(--lift);
   cursor: pointer;
 }
 .strip-play:hover {
   background: #fff;
 }
+@media (hover: hover) {
+  .table:not(:hover, :focus-within) .strip-play {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .strip-play {
+    transition: opacity var(--quick);
+  }
+}
 .strip-play .icon {
-  width: 1.3rem;
-  height: 1.3rem;
+  width: 1.5rem;
+  height: 1.5rem;
   fill: currentColor;
 }
 .strip-control {

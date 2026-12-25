@@ -8,6 +8,7 @@ import { Command, Component, UiSchema, type View } from "effect/ui"
 import { Html, HtmlCommand } from "effect/ui/html"
 import type { ApiWorkflow } from "effect-comfy/workflow"
 import { AskForYours, type Chosen, gpuFor, Machine, yoursIn } from "../app/Machine.ts"
+import { MachineChoice } from "../app/MachineChoice.ts"
 import { WaitForPage } from "../app/Still.ts"
 import { GetLacking, type Lacking, needsIn, withLacking } from "../comfy/Lacking.ts"
 import { fitOf, type Gpu } from "../data/Gpus.ts"
@@ -575,6 +576,9 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
               now: run?.moment ?? endOf(recording),
               waits: waitOf(run, setup.takes),
               broke: isBroken(run)
+            },
+            slots: {
+              on: h.span.children("on ", MachineChoice(h, { key: "machine", props: { look: "word" } }))
             },
             onEmit: {
               RequestedPlay: () => Message.RequestedPlay(),

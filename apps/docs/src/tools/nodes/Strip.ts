@@ -62,7 +62,7 @@ export const Seen = <M>(h: Html.H<M>, templates: ReadonlyArray<Template>) =>
   h.ul.class("seen").children(
     Array.map(templates, ({ id, title }) =>
       h.li.key(id).children(
-        h.a.attrs({ href: DocsRoute.Recipe.href({ params: { id } }), "data-tip": title, "aria-label": title }).children(
+        h.a.attrs({ href: DocsRoute.Recipe.href({ params: { id } }), "aria-label": title }).children(
           h.img.attrs({
             src: `/collection/${id}-tiny.webp`,
             srcset: `/collection/${id}-tiny.webp 112w, /collection/${id}.webp 320w`,

@@ -13,6 +13,5 @@
     "tsBuildInfoFile": "../../node_modules/.cache/docs.tsbuildinfo"
   },
   "references": [{ "path": "../../packages/effect-comfy" }],
-  "include": ["src", "scripts", "samples", "test", "vite.config.ts", "vitest.config.ts"],
-  "exclude": ["samples/wrong"]
+  "include": ["src", "scripts", "samples", "test", "vite.config.ts", "vitest.config.ts"]
 }

@@ -19,16 +19,19 @@ export const Hero = makeWorkbench({
         h.p
           .class("lead-summary")
           .children(
-            "Every node on your server becomes a function. The compiler refuses a link that doesn’t fit, and a run streams its progress until the images are yours. effect-comfy is built on ",
+            "Every node on your server becomes a TypeScript function, so wrong links show up before you run anything. effect-comfy is built on ",
             h.a.attr("href", "https://effect.website").children("Effect"),
-            ", a TypeScript library for work that can fail, take long or be stopped halfway."
+            " and reports each run’s progress as it happens."
           ),
         h.div
           .class("hero-start")
           .children(
             ButtonLink(h, { href: DocsRoute.Guide.href({ params: { id: "get-started" } }) }).children("Get started"),
-            Sample(h, { key: "install", props: { code: { source: install, lines: shellLines(install) } } })
+            ButtonLink(h, { href: DocsRoute.Workflows.href(), look: "outline" }).children("Browse workflows")
           ),
+        h.div
+          .class("hero-install")
+          .children(Sample(h, { key: "install", props: { code: { source: install, lines: shellLines(install) } } })),
         Composer(h, bench)
       )
 })

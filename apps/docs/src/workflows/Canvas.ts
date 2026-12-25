@@ -4,6 +4,7 @@ import { Slider } from "effect/ui/kit"
 import type { Html } from "effect/ui/html"
 import { short, spoken } from "../data/Time.ts"
 import { Glance } from "../open/Glance.ts"
+import { saysAll } from "../peek/Following.ts"
 import { DocsRoute } from "../routes.ts"
 import { Icon } from "../ui/Icon.ts"
 import type { By, Field, Spot, Timed } from "./field.ts"
@@ -38,47 +39,50 @@ const Pictures = <M>(
   from: string | undefined,
   options: { readonly onPoint: (id: string) => M; readonly onLeave: M }
 ) =>
-  h.ul.class("spots").children(
-    // The large ones are over the others, and the keyboard goes from left to right.
-    Array.map(
-      Array.sortWith(field.spots, ({ x }) => x, Order.Number),
-      (spot) => {
-        const { best, card, fit, recipe, size, x, y } = spot
-        const isFound = find === "" || matches(recipe, find)
-        return h.li
-          .key(recipe.id)
-          .class("spot")
-          .attrs({
-            "data-best": best ? "" : undefined,
-            "data-answer": recipe.id === answer ? "" : undefined,
-            "data-arriving": recipe.id === from ? "" : undefined,
-            "data-dim": isFound ? undefined : "",
-            inert: isFound ? undefined : "",
-            "data-unfit": fit.fits ? undefined : "",
-            "data-own": card === undefined ? undefined : ""
-          })
-          .style({
-            ...place(x, y),
-            "--size": `${size}`,
-            "--shape": `${recipe.picture.width / recipe.picture.height}`
-          })
-          .children(
-            h.a
-              .class("shot")
-              .attrs({
-                href: hrefOf(spot),
-                "data-recipe": recipe.id,
-                "aria-label": describe(spot)
-              })
-              .on("pointerenter", options.onPoint(recipe.id))
-              .on("pointerleave", options.onLeave)
-              .on("focus", options.onPoint(recipe.id))
-              .on("blur", options.onLeave)
-              .children(card === undefined ? Shot(h, recipe, { sizes: `${size}px` }) : Glance(h, card))
-          )
-      }
+  h.ul
+    .class("spots")
+    .attrs(saysAll)
+    .children(
+      // The large ones are over the others, and the keyboard goes from left to right.
+      Array.map(
+        Array.sortWith(field.spots, ({ x }) => x, Order.Number),
+        (spot) => {
+          const { best, card, fit, recipe, size, x, y } = spot
+          const isFound = find === "" || matches(recipe, find)
+          return h.li
+            .key(recipe.id)
+            .class("spot")
+            .attrs({
+              "data-best": best ? "" : undefined,
+              "data-answer": recipe.id === answer ? "" : undefined,
+              "data-arriving": recipe.id === from ? "" : undefined,
+              "data-dim": isFound ? undefined : "",
+              inert: isFound ? undefined : "",
+              "data-unfit": fit.fits ? undefined : "",
+              "data-own": card === undefined ? undefined : ""
+            })
+            .style({
+              ...place(x, y),
+              "--size": `${size}`,
+              "--shape": `${recipe.picture.width / recipe.picture.height}`
+            })
+            .children(
+              h.a
+                .class("shot")
+                .attrs({
+                  href: hrefOf(spot),
+                  "data-recipe": recipe.id,
+                  "aria-label": describe(spot)
+                })
+                .on("pointerenter", options.onPoint(recipe.id))
+                .on("pointerleave", options.onLeave)
+                .on("focus", options.onPoint(recipe.id))
+                .on("blur", options.onLeave)
+                .children(card === undefined ? Shot(h, recipe, { sizes: `${size}px` }) : Glance(h, card))
+            )
+        }
+      )
     )
-  )
 
 const at = ([x, y]: readonly [number, number]) => `${Math.round(x * 1000)} ${Math.round((1 - y) * 1000)}`
 
@@ -117,7 +121,7 @@ const Lines = <M>(h: Html.H<M>, field: Field) =>
       field.front.length > 1 && h.path.class("front").attr("d", pathOf(field.front))
     )
 
-const Scale = <M>(h: Html.H<M>, field: Field, by: By) =>
+const Scale = <M>(h: Html.H<M>, field: Field) =>
   h.div.class("scale").children(
     Array.map(field.names, ({ name, x, y }) =>
       h.span.key(`name-${name}`).class("family").style(place(x, y)).children(name)
@@ -138,17 +142,16 @@ const Scale = <M>(h: Html.H<M>, field: Field, by: By) =>
           .children(h.span(label))
       )
     ),
-    by !== "likeness" &&
-      field.lanes.length === 0 &&
+    field.uses.length > 0 &&
       h.div
-        .class("votes")
+        .class("uses")
         .attr("aria-hidden", "true")
         .children(
-          Array.map([9, 5, 1], (tenths) =>
+          Array.map(field.uses, ({ at: y, label }, index) =>
             h.span
-              .key(`${tenths}`)
-              .style({ "--y": `${(tenths / 10 - 0.1) / 0.8}` })
-              .children(tenths === 9 ? "Preferred 9 times in 10" : `${tenths} in 10`)
+              .key(label)
+              .style({ "--y": `${y}` })
+              .children(index === field.uses.length - 1 ? `Used ${label} times` : label)
           )
         )
   )
@@ -227,7 +230,7 @@ export const Canvas = <M>(
     .class("plot", field.lanes.length > 0 && "has-lanes")
     .style({ "--until": isTimed ? `${until.at}` : "2" })
     .children(
-      h.lazy(Scale<M>, field, by),
+      h.lazy(Scale<M>, field),
       h.lazy(Lines<M>, field),
       h.lazy(
         Pictures<M>,

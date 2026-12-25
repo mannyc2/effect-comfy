@@ -9,6 +9,7 @@ import { ChoiceDemo } from "../ui/Choice.demo.ts"
 import { CopyButtonDemo } from "../ui/CopyButton.demo.ts"
 import { FileListDemo } from "../ui/FileList.demo.ts"
 import { FoldDemo } from "../ui/Fold.demo.ts"
+import { GoesDemo } from "../ui/Goes.demo.ts"
 import { HeadingDemo } from "../ui/Heading.demo.ts"
 import { IconDemo } from "../ui/Icon.demo.ts"
 import { IconButtonDemo } from "../ui/IconButton.demo.ts"
@@ -46,11 +47,12 @@ export const families: ReadonlyArray<Family> = [
       ["It is what the view is for", "One `Button`, solid"],
       ["It is one of the other things to do", "`Button`, outline or quiet"],
       ["It leads to another page", "A link, or a `ButtonLink` where it is what the view is for"],
+      ["All of a card leads there", "`Goes`, after its name"],
       ["There is room for an icon only", "`IconButton`"],
       ["It puts text on the clipboard", "`CopyButton`"],
       ["It hands the whole page to an agent", "`AsText`"]
     ],
-    demos: [ButtonDemo, IconButtonDemo, CopyButtonDemo, AsTextDemo]
+    demos: [ButtonDemo, GoesDemo, IconButtonDemo, CopyButtonDemo, AsTextDemo]
   },
   {
     title: "Choose",

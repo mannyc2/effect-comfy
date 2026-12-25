@@ -7,10 +7,12 @@ import { Array, Option, Record, Schema } from "effect"
 import { Component, Mount, UiSchema } from "effect/ui"
 import { Html, HtmlCommand } from "effect/ui/html"
 import type { Code } from "../data/Doc.ts"
+import { saysAll } from "../peek/Following.ts"
 import { DocsRoute } from "../routes.ts"
 import { AsText } from "../ui/AsText.ts"
 import { Button } from "../ui/Button.ts"
 import { Heading } from "../ui/Heading.ts"
+import { Goes } from "../ui/Goes.ts"
 import { InlineCode, Prose } from "../ui/Prose.ts"
 import { ExhibitView } from "./ExhibitView.ts"
 import { Entries, type Entry, Guide, type Step, type Trouble } from "./Guide.ts"
@@ -123,7 +125,7 @@ const RestView = (h: Html.H<Message>, step: Step, code: Blocks) =>
 const Following = (h: Html.H<Message>, entries: ReadonlyArray<Entry>) =>
   h.nav
     .class("rest guide-next")
-    .attr("aria-labelledby", "next")
+    .attrs({ "aria-labelledby": "next", ...saysAll })
     .children(
       h.h2.attr("id", "next").children("Go on with"),
       h.ul
@@ -133,7 +135,9 @@ const Following = (h: Html.H<Message>, entries: ReadonlyArray<Entry>) =>
             h.li
               .key(id)
               .children(
-                h.a.attr("href", DocsRoute.Guide.href({ params: { id } })).children(h.strong(title), h.span(summary))
+                h.a
+                  .attr("href", DocsRoute.Guide.href({ params: { id } }))
+                  .children(h.strong(title, Goes(h)), h.span(summary))
               )
           )
         )

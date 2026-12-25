@@ -13,7 +13,7 @@ const recipe: Recipe = {
   nodes: 9,
   parts: [],
   settings: {},
-  cost: { load: 1, once: 1, step: 1, steps: 25, memory: 12, preferred: 0.5 },
+  cost: { load: 1, once: 1, step: 1, steps: 25, memory: 12 },
   picture: { width: 1, height: 1 },
   place: { x: 0, y: 0 },
   kin: []

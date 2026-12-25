@@ -59,6 +59,7 @@ export const PickDemo = demo<Component.Props<typeof Pick>>({
   props: {
     name: "What is chosen, for those who hear the page.",
     value: "The one that is chosen.",
+    shown: "How the chosen one is written, where that isn't its label, such as what to pick while none is.",
     options: "As those of a `Choice`. Each can also say what it is, in a sentence.",
     look: "A `word` in a sentence, the `field` of a form, or the `cover` of all it lies on, such as a box of a drawing."
   },

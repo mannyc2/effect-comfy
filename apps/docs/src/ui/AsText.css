@@ -1,23 +1,36 @@
 .as-text {
   display: inline-flex;
-  gap: 1rem;
-  color: var(--soft);
-  font-size: var(--small);
+  justify-self: start;
 }
-.as-text button {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-decoration: underline 1px var(--edge);
-  text-underline-offset: 0.2em;
+.as-text-open {
+  font-weight: 400;
+}
+.as-text-down > .icon {
+  display: block;
+  width: 0.95rem;
+  height: 0.95rem;
+}
+.as-text-item {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: var(--control);
+  padding: 0.3rem 0.9rem 0.3rem 0.6rem;
+  border-radius: var(--radius-small);
+  text-decoration: none;
   cursor: pointer;
 }
-.as-text button:hover {
-  color: var(--ink);
-  text-decoration-color: currentColor;
+.as-text-item > .icon {
+  color: var(--soft);
 }
-.as-text a {
-  text-decoration-color: var(--edge);
+.as-text-item[data-highlighted] {
+  background: var(--hover);
+  outline: none;
+}
+/* Colors that someone chose for all pages leave out the grounds. */
+@media (forced-colors: active) {
+  .as-text-item[data-highlighted] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 }

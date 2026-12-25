@@ -1,0 +1,64 @@
+.link-card {
+  display: flex;
+  gap: 1rem;
+  width: max-content;
+  max-width: min(31rem, calc(100vw - 1.5rem));
+  padding: 0.8rem 1rem 0.9rem;
+  font-size: var(--note);
+  line-height: 1.45;
+}
+.link-card-words {
+  display: grid;
+  flex: 1;
+  gap: 0.55rem;
+  align-content: start;
+  min-width: 0;
+}
+.link-card-words > ul {
+  margin: 0;
+  padding-left: 1.1rem;
+  color: var(--soft);
+}
+/* A picture of any shape, as high as a few lines. */
+.link-card-picture {
+  flex: none;
+  width: 7rem;
+  height: 5.5rem;
+  border-radius: var(--radius-small);
+  background: var(--groove);
+  object-fit: cover;
+}
+.link-card:has(.link-card-picture) {
+  max-width: min(27rem, calc(100vw - 1.5rem));
+}
+.link-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 1.5rem;
+}
+.link-card-head strong {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.link-card-head.is-name strong {
+  font-variation-settings: "MONO" 1;
+}
+.link-card-head span,
+.link-card-list {
+  color: var(--soft);
+  font-size: var(--small);
+}
+.link-card .code {
+  padding: 0;
+  font-size: 0.8125rem;
+  line-height: 1.3rem;
+}
+.link-card .name {
+  color: var(--ink);
+  text-decoration-color: var(--edge);
+}
+.link-card .e.name {
+  color: var(--wrong);
+}

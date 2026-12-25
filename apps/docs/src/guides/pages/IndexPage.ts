@@ -37,7 +37,9 @@ export const GuidesNoDeps = Html.component({
       h.h1("Guides"),
       h.p
         .class("guides-lead")
-        .children("Each guide builds one program, step by step. You can run it on the page, without a ComfyUI."),
+        .children(
+          "Each guide builds one program, step by step. You can run it on the page without installing ComfyUI."
+        ),
       AsyncResult.match(h.queries.guides, {
         onInitial: () => null,
         onFailure: () => h.p("The list of guides did not load."),

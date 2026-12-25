@@ -1,5 +1,4 @@
 @import "./layers/layers.css";
-@import "./peek/peek.css";
 
 /*
  * The reference: words on the left, and beside them the code they are about.
@@ -539,14 +538,39 @@
 .asked-part {
   white-space: nowrap;
 }
+/* Close to the field that they are examples for. */
 .usual {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.35rem 1.5rem;
-  padding: 0;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin-top: -0.35rem;
+  font-size: var(--small);
+}
+.usual-says {
   color: var(--soft);
-  font-size: var(--note);
+}
+.usual > ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
   list-style: none;
+}
+.usual-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.875rem;
+  padding: 0.1rem 0.75rem;
+  border: 1px solid var(--edge);
+  border-radius: 2rem;
+  background: var(--raised);
+  text-decoration: none;
+}
+.usual-link:hover {
+  border-color: var(--strong-edge);
+  background: var(--hover);
 }
 
 .answers {

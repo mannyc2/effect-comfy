@@ -3,6 +3,7 @@
 @import "./tokens.css" layer(base);
 @import "./base.css" layer(base);
 @import "./Icon.css" layer(ui);
+@import "./Goes.css" layer(ui);
 @import "./Busy.css" layer(ui);
 @import "./Button.css" layer(ui);
 @import "./IconButton.css" layer(ui);
@@ -36,9 +37,11 @@
 @import "./Tips.css" layer(ui);
 @import "./Aloud.css" layer(ui);
 @import "../app/app.css" layer(parts);
+@import "../app/settings.css" layer(parts);
 @import "../app/transitions.css" layer(parts);
 @import "../app/hints.css" layer(parts);
 @import "../search/search.css" layer(parts);
+@import "../peek/peek.css" layer(parts);
 @import "../workflows/surface.css" layer(parts);
 @import "../viewer/viewer.css" layer(parts);
 @import "../viewer/stage.css" layer(parts);
@@ -51,9 +54,8 @@
 @import "../workbench/findings.css" layer(parts);
 @import "../program/program.css" layer(parts);
 @import "../home/part.css" layer(parts);
+@import "../home/follow.css" layer(parts);
 @import "../home/start.css" layer(parts);
-@import "../lab/line/line.css" layer(parts);
-@import "../lab/links/links.css" layer(parts);
 @import "../lab/pool/pool.css" layer(parts);
 @import "../lab/agent/agent.css" layer(parts);
 @import "../lab/cuts/cuts.css" layer(parts);

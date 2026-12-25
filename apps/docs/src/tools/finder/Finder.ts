@@ -11,10 +11,10 @@ import type { Flows, NodeIndex } from "../nodes/Data.ts"
 import { knownOf } from "../nodes/known.ts"
 import { GetFlows, GetNodes } from "../nodes/queries.ts"
 import { Answer } from "./Answer.ts"
-import { Bay } from "./Bay.ts"
+import { Bay, type Side as Bays } from "./Bay.ts"
 import { List, ListedRef } from "./List.ts"
 import { listOf } from "./listing.ts"
-import { countWith, nothing, type Picked, rowsOf, typesOf } from "./types.ts"
+import { countWith, mostly, nothing, type Picked, rowsOf, type Types, typesOf } from "./types.ts"
 import { type Way, waysIn } from "./ways.ts"
 
 const Side = Schema.Literals(["have", "want"])
@@ -32,8 +32,7 @@ const Message = UiSchema.TaggedEnum({
   Pointed: { pointed: Pointed },
   Left: {},
   /** The rest of the list, which begins with this node. */
-  AskedForAll: { next: Schema.String },
-  AskedForRare: {}
+  AskedForAll: { next: Schema.String }
 })
 
 const ListRef = Html.ref("NodesList", "section")
@@ -67,6 +66,21 @@ const wordsOf = (count: number, { have, want }: Picked): string => {
   return `${count === 0 ? "No nodes" : isOne ? "One node" : `${count} nodes`} ${does}`
 }
 
+/** Says what there is of the type that someone points at, next to what is picked at the other side. */
+const readOf = (
+  index: NodeIndex,
+  types: Types,
+  picked: Picked,
+  { side, type }: { side: Bays; type: string }
+): string => {
+  const both = { ...picked, [side]: type }
+  const words = wordsOf(countWith(index, both), both)
+  const often = (side === "have" ? both.want : both.have) === undefined ? mostly(types, side, type) : []
+  return often.length === 0
+    ? `${words}.`
+    : `${words}, mostly ${side === "have" ? "to make" : "from"} ${Array.join(often, " and ")}.`
+}
+
 export const FinderNoDeps = Html.component({
   name: "Finder",
   props: Schema.Struct({ route: ToolNodesRoute }),
@@ -74,8 +88,7 @@ export const FinderNoDeps = Html.component({
     /** The build writes the page without what someone looks for. Only the address in a browser has it. */
     isHere: Schema.Boolean,
     pointed: Schema.NullOr(Pointed),
-    isAll: Schema.Boolean,
-    hasRare: Schema.Boolean
+    isAll: Schema.Boolean
   }),
   message: Message,
   queries: {
@@ -89,7 +102,7 @@ export const FinderNoDeps = Html.component({
     }
   }
 }).make({
-  init: () => ({ isHere: false, pointed: null, isAll: false, hasRare: false }),
+  init: () => ({ isHere: false, pointed: null, isAll: false }),
   update: {
     Arrived: ($) => $.evolve({ isHere: true }),
     Typed: ($, { text }) =>
@@ -113,8 +126,7 @@ export const FinderNoDeps = Html.component({
     AskedForAll: ($, { next }) =>
       $.evolve({ isAll: true }).run(
         HtmlCommand.focus(ListedRef.at(next), () => Component.noop, { preventScroll: true })
-      ),
-    AskedForRare: ($) => $.evolve({ hasRare: !$.model.hasRare })
+      )
   },
   subscriptions: ({ queries }) => [
     Subscription.make("arrived", "", () => Stream.succeed(Message.Arrived())),
@@ -125,7 +137,7 @@ export const FinderNoDeps = Html.component({
     HtmlHead.meta({
       name: "description",
       content:
-        "All nodes of ComfyUI: find one by its name, by what it takes and gives, or by what gets you from one thing to another."
+        "All nodes of ComfyUI: find one by its name, by what goes in and comes out, or by what gets you from one thing to another."
     })
   ],
   view: (h, model) =>
@@ -137,7 +149,7 @@ export const FinderNoDeps = Html.component({
           .children(Nothing(h, { title: "The nodes couldn’t be loaded", words: "Load the page again in a moment." })),
       onSuccess: ({ value: index }) => {
         const { find = "", have, want } = model.isHere ? h.props.route.search : {}
-        const { hasRare, isAll, pointed } = model
+        const { isAll, pointed } = model
         const picked: Picked = { have, want }
         const hasPicked = have !== undefined || want !== undefined
         const types = typesOf(index)
@@ -148,13 +160,11 @@ export const FinderNoDeps = Html.component({
             ? Option.none()
             : Option.map(AsyncResult.value(h.queries.flows), (flows) => waysOf(flows, index, have, want))
         const way = Option.flatMap(ways, (all) => (pointed?.on === "way" ? Array.get(all, pointed.way) : Option.none()))
-        const used = Array.countBy(index.entries, ({ nodes }) => nodes > 0)
+        const rows = rowsOf(types, picked)
         return h.div.class("viewer is-tool nodes-page", find !== "" && "is-finding").children(
           h.div.class("nodes-head").children(
             h.h1("Nodes"),
-            h.p.children(
-              `ComfyUI has ${index.entries.length.toLocaleString("en")} of them. The ${index.flows} workflows here use ${used}.`
-            ),
+            h.p.children("Find the ComfyUI node you need, by name or by what goes in and comes out."),
             SearchField(h, {
               name: "Find a node",
               value: find,
@@ -166,7 +176,8 @@ export const FinderNoDeps = Html.component({
           h.div.class("table canvas-scope").children(
             h.div.class("bay-room").children(
               Bay(h, {
-                rows: rowsOf(types, picked, hasRare),
+                rows,
+                others: Array.difference(types.rare, rows),
                 turns: types.turns,
                 picked,
                 countOf: (side, type) => countWith(index, { ...picked, [side]: type }),
@@ -187,12 +198,16 @@ export const FinderNoDeps = Html.component({
               .children(
                 Option.match(ways, {
                   onNone: () => [
-                    h.button
-                      .key("rare")
-                      .class("bay-rare")
-                      .attrs({ type: "button", "aria-expanded": hasRare ? "true" : "false" })
-                      .on("click", Message.AskedForRare())
-                      .children(hasRare ? "Only the usual types" : "More types")
+                    h.p
+                      .key("says")
+                      .class("bay-says")
+                      // Someone who comes along the types by the keyboard hears each of them already.
+                      .attr("aria-live", "off")
+                      .children(
+                        pointed?.on === "type"
+                          ? readOf(index, types, picked, pointed)
+                          : "Each curve links what nodes take to what they give, thicker where workflows here use them more. Pick a type on each side to see the chains between them."
+                      )
                   ],
                   onSome: (all) => Answer(h, { from: have ?? "", to: want ?? "", ways: all, way, direct: list.length })
                 })

@@ -94,6 +94,16 @@
   padding-right: 1rem;
 }
 
+.agent-side {
+  display: grid;
+  gap: 1.25rem;
+  align-content: start;
+  justify-items: start;
+  min-width: 0;
+}
+.agent-side > div:not(.segments) {
+  width: 100%;
+}
 .agent-talk {
   display: grid;
   gap: 2rem;
@@ -156,19 +166,17 @@
   .agent-talk {
     grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
   }
-  .agent-asks {
-    grid-row: span 2;
-  }
 }
-/* The words and the code go beside the canvas, so all of it is in one grid. */
-@media (min-width: 76rem) {
+/* The words, and what someone asks or the code, go beside the canvas, so all of it is in one grid. */
+@media (min-width: 60rem) {
   .part:has(.agent) {
+    --words: clamp(21rem, 35vw, 29rem);
     --side: max(var(--gutter), calc((100vw - 84rem) / 2 + var(--gutter)));
     grid-template:
       "words canvas" auto
-      "code canvas" 1fr
+      "side canvas" 1fr
       "talk talk" auto
-      "honest honest" auto / minmax(0, 29rem) minmax(0, 1fr);
+      "honest honest" auto / var(--words) minmax(0, 1fr);
     gap: 1.75rem 3rem;
   }
   .part-words:has(+ .part-figure > .agent) {
@@ -178,9 +186,10 @@
   .agent {
     display: contents;
   }
-  .agent-code {
-    grid-area: code;
-    min-height: 28.5rem;
+  /* As high with the one as with the other. */
+  .agent-side {
+    grid-area: side;
+    min-height: 25rem;
   }
   .agent-canvas {
     grid-area: canvas;
@@ -189,11 +198,8 @@
   }
   .agent-talk {
     grid-area: talk;
-    grid-template-columns: minmax(0, 29rem) minmax(0, 1fr) 22.5rem;
+    grid-template-columns: var(--words) minmax(0, 1fr);
     gap: 3rem;
-  }
-  .agent-asks {
-    grid-row: auto;
   }
   .agent .honest {
     grid-area: honest;
