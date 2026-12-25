@@ -47,6 +47,7 @@ export const DocsRoute = Route.union({
     }
   }),
   Module: Route.make("/reference/:entry/:module", { params: { entry: Schema.String, module: Schema.String } }),
+  Tools: Route.make("/tools"),
   /** ComfyUI's nodes: by their names, by what they take and give, and by what gets from one thing to another. */
   ToolNodes: Route.make("/tools/nodes", {
     search: {
@@ -61,6 +62,11 @@ export const DocsRoute = Route.union({
     params: { name: Schema.String },
     search: { chain: Schema.optional(Schema.String), at: Schema.optional(Schema.Finite) }
   }),
+  /** Two workflows: recipes, or files that you opened. */
+  Compare: Route.make("/tools/compare", {
+    search: { a: Schema.optional(Schema.String), b: Schema.optional(Schema.String) }
+  }),
+  Picture: Route.make("/tools/picture", { search: { of: Schema.optional(Schema.String) } }),
   /** The parts of the site at work. */
   Design: Route.make("/design"),
   NotFound: Route.make("/*")
@@ -75,6 +81,8 @@ export const ReferenceRoute = DocsRoute.subset(["Reference"])
 
 export const ToolNodesRoute = DocsRoute.subset(["ToolNodes"])
 export const ToolNodeRoute = DocsRoute.subset(["ToolNode"])
+export const CompareRoute = DocsRoute.subset(["Compare"])
+export const PictureRoute = DocsRoute.subset(["Picture"])
 
 /** The route of the page that puts layers together: so is what they are for. */
 export const LayersRoute = DocsRoute.subset(["Layers"])

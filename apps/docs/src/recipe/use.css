@@ -54,6 +54,16 @@
 .use-problem {
   color: var(--wrong);
 }
+.use-picture {
+  min-width: 0;
+  min-height: 0;
+}
+.use-wait {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  color: var(--soft);
+}
 @media (max-width: 56rem) {
   .use {
     grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
@@ -67,5 +77,8 @@
   }
   .use-words {
     padding: 0.75rem 1.25rem 2rem;
+  }
+  .use-picture {
+    overflow: auto;
   }
 }

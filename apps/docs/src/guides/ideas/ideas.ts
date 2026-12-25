@@ -4,9 +4,13 @@ import type { Idea } from "./idea.ts"
 import { changeAWorkflow } from "./change-a-workflow.ts"
 import { followARun } from "./follow-a-run.ts"
 import { getStarted } from "./get-started.ts"
+import { giveAnAgentAWorkflow } from "./give-an-agent-a-workflow.ts"
 import { imagesAndFiles } from "./images-and-files.ts"
 import { runASavedWorkflow } from "./run-a-saved-workflow.ts"
+import { severalGpus } from "./several-gpus.ts"
+import { shareOneComfyui } from "./share-one-comfyui.ts"
 import { stopAndRetry } from "./stop-and-retry.ts"
+import { testWithoutAGpu } from "./test-without-a-gpu.ts"
 import { whenARunFails } from "./when-a-run-fails.ts"
 import { writeAWorkflow } from "./write-a-workflow.ts"
 
@@ -18,5 +22,9 @@ export const ideas: Record.ReadonlyRecord<string, Idea> = {
   "follow-a-run": followARun,
   "images-and-files": imagesAndFiles,
   "when-a-run-fails": whenARunFails,
-  "stop-and-retry": stopAndRetry
+  "stop-and-retry": stopAndRetry,
+  "share-one-comfyui": shareOneComfyui,
+  "several-gpus": severalGpus,
+  "give-an-agent-a-workflow": giveAnAgentAWorkflow,
+  "test-without-a-gpu": testWithoutAGpu
 }
