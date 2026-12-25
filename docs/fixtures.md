@@ -71,8 +71,8 @@ the container's own Python convert it to JSON, with the PyYAML ComfyUI requires,
   ComfyUI. For 19 inputs and outputs of the nodes people use most, what ComfyUI's templates link there is
   among the first three it offers.
 - `test/recorded/GalleryDrawing.test.ts`: every template, and what is inside each of its subgraphs,
-  drawn by `WorkflowImage` in both looks, with nothing left out and all of it in the picture. The
-  report, `__snapshots__/gallery-drawing-<version>.txt`, names the widgets that have only a label in
+  drawn by `WorkflowImage` in both looks, with nothing left out and all of it in the picture. What is
+  the same in several versions is drawn once, and a sample is laid out in each layout too. The report, `__snapshots__/gallery-drawing-<version>.txt`, names the widgets that have only a label in
   the place of what the editor draws, and the classes that ComfyUI does not define
   ([drawing.md](drawing.md)).
 - `test/recorded/Sheets.test.ts`: the workflows of `test/recorded/sheets/`, made for this, which have
