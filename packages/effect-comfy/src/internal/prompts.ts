@@ -116,11 +116,11 @@ export interface Queueing {
 
 /**
  * A workflow to queue and follow; `previews` asks for live preview images.
- * `workflow` runs only when the workflow is to be queued, not when ComfyUI
+ * `prompt` runs only when the workflow is to be queued, not when ComfyUI
  * already has the caller's prompt id, so a retry uploads no file again.
  */
-export interface Running<E> extends Omit<Queueing, "workflow"> {
-  readonly workflow: Effect.Effect<ApiWorkflow, E>
+export interface Running<E> extends Omit<Queueing, "workflow" | "extraData"> {
+  readonly prompt: Effect.Effect<Pick<Queueing, "workflow" | "extraData">, E>
   readonly previews?: boolean | undefined
 }
 
@@ -536,10 +536,10 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
       if (Option.isSome(found) && !wasInterrupted(found.value)) {
         return found.value
       }
-      const workflow = yield* running.workflow
+      const prompt = yield* running.prompt
       yield* posting
       const earlier = Option.getOrUndefined(Option.map(found, (place) => entryOf(place).queueNumber))
-      return Place.Queued({ entry: yield* queueAs(promptId, { ...running, workflow }, earlier), own: true })
+      return Place.Queued({ entry: yield* queueAs(promptId, { ...running, ...prompt }, earlier), own: true })
     })
 
     const run = <E>(running: Running<E>): Stream.Stream<RunEvent, E | PromptValidationError | FollowError> =>

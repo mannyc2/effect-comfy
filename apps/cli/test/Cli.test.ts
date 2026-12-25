@@ -199,6 +199,10 @@ const parseTemplateInvalid = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.toCodecJson(Template.TemplateInvalid))
 )
 
+const PostedExtra = Schema.Struct({
+  extra_data: Schema.Struct({ extra_pnginfo: Schema.Record(Schema.String, Schema.Unknown) })
+})
+
 const decodeTemplateTool = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
@@ -1188,6 +1192,20 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("run keeps the workflow in the files, unless told not to", () =>
+    Effect.gen(function* () {
+      const { file } = yield* writeFiles({ "txt2img.json": yield* toJson(Samples.txt2imgEditor) })
+      const sent = Effect.fnUntraced(function* (...flags: ReadonlyArray<string>) {
+        yield* comfy(["run", file("txt2img.json"), ...flags])
+        const last = Array.last(yield* (yield* FakeComfy.Fake).posted("/prompt"))
+        const posted = yield* Effect.orDie(Schema.decodeUnknownEffect(PostedExtra)(Option.getOrUndefined(last)))
+        return posted.extra_data.extra_pnginfo
+      })
+      assert.deepStrictEqual(yield* sent(), { workflow: Samples.txt2imgEditor })
+      assert.deepStrictEqual(yield* sent("--no-embed"), {})
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("run says a number is read from decimal text only", () =>
     Effect.gen(function* () {
       const { file } = yield* writeFiles({ "txt2img.json": yield* toJson(Samples.txt2img) })
@@ -1242,6 +1260,31 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       assert.strictEqual((yield* queuedInputs("3"))["steps"], 12)
       // Seeds the call leaves out are drawn anew.
       assert.notStrictEqual((yield* queuedInputs("3"))["seed"], 156680208700286)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("mcp --no-embed keeps the workflow out of the files of every tool that runs one", () =>
+    Effect.gen(function* () {
+      const { file } = yield* writeFiles({ "draw.json": yield* toJson(Samples.txt2imgEditor) })
+      const sent = Effect.fnUntraced(function* (flags: ReadonlyArray<string>, name: string, args: unknown) {
+        const called = yield* mcpAnswer(["mcp", ...flags, file("draw.json")], {
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: { name, arguments: args }
+        })
+        yield* Effect.orDie(decodeToolCalled(called))
+        const last = Array.last(yield* (yield* FakeComfy.Fake).posted("/prompt"))
+        const posted = yield* Effect.orDie(Schema.decodeUnknownEffect(PostedExtra)(Option.getOrUndefined(last)))
+        return posted.extra_data.extra_pnginfo
+      })
+      const source = { _tag: "Inline", workflow: Samples.txt2imgEditor }
+      assert.deepStrictEqual(yield* sent([], "RunTemplate", { source }), { workflow: Samples.txt2imgEditor })
+      assert.deepStrictEqual(yield* sent(["--no-embed"], "RunTemplate", { source }), {})
+      assert.deepStrictEqual(yield* sent(["--no-embed"], "draw", {}), {})
+      // What a call asks for itself still goes.
+      const own = { extra_pnginfo: { by: "me" } }
+      assert.deepStrictEqual(yield* sent(["--no-embed"], "RunTemplate", { source, extraData: own }), { by: "me" })
     }).pipe(Effect.scoped)
   )
 

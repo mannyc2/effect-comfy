@@ -60,7 +60,8 @@ reading of the code, not something it states.
   node (`value_not_in_list`, `value_bigger_than_max`, `required_input_missing`, ...).
 - `partial_execution_targets` (a list of output node ids) runs only those outputs.
 - `extra_data.extra_pnginfo.workflow` is how the editor's graph ends up in output PNGs. Save nodes
-  write both a `workflow` text chunk (editor format) and a `prompt` chunk (API format).
+  write both a `workflow` text chunk (editor format) and a `prompt` chunk (API format). `RunTemplate`
+  sends it ("Setting values and running" below).
 
 ### Node definitions (`GET /object_info`, `GET /object_info/{class}`)
 
@@ -444,6 +445,24 @@ export const RunTemplate = Rpc.make("RunTemplate", {
 `RunTemplate` describes, applies, then runs exactly as `Run` does, with the same `RunEvent`s, the
 same retry-safe `promptId` and the same errors. It adds no event types: callers map node ids to
 titles with the outputs `DescribeTemplate` returns.
+
+It also sends what the editor sends beside a prompt: the workflow itself, as
+`extra_data.extra_pnginfo.workflow`, so that a file ComfyUI saves opens in the editor as it was made.
+
+- The workflow has the values that ran (`EditorWorkflow.withValues`): the params, the seeds that were
+  drawn, the names of the uploaded files. All else is as the source has it, its notes, groups and
+  muted nodes included, so whoever gets such a file can read those, as with a file made in the editor.
+- `extraData.extra_pnginfo` replaces it: `{}` writes nothing beside the prompt. `comfy run --no-embed` and
+  `comfy mcp --no-embed` send that for every run that doesn't set its own, and a `TemplateTool` takes an
+  `extraData` of its own.
+- A source in the API format has no such workflow. Its files hold the prompt alone, which the editor
+  opens too, laying the nodes out itself.
+- A workflow that cannot hold the values is left out as well, since a file that opens with other values
+  than it was made with misleads. The run goes on, and says so in the log at debug level. It happens
+  when one saved value feeds two inputs that ran with different ones: with `randomizeSeeds`, which the
+  template tools of `comfy mcp` always use, two samplers that share one seed each get their own.
+- It is made only when the prompt is queued, after the uploads, so a retry that finds its prompt
+  does neither again.
 
 ### Node definitions, cached
 
@@ -1162,6 +1181,26 @@ accepts editor-format files. The gallery is `GET /templates/index.json` and `/te
 (ComfyUI's own), plus `GET /api/workflow_templates` and `/api/workflow_templates/{module}/{name}.json`
 (custom nodes' examples), all in the editor format. A `ListTemplates` procedure lists both; a
 server without the templates package has an empty gallery.
+
+### Writing values back into a saved workflow
+
+`EditorWorkflow.withValues(editor, workflow, specs)` is the other way for values alone: `workflow` is
+what `toApi` gave for this file with other values for some inputs, and the result is the file with
+those values in the widgets they are read from.
+
+- The widget is the node's own, or the one that counts in its place: that of the subgraph's node around
+  it, or of the PrimitiveNode that feeds it (whose value the editor also writes into the widget it
+  feeds). A subgraph's value can be in four places, by name, by position, in the order of an older
+  editor's `proxyWidgets`, and in `proxyWidgetErrorQuarantine`, which counts first.
+- A value goes back in the form the widget holds: a text with its braces escaped where the editor
+  expands dynamic prompts, a list without its `__value__`.
+- It writes to every form the node saved, and to the place the reader takes it from. Names and
+  positions disagree when the class has gained a widget since the save.
+- It then converts the result and compares it with `workflow`, so it fails with a `ConversionFailed`
+  rather than give a file that sends something else. That is the case for one saved value that feeds
+  two inputs of which one changed, for another node or link, and for a text the editor cannot send.
+
+`test/recorded/Gallery.test.ts` gives every template of the recorded galleries other values.
 
 ### Converting the API format to the editor format
 
