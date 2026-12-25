@@ -28,7 +28,7 @@
     },
     "apps/cli": {
       "name": "effect-comfy-cli",
-      "version": "0.0.8",
+      "version": "0.0.9",
       "bin": {
         "comfy": "dist/main.js",
       },
@@ -104,7 +104,7 @@
     },
     "packages/effect-comfy": {
       "name": "effect-comfy",
-      "version": "0.0.8",
+      "version": "0.0.9",
       "devDependencies": {
         "@effect-diagram/render": "3.0.0",
         "@effect-diagram/scene": "3.0.0",
