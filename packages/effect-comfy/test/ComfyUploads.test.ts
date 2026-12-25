@@ -37,7 +37,7 @@ class Requests extends Context.Service<
   }
 >()("effect-comfy/test/ComfyUploads/Requests") {}
 
-const isUpload = (request: { readonly url: string }) => String.endsWith(request.url, "/upload/image")
+const isUpload = (request: { readonly url: string }) => String.endsWith(request.url, "/api/upload/image")
 
 // `ComfyUploads` over a client of the in-memory fake whose connection counts
 // the uploads it sends. The connection is the fake's own otherwise, so it

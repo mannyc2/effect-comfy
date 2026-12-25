@@ -251,12 +251,12 @@ export const make = Effect.fnUntraced(function* (options?: {
         })
       }
       yield* answering.await
-      if (url.pathname === "/effect_comfy/greet" && answers.value === "on demand") {
+      if (url.pathname === "/api/effect_comfy/greet" && answers.value === "on demand") {
         yield* Ref.update(greetings, (count) => count + 1)
         const stays = Option.isSome(running) ? yield* Ref.get(running.value.stays) : true
         return respond(request, 200, { version: "0.2.0", protocol: 1, onDemand: true, stays })
       }
-      return url.pathname === "/system_stats" && answers.value !== "something else"
+      return url.pathname === "/api/system_stats" && answers.value !== "something else"
         ? respond(request, 200, {})
         : respond(request, 404, {})
     })

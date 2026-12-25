@@ -106,7 +106,7 @@ const poolOf = ({ outer }: PoolOptions = {}) =>
               })
             )
           }
-          if (request.method !== "POST" || url.pathname !== "/prompt" || backend !== gpu0) {
+          if (request.method !== "POST" || url.pathname !== "/api/prompt" || backend !== gpu0) {
             return answer
           }
           if (MutableRef.get(stuck)) {

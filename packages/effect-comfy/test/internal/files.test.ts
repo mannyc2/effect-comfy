@@ -167,7 +167,7 @@ const endlessView = (closed: Deferred.Deferred<void>) =>
   HttpRouter.serve(
     HttpRouter.add(
       "GET",
-      "/view",
+      "/api/view",
       Effect.succeed(
         HttpServerResponse.stream(
           Stream.forever(Stream.succeed(patterned(100 * 1024))).pipe(Stream.ensuring(Deferred.done(closed, Exit.void)))

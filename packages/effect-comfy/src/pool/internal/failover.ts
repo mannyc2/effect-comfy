@@ -10,7 +10,7 @@
  *   `UnknownBackend`, an upload not copied to the candidate
  *   (`UploadNotCopied`), a ComfyUI whose Assets API is off (`AssetsDisabled`),
  *   or pre-queue `missing_node_type` / `UnknownNodeClass` validation
- *   rejections) — NEVER after an outcome-unknown `POST /prompt`
+ *   rejections) — NEVER after an outcome-unknown `POST /api/prompt`
  *   `ComfyUnreachable` transport failure!
  */
 import { Array, Cause, Context, Effect, ExecutionPlan, Match, Option, Predicate, Ref, Schema, Stream } from "effect"

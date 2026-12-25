@@ -298,7 +298,7 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPreflight with a model folder
     Effect.gen(function* () {
       const { baseUrl } = yield* backendWith({})
       const failing = HttpClient.transform(yield* HttpClient.HttpClient, (own, request) =>
-        String.endsWith(new URL(request.url).pathname, "/models/loras")
+        String.endsWith(new URL(request.url).pathname, "/api/models/loras")
           ? Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 500 })))
           : own
       )
@@ -335,11 +335,11 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPreflight with several workfl
       )
       const askedOnce = Effect.fnUntraced(function* () {
         assert.deepStrictEqual(Array.sort(yield* Ref.getAndSet(asked, []), String.Order), [
-          "/models",
-          "/models/checkpoints",
-          "/object_info",
-          "/object_info/CheckpointLoaderSimple",
-          "/object_info/KSamplr"
+          "/api/models",
+          "/api/models/checkpoints",
+          "/api/object_info",
+          "/api/object_info/CheckpointLoaderSimple",
+          "/api/object_info/KSamplr"
         ])
       })
       const workflows = [lacking(1), lacking(2)]

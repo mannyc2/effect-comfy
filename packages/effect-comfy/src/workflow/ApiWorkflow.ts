@@ -1,5 +1,5 @@
 /**
- * ComfyUI's API format: the workflow `POST /prompt` takes, which
+ * ComfyUI's API format: the workflow `POST /api/prompt` takes, which
  * Export (API) writes and a saved image's `prompt` chunk holds. Each key is
  * a node id, and each value a node: `{ class_type, inputs, _meta }`. An input
  * is either a value or a link, `[nodeId, outputSlot]`.

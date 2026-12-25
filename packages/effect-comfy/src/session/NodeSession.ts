@@ -623,7 +623,7 @@ export const make = Effect.fnUntraced(function* (
     )
 
   // The class that ComfyUI runs for a node of `classType`: of one it does not
-  // have, its first replacement, as `POST /prompt` puts that in its place.
+  // have, its first replacement, as `POST /api/prompt` puts that in its place.
   const specOrReplacement = Effect.fnUntraced(function* (classType: string) {
     const spec = yield* specOf(classType)
     if (Option.isSome(spec)) {

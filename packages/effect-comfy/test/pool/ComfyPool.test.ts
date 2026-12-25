@@ -596,7 +596,7 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool routing by what a run ne
         orderedRouter(() => [gpu0, gpu1], seen),
         undefined,
         Layer.empty,
-        { backend: "gpu1", path: "/view", answer: () => Effect.never }
+        { backend: "gpu1", path: "/api/view", answer: () => Effect.never }
       )
       const direct = Context.get(yield* Layer.build(ComfyClient.layer({ baseUrl: gpu0Url })), ComfyClient.ComfyClient)
       const original = yield* direct("UploadImage", { image: FakeComfy.imageBytes, filename: "photo.png" })
@@ -647,7 +647,7 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool routing by what a run ne
         // gpu-0 cannot describe the template, so the description moves on to gpu-1.
         {
           backend: "gpu0",
-          path: "/object_info",
+          path: "/api/object_info",
           answer: (request) =>
             Effect.fail(
               new HttpClientError.HttpClientError({
@@ -678,7 +678,7 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool routing by what a run ne
         // gpu-0 has another checkpoint, so it cannot describe the template.
         {
           backend: "gpu0",
-          path: "/object_info/CheckpointLoaderSimple",
+          path: "/api/object_info/CheckpointLoaderSimple",
           answer: (request) =>
             Effect.succeed(
               HttpClientResponse.fromWeb(

@@ -279,7 +279,7 @@ for (const version of Recording.recorded) {
         const stored = yield* decode(Schema.Struct({ path: Schema.String }), jsonBody(percent))
         assert.strictEqual(stored.path, "workflows/aA.json")
         // So the client sends a path with a `%` encoded once more.
-        assert.strictEqual(Wire.workflowUrl(WorkflowPath.make("a%41.json")), "/userdata/workflows%2Fa%252541.json")
+        assert.strictEqual(Wire.workflowUrl(WorkflowPath.make("a%41.json")), "/api/userdata/workflows%2Fa%252541.json")
       })
     )
 

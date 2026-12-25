@@ -182,7 +182,7 @@ const countingUploads = (arrived: Deferred.Deferred<void>, received: Ref.Ref<num
   HttpRouter.serve(
     HttpRouter.add(
       "POST",
-      "/upload/image",
+      "/api/upload/image",
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest
         yield* Stream.runForEach(request.stream, (chunk) =>

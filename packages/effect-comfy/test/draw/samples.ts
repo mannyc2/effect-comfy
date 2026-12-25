@@ -11,7 +11,7 @@ import { Frame, WorkflowImage, WorkflowView } from "../../src/draw/index.ts"
 import * as Pen from "../../src/draw/internal/pen.ts"
 import * as Typeset from "../../src/draw/internal/typeset.ts"
 
-/** Classes from their definitions, as `/object_info` lists them. */
+/** Classes from their definitions, as `/api/object_info` lists them. */
 export const specsOf = (info: unknown) =>
   // The definitions are known to decode; a failure there is a broken test, not a result.
   Effect.orDie(

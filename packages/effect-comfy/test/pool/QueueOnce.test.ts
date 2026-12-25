@@ -50,7 +50,7 @@ interface Sent {
   readonly request: HttpClientRequest.HttpClientRequest
 }
 
-const isQueue = ({ path, request }: Sent) => request.method === "POST" && path === "/prompt"
+const isQueue = ({ path, request }: Sent) => request.method === "POST" && path === "/api/prompt"
 
 const unreachable = ({ request }: Sent): Answer =>
   Effect.fail(
@@ -174,10 +174,10 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool queueing a prompt once",
   it.effect("GetObjectInfo and RunTemplate go on to the backend where a class works, and leave the first in use", () =>
     Effect.gen(function* () {
       const { pool, queuedOn } = yield* poolOf((sent, answer) => {
-        if (sent.backend === gpu0 && sent.path === "/object_info/KSampler") {
+        if (sent.backend === gpu0 && sent.path === "/api/object_info/KSampler") {
           return answered(sent, new Response("Server got itself in trouble", { status: 500 }))
         }
-        return sent.backend === gpu0 && sent.path === "/object_info"
+        return sent.backend === gpu0 && sent.path === "/api/object_info"
           ? answered(sent, Response.json(Record.remove(Samples.objectInfo, "KSampler")))
           : answer
       })
@@ -195,7 +195,7 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool queueing a prompt once",
   it.effect("GetObjectInfo does not call a class missing that a backend may have which does not answer", () =>
     Effect.gen(function* () {
       const { pool } = yield* poolOf((sent, answer) =>
-        sent.backend === gpu1 && sent.path === "/object_info/NotOnGpu0" ? unreachable(sent) : answer
+        sent.backend === gpu1 && sent.path === "/api/object_info/NotOnGpu0" ? unreachable(sent) : answer
       )
       const definition = pool("GetObjectInfo", { nodeClass: "NotOnGpu0" })
       assert.deepStrictEqual(yield* PoolRouting.withBackend(definition, "gpu-0"), {})
@@ -211,7 +211,7 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool queueing a prompt once",
   it.effect("a backend that cannot read a model folder stays in use, and the others say what theirs has", () =>
     Effect.gen(function* () {
       const { pool } = yield* poolOf((sent, answer) =>
-        sent.backend === gpu0 && sent.path === "/models/checkpoints"
+        sent.backend === gpu0 && sent.path === "/api/models/checkpoints"
           ? answered(sent, new Response("Server got itself in trouble", { status: 500 }))
           : answer
       )

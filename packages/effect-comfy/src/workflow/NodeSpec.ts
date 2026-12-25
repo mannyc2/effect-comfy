@@ -1,5 +1,5 @@
 /**
- * ComfyUI's node definitions (`GET /object_info`) in one shape.
+ * ComfyUI's node definitions (`GET /api/object_info`) in one shape.
  *
  * ComfyUI describes each input as a loose `[type, options]` pair whose form
  * depends on the node's age: a choice list is `[["a", "b"], options]` in
@@ -22,7 +22,7 @@ import * as DecimalText from "./internal/decimalText.ts"
 // -----------------------------------------------------------------------------
 
 /**
- * One node class from `GET /object_info`, keeping ComfyUI's field names.
+ * One node class from `GET /api/object_info`, keeping ComfyUI's field names.
  * Each input spec is ComfyUI's `[type, options]` pair (or, for a choice list,
  * `[choices, options]`), passed through unchanged; `fromDefinition` reads them.
  * Nodes written against ComfyUI's V3 API send `null` for unset fields, so
@@ -72,7 +72,7 @@ export const NodeDefinition = Schema.Struct({
 export type NodeDefinition = typeof NodeDefinition.Type
 
 /**
- * The body of `GET /object_info`: node class to its definition.
+ * The body of `GET /api/object_info`: node class to its definition.
  *
  * @since 0.0.0
  * @category definitions
@@ -1045,7 +1045,7 @@ const allowedBy = (template: string, inputs: ReadonlyArray<unknown>): Option.Opt
   )
 
 /**
- * Reads one node class from `GET /object_info`.
+ * Reads one node class from `GET /api/object_info`.
  *
  * **Example** (Reading a node class)
  *
@@ -1107,7 +1107,7 @@ export const fromDefinition = (classType: string, definition: NodeDefinition): N
 }
 
 /**
- * Reads every node class in a `GET /object_info` answer.
+ * Reads every node class in a `GET /api/object_info` answer.
  *
  * **Example** (Reading what the server sends)
  *

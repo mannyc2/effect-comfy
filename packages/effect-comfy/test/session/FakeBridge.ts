@@ -491,7 +491,7 @@ const makeFake = () => {
         if (String.startsWith(url.pathname, "/api/effect_comfy/")) {
           return Effect.sync(() => answer(request, url))
         }
-        return url.pathname === "/prompt" && request.method === "POST"
+        return url.pathname === "/api/prompt" && request.method === "POST"
           ? Effect.suspend(() =>
               Option.match(admit(request), {
                 onNone: () => Effect.succeed(noPrompt(request)),

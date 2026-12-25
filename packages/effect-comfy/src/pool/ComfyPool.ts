@@ -113,7 +113,7 @@ const mapPoolError = (error: PooledDeclared): Effect.Effect<never, ComfyDeclared
  * Under `storage: "local"`, the files a write loads that were uploaded
  * through the pool go with it: before the write is queued on a backend, each
  * one that backend lacks is copied there from a backend holding it (`GET
- * /view`, then `POST /upload/image` under the same subfolder and name), and
+ * /view`, then `POST /api/upload/image` under the same subfolder and name), and
  * the pool records that both hold it. Two writes needing one file on one
  * backend copy it once. A copy that fails moves the write to the router's
  * next backend; when none is left the write fails with `UploadNotCopied`. A
@@ -132,7 +132,7 @@ const mapPoolError = (error: PooledDeclared): Effect.Effect<never, ComfyDeclared
  *
  * Under `storage: "local"`, `UploadMask` goes to the backend holding its
  * original. When the pool has no record of it, the backends are asked for it
- * (`GET /view`, which downloads it, stopping at the first that has it), and
+ * (`GET /api/view`, which downloads it, stopping at the first that has it), and
  * the mask fails with that 404 when none has it: ComfyUI would answer 200 and
  * store nothing. A pool of one sends it straight to its backend.
  *

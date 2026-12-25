@@ -119,15 +119,16 @@ export const makeProcedures = (services: BackendServices): BackendProcedures => 
   const storing = mutating([ReactivityKeys.objectInfo, ReactivityKeys.assets, ReactivityKeys.assetTags])
 
   return {
-    GetSystemStats: () => getJson("/system_stats", SystemStats),
-    GetFeatures: () => getJson("/features", RawServerFeatures),
+    GetSystemStats: () => getJson("/api/system_stats", SystemStats),
+    GetFeatures: () => getJson("/api/features", RawServerFeatures),
     GetObjectInfo: ({ nodeClass }) =>
-      nodeClass === undefined ? getJson("/object_info", ObjectInfo) : nodeClasses.definitionOf(nodeClass),
+      nodeClass === undefined ? getJson("/api/object_info", ObjectInfo) : nodeClasses.definitionOf(nodeClass),
     SearchNodes: (options) =>
-      Effect.map(getJson("/object_info", ObjectInfo), (info) => Wire.searchNodes(info, options)),
-    SuggestNodes: (asked) => Effect.flatMap(getJson("/object_info", ObjectInfo), (info) => suggestNodes(info, asked)),
+      Effect.map(getJson("/api/object_info", ObjectInfo), (info) => Wire.searchNodes(info, options)),
+    SuggestNodes: (asked) =>
+      Effect.flatMap(getJson("/api/object_info", ObjectInfo), (info) => suggestNodes(info, asked)),
     GetNodeReplacements: () =>
-      getJson("/node_replacements", Wire.RawNodeReplacements).pipe(
+      getJson("/api/node_replacements", Wire.RawNodeReplacements).pipe(
         Effect.map((raw) => Wire.toNodeReplacements(raw)),
         // A server older than node replacements has no such route, and
         // replaces no class in the prompts it is sent.
@@ -136,9 +137,9 @@ export const makeProcedures = (services: BackendServices): BackendProcedures => 
           () => Effect.succeed<NodeReplacements>({})
         )
       ),
-    ListModelFolders: () => getJson("/models", Names),
+    ListModelFolders: () => getJson("/api/models", Names),
     ListModels: ({ folder }) =>
-      getJson(`/models/${ComfyHttp.pathPart(folder)}`, Names).pipe(
+      getJson(`/api/models/${ComfyHttp.pathPart(folder)}`, Names).pipe(
         Effect.catchTag("ComfyRequestError", (error) =>
           ComfyHttp.errorByStatus(error, {
             404: () => ComfyHttp.errorStatus(404, `ComfyUI has no model folder named "${folder}"`, error.body)
@@ -146,23 +147,26 @@ export const makeProcedures = (services: BackendServices): BackendProcedures => 
         )
       ),
     GetModelMetadata: (model) => files.modelMetadata(model),
-    ListEmbeddings: () => getJson("/embeddings", Names),
+    ListEmbeddings: () => getJson("/api/embeddings", Names),
     QueuePrompt: (queueing) => prompts.queuePrompt(queueing).pipe(mutating([ReactivityKeys.queue])),
     GetQueue: () => prompts.queue,
-    CancelQueued: ({ promptIds }) => postJson("/queue", { delete: promptIds }).pipe(mutating([ReactivityKeys.queue])),
-    ClearQueue: () => postJson("/queue", { clear: true }).pipe(mutating([ReactivityKeys.queue])),
+    CancelQueued: ({ promptIds }) =>
+      postJson("/api/queue", { delete: promptIds }).pipe(mutating([ReactivityKeys.queue])),
+    ClearQueue: () => postJson("/api/queue", { clear: true }).pipe(mutating([ReactivityKeys.queue])),
     Interrupt: ({ promptId }) =>
-      postJson("/interrupt", { prompt_id: promptId }).pipe(mutating([ReactivityKeys.queue, ReactivityKeys.history])),
+      postJson("/api/interrupt", { prompt_id: promptId }).pipe(
+        mutating([ReactivityKeys.queue, ReactivityKeys.history])
+      ),
     FreeMemory: ({ freeMemory, unloadModels }) =>
-      postJson("/free", { unload_models: unloadModels ?? true, free_memory: freeMemory ?? true }).pipe(
+      postJson("/api/free", { unload_models: unloadModels ?? true, free_memory: freeMemory ?? true }).pipe(
         mutating([ReactivityKeys.systemStats, ReactivityKeys.vram])
       ),
     GetHistory: (options) => prompts.history(options),
     ListJobs: (options) => prompts.listJobs(options),
     GetJob: ({ promptId }) => prompts.getJob(promptId),
     DeleteHistory: ({ promptIds }) =>
-      postJson("/history", { delete: promptIds }).pipe(mutating([ReactivityKeys.history])),
-    ClearHistory: () => postJson("/history", { clear: true }).pipe(mutating([ReactivityKeys.history])),
+      postJson("/api/history", { delete: promptIds }).pipe(mutating([ReactivityKeys.history])),
+    ClearHistory: () => postJson("/api/history", { clear: true }).pipe(mutating([ReactivityKeys.history])),
     GetImage: (ref) => files.image(ref),
     GetImageStream: (ref) => files.imageStream(ref),
     UploadImage: (uploading) => files.upload(uploading).pipe(storing),

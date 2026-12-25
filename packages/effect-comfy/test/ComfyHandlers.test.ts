@@ -118,14 +118,14 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("ComfyHandlers", (fake) => 
       // `GET /view` keeps its span, with its file's name hidden.
       const view = Array.findFirst(
         spans,
-        (span) => span.kind === "client" && span.attributes.get("url.path") === "/view"
+        (span) => span.kind === "client" && span.attributes.get("url.path") === "/api/view"
       )
       assert.isTrue(Option.isSome(view))
       // A request that names a saved workflow in its path makes none.
       assert.isFalse(
         Array.some(spans, (span) => {
           const requested = span.attributes.get("url.path")
-          return Predicate.isString(requested) && String.includes(requested, "/userdata/")
+          return Predicate.isString(requested) && String.includes(requested, "/api/userdata/")
         })
       )
       assert.lengthOf(

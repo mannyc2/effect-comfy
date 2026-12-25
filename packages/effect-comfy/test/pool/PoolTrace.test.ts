@@ -137,7 +137,7 @@ const poolOf = (storage: PoolSchema.StorageMode, router = inOrder) =>
               })
             )
           }
-          const queues = request.method === "POST" && url.pathname === "/prompt"
+          const queues = request.method === "POST" && url.pathname === "/api/prompt"
           return queues && backend === gpu0 && MutableRef.get(lacking) ? Effect.succeed(missingNode(request)) : answer
         })
       )
@@ -401,7 +401,7 @@ layer(PlatformLayer)("the spans of a pool", (it) => {
       const requested = Array.filterMap(spans, (span) =>
         span.kind === "client" ? Result.succeed(span.attributes.get("url.path")) : Result.failVoid
       )
-      assert.includeMembers(requested, ["/view", "/upload/image"])
+      assert.includeMembers(requested, ["/api/view", "/api/upload/image"])
 
       const run = detailsOf(spans, "Run")
       assert.deepStrictEqual(Array.sort(Record.keys(run), Order.String), [

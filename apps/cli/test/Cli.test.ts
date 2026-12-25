@@ -184,8 +184,8 @@ const offline = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
 const withBrokenKSampler = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
   const { baseUrl } = yield* ComfyConnection.ComfyConnection
   const broken: Readonly<Record<string, () => Response>> = {
-    "/object_info": () => Response.json(Record.remove(Samples.objectInfo, "KSampler")),
-    "/object_info/KSampler": () => new Response("Server got itself in trouble", { status: 500 })
+    "/api/object_info": () => Response.json(Record.remove(Samples.objectInfo, "KSampler")),
+    "/api/object_info/KSampler": () => new Response("Server got itself in trouble", { status: 500 })
   }
   const http = HttpClient.transform(yield* HttpClient.HttpClient, (answer, request) =>
     Option.match(Record.get(broken, new URL(request.url).pathname), {

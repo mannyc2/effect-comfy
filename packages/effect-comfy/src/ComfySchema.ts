@@ -152,7 +152,7 @@ export type AssetId = typeof AssetId.Type
 // -----------------------------------------------------------------------------
 
 /**
- * A compute device as reported by `GET /system_stats`.
+ * A compute device as reported by `GET /api/system_stats`.
  *
  * @since 0.0.0
  * @category models
@@ -166,7 +166,7 @@ export const Device = Schema.Struct({
 })
 
 /**
- * The body of `GET /system_stats`, keeping ComfyUI's field names.
+ * The body of `GET /api/system_stats`, keeping ComfyUI's field names.
  *
  * @since 0.0.0
  * @category models
@@ -191,7 +191,7 @@ export type SystemStats = typeof SystemStats.Type
 
 /**
  * The metadata a `.safetensors` model file carries in its header, under
- * `__metadata__`, as `GET /view_metadata/{folder}` sends it: the training
+ * `__metadata__`, as `GET /api/view_metadata/{folder}` sends it: the training
  * tool's notes (kohya's `ss_*` keys, such as `ss_base_model_version` and
  * `ss_tag_frequency`), a model spec's `modelspec.*` keys, trigger words, and
  * whatever else its writer chose. The format holds strings only, so a nested
@@ -209,7 +209,7 @@ export const ModelMetadata = Schema.Record(Schema.String, Schema.String)
 export type ModelMetadata = typeof ModelMetadata.Type
 
 /**
- * The server's feature flags, as `GET /features` sends them: what it
+ * The server's feature flags, as `GET /api/features` sends them: what it
  * supports, for a client to adapt to. Of ComfyUI 0.46.4's flags, these are
  * read with their types:
  *
@@ -316,7 +316,7 @@ export const NodeReplacement = Schema.Struct({
 export type NodeReplacement = typeof NodeReplacement.Type
 
 /**
- * The replacements `GET /node_replacements` lists, by the class each
+ * The replacements `GET /api/node_replacements` lists, by the class each
  * replaces, in the order they were registered: ComfyUI's own, then those of
  * custom nodes.
  *
@@ -508,7 +508,7 @@ export const fileRef = (value: string): ImageRef => {
 }
 
 /**
- * What ComfyUI's `GET /view?channel=` makes of an image, which it writes anew
+ * What ComfyUI's `GET /api/view?channel=` makes of an image, which it writes anew
  * as a PNG:
  *
  * - `"rgb"`: its colors, without alpha.
@@ -708,7 +708,7 @@ export type QueueEntry = typeof QueueEntry.Type
  * camelCase names:
  *
  * - `inputName`: the input the issue is about.
- * - `inputConfig`: that input's definition, as `GET /object_info` gives it
+ * - `inputConfig`: that input's definition, as `GET /api/object_info` gives it
  *   (`["INT", { "min": 1 }]`), which `NodeSpec.inputSlot` reads. ComfyUI
  *   sends `null` for a choice list of over 20 entries, to keep long lists of
  *   model files out of its answer.
@@ -876,7 +876,7 @@ export type NodeFailure = typeof NodeFailure.Type
 const finished = { promptId: PromptId, queueNumber: Schema.Finite, outputs: Outputs }
 
 /**
- * A finished prompt from `GET /history`, by how it ended. `outputs` holds what
+ * A finished prompt from `GET /api/history`, by how it ended. `outputs` holds what
  * the nodes that ran produced, also when the prompt did not succeed.
  *
  * - `Succeeded`: every node ran.
@@ -1001,7 +1001,7 @@ export type JobPreviewOutput = typeof JobPreviewOutput.Type
 /**
  * One job from `GET /api/jobs`. `queueNumber` is what ComfyUI calls the job's
  * `priority`: the number the prompt was queued under. `createTime` is set on
- * every prompt queued through `POST /prompt`, and the execution times once the
+ * every prompt queued through `POST /api/prompt`, and the execution times once the
  * prompt has run. A job still queued or running has no outputs yet;
  * `previewOutput` is the output ComfyUI's editor shows for it, with the node it
  * came from (`nodeId`), its kind (`mediaType`), and its asset `id` when

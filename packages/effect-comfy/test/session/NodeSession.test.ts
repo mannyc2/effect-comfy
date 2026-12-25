@@ -179,7 +179,7 @@ describe("what run gives", () => {
       const { fake, session } = yield* opened()
       // ComfyUI refuses `Missing` by itself, but would leave `Broken` out.
       fake.network = (path, answer) =>
-        path === "/object_info/Broken"
+        path === "/api/object_info/Broken"
           ? Effect.succeed(
               HttpClientResponse.fromWeb(
                 HttpClientRequest.get(path),
@@ -202,7 +202,7 @@ describe("what run gives", () => {
       const { fake, session } = yield* opened()
       const { network } = fake
       fake.network = (path, answer) =>
-        path === "/object_info/Save"
+        path === "/api/object_info/Save"
           ? Effect.succeed(
               HttpClientResponse.fromWeb(HttpClientRequest.get(path), new Response("Busy", { status: 503 }))
             )
@@ -283,7 +283,7 @@ describe("running a node once per call", () => {
       const { fake, session } = yield* opened()
       let posts = 0
       fake.network = (path, answer) => {
-        if (path !== "/prompt") {
+        if (path !== "/api/prompt") {
           return answer
         }
         posts += 1
@@ -302,15 +302,15 @@ describe("running a node once per call", () => {
       // queue nor the history as the client looks for it.
       let hidden = 0
       fake.network = (path, answer) => {
-        if (path === "/prompt") {
+        if (path === "/api/prompt") {
           posts += 1
           return posts === 1 ? Effect.andThen(answer, Fake.lost(path)) : answer
         }
-        if (posts === 1 && (path === "/queue" || String.startsWith(path, "/history"))) {
+        if (posts === 1 && (path === "/api/queue" || String.startsWith(path, "/api/history"))) {
           hidden += 1
           return Effect.andThen(
             answer,
-            answering(path, path === "/queue" ? { queue_running: [], queue_pending: [] } : {})
+            answering(path, path === "/api/queue" ? { queue_running: [], queue_pending: [] } : {})
           )
         }
         return answer
@@ -331,7 +331,7 @@ describe("running a node once per call", () => {
         if (isGone) {
           return Fake.lost(path)
         }
-        isGone = path === "/prompt"
+        isGone = path === "/api/prompt"
         return answer
       }
       const error = yield* Effect.flip(session.run(node, { promptId }))
@@ -364,13 +364,13 @@ describe("running a node once per call", () => {
       const { context, fake, session } = yield* opened()
       const promptId = yield* ComfySchema.randomPromptId
       const node = Count({ label: "interrupted" })
-      fake.network = (path, answer) => (path === "/prompt" ? Effect.andThen(answer, Effect.never) : answer)
+      fake.network = (path, answer) => (path === "/api/prompt" ? Effect.andThen(answer, Effect.never) : answer)
       const running = yield* Effect.forkChild(session.run(node, { promptId }))
       yield* eventually(() => fake.runs("interrupted") === 1)
       yield* Fiber.interrupt(running)
       yield* eventually(() => fake.held()[0]?.length === 0)
       fake.network = (path, answer) =>
-        String.startsWith(path, "/history") ? Effect.andThen(answer, answering(path, {})) : answer
+        String.startsWith(path, "/api/history") ? Effect.andThen(answer, answering(path, {})) : answer
       const again = yield* Effect.flip(session.run(node, { promptId }))
       assert.strictEqual(again.name, "PromptIdUsed")
       assert.strictEqual(fake.runs("interrupted"), 1)
@@ -405,7 +405,7 @@ describe("when a step fails", () => {
       const { fake, session } = yield* opened()
       const nodeErrors = { "2": { errors: [], dependent_outputs: ["2"], class_type: "Save" } }
       fake.network = (path, answer) =>
-        path === "/prompt"
+        path === "/api/prompt"
           ? Effect.flatMap(answer, (queued) =>
               Effect.flatMap(Effect.orDie(HttpClientResponse.schemaBodyJson(Json)(queued)), (body) =>
                 answering(path, { ...body, node_errors: nodeErrors })
@@ -499,7 +499,7 @@ describe("opening a session", () => {
       assert.include(busy.message, "Too many sessions")
       const gone = yield* openingWith(200, {}, (path) => Fake.lost(path))
       const elsewhere = yield* openingWith(404, "Not found", (path, answer) =>
-        path === "/system_stats" ? Fake.lost(path) : answer
+        path === "/api/system_stats" ? Fake.lost(path) : answer
       )
       assert.deepStrictEqual(
         [busy.name, gone.name, elsewhere.name],

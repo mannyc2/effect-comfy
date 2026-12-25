@@ -219,7 +219,7 @@ export interface Options {
    * Mounts unauthenticated `GET /healthz` and `GET /readyz` operational
    * endpoints emitting only opaque aggregate counts (never leaking ComfyUI's
    * URL). `/healthz` answers while the host runs. `/readyz` answers 200 when
-   * ComfyUI answered `GET /system_stats` within 2 seconds and the
+   * ComfyUI answered `GET /api/system_stats` within 2 seconds and the
    * connection's WebSocket has not given up, and 503 otherwise; one check
    * stands for 5 seconds. A WebSocket that gave up is opened again once
    * ComfyUI answers. Defaults to `false`.

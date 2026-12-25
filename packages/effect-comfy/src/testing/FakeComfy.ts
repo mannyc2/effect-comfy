@@ -904,7 +904,8 @@ export class Fake extends Context.Service<
     readonly posts: Effect.Effect<ReadonlyArray<Post>>
     /**
      * The JSON bodies POSTed to one path so far (`/prompt`, `/interrupt`), in
-     * order.
+     * order. The fake answers under `/api` too, as ComfyUI does, and names a
+     * path here without it either way.
      *
      * @since 0.0.5
      */
@@ -2536,8 +2537,8 @@ const view = Effect.gen(function* () {
   return HttpServerResponse.uint8Array(yield* Png.encode(remake.value(image.value)), { contentType: "image/png" })
 })
 
-const Routes = Layer.mergeAll(
-  AssetRoutes.Routes,
+// The routes ComfyUI has twice: as they are here, and under `/api`.
+const TwiceRoutes = Layer.mergeAll(
   HttpRouter.add(
     "GET",
     "/system_stats",
@@ -2581,48 +2582,6 @@ const Routes = Layer.mergeAll(
     "GET",
     "/node_replacements",
     Effect.map(FakeState, (state) => json(state.options.nodeReplacements ?? nodeReplacements))
-  ),
-  // ComfyUI serves these under `/internal` alone, with no `/api` copy.
-  HttpRouter.add(
-    "GET",
-    "/internal/logs/raw",
-    Effect.gen(function* () {
-      const state = yield* FakeState
-      yield* Ref.set(state.terminalSized, true)
-      return json({ entries: yield* Ref.get(state.logs), size: terminalSize })
-    })
-  ),
-  HttpRouter.add(
-    "PATCH",
-    "/internal/logs/subscribe",
-    Effect.gen(function* () {
-      const request = yield* HttpServerRequest.HttpServerRequest
-      const state = yield* FakeState
-      const fields = Option.flatMap(yield* Effect.option(decodeJson(yield* Effect.orDie(request.text))), (body) =>
-        decodeObject(body)
-      )
-      const clientId = Option.flatMap(fields, (body) => Record.get(body, "clientId"))
-      const enabled = Option.flatMap(fields, (body) => Record.get(body, "enabled"))
-      // Python raises on a body that is not JSON or not an object, on a
-      // missing key, and on an id a set cannot hold (a list or a dict).
-      if (Option.isNone(clientId) || Option.isNone(enabled) || Predicate.isObjectOrArray(clientId.value)) {
-        return serverError
-      }
-      // Only a string names a socket: ComfyUI keeps any other id until it
-      // next writes its log, and then drops it.
-      if (Predicate.isString(clientId.value)) {
-        const id = clientId.value
-        const subscribe = Python.truthy(enabled.value)
-        yield* SubscriptionRef.update(state.logSubscribers, (ids) =>
-          subscribe
-            ? Array.contains(ids, id)
-              ? ids
-              : Array.append(ids, id)
-            : Array.filter(ids, (other) => other !== id)
-        )
-      }
-      return empty()
-    })
   ),
   HttpRouter.add("GET", "/users", json({ storage: "server", migrated: true })),
   HttpRouter.add("GET", "/settings", json({ "Comfy.TutorialCompleted": true })),
@@ -2804,24 +2763,6 @@ const Routes = Layer.mergeAll(
       }
       yield* Ref.update((yield* FakeState).files, (saved) => Record.remove(saved, path.success))
       return HttpServerResponse.empty({ status: 204 })
-    })
-  ),
-  HttpRouter.add("GET", "/templates/index.json", json(gallery.index)),
-  HttpRouter.add(
-    "GET",
-    "/templates/:file",
-    Effect.map(HttpRouter.params, ({ file = "" }) => {
-      const workflow = Record.get(gallery.workflows, file)
-      return Option.match(workflow, { onNone: () => json({}, 404), onSome: (body) => json(body) })
-    })
-  ),
-  HttpRouter.add("GET", "/api/workflow_templates", json(gallery.custom)),
-  HttpRouter.add(
-    "GET",
-    "/api/workflow_templates/:module/:file",
-    Effect.map(HttpRouter.params, ({ file = "", module = "" }) => {
-      const workflow = Record.get(gallery.workflows, `${module}/${file}`)
-      return Option.match(workflow, { onNone: () => json({}, 404), onSome: (body) => json(body) })
     })
   ),
   HttpRouter.add(
@@ -3088,121 +3029,7 @@ const Routes = Layer.mergeAll(
       return historyJson(Array.filter(history, ([id]) => id === promptId))
     })
   ),
-  HttpRouter.add(
-    "GET",
-    "/api/jobs",
-    Effect.gen(function* () {
-      const state = yield* FakeState
-      const statusParam = yield* queryParam("status")
-      const sortBy = String.toLowerCase(Option.getOrElse(yield* queryParam("sort_by"), () => "created_at"))
-      const sortOrder = String.toLowerCase(Option.getOrElse(yield* queryParam("sort_order"), () => "desc"))
-      const statuses = Option.map(
-        Option.filter(statusParam, (raw) => raw !== ""),
-        (raw) =>
-          Array.filterMap(String.split(raw, ","), (part) => {
-            const status = String.toLowerCase(String.trim(part))
-            return status === "" ? Result.failVoid : Result.succeed(status)
-          })
-      )
-      // As ComfyUI checks them, in this order, each with its own message.
-      const invalid = Array.filter(
-        Option.getOrElse(statuses, () => []),
-        (status) => !Schema.is(ComfySchema.JobStatus)(status)
-      )
-      if (Array.isReadonlyArrayNonEmpty(invalid)) {
-        return json(
-          {
-            error: `Invalid status value(s): ${Array.join(invalid, ", ")}. Valid values: ${Array.join(ComfySchema.JobStatus.literals, ", ")}`
-          },
-          400
-        )
-      }
-      if (sortBy !== "created_at" && sortBy !== "execution_duration") {
-        return json({ error: "sort_by must be 'created_at' or 'execution_duration'" }, 400)
-      }
-      if (sortOrder !== "asc" && sortOrder !== "desc") {
-        return json({ error: "sort_order must be 'asc' or 'desc'" }, 400)
-      }
-      const limitParam = yield* queryParam("limit")
-      const limit = Option.map(limitParam, (text) => Python.int(text))
-      if (Option.isSome(limit) && Option.isNone(limit.value)) {
-        return json({ error: "limit must be an integer" }, 400)
-      }
-      const pageSize = Option.flatten(limit)
-      if (Option.exists(pageSize, (size) => size <= 0)) {
-        return json({ error: "limit must be a positive integer" }, 400)
-      }
-      const offsetParam = yield* queryParam("offset")
-      const offsetValue = Option.map(offsetParam, (text) => Python.int(text))
-      if (Option.isSome(offsetValue) && Option.isNone(offsetValue.value)) {
-        return json({ error: "offset must be an integer" }, 400)
-      }
-      // A negative offset counts as none.
-      const offset = Math.max(
-        0,
-        Option.getOrElse(Option.flatten(offsetValue), () => 0)
-      )
-      const workflowId = Option.filter(yield* queryParam("workflow_id"), (id) => id !== "")
-
-      const { history, pending, running } = yield* SubscriptionRef.get(state.prompts)
-      const wanted = (status: string) =>
-        Option.match(statuses, { onNone: () => true, onSome: (all) => Array.contains(all, status) })
-      const all = [
-        ...(wanted("in_progress") ? Array.map(running, (job) => queuedJob(job, "in_progress")) : []),
-        ...(wanted("pending") ? Array.map(pending.items, (job) => queuedJob(job, "pending")) : []),
-        ...Array.filter(
-          Array.map(history, ([, record]) => historyJob(record)),
-          (job) => Option.exists(Record.get(job, "status"), (status) => Predicate.isString(status) && wanted(status))
-        )
-      ]
-      const matching = Option.match(workflowId, {
-        onNone: () => all,
-        onSome: (id) =>
-          Array.filter(all, (job) => Option.exists(Record.get(job, "workflow_id"), (value) => value === id))
-      })
-      const ascending = Order.mapInput(Order.Number, (job: Readonly<Record<string, unknown>>) =>
-        jobSortKey(sortBy, job)
-      )
-      const sorted = Array.sort(matching, sortOrder === "desc" ? Order.flip(ascending) : ascending)
-      const total = sorted.length
-      const rest = Array.drop(sorted, offset)
-      const jobs = Option.match(pageSize, { onNone: () => rest, onSome: (size) => Array.take(rest, size) })
-      return json({
-        jobs,
-        pagination: { offset, limit: Option.getOrNull(pageSize), total, has_more: offset + jobs.length < total }
-      })
-    })
-  ),
-  HttpRouter.add(
-    "GET",
-    "/api/jobs/:jobId",
-    Effect.gen(function* () {
-      const state = yield* FakeState
-      const { jobId = "" } = yield* HttpRouter.params
-      const { history, pending, running } = yield* SubscriptionRef.get(state.prompts)
-      const found = Option.firstSomeOf([
-        Option.map(
-          Array.findFirst(history, ([id]) => id === jobId),
-          ([, record]) => historyJobDetail(record)
-        ),
-        Option.map(
-          Array.findFirst(running, (job) => job.promptId === jobId),
-          (job) => queuedJob(job, "in_progress")
-        ),
-        Option.map(
-          Array.findFirst(pending.items, (job) => job.promptId === jobId),
-          (job) => queuedJob(job, "pending")
-        )
-      ])
-      return Option.match(found, {
-        onNone: () => json({ error: "Job not found" }, 404),
-        onSome: (job) => json(job)
-      })
-    })
-  ),
   HttpRouter.add("GET", "/view", view),
-  // ComfyUI has a copy of most routes under `/api`. An asset's `preview_url` names this one.
-  HttpRouter.add("GET", "/api/view", view),
   HttpRouter.add(
     "POST",
     "/upload/image",
@@ -3333,6 +3160,183 @@ const Routes = Layer.mergeAll(
       }
       return yield* uploadAnswer(state, folder, { name, subfolder, type })
     })
+  )
+)
+
+// The rest it has once: `/ws`, `/internal`, the static files of `/templates`,
+// and what it only ever had under `/api`.
+const OnceRoutes = Layer.mergeAll(
+  AssetRoutes.Routes,
+  HttpRouter.add(
+    "GET",
+    "/internal/logs/raw",
+    Effect.gen(function* () {
+      const state = yield* FakeState
+      yield* Ref.set(state.terminalSized, true)
+      return json({ entries: yield* Ref.get(state.logs), size: terminalSize })
+    })
+  ),
+  HttpRouter.add(
+    "PATCH",
+    "/internal/logs/subscribe",
+    Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest
+      const state = yield* FakeState
+      const fields = Option.flatMap(yield* Effect.option(decodeJson(yield* Effect.orDie(request.text))), (body) =>
+        decodeObject(body)
+      )
+      const clientId = Option.flatMap(fields, (body) => Record.get(body, "clientId"))
+      const enabled = Option.flatMap(fields, (body) => Record.get(body, "enabled"))
+      // Python raises on a body that is not JSON or not an object, on a
+      // missing key, and on an id a set cannot hold (a list or a dict).
+      if (Option.isNone(clientId) || Option.isNone(enabled) || Predicate.isObjectOrArray(clientId.value)) {
+        return serverError
+      }
+      // Only a string names a socket: ComfyUI keeps any other id until it
+      // next writes its log, and then drops it.
+      if (Predicate.isString(clientId.value)) {
+        const id = clientId.value
+        const subscribe = Python.truthy(enabled.value)
+        yield* SubscriptionRef.update(state.logSubscribers, (ids) =>
+          subscribe
+            ? Array.contains(ids, id)
+              ? ids
+              : Array.append(ids, id)
+            : Array.filter(ids, (other) => other !== id)
+        )
+      }
+      return empty()
+    })
+  ),
+  HttpRouter.add("GET", "/templates/index.json", json(gallery.index)),
+  HttpRouter.add(
+    "GET",
+    "/templates/:file",
+    Effect.map(HttpRouter.params, ({ file = "" }) => {
+      const workflow = Record.get(gallery.workflows, file)
+      return Option.match(workflow, { onNone: () => json({}, 404), onSome: (body) => json(body) })
+    })
+  ),
+  HttpRouter.add("GET", "/api/workflow_templates", json(gallery.custom)),
+  HttpRouter.add(
+    "GET",
+    "/api/workflow_templates/:module/:file",
+    Effect.map(HttpRouter.params, ({ file = "", module = "" }) => {
+      const workflow = Record.get(gallery.workflows, `${module}/${file}`)
+      return Option.match(workflow, { onNone: () => json({}, 404), onSome: (body) => json(body) })
+    })
+  ),
+  HttpRouter.add(
+    "GET",
+    "/api/jobs",
+    Effect.gen(function* () {
+      const state = yield* FakeState
+      const statusParam = yield* queryParam("status")
+      const sortBy = String.toLowerCase(Option.getOrElse(yield* queryParam("sort_by"), () => "created_at"))
+      const sortOrder = String.toLowerCase(Option.getOrElse(yield* queryParam("sort_order"), () => "desc"))
+      const statuses = Option.map(
+        Option.filter(statusParam, (raw) => raw !== ""),
+        (raw) =>
+          Array.filterMap(String.split(raw, ","), (part) => {
+            const status = String.toLowerCase(String.trim(part))
+            return status === "" ? Result.failVoid : Result.succeed(status)
+          })
+      )
+      // As ComfyUI checks them, in this order, each with its own message.
+      const invalid = Array.filter(
+        Option.getOrElse(statuses, () => []),
+        (status) => !Schema.is(ComfySchema.JobStatus)(status)
+      )
+      if (Array.isReadonlyArrayNonEmpty(invalid)) {
+        return json(
+          {
+            error: `Invalid status value(s): ${Array.join(invalid, ", ")}. Valid values: ${Array.join(ComfySchema.JobStatus.literals, ", ")}`
+          },
+          400
+        )
+      }
+      if (sortBy !== "created_at" && sortBy !== "execution_duration") {
+        return json({ error: "sort_by must be 'created_at' or 'execution_duration'" }, 400)
+      }
+      if (sortOrder !== "asc" && sortOrder !== "desc") {
+        return json({ error: "sort_order must be 'asc' or 'desc'" }, 400)
+      }
+      const limitParam = yield* queryParam("limit")
+      const limit = Option.map(limitParam, (text) => Python.int(text))
+      if (Option.isSome(limit) && Option.isNone(limit.value)) {
+        return json({ error: "limit must be an integer" }, 400)
+      }
+      const pageSize = Option.flatten(limit)
+      if (Option.exists(pageSize, (size) => size <= 0)) {
+        return json({ error: "limit must be a positive integer" }, 400)
+      }
+      const offsetParam = yield* queryParam("offset")
+      const offsetValue = Option.map(offsetParam, (text) => Python.int(text))
+      if (Option.isSome(offsetValue) && Option.isNone(offsetValue.value)) {
+        return json({ error: "offset must be an integer" }, 400)
+      }
+      // A negative offset counts as none.
+      const offset = Math.max(
+        0,
+        Option.getOrElse(Option.flatten(offsetValue), () => 0)
+      )
+      const workflowId = Option.filter(yield* queryParam("workflow_id"), (id) => id !== "")
+
+      const { history, pending, running } = yield* SubscriptionRef.get(state.prompts)
+      const wanted = (status: string) =>
+        Option.match(statuses, { onNone: () => true, onSome: (all) => Array.contains(all, status) })
+      const all = [
+        ...(wanted("in_progress") ? Array.map(running, (job) => queuedJob(job, "in_progress")) : []),
+        ...(wanted("pending") ? Array.map(pending.items, (job) => queuedJob(job, "pending")) : []),
+        ...Array.filter(
+          Array.map(history, ([, record]) => historyJob(record)),
+          (job) => Option.exists(Record.get(job, "status"), (status) => Predicate.isString(status) && wanted(status))
+        )
+      ]
+      const matching = Option.match(workflowId, {
+        onNone: () => all,
+        onSome: (id) =>
+          Array.filter(all, (job) => Option.exists(Record.get(job, "workflow_id"), (value) => value === id))
+      })
+      const ascending = Order.mapInput(Order.Number, (job: Readonly<Record<string, unknown>>) =>
+        jobSortKey(sortBy, job)
+      )
+      const sorted = Array.sort(matching, sortOrder === "desc" ? Order.flip(ascending) : ascending)
+      const total = sorted.length
+      const rest = Array.drop(sorted, offset)
+      const jobs = Option.match(pageSize, { onNone: () => rest, onSome: (size) => Array.take(rest, size) })
+      return json({
+        jobs,
+        pagination: { offset, limit: Option.getOrNull(pageSize), total, has_more: offset + jobs.length < total }
+      })
+    })
+  ),
+  HttpRouter.add(
+    "GET",
+    "/api/jobs/:jobId",
+    Effect.gen(function* () {
+      const state = yield* FakeState
+      const { jobId = "" } = yield* HttpRouter.params
+      const { history, pending, running } = yield* SubscriptionRef.get(state.prompts)
+      const found = Option.firstSomeOf([
+        Option.map(
+          Array.findFirst(history, ([id]) => id === jobId),
+          ([, record]) => historyJobDetail(record)
+        ),
+        Option.map(
+          Array.findFirst(running, (job) => job.promptId === jobId),
+          (job) => queuedJob(job, "in_progress")
+        ),
+        Option.map(
+          Array.findFirst(pending.items, (job) => job.promptId === jobId),
+          (job) => queuedJob(job, "pending")
+        )
+      ])
+      return Option.match(found, {
+        onNone: () => json({ error: "Job not found" }, 404),
+        onSome: (job) => json(job)
+      })
+    })
   ),
   HttpRouter.add(
     "GET",
@@ -3345,6 +3349,13 @@ const Routes = Layer.mergeAll(
     })
   )
 )
+
+const UnderApi = Layer.effect(
+  HttpRouter.HttpRouter,
+  Effect.map(HttpRouter.HttpRouter, (router) => router.prefixed("/api"))
+)
+
+const Routes = Layer.mergeAll(OnceRoutes, TwiceRoutes, Layer.fresh(TwiceRoutes).pipe(Layer.provide(UnderApi)))
 
 const parseUrl = Option.liftThrowable((url: string) => new URL(url, "http://127.0.0.1"))
 

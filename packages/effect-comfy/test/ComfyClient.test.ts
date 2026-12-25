@@ -380,7 +380,7 @@ const addressesOf = (baseUrl: string) =>
       )
     )
     const connection = Context.get(services, ComfyConnection.ComfyConnection)
-    yield* Effect.exit(connection.http.get("/prompt"))
+    yield* Effect.exit(connection.http.get("/api/prompt"))
     yield* Effect.exit(Effect.scoped(connection.events))
     return { baseUrl: connection.baseUrl.href, addresses: MutableRef.get(addresses) }
   })
@@ -598,27 +598,27 @@ layer(Layer.empty)("ComfyConnection settings", (it) => {
     Effect.gen(function* () {
       assert.deepStrictEqual(yield* addressesOf("http://127.0.0.1:8188"), {
         baseUrl: "http://127.0.0.1:8188/",
-        addresses: ["http://127.0.0.1:8188/prompt", "ws://127.0.0.1:8188/ws?clientId=me"]
+        addresses: ["http://127.0.0.1:8188/api/prompt", "ws://127.0.0.1:8188/ws?clientId=me"]
       })
       assert.deepStrictEqual(yield* addressesOf("https://comfy.test/proxy/comfy/?token=a#top"), {
         baseUrl: "https://comfy.test/proxy/comfy/",
-        addresses: ["https://comfy.test/proxy/comfy/prompt", "wss://comfy.test/proxy/comfy/ws?clientId=me"]
+        addresses: ["https://comfy.test/proxy/comfy/api/prompt", "wss://comfy.test/proxy/comfy/ws?clientId=me"]
       })
       // A ws: or wss: base URL names the same server: requests go over
       // http: or https:, which an HTTP client can send, and the WebSocket
       // keeps its scheme.
       assert.deepStrictEqual(yield* addressesOf("wss://comfy.test/proxy/?token=a#top"), {
         baseUrl: "https://comfy.test/proxy/",
-        addresses: ["https://comfy.test/proxy/prompt", "wss://comfy.test/proxy/ws?clientId=me"]
+        addresses: ["https://comfy.test/proxy/api/prompt", "wss://comfy.test/proxy/ws?clientId=me"]
       })
       assert.deepStrictEqual(yield* addressesOf("ws://127.0.0.1:8188"), {
         baseUrl: "http://127.0.0.1:8188/",
-        addresses: ["http://127.0.0.1:8188/prompt", "ws://127.0.0.1:8188/ws?clientId=me"]
+        addresses: ["http://127.0.0.1:8188/api/prompt", "ws://127.0.0.1:8188/ws?clientId=me"]
       })
       // A path that starts with two slashes, as a host does after a scheme.
       assert.deepStrictEqual(yield* addressesOf("http://comfy.test//other.test/"), {
         baseUrl: "http://comfy.test//other.test/",
-        addresses: ["http://comfy.test//other.test/prompt", "ws://comfy.test//other.test/ws?clientId=me"]
+        addresses: ["http://comfy.test//other.test/api/prompt", "ws://comfy.test//other.test/ws?clientId=me"]
       })
     }).pipe(Effect.scoped)
   )
@@ -697,7 +697,7 @@ const scriptedComfy = (options: Partial<ComfyConnection.Options>) =>
       Effect.suspend(() => respond(request, new Response(`{"exec_info":{"queue_remaining":${MutableRef.get(queue)}}}`)))
     const http = HttpClient.make((request, url) =>
       Effect.suspend(() => {
-        if (url.pathname !== "/prompt") {
+        if (url.pathname !== "/api/prompt") {
           return Effect.die(`this ComfyUI has no ${url.pathname}`)
         }
         if (request.method === "POST") {
@@ -793,7 +793,7 @@ layer(Layer.empty)("ComfyConnection probes", (it) => {
       // A prompt queued through the connection, then done, the socket hearing
       // of both: it missed nothing, and the next probe is 30 seconds after it
       // last spoke.
-      yield* comfy.connection.http.post("/prompt")
+      yield* comfy.connection.http.post("/api/prompt")
       yield* TestClock.adjust("10 seconds")
       yield* comfy.setQueue(0)
       yield* TestClock.adjust("29 seconds")
@@ -895,7 +895,7 @@ layer(Layer.empty)("ComfyConnection probes", (it) => {
       yield* comfy.cutOff
       // The prompt runs and ends while the socket hears nothing, so the
       // queue's length at each probe is the one the socket knows.
-      yield* comfy.connection.http.post("/prompt")
+      yield* comfy.connection.http.post("/api/prompt")
       yield* comfy.setQueue(0)
       yield* TestClock.adjust("20 seconds")
       assert.strictEqual(yield* comfy.probes, 1)
@@ -1407,7 +1407,7 @@ layer(Env, { buildPerTest: true })("REST procedures", (it) => {
         Layer.fresh(ComfyClient.layerFromConnection).pipe(
           Layer.provide(
             ComfyConnection.layer({ baseUrl }).pipe(
-              Layer.provide(Layer.succeed(HttpClient.HttpClient, diesOn("/embeddings", http)))
+              Layer.provide(Layer.succeed(HttpClient.HttpClient, diesOn("/api/embeddings", http)))
             )
           )
         )
@@ -1628,7 +1628,7 @@ layer(Env, { buildPerTest: true })("Run", (it) => {
       // ends; a check that finds it goes on to the queue, and on.
       const checked = yield* Deferred.make<void>()
       yield* network.reach({
-        http: ({ path }) => (path === "/queue" ? { passesAfter: Deferred.succeed(checked, undefined) } : "passes"),
+        http: ({ path }) => (path === "/api/queue" ? { passesAfter: Deferred.succeed(checked, undefined) } : "passes"),
         sockets: true
       })
       yield* TestClock.adjust("5 seconds")
@@ -1703,7 +1703,7 @@ layer(Env, { buildPerTest: true })("Calls at once with one prompt id", (it) => {
       const posts = MutableRef.make(0)
       yield* network.reach({
         http: ({ path }) =>
-          path === "/prompt" && MutableRef.getAndIncrement(posts) === 0
+          path === "/api/prompt" && MutableRef.getAndIncrement(posts) === 0
             ? { answersAfter: Effect.andThen(Deferred.succeed(reached, undefined), Effect.never) }
             : "passes",
         sockets: true
@@ -1727,7 +1727,7 @@ layer(Env, { buildPerTest: true })("Calls at once with one prompt id", (it) => {
       const reached = yield* Deferred.make<void>()
       yield* network.reach({
         http: ({ path }) =>
-          path === "/prompt"
+          path === "/api/prompt"
             ? { answersAfter: Effect.andThen(Deferred.succeed(reached, undefined), Effect.never) }
             : "passes",
         sockets: true
@@ -1829,7 +1829,7 @@ layer(Env, { buildPerTest: true })("A run over a network that fails", (it) => {
       // The next read finds the prompt finished, though the socket is still down.
       yield* TestClock.adjust("5 seconds")
       assert.deepStrictEqual(tags(yield* Queue.collect(run)), ["Succeeded"])
-      assert.deepStrictEqual(yield* network.failed, [`/history/${promptId}`])
+      assert.deepStrictEqual(yield* network.failed, [`/api/history/${promptId}`])
       assert.deepStrictEqual(yield* posted("/interrupt"), [])
     }).pipe(Effect.scoped)
   )
@@ -1847,7 +1847,7 @@ layer(Env, { buildPerTest: true })("A run over a network that fails", (it) => {
       yield* TestClock.adjust("30 seconds")
       assert.deepStrictEqual(yield* Effect.flip(Queue.collect(first)), unreachable)
       // It only read the history: it did not try to cancel the prompt.
-      assert.deepStrictEqual(Array.dedupe(yield* network.failed), [`/history/${promptId}`])
+      assert.deepStrictEqual(Array.dedupe(yield* network.failed), [`/api/history/${promptId}`])
 
       yield* network.reach(up)
       yield* fake.release
@@ -1889,7 +1889,7 @@ layer(Env, { buildPerTest: true })("A run over a network that fails", (it) => {
       yield* TestClock.adjust("30 seconds")
       assert.deepStrictEqual(yield* Effect.flip(Queue.collect(run)), unreachable)
       // One check, left without an answer until the 30 seconds were up.
-      assert.deepStrictEqual(yield* network.failed, [`/history/${promptId}`])
+      assert.deepStrictEqual(yield* network.failed, [`/api/history/${promptId}`])
     }).pipe(Effect.scoped)
   )
 
@@ -1903,7 +1903,7 @@ layer(Env, { buildPerTest: true })("A run over a network that fails", (it) => {
       const seen = yield* network.connection.events
       // A proxy passes the socket, but answers every read of the history with 502.
       yield* network.reach({
-        http: ({ path }) => (String.startsWith(path, "/history/") ? { status: 502 } : "passes"),
+        http: ({ path }) => (String.startsWith(path, "/api/history/") ? { status: 502 } : "passes"),
         sockets: true
       })
       // Another client queues a prompt every 4 seconds, and each queue change reaches the socket.
@@ -1944,7 +1944,7 @@ layer(Env, { buildPerTest: true })("A run over a network that fails", (it) => {
       const finished = yield* Deferred.make<void>()
       yield* network.reach({
         http: ({ path }) =>
-          String.startsWith(path, "/history/") ? { passesAfter: Deferred.await(finished) } : "passes",
+          String.startsWith(path, "/api/history/") ? { passesAfter: Deferred.await(finished) } : "passes",
         sockets: true
       })
       yield* TestClock.adjust("5 seconds")
@@ -1978,7 +1978,7 @@ layer(Env, { buildPerTest: true })("A run over a network that fails", (it) => {
       const finished = yield* Deferred.make<void>()
       yield* network.reach({
         http: ({ path }) =>
-          path === "/queue"
+          path === "/api/queue"
             ? { passesAfter: Effect.andThen(Deferred.succeed(asked, undefined), Deferred.await(finished)) }
             : "passes",
         sockets: false
@@ -2004,7 +2004,7 @@ layer(Env, { buildPerTest: true })("A run over a network that fails", (it) => {
       // A check fails for good, so the stream fails; the stream's finalizer
       // has run by the time the failure arrives.
       yield* network.reach({
-        http: ({ path }) => (String.startsWith(path, "/history/") ? { status: 404 } : "passes"),
+        http: ({ path }) => (String.startsWith(path, "/api/history/") ? { status: 404 } : "passes"),
         sockets: true
       })
       yield* TestClock.adjust("5 seconds")
@@ -2020,7 +2020,7 @@ layer(Env, { buildPerTest: true })("A run over a network that fails", (it) => {
       const network = yield* cuttable
       // A proxy passes the post on to ComfyUI, which queues the prompt, then answers 504 itself.
       yield* network.reach({
-        http: ({ path }) => (path === "/prompt" ? { status: 504, reaches: true } : "passes"),
+        http: ({ path }) => (path === "/api/prompt" ? { status: 504, reaches: true } : "passes"),
         sockets: true
       })
       const error = yield* Effect.flip(Stream.runDrain(network.comfy("Run", { workflow: workflow("Waits") })))
@@ -2039,7 +2039,7 @@ layer(Env, { buildPerTest: true })("A run over a network that fails", (it) => {
       const promptId = yield* ComfySchema.randomPromptId
       // The post reaches ComfyUI, but a proxy answers 504: the caller retries with the same id.
       yield* network.reach({
-        http: ({ path }) => (path === "/prompt" ? { status: 504, reaches: true } : "passes"),
+        http: ({ path }) => (path === "/api/prompt" ? { status: 504, reaches: true } : "passes"),
         sockets: true
       })
       yield* Effect.flip(Stream.runDrain(network.comfy("Run", { workflow: workflow("Waits"), promptId })))
@@ -2048,7 +2048,9 @@ layer(Env, { buildPerTest: true })("A run over a network that fails", (it) => {
       const reads = MutableRef.make(0)
       yield* network.reach({
         http: ({ method, path }) =>
-          method === "GET" && path === "/queue" && MutableRef.getAndIncrement(reads) === 0 ? { status: 401 } : "passes",
+          method === "GET" && path === "/api/queue" && MutableRef.getAndIncrement(reads) === 0
+            ? { status: 401 }
+            : "passes",
         sockets: true
       })
       const error = yield* Effect.flip(Stream.runDrain(network.comfy("Run", { workflow: workflow("Waits"), promptId })))
@@ -2144,7 +2146,7 @@ layer(Env, { buildPerTest: true })("WatchPrompt", (it) => {
       const connection = yield* ComfyConnection.ComfyConnection
       const promptId = promptIdOf("5a0c1f0e-6a4e-4c1b-9d43-2f7e0b8a9c11")
       yield* connection.http.execute(
-        HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post("/prompt"), {
+        HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post("/api/prompt"), {
           prompt: workflow("Waits"),
           prompt_id: promptId,
           client_id: "someone-else"
@@ -2681,7 +2683,7 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
       const Accepted = Schema.Struct({ prompt_id: Schema.String, number: Schema.Finite })
       const withTracebacks = HttpClient.make((request) =>
         Effect.gen(function* () {
-          if (request.method !== "POST" || new URL(request.url).pathname !== "/prompt") {
+          if (request.method !== "POST" || new URL(request.url).pathname !== "/api/prompt") {
             return yield* http.execute(request)
           }
           const body = request.body instanceof HttpBody.Uint8Array ? new TextDecoder().decode(request.body.body) : ""
@@ -2846,7 +2848,7 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
       const host = yield* Layer.build(
         hostThrough(
           ComfyConnection.layer({ baseUrl }).pipe(
-            Layer.provide(Layer.succeed(HttpClient.HttpClient, diesOn("/embeddings", http)))
+            Layer.provide(Layer.succeed(HttpClient.HttpClient, diesOn("/api/embeddings", http)))
           )
         )
       )
@@ -2884,7 +2886,7 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
         http,
         () =>
           ({ method, path }) =>
-            method === "POST" && path === "/prompt"
+            method === "POST" && path === "/api/prompt"
               ? { answersAfter: Effect.andThen(Deferred.succeed(reached, undefined), Effect.never) }
               : "passes",
         MutableRef.make<ReadonlyArray<string>>([])
@@ -2938,7 +2940,7 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
         http,
         () =>
           ({ method, path }) =>
-            method === "POST" && path === "/prompt"
+            method === "POST" && path === "/api/prompt"
               ? { answersAfter: Effect.andThen(Deferred.succeed(reached, undefined), Effect.never) }
               : "passes",
         MutableRef.make<ReadonlyArray<string>>([])
@@ -2979,7 +2981,7 @@ const listing = (
   http: HttpClient.HttpClient
 ): HttpClient.HttpClient =>
   HttpClient.make((request) =>
-    new URL(request.url).pathname === "/object_info/LoadImage"
+    new URL(request.url).pathname === "/api/object_info/LoadImage"
       ? Effect.sync(() => {
           MutableRef.update(asked, (times) => times + 1)
           const LoadImage = {
@@ -3279,8 +3281,8 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
       const wrapped = listing(images, asked, yield* HttpClient.HttpClient)
       const spy = HttpClient.make((request) => {
         const path = new URL(request.url).pathname
-        if (String.startsWith(path, "/object_info/")) {
-          MutableRef.update(fetched, (all) => [...all, String.slice(path, "/object_info/".length)])
+        if (String.startsWith(path, "/api/object_info/")) {
+          MutableRef.update(fetched, (all) => [...all, String.slice(path, "/api/object_info/".length)])
         }
         return wrapped.execute(request)
       })
@@ -3319,13 +3321,13 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
         const lists = MutableRef.make(0)
         const failing = HttpClient.make((request) => {
           const path = new URL(request.url).pathname
-          if (path === "/object_info") {
+          if (path === "/api/object_info") {
             MutableRef.update(lists, (times) => times + 1)
             // It has no BrokenNode, and something in it cannot be read.
             const all = Response.json({ ...objectInfo, Unreadable: {} })
             return Effect.succeed(HttpClientResponse.fromWeb(request, all))
           }
-          return Array.contains(["/object_info/BrokenNode", "/object_info/ImageScaleBy"], path)
+          return Array.contains(["/api/object_info/BrokenNode", "/api/object_info/ImageScaleBy"], path)
             ? Effect.succeed(
                 HttpClientResponse.fromWeb(request, new Response("Server got itself in trouble", { status: 500 }))
               )
@@ -3373,10 +3375,10 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
       const fetched = MutableRef.make<ReadonlyArray<string>>([])
       const customInfo = HttpClient.make((request) => {
         const path = new URL(request.url).pathname
-        if (String.startsWith(path, "/object_info/")) {
-          MutableRef.update(fetched, (all) => [...all, String.slice(path, "/object_info/".length)])
+        if (String.startsWith(path, "/api/object_info/")) {
+          MutableRef.update(fetched, (all) => [...all, String.slice(path, "/api/object_info/".length)])
         }
-        if (path !== "/object_info/AddedNode") {
+        if (path !== "/api/object_info/AddedNode") {
           return http.execute(request)
         }
         const current = MutableRef.get(stage)

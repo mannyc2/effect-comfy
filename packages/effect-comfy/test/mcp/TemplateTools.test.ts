@@ -70,8 +70,8 @@ const clientWithClasses = (extra: Ref.Ref<Readonly<Record<string, unknown>>>) =>
     const withExtra = HttpClient.make((request) =>
       Effect.gen(function* () {
         const pathname = new URL(request.url).pathname
-        if (request.method === "GET" && String.startsWith(pathname, "/object_info/")) {
-          const classType = String.slice(pathname, "/object_info/".length)
+        if (request.method === "GET" && String.startsWith(pathname, "/api/object_info/")) {
+          const classType = String.slice(pathname, "/api/object_info/".length)
           const definition = Record.get(yield* Ref.get(extra), classType)
           if (Option.isSome(definition)) {
             return HttpClientResponse.fromWeb(request, Response.json({ [classType]: definition.value }))

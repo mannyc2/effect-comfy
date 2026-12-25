@@ -3,7 +3,7 @@
  * autoscaled pod: wait until it is ready, warm it up, and drain it before
  * it goes.
  *
- * - `waitUntilReady` checks until ComfyUI answers `GET /object_info`, with
+ * - `waitUntilReady` checks until ComfyUI answers `GET /api/object_info`, with
  *   the node classes a caller names, and fails with `NotReady` when it has
  *   not within a bound. ComfyUI loads every node, custom nodes included,
  *   before it starts listening, so a ComfyUI that answers has its nodes; a
@@ -128,7 +128,7 @@ export class NotIdle extends Schema.TaggedError<NotIdle, { readonly brand: uniqu
 export type WarmupError = ComfyRequestError | PromptValidationError | PromptNotFound | RunFailed | RunInterrupted
 
 /**
- * Waits until the ComfyUI `ComfyClient` reaches answers `GET /object_info`
+ * Waits until the ComfyUI `ComfyClient` reaches answers `GET /api/object_info`
  * with every class of `nodeClasses`: at once, then every `interval`, for at most
  * `timeout` in all. A check ComfyUI does not answer (nothing listens yet, or
  * a proxy in front answers 502) is tried again; when time runs out it fails

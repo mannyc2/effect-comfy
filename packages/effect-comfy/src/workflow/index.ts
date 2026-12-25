@@ -6,7 +6,7 @@
  */
 
 /**
- * ComfyUI's API format, the workflow `POST /prompt` takes.
+ * ComfyUI's API format, the workflow `POST /api/prompt` takes.
  *
  * @since 0.0.0
  */
@@ -21,7 +21,7 @@ export * as ApiWorkflow from "./ApiWorkflow.ts"
 export * as EditorWorkflow from "./EditorWorkflow.ts"
 
 /**
- * ComfyUI's node definitions (`GET /object_info`) in one shape.
+ * ComfyUI's node definitions (`GET /api/object_info`) in one shape.
  *
  * @since 0.0.0
  */
