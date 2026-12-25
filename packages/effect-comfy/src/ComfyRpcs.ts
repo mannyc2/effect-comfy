@@ -128,7 +128,10 @@ export const GetFeatures = Rpc.make("GetFeatures", { success: ServerFeatures, er
   .annotate(Tool.Readonly, true)
 
 /**
- * `GET /object_info`, or `/object_info/{nodeClass}` for one node class.
+ * `GET /object_info`, or `/object_info/{nodeClass}` for one node class. The
+ * answer is empty when the server does not have that class. Since 0.0.8 it is
+ * empty too when the class's definition fails there, for which ComfyUI
+ * answers 500 each time, and leaves the class out of the answer for all.
  *
  * @since 0.0.0
  * @category rpcs
@@ -142,7 +145,10 @@ export const GetObjectInfo = Rpc.make("GetObjectInfo", {
   success: ObjectInfo,
   error: ComfyRequestError
 })
-  .annotate(OpenRpc.Description, "Describe node classes: their inputs (types, ranges, choices) and outputs.")
+  .annotate(
+    OpenRpc.Description,
+    "Describe node classes: their inputs (types, ranges, choices) and outputs. Empty for a node class the server does not have, or whose definition fails there."
+  )
   .annotate(Tool.Readonly, true)
 
 /**

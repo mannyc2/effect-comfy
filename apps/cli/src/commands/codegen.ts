@@ -45,6 +45,7 @@ const reportStale = Effect.fnUntraced(function* (error: NodeCodegen.Outdated | N
 const reportMissing = Effect.fnUntraced(function* (error: NodeCodegen.MissingNodeClasses) {
   yield* Console.error(error.message)
   yield* Console.error("leave them out of --classes and --from-workflows, or generate from a server that has them")
+  yield* Console.error("if one is installed, ComfyUI's log says why it does not work")
   return yield* new RpcCli.ProcedureFailed({ tag: "codegen" })
 })
 

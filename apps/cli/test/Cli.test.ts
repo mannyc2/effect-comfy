@@ -27,7 +27,7 @@ import {
   String
 } from "effect"
 import { SecureRandom } from "effect/crypto"
-import { Cookies, FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
+import { Cookies, FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { CliError } from "effect/cli"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { TestClock, TestConsole } from "effect/testing"
@@ -171,6 +171,32 @@ const Unreachable = ComfyClient.layer({ baseUrl: new URL("http://127.0.0.1:1") }
 /** Runs `comfy` with the client above, so any call to ComfyUI fails. */
 const offline = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
   const context = yield* Layer.build(Unreachable)
+  return yield* comfy(args).pipe(
+    Effect.provideService(ComfyClient.ComfyClient, Context.get(context, ComfyClient.ComfyClient))
+  )
+})
+
+/**
+ * Runs `comfy` against the fake with a KSampler whose definition fails: ComfyUI
+ * then answers 500 about it, and leaves it out of the list of all classes.
+ */
+const withBrokenKSampler = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
+  const { baseUrl } = yield* ComfyConnection.ComfyConnection
+  const broken: Readonly<Record<string, () => Response>> = {
+    "/object_info": () => Response.json(Record.remove(Samples.objectInfo, "KSampler")),
+    "/object_info/KSampler": () => new Response("Server got itself in trouble", { status: 500 })
+  }
+  const http = HttpClient.transform(yield* HttpClient.HttpClient, (answer, request) =>
+    Option.match(Record.get(broken, new URL(request.url).pathname), {
+      onNone: () => answer,
+      onSome: (own) => Effect.succeed(HttpClientResponse.fromWeb(request, own()))
+    })
+  )
+  const context = yield* Layer.build(
+    ComfyClient.layer({ baseUrl }).pipe(
+      Layer.provide([Layer.succeed(HttpClient.HttpClient, http), NodeSocket.layerWebSocketConstructor])
+    )
+  )
   return yield* comfy(args).pipe(
     Effect.provideService(ComfyClient.ComfyClient, Context.get(context, ComfyClient.ComfyClient))
   )
@@ -867,16 +893,19 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       const fs = yield* FileSystem.FileSystem
       const { file } = yield* writeFiles({ "object_info.json": yield* toJson(Samples.objectInfo) })
       const missing = ["--classes", "KSampler,KSamplr,MadeUp"]
-      const hint = "leave them out of --classes and --from-workflows, or generate from a server that has them"
+      const hints = [
+        "leave them out of --classes and --from-workflows, or generate from a server that has them",
+        "if one is installed, ComfyUI's log says why it does not work"
+      ]
 
       const fromServer = yield* Effect.flip(comfy(["codegen", "--out", file("nodes.ts"), ...missing]))
       assert.instanceOf(fromServer, RpcCli.ProcedureFailed)
       assert.strictEqual(fromServer.tag, "codegen")
       // Asked for one class at a time, the server names no others, so the
       // nearest is one asked for.
-      assert.deepStrictEqual(Array.takeRight(yield* stderrLines, 2), [
+      assert.deepStrictEqual(Array.takeRight(yield* stderrLines, 3), [
         "the node classes have no KSamplr (did you mean KSampler?) or MadeUp",
-        hint
+        ...hints
       ])
       assert.isFalse(yield* fs.exists(file("nodes.ts")))
 
@@ -885,9 +914,9 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
         offline(["codegen", "--out", file("nodes.ts"), ...saved, "--classes", "Load Image"])
       )
       assert.instanceOf(fromFile, RpcCli.ProcedureFailed)
-      assert.deepStrictEqual(Array.takeRight(yield* stderrLines, 2), [
+      assert.deepStrictEqual(Array.takeRight(yield* stderrLines, 3), [
         "the node classes have no Load Image (did you mean LoadImage?)",
-        hint
+        ...hints
       ])
       assert.isFalse(yield* fs.exists(file("nodes.ts")))
 
@@ -1013,6 +1042,22 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
         assert.isFalse(yield* fs.exists(file("models.ts")))
       }).pipe(Effect.scoped),
     20_000
+  )
+
+  it.effect("codegen and convert name a class whose definition fails, as one the server lacks", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const { file } = yield* writeFiles({ "txt2img.json": yield* toJson(Samples.txt2imgEditor) })
+      const saved = file("txt2img.json")
+
+      yield* Effect.flip(withBrokenKSampler(["codegen", "--out", file("nodes.ts"), "--from-workflows", saved]))
+      assert.include(yield* stderrLines, "the node classes have no KSampler")
+      assert.isFalse(yield* fs.exists(file("nodes.ts")))
+
+      yield* Effect.flip(withBrokenKSampler(["convert", saved]))
+      const { problems } = yield* parseConversionFailed(Array.last(yield* stderrLines).pipe(Option.getOrElse(() => "")))
+      assert.deepStrictEqual(problems, [{ _tag: "UnknownNodeClass", nodeId: "3", classType: "KSampler" }])
+    }).pipe(Effect.scoped)
   )
 
   it.effect("convert prints every class the saved node list lacks, and passes the API format through", () =>

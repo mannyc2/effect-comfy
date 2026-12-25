@@ -615,20 +615,32 @@ export const make = Effect.fnUntraced(function* (
   }
 
   // Whether ComfyUI runs a node of a class though nothing reads it. Any other it
-  // leaves out without a word. A class it does not have it refuses by itself.
-  const runsAlone = Effect.fnUntraced(function* (classType: string): Effect.fn.Return<boolean, ComfyRequestError> {
+  // leaves out without a word, and so it can one whose definition fails, where it
+  // refuses a class it does not have. `GetObjectInfo` gives nothing for either, so
+  // both are refused here.
+  const runsAlone = Effect.fnUntraced(function* (
+    classType: string,
+    nodeId: string
+  ): Effect.fn.Return<boolean, ComfyRequestError | PromptValidationError> {
     if (outputNodes.has(classType)) {
       return true
     }
     const info = yield* comfy("GetObjectInfo", { nodeClass: classType })
-    const runs = Option.match(Record.get(info, classType), {
-      onNone: () => true,
-      onSome: (definition) => NodeSpec.fromDefinition(classType, definition).outputNode
-    })
-    if (runs) {
+    const definition = yield* Effect.mapError(
+      Effect.fromOption(Record.get(info, classType)),
+      () =>
+        new PromptValidationError({
+          message: `This ComfyUI does not have ${classType}. Install the custom node that provides it. If it is installed, ComfyUI's log says why it does not work.`,
+          errorType: "missing_node_type",
+          extraInfo: { nodeId, classType },
+          nodeErrors: {}
+        })
+    )
+    const { outputNode } = NodeSpec.fromDefinition(classType, definition)
+    if (outputNode) {
       outputNodes.add(classType)
     }
-    return runs
+    return outputNode
   })
 
   // Remembers what a step gave, for the steps that read it.
@@ -657,8 +669,8 @@ export const make = Effect.fnUntraced(function* (
     const { asked, sourceOf } = askedOf(nodes, purpose)
     const targets = Array.map(asked, ({ target }) => target)
     const assembled = yield* Effect.fromResult(assemble(step, targets, sourceOf))
-    for (const { slots, source } of targets) {
-      if (slots.length === 0 && Source.$is("Run")(source) && !(yield* runsAlone(source.call.classType))) {
+    for (const [{ slots, source }, nodeId] of Array.zip(targets, assembled.ids)) {
+      if (slots.length === 0 && Source.$is("Run")(source) && !(yield* runsAlone(source.call.classType, nodeId))) {
         return yield* new NotAnOutputNode({ classType: source.call.classType })
       }
     }

@@ -18,6 +18,7 @@ import type * as Assets from "./assets.ts"
 import type * as Files from "./files.ts"
 import * as ComfyHttp from "./http.ts"
 import type * as Logs from "./logs.ts"
+import type * as NodeClasses from "./nodeClasses.ts"
 import * as Prompts from "./prompts.ts"
 import { RawServerFeatures } from "./serverFeatures.ts"
 import type * as Templates from "./templates.ts"
@@ -53,6 +54,7 @@ export interface BackendServices {
   readonly prompts: Prompts.Prompts["Service"]
   readonly files: Files.Files["Service"]
   readonly assets: Assets.Assets["Service"]
+  readonly nodeClasses: NodeClasses.NodeClasses["Service"]
   readonly templates: Templates.Templates["Service"]
   readonly logs: Logs.Logs["Service"]
 }
@@ -84,7 +86,7 @@ const changedAsset = (id: AssetId): Changed => ({ [ReactivityKeys.assets]: [id],
  * in the connection's `Reactivity`, so a pool's handles need nothing more.
  */
 export const makeProcedures = (services: BackendServices): BackendProcedures => {
-  const { assets, connection, files, http, logs, prompts, templates } = services
+  const { assets, connection, files, http, logs, nodeClasses, prompts, templates } = services
   const { getJson, postJson } = http
   const { reactivity } = connection
   const mutating = (changed: Changed) => mutates(reactivity, changed)
@@ -119,7 +121,7 @@ export const makeProcedures = (services: BackendServices): BackendProcedures => 
     GetSystemStats: () => getJson("/system_stats", SystemStats),
     GetFeatures: () => getJson("/features", RawServerFeatures),
     GetObjectInfo: ({ nodeClass }) =>
-      getJson(nodeClass === undefined ? "/object_info" : `/object_info/${ComfyHttp.pathPart(nodeClass)}`, ObjectInfo),
+      nodeClass === undefined ? getJson("/object_info", ObjectInfo) : nodeClasses.definitionOf(nodeClass),
     SearchNodes: (options) =>
       Effect.map(getJson("/object_info", ObjectInfo), (info) => Wire.searchNodes(info, options)),
     GetNodeReplacements: () =>

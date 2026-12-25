@@ -18,7 +18,7 @@ import {
   Tracer
 } from "effect"
 import { HttpClientRequest, HttpClientResponse } from "effect/http"
-import { ComfySchema } from "../../src/index.ts"
+import { ComfyError, ComfySchema } from "../../src/index.ts"
 import { Graph } from "../../src/graph/index.ts"
 import { NodeSession, SessionError, ValueInfo } from "../../src/session/index.ts"
 import { FakeComfy } from "../../src/testing/index.ts"
@@ -158,6 +158,29 @@ describe("what run gives", () => {
       const saved = yield* session.report({ saved: Graph.unchecked("Save", { image }) })
       assert.deepStrictEqual(saved, { saved: { images: [FakeComfy.outputImage] } })
       assert.isTrue(NodeSession.isHeld(yield* session.run(unread.output(0))))
+    })
+  )
+
+  it.live("refuses a node that is to report when its class is missing or its definition fails", () =>
+    Effect.gen(function* () {
+      const { fake, session } = yield* opened()
+      // ComfyUI refuses `Missing` by itself, but would leave `Broken` out.
+      fake.network = (path, answer) =>
+        path === "/object_info/Broken"
+          ? Effect.succeed(
+              HttpClientResponse.fromWeb(
+                HttpClientRequest.get(path),
+                new Response("Server got itself in trouble", { status: 500 })
+              )
+            )
+          : answer
+      for (const classType of ["Missing", "Broken"]) {
+        const unread = Graph.unchecked(classType, { width: 8 })
+        const error = yield* Effect.flip(session.report({ seen: Paint({ width: 8 }), unread }))
+        assert.isTrue(Schema.is(ComfyError.PromptValidationError)(error) && ComfyError.isMissingNodeClass(error))
+        assert.include(error.message, classType)
+      }
+      assert.deepStrictEqual(fake.workflows, [])
     })
   )
 })

@@ -43,8 +43,9 @@ import * as NodeSpec from "./workflow/NodeSpec.ts"
  * `TooManyRows`, `UnknownRowInput`), here checked against the server's
  * definitions:
  *
- * - `UnknownNodeClass`: the server has no such class (a custom node it lacks);
- *   `closest` holds the server's class names nearest to it.
+ * - `UnknownNodeClass`: the server has no such class (a custom node it lacks),
+ *   or its definition fails there; `closest` holds the server's class names
+ *   nearest to it.
  * - `MalformedNode`: an entry of the workflow is not a node.
  * - `NoOutputNode`: no node saves or shows a result, so ComfyUI would run
  *   nothing and refuses the workflow. Not reported while a node's class is
@@ -93,7 +94,8 @@ export type Problem = typeof Problem.Type
  */
 export const describeProblem: (problem: Problem) => string = Validation.describe({
   lacks: "which this server does not have",
-  otherwise: (node) => `Install the custom node that provides it, or remove node ${node}.`
+  otherwise: (node) =>
+    `Install the custom node that provides it, or remove node ${node}. If it is installed, ComfyUI's log says why it does not work.`
 })
 
 /**
