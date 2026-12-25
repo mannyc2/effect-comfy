@@ -118,7 +118,11 @@ width and height, and then the first widget that is not the same in nearly every
 switch has its label with it. A node of a class that nobody told of here gets something sensible that
 way, and nothing when there is only a seed or a file name to tell.
 
-`comfy draw` says so when the text would be smaller than 7 pixels at the size asked for.
+`comfy draw` draws the overview by itself when text would be smaller than 7 pixels at the size asked for,
+and says so. It doesn't when a look was asked for, nor when tiles would have no larger text: with `--layout
+saved`, and in a workflow too large to lay out, they are as far apart as the whole nodes were. At 1200x630
+that is one in nine workflows of the gallery. The library draws the look it is given, and Nodes 2.0 without
+one.
 
 ## Where the looks come from
 

@@ -23,25 +23,50 @@ export type Format = "png" | "svg"
 // How high the text of a widget is on the canvas, and in a picture at the least to be read.
 const text = { size: 12, least: 7 }
 
-// Says that the size asked for leaves the text too small, and what would not. A
-// tile where the workflow has the node is no larger, so that takes a new layout too.
-const adviseOnSize = Effect.fnUntraced(function* (
-  placed: WorkflowView.WorkflowView,
-  settled: WorkflowImage.Options,
-  { layout, look, size }: WorkflowImage.Options
-) {
-  if (size === undefined || look === Look.overview) {
-    return
-  }
+// The nodes in their places, and how high their text is in the picture.
+const placedIn = Effect.fnUntraced(function* (view: WorkflowView.WorkflowView, options: WorkflowImage.Options) {
+  const placed = yield* WorkflowImage.place(view, options)
+  const settled = { ...options, layout: Layout.saved }
   const { picture } = yield* WorkflowGeometry.make(placed, settled)
-  const height = picture.scale * text.size
-  if (height < text.least) {
+  return { placed, settled, height: picture.scale * text.size }
+})
+
+const pixels = (height: number): string => {
+  const count = Math.max(1, Math.round(height))
+  return `${count} ${count === 1 ? "pixel" : "pixels"} high at this size`
+}
+
+// The nodes in the look asked for. Without one that is Nodes 2.0, or the overview
+// where the size asked for leaves the text of that too small. It says so when the
+// text is too small, or would have been.
+const settle = Effect.fnUntraced(function* (view: WorkflowView.WorkflowView, options: WorkflowImage.Options) {
+  const { layout, look, size } = options
+  const whole = yield* placedIn(view, options)
+  if (size === undefined || look === Look.overview || whole.height >= text.least) {
+    return whole
+  }
+  const isSaved = layout === Layout.saved
+  if (look !== undefined || isSaved) {
     yield* Console.error(
-      `The text of the nodes is about ${Math.max(1, Math.round(height))} pixels high at this size. For larger text, ` +
-        `${layout === Layout.saved ? "--layout tidy --look overview" : "--look overview"} draws each node as a tile ` +
+      `The text of the nodes is about ${pixels(whole.height)}. For larger text, ` +
+        `${isSaved ? "--layout tidy --look overview" : "--look overview"} draws each node as a tile ` +
         "with its title and one value."
     )
+    return whole
   }
+  const tiles = yield* placedIn(view, { ...options, look: Look.overview })
+  // Tiles gain nothing where the nodes stay as they were saved, as those of a very large workflow do.
+  if (tiles.height < whole.height * 1.2) {
+    yield* Console.error(
+      `The text of the nodes is about ${pixels(whole.height)}. --only and --subgraph draw a part of the workflow.`
+    )
+    return whole
+  }
+  yield* Console.error(
+    `The text of the nodes would be about ${pixels(whole.height)}, so each is drawn as a tile with its title and ` +
+      "one value. --look nodes2 draws them whole."
+  )
+  return tiles
 })
 
 const pngOf = Effect.fnUntraced(function* (
@@ -59,8 +84,9 @@ const pngOf = Effect.fnUntraced(function* (
 })
 
 /**
- * Draws the view, in each format asked for. Says when its text is too small to
- * read, and what text a PNG leaves blank, for lack of a typeface.
+ * Draws the view, in each format asked for. Without a look it is Nodes 2.0, or the
+ * overview where that has text too small to read, and says which. It also says
+ * what text a PNG leaves blank, for lack of a typeface.
  */
 export const draw = Effect.fnUntraced(
   function* (
@@ -68,9 +94,7 @@ export const draw = Effect.fnUntraced(
     options: WorkflowImage.Options,
     { files, png, svg }: { readonly files: Fonts.Files } & Readonly<Record<Format, boolean>>
   ) {
-    const placed = yield* WorkflowImage.place(view, options)
-    const settled = { ...options, layout: Layout.saved }
-    yield* adviseOnSize(placed, settled, options)
+    const { placed, settled } = yield* settle(view, options)
     return {
       png: png ? Option.some(yield* pngOf(placed, settled, files)) : Option.none(),
       svg: svg ? Option.some(new TextEncoder().encode(yield* WorkflowImage.svg(placed, settled))) : Option.none()
