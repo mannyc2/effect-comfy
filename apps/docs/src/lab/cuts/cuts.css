@@ -1,0 +1,117 @@
+.cuts {
+  display: grid;
+  gap: 2rem;
+}
+.cuts-code,
+.cuts-does {
+  min-width: 0;
+}
+.cuts-does {
+  display: grid;
+  align-content: start;
+  gap: 1.5rem;
+  container-type: inline-size;
+}
+.cuts-stage {
+  position: relative;
+  aspect-ratio: var(--shape);
+}
+.cuts-stage.is-wide {
+  display: none;
+}
+.cuts-drawing,
+.cuts-drawing .moving,
+.cuts-drawing svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+/* A slider that nobody sees, over the runs. What it is at is drawn. */
+.cuts-rows {
+  position: absolute;
+  inset-inline: 0;
+  border-radius: var(--radius-small);
+}
+.cuts-rows input {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: crosshair;
+  writing-mode: vertical-lr;
+  touch-action: pan-y;
+}
+.cuts-rows:has(input:focus-visible) {
+  outline: 2.5px solid var(--focus, var(--ink));
+  outline-offset: 1px;
+}
+/* What a name in the test is about, the drawing shows. */
+.cuts-name {
+  text-decoration: underline dotted 1.5px var(--soft);
+  text-underline-offset: 0.26em;
+  cursor: help;
+}
+.cuts-name.is-meant {
+  border-radius: 0.2em;
+  background: var(--ink);
+  box-shadow: 0 0 0 0.15em var(--ink);
+  color: var(--paper);
+  text-decoration-color: transparent;
+}
+.cuts-moment {
+  padding-inline: 0.15em;
+  border-radius: 0.2em;
+  background: var(--ink);
+  color: var(--paper);
+  font-variant-numeric: tabular-nums;
+}
+.cuts-run {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: center;
+  min-height: 3.5rem;
+}
+.cuts-run p {
+  flex: 1;
+  min-width: 15rem;
+  color: var(--soft);
+  font-variant-numeric: tabular-nums;
+}
+/* Where it is one column, what the drawing is about in the code comes after it. */
+@media (max-width: 68rem) {
+  .cuts-code {
+    order: 1;
+  }
+}
+@container (min-width: 32rem) {
+  .cuts-stage.is-wide {
+    display: block;
+  }
+  .cuts-stage.is-narrow {
+    display: none;
+  }
+}
+/* The question goes beside the words, which are the page's, so all of it is in one grid. */
+@media (min-width: 68rem) {
+  .part:has(.cuts) {
+    grid-template:
+      "words does" auto
+      "code does" 1fr / minmax(0, 37.5rem) minmax(0, 1fr);
+    gap: 1.75rem 3rem;
+  }
+  .part-words:has(+ .part-figure > .cuts) {
+    grid-area: words;
+  }
+  .part-figure:has(> .cuts),
+  .cuts {
+    display: contents;
+  }
+  .cuts-code {
+    grid-area: code;
+  }
+  .cuts-does {
+    grid-area: does;
+    padding-top: 0.35rem;
+  }
+}

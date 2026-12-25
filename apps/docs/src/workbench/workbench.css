@@ -1,0 +1,26 @@
+/* A box to write in, with the button that it is for inside. */
+.composer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 0.5rem;
+  padding: 0.5rem;
+  border: 1.5px solid var(--strong-edge);
+  border-radius: var(--radius-large);
+  background: var(--raised);
+}
+.composer:focus-within {
+  border-color: var(--ink);
+  outline: 1px solid var(--ink);
+}
+.composer .textbox {
+  min-height: 2.875rem;
+  max-height: 11rem;
+  padding: 0.5rem 0.6rem;
+  border: 0;
+  background: none;
+  resize: none;
+}
+.composer .textbox:focus-visible {
+  outline: none;
+}

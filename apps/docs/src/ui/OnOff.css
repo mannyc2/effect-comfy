@@ -1,0 +1,65 @@
+.onoff {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: var(--control);
+  line-height: 1.35;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.onoff-track {
+  flex: none;
+  width: 2.5rem;
+  height: 1.5rem;
+  padding: 0.1875rem;
+  border: 0;
+  border-radius: 1rem;
+  background: var(--strong-edge);
+  cursor: pointer;
+}
+.onoff:hover > .onoff-track:not([data-disabled]) {
+  background: color-mix(in srgb, var(--ink) 40%, var(--strong-edge));
+}
+.onoff > .onoff-track[data-checked],
+.onoff:hover > .onoff-track[data-checked]:not([data-disabled]) {
+  background: var(--ink);
+}
+.onoff-track:focus-visible {
+  outline-offset: 2px;
+}
+.onoff:has([data-disabled]),
+.onoff-track[data-disabled] {
+  color: var(--soft);
+  cursor: default;
+}
+.onoff-track[data-disabled] {
+  opacity: 0.55;
+}
+.onoff-thumb {
+  display: block;
+  width: 1.125rem;
+  height: 1.125rem;
+  border-radius: 1rem;
+  background: var(--raised);
+}
+.onoff-track[data-checked] .onoff-thumb {
+  transform: translateX(1rem);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .onoff-track {
+    transition: background var(--quick);
+  }
+  .onoff-thumb {
+    transition:
+      transform 0.18s var(--ease),
+      width 0.18s var(--ease),
+      margin 0.18s var(--ease);
+  }
+  /* It gives a little before it goes over. */
+  .onoff:active > .onoff-track:not([data-disabled]) > .onoff-thumb {
+    width: 1.3rem;
+  }
+  .onoff:active > .onoff-track[data-checked]:not([data-disabled]) > .onoff-thumb {
+    margin-left: -0.175rem;
+  }
+}

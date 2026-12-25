@@ -1,0 +1,272 @@
+import { assert, layer } from "@effect/vitest"
+import { Array, Config, Console, Effect, FileSystem, Layer, Option, Order, Schema, Stdio, Stream, String } from "effect"
+import { ComfyClient, ComfySchema } from "effect-comfy"
+import { Samples } from "effect-comfy/testing"
+import { ApiWorkflow, NodeSpec } from "effect-comfy/workflow"
+import { FetchHttpClient, HttpClient, HttpRouter, HttpServerResponse } from "effect/http"
+import { TestClock } from "effect/testing"
+
+import { Contents, contentsAt, Shelf } from "../../src/program/comfy.ts"
+import { lineMark } from "../../src/program/forPage.ts"
+import { Output } from "../../src/program/Output.ts"
+import { createServer, NodeHttpServer, NodeServices, NodeSocket } from "../../src/program/platform.ts"
+import { Module, type Part, partOf, play, type Start } from "../../src/program/play.ts"
+
+const bytesOf = (text: string) => new TextEncoder().encode(text)
+
+/** What the site has for a program: ComfyUI's classes and models, and at any other address a file of its own. */
+const layerShelf = Layer.effect(
+  Shelf,
+  Effect.gen(function* () {
+    const classes = yield* Schema.decodeUnknownEffect(NodeSpec.ObjectInfo)(Samples.objectInfo)
+    const contents = yield* Schema.encodeEffect(Schema.fromJsonString(Contents))({
+      classes,
+      models: { checkpoints: ["v1-5-pruned-emaonly.safetensors"] },
+      saved: {},
+      input: {}
+    })
+    return Shelf.of({ bytes: (address) => Effect.succeed(bytesOf(address === contentsAt ? contents : address)) })
+  })
+)
+
+const near = "127.0.0.1:8188"
+const Calls = Layer.mergeAll(FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor)
+const Comfy = ComfyClient.layer({ baseUrl: new URL(`http://${near}`) }).pipe(Layer.provideMerge(Calls))
+
+/** The programs here end as the site's do, with the layers that they need. */
+const program = <A, E, R>(main: Effect.Effect<A, E, R>) => Effect.provide(main, [Comfy, NodeServices.layer])
+
+const isModule = Schema.is(Module)
+/** As the module that `forPage` makes gives it, which doesn't say what it needs of the page. */
+const part = (main: unknown, env: Part["env"] = {}): Part => {
+  const module = { make: () => main }
+  return isModule(module) ? partOf(module, env) : { main: Effect.die("There is always a make"), env }
+}
+
+/** All that a program did, on a clock that skips ahead. */
+const recorded = (own: Part, start: Partial<Omit<Start, keyof Part>> = {}) =>
+  Effect.raceFirst(
+    Stream.runCollect(play({ args: [], beside: [], files: [], ...start, ...own })),
+    Effect.forever(TestClock.adjust("10 millis"))
+  )
+
+const at = (line: number) => ({ [lineMark]: line })
+
+/** What it says of itself, without the steps of a sampler. */
+const wordsOf = (outputs: ReadonlyArray<Output>): ReadonlyArray<string> =>
+  Array.getSomes(
+    Array.map(outputs, (output) =>
+      Output.match(output, {
+        Began: () => Option.some("began"),
+        Printed: ({ isCaller, isError, line, text }) =>
+          Option.some(
+            `${isCaller === true ? "caller" : (line ?? "nowhere")}${isError === true ? " (error)" : ""}: ${text}`
+          ),
+        Saved: ({ href, line, path, text }) => Option.some(`${line} saved ${path}: ${href ?? text}`),
+        Took: ({ kept, picture }) => Option.some(`took it for ${picture}, has ${Array.join(kept, " ")}`),
+        Worked: ({ node }) => Option.some(node === undefined ? "done" : `at ${node.name}, a ${node.type}`),
+        Stepped: () => Option.none(),
+        Queued: () => Option.none(),
+        Asked: () => Option.none(),
+        Answered: () => Option.none(),
+        Unanswered: () => Option.none(),
+        Knocked: () => Option.none(),
+        Cut: (cut) => Option.some(`cut ${cut.server} at ${cut.at}`),
+        Joined: (joined) => Option.some(`joined ${joined.server} at ${joined.at}`),
+        Ended: () => Option.some("ended")
+      })
+    )
+  )
+
+const patched = Effect.fnUntraced(function* (patches: Parameters<typeof ApiWorkflow.patch>[1]) {
+  const workflow = yield* Schema.decodeUnknownEffect(ApiWorkflow.Nodes)(Samples.txt2img)
+  return yield* Effect.fromResult(ApiWorkflow.patch(workflow, patches))
+})
+
+const run = Effect.fnUntraced(function* (workflow: ApiWorkflow.ApiWorkflow) {
+  const comfy = yield* ComfyClient.ComfyClient
+  return ComfySchema.imagesOf(yield* ComfySchema.outputsOf(comfy("Run", { workflow })))
+})
+
+const sized = (width: number, height: number) =>
+  Effect.flatMap(patched({ "5": { inputs: { width, height } } }), (each) => run(each))
+const tagOf = <A, E extends { readonly _tag: string }, R>(tried: Effect.Effect<A, E, R>) =>
+  Effect.match(tried, { onFailure: ({ _tag: tag }) => tag, onSuccess: () => "made" })
+const printed = (outputs: ReadonlyArray<Output>): ReadonlyArray<string> =>
+  Array.map(
+    Array.filter(outputs, (each) => Output.guards.Printed(each)),
+    ({ text }) => text
+  )
+
+/** A server that says hello with the token of its environment. */
+const server = Effect.gen(function* () {
+  const token = yield* Config.String("TOKEN")
+  const routes = HttpRouter.add("GET", "/hello", HttpServerResponse.text(`hello ${token}`))
+  const served = HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(
+    Layer.provide(NodeHttpServer.layer(createServer(), { port: 8300 }))
+  )
+  return yield* Layer.effectDiscard(Console.log(at(3), "listens")).pipe(Layer.provideMerge(served), Layer.launch)
+})
+const caller = program(
+  Effect.gen(function* () {
+    const client = yield* HttpClient.HttpClient
+    const token = yield* Effect.option(Config.String("TOKEN"))
+    const response = yield* client.get("http://127.0.0.1:8300/hello")
+    yield* Console.log(at(9), yield* response.text, Option.isSome(token))
+  })
+)
+
+layer(layerShelf)("play", (it) => {
+  it.effect("tells what a program does as it does it", () =>
+    Effect.gen(function* () {
+      const main = Effect.gen(function* () {
+        const comfy = yield* ComfyClient.ComfyClient
+        const fs = yield* FileSystem.FileSystem
+        yield* Console.log(at(1), "a fox", { steps: 20 })
+        for (const image of yield* run(Samples.txt2img)) {
+          yield* fs.writeFile(`@line 4 ${image.filename}`, yield* comfy("GetImage", image))
+        }
+        yield* Console.error(at(6), "done")
+      })
+      const outputs = yield* recorded(part(program(main)))
+      assert.deepStrictEqual(wordsOf(outputs), [
+        "began",
+        "1: a fox { steps: 20 }",
+        "took it for /pictures/storm.webp, has ",
+        "at CheckpointLoaderSimple, a MODEL",
+        "at CLIPTextEncode, a CONDITIONING",
+        "at CLIPTextEncode, a CONDITIONING",
+        "at EmptyLatentImage, a LATENT",
+        "at KSampler, a LATENT",
+        "at VAEDecode, a IMAGE",
+        "at SaveImage, a *",
+        "done",
+        "4 saved ComfyUI_00001_.png: /pictures/storm.webp",
+        "6 (error): done",
+        "ended"
+      ])
+      const steps = Array.filter(outputs, (each) => Output.guards.Stepped(each))
+      assert.deepStrictEqual(
+        Array.map(steps, ({ step, steps: of }) => [step, of]),
+        Array.makeBy(20, (index) => [index + 1, 20])
+      )
+      const times = Array.map(outputs, (each) => each.at)
+      assert.deepStrictEqual(times, Array.sort(times, Order.Number))
+    })
+  )
+
+  it.effect("has a ComfyUI that doesn't run a node again whose inputs are the same", () =>
+    Effect.gen(function* () {
+      const main = Effect.gen(function* () {
+        yield* run(Samples.txt2img)
+        const again = yield* run(Samples.txt2img)
+        const seeded = yield* run(yield* patched({ "3": { inputs: { seed: 7 } } }))
+        yield* Console.log(again[0]?.filename, seeded[0]?.filename)
+      })
+      const words = wordsOf(yield* recorded(part(program(main))))
+      const [, same, seeded] = Array.filter(words, (each) => String.startsWith(each, "took"))
+      assert.strictEqual(same, "took it for /pictures/storm.webp, has 3 4 5 6 7 8 9")
+      assert.strictEqual(seeded, "took it for /pictures/storm.webp, has 4 5 6 7")
+      assert.include(words, "nowhere: ComfyUI_00001_.png ComfyUI_00002_.png")
+    })
+  )
+
+  it.effect("runs out of memory as a card would: for good, or until the models are out of it", () =>
+    Effect.gen(function* () {
+      const main = Effect.gen(function* () {
+        const comfy = yield* ComfyClient.ComfyClient
+        yield* Console.log("too large", yield* tagOf(sized(2560, 2048)))
+        yield* Console.log("large", yield* tagOf(sized(2048, 1536)))
+        yield* comfy("FreeMemory", { unloadModels: true, freeMemory: true })
+        yield* Console.log("freed", yield* tagOf(sized(2048, 1536)))
+      })
+      assert.deepStrictEqual(printed(yield* recorded(part(program(main)))), [
+        "too large RunFailed",
+        "large RunFailed",
+        "freed made"
+      ])
+    })
+  )
+
+  it.effect("has a program go on when its server is away for a while", () =>
+    Effect.gen(function* () {
+      const main = Effect.flatMap(run(Samples.txt2img), (images) => Console.log(at(2), images.length))
+      const outputs = yield* recorded(part(program(main)), {
+        away: [{ host: near, from: 1500, to: Option.some(3200) }]
+      })
+      const words = wordsOf(outputs)
+      assert.include(words, `cut ${near} at 1500`)
+      assert.include(words, `joined ${near} at 3200`)
+      assert.deepStrictEqual(Array.takeRight(words, 2), ["2: 1", "ended"])
+      assert.lengthOf(
+        Array.filter(outputs, (each) => Output.guards.Took(each)),
+        1
+      )
+    })
+  )
+
+  it.effect("says what a program ends with when it fails", () =>
+    Effect.gen(function* () {
+      const main = Effect.flatMap(HttpClient.HttpClient, (client) => client.get(`http://${near}/queue`))
+      const outputs = yield* recorded(part(program(main)), {
+        away: [{ host: near, from: 0, to: Option.none() }]
+      })
+      const words = wordsOf(outputs)
+      assert.deepStrictEqual(Array.take(words, 2), ["began", `cut ${near} at 0`])
+      assert.match(words[2] ?? "", /^nowhere \(error\): HttpClientError: Transport error/)
+      assert.strictEqual(words[3], "ended")
+    })
+  )
+
+  it.effect("has nothing to say of a program that was stopped, or that is done", () =>
+    Effect.gen(function* () {
+      assert.deepStrictEqual(wordsOf(yield* recorded(part(Effect.interrupt))), ["began", "ended"])
+      assert.deepStrictEqual(wordsOf(yield* recorded(part(Effect.void))), ["began", "ended"])
+    })
+  )
+
+  it.effect("gives a program its environment, its arguments and its files", () =>
+    Effect.gen(function* () {
+      const main = Effect.gen(function* () {
+        const stdio = yield* Stdio.Stdio
+        const fs = yield* FileSystem.FileSystem
+        yield* Console.log(yield* Config.String("GREETING"), yield* stdio.args)
+        yield* Console.log(yield* fs.readFileString("in/boat.json"))
+        yield* Stream.run(Stream.make("\u{1b}[32mgreen\u{1b}[0m\n"), stdio.stdout())
+      })
+      const outputs = yield* recorded(part(program(main), { GREETING: "hello" }), {
+        args: ["a fox", "--steps", "12"],
+        files: [["in/boat.json", "/data/files/boat.json"]]
+      })
+      assert.deepStrictEqual(wordsOf(outputs), [
+        "began",
+        "nowhere: hello [ 'a fox', '--steps', '12' ]",
+        "nowhere: /data/files/boat.json",
+        "nowhere: green",
+        "ended"
+      ])
+    })
+  )
+
+  it.effect("has done with a server when the one that calls it has", () =>
+    Effect.gen(function* () {
+      const outputs = yield* recorded(part(server, { TOKEN: "you" }), { caller: part(caller) })
+      assert.deepStrictEqual(wordsOf(outputs), ["began", "3: listens", "caller: hello you false", "ended"])
+    })
+  )
+
+  it.effect("says why a server failed, whose caller only knows that it isn't there", () =>
+    Effect.gen(function* () {
+      const words = wordsOf(yield* recorded(part(server), { caller: part(caller) }))
+      assert.lengthOf(words, 3)
+      assert.match(words[1] ?? "", /^nowhere \(error\): ConfigError: .*TOKEN/s)
+    })
+  )
+
+  it.effect("doesn't tell what a program says that only runs beside it", () =>
+    Effect.gen(function* () {
+      const outputs = yield* recorded(part(caller), { beside: [part(server, { TOKEN: "me" })] })
+      assert.deepStrictEqual(wordsOf(outputs), ["began", "9: hello me false", "ended"])
+    })
+  )
+})

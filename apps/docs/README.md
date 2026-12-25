@@ -1,0 +1,45 @@
+# The documentation site
+
+An [Effect UI](https://effect.website) app, written to static files. No code runs at the edge: what a
+page needs is in the page, or in a file beside it.
+
+```sh
+bun install
+cd apps/docs
+bun run dev                                   # everything, at http://localhost:5173
+DOCS_PAGES=/,/guides bun run build            # these pages alone, and all under /guides, into dist/
+DOCS_DATA=kept bun run build                  # with the data of the last build
+bun run test apps/docs                        # from the root
+```
+
+A whole build writes about 1,500 pages. It takes two minutes and needs the network: it fetches ComfyUI's
+template gallery, at the commit in `scripts/gallery.ts`.
+
+| Setting        | What it does                                                             |
+| -------------- | ------------------------------------------------------------------------ |
+| `DOCS_PAGES`   | Writes only these pages, with commas between them                        |
+| `DOCS_ONLY`    | Writes the data of only these workflows, by their ids                    |
+| `DOCS_DATA`    | `kept` builds from the data that is there                                |
+| `DOCS_JOBS`    | How many processes write the data. Without it all cores but two are used |
+| `DOCS_GALLERY` | A folder with the gallery's templates, instead of GitHub's               |
+| `DOCS_OUT`     | Where the pages go, instead of `dist`                                    |
+| `DOCS_REF`     | The commit or tag that the reference links to, instead of `main`         |
+
+## Where things are
+
+- `guides/*.md` are the words of the guides, and `samples/programs/guides` their programs. The build runs
+  each program and each command against a fake ComfyUI, and the page shows what they really print. A
+  program that fails, or a link that leads nowhere, stops the build.
+- `workflows` has our own workflows. All others come from the gallery.
+- `scripts` writes what the pages show into `.generated`: the reference from the library's types and
+  comments, each workflow as code and as a drawing, the search, and all of it as Markdown for agents.
+- `src/ui` is the kit. A component is a file, its styles, and a `.demo.ts` that `/design` shows it with.
+  Look there before you make a new one.
+- `src/viewer` shows code and graph side by side, `src/program` runs a program in the page, and
+  `src/comfy` talks to the reader's own ComfyUI.
+
+## What isn't true yet
+
+How long a workflow takes, how much memory it needs and which one people prefer are made up
+(`scripts/collection/costs.ts` and `src/estimate/cost.ts`), and the pages say so. They are there so that
+the pages could be designed with numbers of the right size. A benchmark is to replace them.

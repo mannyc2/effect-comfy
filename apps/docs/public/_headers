@@ -1,0 +1,7 @@
+# Names that have a hash of their content never change.
+/assets/*
+  Cache-Control: public, max-age=31556952, immutable
+
+# Previews and `next` stay out of search results.
+https://:site.:account.workers.dev/*
+  X-Robots-Tag: noindex

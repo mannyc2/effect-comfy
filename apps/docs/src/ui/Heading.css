@@ -1,0 +1,48 @@
+.heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1.5rem;
+}
+.heading > :is(h2, h3, h4) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* It takes no room, so that the words don't wrap because of it. */
+.heading-link {
+  display: inline-block;
+  width: 0;
+  color: var(--soft);
+  white-space: nowrap;
+}
+.heading-link > .icon {
+  width: 0.72em;
+  height: 0.72em;
+  margin-left: 0.35em;
+}
+.heading-link:hover {
+  color: var(--ink);
+}
+.heading-link:focus-visible {
+  outline: none;
+}
+.heading-link:focus-visible > .icon {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+@media (hover: hover) {
+  .heading-link {
+    opacity: 0;
+  }
+  .heading:hover .heading-link,
+  .heading-link:focus-visible {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .heading-link {
+    transition: opacity var(--quick);
+  }
+}

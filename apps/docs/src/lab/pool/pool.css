@@ -1,0 +1,153 @@
+.pool {
+  display: grid;
+  gap: 2.25rem;
+}
+.pool-top {
+  display: grid;
+  gap: 2rem;
+}
+.pool-does {
+  display: grid;
+  align-content: start;
+  gap: 0.6rem;
+  min-width: 0;
+}
+.pool-top .sample {
+  min-width: 0;
+}
+.pool-run {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: center;
+  min-height: 5.5rem;
+  align-content: start;
+  margin-top: 0.6rem;
+}
+.pool-run p {
+  flex: 1;
+  min-width: 15rem;
+  color: var(--soft);
+}
+
+/* The names and buttons are over the drawing, which leaves them room. */
+.pool-stage {
+  position: relative;
+  aspect-ratio: var(--shape);
+}
+.pool-stage.is-narrow {
+  display: none;
+}
+.pool-drawing,
+.pool-drawing .moving,
+.pool-drawing svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.pool-program,
+.pool-head {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  font-size: var(--small);
+  line-height: 1.35;
+}
+.pool-program {
+  top: 0;
+  left: 0.85rem;
+  height: 17.9%;
+}
+.pool-program span,
+.pool-memory {
+  color: var(--soft);
+  font-variant-numeric: tabular-nums;
+}
+.pool-memory.is-lost {
+  color: var(--wrong);
+}
+.pool-head {
+  padding: 0 0.85rem;
+}
+.pool-cable {
+  align-self: start;
+  margin: 0.2rem 0 0 -0.5rem;
+  padding: 0.15rem 0.5rem;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: color-mix(in srgb, var(--ink) 11%, transparent);
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+.pool-cable:hover {
+  background: color-mix(in srgb, var(--ink) 20%, transparent);
+}
+.pool .honest {
+  margin: 0;
+}
+
+/* The code goes beside the words, which are the page's, so all of it is in one grid. */
+@media (min-width: 64rem) {
+  .part.is-on-canvas:has(.pool) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 32rem);
+    grid-template-rows: auto 1fr;
+    column-gap: 4rem;
+  }
+  .part-figure:has(> .pool),
+  .pool,
+  .pool-top {
+    display: contents;
+  }
+  .pool-top .sample {
+    grid-area: 1 / 2 / span 2;
+    align-self: start;
+  }
+  .pool-stage,
+  .pool .honest {
+    grid-column: 1 / -1;
+  }
+}
+/* Where it is one column, what the button starts comes right after it. */
+@media (max-width: 64rem) {
+  .pool-top {
+    display: contents;
+  }
+  .pool-stage,
+  .pool .honest {
+    order: 1;
+  }
+  .pool-top .sample {
+    order: 2;
+  }
+}
+@media (max-width: 56rem) {
+  .pool-stage.is-wide {
+    display: none;
+  }
+  .pool-stage.is-narrow {
+    display: block;
+  }
+  .pool-program {
+    flex-direction: row;
+    justify-content: space-between;
+    left: 2%;
+    right: 2%;
+    height: 3.8%;
+    align-items: center;
+  }
+  .pool-head {
+    justify-content: start;
+    padding: 0.55rem 0.5rem 0;
+  }
+  .pool-memory {
+    font-size: 0.8125rem;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+  }
+  .pool-cable {
+    align-self: stretch;
+    margin: 0.3rem -0.15rem 0;
+    min-height: 1.75rem;
+  }
+}

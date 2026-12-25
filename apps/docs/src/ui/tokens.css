@@ -1,0 +1,167 @@
+/* Paper is for words and code. The canvas is ComfyUI's, and only graphs and what they make are on it. */
+@font-face {
+  font-family: Recursive;
+  src: url("/fonts/recursive.woff2") format("woff2");
+  font-weight: 400 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: Inter;
+  src: url("/fonts/inter-400.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: Inter;
+  src: url("/fonts/inter-400-italic.woff2") format("woff2");
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: Inter;
+  src: url("/fonts/inter-500.woff2") format("woff2");
+  font-weight: 500;
+  font-display: swap;
+}
+@font-face {
+  font-family: Inter;
+  src: url("/fonts/inter-700.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Noto Emoji";
+  src: url("/fonts/noto-emoji.woff2") format("woff2");
+  font-display: swap;
+  unicode-range: U+203C-1FAFF;
+}
+@font-face {
+  font-family: "DejaVu Sans Mono";
+  src: url("/fonts/dejavu-mono.woff2") format("woff2");
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light dark;
+
+  --small: 0.875rem;
+  --note: 0.9375rem;
+  --body: 1.0625rem;
+  --lead: 1.1875rem;
+
+  /* How high something is that can be pressed or typed in: in a bar, in a form, and where it is what a view is for. */
+  --control-small: 2rem;
+  --control: 2.25rem;
+  --control-large: 2.875rem;
+
+  --radius-small: 0.4rem;
+  --radius: 0.6rem;
+  --radius-large: 0.9rem;
+  --lift: 0 1px 2px rgb(0 0 0 / 0.14), 0 14px 36px -10px rgb(0 0 0 / 0.34);
+
+  --measure: 38rem;
+  --gutter: clamp(1.25rem, 4vw, 3.5rem);
+  --top: 4rem;
+
+  /* What answers a press is quick. What moves across the canvas has to be followed with the eye. */
+  --quick: 0.14s;
+  --move: 0.62s;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+/* A finger needs more room than a pointer. */
+@media (pointer: coarse) {
+  :root {
+    --control-small: 2.5rem;
+    --control: 2.75rem;
+    --control-large: 3.125rem;
+  }
+}
+
+/*
+ * A color keeps the scheme of the element that it is declared on, so what has
+ * a scheme of its own, by `data-scheme`, declares all of them again.
+ */
+:root,
+[data-scheme] {
+  --paper: light-dark(#ecedf0, #2a2b2f);
+  --raised: light-dark(#fafbfc, #35363b);
+  --ink: light-dark(#1b1b1f, #eeeff2);
+  --soft: light-dark(#54565e, #b0b2ba);
+  --edge: light-dark(#cdcfd6, #484a51);
+  --strong-edge: light-dark(#7d808a, #878a94);
+  --wrong: light-dark(#b3261e, #ff9d94);
+  --good: light-dark(#1f6b3a, #8fd6a6);
+  /* What slides in a groove, such as the segment that is on. */
+  --thumb: light-dark(#fafbfc, #53555d);
+  --canvas: #1b1b1b;
+  --canvas-ink: #e2e2e4;
+  --canvas-soft: #a9abb4;
+  --canvas-raised: #2a2b2f;
+  --canvas-edge: #45464d;
+}
+[data-scheme="light"] {
+  color-scheme: light;
+}
+[data-scheme="dark"] {
+  color-scheme: dark;
+}
+
+/* What is on the canvas is dark on every page, and the components on it with it. */
+.canvas-scope {
+  color-scheme: dark;
+  --paper: var(--canvas);
+  --raised: var(--canvas-raised);
+  --ink: var(--canvas-ink);
+  --soft: var(--canvas-soft);
+  --edge: var(--canvas-edge);
+  --strong-edge: #878a94;
+  --wrong: #ff9d94;
+  --good: #8fd6a6;
+  --thumb: var(--canvas-edge);
+  background: var(--canvas);
+  color: var(--ink);
+}
+
+:root,
+[data-scheme],
+.canvas-scope {
+  /* What code and files lie on, and the groove that something slides in. */
+  --ground: color-mix(in srgb, var(--ink) 6%, var(--paper));
+  --groove: color-mix(in srgb, var(--ink) 10%, var(--paper));
+  /* Over what can be pressed, under a pointer and while it is pressed. */
+  --hover: color-mix(in srgb, var(--ink) 8%, transparent);
+  --pressed: color-mix(in srgb, var(--ink) 16%, transparent);
+}
+
+/* A type has the color of its socket in the editor. On paper it is a little deeper, to be seen. */
+[data-wire] {
+  --wire: #a3a3a3;
+}
+[data-wire="MODEL"] {
+  --wire: #b39ddb;
+}
+[data-wire="CLIP"] {
+  --wire: #ffd500;
+}
+[data-wire="VAE"] {
+  --wire: #ff6e6e;
+}
+[data-wire="CONDITIONING"] {
+  --wire: #ffa931;
+}
+[data-wire="LATENT"] {
+  --wire: #ff9cf9;
+}
+[data-wire="IMAGE"] {
+  --wire: #64b5f6;
+}
+[data-wire="MASK"] {
+  --wire: #81c784;
+}
+[data-wire="CLIP_VISION"] {
+  --wire: #a8dadc;
+}
+[data-wire="CONTROL_NET"] {
+  --wire: #6ee7b7;
+}

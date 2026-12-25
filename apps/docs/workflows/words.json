@@ -1,0 +1,37 @@
+{
+  "flux_canny_model_example": {
+    "id": "flux-canny",
+    "title": "Follow the edges of a picture",
+    "summary": "Finds the outlines in a picture and paints a new one inside them."
+  },
+  "flux_fill_outpaint_example": {
+    "id": "flux-outpaint",
+    "title": "Outpaint with FLUX.1 Fill",
+    "summary": "Makes a picture larger and paints what lies beyond its edges."
+  },
+  "flux_schnell_full_text_to_image": {
+    "id": "flux-schnell",
+    "title": "FLUX.1 schnell",
+    "summary": "An image from words in four steps, with the model, text encoders and VAE loaded one by one."
+  },
+  "image_qwen_image_2512_with_2steps_lora": {
+    "id": "qwen-image-turbo",
+    "title": "Qwen-Image in two steps",
+    "summary": "An image from words with a LoRA that needs only two steps."
+  },
+  "audio_stable_audio_example": {
+    "id": "stable-audio",
+    "title": "Stable Audio",
+    "summary": "Sound and music from a prompt."
+  },
+  "utility-gan_upscaler": {
+    "id": "upscale-a-video",
+    "title": "Upscale a video",
+    "summary": "Takes a clip apart, enlarges every frame with Real-ESRGAN and puts it together again."
+  },
+  "text_to_video_wan": {
+    "id": "wan-text-to-video",
+    "title": "Wan 2.1 text to video",
+    "summary": "A short clip from a prompt."
+  }
+}

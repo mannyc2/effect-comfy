@@ -1,0 +1,41 @@
+.busy {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+  color: var(--soft);
+}
+/* Still there for those who hear the page, and takes no room. */
+.busy:empty {
+  position: absolute;
+}
+.busy-wire {
+  display: block;
+  flex: none;
+  width: 2.75rem;
+  height: 2px;
+  overflow: clip;
+  border-radius: 1px;
+  background: color-mix(in srgb, currentColor 28%, transparent);
+}
+.busy-wire::after {
+  content: "";
+  display: block;
+  width: 45%;
+  height: 100%;
+  margin-inline: auto;
+  background: linear-gradient(90deg, transparent, currentColor 35% 65%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .busy-wire::after {
+    margin: 0;
+    animation: busy-runs 1.15s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  }
+}
+@keyframes busy-runs {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(223%);
+  }
+}

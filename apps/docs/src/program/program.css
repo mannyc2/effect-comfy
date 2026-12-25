@@ -1,0 +1,748 @@
+/*
+ * A program, and with each of its lines what the line printed: under it, or,
+ * where there is room beside the code, along the time of the run.
+ */
+@property --above {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --below {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+.program {
+  --lit: light-dark(#fdfdfe, #44464d);
+  --pad: 1.25rem;
+  container: program / inline-size;
+  position: relative;
+  border-radius: var(--radius-large);
+  background: color-mix(in srgb, var(--ink) 5%, var(--paper));
+}
+.program-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.program-top {
+  flex: none;
+  color: var(--soft);
+  font-size: var(--small);
+}
+.program-file {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 3.25rem;
+  padding: 0 0.7rem 0 var(--pad);
+}
+/* Its own name, and those of the files beside it. */
+.program-files {
+  display: flex;
+  gap: 0.15rem;
+  min-width: 0;
+  margin-left: -0.5rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.program-file > .button {
+  flex: none;
+}
+.program-name {
+  flex: none;
+  padding: 0.25rem 0.5rem;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: none;
+  color: var(--soft);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.program-name:hover {
+  color: var(--ink);
+}
+.program-name.is-open {
+  color: var(--ink);
+  font-weight: 600;
+}
+.program-name > span {
+  font-weight: 400;
+}
+.program-other {
+  min-height: 0;
+  padding: 0 var(--pad) 1rem;
+  overflow-y: auto;
+}
+.program-copy {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: none;
+  color: var(--soft);
+  cursor: pointer;
+}
+.program-copy:hover {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  color: var(--ink);
+}
+.program-file .button-quiet {
+  margin-left: auto;
+}
+.program-file .button-quiet + .program-copy {
+  margin-left: 0;
+}
+.program-scale {
+  display: none;
+}
+
+.program-code {
+  flex: 0 1 auto;
+  min-height: 0;
+  padding-bottom: 1rem;
+}
+.program-code > code,
+.program-stretch,
+.program-row {
+  display: block;
+}
+/* Where there is more of it, a line goes out of sight softly. */
+@supports (animation-timeline: scroll(self)) {
+  .program-code,
+  .program-other,
+  .said-line.is-long > span:first-child {
+    mask-image: linear-gradient(#0000, #000 var(--above), #000 calc(100% - var(--below)), #0000);
+    animation: program-edges linear both;
+    animation-timeline: scroll(self);
+  }
+}
+/* Names of files that have no room go out of sight at the side. */
+@supports (animation-timeline: scroll(self inline)) {
+  .program-files {
+    mask-image: linear-gradient(to right, #0000, #000 var(--above), #000 calc(100% - var(--below)), #0000);
+    animation: program-edges linear both;
+    animation-timeline: scroll(self inline);
+  }
+}
+@keyframes program-edges {
+  0% {
+    --above: 0px;
+    --below: 1.8rem;
+  }
+  8%,
+  92% {
+    --above: 1.8rem;
+    --below: 1.8rem;
+  }
+  100% {
+    --above: 1.8rem;
+    --below: 0px;
+  }
+}
+.program-row {
+  /* What a line says under it is on the same ground as the line. */
+  display: flow-root;
+  padding-inline: var(--pad);
+}
+.program-row .line {
+  padding-left: calc((var(--indent) + var(--hang, 4)) * 1ch);
+}
+/* What is new in this version of the file. */
+.program-row.is-lit {
+  background: var(--lit);
+}
+.program-row.is-meant {
+  background: light-dark(#d8dce6, #565a66);
+}
+.program-row.is-now {
+  background: color-mix(in srgb, var(--ink) 12%, transparent);
+}
+.program-row.is-now .line {
+  background: none;
+}
+/* It is about the node that someone looks at, in the graph or here. */
+.program-row.is-linked {
+  background: light-dark(
+    color-mix(in oklch, var(--wire) 26%, var(--paper)),
+    color-mix(in oklch, var(--wire) 24%, var(--paper))
+  );
+}
+
+/* The graph that the code makes, on ComfyUI's own ground. */
+.program-graph {
+  flex: none;
+  height: clamp(10rem, 30dvh, 17rem);
+  min-height: 0;
+  background: var(--canvas);
+}
+/* It is the last thing in a program that ends at once. */
+.program-body:not(:has(> :is(.program-time, .program-terminal))) > .program-graph {
+  overflow: clip;
+  border-radius: 0 0 var(--radius-large) var(--radius-large);
+}
+/* A workflow is wider than high. */
+@container program (max-width: 30rem) {
+  .program-graph {
+    height: 10rem;
+  }
+}
+
+/* What it and ComfyUI say to each other, with ComfyUI on its own ground at the side. */
+.program-talk {
+  position: relative;
+  flex: none;
+  overflow: clip;
+  border-top: 1px solid var(--edge);
+}
+.program-talk + .program-time {
+  border-top: 0;
+}
+.talk svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.talk.for-narrow {
+  display: none;
+}
+@container program (max-width: 28rem) {
+  .talk.for-wide {
+    display: none;
+  }
+  .talk.for-narrow {
+    display: block;
+  }
+}
+
+.program-fold {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0.3rem var(--pad);
+  border: 0;
+  background: none;
+  color: var(--soft);
+  font-size: 0.8125rem;
+  font-variation-settings:
+    "MONO" 0,
+    "CASL" 0;
+  text-align: left;
+  text-decoration: underline 1.5px var(--strong-edge);
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+.program-fold:hover {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  color: var(--ink);
+}
+
+/* A value that a reader can put another in the place of. */
+.setting {
+  border-radius: 0.2rem;
+  text-decoration: underline dotted 1.5px var(--strong-edge);
+  text-underline-offset: 0.28em;
+  cursor: pointer;
+}
+.setting:hover {
+  background: color-mix(in srgb, var(--ink) 11%, transparent);
+}
+.setting.is-yours {
+  color: light-dark(#8a3ffc, #d3b0ff);
+  font-weight: 700;
+}
+.setting-input {
+  field-sizing: content;
+  min-width: 3ch;
+  max-width: 100%;
+  margin: -0.1rem 0;
+  padding: 0.05rem 0.35rem;
+  border: 1.5px solid var(--ink);
+  border-radius: 0.25rem;
+  background: var(--raised);
+  color: inherit;
+  font: inherit;
+  font-variation-settings: inherit;
+  text-indent: 0;
+}
+.setting-input:focus-visible {
+  outline: none;
+}
+
+/* What a line printed, under it. */
+.track {
+  display: none;
+}
+.said {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.15rem;
+  margin: 0.1rem 0 0.5rem 1.5ch;
+  padding-left: 0.75rem;
+  border-left: 2px solid var(--strong-edge);
+  font-family: Recursive, ui-monospace, monospace;
+}
+.said-line {
+  display: flex;
+  gap: 1rem;
+  min-height: 1lh;
+  font-weight: 600;
+}
+.said-line > span:first-child {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* A long text, such as a whole workflow, scrolls in a place of its own. */
+.said-line.is-long > span:first-child {
+  max-height: 14lh;
+  overflow-y: auto;
+}
+/* What a line prints again and again is one line, for the ones below to stay where they are. */
+.said-line.is-many > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.said-times {
+  margin-left: auto;
+  color: var(--soft);
+  font-weight: 400;
+  white-space: nowrap;
+}
+.said-line.is-error,
+.track-words.is-error {
+  color: var(--wrong);
+}
+.is-stale :is(.said, .track, .program-made, .program-printed) {
+  opacity: 0.4;
+}
+.program-picture {
+  display: grid;
+  gap: 0.35rem;
+  justify-items: start;
+  color: var(--soft);
+  font-size: var(--small);
+  font-weight: 400;
+}
+.said .program-picture {
+  margin-top: 0.35rem;
+}
+.program-picture img,
+.picture-room {
+  display: block;
+  width: 8.5rem;
+  height: 8.5rem;
+  border-radius: var(--radius-small);
+  animation: program-made 0.5s var(--ease);
+}
+.picture-room {
+  /* As high as a picture with its name under it. */
+  height: 10.2rem;
+  background: linear-gradient(var(--edge), var(--edge)) 0 0 / 8.5rem 8.5rem no-repeat;
+  animation: none;
+}
+.program-made {
+  display: none;
+}
+@keyframes program-made {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+}
+
+/* The command that started it, and what no shown line printed. */
+.program-terminal {
+  flex: none;
+  max-height: 45%;
+  overflow: auto;
+  padding: 0.75rem var(--pad);
+  border-top: 1px solid var(--edge);
+  font-size: 0.875rem;
+  line-height: 1.4rem;
+}
+.program-args {
+  display: flex;
+  gap: 1ch;
+  font-family: Recursive, ui-monospace, monospace;
+  font-variation-settings:
+    "MONO" 1,
+    "CASL" 0;
+}
+.program-args > span {
+  flex: none;
+  color: var(--soft);
+}
+.program-args > input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-bottom: 1.5px dotted var(--strong-edge);
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-variation-settings: inherit;
+}
+.program-command:not(:first-child) {
+  margin-top: 0.7rem;
+}
+.program-command > span {
+  color: var(--soft);
+}
+.program-printed {
+  margin-top: 0.35rem;
+  font-weight: 600;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.program-printed.is-error {
+  color: var(--wrong);
+}
+
+/* The time of the run: what each ComfyUI did in it, and a head to put anywhere. */
+.program-time {
+  --lane: 1.35rem;
+  --between: 0.35rem;
+  flex: none;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.9rem;
+  padding: 0 var(--pad);
+  border-top: 1px solid var(--edge);
+  color: var(--soft);
+  font-size: var(--small);
+}
+.lane-names,
+.lanes {
+  display: grid;
+  gap: var(--between);
+}
+.lane-names > span,
+.lane {
+  height: var(--lane);
+  line-height: var(--lane);
+}
+.program-control {
+  position: relative;
+  padding: 0.7rem 0;
+  touch-action: pan-y;
+  cursor: ew-resize;
+}
+.program-track {
+  position: relative;
+  min-height: var(--lane);
+}
+.program-time:not(.has-lanes) .program-track::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 0;
+  left: 0;
+  height: 2px;
+  margin-top: -1px;
+  background: var(--strong-edge);
+}
+.lane {
+  position: relative;
+  display: block;
+  border-radius: 0.25rem;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+/* A node at work has the color of what it makes, as its output has in the code. */
+.lane-block {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--at) * 100%);
+  width: max(2px, calc(var(--long) * 100% - 1px));
+  overflow: hidden;
+  border-radius: 0.2rem;
+  background: light-dark(
+    color-mix(in oklch, var(--wire) 62%, var(--paper)),
+    color-mix(in oklch, var(--wire) 78%, var(--paper))
+  );
+}
+/* What of it is free, for its name. */
+.lane-block > span {
+  display: block;
+  width: calc(var(--free) * 100%);
+  container-type: inline-size;
+}
+.lane-block > span > span {
+  display: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-inline: 0.45rem;
+  color: #1b1b1f;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+@container (min-width: 5rem) {
+  .lane-block > span > span {
+    display: block;
+  }
+}
+/* What it works on goes on under it: the machine is there, and only the way to it is gone. */
+.lane-outage {
+  position: absolute;
+  z-index: 1;
+  top: -0.15rem;
+  bottom: -0.15rem;
+  left: calc(var(--at) * 100%);
+  width: calc(var(--long) * 100%);
+  overflow: hidden;
+  border-inline: 2px solid var(--wrong);
+  background: repeating-linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--wrong) 55%, transparent) 0 2px,
+    transparent 2px 7px
+  );
+  container-type: inline-size;
+}
+.lane-outage > span {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: none;
+  padding-inline: 0.35rem;
+  border-radius: 0.2rem;
+  background: var(--paper);
+  color: var(--wrong);
+  font-size: 0.75rem;
+  line-height: 1.35;
+  white-space: nowrap;
+  translate: -50% -50%;
+}
+@container (min-width: 6rem) {
+  .lane-outage > span {
+    display: block;
+  }
+}
+.program-head {
+  position: absolute;
+  top: -0.3rem;
+  bottom: -0.3rem;
+  left: var(--slider-thumb-position);
+  width: 4px;
+  margin-left: -2px;
+  border-radius: 2px;
+  background: var(--ink);
+}
+.program-head:focus-within {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+.program-clock {
+  min-width: 3.2em;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.program-output,
+.talk-words {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* Without a script there is nothing to press. */
+@media (scripting: none) {
+  .program-file > :is(.button, .program-copy) {
+    display: none;
+  }
+  .program-fold,
+  .setting {
+    text-decoration: none;
+    pointer-events: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .program-row {
+    transition: background 0.25s;
+  }
+  /* A line that wasn't in the version before opens up. */
+  .grows .program-row.is-lit {
+    animation: program-row 0.45s var(--ease);
+  }
+}
+@keyframes program-row {
+  from {
+    max-height: 0;
+    opacity: 0;
+  }
+  to {
+    max-height: 6rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .program-picture img {
+    animation: none;
+  }
+}
+
+@container program (min-width: 52rem) {
+  .program-body {
+    display: grid;
+    grid-template-columns: minmax(0, 37rem) minmax(14rem, 1fr);
+    column-gap: 1.5rem;
+    padding-bottom: 1.5rem;
+  }
+  .program-other {
+    grid-column: 1 / -1;
+    padding-inline: 1.5rem;
+  }
+  .program-top,
+  .program-code,
+  .program-code > code,
+  .program-stretch,
+  .program-row {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+  }
+  .program-top {
+    align-items: center;
+    min-height: 3.5rem;
+  }
+  .program-file {
+    padding-inline: 1.5rem 0;
+  }
+  .program-scale {
+    display: block;
+    position: relative;
+    height: 1.4rem;
+    margin-right: 1.5rem;
+  }
+  .program-scale span {
+    position: absolute;
+    left: calc(var(--at) * 100%);
+    padding-left: 0.4rem;
+    border-left: 1px solid var(--edge);
+    font-variant-numeric: tabular-nums;
+  }
+  .program-code {
+    padding-bottom: 0;
+  }
+  .program-row {
+    padding-inline: 0;
+  }
+  .program-row .line {
+    padding-left: calc((var(--indent) + var(--hang, 4)) * 1ch + 1.5rem);
+  }
+  .said {
+    display: none;
+  }
+  .track {
+    display: block;
+    position: relative;
+    min-width: 0;
+    height: 1.4rem;
+    margin-right: 1.5rem;
+    user-select: none;
+  }
+  .track-mark {
+    position: absolute;
+    top: 50%;
+    left: calc(var(--at) * 100%);
+    width: 2px;
+    height: 0.7rem;
+    margin: -0.35rem 0 0 -1px;
+    border-radius: 1px;
+    background: var(--strong-edge);
+  }
+  .track-mark.is-last {
+    width: 6px;
+    margin-left: -3px;
+    border-radius: 3px;
+    background: var(--ink);
+  }
+  .track-words {
+    position: absolute;
+    top: 0;
+    left: calc(var(--at) * 100% + 0.7rem);
+    max-width: calc((1 - var(--at)) * 100% - 0.7rem);
+    overflow: hidden;
+    background: color-mix(in srgb, var(--ink) 5%, var(--paper));
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .track-words.is-before {
+    right: calc((1 - var(--at)) * 100% + 0.7rem);
+    left: auto;
+    max-width: calc(var(--at) * 100% - 0.7rem);
+    padding-left: 0.5rem;
+  }
+  .is-now .track-words {
+    background: color-mix(in srgb, var(--ink) 14%, var(--paper));
+  }
+  .program-terminal {
+    grid-column: 1 / -1;
+    max-height: none;
+    margin-top: 1rem;
+    padding: 1rem 1.5rem 0;
+  }
+  /* Over the tracks, from the scale down, so that one line goes through all of them. */
+  .program-time {
+    position: absolute;
+    inset: 1rem 0 1.5rem;
+    grid-template-columns: min(37rem, 100% - 14rem - 1.5rem) minmax(0, 1fr);
+    gap: 1.5rem;
+    align-items: end;
+    padding: 0 1.5rem 0 0;
+    border: 0;
+    pointer-events: none;
+  }
+  .lane-names {
+    justify-items: end;
+  }
+  .program-control {
+    align-self: stretch;
+    display: grid;
+    padding: 0;
+    pointer-events: auto;
+  }
+  .program-track {
+    display: grid;
+    align-items: end;
+  }
+  .program-time:not(.has-lanes) .program-track::before,
+  .program-clock {
+    display: none;
+  }
+  .program-head {
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    margin-left: -1px;
+    border-radius: 0;
+  }
+  .program-body:has(.has-lanes) {
+    padding-bottom: calc(1.5rem + var(--lanes) * 1.7rem + 0.5rem);
+  }
+  .program-made {
+    position: absolute;
+    right: 3rem;
+    bottom: calc(2.2rem + var(--lanes) * 1.7rem);
+    display: grid;
+    justify-items: end;
+    gap: 1rem;
+    pointer-events: none;
+  }
+  .program-made .program-picture {
+    justify-items: end;
+  }
+  .program-made .program-picture img {
+    width: 8rem;
+    height: 8rem;
+  }
+}

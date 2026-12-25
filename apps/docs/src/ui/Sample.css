@@ -1,0 +1,44 @@
+.sample {
+  position: relative;
+  border-radius: var(--radius);
+  background: var(--ground);
+}
+.sample .code {
+  padding: 0.85rem 3.4rem 0.85rem 1.05rem;
+  border-radius: inherit;
+}
+.sample .code:focus-visible {
+  outline-offset: 0;
+}
+.sample-file {
+  padding: 0.65rem 3.4rem 0 1.05rem;
+  color: var(--soft);
+  font-size: var(--small);
+}
+.sample-file + .code {
+  padding-top: 0.35rem;
+}
+/* In the middle of the first line, and as far from the top as from the side. */
+.sample-copy {
+  position: absolute;
+  top: 0.4rem;
+  right: 0.4rem;
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: none;
+  color: var(--soft);
+  cursor: pointer;
+}
+.sample-copy:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.sample-copy .icon {
+  width: 1.25rem;
+  height: 1.25rem;
+}

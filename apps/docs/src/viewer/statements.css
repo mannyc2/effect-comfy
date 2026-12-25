@@ -1,0 +1,120 @@
+/* The rows are the grid's own, in which the line breaks between them take no room. */
+.linked > code > div {
+  display: contents;
+}
+.statement {
+  position: relative;
+  display: grid;
+  margin-left: -0.75rem;
+  padding: 0.28rem 0 0.28rem 0.75rem;
+  border-radius: var(--radius) 0 0 var(--radius);
+  scroll-margin: calc(var(--top) + 1.5rem) 0 5rem;
+  cursor: pointer;
+}
+.statement .line {
+  padding-right: 2rem;
+}
+.statement.is-pointed {
+  background: color-mix(in srgb, var(--raised) 55%, transparent);
+}
+.statement.is-chosen {
+  background: var(--raised);
+}
+.value {
+  border-radius: 0.3rem;
+  box-decoration-break: clone;
+}
+.value.is-over {
+  background: color-mix(in srgb, var(--ink) 11%, transparent);
+}
+.value.is-it {
+  background: light-dark(#d8dce6, #4a4d57);
+  box-shadow: 0 0 0 0.2rem light-dark(#d8dce6, #4a4d57);
+}
+
+.value[data-number] {
+  cursor: ew-resize;
+}
+.viewer[data-scrubbing] {
+  cursor: ew-resize;
+  user-select: none;
+}
+
+/* A value that you set. */
+.value.is-yours :is(.s, .n, .k) {
+  color: light-dark(#8a3ffc, #d3b0ff);
+  font-weight: 700;
+}
+
+/* There is something to say of it, as an editor marks what a linter found. */
+.is-odd {
+  text-decoration: underline wavy light-dark(#c2410c, #ffb27a) 1.25px;
+  text-underline-offset: 0.28em;
+  text-decoration-skip-ink: none;
+}
+
+/* While a run plays, the lines light up as their nodes do. */
+.ran-waiting {
+  opacity: 0.42;
+}
+.ran-now {
+  background: color-mix(in srgb, var(--wire) 26%, transparent);
+}
+.ran-broke {
+  background: light-dark(#fde7e4, #4a2320);
+}
+.statement-error {
+  grid-column: 1 / -1;
+  margin: 0.35rem 1.5rem 0.4rem 0;
+  font-family: Inter, sans-serif;
+  font-size: var(--small);
+  line-height: 1.5;
+  white-space: normal;
+  cursor: auto;
+}
+.statement-error > p:first-of-type {
+  color: light-dark(#a3180c, #ff9d94);
+  font-weight: 650;
+}
+.statement-error p + p {
+  margin-top: 0.35rem;
+}
+
+/* A statement puts something out, so it has a socket on its edge, as a node has. It goes along with the line you look at. */
+.statement-end {
+  position: absolute;
+  top: calc(0.28rem + var(--line) * 1lh);
+  right: -0.7rem;
+  z-index: 4;
+  width: 1.4rem;
+  height: 1.4rem;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+}
+.statement-end::before {
+  content: "";
+  position: absolute;
+  inset: 0.34rem;
+  border-radius: 50%;
+  background: var(--wire);
+  box-shadow: 0 0 0 2px var(--canvas);
+}
+.statement:is(.is-pointed, .is-chosen) .statement-end::before {
+  inset: 0.2rem;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .statement {
+    transition:
+      background var(--quick),
+      opacity 0.2s;
+  }
+  .statement-end {
+    transition: top 0.2s var(--ease);
+  }
+  .statement-end::before {
+    transition: inset var(--quick);
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": false,
+    "declaration": false,
+    "declarationMap": false,
+    "noEmit": true,
+    "rootDir": "../..",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["node", "vite/client", "effect/ui/html/HtmlServerViteDocument"],
+    "allowImportingTsExtensions": true,
+    "rewriteRelativeImportExtensions": false,
+    "tsBuildInfoFile": "../../node_modules/.cache/docs.tsbuildinfo"
+  },
+  "references": [{ "path": "../../packages/effect-comfy" }],
+  "include": ["src", "scripts", "samples", "test", "vite.config.ts", "vitest.config.ts"],
+  "exclude": ["samples/wrong"]
+}

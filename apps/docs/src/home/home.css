@@ -1,0 +1,13 @@
+.hero-start {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin: 1.35rem 0 2rem;
+}
+.hero-start .sample {
+  flex: 1;
+  min-width: 17rem;
+}
+.hero-start .code {
+  padding-block: 0.75rem;
+}

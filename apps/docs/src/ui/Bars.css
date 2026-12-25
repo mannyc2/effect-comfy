@@ -1,0 +1,84 @@
+.bar {
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: none;
+  font-size: var(--small);
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.bar-fill {
+  display: block;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--ink) 26%, transparent);
+}
+.bar:hover .bar-fill {
+  background: color-mix(in srgb, var(--ink) 46%, transparent);
+}
+.bar:active .bar-fill {
+  background: color-mix(in srgb, var(--ink) 66%, transparent);
+}
+.bar[aria-pressed="true"] .bar-fill {
+  background: var(--ink);
+}
+.bar[aria-pressed="true"] .bar-value {
+  font-weight: 750;
+}
+.bar-note {
+  color: var(--soft);
+}
+
+.bars-up {
+  display: flex;
+  align-items: stretch;
+  gap: 0.15rem;
+}
+.bars-up .bar {
+  display: grid;
+  flex: 1 1 0;
+  grid-template-rows: 3.25rem auto auto;
+  justify-items: center;
+  min-width: 0;
+  max-width: 4.5rem;
+}
+.bars-up .bar-room {
+  display: grid;
+  align-items: end;
+  width: calc(100% - 0.5rem);
+}
+.bars-up .bar-fill {
+  height: max(3px, var(--share) * 100%);
+}
+.bars-up .bar-value {
+  margin-top: 0.3rem;
+}
+
+.bars-along {
+  display: grid;
+  gap: 0.1rem;
+}
+.bars-along .bar {
+  display: grid;
+  grid-template-columns: minmax(6rem, 11rem) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 1.75rem;
+  text-align: left;
+}
+.bars-along .bar-room {
+  order: 1;
+}
+.bars-along .bar-note {
+  order: 2;
+}
+.bars-along .bar-fill {
+  width: max(3px, var(--share) * 100%);
+  height: 0.6rem;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .bar-fill {
+    transition: background var(--quick);
+  }
+}

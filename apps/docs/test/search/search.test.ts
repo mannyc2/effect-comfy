@@ -1,0 +1,148 @@
+import { assert, describe, it } from "@effect/vitest"
+import { Array, Option } from "effect"
+import type { Entry } from "../../src/search/Entry.ts"
+import { marked } from "../../src/search/marked.ts"
+import { type Findable, found, rank } from "../../src/search/rank.ts"
+import { resultsOf } from "../../src/search/results.ts"
+
+const titles = (typed: string, all: ReadonlyArray<string>) => found(typed, all, (title) => ({ title }))
+
+const isFound = (typed: string, each: Findable) => Option.isSome(rank(typed)(each))
+
+describe("what someone types", () => {
+  it("finds the name itself first, then what begins with it, and then what has it inside", () => {
+    assert.deepStrictEqual(titles("run", ["ComfyRun", "RunFailed", "prune", "Run", "RunEvent", "Queue"]), [
+      "Run",
+      "RunEvent",
+      "RunFailed",
+      "ComfyRun",
+      "prune"
+    ])
+  })
+
+  it("finds what is called so in its module before what only begins with it", () => {
+    assert.deepStrictEqual(titles("layer", ["LayerOptions", "ComfyClient.layer", "ComfyClient.layerRemote"]), [
+      "ComfyClient.layer",
+      "LayerOptions",
+      "ComfyClient.layerRemote"
+    ])
+  })
+
+  it("finds a command by its name without the program's", () => {
+    const all: ReadonlyArray<Findable> = [
+      { title: "comfy get-queue", own: "get-queue" },
+      { title: "RunEvent" },
+      { title: "comfy run", own: "run" }
+    ]
+    const first = (typed: string) => found(typed, all, (each) => each)[0]?.title
+    assert.strictEqual(first("run"), "comfy run")
+    assert.strictEqual(first("get queue"), "comfy get-queue")
+  })
+
+  it("finds a name by the beginnings of its words", () => {
+    assert.isTrue(isFound("cc", { title: "ComfyClient" }))
+    assert.isTrue(isFound("gsw", { title: "GetSavedWorkflow" }))
+    assert.isTrue(isFound("saved", { title: "GetSavedWorkflow" }))
+    assert.isFalse(isFound("c", { title: "GetSavedWorkflow" }) && titles("cs", ["GetSavedWorkflow"]).length > 0)
+  })
+
+  it("takes words with a space between them as one name too", () => {
+    assert.deepStrictEqual(titles("get queue", ["GetObjectInfo", "comfy get-queue", "GetQueue", "QueuePrompt"]), [
+      "GetQueue",
+      "comfy get-queue"
+    ])
+  })
+
+  it("wants every word", () => {
+    const entry = { title: "Template.make", words: "function", says: "Reads the inputs of a workflow." }
+    assert.isTrue(isFound("template function", entry))
+    assert.isTrue(isFound("make workflow", entry))
+    assert.isFalse(isFound("template layer", entry))
+  })
+
+  it("prefers a name to a word about it, and that to a sentence", () => {
+    const all: ReadonlyArray<Findable> = [
+      { title: "a", says: "It has a layer." },
+      { title: "b", words: "layer" },
+      { title: "ComfyClient.layer" }
+    ]
+    assert.deepStrictEqual(
+      Array.map(
+        found("layer", all, (each) => each),
+        ({ title }) => title
+      ),
+      ["ComfyClient.layer", "b", "a"]
+    )
+  })
+
+  it("prefers a page to its parts", () => {
+    const all: ReadonlyArray<Findable> = [{ title: "Graph.Node" }, { title: "GraphCodegen", isWhole: true }]
+    assert.strictEqual(found("graph", all, (each) => each)[0]?.title, "GraphCodegen")
+  })
+
+  it("can have a letter left out, but not most of them", () => {
+    assert.isTrue(isFound("cmfyclient", { title: "ComfyClient" }))
+    assert.isFalse(isFound("cfct", { title: "ComfyConnection.layerWithoutReactivity" }))
+  })
+
+  it("finds nothing by nothing in common", () => {
+    assert.deepStrictEqual(titles("zebra", ["Run", "Queue"]), [])
+  })
+})
+
+const entry = (title: string, more: Partial<Entry> = {}): Entry => ({ title, section: "", href: `/${title}`, ...more })
+
+const counts = (first: ReadonlyArray<Entry>, second: ReadonlyArray<Entry>) =>
+  Array.map(
+    resultsOf("run", [
+      { id: "exports", entries: first },
+      { id: "nodes", entries: second }
+    ]),
+    ({ entries }) => entries.length
+  )
+
+describe("the answers", () => {
+  it("begin with the area that has the best one", () => {
+    const areas = [
+      { id: "exports" as const, entries: [entry("UpscaleModel")] },
+      { id: "workflows" as const, entries: [entry("Upscale"), entry("Upscale twice")] },
+      { id: "nodes" as const, entries: [entry("KSampler")] }
+    ]
+    assert.deepStrictEqual(
+      Array.map(resultsOf("upscale", areas), ({ entries, id }) => [id, Array.map(entries, ({ title }) => title)]),
+      [
+        ["workflows", ["Upscale", "Upscale twice"]],
+        ["exports", ["UpscaleModel"]]
+      ]
+    )
+  })
+
+  it("keep the order of the areas where two are as good", () => {
+    const areas = [
+      { id: "exports" as const, entries: [entry("Runner")] },
+      { id: "commands" as const, entries: [entry("Running")] }
+    ]
+    assert.deepStrictEqual(
+      Array.map(resultsOf("run", areas), ({ id }) => id),
+      ["exports", "commands"]
+    )
+  })
+
+  it("are a few of each, and more of the first when no other is as good", () => {
+    const many = Array.makeBy(20, (index) => entry(`Run${index}`))
+    assert.deepStrictEqual(counts(many, many), [5, 4])
+    assert.deepStrictEqual(counts([entry("Run"), ...many], many), [8, 4])
+  })
+})
+
+describe("the letters that were typed", () => {
+  it("are marked in the name", () => {
+    assert.deepStrictEqual(marked("comfy get-queue", "queue get"), [
+      { text: "comfy ", isMarked: false },
+      { text: "get", isMarked: true },
+      { text: "-", isMarked: false },
+      { text: "queue", isMarked: true }
+    ])
+    assert.deepStrictEqual(marked("Run", "xyz"), [{ text: "Run", isMarked: false }])
+  })
+})

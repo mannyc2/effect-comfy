@@ -1,0 +1,135 @@
+/* All guides: the first one wide, and the others in rows by what someone wants to do. */
+.guides {
+  max-width: 84rem;
+  margin-inline: auto;
+  padding: 2.5rem var(--gutter) 5rem;
+}
+.guides-lead {
+  max-width: var(--measure);
+  margin-top: 0.75rem;
+  color: var(--soft);
+  font-size: var(--lead);
+  line-height: 1.5;
+}
+.guides-part {
+  margin-top: 4.5rem;
+}
+.guides-part > h2 {
+  margin-bottom: 1.4rem;
+  font-size: 1.625rem;
+}
+.guides-part > ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16.5rem), 1fr));
+  gap: 2.75rem 1.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.guide-link {
+  position: relative;
+  display: grid;
+  gap: 0.9rem;
+}
+.idea {
+  overflow: hidden;
+  border-radius: var(--radius-large);
+}
+.idea svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.idea text {
+  font-family: Recursive, sans-serif;
+  font-variation-settings:
+    "MONO" 0,
+    "CASL" 0;
+}
+.idea .idea-code {
+  font-variation-settings:
+    "MONO" 1,
+    "CASL" 0;
+}
+.guide-link:not(.is-first) .idea {
+  order: -1;
+}
+.guide-link h3 {
+  font-size: 1.125rem;
+}
+.guide-link-words > p {
+  margin-top: 0.35rem;
+  color: var(--soft);
+  font-size: var(--note);
+  line-height: 1.5;
+}
+.guide-link-to {
+  color: inherit;
+  text-decoration: none;
+}
+/* The drawing and the words lead there too. */
+.guide-link-to::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-large);
+}
+.guide-link:hover .guide-link-to {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.guide-link-to:focus-visible {
+  outline: none;
+}
+.guide-link-to:focus-visible::after {
+  outline: 2px solid var(--ink);
+  outline-offset: 4px;
+}
+
+.guide-link.is-first {
+  gap: 1.5rem 3.5rem;
+  margin-top: 2.75rem;
+}
+.is-first .guide-link-words > p {
+  max-width: var(--measure);
+  margin-top: 0.6rem;
+  color: inherit;
+  font-size: var(--lead);
+}
+.is-first ol {
+  /* Above what makes all of it a link. */
+  position: relative;
+  z-index: 1;
+  display: grid;
+  gap: 0.4rem;
+  width: fit-content;
+  margin: 0;
+  padding-left: 1.5rem;
+}
+.is-first li::marker {
+  color: var(--soft);
+}
+.is-first li a:not(:hover, :focus-visible) {
+  text-decoration: none;
+}
+@media (min-width: 48rem) {
+  .guides-part > .is-three {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  }
+}
+@media (min-width: 62rem) {
+  .guide-link.is-first {
+    grid-template: "words idea" auto "steps idea" 1fr / minmax(0, 4fr) minmax(0, 7fr);
+  }
+  .is-first .guide-link-words {
+    grid-area: words;
+    margin-top: 1rem;
+  }
+  .is-first .idea {
+    grid-area: idea;
+  }
+  .is-first ol {
+    grid-area: steps;
+  }
+}

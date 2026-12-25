@@ -1,0 +1,505 @@
+/* A node on its sheet, and around it on the canvas what people connect to it. */
+.is-tool {
+  grid-template-columns: minmax(0, 29.5rem) minmax(0, 1fr);
+}
+.is-tool > .sheet {
+  padding-right: 2.25rem;
+}
+.is-tool > .table {
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (max-width: 84rem) {
+  .is-tool {
+    grid-template-columns: minmax(0, 23.5rem) minmax(0, 1fr);
+  }
+}
+.is-tool h1 {
+  font-size: 2.2rem;
+  line-height: 1.12;
+  overflow-wrap: anywhere;
+}
+.about-name {
+  margin: 0.35rem 0 0;
+  color: var(--soft);
+  font-size: var(--note);
+}
+.about-text {
+  margin: 1.1rem 0 0;
+}
+.about-usage {
+  margin: 0.6rem 0 0;
+  color: var(--soft);
+}
+.about-code {
+  margin: 1.4rem 0 0;
+}
+.about-code .line {
+  position: relative;
+}
+/* Cables leave the sheet where the canvas begins. */
+.about-start {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  width: 0;
+  height: 0;
+}
+.about-code .about-start {
+  right: -2.25rem;
+}
+.takes {
+  margin: 1.1rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.taken {
+  position: relative;
+  margin: 0 -2.25rem 0 -0.75rem;
+  padding: 0.55rem 2.25rem 0.55rem 0.75rem;
+  border-radius: var(--radius) 0 0 var(--radius);
+}
+.taken.is-short {
+  padding-block: 0.15rem;
+}
+.taken:hover {
+  background: color-mix(in srgb, var(--raised) 55%, transparent);
+}
+.taken p {
+  margin: 0;
+}
+.taken-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.65rem;
+}
+.taken-name code {
+  font-weight: 650;
+}
+.taken-dot {
+  align-self: center;
+  width: 0.7rem;
+  height: 0.7rem;
+  margin-right: -0.15rem;
+  border-radius: 50%;
+  background: var(--wire);
+}
+.taken-kind {
+  color: var(--soft);
+  font-size: var(--small);
+}
+.taken-text {
+  color: var(--soft);
+  font-size: var(--small);
+  line-height: 1.45;
+}
+
+/* What people set a value to. All of it is as wide as the sheet. */
+.ribbon {
+  display: flex;
+  gap: 2px;
+  margin: 0.4rem 0 0;
+  padding: 0;
+  overflow: hidden;
+  border-radius: var(--radius-small);
+  list-style: none;
+  font-size: var(--small);
+}
+.ribbon-part {
+  display: flex;
+  flex: var(--share) 1 0;
+  gap: 0.4rem;
+  justify-content: space-between;
+  min-width: 3px;
+  overflow: hidden;
+  padding: 0.2rem 0;
+  background: color-mix(in srgb, var(--ink) 13%, var(--paper));
+  white-space: nowrap;
+}
+.ribbon-part > span {
+  padding: 0 0.45rem;
+}
+.ribbon-part.is-rest {
+  background: color-mix(in srgb, var(--ink) 6%, var(--paper));
+}
+.ribbon-count {
+  color: var(--soft);
+}
+
+/* ---- The canvas */
+.walk {
+  container-type: size;
+  overflow: hidden;
+  min-height: 0;
+  font-family: Inter, sans-serif;
+}
+.walk-room {
+  --zoom: min(1.3, tan(atan2(100cqw, 1044px)), tan(atan2(100cqh, 660px)));
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: radial-gradient(circle, #353535 1px, transparent 1.4px) calc(50% + var(--gx, 0) * var(--zoom) * 1px)
+    calc(50% + var(--gy, 0) * var(--zoom) * 1px) / 22px 22px;
+}
+.walk-stop {
+  display: none;
+}
+.walk-world {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0;
+  height: 0;
+  transform: scale(var(--zoom));
+}
+.walk-wires {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+}
+.walk-wires path {
+  fill: none;
+  stroke-linecap: round;
+}
+.walk-casing {
+  stroke: var(--canvas);
+}
+.walk-wire.is-fits path:last-child {
+  stroke-dasharray: 2 7;
+}
+.walk-wire.is-passed {
+  filter: saturate(0.4) brightness(0.62);
+}
+
+.walk-node {
+  position: absolute;
+  outline: none;
+}
+.walk-node:focus-visible .walk-drawing {
+  outline: 2.5px solid #fff;
+  outline-offset: 2px;
+  border-radius: 12px;
+}
+.walk-drawing {
+  clip-path: var(--cut, none);
+}
+.walk-drawing svg {
+  display: block;
+  overflow: visible;
+}
+.is-cut .walk-drawing {
+  mask-image: linear-gradient(#000 480px, transparent 600px);
+}
+
+.walk-pill,
+.walk-ends {
+  position: absolute;
+}
+/* The socket at the far side has nothing to say. */
+.walk-pill.is-left::before,
+.walk-pill.is-right::after {
+  background: #55565c;
+}
+.walk-pill.is-chosen {
+  color: #fff;
+  box-shadow: 0 0 0 2px var(--wire);
+}
+.walk-pill.is-passed:not(:hover, :focus-visible) {
+  color: #8f9097;
+}
+.walk-count {
+  position: absolute;
+  top: 0;
+  color: var(--canvas-soft);
+  font-size: 11px;
+}
+.is-left > .walk-count {
+  right: calc(100% + 11px);
+}
+.is-right > .walk-count {
+  left: calc(100% + 11px);
+}
+.walk-count > span {
+  margin-left: 0.45em;
+  color: #85878f;
+}
+.walk-more {
+  position: absolute;
+  display: flex;
+  height: 20px;
+  color: var(--canvas-soft);
+  font-size: 11px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+.walk-more.is-left {
+  transform: translateX(-100%);
+}
+.walk-more > :is(button, a) {
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  cursor: pointer;
+}
+.walk-more > a {
+  padding-left: 0;
+  text-underline-offset: 0.2em;
+}
+.walk-more > :is(button, a):hover {
+  color: #fff;
+}
+.walk-end,
+.walk-row {
+  position: absolute;
+  pointer-events: none;
+}
+.walk-end {
+  width: 0;
+  height: 0;
+}
+.walk-row {
+  border-radius: 7px;
+  box-shadow: 0 0 0 2px #fff;
+}
+.walk-ends {
+  z-index: 1;
+  pointer-events: none;
+}
+.walk-pills.is-moving,
+.walk-pill.is-moving {
+  pointer-events: none;
+}
+.walk-wire,
+.walk-pill {
+  transition: filter 0.15s;
+}
+.walk-wire.is-dim {
+  filter: saturate(0.4) brightness(0.55);
+}
+.walk-pill.is-dim {
+  filter: brightness(0.7);
+}
+
+/* A small screen shows the node, and the ends of its wires. The rest is a swipe away, at either side. */
+@media (max-width: 62rem) {
+  .is-tool {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .is-tool > .sheet {
+    padding-right: var(--gutter);
+  }
+  .is-tool > .table {
+    position: relative;
+    top: 0;
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+  }
+  .walk {
+    height: 34rem;
+    height: min(34rem, 66svh);
+    overflow: auto hidden;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+  }
+  .walk-room {
+    --zoom: min(1.1, tan(atan2(100cqh, 540px)));
+    width: max(100%, calc(940px * var(--zoom)));
+  }
+  .walk-stop {
+    position: absolute;
+    top: 0;
+    display: block;
+    width: 1px;
+    height: 1px;
+  }
+  .walk-stop.is-middle {
+    left: 50%;
+    scroll-snap-align: center;
+  }
+  /* Until the page works, there is one place to stop at, and so it starts there. */
+  .is-here .walk-stop:first-child {
+    left: 0;
+    scroll-snap-align: start;
+  }
+  .is-here .walk-stop:nth-child(3) {
+    right: 0;
+    scroll-snap-align: end;
+  }
+}
+
+/* ---- The way that someone came */
+.trail-strip {
+  min-width: 0;
+  display: grid;
+  gap: 0.85rem;
+  padding: 0.95rem 1.25rem 1.1rem;
+  border-top: 1px solid #2d2e32;
+  background: var(--canvas);
+  font-family: Inter, sans-serif;
+  font-size: 0.8125rem;
+}
+.trail-room {
+  min-width: 0;
+  overflow: auto hidden;
+  padding: 4px;
+  margin: -4px;
+  scrollbar-width: thin;
+}
+.trail-graph {
+  position: relative;
+}
+.trail-graph ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.trail-graph li {
+  position: absolute;
+}
+.trail-graph a {
+  display: block;
+  overflow: hidden;
+  padding: 0 0.6rem;
+  border-radius: 8px;
+  background: var(--canvas-raised);
+  color: var(--canvas-ink);
+  font-size: 0.75rem;
+  line-height: 24px;
+  text-align: center;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.trail-graph a:hover {
+  background: #3a3b41;
+}
+.trail-graph a[aria-current] {
+  box-shadow: 0 0 0 1.5px #fff;
+  color: #fff;
+}
+.trail-wires {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+}
+.trail-wires path {
+  fill: none;
+}
+.trail-casing {
+  stroke: var(--canvas);
+  stroke-width: 5;
+}
+.trail-wire {
+  stroke: var(--wire);
+  stroke-width: 2.5;
+}
+.trail-acts {
+  display: flex;
+  flex: none;
+  gap: 0.35rem;
+  margin-left: auto;
+}
+.trail-open {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.9rem;
+  color: var(--canvas-soft);
+}
+.trail-open button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--canvas-ink);
+  font: inherit;
+  cursor: pointer;
+}
+.trail-open button::before {
+  content: "";
+  width: 0.55rem;
+  height: 0.55rem;
+  border: 2px solid var(--wire);
+  border-radius: 50%;
+}
+.trail-open button:hover {
+  color: #fff;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.trail-of {
+  color: var(--canvas-soft);
+}
+.trail-seen {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+}
+.trail-seen > p {
+  flex: none;
+  min-width: 9.5rem;
+  color: var(--canvas-soft);
+}
+.seen {
+  overflow: hidden;
+  display: flex;
+  gap: 0.4rem;
+  min-width: 0;
+  height: 2.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.seen a {
+  display: block;
+  border-radius: var(--radius-small);
+}
+.seen img {
+  display: block;
+  width: 3.65rem;
+  height: 2.75rem;
+  border-radius: var(--radius-small);
+  object-fit: cover;
+}
+.seen a:hover img {
+  filter: brightness(1.15);
+}
+
+@media (max-width: 62rem) {
+  .taken {
+    margin-inline: 0;
+    padding-inline: 0;
+  }
+  .taken:hover {
+    background: none;
+  }
+  .trail-acts {
+    margin-left: 0;
+  }
+  .trail-seen {
+    display: grid;
+    gap: 0.6rem;
+  }
+  .seen {
+    overflow: auto hidden;
+    margin-right: -1.25rem;
+    scrollbar-width: none;
+  }
+  .seen li {
+    flex: none;
+  }
+}

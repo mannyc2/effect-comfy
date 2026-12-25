@@ -1,0 +1,71 @@
+/* Where to use it, beside how. */
+.use {
+  display: grid;
+  grid-template-columns: 13.5rem minmax(0, 1fr);
+  min-height: 0;
+}
+.use-ways {
+  display: grid;
+  align-content: start;
+  gap: 0.15rem;
+  padding: 0.25rem 1rem 1.25rem;
+}
+.use-way {
+  padding: 0.6rem 0.75rem;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: none;
+  color: var(--soft);
+  text-align: left;
+  cursor: pointer;
+}
+.use-way:hover {
+  color: var(--ink);
+}
+.use-way[aria-selected="true"] {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  color: var(--ink);
+  font-weight: 650;
+}
+.use-way-in {
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+}
+.use-words {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 0.9rem;
+  min-width: 0;
+  overflow: auto;
+  padding: 0.65rem 2.25rem 2.25rem 1.5rem;
+}
+.use-words > p {
+  max-width: 40rem;
+  text-wrap: pretty;
+}
+.use-words > p:not(:first-child, :has(+ .button)) {
+  margin-top: 0.85rem;
+}
+.use-words > :is(.sample, .files) {
+  width: 100%;
+}
+.use-problem {
+  color: var(--wrong);
+}
+@media (max-width: 56rem) {
+  .use {
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  .use-ways {
+    grid-auto-flow: column;
+    grid-auto-columns: max-content;
+    overflow: auto;
+    padding: 0 0.75rem 0.65rem;
+    scrollbar-width: none;
+  }
+  .use-words {
+    padding: 0.75rem 1.25rem 2rem;
+  }
+}

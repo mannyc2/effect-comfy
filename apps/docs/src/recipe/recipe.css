@@ -1,0 +1,109 @@
+.lead {
+  padding-right: 2rem;
+}
+.lead-summary {
+  margin-top: 0.75rem;
+  font-size: var(--lead);
+  line-height: 1.5;
+}
+.lead-facts {
+  margin-top: 0.9rem;
+  max-width: 37rem;
+}
+.lead-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: 1.35rem;
+}
+.lead-again {
+  align-self: center;
+  max-width: 24rem;
+  font-size: var(--small);
+  line-height: 1.4;
+}
+.lead .honest {
+  margin: 0;
+  padding: 0.9rem 0 0;
+}
+.files {
+  display: grid;
+  gap: 0.6rem;
+  margin-top: 0.7rem;
+  padding: 0;
+  list-style: none;
+  font-size: var(--small);
+}
+.file-name,
+.file-folder {
+  display: block;
+  overflow-wrap: anywhere;
+  font-family: Recursive, monospace;
+  font-variation-settings:
+    "MONO" 1,
+    "CASL" 0;
+}
+.file-folder {
+  color: var(--soft);
+}
+
+.relatives {
+  margin-top: 3rem;
+  padding-right: 1.5rem;
+}
+.relatives ul {
+  display: grid;
+  margin: 0.9rem 0 0 -0.6rem;
+  padding: 0;
+  list-style: none;
+}
+.relative {
+  display: grid;
+  grid-template-columns: 5rem minmax(0, 1fr) auto;
+  gap: 0.2rem 1rem;
+  align-items: center;
+  padding: 0.55rem 0.6rem;
+  border-radius: var(--radius);
+  text-decoration: none;
+}
+.relative:hover {
+  background: var(--raised);
+}
+.relative .shot-picture {
+  width: 5rem;
+  height: 3.75rem;
+  border-radius: var(--radius-small);
+  object-fit: cover;
+}
+.relative strong,
+.relative strong + span {
+  display: block;
+}
+.relative strong + span,
+.relative-time {
+  color: var(--soft);
+  font-size: var(--note);
+  line-height: 1.4;
+}
+.relative-time {
+  max-width: 11rem;
+  text-align: right;
+}
+@media (max-width: 40rem) {
+  .relative {
+    grid-template-columns: 5rem minmax(0, 1fr);
+  }
+  .relative-time {
+    grid-column: 2;
+    max-width: none;
+    text-align: left;
+  }
+}
+/* Whether the ComfyUI that is connected has a model file. */
+.file-state {
+  margin-inline-start: 0.7rem;
+  color: var(--good);
+}
+.file-state.is-missing {
+  color: var(--wrong);
+}

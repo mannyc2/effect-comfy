@@ -8,6 +8,32 @@ The list should only shrink.
 - `apps/cli/src/internal/contentMapperStart.ts`, `oxlint-disable-next-line effecttsgo/async-function`: `Effect` is not loaded yet
 - `apps/cli/src/main.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: the composition root picks Node's HTTP server
 - `apps/cli/test/nodeServer.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: NodeHttpServer.layer takes Node's createServer
+- `apps/docs/samples/cut/paint.test.ts`, `oxlint-disable effecttsgo/strict-effect-provide`: each case has a ComfyUI of its own, which hangs up at another moment
+- `apps/docs/samples/cut/plain.ts`, `oxlint-disable effect/noRuntimeTypeof, effecttsgo/async-function, effecttsgo/crypto-random-uuid, effecttsgo/global-json, effecttsgo/new-promise, effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-record, typescript/no-explicit-any`: this is what one writes without Effect, for the page to show what goes wrong with it
+- `apps/docs/samples/programs/guides/share-one-comfyui/host.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: NodeHttpServer.layer takes Node's createServer
+- `apps/docs/samples/programs/guides/share-one-comfyui/limited.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: NodeHttpServer.layer takes Node's createServer
+- `apps/docs/samples/programs/guides/write-a-workflow/compile.ts`, `oxlint-disable effecttsgo/global-json`: it was compiled a line before, and is to be read as anyone writes JSON
+- `apps/docs/scripts/guides/sessions.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: NodeHttpServer.layer takes Node's createServer
+- `apps/docs/scripts/programs/record.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: Bun wants the text of a module at once
+- `apps/docs/scripts/reference/main.ts`, `oxlint-disable-next-line effecttsgo/strict-effect-provide`: which names there are is known only after the library is read
+- `apps/docs/scripts/reference/main.ts`, `oxlint-disable-next-line effecttsgo/strict-effect-provide`: a second compiler, for the project of the samples that are written by now
+- `apps/docs/scripts/reference/session.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: NodeHttpServer.layer takes Node's createServer
+- `apps/docs/scripts/reference/session.ts`, `oxlint-disable-next-line effect/noReflectApply`: the procedures and their payloads come from a list, and a client has an overload for each
+- `apps/docs/scripts/reference/terminal.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: NodeHttpServer.layer takes Node's createServer
+- `apps/docs/scripts/types.ts`, `oxlint-disable-next-line effecttsgo/prefer-effect-string`: Effect's takes no function for what comes in its place
+- `apps/docs/src/program/plain.ts`, `oxlint-disable-next-line no-control-regex`: each of these codes starts with a control character
+- `apps/docs/src/program/play.ts`, `oxlint-disable-next-line effecttsgo/any-unknown-in-error-context`: it is up to a program what it fails with
+- `apps/docs/src/program/play.ts`, `oxlint-disable-next-line typescript/no-misused-spread`: a console's calls are its own, and none needs `this`
+- `apps/docs/src/program/play.ts`, `oxlint-disable-next-line effecttsgo/strict-effect-provide`: each run has a network, servers and files of its own
+- `apps/docs/src/program/tests.ts`, `oxlint-disable-next-line effecttsgo/any-unknown-in-error-context`: it is up to a test what it fails with
+- `apps/docs/src/program/tests.ts`, `oxlint-disable-next-line effect/noThrowStatement, effect/noNewError`: an assertion throws, as vitest's do
+- `apps/docs/src/reference/layers/inPage.ts`, `oxlint-disable-next-line effecttsgo/strict-effect-provide`: this file loads by itself, long after the app has built its layers
+- `apps/docs/src/ui/AsText.ts`, `oxlint-disable-next-line effecttsgo/global-fetch-in-effect`: Safari takes only what it is given during the press, which can be a promise
+- `apps/docs/src/value/json.ts`, `oxlint-disable-next-line effecttsgo/global-json`: all that comes here was JSON before or is as plain, so it can't fail
+- `apps/docs/src/viewer/Statements.ts`, `oxlint-disable-next-line max-params`: `h.lazy` compares each argument with the last one, so an object of them would always be new
+- `apps/docs/src/workflows/Canvas.ts`, `oxlint-disable-next-line max-params`: `h.lazy` compares each argument with the last one, so an object of them would always be new
+- `apps/docs/test/program/forPage.test.ts`, `oxlint-disable-next-line typescript/no-implied-eval`: the code of this file, whose imports lead nowhere
+- `apps/docs/test/program/inspect.test.ts`, `oxlint-disable-next-line effect/noNewError`: a program can print one
 - `examples/src/07-share-comfyui.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: the example picks Node's HTTP server, as an app would
 - `packages/effect-comfy/live.d.comfy.ts`, `oxlint-disable-next-line unicorn/require-module-specifiers`: a file that exports nothing is not a module
 - `packages/effect-comfy/src/SavedWorkflowInputs.ts`, `oxlint-disable-next-line unicorn/require-module-specifiers`: the file has nothing to export

@@ -1,0 +1,23 @@
+.as-text {
+  display: inline-flex;
+  gap: 1rem;
+  color: var(--soft);
+  font-size: var(--small);
+}
+.as-text button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline 1px var(--edge);
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+.as-text button:hover {
+  color: var(--ink);
+  text-decoration-color: currentColor;
+}
+.as-text a {
+  text-decoration-color: var(--edge);
+}

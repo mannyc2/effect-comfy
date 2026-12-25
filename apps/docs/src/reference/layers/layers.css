@@ -1,0 +1,137 @@
+/* The layers for a program: a sentence, the drawing of them, and their code. */
+.layers-lead {
+  max-width: var(--measure);
+  margin-top: 0.75rem;
+  color: var(--soft);
+}
+.layers-composer {
+  container-type: inline-size;
+  margin-top: 1.75rem;
+}
+.layers-composer .asked {
+  max-width: 56rem;
+}
+.composed {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.75rem;
+  margin-top: 1.5rem;
+}
+.composed-code {
+  display: grid;
+  gap: 1.25rem;
+  min-width: 0;
+  align-content: start;
+}
+.composed-code .code {
+  font-size: 0.8125rem;
+  line-height: 1.3rem;
+}
+.composed-code .facts {
+  font-size: var(--note);
+  line-height: 1.5;
+}
+.layers-drawing {
+  position: relative;
+  width: 100%;
+  max-width: var(--width);
+  margin-inline: auto;
+}
+.layers-drawing.is-wide {
+  display: none;
+}
+.layers-drawing .moving svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.layer-card {
+  position: absolute;
+  border-radius: 6px;
+}
+@container (min-width: 44rem) {
+  .layers-drawing.is-wide {
+    display: block;
+  }
+  .layers-drawing.is-narrow {
+    display: none;
+  }
+}
+@container (min-width: 62rem) {
+  .composed {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr);
+    gap: 2.5rem;
+  }
+}
+
+.all-provided {
+  margin-top: 4rem;
+}
+.all-provided > h2 {
+  font-size: 1.5rem;
+}
+.all-provided > p {
+  max-width: var(--measure);
+  margin-top: 0.5rem;
+}
+.provided {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem clamp(2rem, 3.5vw, 3rem);
+  margin-top: 1.25rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--edge);
+}
+.provided-words {
+  display: grid;
+  gap: 0.25rem;
+  align-content: start;
+}
+.provided h3 {
+  font-size: 1.125rem;
+  font-weight: 750;
+  font-variation-settings:
+    "MONO" 1,
+    "CASL" 0;
+  overflow-wrap: anywhere;
+}
+.provided p,
+.doers p {
+  font-size: var(--note);
+  line-height: 1.5;
+}
+.provided-from,
+.layer-needs {
+  color: var(--soft);
+}
+.all-provided ul {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.9rem;
+  padding: 0;
+  list-style: none;
+}
+.all-provided .doers {
+  margin-top: 1.5rem;
+}
+.all-provided .name {
+  overflow-wrap: anywhere;
+  font-weight: 650;
+  text-decoration-line: none;
+}
+.all-provided .layer-needs .name {
+  font-weight: 400;
+}
+.all-provided .name:is(:hover, :focus-visible) {
+  text-decoration-line: underline;
+}
+@media (min-width: 62rem) {
+  .provided {
+    grid-template-columns: minmax(0, 24rem) minmax(0, 1fr);
+  }
+  .all-provided .doers {
+    grid-template-columns: 1fr 1fr;
+    gap: 1.25rem clamp(2rem, 3.5vw, 3rem);
+  }
+}

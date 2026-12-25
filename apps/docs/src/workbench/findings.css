@@ -1,0 +1,158 @@
+/* What is odd about a workflow. Each has its end at the edge of the sheet, where a cable to its node begins. */
+.findings {
+  margin-top: 1.75rem;
+}
+.findings h2 {
+  font-size: 1.1875rem;
+}
+.findings ul {
+  display: grid;
+  margin: 0.35rem 0 0 -0.75rem;
+  padding: 0;
+  list-style: none;
+}
+/* A page's words keep away from the canvas, and these go up to it. */
+.lead .findings ul {
+  margin-right: -2rem;
+}
+.finding {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1.25rem minmax(0, 1fr) auto;
+  gap: 0 0.7rem;
+  padding: 0.65rem 1.75rem 0.7rem 0.75rem;
+  border-radius: var(--radius) 0 0 var(--radius);
+}
+.finding > .icon {
+  width: 1.25rem;
+  height: 1.25rem;
+  margin-top: 0.16rem;
+  color: var(--soft);
+}
+.finding.is-likely > .icon {
+  color: var(--ink);
+}
+.finding.is-refused > .icon {
+  color: var(--wrong);
+}
+.finding h3 {
+  font:
+    650 1.0625rem/1.5 Recursive,
+    sans-serif;
+  letter-spacing: 0;
+}
+.finding-title {
+  position: static;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+/* All of the row is the button. */
+.finding-title::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.finding-title:focus-visible {
+  outline: none;
+}
+.finding-title:focus-visible::after {
+  outline: 2px solid var(--focus, currentColor);
+  outline-offset: -2px;
+  border-radius: var(--radius) 0 0 var(--radius);
+}
+.finding p {
+  color: var(--soft);
+  font-size: var(--note);
+  line-height: 1.5;
+}
+.finding-fix {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-self: center;
+  justify-content: end;
+}
+/* A socket on the edge, as the statements of the code have. */
+.finding-end {
+  position: absolute;
+  top: calc(50% - 0.36rem);
+  right: -0.36rem;
+  z-index: 4;
+  width: 0.72rem;
+  height: 0.72rem;
+  border-radius: 50%;
+  background: var(--wire);
+  box-shadow: 0 0 0 2px var(--canvas);
+}
+@media (hover: hover) {
+  .finding:hover {
+    background: color-mix(in srgb, var(--raised) 55%, transparent);
+  }
+}
+@media (max-width: 62rem) {
+  .lead .findings ul {
+    margin-right: 0;
+  }
+  .finding {
+    border-radius: var(--radius);
+  }
+  .finding-end {
+    display: none;
+  }
+}
+@media (max-width: 40rem) {
+  .finding {
+    grid-template-columns: 1.25rem minmax(0, 1fr);
+    padding-right: 0.75rem;
+  }
+  .finding-fix {
+    grid-column: 2;
+    justify-self: start;
+    margin-top: 0.5rem;
+  }
+}
+
+/* The same in the card of the value that it is about. */
+.remark {
+  display: grid;
+  grid-template-columns: 1.15rem minmax(0, 1fr) auto;
+  gap: 0 0.6rem;
+  align-items: start;
+}
+.remark > .icon {
+  width: 1.15rem;
+  height: 1.15rem;
+  margin-top: 0.12rem;
+}
+.remark.is-refused > .icon {
+  color: var(--wrong);
+}
+.remark strong {
+  display: block;
+  font-weight: 650;
+}
+.remark span {
+  color: var(--soft);
+  font-size: var(--small);
+}
+.remark .button {
+  align-self: center;
+}
+@media (max-width: 40rem) {
+  .remark {
+    grid-template-columns: 1.15rem minmax(0, 1fr);
+  }
+  .remark .button {
+    grid-column: 2;
+    justify-self: start;
+    margin-top: 0.4rem;
+  }
+}

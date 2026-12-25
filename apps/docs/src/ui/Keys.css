@@ -1,0 +1,20 @@
+.keys {
+  display: inline-flex;
+  gap: 0.2rem;
+  white-space: nowrap;
+}
+.keys > kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.6em;
+  height: 1.6em;
+  padding: 0 0.4em;
+  border: 1px solid var(--edge);
+  border-bottom-width: 2px;
+  border-radius: 0.35em;
+  background: var(--raised);
+  color: var(--soft);
+  font: inherit;
+  font-size: 0.8125em;
+  line-height: 1;
+}

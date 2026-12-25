@@ -1,0 +1,409 @@
+{
+  "version": 0.4,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "CheckpointLoaderSimple",
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "ckpt_name",
+          "type": "COMBO",
+          "link": null,
+          "widget": {
+            "name": "ckpt_name"
+          },
+          "localized_name": "ckpt_name"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [1],
+          "localized_name": "MODEL",
+          "slot_index": 0
+        },
+        {
+          "name": "CLIP",
+          "type": "CLIP",
+          "links": [2, 3],
+          "localized_name": "CLIP",
+          "slot_index": 1
+        },
+        {
+          "name": "VAE",
+          "type": "VAE",
+          "links": [8],
+          "localized_name": "VAE",
+          "slot_index": 2
+        }
+      ],
+      "widgets_values": ["sd_xl_base_1.0.safetensors"],
+      "widgets_values_named": {
+        "ckpt_name": "sd_xl_base_1.0.safetensors"
+      },
+      "pos": [0, 0],
+      "size": [280, 100],
+      "flags": {},
+      "order": 0,
+      "properties": {
+        "Node name for S&R": "CheckpointLoaderSimple"
+      }
+    },
+    {
+      "id": 2,
+      "type": "EmptyLatentImage",
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "width",
+          "type": "INT",
+          "link": null,
+          "widget": {
+            "name": "width"
+          },
+          "localized_name": "width"
+        },
+        {
+          "name": "height",
+          "type": "INT",
+          "link": null,
+          "widget": {
+            "name": "height"
+          },
+          "localized_name": "height"
+        },
+        {
+          "name": "batch_size",
+          "type": "INT",
+          "link": null,
+          "widget": {
+            "name": "batch_size"
+          },
+          "localized_name": "batch_size"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [6],
+          "localized_name": "LATENT",
+          "slot_index": 0
+        }
+      ],
+      "widgets_values": [832, 1216, 1],
+      "widgets_values_named": {
+        "width": 832,
+        "height": 1216,
+        "batch_size": 1
+      },
+      "pos": [0, 600],
+      "size": [280, 112],
+      "flags": {},
+      "order": 1,
+      "properties": {
+        "Node name for S&R": "EmptyLatentImage"
+      }
+    },
+    {
+      "id": 3,
+      "type": "CLIPTextEncode",
+      "mode": 0,
+      "title": "Positive prompt",
+      "inputs": [
+        {
+          "name": "text",
+          "type": "STRING",
+          "link": null,
+          "widget": {
+            "name": "text"
+          },
+          "localized_name": "text"
+        },
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 2,
+          "localized_name": "clip"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "links": [4],
+          "localized_name": "CONDITIONING",
+          "slot_index": 0
+        }
+      ],
+      "widgets_values": [
+        "a corked glass bottle on a stone ledge, a spiral galaxy glowing inside it, violet and teal nebula light, night sky, soft reflections, macro photograph"
+      ],
+      "widgets_values_named": {
+        "text": "a corked glass bottle on a stone ledge, a spiral galaxy glowing inside it, violet and teal nebula light, night sky, soft reflections, macro photograph"
+      },
+      "pos": [0, 165],
+      "size": [280, 196],
+      "flags": {},
+      "order": 3,
+      "properties": {
+        "Node name for S&R": "CLIPTextEncode"
+      }
+    },
+    {
+      "id": 4,
+      "type": "CLIPTextEncode",
+      "mode": 0,
+      "title": "Negative prompt",
+      "inputs": [
+        {
+          "name": "text",
+          "type": "STRING",
+          "link": null,
+          "widget": {
+            "name": "text"
+          },
+          "localized_name": "text"
+        },
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 3,
+          "localized_name": "clip"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "links": [5],
+          "localized_name": "CONDITIONING",
+          "slot_index": 0
+        }
+      ],
+      "widgets_values": ["blurry, low contrast, text, watermark"],
+      "widgets_values_named": {
+        "text": "blurry, low contrast, text, watermark"
+      },
+      "pos": [0, 425],
+      "size": [280, 110],
+      "flags": {},
+      "order": 4,
+      "properties": {
+        "Node name for S&R": "CLIPTextEncode"
+      }
+    },
+    {
+      "id": 5,
+      "type": "KSampler",
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 1,
+          "localized_name": "model"
+        },
+        {
+          "name": "seed",
+          "type": "INT",
+          "link": null,
+          "widget": {
+            "name": "seed"
+          },
+          "localized_name": "seed"
+        },
+        {
+          "name": "steps",
+          "type": "INT",
+          "link": null,
+          "widget": {
+            "name": "steps"
+          },
+          "localized_name": "steps"
+        },
+        {
+          "name": "cfg",
+          "type": "FLOAT",
+          "link": null,
+          "widget": {
+            "name": "cfg"
+          },
+          "localized_name": "cfg"
+        },
+        {
+          "name": "sampler_name",
+          "type": "COMBO",
+          "link": null,
+          "widget": {
+            "name": "sampler_name"
+          },
+          "localized_name": "sampler_name"
+        },
+        {
+          "name": "scheduler",
+          "type": "COMBO",
+          "link": null,
+          "widget": {
+            "name": "scheduler"
+          },
+          "localized_name": "scheduler"
+        },
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "link": 4,
+          "localized_name": "positive"
+        },
+        {
+          "name": "negative",
+          "type": "CONDITIONING",
+          "link": 5,
+          "localized_name": "negative"
+        },
+        {
+          "name": "latent_image",
+          "type": "LATENT",
+          "link": 6,
+          "localized_name": "latent_image"
+        },
+        {
+          "name": "denoise",
+          "type": "FLOAT",
+          "link": null,
+          "widget": {
+            "name": "denoise"
+          },
+          "localized_name": "denoise"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [7],
+          "localized_name": "LATENT",
+          "slot_index": 0
+        }
+      ],
+      "widgets_values": [20261223, "fixed", 28, 6.5, "dpmpp_2m", "karras", 1],
+      "widgets_values_named": {
+        "seed": 20261223,
+        "control_after_generate": "fixed",
+        "steps": 28,
+        "cfg": 6.5,
+        "sampler_name": "dpmpp_2m",
+        "scheduler": "karras",
+        "denoise": 1
+      },
+      "pos": [325, 165],
+      "size": [270, 270],
+      "flags": {},
+      "order": 5,
+      "properties": {
+        "Node name for S&R": "KSampler"
+      }
+    },
+    {
+      "id": 6,
+      "type": "VAEDecode",
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "samples",
+          "type": "LATENT",
+          "link": 7,
+          "localized_name": "samples"
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 8,
+          "localized_name": "vae"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [9],
+          "localized_name": "IMAGE",
+          "slot_index": 0
+        }
+      ],
+      "pos": [325, 500],
+      "size": [270, 52],
+      "flags": {},
+      "order": 6,
+      "properties": {
+        "Node name for S&R": "VAEDecode"
+      }
+    },
+    {
+      "id": 7,
+      "type": "SaveImage",
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 9,
+          "localized_name": "images"
+        },
+        {
+          "name": "filename_prefix",
+          "type": "STRING",
+          "link": null,
+          "widget": {
+            "name": "filename_prefix"
+          },
+          "localized_name": "filename_prefix"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "links": null,
+          "localized_name": "images"
+        }
+      ],
+      "widgets_values": ["bottle"],
+      "widgets_values_named": {
+        "filename_prefix": "bottle"
+      },
+      "pos": [640, 0],
+      "size": [360, 620],
+      "flags": {},
+      "order": 7,
+      "properties": {
+        "Node name for S&R": "SaveImage"
+      }
+    }
+  ],
+  "links": [
+    [1, 1, 0, 5, 0, "MODEL"],
+    [7, 5, 0, 6, 0, "LATENT"],
+    [8, 1, 2, 6, 1, "VAE"],
+    [9, 6, 0, 7, 0, "IMAGE"],
+    [2, 1, 1, 3, 1, "CLIP"],
+    [3, 1, 1, 4, 1, "CLIP"],
+    [4, 3, 0, 5, 6, "CONDITIONING"],
+    [5, 4, 0, 5, 7, "CONDITIONING"],
+    [6, 2, 0, 5, 8, "LATENT"]
+  ],
+  "extra": {
+    "ds": {
+      "scale": 0.9,
+      "offset": [416, 110]
+    }
+  },
+  "id": "9f7a66a0-b110-4768-8b25-f1797f98f38b",
+  "revision": 0,
+  "last_node_id": 8,
+  "last_link_id": 9,
+  "groups": [],
+  "config": {}
+}

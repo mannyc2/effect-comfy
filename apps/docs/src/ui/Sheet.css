@@ -1,0 +1,110 @@
+.sheet-opener {
+  display: contents;
+}
+.sheet-back {
+  position: fixed;
+  inset: 0;
+  background: rgb(10 10 12 / 0.5);
+}
+.sheet-window {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 1.25rem;
+}
+.sheet-over {
+  color-scheme: inherit;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: min(76rem, 100%);
+  height: min(46rem, 100%);
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-large);
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 30px 90px -20px rgb(0 0 0 / 0.6);
+}
+.sheet-over.is-small {
+  width: min(30rem, 100%);
+  height: auto;
+  max-height: 100%;
+}
+/* A place for words, fields and buttons. A body that goes up to the edges has a class of its own. */
+.sheet-body {
+  display: grid;
+  align-content: start;
+  gap: 1rem;
+  padding: 0 1.75rem 1.75rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.sheet-over:focus-visible {
+  outline: none;
+}
+/* The button's edge is as far from the corner as its icon is from the button's. */
+.sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.05rem 1.05rem 1rem 1.75rem;
+}
+.sheet-head > .icon-button {
+  color: var(--ink);
+}
+.is-small > .sheet-head > h2 {
+  font-size: 1.375rem;
+}
+@media (max-width: 40rem) {
+  /* It comes up from the thumb's end of a phone, and the page it is over stays in sight. */
+  .sheet-window {
+    place-items: end stretch;
+    padding: 2.75rem 0 0;
+  }
+  .sheet-over {
+    width: 100%;
+    height: 100%;
+    border-radius: 1.1rem 1.1rem 0 0;
+  }
+  .sheet-over.is-small {
+    width: 100%;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .sheet-head {
+    padding: 0.85rem 0.85rem 0.8rem 1.25rem;
+  }
+  .sheet-head > h2 {
+    font-size: 1.375rem;
+  }
+  .sheet-body {
+    padding: 0 1.25rem 1.25rem;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sheet-back {
+    transition: opacity 0.2s;
+  }
+  .sheet-over {
+    transition:
+      opacity 0.18s,
+      transform 0.26s var(--ease);
+  }
+  .sheet-back:is([data-starting-style], [data-ending-style]) {
+    opacity: 0;
+  }
+  .sheet-over:is([data-starting-style], [data-ending-style]) {
+    opacity: 0;
+    transform: translateY(1.25rem);
+  }
+  @media (max-width: 40rem) {
+    .sheet-over {
+      transition: transform 0.3s var(--ease);
+    }
+    .sheet-over:is([data-starting-style], [data-ending-style]) {
+      opacity: 1;
+      transform: translateY(100%);
+    }
+  }
+}

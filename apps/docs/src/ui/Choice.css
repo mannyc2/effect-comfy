@@ -1,0 +1,176 @@
+.choice-trigger {
+  display: inline-flex;
+  align-items: center;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  text-align: start;
+  -webkit-tap-highlight-color: transparent;
+}
+.choice-trigger[data-disabled] {
+  opacity: 0.5;
+  cursor: default;
+}
+.choice-icon {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+}
+.choice-icon > .icon {
+  stroke-width: 2;
+}
+
+:is(.choice-word, .choice-code) .choice-trigger {
+  display: inline;
+  padding: 0 0.12em;
+  margin: 0 -0.12em;
+  border-radius: 0.2em;
+  font: inherit;
+  font-variation-settings: inherit;
+  letter-spacing: inherit;
+  text-decoration: underline 0.075em var(--strong-edge);
+  text-underline-offset: 0.14em;
+  text-decoration-skip-ink: none;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+/* Its middle is in the middle of the small letters beside it. */
+:is(.choice-word, .choice-code) .choice-icon {
+  margin: 0 -0.08em 0 0.09em;
+  color: var(--soft);
+  vertical-align: -0.07em;
+}
+:is(.choice-word, .choice-code) .choice-icon > .icon {
+  width: 0.68em;
+  height: 0.68em;
+  stroke-width: 2.4;
+}
+:is(.choice-word, .choice-code) .choice-trigger:focus-visible {
+  outline-offset: 1px;
+}
+.choice-word .choice-trigger:is(:hover, [data-popup-open]) {
+  background: var(--hover);
+  text-decoration-color: currentColor;
+}
+.choice-word .choice-trigger:is(:hover, [data-popup-open]) .choice-icon {
+  color: inherit;
+}
+/* Code has no underlines, so there it looks like a key that can be pressed. */
+.choice-code .choice-trigger {
+  padding: 0.06em 0.35em;
+  margin: 0 0.15em;
+  border-radius: 0.3em;
+  background: var(--raised);
+  box-shadow: 0 0 0 1.5px var(--edge);
+  text-decoration-line: none;
+}
+.choice-code .choice-trigger:is(:hover, [data-popup-open]) {
+  box-shadow: 0 0 0 1.5px var(--strong-edge);
+}
+.choice-button .choice-trigger {
+  gap: 0.3rem;
+  min-height: var(--control-small);
+  padding: 0 0.45rem 0 0.65rem;
+  border-radius: var(--radius-small);
+  color: var(--soft);
+  font-size: var(--note);
+}
+.choice-button .choice-icon > .icon {
+  width: 1rem;
+  height: 1rem;
+}
+.choice-button .choice-trigger:is(:hover, [data-popup-open]) {
+  background: var(--hover);
+  color: var(--ink);
+}
+.choice-button .choice-trigger:active {
+  background: var(--pressed);
+}
+.choice-field {
+  display: inline-flex;
+  max-width: 100%;
+}
+.choice-field .choice-trigger {
+  justify-content: space-between;
+  gap: 0.6rem;
+  min-width: 11rem;
+  max-width: 100%;
+  min-height: var(--control);
+  padding: 0 0.55rem 0 0.7rem;
+  border: 1.5px solid var(--strong-edge);
+  border-radius: var(--radius-small);
+  background: var(--raised);
+}
+.choice-field .choice-trigger:is(:hover, [data-popup-open]):not([data-disabled]) {
+  border-color: var(--ink);
+}
+.choice-field .choice-trigger:focus-visible {
+  outline-offset: -1.5px;
+}
+.choice-field .choice-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.choice-field .choice-icon {
+  color: var(--soft);
+}
+
+.choice-popup {
+  min-width: max(9rem, var(--anchor-width, 0px));
+}
+.choice-item {
+  display: grid;
+  grid-template-columns: 1rem minmax(0, 1fr) auto;
+  column-gap: 0.45rem;
+  align-items: baseline;
+  padding: 0.4rem 0.75rem 0.4rem 0.45rem;
+  border-radius: var(--radius-small);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.choice-item[data-highlighted] {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  outline: none;
+}
+.choice-item[data-selected] .choice-label {
+  font-weight: 650;
+}
+.choice-mark {
+  align-self: start;
+  display: grid;
+  place-items: center;
+  height: 1lh;
+}
+.choice-mark > .icon {
+  width: 1rem;
+  height: 1rem;
+  stroke-width: 2.4;
+}
+.choice-note {
+  margin-left: 1.3rem;
+  color: var(--soft);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+@media (pointer: coarse) {
+  .choice-item {
+    padding-block: 0.65rem;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .choice-trigger {
+    transition:
+      background var(--quick),
+      border-color var(--quick),
+      box-shadow var(--quick),
+      color var(--quick);
+  }
+  .choice-icon > .icon {
+    transition: rotate var(--quick) var(--ease);
+  }
+}
+.choice-trigger[data-popup-open] .choice-icon > .icon {
+  rotate: 180deg;
+}

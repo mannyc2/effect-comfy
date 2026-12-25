@@ -1,0 +1,104 @@
+/** Every module of the library, and what finds an export by its name or by what its type says. */
+import { Option, Schema } from "effect"
+import { AsyncResult } from "effect/reactivity"
+import { Command, Component, Head, Router, UiSchema } from "effect/ui"
+import { Html, HtmlHead } from "effect/ui/html"
+import { DocsRoute, ReferenceRoute } from "../../routes.ts"
+import { Answers } from "../Answers.ts"
+import { isAsked } from "../asked.ts"
+import { Finder, Part } from "../Finder.ts"
+import { Modules } from "../Modules.ts"
+import { alternate } from "../../ui/AsText.ts"
+import { PageTitle } from "../PageTitle.ts"
+import { GetIndex, GetListing } from "../queries.ts"
+import { Arrive } from "../Arrive.ts"
+
+const Message = UiSchema.TaggedEnum({
+  Arrived: {},
+  Asked: { part: Part, value: Schema.String },
+  StartedOver: {},
+  AskedForAll: {}
+})
+
+const nothing = {
+  find: undefined,
+  kind: undefined,
+  since: undefined,
+  takes: undefined,
+  gives: undefined,
+  fails: undefined,
+  needs: undefined
+}
+
+export const ReferenceNoDeps = Html.component({
+  name: "Reference",
+  props: Schema.Struct({ route: ReferenceRoute }),
+  model: Schema.Struct({
+    /** The build writes the page without a question, which only the address in a browser has. */
+    isHere: Schema.Boolean,
+    isLong: Schema.Boolean
+  }),
+  message: Message,
+  queries: {
+    index: { query: GetIndex, args: () => ({}) },
+    listing: { query: GetListing, args: ({ model }) => (model.isHere ? {} : undefined), restore: false }
+  }
+}).make({
+  init: ($) => $.set({ isHere: false, isLong: false }).run(Arrive.make().pipe(Command.map(() => Message.Arrived()))),
+  update: ($, message) =>
+    Message.match(message, {
+      Arrived: () => $.evolve({ isHere: true }),
+      Asked: ({ part, value }) =>
+        $.evolve({ isLong: false }).run(
+          Router.patchSearch(DocsRoute, $.props.route, { [part]: value === "" ? undefined : value }).pipe(
+            Command.asNoop
+          )
+        ),
+      StartedOver: () =>
+        $.evolve({ isLong: false }).run(Router.patchSearch(DocsRoute, $.props.route, nothing).pipe(Command.asNoop)),
+      AskedForAll: () => $.evolve({ isLong: true })
+    }),
+  head: () => [
+    Head.title("Reference"),
+    HtmlHead.meta({
+      name: "description",
+      content: "Every export of effect-comfy: what it takes and gives, how it can fail and what it needs."
+    }),
+    alternate(DocsRoute.Reference.href())
+  ],
+  view: (h, { isHere, isLong }) =>
+    AsyncResult.match(h.queries.index, {
+      onInitial: () => h.div.class("page"),
+      onFailure: () => h.div.class("page").children(h.h1("Reference"), h.p("The reference could not be read.")),
+      onSuccess: ({ value: index }) => {
+        const asked = isHere ? h.props.route.search : {}
+        const listing = AsyncResult.value(h.queries.listing)
+        return h.div.class("reference").children(
+          PageTitle(h, { title: "Reference", href: DocsRoute.Reference.href() }),
+          Finder(h, {
+            asked,
+            listing,
+            version: index.version,
+            onAsk: (part, value) => Message.Asked({ part, value })
+          }),
+          isAsked(asked)
+            ? Option.match(listing, {
+                onNone: () =>
+                  AsyncResult.isFailure(h.queries.listing) &&
+                  h.p.class("answers").children("The exports couldn\u2019t be loaded. Try again in a moment."),
+                onSome: (all) =>
+                  Answers(h, {
+                    listing: all,
+                    asked,
+                    isLong,
+                    onAll: Message.AskedForAll(),
+                    onReset: Message.StartedOver()
+                  })
+              })
+            : Modules(h, index)
+        )
+      }
+    })
+})
+
+export const Reference = ReferenceNoDeps.pipe(Component.provide([GetIndex.layer, GetListing.layer]))

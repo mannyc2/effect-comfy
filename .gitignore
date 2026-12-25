@@ -5,6 +5,10 @@ coverage/
 .DS_Store
 
 
+# What the docs site's build writes and downloads
+apps/docs/.generated/
+apps/docs/dist-*/
+
 # Alchemy local state
 .alchemy/
 
