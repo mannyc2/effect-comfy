@@ -40,7 +40,8 @@ const exhibit = (shown: Exhibit): string =>
     Terminal: ({ turns }) => joined(Array.map(turns, (each) => turn(each))),
     Samples: ({ samples }) => joined(Array.map(samples, ({ source }) => fenced("ts", String.trimEnd(source)))),
     // Pictures, for the most part, and the step that made them has the program.
-    Result: () => ""
+    Result: () => "",
+    WebPage: () => ""
   })
 
 const step = ({ exhibit: shown, title, troubles = [], words }: Step): string =>

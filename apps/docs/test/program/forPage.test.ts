@@ -16,7 +16,7 @@ import {
 import { Module, partOf } from "../../src/program/play.ts"
 import { suite } from "../../src/program/tests.ts"
 
-const modules = { platform: "/page/platform.ts", tests: "/page/tests.ts" }
+const modules = { platform: "/page/platform.ts", tests: "/page/tests.ts", browser: "/page/browser.ts" }
 
 const program = `// @args "a fox" --steps 12
 // @file boat.json /data/files/boat.json
@@ -78,6 +78,10 @@ describe("the notes at the top of a program", () => {
           "// @graph",
           "// @talk",
           "// @queue",
+          "// @route /api/picture",
+          "// @page a red sailboat",
+          "// @press Paint",
+          "// @press 1500 Try again",
           'import { Effect } from "effect"',
           "// @env LATE a comment further down is a comment"
         ],
@@ -98,7 +102,16 @@ describe("the notes at the top of a program", () => {
       ],
       hasGraph: true,
       talk: Option.some({ looks: false }),
-      hasQueue: true
+      hasQueue: true,
+      route: Option.some("/api/picture"),
+      visit: Option.some({
+        words: "a red sailboat",
+        pause: 350,
+        presses: [
+          { button: "Paint", after: 0 },
+          { button: "Try again", after: 1500 }
+        ]
+      })
     })
   })
 
@@ -238,6 +251,54 @@ NodeRuntime.runMain(x)`,
     assert.strictEqual(
       forPage(file, modules),
       'import { NodeSocket } from "/page/platform.ts"\nexport const steps = { steps: 20 }\n'
+    )
+  })
+
+  it("gives a file that keeps a runtime one for each run", () => {
+    const file = `import {
+  ManagedRuntime
+} from "effect"
+export const runtime = ManagedRuntime.make(Comfy)
+`
+    assert.strictEqual(
+      forPage(file, modules),
+      `import {
+  ManagedRuntime
+} from "effect"; import { managed as $managed } from "/page/platform.ts"
+export const runtime = $managed(Comfy)
+`
+    )
+  })
+
+  it("makes a server of a file with a function for each method", () => {
+    const file = `// @route /api/picture
+import { runtime } from "./comfy.ts"
+export const POST = () => runtime.runPromise(made)
+export const GET = () => runtime.runPromise(kept)
+`
+    assert.strictEqual(
+      forPage(file, modules),
+      `// @route /api/picture
+import { runtime } from "./comfy.ts"; import { serve as $serve } from "/page/platform.ts"; export const make = ($set) => {
+const POST = () => runtime.runPromise(made)
+const GET = () => runtime.runPromise(kept)
+
+; return $serve("/api/picture", { POST, GET }) }
+`
+    )
+  })
+
+  it("gives the script of a page what a browser has, also when it imports nothing", () => {
+    const file = `// @page a red sailboat
+document.body.append(words)
+`
+    assert.strictEqual(
+      forPage(file, modules),
+      `; import { page as $page } from "/page/browser.ts"; export const make = ($set) => { const { document, fetch, URL, main: $main } = $page();// @page a red sailboat
+document.body.append(words)
+
+; return $main }
+`
     )
   })
 

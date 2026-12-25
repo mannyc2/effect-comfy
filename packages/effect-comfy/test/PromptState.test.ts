@@ -971,6 +971,35 @@ describe("PromptState", () => {
     })
   )
 
+  it.effect("weighs a folded stream by the workflow its Queued event has, unless one is given", () =>
+    Effect.gen(function* () {
+      const queued = RunEvent.cases.Queued.make({ promptId, queueNumber: 3, workflow })
+      const sampling = [
+        RunEvent.cases.Started.make({ promptId }),
+        RunEvent.cases.Executing.make({ promptId, nodeId: "3" }),
+        RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 2, max: 4 })
+      ]
+      const lastOf = (events: ReadonlyArray<ComfySchema.RunEvent>, options?: Parameters<typeof PromptState.fold>[1]) =>
+        Effect.map(Stream.runCollect(PromptState.fold(Stream.fromIterable(events), options)), (states) =>
+          finalOf(states)
+        )
+
+      const found = yield* lastOf([queued, ...sampling])
+      assert.strictEqual(found.currentNodeTitle, "Sampler")
+      assert.deepStrictEqual(found, yield* lastOf([Struct.omit(queued, ["workflow"]), ...sampling], { workflow }))
+
+      // The one that is given counts: here the sampler is all there is.
+      const { "3": sampler } = workflow
+      const given = yield* lastOf([queued, ...sampling], { workflow: { "3": { ...sampler, _meta: { title: "Mine" } } } })
+      assert.strictEqual(given.currentNodeTitle, "Mine")
+      assert.strictEqual(given.overallProgress, 0.5)
+
+      const unknown = yield* lastOf([Struct.omit(queued, ["workflow"]), ...sampling])
+      assert.isUndefined(unknown.overallProgress)
+      assert.isUndefined(unknown.currentNodeTitle)
+    })
+  )
+
   it.effect("decodes a snapshot written without the optional fields, and round-trips one with them", () =>
     Effect.gen(function* () {
       const bare: PromptState.PromptState = {

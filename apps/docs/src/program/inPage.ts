@@ -43,10 +43,13 @@ const load = Effect.fnUntraced(function* (id: string) {
 /** What someone put in the place of values in the code, by `keyOf`, and typed after a program's name. */
 export interface Changes {
   readonly values: Record.ReadonlyRecord<string, string | number>
-  readonly args: string | undefined
+  readonly args?: string | undefined
+  /** The button of the web page that they pressed to start it, and what they press while it runs. */
+  readonly pressed?: string | undefined
+  readonly presses: Stream.Stream<string>
 }
 
-export const run = (id: string, { args, values }: Changes) =>
+export const run = (id: string, { args, pressed, presses, values }: Changes) =>
   Stream.unwrap(
     Effect.gen(function* () {
       const { program, setup } = yield* load(id)
@@ -59,6 +62,18 @@ export const run = (id: string, { args, values }: Changes) =>
         caller: Option.getOrUndefined(Option.map(caller, (each) => partOf(each.program, each.setup.env))),
         files: setup.files,
         away: setup.away,
+        visit: Option.getOrUndefined(
+          Option.map(
+            Option.orElse(setup.visit, () => Option.flatMap(caller, (each) => each.setup.visit)),
+            (visit) => ({
+              words: args ?? visit.words,
+              ...(pressed === undefined
+                ? { presses: visit.presses, pause: visit.pause }
+                : { presses: [{ button: pressed, after: 0 }], pause: 0 })
+            })
+          )
+        ),
+        presses,
         hasTalk: Option.isSome(setup.talk)
       })
     }).pipe(Effect.orDie)

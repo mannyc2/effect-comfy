@@ -7,6 +7,7 @@ import {
   Console,
   Deferred,
   Effect,
+  Equal,
   Exit,
   Fiber,
   HashMap,
@@ -25,13 +26,15 @@ import {
 import { ChildProcessSpawner } from "effect/process"
 import type { ApiWorkflow } from "effect-comfy/workflow"
 import * as Net from "../lab/Network.ts"
+import { Visitor } from "./browser.ts"
 import * as Calls from "./calls.ts"
 import * as Comfy from "./comfy.ts"
 import { Disk } from "./files.ts"
-import { type Away, lineMark, type Set } from "./forPage.ts"
+import { type Away, lineMark, type Set, type Visit } from "./forPage.ts"
 import { inspect } from "./inspect.ts"
-import { Output } from "./Output.ts"
+import { Output, type Seen } from "./Output.ts"
 import { plain } from "./plain.ts"
+import { layerRun } from "./platform.ts"
 
 /** What a module of `samples/programs` leaves for a page to run, as `forPage` makes it. */
 export const Module = Schema.Struct({
@@ -65,6 +68,9 @@ export interface Start extends Part {
   /** Its files, each with its address on the site. */
   readonly files: ReadonlyArray<readonly [path: string, address: string]>
   readonly away?: ReadonlyArray<Away>
+  /** What someone does in the web page, if one of these is the script of one, and what they press besides. */
+  readonly visit?: Visit | undefined
+  readonly presses?: Stream.Stream<string>
   /** Whether to tell what it asks of a ComfyUI, and what it hears back. */
   readonly hasTalk?: boolean
   /** Hears of the workflows that it has a ComfyUI run. */
@@ -141,7 +147,19 @@ const running = (part: Part, says: Console.Console): Effect.Effect<End> =>
     Effect.provideService(Console.Console, says)
   )
 
-export const play = ({ args, away = [], beside, caller, env, files, hasTalk = false, main, onTaken }: Start) =>
+export const play = ({
+  args,
+  away = [],
+  beside,
+  caller,
+  env,
+  files,
+  hasTalk = false,
+  main,
+  onTaken,
+  presses = Stream.empty,
+  visit = { words: "", pause: 0, presses: [] }
+}: Start) =>
   Stream.callback<Output, never, Comfy.Shelf>((queue) =>
     Effect.gen(function* () {
       const shelf = yield* Comfy.Shelf
@@ -224,6 +242,12 @@ export const play = ({ args, away = [], beside, caller, env, files, hasTalk = fa
         Effect.tap(shelf.bytes(address), (each) =>
           Effect.sync(() => void (served = HashMap.set(served, address, each)))
         )
+      const hrefOf = (written: Uint8Array) =>
+        Option.map(
+          HashMap.findFirst(served, (each, href) => endsWithPicture(href) && isSame(each, written)),
+          ([href]) => href
+        )
+      let seen: ReadonlyArray<Seen> = []
       const given = yield* Effect.forEach(files, ([path, address]) =>
         Effect.map(shelf.bytes(address), (each) => [path, each] as const)
       )
@@ -247,19 +271,32 @@ export const play = ({ args, away = [], beside, caller, env, files, hasTalk = fa
             onWrite: (file) =>
               Effect.sync(() => {
                 const { line, path } = file
-                const picture = HashMap.findFirst(
-                  served,
-                  (each, href) => endsWithPicture(href) && isSame(each, file.bytes)
-                )
+                const href = hrefOf(file.bytes)
                 tell(
                   Output.cases.Saved.make({
                     at: now(),
                     path,
                     ...(line !== undefined && { line }),
-                    ...(Option.isSome(picture) && { href: picture.value[0] }),
+                    ...(Option.isSome(href) && { href: href.value }),
                     ...(!endsWithPicture(path) && { text: decoder.decode(file.bytes) })
                   })
                 )
+              })
+          })
+        ),
+        layerRun,
+        Layer.succeed(
+          Visitor,
+          Visitor.of({
+            visit,
+            presses,
+            hrefOf,
+            onSee: (page) =>
+              Effect.sync(() => {
+                if (!Equal.equals(page, seen)) {
+                  seen = page
+                  tell(Output.cases.Shown.make({ at: now(), page }))
+                }
               })
           })
         ),

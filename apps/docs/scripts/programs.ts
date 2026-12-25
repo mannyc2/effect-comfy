@@ -10,6 +10,7 @@ import { Fonts } from "effect-comfy/draw"
 import { linesOf } from "../src/engine/tokens.ts"
 import { settingsIn, setupOf, withoutNotes } from "../src/program/forPage.ts"
 import { Beside, Output, Program } from "../src/program/Output.ts"
+import { site } from "../src/program/platform.ts"
 import { contents } from "./comfy.ts"
 import { publishData } from "./files.ts"
 import { graphOf } from "./programs/graph.ts"
@@ -106,7 +107,9 @@ const program = Effect.gen(function* () {
   yield* Effect.forEach(
     ran,
     Effect.fnUntraced(function* ({ code, file, files, kept, run, source }) {
-      const { args, caller, hasGraph, hasQueue, open, talk } = setupOf(source.text)
+      const { args, caller, hasGraph, hasQueue, open, talk, visit } = setupOf(source.text)
+      // A page that calls it is to be seen itself.
+      const seen = Option.orElse(visit, () => Option.flatMap(caller, (id) => setupOf(sources.textOf(id)).visit))
       const outputs = Option.getOrElse(
         Option.orElse(
           Option.map(run, (each) => each.outputs),
@@ -134,9 +137,13 @@ const program = Effect.gen(function* () {
         ...(Option.isSome(args) && { args: args.value }),
         ...(files.length > 0 && { files }),
         ...(Option.isSome(open) && { open: open.value }),
-        ...Option.match(caller, {
-          onNone: () => ({}),
-          onSome: (id) => ({ caller: nameOf({ id, text: sources.textOf(id) }) })
+        ...Option.match(seen, {
+          onNone: () =>
+            Option.match(caller, {
+              onNone: () => ({}),
+              onSome: (id) => ({ caller: nameOf({ id, text: sources.textOf(id) }) })
+            }),
+          onSome: ({ words }) => ({ page: `${site.host}:${site.port}`, args: words })
         }),
         ...(Option.isSome(graph) && { graph: graph.value }),
         ...(Option.isSome(talk) && { talk: talk.value }),

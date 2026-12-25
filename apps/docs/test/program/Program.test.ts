@@ -1,16 +1,16 @@
 import { assert, layer, vi } from "@effect/vitest"
-import { Array, Effect, Queue, Stream, String } from "effect"
+import { Array, Effect, Layer, Queue, Stream, String } from "effect"
 import { Component } from "effect/ui"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 
 import type { Code } from "../../src/data/Doc.ts"
 import { settingsIn } from "../../src/program/forPage.ts"
-import { Output } from "../../src/program/Output.ts"
+import { Output, Seen } from "../../src/program/Output.ts"
 import { Program } from "../../src/program/Program.ts"
-import { RunProgram } from "../../src/program/Programs.ts"
+import { PressInPage, RunProgram } from "../../src/program/Programs.ts"
 
-const { Began, Ended, Printed, Saved } = Output.cases
+const { Began, Ended, Printed, Saved, Shown } = Output.cases
 
 /** Code whose lines are in these tokens. */
 const codeOf = (lines: ReadonlyArray<ReadonlyArray<string>>): Code => ({
@@ -43,10 +43,13 @@ const opened = Effect.fnUntraced(function* (props: Props) {
   const play = yield* HtmlPlay.make(
     Program.pipe(
       Component.provide(
-        RunProgram.toLayer((args) => {
-          asked.push(args)
-          return Stream.fromQueue(does)
-        })
+        Layer.mergeAll(
+          RunProgram.toLayer((args) => {
+            asked.push(args)
+            return Stream.fromQueue(does)
+          }),
+          PressInPage.toLayer((args) => Effect.sync(() => void asked.push(args)))
+        )
       )
     ),
     props
@@ -200,6 +203,43 @@ layer(TestHost.layer(), { buildPerTest: true })("Program", (it) => {
       yield* play.type(line, '"a boat" --steps 8')
       yield* play.press("Enter")
       assert.deepStrictEqual(asked, [{ id: "fox", values: {}, args: '"a boat" --steps 8' }])
+    })
+  )
+
+  it.effect("is the web page that someone uses, whose buttons start a run or go to the one that runs", () =>
+    Effect.gen(function* () {
+      const pageOf = (words: string, note: string, isBusy = false) => [
+        Seen.cases.Field.make({ value: words }),
+        Seen.cases.Button.make({ text: "Paint", ...(isBusy && { isOff: true as const }) }),
+        Seen.cases.Button.make({ text: "Give up", ...(!isBusy && { isOff: true as const }) }),
+        Seen.cases.Words.make({ text: note })
+      ]
+      const { asked, play, tell } = yield* opened({
+        ...fox,
+        page: "localhost:3000",
+        args: "a fox",
+        outputs: [
+          Began.make({ at: 0 }),
+          Shown.make({ at: 0, page: pageOf("", "") }),
+          Shown.make({ at: 2000, page: pageOf("a fox", "succeeded") }),
+          Ended.make({ at: 2100 })
+        ]
+      })
+      const page = Locator.className("web-page-parts")
+      const words = HtmlLocator.role("textbox", { name: "Words for the picture" })
+      yield* play.expect(words).toHaveValue("a fox")
+      yield* play.expect(page).toHaveText("PaintGive upsucceeded")
+      yield* play.type(words, "a boat")
+      yield* play.click(button("Paint"))
+      assert.deepStrictEqual(asked, [{ id: "fox", values: {}, args: "a boat", pressed: "Paint" }])
+      // Until the page has come, it has the words that someone typed.
+      yield* play.expect(words).toHaveValue("a boat")
+      yield* play.expect(page).toHaveText("PaintGive up")
+      yield* tell(Began.make({ at: 0 }))
+      yield* tell(Shown.make({ at: 100, page: pageOf("a boat", "running", true) }))
+      yield* play.expect(page).toHaveText("PaintGive uprunning")
+      yield* play.click(button("Give up"))
+      assert.deepStrictEqual(asked[1], { id: "fox", button: "Give up" })
     })
   )
 })

@@ -51,6 +51,7 @@
 @import "../comfy/connect.css" layer(parts);
 @import "../workbench/findings.css" layer(parts);
 @import "../program/program.css" layer(parts);
+@import "../program/web-page.css" layer(parts);
 @import "../home/part.css" layer(parts);
 @import "../home/start.css" layer(parts);
 @import "../lab/line/line.css" layer(parts);

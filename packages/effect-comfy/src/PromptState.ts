@@ -18,8 +18,9 @@
  * each event arrived (`at`) gives `startedAt`, `elapsedMs`, `runningSince`,
  * `nodeStartedAt`, `nodeMs`, `stepsPerSecond` and `otherProgress`; `fold` reads
  * it from Effect's `Clock`. The workflow the prompt runs gives `currentNodeClass`,
- * `currentNodeTitle` and `overallProgress`. Without them those fields stay out,
- * as they do in a snapshot an older version wrote.
+ * `currentNodeTitle` and `overallProgress`; `fold` also finds it in the `Queued`
+ * event of a `RunTemplate` that was asked for it. Without them those fields stay
+ * out, as they do in a snapshot an older version wrote.
  *
  * `overallProgress` is the share of the prompt's work done, from 0 to 1. Each
  * node of the workflow counts once, and a node that reports steps counts as
@@ -676,6 +677,15 @@ export const fromHistory = (entry: HistoryEntry): PromptState =>
 const isTerminalRunError = (error: unknown): error is RunFailed | RunInterrupted =>
   Schema.is(RunFailed)(error) || Schema.is(RunInterrupted)(error)
 
+// A snapshot, and the workflow it is weighed by, once that is known.
+interface Folded {
+  readonly state: PromptState
+  readonly workflow: ApiWorkflow | undefined
+}
+
+const workflowIn = (event: RunEvent): ApiWorkflow | undefined =>
+  RunEvent.guards.Queued(event) ? event.workflow : undefined
+
 /**
  * Folds a `RunEvent` stream into a stream of `PromptState` snapshots, starting
  * with `initial`, emitting the updated snapshot after each event, and folding
@@ -683,7 +693,10 @@ const isTerminalRunError = (error: unknown): error is RunFailed | RunInterrupted
  * snapshot. Other errors (such as `ComfyRequestError` or `PromptNotFound`)
  * remain in the stream's error channel. Each event is timed by Effect's
  * `Clock` as it arrives; give the `workflow` the prompt runs to name its
- * nodes and weigh its progress.
+ * nodes and weigh its progress. For a workflow that is saved in ComfyUI, ask
+ * `RunTemplate` for it instead (`withWorkflow`): `fold` takes it from the
+ * `Queued` event, unless one is given here. A prompt that was found under its
+ * `promptId`, not queued, has none there.
  *
  * **Example** (Folding a `RunEvent` stream into snapshots)
  *
@@ -703,6 +716,28 @@ const isTerminalRunError = (error: unknown): error is RunFailed | RunInterrupted
  * statuses // => ["idle", "queued", "succeeded"]
  * ```
  *
+ * **Example** (A saved workflow, whose `Queued` event carries it)
+ *
+ * ```ts import.meta.vitest
+ * import { Array, Effect, Stream } from "effect"
+ * import { ComfySchema, PromptState } from "effect-comfy"
+ *
+ * const promptId = ComfySchema.PromptId.make("p1")
+ * const workflow = {
+ *   "3": { class_type: "KSampler", inputs: {}, _meta: { title: "Sampler" } }
+ * }
+ * // As `comfy("RunTemplate", { source, withWorkflow: true })` sends them.
+ * const events = Stream.make(
+ *   ComfySchema.RunEvent.cases.Queued.make({ promptId, queueNumber: 0, workflow }),
+ *   ComfySchema.RunEvent.cases.Executing.make({ promptId, nodeId: "3" }),
+ *   ComfySchema.RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 1, max: 4 })
+ * )
+ *
+ * const states = Effect.runSync(Stream.runCollect(PromptState.fold(events)))
+ * Array.map(states, (state) => state.overallProgress) // => [undefined, 0, 0, 0.25]
+ * states[3]?.currentNodeTitle // => "Sampler"
+ * ```
+ *
  * @since 0.0.2
  * @category streams
  */
@@ -710,17 +745,23 @@ export const fold = <E, R>(
   events: Stream.Stream<RunEvent, E | RunFailed | RunInterrupted, R>,
   options?: { readonly workflow?: ApiWorkflow | undefined }
 ): Stream.Stream<PromptState, Exclude<E, RunFailed | RunInterrupted>, R> => {
-  const workflow = options?.workflow
+  const begun: Folded = { state: initial, workflow: options?.workflow }
   return Stream.unwrap(
     Effect.map(Ref.make(initial), (latest) =>
       Stream.catchIf(
-        Stream.tap(
-          Stream.scanEffect(
-            events,
-            () => initial,
-            (state, event) => Effect.map(Clock.currentTimeMillis, (at) => reduce(state, event, { at, workflow }))
-          ),
-          (state) => Ref.set(latest, state)
+        Stream.scanEffect(
+          events,
+          () => begun,
+          ({ state, workflow: known }, event) => {
+            const workflow = known ?? workflowIn(event)
+            return Effect.map(Clock.currentTimeMillis, (at) => ({
+              state: reduce(state, event, { at, workflow }),
+              workflow
+            }))
+          }
+        ).pipe(
+          Stream.map(({ state }) => state),
+          Stream.tap((state) => Ref.set(latest, state))
         ),
         (error): error is RunFailed | RunInterrupted => isTerminalRunError(error),
         (error) =>

@@ -2,10 +2,15 @@
 import { Schema } from "effect"
 import { Markdown } from "effect/ui/html"
 import { Code, Line } from "../data/Doc.ts"
-import { Program } from "../program/Output.ts"
+import { Program, Seen } from "../program/Output.ts"
 
 /** The parts of the list of guides, in its order. */
-export const Section = Schema.Literals(["Start here", "Workflows in your code", "Runs you can rely on"])
+export const Section = Schema.Literals([
+  "Start here",
+  "Workflows in your code",
+  "Runs you can rely on",
+  "When others depend on it"
+])
 export type Section = typeof Section.Type
 
 /** What happens in a terminal, one after the other. */
@@ -39,7 +44,9 @@ export const Exhibit = Schema.TaggedUnion({
     printed: Schema.Array(Schema.Struct({ text: Schema.String, isError: Schema.Boolean })),
     /** Each with what it was at first, if the program wrote it more than once. */
     pictures: Schema.Array(Schema.Struct({ name: Schema.String, frames: Schema.NonEmptyArray(Frame) }))
-  }
+  },
+  /** How a web page looks in the end. */
+  WebPage: { address: Schema.String, page: Schema.Array(Seen) }
 })
 export type Exhibit = typeof Exhibit.Type
 

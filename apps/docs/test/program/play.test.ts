@@ -6,10 +6,18 @@ import { ApiWorkflow, NodeSpec } from "effect-comfy/workflow"
 import { FetchHttpClient, HttpClient, HttpRouter, HttpServerResponse } from "effect/http"
 import { TestClock } from "effect/testing"
 
+import { page } from "../../src/program/browser.ts"
 import { Contents, contentsAt, Shelf } from "../../src/program/comfy.ts"
 import { lineMark } from "../../src/program/forPage.ts"
-import { Output } from "../../src/program/Output.ts"
-import { createServer, NodeHttpServer, NodeServices, NodeSocket } from "../../src/program/platform.ts"
+import { Output, Seen } from "../../src/program/Output.ts"
+import {
+  createServer,
+  managed,
+  NodeHttpServer,
+  NodeServices,
+  NodeSocket,
+  serve
+} from "../../src/program/platform.ts"
 import { Module, type Part, partOf, play, type Start } from "../../src/program/play.ts"
 
 const bytesOf = (text: string) => new TextEncoder().encode(text)
@@ -72,6 +80,7 @@ const wordsOf = (outputs: ReadonlyArray<Output>): ReadonlyArray<string> =>
         Unanswered: () => Option.none(),
         Knocked: () => Option.none(),
         Cut: (cut) => Option.some(`cut ${cut.server} at ${cut.at}`),
+        Shown: () => Option.none(),
         Joined: (joined) => Option.some(`joined ${joined.server} at ${joined.at}`),
         Ended: () => Option.some("ended")
       })
@@ -115,6 +124,70 @@ const caller = program(
     yield* Console.log(at(9), yield* response.text, Option.isSome(token))
   })
 )
+
+const runtime = managed(Comfy)
+/** A site with a route that has ComfyUI make a picture, and one that sends it. */
+const route = serve("/api/picture", {
+  POST: (request) =>
+    runtime.runPromise(
+      Effect.map(run(Samples.txt2img), ([image]) => new Response(image?.filename)),
+      { signal: request.signal }
+    ),
+  GET: (request) =>
+    runtime.runPromise(
+      Effect.gen(function* () {
+        const comfy = yield* ComfyClient.ComfyClient
+        const filename = new URL(request.url).searchParams.get("name") ?? ""
+        const bytes = yield* comfy("GetImage", { filename, subfolder: "", type: "output" })
+        return HttpServerResponse.toWeb(HttpServerResponse.uint8Array(bytes))
+      })
+    )
+})
+
+/** The script of a page of that site, as `forPage` has it find what a browser gives it. */
+const script = () => {
+  const { document, fetch, main } = page()
+  const words = document.createElement("input")
+  const paint = document.createElement("button")
+  const stop = document.createElement("button")
+  const note = document.createElement("p")
+  const picture = document.createElement("img")
+  paint.textContent = "Paint"
+  stop.textContent = "Stop"
+  document.body.append(words, paint, stop, note, picture)
+  const asked = new AbortController()
+  stop.addEventListener("click", () => asked.abort())
+  paint.addEventListener("click", async () => {
+    paint.disabled = true
+    try {
+      const response = await fetch("/api/picture", { method: "POST", body: `${words.value}`, signal: asked.signal })
+      picture.src = `/api/picture?name=${await response.text()}`
+      note.textContent = "made"
+    } catch {
+      note.textContent = "stopped"
+    }
+  })
+  return main
+}
+
+/** What a page looks like each time that it changed, in a few words. */
+const looksOf = (outputs: ReadonlyArray<Output>): ReadonlyArray<string> =>
+  Array.map(
+    Array.filter(outputs, (each) => Output.guards.Shown(each)),
+    ({ page: parts }) =>
+      Array.join(
+        Array.map(parts, (part) =>
+          Seen.match(part, {
+            Field: ({ value }) => `[${value}]`,
+            Button: ({ isOff, text }) => (isOff === true ? `(${text})` : text),
+            Bar: ({ value }) => `${value}`,
+            Words: ({ text }) => text,
+            Picture: ({ href, isBroken }) => (isBroken === true ? "broken" : (href ?? "-"))
+          })
+        ),
+        " "
+      )
+  )
 
 layer(layerShelf)("play", (it) => {
   it.effect("tells what a program does as it does it", () =>
@@ -267,6 +340,37 @@ layer(layerShelf)("play", (it) => {
     Effect.gen(function* () {
       const outputs = yield* recorded(part(caller), { beside: [part(server, { TOKEN: "me" })] })
       assert.deepStrictEqual(wordsOf(outputs), ["began", "9: hello me false", "ended"])
+    })
+  )
+
+  it.effect("shows a web page to someone who uses it, and the site that it calls", () =>
+    Effect.gen(function* () {
+      const visit = { words: "a storm", pause: 100, presses: [{ button: "Paint", after: 0 }] }
+      const outputs = yield* recorded(part(script()), { beside: [part(route)], visit })
+      assert.deepStrictEqual(looksOf(outputs), [
+        "[] Paint Stop  -",
+        "[a storm] Paint Stop  -",
+        "[a storm] (Paint) Stop  -",
+        "[a storm] (Paint) Stop made -",
+        "[a storm] (Paint) Stop made /pictures/storm.webp"
+      ])
+    })
+  )
+
+  it.effect("has ComfyUI stop when someone gives up in the page", () =>
+    Effect.gen(function* () {
+      const visit = {
+        words: "a storm",
+        pause: 0,
+        presses: [
+          { button: "Paint", after: 0 },
+          { button: "Stop", after: 1500 }
+        ]
+      }
+      const outputs = yield* recorded(part(route), { caller: part(script()), visit })
+      assert.deepStrictEqual(Array.last(looksOf(outputs)), Option.some("[a storm] (Paint) Stop stopped -"))
+      assert.isTrue(Array.some(outputs, (each) => Output.guards.Took(each)))
+      assert.isFalse(Array.some(outputs, (each) => Output.guards.Worked(each) && each.node?.name === "SaveImage"))
     })
   )
 })
