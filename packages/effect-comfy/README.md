@@ -639,13 +639,15 @@ Good to know:
   `COMFY_HOST_TOKEN` and `COMFY_BACKEND`, as for the `comfy` command.
 - **Delete the file `comfy models` wrote,** if you have one: TypeScript refuses the same names twice. Older versions
   of TypeScript ignore the setting, and that command is for them.
-- **When types are missing,** a workflow takes any inputs, or `tsc` reports error TS18069,
-  `TS_CONTENT_MAPPER_DEBUG=1 tsc --runExternalCode` shows why. It prints the names of your workflows and models too, so
-  look before you share it. A ComfyUI that takes more than five seconds adds nothing to a run of `tsc`, and its types
-  get to an editor when it is done.
+- **When types are missing,** or a workflow takes any inputs, `TS_CONTENT_MAPPER_DEBUG=1 tsc --runExternalCode` shows
+  why. It prints the names of your workflows and models too, so look before you share it. A ComfyUI that takes more
+  than five seconds adds nothing to a run of `tsc`, and its types get to an editor when it is done.
+- **Error TS18069** means that the program did not run. Check that `node --version` is 22.19 or newer where TypeScript
+  runs. If it is, the command above shows the program's own error.
 - **Through `comfy serve`,** a new model can take a minute longer, and the host has to be 0.0.8 or newer too. If it
-  serves several ComfyUIs, name one with `COMFY_BACKEND`, so that all types come from that one. Without it, they can
-  miss that one has restarted, or has got a model that another one had.
+  serves several ComfyUIs, name one with `COMFY_BACKEND`, so that all types come from that one. Without it there are
+  none, unless the host runs with `--userdata-backend` or `--storage shared`. Then they can still miss that a ComfyUI
+  has restarted, or has got a model that another one had.
 - **When types look out of date,** restart the editor's TypeScript server. The program notices new custom nodes by
   ComfyUI's restart, and a ComfyUI older than 0.47 does not say that it has restarted.
 

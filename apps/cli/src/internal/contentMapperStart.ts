@@ -25,7 +25,7 @@ export const firstMessage = (bytes: Uint8Array): readonly [message: Uint8Array, 
   }
   const length = /^content-length: *(\d+)/imu.exec(received.toString("latin1", 0, header))?.[1]
   const start = header + blankLine.length
-  // A header without a length leaves an empty message, which is no JSON, and is answered as such.
+  // A header without a length leaves an empty message, which then fails as JSON.
   const end = start + Number(length ?? 0)
   return received.length < end ? undefined : [received.subarray(start, end), received.subarray(end)]
 }

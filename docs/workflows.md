@@ -802,10 +802,12 @@ older versions of TypeScript.
   ComfyUI cannot run takes any inputs, and the reason is in a comment beside its path. Editors do not show it, but
   `TS_CONTENT_MAPPER_DEBUG=1` has `tsc` print it.
 - **What it asks ComfyUI.** For all node classes at once, which the model names are in, then for each workflow with
-  `DescribeTemplate`. A host sends that to the ComfyUI it has for saved workflows (`--userdata-backend`), which also runs
-  them. When its ComfyUIs share their storage, both go to any of them, so the types can be those of another ComfyUI than
-  the one that runs the workflow. `COMFY_BACKEND` names one for everything the mapper asks. The host has to be 0.0.8 or
-  newer: an older one stops using a ComfyUI for a while when saved workflows have a node class whose definition fails.
+  `DescribeTemplate`. A host sends that to the ComfyUI it has for saved workflows (`--userdata-backend`), which also
+  runs them. When its ComfyUIs share their storage (`--storage shared`), both go to any of them, so the types can be
+  those of another ComfyUI than the one that runs the workflow. A host with several and neither of these options
+  refuses to list the workflows, and then there are no types. `COMFY_BACKEND` names one for everything the mapper
+  asks, with any host. The host has to be 0.0.8 or newer: an older one stops using a ComfyUI for a while when saved
+  workflows have a node class whose definition fails.
 - **One file of the library stands for the server.** A mapper is asked about files only, and never about `.json`, which
   TypeScript keeps to itself. So the modules of the two interfaces have TypeScript load `live.comfy`, and a project
   needs no file of its own. Its text is not read. Without a mapper, TypeScript reads `live.d.comfy.ts` in its place,
