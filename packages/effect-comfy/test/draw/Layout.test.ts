@@ -551,6 +551,23 @@ layer(Env)("Layout", (it) => {
     })
   )
 
+  // Groups around each other are each laid out, so that a hundred around ten
+  // nodes took half a minute, and two hundred all memory.
+  it.effect("leaves a workflow as it was saved that is too large to lay out, but for cards", () =>
+    Effect.gen(function* () {
+      const around = Array.makeBy(200, (index) => ({
+        title: `Group ${index}`,
+        bounding: [250 - index * 20, -80 - index * 40, 3300 + index * 40, 260 + index * 80] as const
+      }))
+      for (const file of [graph(501, chain(501)), graph(10, chain(10), { groups: around })]) {
+        const options = { size: Frame.sizes.og }
+        const asSaved = yield* boxesOf(file, { ...options, layout: Layout.saved })
+        assert.deepStrictEqual(yield* boxesOf(file, { ...options, layout: Layout.tidy }), asSaved)
+        assert.notDeepEqual(yield* boxesOf(file, { ...options, layout: Layout.cards }), asSaved)
+      }
+    })
+  )
+
   // Seen to fail when a group had no height for its title, and when one in another
   // stayed behind as the outer one was placed.
   it.effect.prop(

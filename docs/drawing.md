@@ -61,7 +61,7 @@ in `src/draw/internal/layout/`:
    from there: it tries each group in other shapes, and each node and group a column further or nearer, a
    little up or down, and in one column with what it has a wire to, below or above it. It keeps what makes
    the cost at least 0.01 lower, and stops when nothing does, or after some hundreds of drawings, so a
-   workflow of 40 nodes takes about three quarters of a second. No such step leads from one row to two, so
+   workflow of 40 nodes takes about a second, and one with a dozen groups several. No such step leads from one row to two, so
    it climbs from the best of each number of rows that is close to the best of all.
 
 The frame helps too: where labels would be smaller than 9 pixels, `Frame` gives up to half of the room
@@ -164,6 +164,9 @@ about 120,000 on), and what could take long is cut:
 
 - A PNG has at most 24 million pixels and is at most 8,000 long, so that it can still be posted and
   opened. A larger workflow has fewer pixels for each of its own.
+- A workflow is laid out in fewer shapes past 400 nodes and links, and past 1,000 it stays as it was
+  saved, except in `cards`. A node in groups around each other counts once more for each group but one,
+  since each is laid out.
 - A note's Markdown is read up to 16,384 characters. The time that Effect's parser takes grows with
   the square of the longest word.
 - A theme's picture behind the canvas repeats when it is square, at most 1,024 pixels wide, and made

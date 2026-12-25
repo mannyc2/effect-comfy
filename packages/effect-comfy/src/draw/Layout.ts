@@ -5,8 +5,11 @@
  * out anew, for a picture: each node as large as what it has to say, to the
  * right of what feeds it, with links that run around the nodes and not behind
  * them. Of the many ways to do that, each takes the one that is easiest to read
- * in a picture of the size asked for. Groups stay around their nodes. One that
- * has none is left out.
+ * in a picture of the size asked for. Groups stay around their nodes. A node in
+ * several is in the smallest, and a group that is left with none is left out.
+ *
+ * A workflow with more than 1,000 nodes and links stays as it was saved, except in
+ * `cards`: to lay out its links would take minutes.
  *
  * Only the picture changes: the workflow in the file is as its author saved it.
  *

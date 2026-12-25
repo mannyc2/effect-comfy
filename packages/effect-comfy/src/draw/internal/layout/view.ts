@@ -103,7 +103,7 @@ const smallest = (groups: ReadonlyArray<Group>): Group | undefined =>
   )
 
 // The nodes of a view in its groups, by the smallest that each is in. A group
-// with no node in it is left out.
+// that is left with no node is left out.
 const scopeOf = (
   { groups, nodes }: WorkflowView,
   partOf: (node: Node) => Part,

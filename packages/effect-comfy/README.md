@@ -565,7 +565,9 @@ widgets, the way of each link, and the groups. With it a page can point at a par
 
 A web page can draw too, without a server that sees the workflow. It gives `Fonts.layerFrom` the typefaces,
 which are in this package's `fonts` folder (`effect-comfy/fonts/inter-400.ttf` and so on), and
-`WorkflowImage.svg` needs nothing else. A canvas can make a PNG of that, so such a page needs no resvg:
+`WorkflowImage.svg` needs nothing else. A canvas can make a PNG of that, so such a page never loads resvg.
+Bun's bundler and esbuild still look for it: install `@resvg/resvg-wasm`, or mark `@resvg/*` as external. A
+large workflow can take seconds to lay out, so draw in a worker to keep the page responsive.
 
 ```ts
 const fonts = Fonts.layerFrom((file) =>

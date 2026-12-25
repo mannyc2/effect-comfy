@@ -146,7 +146,8 @@ export const fitsPng = ({ mime }: Picture): boolean =>
  * The view with its nodes, links and groups where the `layout` of the options
  * has them, for a picture with the rest of the options. The other functions do
  * this themselves. It is for a caller that draws one layout more than once, with
- * `Layout.saved`, or wants to know where things are.
+ * `Layout.saved`, or wants to know where things are. Add pictures first
+ * (`WorkflowView.withPictures`), since a node is larger with one.
  *
  * **Example** (Drawing one layout in two themes)
  *

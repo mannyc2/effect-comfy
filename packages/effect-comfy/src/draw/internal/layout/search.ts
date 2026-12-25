@@ -88,9 +88,18 @@ const heightsOf = (parts: ReadonlyArray<Part>, count: number): ReadonlyArray<num
       )
 }
 
-// Past this many nodes and links there are fewer shapes to try, so that a
-// workflow of any size is drawn in a few seconds.
+// How often a drawing lays out a node beyond the first two times, on its own and
+// in its group: once more for each group around that one.
+const nestedOf = (groups: ReadonlyArray<Scope>): number => {
+  const held = Array.flatMap(groups, (group) => nodesOf(group))
+  return held.length - new Set(held).size
+}
+
+// Past this many nodes and links there are fewer shapes to try, and past
+// `tooMany` none with wires, since one alone can take half a minute. So a
+// workflow of any size is drawn in some seconds.
 const plenty = 400
+const tooMany = 1_000
 
 // How many nodes and links the climb can draw in all, over and over: some
 // hundreds of drawings of a workflow with 50 nodes, which take half a second.
@@ -132,7 +141,10 @@ interface Best extends Choice {
 
 const byCost = (all: ReadonlyArray<Best>): ReadonlyArray<Best> => Array.sortWith(all, ({ cost }) => cost, Order.Number)
 
-/** The best of the shapes that a style has. `scaleFor` says how large a drawing with these bounds is in its picture. */
+/**
+ * The best of the shapes that a style has, or none for a workflow that is too large to try any. `scaleFor` says how
+ * large a drawing with these bounds is in its picture.
+ */
 export const search = (
   { links, scope, titles }: Workflow,
   { climbs, heights, inner, labels, rows, stacks, weights }: Style,
@@ -140,7 +152,11 @@ export const search = (
 ): Found | undefined => {
   const nodes = nodesOf(scope)
   const groups = groupsOf(scope)
-  const isLarge = nodes.length + links.length > plenty
+  const size = nodes.length + links.length + nestedOf(groups)
+  if (size > tooMany && !labels) {
+    return undefined
+  }
+  const isLarge = size > plenty
   // About as high as the whole is when its nodes fill half of a picture of this shape.
   const shape =
     scaleFor({ x: 0, y: 0, width: 1, height: 100_000 }) / scaleFor({ x: 0, y: 0, width: 100_000, height: 1 })
@@ -211,7 +227,7 @@ export const search = (
     return startIn(rows)?.found
   }
 
-  let left = effort / (nodes.length + links.length)
+  let left = effort / size
   // The best so far with another shape for a group, or for the whole.
   const attempt = (group: Scope | undefined, change: (own: Shape) => Shape): void => {
     if (best === undefined || left <= 0) {

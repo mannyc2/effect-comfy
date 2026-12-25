@@ -156,7 +156,7 @@ const flags = {
   ),
   layout: Flag.Literals("layout", LayoutName.literals).pipe(
     Flag.withDescription(
-      "Where the nodes go: tidy (default) for the easiest to read, steps for one column a step, rows for several rows, cards for nodes with labels in place of links, or saved for where the workflow has them"
+      "Where the nodes go: tidy (default) for the easiest to read, steps for one column a step, rows for several rows, cards for nodes with labels in place of links, or saved for where the workflow has them, as one with more than 1,000 nodes and links always is"
     ),
     Flag.withFallbackConfig(Config.schema(LayoutName, "COMFY_DRAW_LAYOUT")),
     Flag.withDefault("tidy")
