@@ -1,6 +1,6 @@
 import { NodeSocket } from "@effect/platform-node"
 import { assert, describe, layer } from "@effect/vitest"
-import { Array, Context, Effect, Layer, Record, Ref } from "effect"
+import { Array, Context, Effect, Formatter, Layer, Record, Ref } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { KeyValueStore } from "effect/persistence"
 import { Artifact, ComfyEval, EvalError } from "../../src/eval/index.ts"
@@ -45,6 +45,54 @@ const photoEdit = (photo: string, scale: number) => ({
   "1": { class_type: "LoadImage", inputs: { image: photo } },
   "2": { class_type: "ImageScaleBy", inputs: { image: ["1", 0], upscale_method: "area", scale_by: scale } }
 })
+
+// A pool over two servers made by `server`, each with files of its own.
+const poolOfTwo = Effect.fnUntraced(function* (server: typeof FakeComfy.layer) {
+  const urls = yield* Effect.forEach([1, 2], () =>
+    Effect.map(
+      Layer.build(Layer.fresh(server.pipe(Layer.provide(nodeHttpServer)))),
+      (context) => Context.get(context, ComfyConnection.ComfyConnection).baseUrl
+    )
+  )
+  return ComfyPool.layerComfyClient().pipe(
+    Layer.provide([
+      ComfyBackends.layer(
+        Record.fromEntries(
+          Array.map(urls, (baseUrl, index) => [PoolSchema.BackendId.make(`gpu-${index}`), { connection: { baseUrl } }])
+        ),
+        { healthCheckInterval: false }
+      ),
+      ComfyRouter.layerRoundRobin
+    ])
+  )
+})
+
+const bytesOf = (text: string) => new TextEncoder().encode(text)
+const textNode = (text: string) => ({ class_type: "CLIPTextEncode", inputs: { text } })
+
+// Makes four pictures of the text in node 1, numbered as ComfyUI does: from 1
+// in each server's own output folder.
+const Numbering = Layer.unwrap(
+  Effect.map(Ref.make(0), (saved) =>
+    FakeComfy.layerWith({
+      onPrompt: ({ workflow }) =>
+        Effect.map(
+          Ref.getAndUpdate(saved, (count) => count + 4),
+          (before) => {
+            const text = Formatter.format(workflow["1"])
+            const files = Array.makeBy(4, (n) => ({
+              file: { filename: `render_0000${before + n + 1}_.png`, subfolder: "eval", type: "output" as const },
+              bytes: bytesOf(`${n} of ${text}`)
+            }))
+            return FakeComfy.Outcome.cases.Succeed.make({
+              outputs: { "2": { images: Array.map(files, ({ file }) => file) } },
+              files
+            })
+          }
+        )
+    })
+  )
+)
 
 describe("ComfyEval.render", () => {
   layer(Layer.mergeAll(Fake, KeyValueStore.layerMemory), { buildPerTest: true })((it) => {
@@ -177,26 +225,7 @@ describe("ComfyEval on other servers", () => {
 
     it.effect("renders on a pool of two servers, which has no one version to note", () =>
       Effect.gen(function* () {
-        const urls = yield* Effect.forEach([1, 2], () =>
-          Effect.map(
-            Layer.build(Layer.fresh(FakeComfy.layer.pipe(Layer.provide(nodeHttpServer)))),
-            (context) => Context.get(context, ComfyConnection.ComfyConnection).baseUrl
-          )
-        )
-        const Pool = ComfyPool.layerComfyClient().pipe(
-          Layer.provide([
-            ComfyBackends.layer(
-              Record.fromEntries(
-                Array.map(urls, (baseUrl, index) => [
-                  PoolSchema.BackendId.make(`gpu-${index}`),
-                  { connection: { baseUrl } }
-                ])
-              ),
-              { healthCheckInterval: false }
-            ),
-            ComfyRouter.layerRoundRobin
-          ])
-        )
+        const Pool = yield* poolOfTwo(FakeComfy.layer)
         const calls = yield* Ref.make<ReadonlyArray<StepCall>>([])
         const noted = Effect.provideService(ComfyEval.render(Samples.txt2img), OnStepCall, (call) =>
           Ref.update(calls, (all) => Array.append(all, call))
@@ -206,6 +235,34 @@ describe("ComfyEval on other servers", () => {
         assert.deepStrictEqual(
           Array.map(yield* Ref.get(calls), ({ notes }) => notes),
           [{}]
+        )
+      })
+    )
+
+    it.effect("gives each case its own pictures when a pool's servers name theirs alike", () =>
+      Effect.gen(function* () {
+        const Pool = yield* poolOfTwo(Numbering)
+        const cases = Array.makeBy(12, (n) => textNode(`case ${n}`))
+        const got = yield* withLayer(
+          newRun(
+            Effect.forEach(
+              cases,
+              (node) =>
+                Effect.flatMap(
+                  ComfyEval.render({
+                    "1": node,
+                    "2": { class_type: "SaveImage", inputs: { images: ["1", 0], filename_prefix: "case" } }
+                  }),
+                  ({ nodes }) => Effect.forEach(nodes["2"] ?? [], (image) => Artifact.get(image))
+                ),
+              { concurrency: 4 }
+            )
+          ),
+          Pool
+        )
+        assert.deepStrictEqual(
+          got,
+          Array.map(cases, (node) => Array.makeBy(4, (n) => bytesOf(`${n} of ${Formatter.format(node)}`)))
         )
       })
     )

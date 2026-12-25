@@ -372,6 +372,8 @@ export const layer = <RH = never>(
         })
           .annotate(Tool.Readonly, false)
           .annotate(Tool.Destructive, false)
+          // Refuses a misspelled input by its name, rather than run with the value the workflow has.
+          .annotate(Tool.Strict, true)
       )
       const handlers = Record.fromEntries(
         Array.map(

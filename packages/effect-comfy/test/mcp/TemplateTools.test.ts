@@ -1,5 +1,5 @@
 import { assert, layer } from "@effect/vitest"
-import { Array, Bytes, Effect, Layer, Option, Record, Redacted, Ref, Schema, String } from "effect"
+import { Array, Bytes, Effect, Formatter, Layer, Option, Record, Redacted, Ref, Schema, String } from "effect"
 import { McpSchema, McpProtocol, McpTest } from "effect/ai"
 import { HttpClient, HttpClientResponse } from "effect/http"
 import { TestClock } from "effect/testing"
@@ -121,6 +121,18 @@ layer(Env, { buildPerTest: true })("TemplateTools calls", (it) => {
       assert.notStrictEqual(result.isError, true)
       assert.strictEqual((yield* queuedInputs("6"))["text"], "a fox")
       assert.strictEqual((yield* queuedInputs("3"))["steps"], 20)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("refuses an input it does not have by its name, and queues nothing", () =>
+    Effect.gen(function* () {
+      const session = yield* connect([draw], [])
+      const { tools } = yield* session.listTools()
+      assert.strictEqual(tools[0]?.inputSchema["additionalProperties"], false)
+      const result = yield* session.callTool({ name: "draw", arguments: { prompt: "a fox", stesp: 30 } })
+      assert.isTrue(result.isError)
+      assert.include(Formatter.format(result.content), "stesp")
+      assert.deepStrictEqual(yield* (yield* FakeComfy.Fake).posted("/prompt"), [])
     }).pipe(Effect.scoped)
   )
 

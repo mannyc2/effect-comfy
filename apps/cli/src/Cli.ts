@@ -146,6 +146,7 @@ import { comfyBackend } from "./internal/config.ts"
 import type { NotDrawn } from "./internal/drawImage.ts"
 import type { InvalidHostConfig } from "./internal/hostConfig.ts"
 import type { UnsafeOutputPath } from "./internal/outputs.ts"
+import { sayUnanswered } from "./internal/unanswered.ts"
 import type { Unusable } from "./internal/unusable.ts"
 
 type Tag = RpcGroup.Rpcs<typeof ComfyRpcs.ComfyRpcs>["_tag"]
@@ -426,6 +427,8 @@ export interface Options<E, EC, RC, EN, RN> {
   readonly records?: Layer.Layer<RunRecords.RunRecords, never, FileSystem.FileSystem | Path.Path> | undefined
 }
 
+const isProcedureFailed = Schema.is(RpcCli.ProcedureFailed)
+
 /**
  * Runs the `comfy` command with `args` (without the program name, as
  * `Command.runWith` takes them).
@@ -489,5 +492,8 @@ export const run = <E, EC, RC, EN, RN>(options: Options<E, EC, RC, EN, RN>) => {
     void,
     Failure<E> | EC | EN,
     Command.Environment | HttpClient.HttpClient | Socket.WebSocketConstructor | RC | RN
-  > => Command.runWith(comfy, { version: options.version })(args)
+  > =>
+    Command.runWith(comfy, { version: options.version })(args).pipe(
+      Effect.tapError((error) => (isProcedureFailed(error) ? sayUnanswered(error.cause) : Effect.void))
+    )
 }

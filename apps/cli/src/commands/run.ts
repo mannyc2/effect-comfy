@@ -6,6 +6,7 @@ import {
   Array,
   Console,
   Effect,
+  Fiber,
   FileSystem,
   Option,
   Path,
@@ -29,6 +30,7 @@ import { comfyTarget } from "../internal/local.ts"
 import { saveFiles, type UnsafeOutputPath } from "../internal/outputs.ts"
 import { isDeclared, printDeclared } from "../internal/printError.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
+import { sayWaiting } from "../internal/unanswered.ts"
 import { embedFlag, readTemplate, withoutWorkflow, workflowArgument } from "../internal/workflows.ts"
 
 const RunEventJson = Schema.fromJsonString(Schema.toCodecJson(ComfySchema.RunEvent))
@@ -215,7 +217,10 @@ export const run: Subcommand<
           Stream.provideService(RunRecords.RunRecords, service)
         )
     })
+    // Without ComfyUI, the first thing to happen is the error, after more than ten seconds.
+    const waiting = yield* Effect.forkChild(Effect.delay(sayWaiting, "2 seconds"))
     return yield* recorded.pipe(
+      Stream.onFirst(() => Fiber.interrupt(waiting)),
       Stream.runForEach((event) =>
         Effect.gen(function* () {
           yield* Console.log(yield* Schema.encodeEffect(RunEventJson)(asPrinted(event)))
