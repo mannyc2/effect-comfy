@@ -4,14 +4,17 @@
  */
 import { Array, Effect, HashMap, HashSet, Match, Number, Option, Order, Ref, Result, Schema, Stream } from "effect"
 import type { CircuitBreaker } from "effect/persistence"
+import type { Rpc } from "effect/rpc"
 import {
   AssetBlobNotFound,
   type AssetNotFound,
   AssetRefused,
   AssetsDisabled,
   ComfyRequestError,
-  type ModelMetadataNotFound
+  type ModelMetadataNotFound,
+  type NodeSlotNotFound
 } from "../../ComfyError.ts"
+import type * as ComfyRpcs from "../../ComfyRpcs.ts"
 import {
   type Asset,
   type AssetHash,
@@ -24,6 +27,7 @@ import {
 } from "../../ComfySchema.ts"
 import type { ImageRequest } from "../../internal/files.ts"
 import { isNotFound } from "../../internal/http.ts"
+import type * as NodeSuggestions from "../../workflow/NodeSuggestions.ts"
 import type { BackendHandle, ComfyBackends } from "../ComfyBackends.ts"
 import { NoAvailableBackend, NoBackendReason, UnknownBackend } from "../PoolError.ts"
 import type { BackendId } from "../PoolSchema.ts"
@@ -525,6 +529,38 @@ export const findModelMetadata = (
           Effect.catchTag("ModelMetadataNotFound", (notFound) => Effect.succeed(Result.fail(notFound)))
         ),
       Order.mapInput(Number.Order, (error: ModelMetadataNotFound) => foundRank[error.missing])
+    ),
+    ({ backendId, value }) => Effect.as(nameBackends([backendId]), value)
+  )
+
+// How much a `NodeSlotNotFound` found, most first: the class without the input
+// or output, then classes with names like the one asked for.
+const nearestSlot: Order.Order<NodeSlotNotFound> = Order.combine(
+  Order.mapInput(Order.Boolean, ({ missing }) => missing === "class"),
+  Order.mapInput(Order.Boolean, ({ choices }) => Array.isReadonlyArrayEmpty(choices))
+)
+
+/**
+ * Suggests what to link to a node, from a backend that has its class. All the
+ * classes suggested are of that one backend, since a prompt runs on one. When
+ * no backend has what was asked for, it fails with the `NodeSlotNotFound` that
+ * found the most.
+ */
+export const findSuggestions = (
+  backends: BackendsService,
+  asked: Rpc.Payload<typeof ComfyRpcs.SuggestNodes>,
+  breaker: MaybeBreaker
+): Effect.Effect<NodeSuggestions.Suggestions, NodeSlotNotFound | ComfyRequestError | NoAvailableBackend> =>
+  Effect.flatMap(
+    findFirst(
+      backends,
+      breaker,
+      (handle) =>
+        handle.procedures.SuggestNodes(asked).pipe(
+          Effect.map((suggestions) => Result.succeed(suggestions)),
+          Effect.catchTag("NodeSlotNotFound", (notFound) => Effect.succeed(Result.fail(notFound)))
+        ),
+      nearestSlot
     ),
     ({ backendId, value }) => Effect.as(nameBackends([backendId]), value)
   )

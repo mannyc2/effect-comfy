@@ -1304,6 +1304,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
           "GetFeatures",
           "GetObjectInfo",
           "SearchNodes",
+          "SuggestNodes",
           "GetNodeReplacements",
           "ListModelFolders",
           "ListModels",
@@ -1431,7 +1432,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
     }).pipe(Effect.scoped)
   )
 
-  it.effect("runs search-nodes, list-jobs and get-job derived subcommands", () =>
+  it.effect("runs search-nodes, suggest-nodes, list-jobs and get-job derived subcommands", () =>
     Effect.gen(function* () {
       const { file } = yield* workflowFile("KSampler")
       yield* comfy(["run", file])
@@ -1442,6 +1443,10 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       yield* comfy(["search-nodes", "--query", "sampler"])
       const searchLine = (yield* stdoutLines).at(-1) ?? ""
       assert.include(searchLine, "KSampler")
+
+      yield* comfy(["suggest-nodes", "--node-class", "KSampler", "--output", "LATENT"])
+      const suggestLine = (yield* stdoutLines).at(-1) ?? ""
+      assert.include(suggestLine, "VAEDecode")
 
       yield* comfy(["list-jobs", "--limit", "10"])
       const jobsLine = (yield* stdoutLines).at(-1) ?? ""

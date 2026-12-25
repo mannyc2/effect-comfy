@@ -18,6 +18,10 @@
  *   must name each value's type: a public type that uses one the package
  *   does not export fails here (TS4023), as it fails for a user who exports
  *   such a value from a project that writes declarations.
+ * - Bun bundles a page that only calls a host, which must leave out what the
+ *   host runs. A bundler keeps a call at the top level of a module, and all it
+ *   needs, unless a `@__PURE__` comment marks it, so one unmarked call can bring
+ *   it all into every page.
  * - Each package's `bin` runs with `--version`, which prints its version.
  * - TypeScript 7.1 compiles that module too, through each content mapper the
  *   packages hold. This fails when the mapper does not start or answer, and when
@@ -281,6 +285,78 @@ const consumerModule = (exported: Readonly<Record<string, Readonly<Record<string
   return Array.join([...imports, ...values, ""], "\n")
 }
 
+// What Bun says each file it wrote is made of.
+const BuildReport = Schema.fromJsonString(
+  Schema.Struct({
+    outputs: Schema.Record(
+      Schema.String,
+      Schema.Struct({ inputs: Schema.Record(Schema.String, Schema.Struct({ bytesInOutput: Schema.Finite })) })
+    )
+  })
+)
+
+// Bundles a page for the browser, and gives the files that some of it comes from.
+const bundledFiles = Effect.fnUntraced(function* (consumer: string, name: string, source: string) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const step = `bundle ${name}`
+  yield* fs.writeFileString(path.join(consumer, `${name}.mjs`), source)
+  yield* run(step, consumer, "bun", [
+    "build",
+    `${name}.mjs`,
+    "--minify",
+    "--target=browser",
+    `--metafile=${name}.json`,
+    `--outfile=${name}.bundle.js`
+  ])
+  const report = yield* Effect.mapError(
+    Effect.flatMap(fs.readFileString(path.join(consumer, `${name}.json`)), (text) =>
+      Schema.decodeEffect(BuildReport)(text)
+    ),
+    (error) => new CheckError({ step, message: error.message })
+  )
+  return Array.flatMap(Record.values(report.outputs), ({ inputs }) =>
+    Record.keys(Record.filter(inputs, ({ bytesInOutput }) => bytesInOutput > 0))
+  )
+})
+
+// What a host runs and the pages that call it have no use for: the handlers,
+// the host's own routes, and the counts `SuggestNodes` ranks by.
+const hostFiles = ["dist/ComfyHandlers.js", "dist/internal/host.js", "dist/workflow/internal/nodeLinks.js"]
+
+const holds = (files: ReadonlyArray<string>, file: string) =>
+  Array.some(files, (bundled) => String.endsWith(bundled, `/effect-comfy/${file}`))
+
+const checkRemotePage = Effect.fnUntraced(function* (consumer: string) {
+  const step = "bundle a page that only calls a host"
+  const page = yield* bundledFiles(
+    consumer,
+    "remote-page",
+    `import { ComfyClient } from "effect-comfy"
+export const layers = [ComfyClient.layerRemote, ComfyClient.layerRemoteHttp]
+`
+  )
+  // Without a bundle that must hold them, a file that was renamed would pass.
+  const host = yield* bundledFiles(
+    consumer,
+    "host",
+    `import { ComfyHost } from "effect-comfy"
+export const layer = ComfyHost.layer
+`
+  )
+  yield* Effect.forEach(
+    hostFiles,
+    (file) =>
+      holds(page, file)
+        ? new CheckError({ step, message: `it holds ${file}: which top-level call that needs it is not marked pure?` })
+        : holds(host, file)
+          ? Effect.void
+          : new CheckError({ step, message: `a host's bundle does not hold ${file} either: correct \`hostFiles\`` }),
+    { discard: true }
+  )
+  yield* Console.log("Bundled a page that only calls a host, without what the host runs")
+})
+
 // Compiles the consumer through a package's content mapper. No ComfyUI is
 // running for it to ask.
 const compileMapped = Effect.fnUntraced(function* (
@@ -401,6 +477,8 @@ const main = Effect.gen(function* () {
   )
   yield* run("type-check a consumer", consumer, path.join(root, "node_modules", ".bin", "tsc"), ["-p", "tsconfig.json"])
   yield* Console.log("Type-checked a consumer that exports every value, against dist/")
+
+  yield* checkRemotePage(consumer)
 
   yield* Effect.forEach(
     packages,

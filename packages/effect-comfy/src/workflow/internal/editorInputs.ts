@@ -8,6 +8,42 @@
 import { Array, Option, Record } from "effect"
 
 /**
+ * The types of its own for which the editor draws a widget, beside those of the
+ * value types (`EditorWorkflow` says what each saves and sends).
+ */
+export const widgetTypes = [
+  "COLOR",
+  "COLORS",
+  "BOUNDING_BOXES",
+  "CURVE",
+  "COMPOSITOR",
+  "VIDEO_EDIT",
+  "PAINTER",
+  "RANGE",
+  "TEXTAREA",
+  "MARKDOWN",
+  "CHART",
+  "GALLERIA",
+  "LIGHT_INFO_PREVIEW",
+  "COMFY_BRANCH_SELECTOR",
+  "COMFY_BRANCH_INPUT_NAMES",
+  "BOUNDING_BOX",
+  "IMAGECOMPARE",
+  "RESOLUTION_PREVIEW",
+  "CAMERA_INFO_STATE",
+  "AUDIO_UI",
+  "CAMERA_ANGLE_VIEW",
+  "COMFY_DYNAMICGROUP_V3",
+  "IMAGEUPLOAD",
+  "AUDIOUPLOAD",
+  "PREVIEW_3D",
+  "LOAD_3D",
+  "LOAD_3D_ADVANCED",
+  "WEBCAM",
+  "AUDIO_RECORD"
+] as const
+
+/**
  * The inputs for which the editor's own extensions draw widgets of their own,
  * by class. An input the class does not declare comes after its inputs.
  */

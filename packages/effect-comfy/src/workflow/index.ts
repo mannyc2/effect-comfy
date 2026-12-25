@@ -28,6 +28,13 @@ export * as EditorWorkflow from "./EditorWorkflow.ts"
 export * as NodeSpec from "./NodeSpec.ts"
 
 /**
+ * What to link to a node, the likeliest first.
+ *
+ * @since 0.0.8
+ */
+export * as NodeSuggestions from "./NodeSuggestions.ts"
+
+/**
  * The workflow ComfyUI stores in the images it saves.
  *
  * @since 0.0.0

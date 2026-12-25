@@ -39,6 +39,7 @@ export const NodeDefinition = Schema.Struct({
   python_module: Schema.optional(Schema.NullOr(Schema.String)),
   output_node: Schema.optional(Schema.NullOr(Schema.Boolean)),
   api_node: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  deprecated: Schema.optional(Schema.NullOr(Schema.Boolean)),
   input: Schema.Struct({
     required: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))),
     optional: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))),
@@ -59,7 +60,9 @@ export const NodeDefinition = Schema.Struct({
     Schema.NullOr(Schema.Array(Schema.String)).pipe(Schema.catchDecoding(() => Effect.succeedSome(null)))
   ),
   // ComfyUI 0.46 sends `null` for an output whose node does not say (`[null]`).
-  output_is_list: Schema.optional(Schema.NullOr(Schema.Array(Schema.NullOr(Schema.Boolean))))
+  output_is_list: Schema.optional(Schema.NullOr(Schema.Array(Schema.NullOr(Schema.Boolean)))),
+  // The template of each output that has the type of what its node is given.
+  output_matchtypes: Schema.optional(Schema.NullOr(Schema.Array(Schema.NullOr(Schema.String))))
 })
 
 /**
@@ -372,7 +375,9 @@ export type InputSlot = typeof InputSlot.Type
 
 /**
  * One output of a node class. `isList` means it emits a list that ComfyUI
- * runs the next node once per item of.
+ * runs the next node once per item of. An output that gives what its node is
+ * given has the type `*`, and `allowedTypes` when it can only be some types:
+ * those of `ImageBlur` are `IMAGE` and `MASK`. ComfyUI checks neither.
  *
  * @since 0.0.0
  * @category models
@@ -380,6 +385,7 @@ export type InputSlot = typeof InputSlot.Type
 export const OutputSlot = Schema.Struct({
   name: Schema.String,
   type: Schema.String,
+  allowedTypes: Schema.optional(Schema.Array(Schema.String)),
   isList: Schema.Boolean
 })
 
@@ -395,7 +401,8 @@ export type OutputSlot = typeof OutputSlot.Type
  * ComfyUI fills itself, such as `prompt` and `extra_pnginfo`. `description`
  * is the class's own description, when the server gives one. `apiNode` marks
  * one of ComfyUI's partner nodes, which runs a company's paid API in place of
- * the server (`api_node`).
+ * the server (`api_node`). `deprecated` marks one kept only for the workflows
+ * that already use it, which the editor's search leaves out by default.
  *
  * @since 0.0.0
  * @category models
@@ -407,6 +414,7 @@ export const NodeSpec = Schema.Struct({
   module: Schema.String,
   outputNode: Schema.Boolean,
   apiNode: Schema.optional(Schema.Boolean),
+  deprecated: Schema.optional(Schema.Boolean),
   inputs: Schema.Array(InputSlot),
   hidden: Schema.Array(Schema.String),
   outputs: Schema.Array(OutputSlot)
@@ -450,7 +458,9 @@ type RawOptions = typeof RawOptions.Type
 
 // A MatchType input's template, as the editor reads it; one it cannot read
 // makes a socket of any type.
-const decodeMatchTemplate = Schema.decodeUnknownOption(Schema.Struct({ allowed_types: Schema.String }))
+const decodeMatchTemplate = Schema.decodeUnknownOption(
+  Schema.Struct({ template_id: Schema.optional(Schema.Unknown), allowed_types: Schema.String })
+)
 
 const RawHead = Schema.Union([Schema.String, Schema.Array(Choice)])
 
@@ -1001,6 +1011,39 @@ const withFiles = (classType: string, slot: InputSlot): InputSlot =>
     ? { ...slot, spec: { ...slot.spec, files: true } }
     : slot
 
+type RawFields = Readonly<Record<"required" | "optional", Readonly<Record<string, unknown>>>>
+
+const rawInputs = ({ optional, required }: RawFields): ReadonlyArray<unknown> =>
+  Array.appendAll(Record.values(required), Record.values(optional))
+
+// The inputs that a dynamic input can add, as the class defines them.
+const heldBy = (raw: unknown): ReadonlyArray<unknown> =>
+  Option.match(dynamicSpec(raw), {
+    onNone: () => [],
+    onSome: ({ spec }) =>
+      InputSpec.guards.DynamicCombo(spec)
+        ? Array.flatMap(spec.options, (option) => rawInputs(option))
+        : InputSpec.guards.DynamicGroup(spec)
+          ? rawInputs(spec)
+          : InputSpec.guards.Autogrow(spec)
+            ? [spec.template]
+            : []
+  })
+
+// The types that the inputs of a MatchType template take, and so the outputs
+// that follow it can have. Not when it allows any.
+const allowedBy = (template: string, inputs: ReadonlyArray<unknown>): Option.Option<ReadonlyArray<string>> =>
+  Array.findFirst(inputs, (raw) =>
+    decodeRawInput(raw).pipe(
+      Option.filter(([head]) => head === matchType),
+      Option.flatMap(([, options]) => decodeMatchTemplate(options?.template)),
+      Option.filter(({ template_id }) => template_id === template),
+      Option.map(({ allowed_types }) => linkTypes(allowed_types)),
+      Option.filter((types) => !Array.contains(types, "*")),
+      Option.orElse(() => allowedBy(template, heldBy(raw)))
+    )
+  )
+
 /**
  * Reads one node class from `GET /object_info`.
  *
@@ -1037,6 +1080,7 @@ export const fromDefinition = (classType: string, definition: NodeDefinition): N
     module: definition.python_module ?? "nodes",
     outputNode: definition.output_node === true,
     ...(definition.api_node === true ? { apiNode: true } : {}),
+    ...(definition.deprecated === true ? { deprecated: true } : {}),
     inputs: Array.appendAll(
       Array.map(ordered(required, definition.input_order?.required), (name) => slot(name, required[name], true)),
       Array.map(ordered(optional, definition.input_order?.optional), (name) => slot(name, optional[name], false))
@@ -1044,11 +1088,18 @@ export const fromDefinition = (classType: string, definition: NodeDefinition): N
     hidden: Record.keys(definition.input.hidden ?? {}),
     outputs: Array.map(definition.output, (raw, index) => {
       const declared = Predicate.isString(raw) ? raw : "COMBO"
+      const allowedTypes = Option.flatMap(
+        Option.filter(Array.get(definition.output_matchtypes ?? [], index), (template) =>
+          Predicate.isNotNull(template)
+        ),
+        (template) => allowedBy(template, rawInputs({ required, optional }))
+      )
       return {
         name: Option.getOrElse(Array.get(definition.output_name ?? [], index), () => declared),
         // A MatchType output gives what is linked to its inputs; the editor
         // draws it as `*`, which links to any input.
         type: declared === matchType ? "*" : declared,
+        ...(Option.isSome(allowedTypes) ? { allowedTypes: allowedTypes.value } : {}),
         isList: Option.contains(Array.get(definition.output_is_list ?? [], index), true)
       }
     })

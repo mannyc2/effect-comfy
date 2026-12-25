@@ -13,6 +13,7 @@ const inputs: Readonly<Record<string, object>> = {
     clip_name2: ["COMBO", { options: [] }],
     type: ["COMBO", { options: ["flux"] }]
   },
+  LoraLoader: { lora_name: ["COMBO", { options: [] }], strength_model: ["FLOAT", { step: 0.01 }] },
   CLIPTextEncode: { text: ["STRING", { multiline: true }] },
   KSamplerAdvanced: { add_noise: switched, noise_seed: number, steps: number, cfg: ["FLOAT", { step: 0.1 }] },
   EmptyLatentImage: { width: number, height: number, batch_size: number },
@@ -57,6 +58,9 @@ const told = Effect.fnUntraced(function* (
 it.effect.each([
   ["the file of a model, without its folder and ending", "CheckpointLoaderSimple", ["sd/ink.v2.safetensors"], "ink.v2"],
   ["how many more models there are", "DualCLIPLoader", ["flux\\t5.gguf", "clip_l.safetensors", "flux"], "t5 +1"],
+  ["what else a loader has, without a file", "LoraLoader", [null, 0.8], "strength_model 0.8"],
+  ["the first model there is", "DualCLIPLoader", ["", "clip_l.safetensors", "flux"], "clip_l"],
+  ["nothing of numbers that are not there", "EmptyLatentImage", ["", "", 1], null],
   ["a prompt, on one line", "CLIPTextEncode", ["  a fox\n\nin the snow "], "a fox in the snow"],
   ["nothing of an empty prompt", "CLIPTextEncode", [" "], null],
   [

@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Effect, Option, Predicate, Record, Result, Schema } from "effect"
+import { Array, Effect, Option, Predicate, Record, Result, Schema, Struct } from "effect"
 import { NodeSpec } from "../../src/workflow/index.ts"
 import { objectInfo } from "../../src/testing/Samples.ts"
 
@@ -54,11 +54,31 @@ const rowsOf = (group: NodeSpec.InputSlot, count: unknown): ReadonlyArray<readon
 const rowLabels = (group: NodeSpec.InputSlot): ReadonlyArray<string | undefined> =>
   Array.map(NodeSpec.expandedInputs(group, 2), ({ display }) => display?.label)
 
-// Whether a class with this in its definition is a partner's.
-const isPartners = (given: { readonly api_node?: boolean | null }) =>
+const matching = (template_id: string, allowed_types: string) => [
+  "COMFY_MATCHTYPE_V3",
+  { template: { template_id, allowed_types } }
+]
+
+// The types of two outputs, of which the first gives what one of these inputs is given.
+const outputTypes = (output_matchtypes: ReadonlyArray<string | null> | null, inputs: Record<string, unknown>) =>
   Effect.map(
-    Effect.orDie(Schema.decodeEffect(NodeSpec.NodeDefinition)({ name: "Partner", output: [], input: {}, ...given })),
-    (definition) => NodeSpec.fromDefinition("Partner", definition).apiNode
+    Effect.orDie(
+      Schema.decodeEffect(NodeSpec.NodeDefinition)({
+        name: "Example",
+        output: ["COMFY_MATCHTYPE_V3", "INT"],
+        output_matchtypes,
+        input: { required: { size: ["INT", {}] }, optional: inputs }
+      })
+    ),
+    (definition) =>
+      Array.map(NodeSpec.fromDefinition("Example", definition).outputs, (slot) => [slot.type, slot.allowedTypes])
+  )
+
+// What a class with this in its definition is marked as.
+const marks = (given: { readonly api_node?: boolean | null; readonly deprecated?: boolean | null }) =>
+  Effect.map(
+    Effect.orDie(Schema.decodeEffect(NodeSpec.NodeDefinition)({ name: "Marked", output: [], input: {}, ...given })),
+    (definition) => Struct.pick(NodeSpec.fromDefinition("Marked", definition), ["apiNode", "deprecated"])
   )
 
 // Row `index` of LoadLoraModel's loras, with its `enabled` made optional.
@@ -453,12 +473,13 @@ describe("NodeSpec", () => {
     })
   )
 
-  it.effect("marks a partner node, which runs a paid API", () =>
+  it.effect("marks a partner node, which runs a paid API, and a deprecated one", () =>
     Effect.gen(function* () {
-      assert.strictEqual(yield* isPartners({ api_node: true }), true)
-      assert.strictEqual(yield* isPartners({ api_node: false }), undefined)
-      assert.strictEqual(yield* isPartners({ api_node: null }), undefined)
-      assert.strictEqual(yield* isPartners({}), undefined)
+      assert.deepStrictEqual(yield* marks({ api_node: true }), { apiNode: true })
+      assert.deepStrictEqual(yield* marks({ deprecated: true }), { deprecated: true })
+      assert.deepStrictEqual(yield* marks({ api_node: false, deprecated: false }), {})
+      assert.deepStrictEqual(yield* marks({ api_node: null, deprecated: null }), {})
+      assert.deepStrictEqual(yield* marks({}), {})
     })
   )
 
@@ -585,6 +606,39 @@ describe("NodeSpec", () => {
         _tag: "Link",
         types: ["*"]
       })
+    })
+  )
+
+  it.effect("says which types an output can have that gives what its node is given", () =>
+    Effect.gen(function* () {
+      const picture = { mask: matching("other", "MASK"), image: matching("input_type", "IMAGE,MASK") }
+      assert.deepStrictEqual(yield* outputTypes(["input_type", null], picture), [
+        ["*", ["IMAGE", "MASK"]],
+        ["INT", undefined]
+      ])
+      // A template that allows any type, one that no input has, and a ComfyUI that names none.
+      const any = [
+        ["*", undefined],
+        ["INT", undefined]
+      ]
+      assert.deepStrictEqual(yield* outputTypes(["switch", null], { on_true: matching("switch", "*") }), any)
+      assert.deepStrictEqual(yield* outputTypes(["gone", null], picture), any)
+      assert.deepStrictEqual(yield* outputTypes(null, picture), any)
+    })
+  )
+
+  it.effect("says it too when the input is one that another holds", () =>
+    Effect.gen(function* () {
+      const fields = { required: { image: matching("it", "IMAGE,MASK") } }
+      const holders = [
+        ["COMFY_AUTOGROW_V3", { template: { input: fields, prefix: "image", min: 1, max: 9 } }],
+        ["COMFY_DYNAMICGROUP_V3", { template: fields, min: 1 }],
+        ["COMFY_DYNAMICCOMBO_V3", { options: [{ key: "none" }, { key: "one", inputs: fields }] }]
+      ]
+      for (const holder of holders) {
+        const [first] = yield* outputTypes(["it", null], { size: ["INT", {}], holder })
+        assert.deepStrictEqual(first, ["*", ["IMAGE", "MASK"]])
+      }
     })
   )
 
