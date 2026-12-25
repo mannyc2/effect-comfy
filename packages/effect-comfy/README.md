@@ -624,9 +624,11 @@ SavedWorkflow.make("portraits/fox.json", { "KSampler.steps": "30" }) // an error
 
 A workflow you save in ComfyUI, or a model you add, shows up within about ten seconds. To set it up:
 
-1. Run `npm install --save-dev effect-comfy-cli`. It holds the program that TypeScript asks through, which
+1. Run `npm install effect-comfy@latest` and `npm install --save-dev effect-comfy-cli@latest typescript@7`.
+   `effect-comfy` has to be 0.0.8 or newer. The program that TypeScript asks through is in `effect-comfy-cli`, and
    needs Node 22.19 or newer.
-2. Name the package in `tsconfig.json`, with the address of your ComfyUI:
+2. Name the package in the `tsconfig.json` that includes your code (`tsconfig.app.json` in a project made by Vite),
+   with the address of your ComfyUI:
 
    ```json
    {
@@ -634,11 +636,18 @@ A workflow you save in ComfyUI, or a model you add, shows up within about ten se
    }
    ```
 
-3. Call `tsc` with `--runExternalCode`, without which it runs no package's program and refuses the project. In VS Code
-   there is nothing to set, as long as it uses TypeScript 7.1.
+   If `tsc --init` wrote that file, take out `declaration` and `declarationMap`: a project that writes declaration
+   files gets no types.
+
+3. Call `tsc` with `--runExternalCode`, in CI too. Without it, `tsc` runs no package's program and refuses the
+   project. In VS Code, install Microsoft's extension
+   [TypeScript 7](https://marketplace.visualstudio.com/items?itemName=TypeScriptTeam.native-preview), set
+   `js/ts.experimental.useTsgo` to `true`, and trust the folder: the TypeScript that comes with VS Code is older.
+4. To see that it works, misspell an input of a saved workflow. TypeScript then reports it.
 
 Good to know:
 
+- **Node classes still come from `comfy codegen`.** These types are the models and the saved workflows.
 - **Your code compiles without a ComfyUI too**, in CI or on another computer. A workflow that TypeScript knows
   nothing of takes any inputs, and `RunTemplate` checks them when it runs, as it always does.
 - **A model name is only suggested.** Any other string compiles.
@@ -647,12 +656,14 @@ Good to know:
   Leave those two to the config you build with. What a text input holds, such as a prompt, is never part of the
   types.
 - **Environment variables win over `url`:** `COMFYUI_URL`, `COMFYUI_USER`, `COMFY_HOST_URL`,
-  `COMFY_HOST_TOKEN` and `COMFY_BACKEND`, as for the `comfy` command.
-- **Delete the file `comfy models` wrote,** if you have one: TypeScript refuses the same names twice. Older versions
-  of TypeScript ignore the setting, and that command is for them.
+  `COMFY_HOST_TOKEN` and `COMFY_BACKEND`, as for the `comfy` command. So an address you'd rather not commit can go
+  in `COMFYUI_URL`. A host's token goes in `COMFY_HOST_TOKEN`, never in `options`.
+- **Delete the file `comfy models` wrote,** if you have one: TypeScript can report an error in it once its names differ
+  from the server's. Older versions of TypeScript ignore the setting, and that command is for them.
 - **When types are missing,** or a workflow takes any inputs, `TS_CONTENT_MAPPER_DEBUG=1 tsc --runExternalCode` shows
-  why. It prints the names of your workflows and models too, so look before you share it. A ComfyUI that takes more
-  than five seconds adds nothing to a run of `tsc`, and its types get to an editor when it is done.
+  why. It prints the names of your workflows and models too, and the `options`, so look before you share it. A
+  ComfyUI that takes more than five seconds adds nothing to a run of `tsc`, and its types get to an editor when it is
+  done.
 - **Error TS18069** means that the program did not run. Check that `node --version` is 22.19 or newer where TypeScript
   runs. If it is, the command above shows the program's own error.
 - **Through `comfy serve`,** a new model can take a minute longer, and the host has to be 0.0.8 or newer too. If it

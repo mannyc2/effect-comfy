@@ -11,7 +11,9 @@ import {
   Config,
   ConfigProvider,
   DateTime,
+  Duration,
   Effect,
+  Equal,
   FileSystem,
   Latch,
   Layer,
@@ -27,15 +29,24 @@ import {
 } from "effect"
 import { PoolRouting } from "effect-comfy/pool"
 import { layerClient } from "./client.ts"
-import { comfyBackend, HttpUrlFromString } from "./config.ts"
+import { comfyBackend, comfyEndpoint, hostUrl, HttpUrlFromString } from "./config.ts"
 import * as ContentMapper from "./contentMapper.ts"
 import * as ServerTypes from "./serverTypes.ts"
 
 const Options = Schema.Struct({ url: Schema.optionalKey(HttpUrlFromString) })
 
-// The ComfyUI the environment variables name, as for every command, or else the one at `url`.
-const clientOf = (url: string | undefined) =>
-  Layer.provide(layerClient, ConfigProvider.layerAdd(ConfigProvider.fromUnknown({ COMFYUI_URL: url })))
+// Has `effect` read the environment variables as every command does, with `url` for a ComfyUI they do not name.
+const withUrl = <A, E, R>(effect: Effect.Effect<A, E, R>, url: string | undefined) =>
+  Effect.updateService(effect, ConfigProvider.ConfigProvider, (environment) =>
+    ConfigProvider.orElse(environment, ConfigProvider.fromUnknown({ COMFYUI_URL: url }))
+  )
+
+// Where the calls go, to tell the user. Only the origin, since the rest of an address can hold a password.
+const address = Effect.gen(function* () {
+  const host = yield* hostUrl
+  return Option.isSome(host) ? host.value.origin : (yield* comfyEndpoint).baseUrl.origin
+  // The look that follows says which variable cannot be read.
+}).pipe(Effect.orElseSucceed(() => "ComfyUI"))
 
 // Sends the calls of `effect` to the one of a host's ComfyUIs that `COMFY_BACKEND` names, when it is set.
 const toBackend = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -43,36 +54,70 @@ const toBackend = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Option.isSome(backend) ? PoolRouting.withBackend(effect, backend.value) : effect
   )
 
+/** The last time a ComfyUI was asked for everything. */
+interface Asked {
+  readonly contents: ServerTypes.Contents
+  /** How often in a row it has failed to answer. */
+  readonly failures: number
+  /** When to ask once more, though `contents` are what they were. */
+  readonly againAt: Option.Option<DateTime.Utc>
+}
+
+// To answer, ComfyUI looks through all its folders. One that fails each time is asked less and less often.
+const pauseAfter = (failures: number): Duration.Duration =>
+  Duration.min(Duration.seconds(10 * 2 ** (failures - 1)), Duration.minutes(5))
+
 // The declarations of a ComfyUI, kept current for as long as the scope is open.
 const follow = Effect.fnUntraced(function* (url: string | undefined) {
+  const server = yield* withUrl(address, url)
   const declarations = yield* SubscriptionRef.make(ContentMapper.emptyModule)
-  // What `declarations` were written from, or none to have the next look write them anew.
-  const writtenFrom = yield* Ref.make(Option.none<ServerTypes.Contents>())
-  // When to write them once more. A host keeps a node class for a minute, with the models it lists,
-  // so what is written right after a change can still lack a new model.
-  const againAt = yield* Ref.make(Option.none<DateTime.Utc>())
+  // None to have the next look ask, whatever it finds.
+  const asked = yield* Ref.make(Option.none<Asked>())
 
   const update = Effect.gen(function* () {
-    const contents = yield* ServerTypes.contents
+    // Once ComfyUI answers again, it is asked for everything: it may have started with other node
+    // classes, which `contents` cannot always tell. But one that failed to answer that before can be
+    // too busy with it for a look, and keeps its pause.
+    const contents = yield* Effect.tapCause(ServerTypes.contents, () =>
+      Ref.update(asked, (last) => Option.filter(last, ({ failures }) => failures > 0))
+    )
+    const last = Option.filter(yield* Ref.get(asked), (before) => Equal.equals(before.contents, contents))
     const now = yield* DateTime.now
-    const hasChanged = !Option.contains(yield* Ref.get(writtenFrom), contents)
-    if (hasChanged || Option.exists(yield* Ref.get(againAt), (time) => DateTime.isLessThanOrEqualTo(time, now))) {
-      yield* SubscriptionRef.set(declarations, yield* ServerTypes.declarations)
-      yield* Ref.set(writtenFrom, Option.some(contents))
-      yield* Ref.set(againAt, hasChanged ? Option.some(DateTime.add(now, { minutes: 1 })) : Option.none())
+    const isDue = Option.match(last, {
+      onNone: () => true,
+      onSome: ({ againAt }) => Option.exists(againAt, (time) => DateTime.isLessThanOrEqualTo(time, now))
+    })
+    if (!isDue) {
+      return
     }
+    const failures = Option.match(last, { onNone: () => 0, onSome: (before) => before.failures })
+    const askAgainAfter = Effect.fnUntraced(function* (pause: Duration.Duration, failed: number) {
+      const againAt = Option.some(DateTime.addDuration(yield* DateTime.now, pause))
+      yield* Ref.set(asked, Option.some({ contents, failures: failed, againAt }))
+    })
+    const written = yield* Effect.tapCause(ServerTypes.declarations, () =>
+      askAgainAfter(pauseAfter(failures + 1), failures + 1)
+    )
+    yield* SubscriptionRef.set(declarations, written)
+    // A host keeps a node class for a minute, with the models it lists, so what is written right after
+    // a change can still lack a new model.
+    yield* Option.isNone(last) || failures > 0
+      ? askAgainAfter(Duration.minutes(1), 0)
+      : Ref.set(asked, Option.some({ contents, failures: 0, againAt: Option.none() }))
   })
   // Each look has a client of its own, since a client keeps node classes for a minute too. It is made
   // here, so that a look also fails when an environment variable cannot be read.
-  const look = Layer.build(Layer.fresh(clientOf(url))).pipe(
+  const look = withUrl(Layer.build(Layer.fresh(layerClient)), url).pipe(
     Effect.flatMap((client) => Effect.provideContext(toBackend(update), client)),
     Effect.scoped,
-    // The declarations stay, but are written anew once ComfyUI answers again: it may have started
-    // with other node classes, which `contents` cannot always tell.
     Effect.catchCause((cause) =>
-      Effect.andThen(
-        Ref.set(writtenFrom, Option.none()),
-        Effect.logWarning("ComfyUI did not say what it has, so its types stay as they were", cause)
+      Effect.flatMap(SubscriptionRef.get(declarations), (kept) =>
+        Effect.logWarning(
+          kept === ContentMapper.emptyModule
+            ? `${server} did not say what it has, so there are no types of it`
+            : `${server} did not say what it has, so its types stay as they were`,
+          cause
+        )
       )
     )
   )
@@ -80,7 +125,9 @@ const follow = Effect.fnUntraced(function* (url: string | undefined) {
   const looked = yield* Latch.make()
   yield* look.pipe(Effect.andThen(looked.open), Effect.repeat(Schedule.spaced("10 seconds")), Effect.forkScoped)
   // An editor stands still while a project opens, so what a slow ComfyUI has comes later.
-  yield* Effect.timeoutOption(looked.await, "5 seconds")
+  if (Option.isNone(yield* Effect.timeoutOption(looked.await, "5 seconds"))) {
+    yield* Effect.logInfo(`${server} takes longer than five seconds to say what it has, so its types come later`)
+  }
   return declarations
 })
 
@@ -111,7 +158,9 @@ export const layer = Layer.unwrap(
       Config.orElse(() => Config.String("USERPROFILE")),
       Config.withDefault(".")
     )
-    const stampFile = path.resolve(home, ".cache", "effect-comfy", "changed")
+    // In a folder of its own: `/root/.cache/effect-comfy` is too close to the top of the disk for TypeScript,
+    // which watches no folder that has fewer than five parts to its path.
+    const stampFile = path.resolve(home, ".cache", "effect-comfy", "live-types", "changed")
     const stamp = Effect.gen(function* () {
       yield* fs.makeDirectory(path.dirname(stampFile), { recursive: true })
       yield* fs.writeFileString(stampFile, DateTime.formatIso(yield* DateTime.now))
@@ -127,6 +176,9 @@ export const layer = Layer.unwrap(
       options: Options,
       openProject: Effect.fnUntraced(function* ({ compilerOptions, options }) {
         if (writesDeclarations(compilerOptions)) {
+          yield* Effect.logWarning(
+            "This project gets no types from ComfyUI, since it writes declaration files, which would hold them: turn off `declaration` and `composite`, or set `noEmit`"
+          )
           return ContentMapper.nothing
         }
         const latest = yield* RcMap.get(servers, options.url?.href)
