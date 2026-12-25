@@ -865,7 +865,7 @@ export const nodeFor = (view: WorkflowView, id: string): Option.Option<string> =
  * Array.map(view.groups, (group) => WorkflowView.partInGroup(view, group)) // => [{ nodes: ["2"], groups: [0] }]
  * ```
  *
- * @since 0.0.8
+ * @since 0.0.10
  * @category getters
  */
 export const partInGroup = (view: WorkflowView, group: Group): EditorWorkflow.Part => Names.partIn(view, [group.box])

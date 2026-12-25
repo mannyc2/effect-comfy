@@ -142,7 +142,7 @@ export interface Unchecked {
  * A part of a module's source, from `start` up to `end`, as `String.slice`
  * takes them.
  *
- * @since 0.0.8
+ * @since 0.0.10
  * @category models
  */
 export interface Span {
@@ -154,7 +154,7 @@ export interface Span {
  * Where a statement declares a name. The name is the node's, or, in
  * `const [model, clip] = ...`, that of its output at `output`.
  *
- * @since 0.0.8
+ * @since 0.0.10
  * @category models
  */
 export interface NameSpan extends Span {
@@ -171,7 +171,7 @@ export interface NameSpan extends Span {
  * of an Autogrow's copies, or of a DynamicGroup's rows, is no input of the
  * workflow, so only what is in it has spans.
  *
- * @since 0.0.8
+ * @since 0.0.10
  * @category models
  */
 export interface InputSpan extends Span {
@@ -185,7 +185,7 @@ export interface InputSpan extends Span {
  * the order they are written. An input left out, since the class sends its
  * default, is not among them.
  *
- * @since 0.0.8
+ * @since 0.0.10
  * @category models
  */
 export interface NodeSpan extends Span {
