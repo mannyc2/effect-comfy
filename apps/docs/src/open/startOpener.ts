@@ -8,7 +8,7 @@ import type { RecipePage } from "../data/RecipePage.ts"
 import type { Changes } from "../engine/changes.ts"
 import { CannotRead } from "./files.ts"
 import { NotHere } from "./Opener.ts"
-import { type Given, itsPicture, noPicture, type NotOpen, Opening } from "./Opening.ts"
+import { type Compared, type Given, itsPicture, noPicture, type NotOpen, Opening } from "./Opening.ts"
 import * as Shelves from "./Shelf.ts"
 
 // It starts with the first file, since it takes megabytes to load.
@@ -84,13 +84,13 @@ export const start = Effect.gen(function* () {
   })
   const pages = yield* Cache.make({ capacity: 12, lookup: (id: string) => open(id) })
 
-  /** Asks the worker for something about a workflow, which it has to open again if it was stopped since. */
-  const asked = <A>(id: string, request: Effect.Effect<A, NotOpen | CannotRead>) =>
+  /** Asks the worker for something about workflows, which it has to open again if it was stopped since. */
+  const asked = <A>(ids: ReadonlyArray<string>, request: Effect.Effect<A, NotOpen | CannotRead>) =>
     Effect.andThen(
-      Cache.get(pages, id),
+      Effect.forEach(ids, (id) => Cache.get(pages, id), { discard: true }),
       Effect.catchTag(request, "NotOpen", () =>
         Effect.andThen(
-          open(id),
+          Effect.forEach(ids, (id) => open(id), { discard: true }),
           Effect.catchTag(request, "NotOpen", () => Effect.fail(lost))
         )
       )
@@ -112,13 +112,21 @@ export const start = Effect.gen(function* () {
       return card
     }),
     draw: Effect.fnUntraced(function* (id: string, changes: Changes, arrangement: Arrangement) {
-      const { doc, tidy } = yield* asked(id, heard(client.Draw({ id, changes, arrangement })))
+      const { doc, tidy } = yield* asked([id], heard(client.Draw({ id, changes, arrangement })))
       if (tidy !== undefined) {
         yield* shelf.place(id, tidy)
       }
       return withPicture(doc, addressOf(id))
     }),
     write: (id: string, changes: Changes, arrangement: Arrangement) =>
-      asked(id, heard(client.Write({ id, changes, arrangement })))
+      asked([id], heard(client.Write({ id, changes, arrangement }))),
+    compare: (a: Compared, b: Compared) =>
+      asked(
+        Array.map(
+          Array.filter([a, b], ({ isOpened }) => isOpened),
+          ({ id }) => id
+        ),
+        heard(client.Compare({ a, b }))
+      )
   }
 })

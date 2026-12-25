@@ -1,5 +1,5 @@
 /** What of two programs isn't the same, node by node. Lines that both have are left out, but for the first and last of a call. */
-import { Array, Option, Record, Schema, String } from "effect"
+import { Array, Option, Record, Schema } from "effect"
 import { ApiWorkflow } from "effect-comfy/workflow"
 import { Line, type LinkedCode, type Token } from "../../data/Doc.ts"
 import { asked, namesIn, type Pair, telling, Whose } from "./pairs.ts"
@@ -13,10 +13,8 @@ export const HunkLine = Schema.Struct({
 export type HunkLine = typeof HunkLine.Type
 
 export const Hunk = Schema.Struct({
-  /** The node of the drawing that these lines write. */
-  part: Schema.String,
-  /** Only what someone asks for is different, such as the prompt. */
-  isAsked: Schema.Boolean,
+  /** The nodes of the drawing that these lines write: one, or one and what is there in its place. */
+  parts: Schema.NonEmptyArray(Schema.String),
   lines: Schema.Array(HunkLine)
 })
 export type Hunk = typeof Hunk.Type
@@ -133,6 +131,8 @@ const without = (lines: ReadonlyArray<HunkLine>): ReadonlyArray<HunkLine> =>
     })
   )
 
+const lineFor = (whose: Whose) => (line: Line): HunkLine => ({ whose, line: readable(line) })
+
 export const hunksOf = (options: {
   readonly pairs: ReadonlyArray<Pair>
   readonly a: Program
@@ -141,51 +141,64 @@ export const hunksOf = (options: {
   const { a, b, pairs } = options
   const [inA, inB] = [namesIn(pairs, "a"), namesIn(pairs, "b")]
   const pairOf = new Map(Array.map(pairs, (pair) => [pair.id, pair] as const))
+  const [first, second] = [statementsOf(a, inA), statementsOf(b, inB)]
+  const [earlier, later] = [
+    new Map(Array.map(first, (each) => [each.part, each] as const)),
+    new Map(Array.map(second, (each) => [each.part, each] as const))
+  ]
 
-  const alone = (whose: "a" | "b") => ({ lines, part }: Statement): Hunk => ({
-    part,
-    isAsked: false,
-    lines: Array.map(lines, (line): HunkLine => ({ whose, line: readable(line) }))
+  const alone = (whose: "a" | "b", { lines, part }: Statement): Hunk => ({
+    parts: [part],
+    lines: Array.map(lines, (line) => lineFor(whose)(line))
   })
+  const both = (one: Statement, other: Statement, isTelling: (line: Line) => boolean): ReadonlyArray<HunkLine> => {
+    const [says, saysToo] = [saidBy(a, inA, one.node), saidBy(b, inB, other.node)]
+    return merged(
+      Array.filter(one.lines, (line) => isTelling(line)),
+      Array.filter(other.lines, (line) => isTelling(line)),
+      (left, right) => says(left) === saysToo(right),
+      { a: (line) => lineFor("a")(line), b: (line) => lineFor("b")(line), both: (_, line) => lineFor("both")(line) }
+    )
+  }
   const together = (one: Statement, other: Statement): Hunk | undefined => {
     const pair = pairOf.get(one.part)
-    if (pair === undefined || pair.unlike.length === 0) {
+    const tells = pair === undefined ? [] : telling(pair)
+    // A seed is another one in every workflow, which says nothing next to what does.
+    const said = new Set(Array.map(tells.length > 0 || pair === undefined ? tells : asked(pair), ({ key }) => key))
+    if (pair === undefined || said.size === 0) {
       return undefined
     }
-    const isOnlyAsked = telling(pair).length === 0
-    const [says, saysToo] = [saidBy(a, inA, one.node), saidBy(b, inB, other.node)]
-    // A seed is another one in every workflow, which says nothing next to what does.
-    const unsaid = isOnlyAsked ? [] : Array.map(asked(pair), ({ key }) => key)
-    const isTelling = (line: Line): boolean => {
+    const unsaid = new Set(Array.map(Array.filter(pair.unlike, ({ key }) => !said.has(key)), ({ key }) => key))
+    const lines = both(one, other, (line) => {
       const inputs = inputsOf(line)
-      return inputs.length === 0 || !Array.every(inputs, (input) => Array.contains(unsaid, input))
-    }
-    const lines = merged(
-      Array.filter(one.lines, isTelling),
-      Array.filter(other.lines, isTelling),
-      (left, right) => says(left) === saysToo(right),
-      {
-        a: (line): HunkLine => ({ whose: "a", line: readable(line) }),
-        b: (line): HunkLine => ({ whose: "b", line: readable(line) }),
-        both: (_, line): HunkLine => ({ whose: "both", line: readable(line) })
-      }
-    )
+      return inputs.length === 0 || !Array.every(inputs, (input) => unsaid.has(input))
+    })
     return Array.every(lines, ({ whose }) => whose === "both")
       ? undefined
-      : { part: one.part, isAsked: isOnlyAsked, lines: without(lines) }
+      : { parts: [one.part], lines: without(lines) }
+  }
+  const only = (statement: Statement): Hunk | undefined => {
+    const pair = pairOf.get(statement.part)
+    if (pair === undefined || pair.whose === "both") {
+      return undefined
+    }
+    if (pair.instead === undefined) {
+      return alone(pair.whose, statement)
+    }
+    // It is told where the one that takes its place is.
+    const one = pair.whose === "b" ? earlier.get(pair.instead) : undefined
+    return one === undefined
+      ? undefined
+      : { parts: [statement.part, one.part], lines: both(one, statement, () => true) }
   }
 
-  const [first, second] = [statementsOf(a, inA), statementsOf(b, inB)]
-  const later = new Map(Array.map(second, (each) => [each.part, each] as const))
   const isPaired = ({ part }: Statement): boolean => pairOf.get(part)?.whose === "both"
   // Two programs can have the same nodes in another order. They are where the second has them.
   const order = merged(first, second, (one, other) => one.part === other.part, {
-    a: (one) => (isPaired(one) ? undefined : alone("a")(one)),
+    a: (one) => (isPaired(one) ? undefined : only(one)),
     b: (other) => {
-      const one = Array.findFirst(first, ({ part }) => part === other.part)
-      return isPaired(other)
-        ? Option.getOrUndefined(Option.flatMapNullishOr(one, (each) => together(each, other)))
-        : alone("b")(other)
+      const one = earlier.get(other.part)
+      return one === undefined ? only(other) : together(one, other)
     },
     both: (one) => {
       const other = later.get(one.part)
@@ -194,6 +207,3 @@ export const hunksOf = (options: {
   })
   return Array.filter(order, (hunk) => hunk !== undefined)
 }
-
-/** Whether a line can be told from another by its words. */
-export const isWordy = (line: Line): boolean => Array.some(line, ({ text }) => /[a-z]/i.test(text) && !String.isEmpty(text.trim()))

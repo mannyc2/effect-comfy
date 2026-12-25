@@ -14,7 +14,7 @@ type Pages = GetCollection | GetRecipe | GetOpened
 const needsOf = (route: DocsRoute): Effect.Effect<void, never, Pages | Query.Cache> =>
   DocsRoute.guards.Recipe(route)
     ? Effect.ignore(GetRecipe.get({ id: route.params.id }))
-    : DocsRoute.guards.Workflows(route)
+    : DocsRoute.guards.Workflows(route) || DocsRoute.guards.Compare(route)
       ? Effect.ignore(GetCollection.get({}))
       : DocsRoute.guards.Yours(route) && route.search.file !== undefined
         ? Effect.ignore(GetOpened.get({ id: route.search.file }))

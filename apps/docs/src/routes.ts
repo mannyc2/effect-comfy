@@ -64,7 +64,14 @@ export const DocsRoute = Route.union({
   }),
   /** Two workflows: recipes, or files that you opened. */
   Compare: Route.make("/tools/compare", {
-    search: { a: Schema.optional(Schema.String), b: Schema.optional(Schema.String) }
+    search: {
+      a: Schema.optional(Schema.String),
+      b: Schema.optional(Schema.String),
+      /** One of them alone on the canvas. Without it, both are there. */
+      show: Schema.optional(Schema.Literals(["a", "b"])),
+      /** The difference that someone looks at, by its place in the graph. */
+      at: Schema.optional(Schema.String)
+    }
   }),
   Picture: Route.make("/tools/picture", { search: { of: Schema.optional(Schema.String) } }),
   /** The parts of the site at work. */

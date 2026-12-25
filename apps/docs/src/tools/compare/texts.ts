@@ -10,7 +10,10 @@ const room = 30
 
 const encode = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown))
 
-const extension = /\.(?:safetensors|sft|gguf|ckpt|pth?|bin)$/
+const extension = /\.(?:safetensors|sft|gguf|ckpt|pth?|bin|onnx)$/
+
+/** A model, by its file. */
+export const isFile = (value: unknown): value is string => Predicate.isString(value) && extension.test(value)
 
 /** As a node shows it: a model without its folder and its ending. */
 export const textOf = (value: unknown): string =>
@@ -23,7 +26,7 @@ export const textOf = (value: unknown): string =>
         ? "on"
         : "off"
       : Predicate.isNumber(value)
-        ? `${Math.round(value * 1e6) / 1e6}`
+        ? `${Number.isInteger(value) ? value : Math.round(value * 1e6) / 1e6}`
         : encode(value)
 
 const wordsOf = (text: string): ReadonlyArray<string> => Array.map(Array.fromIterable(text.matchAll(/[a-z0-9.]+|[^a-z0-9.]/gi)), ([word]) => word)

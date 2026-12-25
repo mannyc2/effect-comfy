@@ -5,7 +5,7 @@ import type { Settings } from "../data/Collection.ts"
 
 export type Api = Readonly<Record<string, ApiWorkflow.ApiNode>>
 
-interface Linked {
+export interface Linked {
   readonly nodeId: string
   readonly slot: number
 }
@@ -67,8 +67,8 @@ const numberAt = (api: Api, nodeId: string, key: string) =>
 const textAt = (api: Api, nodeId: string, key: string) =>
   Option.filter(valueOf(api, nodeId, key), (each) => Predicate.isString(each))
 
-/** The node an input is linked to, past the ones that only hand things on. */
-export const sourceOf = (api: Api, nodeId: string, key: string): Option.Option<string> =>
+/** The output an input is linked to, past the nodes that only hand things on. */
+export const linkOf = (api: Api, nodeId: string, key: string): Option.Option<Linked> =>
   Option.flatMap(
     Option.flatMap(inputOf(api, nodeId, key), (each) => linkIn(each)),
     (link) =>
@@ -77,11 +77,15 @@ export const sourceOf = (api: Api, nodeId: string, key: string): Option.Option<s
         onSome: ({ class_type: classType }) =>
           classType === "ComfySwitchNode"
             ? Option.flatMap(valueOf(api, link.nodeId, "switch"), (on) =>
-                sourceOf(api, link.nodeId, on === true ? "on_true" : "on_false")
+                linkOf(api, link.nodeId, on === true ? "on_true" : "on_false")
               )
-            : Option.some(link.nodeId)
+            : Option.some(link)
       })
   )
+
+/** The node an input is linked to, past the ones that only hand things on. */
+export const sourceOf = (api: Api, nodeId: string, key: string): Option.Option<string> =>
+  Option.map(linkOf(api, nodeId, key), (link) => link.nodeId)
 
 const firstSome = <A>(options: ReadonlyArray<Option.Option<A>>): Option.Option<A> => Option.firstSomeOf(options)
 

@@ -6,6 +6,7 @@ import { Card } from "../data/Opened.ts"
 import { Placements } from "../data/Placements.ts"
 import { RecipePage } from "../data/RecipePage.ts"
 import { Changes } from "../engine/changes.ts"
+import { Comparison } from "../tools/compare/Comparison.ts"
 import { CannotRead } from "./files.ts"
 
 /** The worker started again since the workflow was opened, so it has to be opened again. */
@@ -26,6 +27,10 @@ export type Given = typeof Given.Type
 
 const Asked = Schema.Struct({ id: Schema.String, changes: Changes, arrangement: Arrangement })
 
+/** One of two workflows to compare: one of the site, or one that is open here. */
+export const Compared = Schema.Struct({ id: Schema.String, isOpened: Schema.Boolean })
+export type Compared = typeof Compared.Type
+
 export const Opening = RpcGroup.make(
   Rpc.make("Open", { payload: Given, success: Schema.Struct({ card: Card, page: RecipePage }), error: CannotRead }),
   Rpc.make("Draw", {
@@ -37,7 +42,12 @@ export const Opening = RpcGroup.make(
     }),
     error: Schema.Union([NotOpen, CannotRead])
   }),
-  Rpc.make("Write", { payload: Asked, success: Schema.Unknown, error: Schema.Union([NotOpen, CannotRead]) })
+  Rpc.make("Write", { payload: Asked, success: Schema.Unknown, error: Schema.Union([NotOpen, CannotRead]) }),
+  Rpc.make("Compare", {
+    payload: Schema.Struct({ a: Compared, b: Compared }),
+    success: Comparison,
+    error: Schema.Union([NotOpen, CannotRead])
+  })
 )
 
 /**

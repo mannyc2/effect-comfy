@@ -1,0 +1,306 @@
+/* The answer and the differences on paper, the graph of both beside them. */
+.compare {
+  grid-template-rows: auto 1fr;
+}
+.compare > .table {
+  grid-column: 2;
+  grid-row: 1 / 3;
+}
+.compare-lead,
+.compare-list {
+  padding-left: var(--gutter);
+}
+.compare-lead {
+  padding-top: 1.75rem;
+}
+.compare-lead .honest {
+  margin: 0;
+  padding: 0.6rem 0 0;
+}
+.compare-lead .sentence .icon-button {
+  vertical-align: -0.12em;
+}
+.compare-list {
+  padding-bottom: 3rem;
+}
+.compare-list > .busy {
+  margin-top: 2rem;
+}
+.compare-same {
+  margin-top: 1.5rem;
+  padding-right: 2rem;
+  color: var(--soft);
+  font-size: var(--note);
+}
+
+.differences h2 {
+  margin-top: 2rem;
+}
+.difference {
+  position: relative;
+  margin: 0.5rem 0 0 -0.75rem;
+  padding: 0.5rem 0 0.6rem 0.75rem;
+  border-radius: var(--radius) 0 0 var(--radius);
+  scroll-margin: calc(var(--top) + 1.5rem) 0 5rem;
+}
+.difference h3 {
+  font-size: 1rem;
+  font-weight: 400;
+}
+.difference h3 button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+.difference h3 button::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.difference h3 span {
+  color: var(--soft);
+}
+.difference.is-pointed {
+  background: color-mix(in srgb, var(--raised) 55%, transparent);
+}
+.difference.is-chosen {
+  background: var(--raised);
+}
+.difference .code {
+  margin-top: 0.35rem;
+  padding-right: 2rem;
+}
+.hunk-line {
+  display: grid;
+  grid-template-columns: 1.4rem minmax(0, 1fr);
+}
+.hunk-line :is(ins, del) {
+  text-decoration: none;
+}
+.sign {
+  color: var(--soft);
+  font-weight: 700;
+}
+/* Whoever turns one into the other sees its lines come and those of the other go. */
+.hunk-line.is-a {
+  opacity: calc(1 - 0.72 * max(0, 2 * var(--share) - 1));
+}
+.hunk-line.is-b {
+  opacity: calc(1 - 0.72 * max(0, 1 - 2 * var(--share)));
+}
+.hunk-line.is-a > del {
+  background: repeating-linear-gradient(
+    -45deg,
+    transparent 0 5px,
+    color-mix(in srgb, var(--ink) 7%, transparent) 5px 6.5px
+  );
+}
+.hunk-line.is-b > ins {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+.hunk-line.is-both {
+  color: var(--soft);
+}
+.difference-end {
+  position: absolute;
+  top: 1.05rem;
+  right: -0.35rem;
+  z-index: 4;
+  width: 0.7rem;
+  height: 0.7rem;
+  border-radius: 50%;
+  background: var(--wire);
+  box-shadow: 0 0 0 2px var(--canvas);
+}
+
+/* ---- The canvas */
+.common {
+  opacity: 0.42;
+}
+.whose {
+  position: absolute;
+  border-radius: 12px;
+  opacity: var(--between);
+  pointer-events: none;
+}
+.whose.is-a {
+  outline: 1.5px dashed rgb(255 255 255 / 0.5);
+  outline-offset: 3px;
+}
+.whose.is-b {
+  box-shadow: 0 0 0 2px #fff;
+}
+.whose > span {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 7px);
+  overflow: hidden;
+  max-width: 100%;
+  color: var(--canvas-ink);
+  font-size: 12px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.whose.is-a > span {
+  color: var(--canvas-soft);
+}
+
+.turn {
+  display: grid;
+  grid-template-columns: auto minmax(6rem, 1fr) auto;
+  gap: 1.1rem;
+  align-items: center;
+  padding: 0.8rem 1rem;
+  border-top: 1px solid var(--canvas-edge);
+  background: #232427;
+  font-size: var(--small);
+}
+.turn-end {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--canvas-soft);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.turn-end.is-b {
+  flex-direction: row-reverse;
+  text-align: end;
+}
+.turn-picture > * {
+  display: block;
+  width: 7.5rem;
+  height: 7.5rem;
+  border-radius: var(--radius-small);
+  object-fit: cover;
+}
+.turn-words {
+  display: grid;
+  max-width: 10rem;
+}
+.turn-words strong {
+  color: var(--canvas-ink);
+}
+.turn-end[aria-pressed="true"] .turn-picture > * {
+  box-shadow: 0 0 0 2.5px #fff;
+}
+.turn-control {
+  padding: 1rem 0;
+  touch-action: none;
+  cursor: ew-resize;
+}
+.turn-track {
+  position: relative;
+  height: 4px;
+  border-radius: 2px;
+  background: #5a5c64;
+}
+.turn-stop {
+  position: absolute;
+  top: -4px;
+  width: 2px;
+  height: 12px;
+  margin-left: -1px;
+  background: #5a5c64;
+}
+.turn-thumb {
+  position: absolute;
+  top: 50%;
+  left: var(--slider-thumb-position);
+  width: 1.5rem;
+  height: 1.5rem;
+  margin: -0.75rem 0 0 -0.75rem;
+  border-radius: 50%;
+  background: #fff;
+}
+.turn-thumb:focus-within {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+}
+
+.take,
+.compare-others {
+  margin-top: 2.75rem;
+  padding-right: 1.5rem;
+}
+.compare-others ul {
+  display: grid;
+  margin: 0.7rem 0 0 -0.6rem;
+  padding: 0;
+  list-style: none;
+}
+.compare-others a {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.5rem 0.6rem;
+  border-radius: var(--radius);
+  text-decoration: none;
+}
+.compare-others a:hover {
+  background: var(--raised);
+}
+.pair {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+.pair > * {
+  width: 3.25rem;
+  height: 3.25rem;
+  object-fit: cover;
+}
+.pair > :first-child {
+  border-radius: var(--radius-small) 0 0 var(--radius-small);
+}
+.pair > :last-child {
+  border-radius: 0 var(--radius-small) var(--radius-small) 0;
+}
+
+@media (max-width: 62rem) {
+  .compare {
+    grid-template-rows: none;
+  }
+  .compare > .table {
+    grid-column: 1;
+    grid-row: auto;
+    order: 0;
+    height: 54vh;
+    height: 54svh;
+    margin-top: 1.5rem;
+  }
+  .compare-lead {
+    order: -1;
+    padding-right: var(--gutter);
+  }
+  .compare-list {
+    order: 1;
+    padding-right: var(--gutter);
+  }
+  .difference {
+    scroll-margin-top: calc(var(--top) + 54svh + 1rem);
+  }
+  .turn {
+    padding: 0.6rem 0.8rem;
+  }
+  .turn-picture > * {
+    width: 3.5rem;
+    height: 3.5rem;
+  }
+}
+@media (max-width: 40rem) {
+  .turn-words {
+    display: none;
+  }
+}

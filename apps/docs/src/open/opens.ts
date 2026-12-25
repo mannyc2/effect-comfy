@@ -6,7 +6,7 @@ import { once } from "../app/once.ts"
 import { Collection, type Settings, Usage } from "../data/Collection.ts"
 import type { Arrangement, Doc, Point } from "../data/Doc.ts"
 import type { Card } from "../data/Opened.ts"
-import type { Shown } from "../data/Original.ts"
+import { Original, type Shown } from "../data/Original.ts"
 import { reader } from "../data/Pages.ts"
 import type { Placements } from "../data/Placements.ts"
 import { KnownFiles } from "../describe/family.ts"
@@ -18,10 +18,11 @@ import { type Changes, changed, none } from "../engine/changes.ts"
 import type { Specs } from "../engine/code.ts"
 import { open } from "../engine/open.ts"
 import { type Api, settingsOf } from "../estimate/settings.ts"
+import { compare } from "../tools/compare/compare.ts"
 import { describe, othersFrom } from "./describe.ts"
 import { CannotRead, nameOf } from "./files.ts"
 import { guess, withoutNames } from "./guess.ts"
-import { type Given, itsPicture, noPicture, NotOpen, Opening } from "./Opening.ts"
+import { type Compared, type Given, itsPicture, noPicture, NotOpen, Opening } from "./Opening.ts"
 import { problemsOf } from "./problems.ts"
 import { read } from "./read.ts"
 import { sizeIn, thumbnail } from "./still.ts"
@@ -114,6 +115,7 @@ export const layer = Opening.toLayer(
     const likenessOf = yield* reader(Likeness)
     const usageOf = yield* reader(Schema.Array(Usage))
     const filesOf = yield* reader(KnownFiles)
+    const originalOf = yield* reader(Original)
     // A workflow can be shown without them, from what it says itself.
     const known = yield* once(
       definitionsOf("nodes").pipe(
@@ -200,8 +202,25 @@ export const layer = Opening.toLayer(
       return { card, page }
     })
 
+    const comparedOf = Effect.fnUntraced(function* ({ id, isOpened }: Compared) {
+      if (isOpened) {
+        const { editor, specs, workflow } = yield* entryOf(id)
+        return { given: { editor, workflow }, specs }
+      }
+      const { definitions, editor, workflow } = yield* Effect.mapError(originalOf(`recipes/${id}.open`), () =>
+        cannot({ message: `This site has no workflow by the name of ${id}.` })
+      )
+      return { given: { editor, workflow }, specs: NodeSpec.fromObjectInfo(definitions) }
+    })
+
     return Opening.of({
       Open,
+      Compare: Effect.fnUntraced(function* (sides) {
+        const [a, b] = yield* Effect.all([comparedOf(sides.a), comparedOf(sides.b)], { concurrency: 2 })
+        return yield* Effect.mapError(compare({ a: a.given, b: b.given }, { ...a.specs, ...b.specs }), (each) =>
+          cannot(each)
+        )
+      }),
       Draw: Effect.fnUntraced(function* ({ arrangement, changes, id }) {
         const entry = yield* entryOf(id)
         const { doc, found } = yield* drawn(entry, changes, arrangement)

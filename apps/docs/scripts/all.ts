@@ -54,7 +54,8 @@ export const all = Effect.gen(function* () {
     yield* script("programs")
     // It shows the programs, and leads into the reference.
     yield* script("guides/main")
-    // It reads what the others wrote.
+    // Both read what the others wrote.
+    yield* script("compare")
     yield* script("search/main")
   }
   yield* fs.copy(path.join(docs, "public"), path.join(docs, folder, "public"), { overwrite: true })
