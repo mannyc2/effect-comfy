@@ -109,7 +109,7 @@ comfy draw workflow.json                            # writes workflow.workflow.p
 comfy draw ComfyUI_00001_.png --out fox.svg         # an image ComfyUI saved, shown on the node that saved it
 comfy draw saved:portraits/fox.json --look classic  # a workflow saved in ComfyUI, on the classic canvas
 comfy draw job:last --size og --copy                # the last run with its images, sized for a link preview
-comfy draw large.json --size og --look overview     # each node as a small tile, for a large workflow
+comfy draw large.json --size og --look nodes2       # whole nodes, also where their text gets very small
 comfy draw workflow.json --only Sampling --ids      # one group, with the nodes' ids
 comfy draw workflow.json --highlight KSampler       # all else faded
 comfy draw workflow.json --subgraph Upscale         # what is in a subgraph
@@ -127,7 +127,8 @@ comfy draw workflow.json --theme nord.json --caption "28 steps" --no-embed
   the workflow's notes, unless you pass `--notes`.
 - **How it looks:** `--look nodes2` or `classic` as in the editor, or `overview`, which draws each node as
   a tile with its title and the one value that tells most of it, such as its model or the first words of
-  a prompt. Its text is larger, and the command says when the text would be too small to read without it.
+  a prompt. Without the flag it is `nodes2`, or `overview` when a `--size` would leave the text of the nodes
+  smaller than 7 pixels. The command says when it does that, and `--look nodes2` draws the nodes whole anyway.
   `--theme dark`, `light` or a file exported from Settings > Appearance; `--size og`, `square`,
   `landscape`, `vertical`, `slide` or `1200x630`, at `--scale` 2; `--title` and `--caption` for the window
   around it, or `--bare` for the canvas alone and `--transparent` for the nodes alone.

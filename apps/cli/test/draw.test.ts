@@ -271,30 +271,73 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
     })
   )
 
-  it.effect("says when the text is too small to read at the size asked for, and draws an overview", () =>
+  it.effect("draws an overview when the size asked for leaves the text too small to read, and says so", () =>
     Effect.gen(function* () {
       const file = yield* writeFiles({ "sampler.json": Samples.txt2imgEditor })
-      const sized = [file("sampler.json"), "--copy", "--out", file("a.svg"), "--size", "480x300"]
       const { spawner } = yield* FakeClipboard.make({ osascript: 0 })
-      const saidOf = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
+      const drawn = Effect.fnUntraced(function* (
+        args: ReadonlyArray<string>,
+        config: Readonly<Record<string, string>> = {}
+      ) {
         const before = (yield* stderr).length
-        yield* draw(args).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner))
-        return Array.drop(yield* stderr, before)
+        yield* withConfig(config)(draw([file("sampler.json"), "--out", file("a.svg"), ...args])).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner)
+        )
+        const svg = yield* readText(file("a.svg"))
+        assert.strictEqual(String.includes(svg, ">sampler_name<"), !String.includes(svg, ">20 steps \u{b7} cfg 8<"))
+        return { said: Array.drop(yield* stderr, before), isOverview: !String.includes(svg, ">sampler_name<") }
       })
+      const small = ["--size", "480x300"]
       // Once, also for two images.
-      const [small, copied, ...rest] = yield* saidOf(sized)
+      const { isOverview, said } = yield* drawn([...small, "--copy"])
+      assert.isTrue(isOverview)
+      const [why, ...rest] = said
       assert.match(
-        small ?? "",
+        why ?? "",
+        /^The text of the nodes would be about [2-6] pixels high at this size, .* --look nodes2 draws them whole\.$/
+      )
+      assert.deepStrictEqual(rest, ["The image is on the clipboard."])
+      // A look that was asked for stays, and so do the places of the workflow, where tiles would be as small.
+      const kept = [
+        yield* drawn([...small, "--look", "nodes2"]),
+        yield* drawn(small, { COMFY_DRAW_LOOK: "nodes2" }),
+        yield* drawn([...small, "--layout", "saved"])
+      ]
+      assert.deepStrictEqual(
+        Array.map(kept, (each) => each.isOverview),
+        [false, false, false]
+      )
+      const [asked, set, saved] = Array.map(kept, (each) => Array.join(each.said, "\n"))
+      assert.match(
+        asked ?? "",
         /^The text of the nodes is about [2-6] pixels high at this size\. .*, --look overview draws/
       )
-      assert.deepStrictEqual([copied, ...rest], ["The image is on the clipboard."])
-      assert.include(yield* readText(file("a.svg")), ">sampler_name<")
-      const [saved] = yield* saidOf([...sized, "--layout", "saved"])
+      assert.strictEqual(set, asked)
       assert.include(saved, "--layout tidy --look overview draws")
-      assert.lengthOf(yield* saidOf([...sized, "--look", "overview"]), 1)
-      const svg = yield* readText(file("a.svg"))
-      assert.include(svg, ">20 steps \u{b7} cfg 8<")
-      assert.notInclude(svg, ">sampler_name<")
+      assert.deepStrictEqual(yield* drawn([...small, "--look", "overview"]), { said: [], isOverview: true })
+      // Without a size, the picture is as large as the nodes need.
+      assert.deepStrictEqual(yield* drawn([]), { said: [], isOverview: false })
+    })
+  )
+
+  it.effect("draws the nodes whole when tiles would be no larger, as in a workflow too large to lay out", () =>
+    Effect.gen(function* () {
+      const nodes = Array.makeBy(1001, (index) => ({
+        id: index + 1,
+        type: "VAEDecode",
+        pos: [(index % 40) * 400, Math.floor(index / 40) * 200],
+        size: [200, 60]
+      }))
+      const file = yield* writeFiles({ "large.json": { nodes, links: [] } })
+      const sized = [file("large.json"), "--out", file("a.svg"), "--size", "og"]
+      for (const args of [[], ["--look", "nodes2"], ["--layout", "saved"]]) {
+        yield* draw([...sized, ...args])
+      }
+      const said =
+        "The text of the nodes is about 1 pixel high at this size. --only and --subgraph draw a part of the workflow."
+      assert.deepStrictEqual(yield* stderr, [said, said, said])
+      // Tiles have only the sockets with a link.
+      assert.include(yield* readText(file("a.svg")), ">samples<")
     })
   )
 
