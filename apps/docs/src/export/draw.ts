@@ -1,5 +1,5 @@
 /** Draws workflows, for the worker. All of `effect-comfy/draw` that the site loads for this is behind it. */
-import { Array, Cache, Effect, Option, Record, String } from "effect"
+import { Array, Cache, Effect, Option, Record, Result, String } from "effect"
 import { Backdrop, Frame, Layout, Look, Theme, WorkflowImage, WorkflowView } from "effect-comfy/draw"
 import { EditorWorkflow } from "effect-comfy/workflow"
 import { CannotDraw, Drawing, type Shown, type Subject } from "./Drawing.ts"
@@ -67,7 +67,7 @@ const optionsOf = (
   }
 }
 
-/** A file that is no picture is left out. */
+/** By the node that shows it. A file that is no picture is left out. */
 const picturesOf = (shown: ReadonlyArray<Shown>): Pictures =>
   Record.fromEntries(
     Array.getSomes(
@@ -99,32 +99,72 @@ const planOf = ({ editor, settings: { colors: _, ...settings }, specs }: Subject
   }
 }
 
-const viewOf = Effect.fnUntraced(function* ({ editor, pictures, settings, specs }: Plan) {
-  const workflow = yield* EditorWorkflow.decode(editor)
-  const view = yield* Part.match(settings.part, {
+/** The view of what is shown. Its `workflow` goes in the file, so for a part that has to be the part and no more. */
+const partOf = Effect.fnUntraced(function* (workflow: EditorWorkflow.EditorWorkflow, { settings, specs }: Plan) {
+  return yield* Part.match(settings.part, {
     Whole: () => WorkflowView.make(workflow, specs),
-    Group: ({ title }) => WorkflowView.makePart(workflow, specs, [title]),
-    Inside: ({ id }) => WorkflowView.makeInside(workflow, specs, id)
+    Group: Effect.fnUntraced(function* ({ index }) {
+      const all = yield* WorkflowView.make(workflow, specs)
+      return yield* Option.match(
+        Array.findFirst(all.groups, (group) => group.index === index),
+        {
+          onNone: () => new CannotDraw({ reason: "This workflow has no such group." }),
+          onSome: (group) =>
+            WorkflowView.make(EditorWorkflow.pick(workflow, WorkflowView.partInGroup(all, group)), specs)
+        }
+      )
+    }),
+    Inside: ({ id }) => WorkflowView.makeInside(EditorWorkflow.pick(workflow, { nodes: [id], groups: [] }), specs, id)
   })
-  const pictured = WorkflowView.withPictures(view, pictures)
-  const isAlone = Array.every(view.nodes, (node) => WorkflowView.isNote(node))
-  return settings.notes || settings.arrangement === "saved" || isAlone ? pictured : WorkflowView.withoutNotes(pictured)
 })
+
+const viewOf = Effect.fnUntraced(function* (plan: Plan) {
+  const { editor, pictures, settings } = plan
+  const view = yield* partOf(yield* EditorWorkflow.decode(editor), plan)
+  const pictured = WorkflowView.withPictures(view, pictures)
+  const [others, notes] = Array.partition(view.nodes, (node) =>
+    WorkflowView.isNote(node) ? Result.succeed(node) : Result.fail(node)
+  )
+  const hasNotes = Array.isReadonlyArrayNonEmpty(notes) && Array.isReadonlyArrayNonEmpty(others)
+  const isWhole = settings.notes || settings.arrangement === "saved" || !hasNotes
+  return { hasNotes, view: isWhole ? pictured : WorkflowView.withoutNotes(pictured) }
+})
+
+/** A worker that cannot draw, and says why. Without an answer the page would wait for one. */
+export const layerWithout = (reason: string) => {
+  const why = new CannotDraw({ reason })
+  return Drawing.toLayer({
+    Classes: () => why,
+    Read: () => why,
+    Draw: () => why,
+    Write: () => why
+  })
+}
 
 export const layer = Drawing.toLayer(
   Effect.gen(function* () {
     const places = yield* Cache.make({
       capacity: 12,
       lookup: Effect.fnUntraced(function* (plan: Plan) {
-        const view = yield* refused(viewOf(plan))
-        return yield* refused(WorkflowImage.place(view, optionsOf(plan.settings, view, plan.pictures)))
+        const { hasNotes, view } = yield* refused(viewOf(plan))
+        const placed = yield* refused(WorkflowImage.place(view, optionsOf(plan.settings, view, plan.pictures)))
+        return { hasNotes, view: placed }
       })
     })
     const placed = Effect.fnUntraced(function* (subject: Subject) {
       const pictures = picturesOf(subject.shown)
-      const view = WorkflowView.withPictures(yield* Cache.get(places, planOf(subject, pictures)), pictures)
+      const { hasNotes, view: bare } = yield* Cache.get(places, planOf(subject, pictures))
+      const view = WorkflowView.withPictures(bare, pictures)
       const { colors, ...settings } = subject.settings
-      return { view, options: { ...optionsOf(settings, view, pictures), theme: themes[colors], layout: Layout.saved } }
+      return {
+        view,
+        options: { ...optionsOf(settings, view, pictures), theme: themes[colors], layout: Layout.saved },
+        hasNotes,
+        unread: Array.filter(
+          Array.map(subject.shown, ({ node }) => node),
+          (node) => !Record.has(pictures, node)
+        )
+      }
     })
     return Drawing.of({
       Classes: ({ editor }) =>
@@ -134,17 +174,14 @@ export const layer = Drawing.toLayer(
         const { groups, links, nodes } = yield* refused(WorkflowView.make(workflow, specs))
         const feeding = new Set(Array.map(links, ({ from }) => from.nodeId))
         return {
-          groups: Array.dedupe(
-            Array.filter(
-              Array.map(groups, ({ title }) => title),
-              (title) => String.trim(title) !== ""
-            )
+          groups: Array.map(
+            Array.filter(groups, ({ title }) => String.trim(title) !== ""),
+            ({ index, title }) => ({ index, title })
           ),
           subgraphs: Array.map(
             Array.filter(nodes, ({ kind }) => kind === "Subgraph"),
             ({ id, title }) => ({ id, title })
           ),
-          hasNotes: Array.some(nodes, (node) => WorkflowView.isNote(node)),
           ends: Array.map(
             Array.filter(
               nodes,
@@ -158,9 +195,9 @@ export const layer = Drawing.toLayer(
         }
       }),
       Draw: Effect.fnUntraced(function* (subject) {
-        const { options, view } = yield* placed(subject)
+        const { hasNotes, options, unread, view } = yield* placed(subject)
         const scene = yield* refused(WorkflowImage.scene(view, options))
-        return { scene, guessed: view.guessed }
+        return { scene, guessed: view.guessed, hasNotes, unread }
       }),
       Write: Effect.fnUntraced(function* ({ holdsWorkflow, ...subject }) {
         const { options, view } = yield* placed(subject)

@@ -25,10 +25,9 @@ export type Shown = typeof Shown.Type
 
 /** What a workflow has that there is something to set for. */
 export const About = Schema.Struct({
-  /** The titles of its groups. */
-  groups: Schema.Array(Schema.String),
+  /** Its groups that have a title. Several can have the same, or that of a node. */
+  groups: Schema.Array(Schema.Struct({ index: Schema.Finite, title: Schema.String })),
   subgraphs: Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String })),
-  hasNotes: Schema.Boolean,
   /** The nodes that what it makes ends in, which can show a picture of that. */
   ends: Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String }))
 })
@@ -48,11 +47,18 @@ export type Subject = typeof Subject.Type
 export const Drawn = Schema.Struct({
   scene: Scene.Schema,
   /** The classes that no spec was known for, so that their values have no names. */
-  guessed: Schema.Array(Schema.String)
+  guessed: Schema.Array(Schema.String),
+  /** What it shows has notes and more, so that there is a picture without them too. */
+  hasNotes: Schema.Boolean,
+  /** The nodes whose file is no picture, and that are drawn without. */
+  unread: Schema.Array(Schema.String)
 })
 export type Drawn = typeof Drawn.Type
 
-/** A picture as a file, and the workflow that it is of: less than the one it came from when it shows a part. */
+/**
+ * A picture as a file, and the workflow that it is of. When it shows a part, that is all this has: someone who
+ * shares a part does not expect to give the rest away.
+ */
 export const Written = Schema.Struct({
   svg: Schema.String,
   workflow: EditorWorkflow.EditorWorkflow

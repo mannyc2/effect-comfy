@@ -105,6 +105,27 @@ describe("WorkflowView.makePart", () => {
     })
   )
 
+  it.effect("tells one group from the nodes and the other groups of its title", () =>
+    Effect.gen(function* () {
+      const twice = {
+        ...grouped,
+        groups: [
+          { title: "4", bounding: [300, 20, 260, 200] },
+          { title: "4", bounding: [300, 220, 260, 200] }
+        ]
+      }
+      const view = yield* viewOf(twice)
+      assert.deepStrictEqual(
+        Array.map(view.groups, (group) => WorkflowView.partInGroup(view, group)),
+        [
+          { nodes: ["2"], groups: [0] },
+          { nodes: ["3"], groups: [1] }
+        ]
+      )
+      assert.deepStrictEqual(idsOf(yield* partOf(twice, ["4"])), ["4"])
+    })
+  )
+
   it.effect("has only that part as its workflow", () =>
     Effect.gen(function* () {
       const { links, workflow } = yield* partOf(grouped, ["KSampler"])

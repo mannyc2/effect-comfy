@@ -18,7 +18,7 @@ import { Icon } from "../ui/Icon.ts"
 import { OnOff } from "../ui/OnOff.ts"
 import { Segments } from "../ui/Segments.ts"
 import { ArrangementArt, SizeArt } from "./art.ts"
-import { Copy, Download, Draw, HoldPicture, Picture } from "./commands.ts"
+import { Copy, Download, Draw, HoldPicture, layer as commands, Picture } from "./commands.ts"
 import * as Drawer from "./Drawer.ts"
 import { About, Drawn } from "./Drawing.ts"
 import { pixelsOf } from "./pixels.ts"
@@ -33,7 +33,7 @@ const Message = UiSchema.TaggedEnum({
   /** With these on its nodes. */
   Showed: { pictures: Schema.Array(Picture) },
   ClickedZoom: {},
-  Drew: { about: About, drawn: Drawn },
+  Drew: { about: About, drawn: Drawn, lacksPicture: Schema.Boolean },
   Failed: { reason: Schema.String },
   PickedSharpness: { sharpness: Schema.String },
   ToggledWorkflow: { holds: Schema.Boolean },
@@ -71,7 +71,7 @@ const grounds: ReadonlyArray<Tile<Ground>> = [
 const drawing = (order: Parameters<typeof Draw.make>[0]) =>
   Draw.make(order).pipe(
     Command.match({
-      onSuccess: ({ about, drawn }) => Message.Drew({ about, drawn }),
+      onSuccess: (drew) => Message.Drew(drew),
       onFailure: ({ reason }) => Message.Failed({ reason })
     })
   )
@@ -92,7 +92,7 @@ const isColors = Schema.is(Colors)
 const whole = Part.cases.Whole.make({})
 const nameOf = Part.match({
   Whole: () => "whole",
-  Group: ({ title }) => `group ${title}`,
+  Group: ({ index }) => `group ${index}`,
   Inside: ({ id }) => `in ${id}`
 })
 
@@ -101,7 +101,11 @@ const partsOf = ({ groups, subgraphs }: About): ReadonlyArray<{ readonly part: P
   Array.map(
     [
       { part: whole, label: "All of it", note: "" },
-      ...Array.map(groups, (title) => ({ part: Part.cases.Group.make({ title }), label: title, note: "group" })),
+      ...Array.map(groups, ({ index, title }) => ({
+        part: Part.cases.Group.make({ index }),
+        label: title,
+        note: "group"
+      })),
       ...Array.map(subgraphs, ({ id, title }) => ({
         part: Part.cases.Inside.make({ id }),
         label: title,
@@ -111,8 +115,17 @@ const partsOf = ({ groups, subgraphs }: About): ReadonlyArray<{ readonly part: P
     ({ label, note, part }) => ({ part, option: { value: nameOf(part), label, ...(note !== "" && { note }) } })
   )
 
+/** The node that shows the picture: the one that already did, or else the last that something ends in. */
+const showing = (about: About | undefined, [first]: ReadonlyArray<Picture>): Option.Option<string> =>
+  Option.orElse(
+    Option.map(Option.fromUndefinedOr(first), ({ node }) => node),
+    () => Option.map(Array.last(about?.ends ?? []), ({ id }) => id)
+  )
+
 export const ExportPanelNoDeps = Html.component({
   name: "ExportPanel",
+  // A picture that someone chose has an address only while the panel is there, so Back starts anew.
+  restore: false,
   props: Schema.Struct({
     /** What the picture is called, and its file. */
     title: Schema.String,
@@ -158,11 +171,11 @@ export const ExportPanelNoDeps = Html.component({
       Changed: ({ settings: next }) =>
         $.evolve({ settings: next, saved: null }).run(drawing({ ...order, settings: next })),
       ChosePicture: ({ file }) =>
-        Option.match(Array.last(drew?.about.ends ?? []), {
+        Option.match(showing(drew?.about, pictures), {
           onNone: () => $.evolve({ problem: "No node of this workflow shows a picture that it made." }),
-          onSome: ({ id }) =>
+          onSome: (node) =>
             $.run(
-              HoldPicture.make({ file }).pipe(Command.map((href) => Message.Showed({ pictures: [{ node: id, href }] })))
+              HoldPicture.make({ file }).pipe(Command.map((href) => Message.Showed({ pictures: [{ node, href }] })))
             )
         }),
       Showed: ({ pictures: next }) => {
@@ -172,7 +185,11 @@ export const ExportPanelNoDeps = Html.component({
         )
       },
       ClickedZoom: () => $.evolve({ zoomed: !$.model.zoomed }),
-      Drew: ({ about, drawn }) => $.evolve({ drew: { about, drawn }, problem: null }),
+      Drew: ({ about, drawn, lacksPicture }) =>
+        $.evolve({
+          drew: { about, drawn },
+          problem: lacksPicture ? "The picture could not be read, so this is drawn without it." : null
+        }),
       Failed: ({ reason }) => $.evolve({ problem: reason }),
       PickedSharpness: ({ sharpness: next }) => $.evolve({ sharpness: Number(next), saved: null }),
       ToggledWorkflow: ({ holds }) => $.evolve({ holdsWorkflow: holds, saved: null }),
@@ -212,9 +229,10 @@ export const ExportPanelNoDeps = Html.component({
     const isWindow = settings.ground !== "canvas" && settings.ground !== "nothing"
     const [first] = pictures
     const ends = drew?.about.ends ?? []
+    const canShow = Option.isSome(showing(drew?.about, pictures))
     const isMovable = ends.length > 1 && Array.some(ends, ({ id }) => id === first?.node)
     return FileDrop(h, {
-      props: { accept: [...pictureTypes], disabled: ends.length === 0 },
+      props: { accept: [...pictureTypes], disabled: !canShow },
       onEmit: {
         Picked: ({ files: [file] }) => (file === undefined ? undefined : Message.ChosePicture({ file })),
         Rejected: () =>
@@ -318,7 +336,7 @@ export const ExportPanelNoDeps = Html.component({
                   onUpdate: ({ value }) => to({ title: value })
                 })
               ),
-            ends.length > 0 &&
+            canShow &&
               h.div.class("export-line").children(
                 "Result",
                 h.span.class("export-made").children(
@@ -346,14 +364,19 @@ export const ExportPanelNoDeps = Html.component({
                 )
               ),
             drew !== null &&
-              drew.about.hasNotes &&
+              drew.drawn.hasNotes &&
               settings.arrangement !== "saved" &&
-              OnOff(h, { label: "Show its notes", on: settings.notes, onSet: (notes) => to({ notes }) }),
-            OnOff(h, {
-              label: "Put the workflow in the file",
-              on: holdsWorkflow,
-              onSet: (holds) => Message.ToggledWorkflow({ holds })
-            })
+              // With a key each, one that goes leaves its state to no other.
+              h.div
+                .key("notes")
+                .children(OnOff(h, { label: "Show its notes", on: settings.notes, onSet: (notes) => to({ notes }) })),
+            h.div.key("holds").children(
+              OnOff(h, {
+                label: "Put the workflow in the file",
+                on: holdsWorkflow,
+                onSet: (holds) => Message.ToggledWorkflow({ holds })
+              })
+            )
           ),
           h.div.class("export-save").children(
             h.div.class("export-line").children(
@@ -393,8 +416,6 @@ export const ExportPanelNoDeps = Html.component({
 /** The panel with its worker. What it needs from the site is `NodeSpecs`. */
 export const ExportPanel = Component.provide(
   ExportPanelNoDeps,
-  Layer.mergeAll(Draw.layer, Download.layer, Copy.layer, HoldPicture.layer).pipe(
-    Layer.provide([Drawer.layer, FetchHttpClient.layer])
-  ),
+  commands.pipe(Layer.provide([Drawer.layer, FetchHttpClient.layer])),
   { onFailure: () => Message.Failed({ reason: "This browser did not start what draws the picture." }), server: false }
 )

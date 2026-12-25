@@ -17,10 +17,10 @@ export type SizeName = typeof SizeName.Type
 export const Ground = Schema.Literals(["picture", "aurora", "gradient", "dots", "blueprint", "canvas", "nothing"])
 export type Ground = typeof Ground.Type
 
-/** Some of a workflow: a group by its title, or what is in a subgraph by the id of its node. */
+/** Some of a workflow: a group by its place among the groups, or what is in a subgraph by the id of its node. */
 export const Part = Schema.TaggedUnion({
   Whole: {},
-  Group: { title: Schema.String },
+  Group: { index: Schema.Finite },
   Inside: { id: Schema.String }
 })
 export type Part = typeof Part.Type

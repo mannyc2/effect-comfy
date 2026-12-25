@@ -6,7 +6,8 @@ import { EditorWorkflow } from "effect-comfy/workflow"
 import { RpcTest } from "effect/rpc"
 import { Drawing, type Subject } from "../../src/export/Drawing.ts"
 import { Part, type Settings, usual } from "../../src/export/Settings.ts"
-import { editor, fonts, handlers, pictureOf, specs } from "./samples.ts"
+import { layerWithout } from "../../src/export/draw.ts"
+import { editor, fonts, handlers, nested, pictureOf, specs } from "./samples.ts"
 
 /** What the worker answers, by a worker that has drawn nothing yet. */
 const drawer = RpcTest.makeClient(Drawing)
@@ -55,13 +56,12 @@ layer(Layer.merge(handlers, fonts))("the drawing worker", (it) => {
       const { Classes, Read } = yield* drawer
       assert.include(yield* Classes({ editor }), "KSampler")
       assert.deepStrictEqual(yield* Read({ editor, specs }), {
-        groups: ["Prompts"],
+        groups: [{ index: 0, title: "Prompts" }],
         subgraphs: [],
-        hasNotes: true,
         ends: [{ id: "9", title: "Save Image" }]
       })
-      const { subgraphs } = yield* Read({ editor: Samples.subgraphEditor, specs })
-      assert.strictEqual(subgraphs.length, 1)
+      const { subgraphs } = yield* Read({ editor: nested, specs })
+      assert.deepStrictEqual(subgraphs, [{ id: "2", title: "Scale" }])
     })
   )
 
@@ -104,7 +104,7 @@ layer(Layer.merge(handlers, fonts))("the drawing worker", (it) => {
   it.effect("draws a part, and gives away no more than that part", () =>
     Effect.gen(function* () {
       const { Draw, Write } = yield* drawer
-      const part = Part.cases.Group.make({ title: "Prompts" })
+      const part = Part.cases.Group.make({ index: 0 })
       const shown = [{ node: "9", bytes: pictureOf(64, 48) }]
       const { svg, workflow } = yield* Write({ ...subject({ part }, { shown }), holdsWorkflow: true })
       assert.deepStrictEqual(
@@ -115,6 +115,64 @@ layer(Layer.merge(handlers, fonts))("the drawing worker", (it) => {
       // The node with the picture is not in it, but its colors still are.
       const { scene } = yield* Draw(subject({ part, ground: "picture" }, { shown }))
       assert.strictEqual(imagesOf(scene.marks), 1)
+    })
+  )
+
+  it.effect("draws what is in a subgraph, and gives away no more than that subgraph", () =>
+    Effect.gen(function* () {
+      const { Draw, Write } = yield* drawer
+      const part = Part.cases.Inside.make({ id: "2" })
+      const { svg, workflow } = yield* Write({ ...subject({ part }, { editor: nested }), holdsWorkflow: true })
+      assert.deepStrictEqual(
+        Array.map(workflow.nodes, ({ id }) => id),
+        [2]
+      )
+      assert.include(svg, "ImageScaleBy")
+      assert.notInclude(svg, "Kept to myself")
+      assert.notInclude(svg, "In the group")
+
+      // The picture is the one that all of the workflow gives.
+      const { scene } = yield* Draw(subject({ part, ground: "dots", notes: true }, { editor: nested }))
+      const view = yield* WorkflowView.makeInside(yield* EditorWorkflow.decode(nested), specs, "2")
+      const frame = dotted("cat \u{203a} Scale")
+      assert.deepStrictEqual(scene, yield* WorkflowImage.scene(view, { layout: Layout.tidy, frame }))
+    })
+  )
+
+  it.effect("draws the group that was chosen, and no node or subgraph of its title", () =>
+    Effect.gen(function* () {
+      const { Write } = yield* drawer
+      const part = Part.cases.Group.make({ index: 0 })
+      const { workflow } = yield* Write({ ...subject({ part }, { editor: nested }), holdsWorkflow: true })
+      assert.deepStrictEqual(
+        Array.map(workflow.nodes, ({ id }) => id),
+        [31]
+      )
+    })
+  )
+
+  it.effect("tells whether what it shows has notes to leave out", () =>
+    Effect.gen(function* () {
+      const { Draw } = yield* drawer
+      const { Group, Inside, Whole } = Part.cases
+      const parts = [Whole.make({}), Inside.make({ id: "2" }), Group.make({ index: 0 })]
+      const hasNotes = (of: unknown) =>
+        Effect.forEach(parts, (part) => Effect.map(Draw(subject({ part }, { editor: of })), (drawn) => drawn.hasNotes))
+      // The group has nothing else, so there is no picture of it without them.
+      assert.deepStrictEqual(yield* hasNotes(nested), [true, true, false])
+      const { definitions } = Samples.subgraphEditor
+      assert.deepStrictEqual(yield* hasNotes({ ...nested, definitions }), [true, false, false])
+    })
+  )
+
+  it.effect("names the nodes whose file is no picture", () =>
+    Effect.gen(function* () {
+      const { Draw } = yield* drawer
+      const shown = [{ node: "9", bytes: new TextEncoder().encode("<html>Not found</html>") }]
+      const { scene, unread } = yield* Draw(subject({}, { shown }))
+      assert.deepStrictEqual(unread, ["9"])
+      assert.strictEqual(imagesOf(scene.marks), 0)
+      assert.deepStrictEqual((yield* Draw(subject())).unread, [])
     })
   )
 
@@ -134,8 +192,18 @@ layer(Layer.merge(handlers, fonts))("the drawing worker", (it) => {
       const { _tag, reason } = yield* Effect.flip(Draw(subject({}, { editor: { nodes: "none" } })))
       assert.strictEqual(_tag, "CannotDraw")
       assert.isNotEmpty(reason)
-      const missing = subject({ part: Part.cases.Group.make({ title: "No such group" }) })
-      assert.include((yield* Effect.flip(Draw(missing))).reason, "No such group")
+      const missing = subject({ part: Part.cases.Group.make({ index: 7 }) })
+      assert.include((yield* Effect.flip(Draw(missing))).reason, "no such group")
+    })
+  )
+})
+
+layer(layerWithout("No typefaces."))("a drawing worker that did not start", (it) => {
+  it.effect("answers with the reason", () =>
+    Effect.gen(function* () {
+      const { Classes, Draw } = yield* drawer
+      assert.strictEqual((yield* Effect.flip(Classes({ editor }))).reason, "No typefaces.")
+      assert.strictEqual((yield* Effect.flip(Draw(subject()))).reason, "No typefaces.")
     })
   )
 })

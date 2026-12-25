@@ -1,5 +1,5 @@
 /** What the panel does beside showing: it has the worker draw, and gives the picture away as a file or a copy. */
-import { Array, Cache, Effect, Fiber, Option, Schema, String } from "effect"
+import { Array, Cache, Context, Duration, Effect, Exit, Fiber, Layer, Option, Schema, String } from "effect"
 import { HttpClient } from "effect/http"
 import { Command } from "effect/ui"
 import { HtmlFiles } from "effect/ui/html"
@@ -28,17 +28,20 @@ const Order = Schema.Struct({
 type Order = typeof Order.Type
 
 /** The worker, with what the panel needs to know of a workflow before it can ask for a picture. */
-const orders = Effect.gen(function* () {
+const makeOrders = Effect.gen(function* () {
   const drawer = yield* Drawer
   const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient)
-  const files = yield* Cache.make({
-    capacity: 8,
-    lookup: (href: string) =>
+  // One that did not load is asked for again with the next picture.
+  const files = yield* Cache.makeWith(
+    (href: string) =>
       client.get(href).pipe(
         Effect.flatMap((response) => response.arrayBuffer),
-        Effect.map((buffer) => new Uint8Array(buffer))
-      )
-  })
+        Effect.map((buffer) => new Uint8Array(buffer)),
+        // A server of another origin that lets a page have its pictures does not have to let it send headers.
+        Effect.provideService(HttpClient.TracerPropagationEnabled, false)
+      ),
+    { capacity: 8, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) }
+  )
   // A workflow without its picture is still worth a picture.
   const shownOf = (pictures: ReadonlyArray<Picture>) =>
     Effect.map(
@@ -64,6 +67,11 @@ const orders = Effect.gen(function* () {
     )
   return { drawer, subjectOf }
 })
+
+/** One for all that the panel does, so that a file has what the panel shows. */
+class Orders extends Context.Service<Orders, Effect.Success<typeof makeOrders>>()("docs/export/Orders") {
+  static readonly layer = Layer.effect(this, makeOrders)
+}
 
 /** Gives a file that someone chose an address, for as long as the panel is there. */
 export class HoldPicture extends Command.Service<HoldPicture>()("docs/export/HoldPicture", {
@@ -99,19 +107,28 @@ const told = <A, E, R>(self: Effect.Effect<A, E, R>) =>
 
 export class Draw extends Command.Service<Draw>()("docs/export/Draw", {
   args: Order,
-  success: Schema.Struct({ about: About, drawn: Drawn }),
+  success: Schema.Struct({
+    about: About,
+    drawn: Drawn,
+    /** A picture that a node was to show did not load, or is none. */
+    lacksPicture: Schema.Boolean
+  }),
   error: CannotDraw,
   // Only the last picture asked for is of interest.
   mode: "switch"
 }) {
   static readonly layer = this.toLayer(
     Effect.map(
-      orders,
+      Orders,
       ({ drawer, subjectOf }) =>
         (order) =>
           told(
             Effect.flatMap(subjectOf(order), ({ about, subject }) =>
-              Effect.map(drawer.Draw(subject), (drawn) => ({ about, drawn }))
+              Effect.map(drawer.Draw(subject), (drawn) => ({
+                about,
+                drawn,
+                lacksPicture: subject.shown.length - drawn.unread.length < order.pictures.length
+              }))
             )
           )
     )
@@ -147,7 +164,7 @@ export class Download extends Command.Service<Download>()("docs/export/Download"
   error: CannotDraw
 }) {
   static readonly layer = this.toLayer(
-    Effect.map(orders, ({ drawer, subjectOf }) =>
+    Effect.map(Orders, ({ drawer, subjectOf }) =>
       Effect.fnUntraced(function* ({ format, holdsWorkflow, pixels, ...order }) {
         const { subject } = yield* told(subjectOf(order))
         const isSvg = format === "svg"
@@ -175,7 +192,7 @@ export class Copy extends Command.Service<Copy>()("docs/export/Copy", {
 }) {
   static readonly layer = this.toLayer(
     Effect.map(
-      orders,
+      Orders,
       ({ drawer, subjectOf }) =>
         ({ pixels, ...order }) =>
           Effect.gen(function* () {
@@ -198,3 +215,8 @@ export class Copy extends Command.Service<Copy>()("docs/export/Copy", {
     )
   )
 }
+
+/** All that the panel does. */
+export const layer = Layer.mergeAll(Draw.layer, Download.layer, Copy.layer, HoldPicture.layer).pipe(
+  Layer.provide(Orders.layer)
+)

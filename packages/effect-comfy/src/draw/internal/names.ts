@@ -59,14 +59,27 @@ export const contains = (outer: Box, inner: Box): boolean => {
  */
 export const spellings = (id: string): ReadonlyArray<string> => [id, String.replaceAll(id, ":", "_")]
 
+/** What these boxes hold: the nodes whose middle is in one, and the groups that are all in one. */
+export const partIn = ({ groups, nodes }: WorkflowView, boxes: ReadonlyArray<Box>): EditorWorkflow.Part => {
+  const isIn = (test: (box: Box) => boolean) => Array.some(boxes, (box) => test(box))
+  return {
+    nodes: Array.map(
+      Array.filter(nodes, (node) => !isPanel(node) && isIn((box) => holds(box, middleOf(node)))),
+      ({ id }) => id
+    ),
+    groups: Array.map(
+      Array.filter(groups, ({ box: inner }) => isIn((box) => contains(box, inner))),
+      ({ index }) => index
+    )
+  }
+}
+
 /**
  * The part of a view that goes by this name: the node with this id, or else
  * every node and group with this title, a group with all that is in it.
  */
-export const partNamed = (
-  { groups, inside, nodes }: WorkflowView,
-  name: string
-): Option.Option<EditorWorkflow.Part> => {
+export const partNamed = (view: WorkflowView, name: string): Option.Option<EditorWorkflow.Part> => {
+  const { groups, inside, nodes } = view
   const own = Array.filter(nodes, (node) => !isPanel(node))
   // In a subgraph a node also goes by the id that ComfyUI has for it.
   const known = Option.match(inside, { onNone: () => "", onSome: ({ id }) => `${id}:` })
@@ -74,20 +87,19 @@ export const partNamed = (
   if (Option.isSome(node)) {
     return Option.some({ nodes: [node.value.id], groups: [] })
   }
-  const boxes = Array.map(
-    Array.filter(groups, ({ title }) => isCalled(title, name)),
-    ({ box }) => box
+  const held = partIn(
+    view,
+    Array.map(
+      Array.filter(groups, ({ title }) => isCalled(title, name)),
+      ({ box }) => box
+    )
   )
-  const isIn = (test: (box: Box) => boolean) => Array.some(boxes, (box) => test(box))
   const part: EditorWorkflow.Part = {
     nodes: Array.map(
-      Array.filter(own, (each) => isCalled(each.title, name) || isIn((box) => holds(box, middleOf(each)))),
+      Array.filter(own, ({ id, title }) => isCalled(title, name) || Array.contains(held.nodes, id)),
       ({ id }) => id
     ),
-    groups: Array.map(
-      Array.filter(groups, ({ box: inner }) => isIn((box) => contains(box, inner))),
-      ({ index }) => index
-    )
+    groups: held.groups
   }
   return part.nodes.length + part.groups.length > 0 ? Option.some(part) : Option.none()
 }

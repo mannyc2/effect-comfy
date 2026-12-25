@@ -1,7 +1,7 @@
 /** The worker that draws. It fetches the typefaces that text is measured with, which the pictures then hold. */
 import { BrowserWorkerRunner } from "@effect/platform-browser"
 import { Effect, Layer } from "effect"
-import { FetchHttpClient, HttpClient } from "effect/http"
+import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http"
 import { RpcServer } from "effect/rpc"
 import { Fonts } from "effect-comfy/draw"
 import mono from "effect-comfy/fonts/dejavu-sans-mono.ttf?url"
@@ -26,14 +26,19 @@ const files: Readonly<Record<Fonts.BundledFile, string>> = {
 
 const fonts = Fonts.layerFrom((file) =>
   HttpClient.get(files[file]).pipe(
+    Effect.flatMap((response) => HttpClientResponse.filterStatusOk(response)),
     Effect.flatMap((response) => response.arrayBuffer),
     Effect.map((buffer) => new Uint8Array(buffer))
   )
 ).pipe(Layer.provide(FetchHttpClient.layer))
 
-RpcServer.layer(Drawing).pipe(
-  Layer.provide(Draw.layer),
+const drawing = Draw.layer.pipe(
   Layer.provide(fonts),
+  Layer.catch(() => Draw.layerWithout("The typefaces for the picture did not load. Reload the page to try again."))
+)
+
+RpcServer.layer(Drawing).pipe(
+  Layer.provide(drawing),
   Layer.provide(RpcServer.layerProtocolWorkerRunner),
   Layer.provide(BrowserWorkerRunner.layer),
   Layer.launch,
