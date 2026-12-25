@@ -23,6 +23,7 @@ import {
 import { Tool } from "effect/ai"
 import { ComfyClient, ComfyConnection, ComfyRpcs } from "effect-comfy"
 import { ClusterClient, ClusterRpcs } from "effect-comfy/host"
+import { RunRecords } from "effect-comfy/records"
 import * as Cli from "../../../cli/src/Cli.ts"
 import * as Client from "../../../cli/src/internal/client.ts"
 import { commandOf } from "./calls.ts"
@@ -38,7 +39,11 @@ export class CommandFailed extends Schema.TaggedError<CommandFailed, { readonly 
     printed: Schema.String,
     cause: Schema.Defect()
   }
-) {}
+) {
+  override get message(): string {
+    return `${this.command} failed. It printed: ${this.printed}`
+  }
+}
 
 /** A command that ran. */
 export interface Ran {
@@ -190,11 +195,13 @@ const wordsOf = (call: Call, options: { readonly isPool: boolean }) =>
   )
 
 /** The commands about one ComfyUI, which a fake in this process answers. */
-const makeSingle = Effect.gen(function* () {
+const makeSingle = Effect.fnUntraced(function* (
+  records?: Layer.Layer<RunRecords.RunRecords, never, FileSystem.FileSystem | Path.Path>
+) {
   const { run } = yield* makeFolder(files)
   const client = Layer.succeed(ComfyClient.ComfyClient, yield* ComfyClient.ComfyClient)
   const connection = Layer.succeed(ComfyConnection.ComfyConnection, yield* ComfyConnection.ComfyConnection)
-  const cli = Cli.run({ version: "0.0.0", server, client, logClient: client, connection })
+  const cli = Cli.run({ version: "0.0.0", server, client, logClient: client, connection, records })
   const comfy = commandOfCli(cli, { COMFY_HOST_TOKEN: token })
   return (words: ReadonlyArray<string>, call?: Pick<Call, "meanwhile" | "take">) => run(comfy, words, call)
 })
@@ -202,7 +209,7 @@ const makeSingle = Effect.gen(function* () {
 /** Those of the procedures, in the order of the session. */
 const single = onFake(
   Effect.gen(function* () {
-    const run = yield* makeSingle
+    const run = yield* makeSingle()
     return yield* Effect.forEach(yield* calls, (call) =>
       Effect.map(
         run(wordsOf(call, { isPool: false }), call),
@@ -216,7 +223,13 @@ const single = onFake(
 const own = (samples: Readonly<Record<string, ReadonlyArray<string>>>) =>
   onFake(
     Effect.gen(function* () {
-      const run = yield* makeSingle
+      const fs = yield* FileSystem.FileSystem
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const run = yield* makeSingle(RunRecords.layerWith({ directory }))
+      // What `trace` tells of.
+      for (const seed of ["1", "2"]) {
+        yield* run(["run", "workflow.json", "--set", `KSampler.seed=${seed}`])
+      }
       return yield* Effect.forEach(Record.toEntries(samples), ([name, words]) =>
         // A server goes on until someone stops it.
         Effect.map(run(words, name === "serve" ? { take: 1 } : {}), (ran) => [name, ran] as const)

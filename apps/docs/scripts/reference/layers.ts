@@ -63,6 +63,7 @@ export const asked: Readonly<Record<string, Asked>> = {
   "PoolRouting.layerRouting": { args: "{ hasBackend }" },
   "RpcGuards.layerBearerToken": { args: "token" },
   "RpcGuards.layerRateLimit": { args: `{ limit: 60, window: "1 minute" }` },
+  "RunRecords.layerWith": { args: `{ directory: "runs" }` },
   "WorkflowImage.layerWith": noFonts
 }
 

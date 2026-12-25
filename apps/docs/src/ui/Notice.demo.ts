@@ -6,6 +6,7 @@ import { Notice } from "./Notice.ts"
 const weight = oneOf("weight", ["wrong", "doubt", "note"])
 const title = words("title", "The picture is too large for your GPU")
 const says = words("words", "It needs 14 GB, and an RTX 4070 has 12.")
+const look = oneOf("look", ["box", "plain"])
 const hasAction = yesNo("actions", true)
 
 export const NoticeDemo = demo<Parameters<typeof Notice>[1]>({
@@ -13,6 +14,7 @@ export const NoticeDemo = demo<Parameters<typeof Notice>[1]>({
   says: "Something to know before going on. It says what is so, what comes of it, and what to do, in this order. It never says that someone made a mistake.",
   code: code`Notice(h, {
   weight: ${weight},
+  look: ${look},
   title: ${title},
   words: ${says},
   actions: [
@@ -26,6 +28,7 @@ export const NoticeDemo = demo<Parameters<typeof Notice>[1]>({
   view: (h, { get, say }) =>
     Notice(h, {
       weight: get(weight),
+      look: get(look),
       title: get(title),
       words: get(says),
       actions: get(hasAction)
@@ -59,9 +62,9 @@ export const NoticeDemo = demo<Parameters<typeof Notice>[1]>({
   isWide: true,
   props: {
     weight: "`wrong` stops what someone wants to do, `doubt` may, and a `note` is good to know.",
-    title: "What is so, in a few words.",
+    title: "What is so, in a few words. It can be a button, where the notice is about something in sight.",
     words: "Why, and what comes of it.",
     actions: "A button, or a few, that answer it.",
-    isNews: "It comes after something that someone did, so it is read aloud."
+    look: "In a `box`, or `plain` where it is one of a list or already in a box."
   }
 })

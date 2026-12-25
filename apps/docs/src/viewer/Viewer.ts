@@ -6,8 +6,7 @@
  */
 import { Array, Option, Record, Schema, String } from "effect"
 import { Changes, none } from "../engine/changes.ts"
-import { Command, Mount, UiSchema } from "effect/ui"
-import type { View } from "effect/ui"
+import { Component, Mount, type Renderer, UiSchema, type View } from "effect/ui"
 import { Html, HtmlCommand, HtmlKeyboard } from "effect/ui/html"
 import { Arrangement, Doc, edge, Key, type Line, type LinkedCode, type Statement as Lines } from "../data/Doc.ts"
 import { lastOf } from "../data/lastOf.ts"
@@ -15,13 +14,14 @@ import { Turn } from "../run/Recording.ts"
 import { Button } from "../ui/Button.ts"
 import { Cable } from "../ui/Cable.ts"
 import { CodeToken, lineOf } from "../ui/Code.ts"
-import { CopyText } from "../ui/CopyText.ts"
-import { Icon, type IconName } from "../ui/Icon.ts"
+import { CopyButton } from "../ui/CopyButton.ts"
+import type { IconName } from "../ui/Icon.ts"
+import { IconButton } from "../ui/IconButton.ts"
 import { Segments } from "../ui/Segments.ts"
 import { FrameOf } from "./Camera.ts"
 import { ScrubNumbers, Steps } from "./Scrub.ts"
 import { endAt, type Handlers, Stage } from "./Stage.ts"
-import { itself, type Progress, type State, Statement, StatementRef } from "./Statements.ts"
+import { EndRef, itself, type Progress, type State, Statement, StatementRef } from "./Statements.ts"
 import {
   canvasIn,
   closeUp,
@@ -76,15 +76,17 @@ const Message = UiSchema.TaggedEnum({
   ClickedZoom: { times: Schema.Finite },
   ClickedFit: {},
   PickedLanguage: { language: Schema.String },
-  ClickedCopy: {},
   ClickedReset: {},
   ClickedRun: {},
   PickedArrangement: { arrangement: Schema.String },
   ClickedSave: {},
   Arrived: { travel: Schema.Int },
   Scrubbed: { steps: Steps },
-  /** Of what is chosen, to the canvas it is on, and from there to the canvas around that. */
-  SteppedOut: {},
+  /**
+   * Of what is chosen, to the canvas it is on, and from there to the canvas around that.
+   * What had the focus in the code of a node is gone then.
+   */
+  SteppedOut: { from: Schema.NullOr(Schema.String) },
   PressedNothing: {},
   Showed: {}
 })
@@ -93,7 +95,8 @@ type Message = typeof Message.Type
 const inCode = {
   onPick: (focus: Focus) => Message.Picked({ focus, on: "code" }),
   onPoint: (focus: Focus) => Message.Pointed({ focus }),
-  onLeave: Message.Left()
+  onLeave: Message.Left(),
+  onStepOut: (from: string) => Message.SteppedOut({ from })
 }
 const onCanvas = { ...inCode, onPick: (focus: Focus) => Message.Picked({ focus, on: "canvas" }) }
 
@@ -191,7 +194,11 @@ const Source = <M>(
   const isPointed = (node: string) =>
     pointed !== null &&
     (pointed.node === node || isIn(node, pointed.node) || Array.some(lit, (each) => each.node === node))
-  return h.pre.class("code linked").children(
+  return h.pre
+    .ref(CodeRef)
+    .class("code linked")
+    .attr("tabindex", "-1")
+    .children(
     h.code.children(
       Array.map(rowsOf(code, world), (row, index) => {
         if ("line" in row) {
@@ -244,13 +251,25 @@ const Source = <M>(
   )
 }
 
+/** The file has to wait for the nodes, or is being written. */
+const isBusy = ({ file, isArranging }: { readonly file?: string | undefined; readonly isArranging?: boolean | undefined }) =>
+  isArranging === true || file === "writing"
+
 const lens: ReadonlyArray<readonly [IconName, string, Message]> = [
   ["plus", "Closer", Message.ClickedZoom({ times: 1.5 })],
   ["minus", "Farther", Message.ClickedZoom({ times: 1 / 1.5 })],
   ["fit", "All of it", Message.ClickedFit()]
 ]
 
-const back = HtmlKeyboard.shortcuts([{ key: "Escape", message: Message.SteppedOut() }])
+const back = HtmlKeyboard.shortcuts([
+  { key: "Escape", message: Message.SteppedOut({ from: null }), whileTyping: true }
+])
+
+const CodeRef = Html.ref("ViewerCode", "pre")
+
+/** What had the focus is gone, and this is in its place. */
+const focus = <N extends HTMLElement>(ref: Renderer.Ref<N>) =>
+  HtmlCommand.focus(ref, () => Component.noop, { preventScroll: true })
 
 export const Viewer = Html.component({
   name: "Viewer",
@@ -347,12 +366,13 @@ export const Viewer = Html.component({
       },
       ClickedFit: () => to({ ...all, level: look.moved === null && look.chosen === null ? "" : look.level }),
       PressedNothing: () => (look.chosen === null ? $.model : to({ ...look, chosen: null })),
-      SteppedOut: () => {
+      SteppedOut: ({ from }) => {
         const above = Option.map(Array.last(pathTo(world, look.level)), ({ level }) => level.id)
-        return to({ ...all, level: look.chosen === null ? Option.getOrElse(above, () => "") : look.level })
+        const step = to({ ...all, level: look.chosen === null ? Option.getOrElse(above, () => "") : look.level })
+        return from === null ? step : step.run(focus(EndRef.at(from)))
       },
       PickedLanguage: ({ language }) => (isLanguage(language) ? $.evolve({ language }) : $.model),
-      ClickedReset: () => $.emit({ _tag: "RequestedReset" }),
+      ClickedReset: () => $.emit({ _tag: "RequestedReset" }).run(focus(CodeRef)),
       ClickedRun: () => $.emit({ _tag: "RequestedRun" }),
       PickedArrangement: ({ arrangement }) =>
         isArrangement(arrangement) ? $.emit({ _tag: "RequestedArrangement", arrangement }) : $.model,
@@ -362,8 +382,7 @@ export const Viewer = Html.component({
         const { input, node } = meant(world, { node: of.node, input: of.key })
         const step = isFirst ? pick({ node, input }) : $
         return input === undefined ? $.model : step.emit({ _tag: "RequestedSteps", of: { node, key: input }, by })
-      },
-      ClickedCopy: () => $.run(CopyText.make({ text: $.props.doc.code[$.model.language].source }).pipe(Command.asNoop))
+      }
     })
   },
   view: (h, { arrived, language, pointed: own, started }) => {
@@ -419,14 +438,13 @@ export const Viewer = Html.component({
                 .class("source-actions")
                 .children(
                   !Record.isEmptyRecord(yours) &&
-                    Button(h, { look: "quiet", small: true, onPress: Message.ClickedReset() }).children(
-                      Icon(h, "undo"),
+                    Button(h, { look: "quiet", small: true, icon: "undo", onPress: Message.ClickedReset() }).children(
                       "Undo all changes"
                     ),
-                  Button(h, { look: "quiet", small: true, onPress: Message.ClickedCopy() }).children(
-                    Icon(h, h.isRunning(CopyText) ? "check" : "copy"),
-                    h.isRunning(CopyText) ? "Copied" : "Copy"
-                  )
+                  CopyButton(h, {
+                    key: "copy",
+                    props: { text: code.source, name: "Copy", look: "quiet", small: true }
+                  })
                 )
             ),
             Source(h, code, world, {
@@ -476,11 +494,15 @@ export const Viewer = Html.component({
                   ],
                   onPick: (value) => Message.PickedArrangement({ arrangement: value })
                 }),
-                h.button
+                Button(h, {
+                  look: "quiet",
+                  small: true,
+                  icon: "save",
+                  busy: isBusy(h.props),
+                  onPress: Message.ClickedSave()
+                })
                   .class("places-save")
-                  .attrs({ type: "button", disabled: isArranging || file === "writing" ? "" : undefined })
-                  .on("click", Message.ClickedSave())
-                  .children(Icon(h, "save"), "Save it like this"),
+                  .children("Save it like this"),
                 h.p
                   .attr("role", "status")
                   .children(
@@ -489,7 +511,7 @@ export const Viewer = Html.component({
                       : file === "writing"
                         ? "Writing the file"
                         : file === "refused"
-                          ? "The file can’t have these values"
+                          ? "The file couldn’t be written"
                           : ""
                   )
               ),
@@ -515,11 +537,7 @@ export const Viewer = Html.component({
             .attrs({ role: "group", "aria-label": "Zoom" })
             .children(
               Array.map(lens, ([icon, name, message]) =>
-                h.button
-                  .key(icon)
-                  .attrs({ type: "button", "aria-label": name, title: name })
-                  .on("click", message)
-                  .children(Icon(h, icon))
+                IconButton(h, { icon, name, onPress: message }).key(icon)
               )
             ),
           h.slots.strip

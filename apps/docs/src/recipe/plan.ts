@@ -1,8 +1,8 @@
 /** A run of a recipe with what you set in it: where it goes, and how the page's stand-in for ComfyUI is to play it. */
-import { Array, Number, Option, Order } from "effect"
+import { Array, Number, Option, Order, Record } from "effect"
 import { fitOf, type Gpu } from "../data/Gpus.ts"
 import type { RecipePage } from "../data/RecipePage.ts"
-import { type Changes, none } from "../engine/changes.ts"
+import type { Changes } from "../engine/changes.ts"
 import { subjectOf } from "../estimate/settings.ts"
 import type { Plan, Subject } from "../run/Heard.ts"
 import { rateOf, type Recording } from "../run/Recording.ts"
@@ -63,7 +63,7 @@ export const planOf = ({
   result,
   setup
 }: {
-  readonly page: RecipePage
+  readonly page: { readonly recipe: Pick<RecipePage["recipe"], "task"> }
   readonly setup: Setup
   readonly changes: Changes
   readonly recording: Recording
@@ -80,7 +80,7 @@ export const planOf = ({
   picture: pictureOf(result),
   // One that someone opened can come without a picture, and then there is nothing else to show.
   paint:
-    recipe.task !== "image" || (changes === none && pictureOf(result) !== null)
+    recipe.task !== "image" || (Record.isEmptyRecord(changes) && pictureOf(result) !== null)
       ? null
       : Option.getOrNull(paintingOf(setup, pictureOf(result) === null)),
   fails: failureOf(setup, recording, gpu)

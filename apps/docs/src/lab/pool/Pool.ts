@@ -19,11 +19,13 @@ import { machines, orders } from "./order.ts"
 import { Record } from "./Record.ts"
 import { MovePoolCable, poolLayer, RunPool } from "./RunPool.ts"
 import { Router, Seen } from "./Seen.ts"
-import { isDone, lastOf, loadsIn, lostIn, memoryOf, type Story, storyOf, underWay } from "./story.ts"
+import { isDone, lastOf, memoryOf, storyOf } from "./story.ts"
+import { resultOf, statusOf } from "./words.ts"
 
 const Message = UiSchema.TaggedEnum({
   ClickedRun: {},
   Saw: { seen: Seen },
+  Failed: { problem: Schema.String },
   Ticked: { delta: Schema.Finite },
   ChoseRouter: { router: Schema.String },
   ClickedCable: { server: Schema.Int },
@@ -42,13 +44,6 @@ const settles = 700
 
 const label = "What each server did, and when"
 
-const seconds = (milliseconds: number): string => `${(milliseconds / 1000).toFixed(1)} s`
-
-const resultOf = (story: Story): string => {
-  const lost = lostIn(story)
-  return `${seconds(lastOf(story))}, with ${loadsIn(story)} model loads${lost > 0 ? ` and a server lost for ${seconds(lost)}` : ""}`
-}
-
 const share = (each: number, of: number): string => `${((each / of) * 100).toFixed(3)}%`
 
 /** Where a box of the drawing is on the page, which shows the drawing at any size. */
@@ -63,30 +58,6 @@ const over = (form: Form, { height, width, x, y }: Box) => {
   }
 }
 
-/** The servers that can't be reached, as a sentence names them. */
-const lostNames = (cables: ReadonlyArray<boolean>): ReadonlyArray<string> =>
-  Array.getSomes(
-    Array.map(machines, ({ name }, server) =>
-      Option.contains(Array.get(cables, server), false) ? Option.some(name) : Option.none()
-    )
-  )
-
-const statusOf = (story: Story, cables: ReadonlyArray<boolean>, isRunning: boolean): string => {
-  const lost = lostNames(cables)
-  const names = Array.join(lost, " and ")
-  if (!isRunning) {
-    return ""
-  }
-  if (lost.length === 0) {
-    return "Pull a cable while it runs."
-  }
-  const waiting = underWay(story).length
-  const isStuck = Array.every(story.asked, (asked) => Option.isSome(asked)) && waiting <= 2 * lost.length
-  return isStuck
-    ? `${Option.getOrElse(Array.get(["No picture is", "One picture is", "Two pictures are"], waiting), () => `${waiting} pictures are`)} left with ${names}. Plug it back in to get ${waiting === 1 ? "it" : "them"}.`
-    : `New prompts keep away from ${names}. What it had already, it goes on with.`
-}
-
 export const PoolNoDeps = Html.component({
   name: "Pool",
   props: Schema.Struct({ runs: Record, codes: Schema.Struct({ load: Code, model: Code }) }),
@@ -96,6 +67,8 @@ export const PoolNoDeps = Html.component({
     runs: Record,
     /** The run that is on, and how long it has been. */
     live: Schema.optional(Schema.Struct({ seen: Schema.Array(Seen), now: Schema.Finite })),
+    /** Why the last run ended without all pictures. */
+    problem: Schema.optional(Schema.String),
     cables: Schema.Array(Schema.Boolean),
     /** Changes with what is shown when nothing runs. */
     version: Schema.Int,
@@ -114,13 +87,19 @@ export const PoolNoDeps = Html.component({
   }),
   update: {
     ClickedRun: ($) =>
-      $.evolve({ live: { seen: [], now: 0 } }).run(
-        RunPool.make({ router: $.model.router }).pipe(Command.map((seen) => Message.Saw({ seen })))
+      $.evolve({ live: { seen: [], now: 0 }, problem: undefined }).run(
+        RunPool.make({ router: $.model.router }).pipe(
+          Command.match({
+            onSuccess: (seen) => Message.Saw({ seen }),
+            onFailure: ({ message: problem }) => Message.Failed({ problem })
+          })
+        )
       ),
     Saw: ($, { seen }) =>
       $.model.live === undefined
         ? $.model
         : $.evolve({ live: { seen: [...$.model.live.seen, seen], now: Math.max($.model.live.now, seen.at) } }),
+    Failed: ($, { problem }) => $.evolve({ live: undefined, problem, version: $.model.version + 1 }),
     Ticked: ($, { delta }) => {
       const { live, router, runs, version } = $.model
       if (live === undefined || live.seen.length === 0) {
@@ -134,7 +113,7 @@ export const PoolNoDeps = Html.component({
     },
     ChoseRouter: ($, { router }) =>
       isRouter(router)
-        ? $.evolve({ router, live: undefined, version: $.model.version + 1 }).run(Command.interrupt(RunPool))
+        ? $.evolve({ router, live: undefined, problem: undefined, version: $.model.version + 1 }).run(Command.interrupt(RunPool))
         : $.model,
     ClickedCable: ($, { server }) => {
       const isIn = !Option.getOrElse(Array.get($.model.cables, server), () => true)
@@ -151,7 +130,7 @@ export const PoolNoDeps = Html.component({
     HtmlSubscription.onMediaQuery("(prefers-reduced-motion: reduce)", (isStill) => Message.AskedForLess({ isStill })),
     model.live !== undefined && HtmlSubscription.onAnimationFrame((delta) => Message.Ticked({ delta }))
   ],
-  view: (h, { cables, form: seenForm, isStill, live, router, runs, version }) => {
+  view: (h, { cables, form: seenForm, isStill, live, problem, router, runs, version }) => {
     const { codes } = h.props
     const story = storyOf(live?.seen ?? runs[router])
     const moment: Moment = {
@@ -234,7 +213,7 @@ export const PoolNoDeps = Html.component({
               Button(h, { look: isRunning ? "outline" : "solid", onPress: Message.ClickedRun() }).children(
                 isRunning ? "Start over" : "Run it"
               ),
-              h.p.attr("role", "status").children(statusOf(story, cables, isRunning))
+              h.p.attr("role", "status").children(problem ?? (live !== undefined && statusOf(story, cables, live.now)))
             )
         ),
         Sample(h, { key: router, props: { code: codes[router] } })

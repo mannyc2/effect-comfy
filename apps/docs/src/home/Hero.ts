@@ -6,7 +6,7 @@ import { shellLines } from "../engine/shell.ts"
 import { Composer } from "../workbench/Composer.ts"
 import { makeWorkbench } from "../workbench/Workbench.ts"
 
-const install = "npm install effect-comfy effect"
+const install = "npm install effect-comfy effect @effect/platform-node"
 
 export const Hero = makeWorkbench({
   name: "Hero",
@@ -24,7 +24,7 @@ export const Hero = makeWorkbench({
         h.div
           .class("hero-start")
           .children(
-            ButtonLink(h, { href: DocsRoute.Guides.href() }).children("Get started"),
+            ButtonLink(h, { href: DocsRoute.Guide.href({ params: { id: "get-started" } }) }).children("Get started"),
             Sample(h, { key: "install", props: { code: { source: install, lines: shellLines(install) } } })
           ),
         Composer(h, bench)

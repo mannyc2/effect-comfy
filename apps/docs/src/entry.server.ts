@@ -9,6 +9,7 @@ import { document } from "virtual:effect/ui/document"
 import { App } from "./App.ts"
 import * as Machine from "./app/Machine.ts"
 import * as Prepare from "./app/Prepare.ts"
+import { statusOf } from "./app/statusOf.ts"
 import { Comfys } from "./comfy/Comfys.ts"
 import { GetLacking } from "./comfy/Lacking.ts"
 import * as Reach from "./comfy/Reach.ts"
@@ -43,7 +44,8 @@ const PagesFiles = Layer.effect(
   })
 ).pipe(Layer.provide(NodeServices.layer))
 
-export default layerHttp(App, { routes: DocsRoute, document, budget: "10 seconds" }).pipe(
+// The build renders all pages at once, so each takes as long as all of them.
+export default layerHttp(App, { routes: DocsRoute, document, budget: "10 minutes", status: statusOf }).pipe(
   Layer.provide([
     Layer.mergeAll(
       engineLayer,
@@ -76,13 +78,11 @@ const paths = [
   "/",
   "/workflows",
   "/workflows/yours",
-  ...Array.map(
-    Array.filter(recipes, ({ coded }) => coded),
-    ({ id }) => DocsRoute.Recipe.href({ params: { id } })
-  ),
+  ...Array.map(recipes, ({ id }) => DocsRoute.Recipe.href({ params: { id } })),
   ...guidePaths,
   ...referencePaths(index),
   DocsRoute.Design.href(),
+  DocsRoute.Licences.href(),
   ...toolPaths,
   ...Array.map(nodes.entries, ({ name }) => DocsRoute.ToolNode.href({ params: { name } })),
   "/404"

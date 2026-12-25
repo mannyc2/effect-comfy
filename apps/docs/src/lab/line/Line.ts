@@ -20,6 +20,7 @@ import { type Story, storyOf } from "./story.ts"
 const Message = UiSchema.TaggedEnum({
   ClickedRun: {},
   Saw: { seen: Seen, drawings: Schema.optional(Drawings) },
+  Failed: { problem: Schema.String },
   ClickedCable: {},
   MovedPlug: { isIn: Schema.Boolean }
 })
@@ -36,25 +37,29 @@ const Screen = <M>(h: Html.H<M>, { isWhole, share }: { readonly isWhole: boolean
 
 const shareOf = (step: number, of: number): number => (of === 0 ? 0 : step / of)
 
-const programSays = (story: Story, isIn: boolean): string =>
+const programSays = (story: Story, isIn: boolean, isRunning: boolean): string =>
   Option.isSome(story.picture)
     ? "Has the picture"
-    : story.heard === 0
-      ? isIn
-        ? "Asks for a picture"
-        : "Gets no answer"
-      : isIn && story.isBack
-        ? `Step ${story.heard} of ${story.of}`
-        : `No word since step ${story.heard}`
+    : !isRunning
+      ? "Gave up"
+      : story.heard === 0
+        ? isIn
+          ? "Asks for a picture"
+          : "Gets no answer"
+        : isIn && story.isBack
+          ? `Step ${story.heard} of ${story.of}`
+          : `No word since step ${story.heard}`
 
 const comfySays = ({ isDone, of, reached, taken }: Story): string =>
   isDone
     ? taken === 1
       ? "Done. It ran once."
       : `Done. It ran ${taken} times.`
-    : reached === 0
-      ? "Loads the model"
-      : `Step ${reached} of ${of}`
+    : taken === 0
+      ? "Has nothing to do"
+      : reached === 0
+        ? "Loads the model"
+        : `Step ${reached} of ${of}`
 
 export const LineNoDeps = Html.component({
   name: "Line",
@@ -64,26 +69,38 @@ export const LineNoDeps = Html.component({
     drawings: Drawings,
     /** How often the record was drawn. */
     version: Schema.Int,
-    isIn: Schema.Boolean
+    isIn: Schema.Boolean,
+    /** Why the last run ended without the picture. */
+    problem: Schema.NullOr(Schema.String)
   }),
   message: Message
 }).make({
-  init: ({ props }) => ({ seen: props.seen, drawings: props.drawings, version: 0, isIn: true }),
+  init: ({ props }) => ({ seen: props.seen, drawings: props.drawings, version: 0, isIn: true, problem: null }),
   update: ($, message) =>
     Message.match(message, {
-      ClickedRun: () => $.evolve({ seen: [] }).run(RunLine.make().pipe(Command.map((step) => Message.Saw(step)))),
+      ClickedRun: () =>
+        $.evolve({ problem: null }).run(
+          RunLine.make().pipe(
+            Command.match({
+              onSuccess: (step) => Message.Saw(step),
+              onFailure: ({ message: problem }) => Message.Failed({ problem })
+            })
+          )
+        ),
       Saw: ({ drawings, seen }) =>
         $.evolve({
-          seen: Array.append($.model.seen, seen),
+          // Until the next run begins, what there is to see is of the last one.
+          seen: Seen.guards.Began(seen) ? [seen] : Array.append($.model.seen, seen),
           ...(drawings !== undefined && { drawings, version: (version: number) => version + 1 })
         }),
+      Failed: ({ problem }) => $.evolve({ problem }),
       ClickedCable: () => {
         const isIn = !$.model.isIn
         return $.evolve({ isIn }).run(MoveCable.make({ isIn }).pipe(Command.asNoop))
       },
       MovedPlug: ({ isIn }) => $.evolve({ isIn }).run(MoveCable.make({ isIn }).pipe(Command.asNoop))
     }),
-  view: (h, { drawings, isIn, seen, version }) => {
+  view: (h, { drawings, isIn, problem, seen, version }) => {
     const story = storyOf(seen)
     const isRunning = h.isRunning(RunLine)
     const isOver = !isRunning && Option.isSome(story.picture)
@@ -114,7 +131,7 @@ export const LineNoDeps = Html.component({
         h.p
           .class("lost-outcome")
           .attr("role", "status")
-          .children(isOver && version > 0 && outcome(story))
+          .children(problem ?? (isOver && version > 0 && outcome(story)))
       ),
       h.div
         .class("lost-stage")
@@ -123,7 +140,7 @@ export const LineNoDeps = Html.component({
           h.div
             .class("lost-device", isRunning && !isIn && "is-cut")
             .children(
-              h.p.class("lost-says").children(h.strong("Your program"), h.span.children(programSays(story, isIn))),
+              h.p.class("lost-says").children(h.strong("Your program"), h.span.children(programSays(story, isIn, isRunning))),
               Screen(h, { isWhole: Option.isSome(story.picture), share: shareOf(story.heard, story.of) }),
               h.span.class("lost-port").attr("data-port", "near")
             ),
@@ -137,7 +154,12 @@ export const LineNoDeps = Html.component({
           Rope(h, { isIn, ...story.traffic, onMoved: (isPlugged) => Message.MovedPlug({ isIn: isPlugged }) })
         ),
       Sides("wide"),
-      Sides("narrow")
+      Sides("narrow"),
+      h.p
+        .class("honest")
+        .children(
+          "ComfyUI and the cable are pretend ones. The program is the real library, set to connect again every half second. By default it waits longer each time, up to about 5 seconds."
+        )
     )
   }
 })

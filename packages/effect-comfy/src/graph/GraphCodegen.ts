@@ -20,15 +20,16 @@
  * The module makes the same workflow, up to the nodes' ids, which
  * `Graph.compile` numbers from 1, each node after those it reads: the same
  * classes, inputs and titles. A value equal to its input's default is left out,
- * as the class sends the default, unless `writeDefault` asks for it. A node is written as a call of its class only
- * when the class takes and sends exactly what the node holds. Otherwise it is
- * written with `Graph.unchecked("Class", { ... })`, which checks nothing, under
- * a comment saying why (`Generated.unchecked` lists them): a class the specs
- * lack, an input the class does not declare, a value or link its type does not
- * take, a required input left out, and, since the class would send the default,
- * an input with a default the node itself leaves out, unless `omitDefaults` is
- * set. A node's other keys (`_meta` besides its title) are not kept, and a
- * node without a title gets its class's.
+ * as the class sends the default, unless `keepDefault` asks for it. A node is
+ * written as a call of its class only when the class takes and sends exactly
+ * what the node holds. Otherwise it is written with
+ * `Graph.unchecked("Class", { ... })`, which checks nothing, under a comment
+ * saying why (`Generated.unchecked` lists them): a class the specs lack, an
+ * input the class does not declare, a value or link its type does not take, a
+ * required input left out, and, since the class would send the default, an input
+ * with a default the node itself leaves out, unless `omitDefaults` is set. A
+ * node's other keys (`_meta` besides its title) are not kept, and a node without
+ * a title gets its class's.
  *
  * The module exports what `Graph.compile` returns: the workflow, and the ids of
  * the nodes it was given by name (`ids`), to find a run's results. Those are
@@ -114,8 +115,13 @@ export interface Options {
    * Which inputs to write although they hold their default, by the node's id
    * and the input's key. Without it none is, as the class sends its defaults.
    */
-  readonly writeDefault?: ((nodeId: string, input: string) => boolean) | undefined
-  /** How many columns a line has before the formatter breaks it. Defaults to 120. */
+  readonly keepDefault?: ((nodeId: string, input: string) => boolean) | undefined
+  /**
+   * How many columns a line has before the formatter breaks it. Defaults to
+   * 120. Fewer can change names too: a node whose outputs have no room for a
+   * name each (`const [model, clip, vae] = ...`) gets one name, and its outputs
+   * are read from that (`loader.VAE`).
+   */
   readonly width?: number | undefined
 }
 
@@ -160,8 +166,10 @@ export interface NameSpan extends Span {
  * Where the code has one of a node's inputs. `key` is what the workflow calls
  * it, such as `steps` or `loras.0.strength`. The span is the whole property,
  * `steps: 20`, and `value` its value, which is the same span for a property
- * written as its name alone and for an item of a list. An input of a dynamic
- * one stands inside it.
+ * written as its name alone and for an item of a list. The inputs that a
+ * DynamicCombo's option adds stand inside the DynamicCombo's own span. The list
+ * of an Autogrow's copies, or of a DynamicGroup's rows, is no input of the
+ * workflow, so only what is in it has spans.
  *
  * @since 0.0.8
  * @category models
@@ -742,7 +750,7 @@ interface Reading {
   readonly inputs: Readonly<Record<string, unknown>>
   readonly source: (link: Link) => Source
   readonly omitDefaults: boolean
-  readonly writeDefault: (input: string) => boolean
+  readonly keepDefault: (input: string) => boolean
 }
 
 // The properties written for some inputs, and the workflow's keys they read.
@@ -847,7 +855,7 @@ const readValue = (slot: InputSlot, key: string, reading: Reading): Result.Resul
     onNone: () => leftOut(slot, key, reading),
     onSome: (value) =>
       Result.map(given(slot.spec, key, value, reading), (layout): Read => ({
-        properties: value === sentDefault(slot) && !reading.writeDefault(key) ? [] : [entry(slot.name, layout)],
+        properties: value === sentDefault(slot) && !reading.keepDefault(key) ? [] : [entry(slot.name, layout)],
         used: [key]
       }))
   })
@@ -1036,13 +1044,15 @@ const readNode = (spec: NodeSpec, reading: Reading): Result.Result<ReadonlyArray
 const { code, docComment } = Codegen
 
 // One node's statement. `binding` is what it declares: the node's name, or
-// those of its outputs. `call` is the function it calls, and `classType` the
-// class's name when it is called with it, as `Graph.unchecked` is.
+// those of its outputs. It calls `member` of `object` (`.VAEDecode` of `Nodes`),
+// and `classType` is the class's name when it is called with it, as
+// `Graph.unchecked` is.
 interface Statement {
   readonly nodeId: string
   readonly comment: Option.Option<string>
   readonly binding: Binding
-  readonly call: Codegen.Fragment
+  readonly object: Codegen.Fragment
+  readonly member: string
   readonly classType: Option.Option<string>
   readonly properties: ReadonlyArray<Entry>
   readonly title: Option.Option<string>
@@ -1074,56 +1084,69 @@ const nameSpans = (binding: Binding, start: number): ReadonlyArray<NameSpan> =>
 
 const declares = "const "
 
-// A statement as the formatter lays out a call: on one line when it fits; else,
-// when the inputs are the last argument, those broken after what comes before
-// them; else an argument a line, since the formatter breaks an object that is
-// not the last argument only with the others. A call whose first line has no room
-// after the name of its node goes on the next one.
-const statementPiece = (statement: Statement, call: string, width: number): Piece => {
-  const declared = `${declares}${bindingCode(statement.binding)} =`
+// What a statement has before its arguments, `const image = Nodes.VAEDecode`.
+// `column` is where its last line ends, and `indent` how far that is indented.
+interface Head {
+  readonly text: string
+  readonly column: number
+  readonly indent: number
+}
+
+// When it and the parenthesis have no room on a line, the formatter breaks a call
+// with arguments inside the brackets around its class's name, if it has those,
+// and any other call after the `=`.
+const statementHead = ({ binding, member }: Statement, object: string, hasArguments: boolean, width: number): Head => {
+  const declared = `${declares}${bindingCode(binding)} =`
+  const line = `${declared} ${object}${member}`
+  if (textWidth(line) + (hasArguments ? 1 : 2) <= width) {
+    return { text: line, column: textWidth(line), indent: 0 }
+  }
+  if (hasArguments && String.startsWith(member, "[")) {
+    return { text: `${declared} ${object}[\n  ${String.slice(member, 1, -1)}\n]`, column: 1, indent: 0 }
+  }
+  const moved = `  ${object}${member}`
+  return { text: `${declared}\n${moved}`, column: textWidth(moved), indent: 2 }
+}
+
+// A statement as the formatter lays out a call: its arguments on one line when
+// they fit; else, when the inputs are the last argument, those broken after what
+// comes before them; else an argument a line, since the formatter breaks an
+// object that is not the last argument only with the others.
+const statementPiece = (statement: Statement, object: string, width: number): Piece => {
   const inputs = entries(statement.properties)
   const leading = Option.toArray(Option.map(statement.classType, (classType) => stringAtom(classType)))
   const title = Option.toArray(Option.map(statement.title, (text) => stringAtom(text)))
   // `{}` only holds the place before a title.
   const hasInputs = Array.isReadonlyArrayNonEmpty(statement.properties) || Array.isReadonlyArrayNonEmpty(title)
   const args: ReadonlyArray<Layout> = [...leading, ...(hasInputs ? [inputs] : []), ...title]
-  const canBeFlat = !Array.some(args, (arg) => alwaysBreaks(arg))
   const line = concat([
-    plain(`${call}(`),
+    plain("("),
     joined(
       Array.map(args, (arg) => flat(arg)),
       ", "
     ),
     plain(")")
   ])
-  if (canBeFlat && textWidth(declared) + 1 + textWidth(line.text) <= width) {
-    return concat([plain(`${declared} `), line])
+  const hasArguments = Array.isReadonlyArrayNonEmpty(args)
+  const { column, indent, text } = statementHead(statement, object, hasArguments, width)
+  const canBeFlat = !Array.some(args, (arg) => alwaysBreaks(arg))
+  if (!hasArguments || (canBeFlat && column + textWidth(line.text) <= width)) {
+    return concat([plain(text), line])
   }
-  const endsInInputs = !Array.isReadonlyArrayNonEmpty(title) && !isUnbreakable(inputs)
-  const before = `${call}(${Array.join(
+  const before = `(${Array.join(
     Array.map(leading, (arg) => `${arg.text}, `),
     ""
   )}`
-  const hasArguments = Array.isReadonlyArrayNonEmpty(args)
-  const isMoved =
-    !hasArguments ||
-    (Binding.$is("Whole")(statement.binding) && textWidth(declared) + 1 + textWidth(`${call}(`) > width)
-  const indent = isMoved ? 2 : 0
-  const start = plain(isMoved ? `${declared}\n  ` : `${declared} `)
-  if (!hasArguments || (isMoved && canBeFlat && indent + textWidth(line.text) <= width)) {
-    return concat([start, line])
-  }
-  const column = isMoved ? indent : textWidth(declared) + 1
+  const endsInInputs = !Array.isReadonlyArrayNonEmpty(title) && !isUnbreakable(inputs)
   if (endsInInputs && column + textWidth(before) + 1 <= width) {
-    return concat([start, plain(before), broken(inputs, indent, width), plain(")")])
+    return concat([plain(`${text}${before}`), broken(inputs, indent, width), plain(")")])
   }
   const inner = indent + 2
   const lines = Array.map(args, (arg, index) =>
     render(arg, { width, column: inner, indent: inner, after: index < args.length - 1 ? 1 : 0 })
   )
   return concat([
-    start,
-    plain(`${call}(\n${spaces(inner)}`),
+    plain(`${text}(\n${spaces(inner)}`),
     joined(lines, `,\n${spaces(inner)}`),
     plain(`\n${spaces(indent)})`)
   ])
@@ -1141,7 +1164,7 @@ const statementCode = (statement: Statement, width: number, wrote: (node: NodeSp
           ""
         )
     })
-    const { inputs, text } = statementPiece(statement, renderFragment(statement.call), width)
+    const { inputs, text } = statementPiece(statement, renderFragment(statement.object), width)
     wrote(
       movedNode(
         {
@@ -1309,7 +1332,7 @@ const write = (
             inputs: node.inputs,
             source: (link) => source(link),
             omitDefaults: options.omitDefaults === true,
-            writeDefault: (input) => options.writeDefault?.(id, input) === true
+            keepDefault: (input) => options.keepDefault?.(id, input) === true
           }),
           (properties) => ({ spec: known, properties })
         )
@@ -1325,7 +1348,8 @@ const write = (
         nodeId: id,
         comment: Option.some(read.failure),
         binding: Binding.Whole({ name }),
-        call: code`${graphImport}.unchecked`,
+        object: graphImport,
+        member: ".unchecked",
         classType: Option.some(node.class_type),
         properties: givenAsIs(node, (link) => source(link)),
         title: Option.filter(title, (text) => text !== node.class_type)
@@ -1361,7 +1385,8 @@ const write = (
       nodeId: id,
       comment: Option.none(),
       binding: Option.isSome(bases) ? Binding.Outputs({ names }) : Binding.Whole({ name: whole }),
-      call: code`${nodesImport}${reach}`,
+      object: nodesImport,
+      member: reach,
       classType: Option.none(),
       properties,
       title: Option.filter(title, (text) => text !== known.displayName)

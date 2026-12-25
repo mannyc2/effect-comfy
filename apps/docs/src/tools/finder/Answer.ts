@@ -29,13 +29,13 @@ export const Answer = <M>(
   const { length: count } = templates
   if (count === 0) {
     const though = direct === 0 ? "" : `, though ${direct === 1 ? "one node does" : `${direct} nodes do`} it at once`
-    return h.p.key("none").children(`No template goes from ${from} to ${to}${though}.`)
+    return h.p.key("none").children(`No workflow here goes from ${from} to ${to}${though}.`)
   }
   const does = Option.isSome(way)
     ? `${count === 1 ? "goes" : "go"} this way`
     : `${count === 1 ? "gets" : "get"} from ${from} to ${to}`
   return [
-    h.p.key("words").children(`${count === 1 ? "One template" : `${count} templates`} ${does}`),
+    h.p.key("words").children(`${count === 1 ? "One workflow" : `${count} workflows`} here ${does}`),
     Seen(h, Array.take(templates, 8))
   ]
 }

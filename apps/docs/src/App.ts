@@ -1,5 +1,5 @@
 import { Array, Schema } from "effect"
-import { Command, Head, Router, UiSchema } from "effect/ui"
+import { Command, Component, Head, Router, UiSchema } from "effect/ui"
 import { Html, HtmlHead } from "effect/ui/html"
 import { loading } from "./app/Loading.ts"
 import { MarkLeaving } from "./app/Leaving.ts"
@@ -42,6 +42,7 @@ const sectionOf = DocsRoute.match({
   ToolNodes: () => "tools",
   ToolNode: () => "tools",
   Design: () => "",
+  Licences: () => "",
   NotFound: () => ""
 })
 
@@ -60,6 +61,8 @@ const sections = [
   { name: "guides", title: "Guides", href: () => DocsRoute.Guides.href() },
   { name: "reference", title: "Reference", href: () => DocsRoute.Reference.href() }
 ]
+
+const Licences = Component.lazy("Licences", () => import("./pages/Licences.ts").then((module) => module.Licences))
 
 export const App = Html.component({
   name: "App",
@@ -180,6 +183,8 @@ export const App = Html.component({
                 fallback: loading(h, DocsRoute.print(route))
               }),
             Design: () => Design(h, { key: DocsRoute.printPath(route), fallback: loading(h, DocsRoute.print(route)) }),
+            Licences: () =>
+              Licences(h, { key: DocsRoute.printPath(route), fallback: loading(h, DocsRoute.print(route)) }),
             NotFound: () =>
               h.div
                 .class("page")
@@ -202,6 +207,7 @@ export const App = Html.component({
             h.ul.children(
               h.li(h.a.attr("href", "/llms.txt").children("llms.txt")),
               h.li(h.a.attr("href", DocsRoute.Design.href()).children("Design")),
+              h.li(h.a.attr("href", DocsRoute.Licences.href()).children("Licenses")),
               h.li(h.a.attr("href", "https://github.com/mannyc2/effect-comfy").children("GitHub")),
               h.li(h.a.attr("href", "https://www.npmjs.com/package/effect-comfy").children("npm"))
             )

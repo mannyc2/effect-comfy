@@ -56,7 +56,7 @@ export const TabsDemo = demo<Parameters<typeof Tabs>[1]>({
     name: "What the names are, for those who hear the page.",
     value: "The one that is open.",
     tabs: "Each with its value, its name and what is behind it. A note tells one from the others in a `column`.",
-    look: "Names in a `bar`, in a `box` with what is open, or in a `column` beside it.",
+    look: "Names in a `bar`, in a `box` with what is open, or in a `column` beside it. A page without room for a column takes a `bar`.",
     end: "What goes at the end of the names, such as a `CopyButton`.",
     onPick: "The message for the one that was opened."
   },

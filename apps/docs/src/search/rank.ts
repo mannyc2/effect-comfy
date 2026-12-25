@@ -12,9 +12,9 @@ export interface Findable {
   readonly isWhole?: boolean | undefined
 }
 
-/** The words that someone typed. */
+/** The words that someone typed. `get-queue` is two of them, as `get queue` is. */
 export const wordsOf = (typed: string): ReadonlyArray<string> =>
-  Array.filter(String.split(String.toLowerCase(typed), /\s+/), (word) => word !== "")
+  Array.filter(String.split(String.toLowerCase(typed), /[\s-]+/), (word) => word !== "")
 
 // Where a word starts inside a name: after a sign, and at a capital after a small letter.
 const starts = (title: string): ReadonlyArray<number> =>
@@ -25,6 +25,18 @@ const starts = (title: string): ReadonlyArray<number> =>
       ? [at]
       : []
   )
+
+/** The word begins the text, but for two letters beside each other that are the wrong way around. */
+const isSwapped = (text: string, word: string): boolean => {
+  const at = Array.findFirstIndex(Array.fromIterable(word), (letter, index) => letter !== text[index])
+  return Option.exists(
+    at,
+    (index) =>
+      word[index] === text[index + 1] &&
+      word[index + 1] === text[index] &&
+      String.startsWith(text, String.slice(word, index + 2), index + 2)
+  )
+}
 
 const isInOrder = (text: string, wanted: string): boolean => {
   let at = 0
@@ -40,7 +52,7 @@ const hasStart = (text: string, word: string): boolean =>
   Array.some(String.split(String.toLowerCase(text), /[^\p{L}\p{N}]+/u), (each) => String.startsWith(each, word))
 
 /** What each way to match counts, the best first. Between them goes how much of the title is left. */
-const ways = { same: 0, start: 1, wordStart: 2, initials: 3, inside: 4, words: 5, says: 6, letters: 7 } as const
+const ways = { same: 0, start: 1, wordStart: 2, initials: 3, inside: 4, words: 5, says: 6, swapped: 7, letters: 8 } as const
 
 const wayOf = (word: string, { own, says = "", title, words = "" }: Findable): Option.Option<number> => {
   const lower = String.toLowerCase(title)
@@ -70,6 +82,9 @@ const wayOf = (word: string, { own, says = "", title, words = "" }: Findable): O
   }
   if (word.length > 2 && hasStart(says, word)) {
     return Option.some(ways.says)
+  }
+  if (word.length > 3 && Array.some(places, (at) => isSwapped(String.slice(lower, at), word))) {
+    return Option.some(ways.swapped)
   }
   // Letters by themselves say something only when most of the name is there.
   return word.length > 3 && word.length * 3 > title.length && isInOrder(lower, word)

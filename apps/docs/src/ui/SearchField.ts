@@ -35,6 +35,8 @@ export const SearchField = <M>(
       h.button
         .class("search-clear")
         .attrs({ type: "button", "aria-label": "Empty the field", tabindex: "-1" })
+        // The cross goes away with the press, so the focus stays in the field.
+        .on("mousedown", () => undefined, { preventDefault: "always" })
         .on("click", onType(""))
         .children(Icon(h, "close"))
   )

@@ -1,6 +1,6 @@
 /** The workflows that someone opened here. They stay in their browser, and go nowhere else. */
 import { IndexedDb, IndexedDbDatabase, IndexedDbTable, IndexedDbVersion } from "@effect/platform-browser"
-import { Array, Context, Effect, Layer, Option, Order, Ref, Schema } from "effect"
+import { Array, Context, Effect, Layer, Option, Order, Record, Ref, Schema } from "effect"
 import { Card } from "../data/Opened.ts"
 import type { Placements } from "../data/Placements.ts"
 import { Given } from "./Opening.ts"
@@ -21,7 +21,20 @@ export class Shelf extends Context.Service<
 /** The oldest one makes room for a new one. */
 const most = 60
 
-class Cards extends IndexedDbTable.make({ name: "cards", schema: Card, keyPath: "id", indexes: { at: "at" } }) {}
+const { Unknown } = Schema
+
+/** A card as the browser has it, which an older version of the site can have written. */
+const KeptCard = Schema.Struct({
+  ...Record.map(Card.fields, () => Schema.optionalKey(Unknown)),
+  id: Schema.String,
+  at: Schema.Finite
+})
+
+/** The cards that this version of the site can read. */
+export const readable = (kept: ReadonlyArray<typeof KeptCard.Type>): ReadonlyArray<Card> =>
+  Array.getSomes(Array.map(kept, (each) => Schema.decodeUnknownOption(Card)(each)))
+
+class Cards extends IndexedDbTable.make({ name: "cards", schema: KeptCard, keyPath: "id", indexes: { at: "at" } }) {}
 class Files extends IndexedDbTable.make({
   name: "files",
   schema: Schema.Struct({ id: Schema.String, ...Given.fields }),
@@ -48,7 +61,10 @@ export const layerDatabase = Layer.effect(
       both(Effect.andThen(api.from("cards").delete().equals(id), api.from("files").delete().equals(id)))
     // A browser can be full, or refuse. The page goes on with what it has.
     return Shelf.of({
-      cards: Effect.orElseSucceed(cards, () => []),
+      cards: Effect.orElseSucceed(
+        Effect.map(cards, (all) => readable(all)),
+        () => []
+      ),
       keep: (card, given) =>
         both(Effect.andThen(api.from("cards").upsert(card), api.from("files").upsert({ id: card.id, ...given }))).pipe(
           Effect.andThen(cards),

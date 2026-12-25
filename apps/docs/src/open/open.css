@@ -235,26 +235,8 @@
   margin-top: 2.5rem;
   padding-right: 1.5rem;
 }
-.shelf ul {
-  display: grid;
-  margin: 0.8rem 0 0 -0.6rem;
-  padding: 0;
-  list-style: none;
-}
-.shelf li {
-  position: relative;
-}
-.shelf-card {
-  display: grid;
-  grid-template-columns: 5rem minmax(0, 1fr);
-  gap: 1rem;
-  align-items: center;
-  padding: 0.55rem 3rem 0.55rem 0.6rem;
-  border-radius: var(--radius);
-  text-decoration: none;
-}
-.shelf-card:hover {
-  background: var(--raised);
+.shelf > .rows {
+  margin-top: 0.8rem;
 }
 .glance {
   width: 5rem;
@@ -268,9 +250,10 @@
   .whence {
     padding-right: 0;
   }
-  .shelf-card {
-    padding-right: 2.75rem;
-  }
+}
+.row-picture > .glance {
+  width: 100%;
+  height: 100%;
 }
 svg.glance {
   padding: 5px;
@@ -283,35 +266,6 @@ svg.glance {
 .glance rect {
   filter: brightness(2.1);
 }
-.shelf-card strong,
-.shelf-card strong ~ span {
-  display: block;
-}
-.shelf-card strong ~ span {
-  color: var(--soft);
-  font-size: var(--note);
-  line-height: 1.4;
-}
-.shelf-forget {
-  position: absolute;
-  right: 0.5rem;
-  top: calc(50% - 1rem);
-  display: grid;
-  place-items: center;
-  width: 2rem;
-  height: 2rem;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-small);
-  background: none;
-  color: var(--soft);
-  cursor: pointer;
-}
-.shelf-forget:hover {
-  background: color-mix(in srgb, var(--ink) 10%, transparent);
-  color: var(--ink);
-}
-
 .opened-lead h1 {
   overflow-wrap: anywhere;
 }

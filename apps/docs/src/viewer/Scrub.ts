@@ -6,6 +6,7 @@
 import { Effect, Option, Queue, Schema, Stream, String } from "effect"
 import { Mount } from "effect/ui"
 import { Key } from "../data/Doc.ts"
+import { withoutClick } from "./dragged.ts"
 
 /** How many steps up or down a drag asks for, since it last did. */
 export const Steps = Schema.Struct({ of: Key, by: Schema.Int, isFirst: Schema.Boolean })
@@ -26,6 +27,7 @@ const pixelsPerStep = 7
 const start = (scope: HTMLElement, report: (steps: Steps) => void) => {
   const quiet = new AbortController()
   const { signal } = quiet
+  const endDrag = withoutClick(signal)
   let held: { readonly target: HTMLElement; readonly pointer: number; readonly name: string; x: number } | undefined
   let isDragging = false
 
@@ -42,10 +44,23 @@ const start = (scope: HTMLElement, report: (steps: Steps) => void) => {
     },
     { signal }
   )
+  const release = (): void => {
+    if (isDragging) {
+      endDrag()
+    }
+    held = undefined
+    isDragging = false
+    delete scope.dataset["scrubbing"]
+  }
   scope.addEventListener(
     "pointermove",
     (event) => {
       if (held === undefined || event.pointerId !== held.pointer) {
+        return
+      }
+      // It was let go where this element doesn't hear of it.
+      if (event.buttons === 0) {
+        release()
         return
       }
       const moved = event.clientX - held.x
@@ -68,23 +83,8 @@ const start = (scope: HTMLElement, report: (steps: Steps) => void) => {
     },
     { signal }
   )
-  const release = (): void => {
-    held = undefined
-    delete scope.dataset["scrubbing"]
-  }
   scope.addEventListener("pointerup", () => release(), { signal })
   scope.addEventListener("pointercancel", () => release(), { signal })
-  // The click that ends a drag is no press on what is under it.
-  scope.addEventListener(
-    "click",
-    (event) => {
-      if (isDragging) {
-        isDragging = false
-        event.stopPropagation()
-      }
-    },
-    { signal, capture: true }
-  )
   return { close: () => quiet.abort() }
 }
 

@@ -9,13 +9,13 @@ next: change-a-workflow, images-and-files
 
 Many workflows already exist: you made them in ComfyUI's editor, or someone sent you one. You don't have to write them again. Your program names the workflow, says what is different this time, and gets the pictures.
 
-`Comfy` comes from `comfy.ts`, which says where your ComfyUI is. [Get started](/guides/get-started) wrote it.
+`Comfy` comes from `comfy.ts`, which says where your ComfyUI is. [Get started](/guides/get-started#keep-the-address-in-one-place) makes that file.
 
 ## Find it
 
 ::Program{file="list"}
 
-What you save in the editor lies on the server, and `ListWorkflows` names it. If it is in a folder, the folder is part of the name.
+What you save in the editor lies on the server, and `ListWorkflows` names it. If it is in a folder, the folder is part of the name. From here on, put one of your names in place of `postcards/autumn.json`.
 
 ## See what it takes
 
@@ -45,7 +45,7 @@ A saved workflow has a fixed seed, so the same words give the same picture. With
 
 ::Program{file="png"}
 
-ComfyUI writes the workflow into each PNG that it saves. `PngMetadata.workflow` reads it, and `Inline` runs a workflow that you have, in place of one on the server. That is all it takes to make a picture you like again with other words.
+ComfyUI writes the workflow into each PNG that it saves. `boat.png` is one, and any other will do. `PngMetadata.workflow` reads it, and `Inline` runs a workflow that you have, in place of one on the server. That is all it takes to make a picture you like again with other words.
 
 A JSON file works the same, in both formats that the editor writes: Save, and Export (API). Pictures that went through a chat or a website have often lost their workflow, and then `PngMetadata.workflow` fails with `InvalidPng`.
 
@@ -56,13 +56,13 @@ $ comfy run saved:postcards/autumn.json --set Positive.text="a fox in the snow" 
 $ comfy run saved:postcards/autumn.json --set Positive.txt="a fox in the snow" || true
 ```
 
-`comfy run` does the same without a program. In place of `saved:` and a path it takes a JSON file or a PNG. It prints what happens as lines of JSON, so another program can read them, and `--out` says where to put the pictures.
+`comfy run` does the same without a program. In place of `saved:` and a path it takes a JSON file or a PNG. It prints what happens as lines of JSON, so another program can read them, and `--out` says where to put the pictures. It also keeps a record of the run on your computer, unless you pass `--no-record`.
 
 `--params` lists what can be set, as `DescribeTemplate` does.
 
 ## What can go wrong
 
-- **TemplateInvalid.** A name or a value in `params` doesn't fit. The error lists everything that is wrong at once, and what you may have meant.
+- **TemplateInvalid.** A name or a value in `params` doesn't fit, or this ComfyUI lacks a model, or a node of a PNG or an Export (API) file. The error lists everything that is wrong at once, and what you may have meant.
 - **WorkflowNotFound.** There is no such workflow. Look at what `ListWorkflows` gives, and write the folder and `.json` too. On a ComfyUI with several users, `user` in `comfy.ts` says whose workflows you mean.
-- **ConversionFailed.** The editor's format has things in it that only the editor knows, and one of them can't be translated. The error says which node it is. Often it helps to open the workflow and save it again.
-- **PromptValidationError.** ComfyUI refused it, for instance for a node that isn't installed there.
+- **ConversionFailed.** What the editor saved is translated before it runs, and one of the nodes can't be: it isn't installed there, or it has changed since. The error says which node it is. Install or update it, then open the workflow and save it again.
+- **PromptValidationError.** ComfyUI refused it for something that only ComfyUI can check, such as a rule of a custom node's own.

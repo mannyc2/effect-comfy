@@ -80,6 +80,21 @@ describe("what someone types", () => {
     assert.strictEqual(found("graph", all, (each) => each)[0]?.title, "GraphCodegen")
   })
 
+  it("finds a name with two letters the wrong way around", () => {
+    assert.isTrue(isFound("comfycleint", { title: "ComfyClient" }))
+    assert.isTrue(isFound("cleint", { title: "ComfyClient" }))
+    assert.isTrue(isFound("comfyclinet", { title: "ComfyClient.layer" }))
+    // Two such pairs are another word.
+    assert.isFalse(isFound("ocmfycleint", { title: "ComfyClient" }))
+  })
+
+  it("finds a procedure by its command's name", () => {
+    assert.deepStrictEqual(titles("get-queue", ["QueuePrompt", "GetQueue", "comfy get-queue"]), [
+      "GetQueue",
+      "comfy get-queue"
+    ])
+  })
+
   it("can have a letter left out, but not most of them", () => {
     assert.isTrue(isFound("cmfyclient", { title: "ComfyClient" }))
     assert.isFalse(isFound("cfct", { title: "ComfyConnection.layerWithoutReactivity" }))

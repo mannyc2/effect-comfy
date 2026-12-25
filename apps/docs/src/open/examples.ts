@@ -28,12 +28,12 @@ export class OpenExample extends Command.Service<OpenExample>()("docs/open/OpenE
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const { put } = yield* Inbox
-      const client = yield* HttpClient.HttpClient
+      const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient)
       return ({ file }) =>
         client.get(`/examples/${encodeURIComponent(file)}`).pipe(
           Effect.flatMap(({ arrayBuffer }) => arrayBuffer),
           Effect.mapError(() => new CannotRead({ reason: "The picture couldn’t be loaded. Try again in a moment." })),
-          Effect.flatMap((bytes) => put(new File([bytes], file, { type: "image/png" })))
+          Effect.flatMap((bytes) => put({ file: new File([bytes], file, { type: "image/png" }), isOnDisk: false }))
         )
     })
   )

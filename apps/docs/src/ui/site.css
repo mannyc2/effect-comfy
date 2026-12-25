@@ -23,7 +23,6 @@
 @import "./Code.css" layer(ui);
 @import "./Sample.css" layer(ui);
 @import "./Tabs.css" layer(ui);
-@import "./Files.css" layer(ui);
 @import "./Sheet.css" layer(ui);
 @import "./Prose.css" layer(ui);
 @import "./Fold.css" layer(ui);
@@ -34,7 +33,6 @@
 @import "./FileList.css" layer(ui);
 @import "./Notice.css" layer(ui);
 @import "./Nothing.css" layer(ui);
-@import "./Keys.css" layer(ui);
 @import "./Tips.css" layer(ui);
 @import "../app/app.css" layer(parts);
 @import "../app/transitions.css" layer(parts);
@@ -66,3 +64,4 @@
 @import "../value/value.css" layer(parts);
 @import "../tools/tools.css" layer(pages);
 @import "../design/design.css" layer(pages);
+@import "../pages/licences.css" layer(pages);

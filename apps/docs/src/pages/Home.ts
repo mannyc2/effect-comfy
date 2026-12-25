@@ -82,7 +82,7 @@ export const HomeNoDeps = Html.component({
             id: "follow",
             title: "Hear everything a run does",
             words:
-              "A run is a stream of typed events: where it is in the queue, the node that works, each step, the files it made. Match on them, and the compiler tells you which one you forgot.",
+              "A run is a stream of typed events: its number in the queue, the node that works, each step, the files it made. Match on them, and the compiler tells you which one you forgot.",
             figure: Program(h, { key: "follow", props: value })
           })
       }),
@@ -106,7 +106,7 @@ export const HomeNoDeps = Html.component({
             id: "lost",
             title: "It survives a lost connection",
             words:
-              "Give the prompt an id of your own, and ask again with the same id for as long as it takes. ComfyUI goes on without you. When your program is back, it finds the prompt where it is by then.",
+              "Give the prompt an id of your own, and ask again with the same id. ComfyUI goes on without you. When your program is back, it finds the prompt where it is by then.",
             code: Option.getOrUndefined(
               Option.map(Record.get(samples, "again"), (code) => Sample(h, { key: "again", props: { code } }))
             ),

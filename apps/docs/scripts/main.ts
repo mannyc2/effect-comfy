@@ -15,9 +15,10 @@ import { pageOf } from "./collection/pages.ts"
 import { recipes } from "./collection/recipes.ts"
 import { sources } from "./collection/sources.ts"
 import { writeExamples } from "./examples.ts"
-import { publishData } from "./files.ts"
+import { publish, publishData } from "./files.ts"
 import * as Gallery from "./gallery.ts"
 import * as Layouts from "./layouts.ts"
+import { writeClasses } from "./nodes/classes.ts"
 import { samples } from "./samples.ts"
 import { nodeSpecs } from "./specs.ts"
 import * as TypeScript from "./typescript.ts"
@@ -49,22 +50,29 @@ const program = Effect.gen(function* () {
     yield* publishData("likeness", Likeness, likeness)
     yield* publishData("usage", Schema.Array(Usage), usage)
     yield* publishData("files", KnownFiles, files)
+    yield* Effect.forEach(entries, ({ pictures: { large, small, tiny }, recipe: { id } }) =>
+      Effect.all([
+        publish(`collection/${id}.webp`, small.bytes),
+        publish(`collection/${id}-tiny.webp`, tiny.bytes),
+        publish(`collection/${id}-large.webp`, large.bytes)
+      ])
+    )
+    yield* writeClasses({ definitions, specs, entries })
     yield* writeExamples(definitions)
     yield* withLayer(samples, TypeScript.layer)
   }
   const others = Record.fromEntries(Array.map(entries, (entry) => [entry.recipe.id, entry] as const))
-  const written = Array.filter(entries, ({ recipe }, index) =>
-    Option.match(wanted, { onNone: () => index % count === own, onSome: (ids) => Array.contains(ids, recipe.id) })
-  )
-  yield* Effect.forEach(written, (entry) =>
-    Option.match(entry.source.workflow, {
-      onNone: () => Effect.void,
-      onSome: (workflow) =>
-        Effect.gen(function* () {
-          const { original, page } = yield* pageOf({ entry, workflow, definitions, specs, usage, others })
-          yield* publishData(`recipes/${entry.recipe.id}`, RecipePage, page)
-          yield* publishData(`recipes/${entry.recipe.id}.open`, Original, original)
-        })
+  const asked = Option.match(wanted, {
+    onNone: () => entries,
+    onSome: (ids) => Array.filter(entries, ({ recipe }) => Array.contains(ids, recipe.id))
+  })
+  const written = Array.filter(asked, (_, index) => index % count === own)
+  yield* Effect.forEach(
+    written,
+    Effect.fnUntraced(function* (entry) {
+      const { original, page } = yield* pageOf({ entry, definitions, specs, usage, others })
+      yield* publishData(`recipes/${entry.recipe.id}`, RecipePage, page)
+      yield* publishData(`recipes/${entry.recipe.id}.open`, Original, original)
     })
   )
 })

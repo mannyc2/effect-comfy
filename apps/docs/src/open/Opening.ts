@@ -6,7 +6,7 @@ import { Card } from "../data/Opened.ts"
 import { Placements } from "../data/Placements.ts"
 import { RecipePage } from "../data/RecipePage.ts"
 import { Changes } from "../engine/changes.ts"
-import { CannotRead } from "./files.ts"
+import { CannotRead, Handed } from "./files.ts"
 
 /** The worker started again since the workflow was opened, so it has to be opened again. */
 export class NotOpen extends Schema.TaggedError<NotOpen, { readonly brand: unique symbol }>()("NotOpen", {
@@ -16,6 +16,7 @@ export class NotOpen extends Schema.TaggedError<NotOpen, { readonly brand: uniqu
 /** A file as someone gave it. */
 export const Given = Schema.Struct({
   name: Schema.String,
+  isOnDisk: Handed.fields.isOnDisk,
   bytes: Schema.Uint8Array,
   /** When, in milliseconds. */
   at: Schema.Finite,

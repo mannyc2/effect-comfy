@@ -10,7 +10,7 @@ import type { Code } from "../data/Doc.ts"
 import { DocsRoute } from "../routes.ts"
 import { AsText } from "../ui/AsText.ts"
 import { Button } from "../ui/Button.ts"
-import { Icon } from "../ui/Icon.ts"
+import { Heading } from "../ui/Heading.ts"
 import { InlineCode, Prose } from "../ui/Prose.ts"
 import { ExhibitView } from "./ExhibitView.ts"
 import { Entries, type Entry, Guide, type Step, type Trouble } from "./Guide.ts"
@@ -22,8 +22,11 @@ const Message = UiSchema.TaggedEnum({
   /** Someone points at a piece of code in the words of a step. */
   Pointed: { step: Schema.String, code: Schema.String },
   Left: {},
-  /** From the words of a step to what is beside them, and back. By keyboard the words of all steps are in between. */
-  WentBeside: {},
+  /**
+   * From the words of a step to what is beside them, and back. By keyboard the words of all steps are in between.
+   * The step isn't always the one that is being read: its button can be in sight with another one's words.
+   */
+  WentBeside: { step: Schema.String },
   WentBack: {}
 })
 type Message = typeof Message.Type
@@ -58,11 +61,13 @@ type Blocks = Record.ReadonlyRecord<string, Code>
 const HeadingRef = Html.ref("GuideHeading", "a")
 const BesideRef = Html.ref("GuideBeside", "aside")
 
-const Heading = (h: Html.H<Message>, { id, title }: Step) =>
-  h.h2.children(h.a.ref(HeadingRef.at(id)).class("step-link").attr("href", `#${id}`).children(title, Icon(h, "link")))
+const Title = (h: Html.H<Message>, { id, title }: Step) =>
+  Heading(h, { level: 2, id, words: title, link: HeadingRef.at(id) })
 
-const Across = (h: Html.H<Message>, words: string, onPress: Message) =>
-  h.div.class("across").children(Button(h, { small: true, look: "outline", onPress }).children(words))
+const Across = (h: Html.H<Message>, words: string, onPress: Message, name?: string) =>
+  h.div
+    .class("across")
+    .children(Button(h, { small: true, look: "outline", onPress }).attr("aria-label", name).children(words))
 
 const StepView = (h: Html.H<Message>, step: Step, code: Blocks, isRead: boolean) =>
   h.section
@@ -70,7 +75,7 @@ const StepView = (h: Html.H<Message>, step: Step, code: Blocks, isRead: boolean)
     .class("step", isRead && "is-read")
     .attrs({ id: step.id, "data-part": step.id })
     .children(
-      Heading(h, step),
+      Title(h, step),
       Prose(h, step.words, {
         code,
         views: {
@@ -84,7 +89,7 @@ const StepView = (h: Html.H<Message>, step: Step, code: Blocks, isRead: boolean)
               : InlineCode(h, inline)
         }
       }),
-      Across(h, "Go to the code", Message.WentBeside()),
+      Across(h, "Go to the code", Message.WentBeside({ step: step.id }), `Go to the code of ${step.title}`),
       step.exhibit !== undefined &&
         h.div
           .class("step-exhibit")
@@ -106,7 +111,7 @@ const RestView = (h: Html.H<Message>, step: Step, code: Blocks) =>
     .class("rest")
     .attrs({ id: step.id, "data-part": step.id })
     .children(
-      Heading(h, step),
+      Title(h, step),
       h.div
         .class("rest-words")
         .children(
@@ -149,7 +154,8 @@ export const GuideView = Html.component({
     Reached: ($, { step }) => $.evolve({ at: step }),
     Pointed: ($, pointed) => $.evolve({ pointed }),
     Left: ($) => $.evolve({ pointed: null }),
-    WentBeside: ($) => $.run(HtmlCommand.focus(BesideRef, () => Component.noop, { preventScroll: true })),
+    WentBeside: ($, { step }) =>
+      $.evolve({ at: step }).run(HtmlCommand.focus(BesideRef, () => Component.noop, { preventScroll: true })),
     WentBack: ($) => $.run(HtmlCommand.focus(HeadingRef.at($.model.at), () => Component.noop, { preventScroll: true }))
   },
   view: (h, { at, pointed }) => {

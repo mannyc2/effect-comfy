@@ -7,6 +7,7 @@ import type { Opened } from "../data/Opened.ts"
 import { spoken } from "../data/Time.ts"
 import { Files } from "../recipe/Files.ts"
 import { DocsRoute } from "../routes.ts"
+import { FileList } from "../ui/FileList.ts"
 import { Peek } from "../ui/Peek.ts"
 import { Actions } from "../workbench/Actions.ts"
 import { memoryOf } from "../workbench/Facts.ts"
@@ -18,33 +19,14 @@ const counted = (count: number, one: string, more: string): string => (count ===
 
 /** Where its custom nodes are from, as far as the file says it. */
 const Packs = <M>(h: Html.H<M>, { packs, strays }: Pick<Opened, "packs" | "strays">) =>
-  h.ul.class("files").children(
-    Array.map(packs, ({ classes, name, url }) =>
-      h.li
-        .key(name)
-        .children(
-          h.span.class("file-name").children(h.a.attr("href", url).children(name)),
-          h.span.class("file-folder").children(Array.join(classes, ", "))
-        )
-    ),
-    Array.map(strays, (name) =>
-      h.li
-        .key(`stray ${name}`)
-        .children(
-          h.span
-            .class("file-name")
-            .children(
-              h.a.attr("href", `https://registry.comfy.org/?search=${encodeURIComponent(name)}`).children(name)
-            ),
-          h.span.class("file-folder").children("The file doesn’t say which pack it is from")
-        )
-    )
-  )
-
-const Names = <M>(h: Html.H<M>, names: ReadonlyArray<string>) =>
-  h.ul
-    .class("files")
-    .children(Array.map(names, (name) => h.li.key(name).children(h.span.class("file-name").children(name))))
+  FileList(h, [
+    ...Array.map(packs, ({ classes, name, url }) => ({ name, href: url, says: Array.join(classes, ", ") })),
+    ...Array.map(strays, (name) => ({
+      name,
+      href: `https://registry.comfy.org/?search=${encodeURIComponent(name)}`,
+      says: "The file doesn’t say which pack it is from"
+    }))
+  ])
 
 /** A list as it is said, of parts that can be more than words. */
 const listed = <A>(parts: ReadonlyArray<A>): ReadonlyArray<A | string> =>
@@ -56,7 +38,7 @@ export const OpenedLead = (h: Html.H<Asked>, bench: Bench) => {
   if (opened === undefined) {
     return h.header.class("lead").children(h.h1(recipe.title))
   }
-  const { file, isResult, like, packs, reads, strays } = opened
+  const { isResult, like, packs, reads, strays } = opened
   const { fits, seconds } = fitOf(cost, gpu)
   const strange = packs.length + strays.length
   const needs = [
@@ -65,7 +47,7 @@ export const OpenedLead = (h: Html.H<Asked>, bench: Bench) => {
           Peek(h, {
             key: "files",
             props: { words: counted(models.length, "a model file", "model files"), title: "Where the files go" },
-            slots: { body: Files(h, models, lacking?.files) }
+            slots: { body: Files(h, models, lacking) }
           })
         ]
       : []),
@@ -92,7 +74,7 @@ export const OpenedLead = (h: Html.H<Asked>, bench: Bench) => {
               words: counted(reads.length, "a file of yours", "files of yours"),
               title: "In ComfyUI’s input folder"
             },
-            slots: { body: Names(h, reads) }
+            slots: { body: FileList(h, Array.map(reads, (name) => ({ name }))) }
           })
         ]
       : [])
@@ -100,7 +82,7 @@ export const OpenedLead = (h: Html.H<Asked>, bench: Bench) => {
   return h.header.class("lead opened-lead").children(
     h.h1(recipe.title),
     h.p.class("lead-summary").children(recipe.summary),
-    h.p
+    h.div
       .class("lead-facts")
       .children(
         needs.length > 0 && ["It needs ", ...listed(needs), ". "],
@@ -121,7 +103,7 @@ export const OpenedLead = (h: Html.H<Asked>, bench: Bench) => {
     Lacks(h, bench),
     Told(h, bench, {
       own: `This page has no model, so a run here gives ${isResult ? "the picture that came with it" : "nothing to see"}.`,
-      also: `${file} stays in this browser. `
+      also: "The file doesn’t leave your browser. "
     }),
     Findings(h, bench)
   )

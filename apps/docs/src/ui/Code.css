@@ -63,6 +63,6 @@
   margin: 0.5rem 0 0.35rem;
   padding: 0.6rem 0.8rem;
   border-radius: var(--radius-small);
-  background: color-mix(in srgb, var(--wrong) 12%, transparent);
+  background: color-mix(in srgb, var(--wrong) 11%, var(--paper));
   color: var(--wrong);
 }

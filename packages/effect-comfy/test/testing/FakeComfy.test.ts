@@ -2631,10 +2631,56 @@ layer(Layer.empty)("FakeComfy cache", (it) => {
       })
     )
   )
+
+  // As recorded: test/fixtures/comfyui/0.48.0/transcripts/cached.json.
+  it.effect("finishes the output nodes of a prompt that is cached whole, and tells of no other node", () =>
+    Effect.forEach(
+      [
+        { outputs: { "9": { images: [FakeComfy.outputImage] } }, executed: ["Executed"] },
+        // ComfyUI sends an output of `null` for it, which a run leaves out.
+        { outputs: {}, executed: [] }
+      ],
+      ({ executed, outputs }) =>
+        withFake(
+          FakeComfy.layerClientWith(always(cases.Succeed.make({ cached: txt2imgOrder, outputs }))),
+          Effect.gen(function* () {
+            const comfy = yield* ComfyClient.ComfyClient
+            const events = yield* Stream.runCollect(comfy("Run", { workflow: Samples.txt2img }))
+            assert.deepStrictEqual(
+              Array.map(events, ({ _tag }) => _tag),
+              ["Queued", "Started", "Cached", ...executed, "ProgressState", "Succeeded"]
+            )
+            assert.deepStrictEqual(
+              Array.flatMap(events, (event) =>
+                guards.ProgressState(event)
+                  ? Array.map(Record.toEntries(event.nodes), ([node, { state }]) => [node, state])
+                  : []
+              ),
+              [["9", "finished"]]
+            )
+          })
+        ),
+      { discard: true }
+    )
+  )
+
+  it.effect("stops at the node an outcome names, though it is cached as well", () =>
+    Effect.gen(function* () {
+      const promptId = yield* ComfySchema.randomPromptId
+      const stopped = (outcome: FakeComfy.Outcome) =>
+        withFake(FakeComfy.layerClientWith(always(outcome)), runOf(Samples.txt2img, promptId))
+      const failed = yield* stopped(
+        cases.Fail.make({ cached: ["4", "3"], nodeId: "3", exceptionType: "RuntimeError", message: "no" })
+      )
+      assert.isTrue(Option.exists(failed.error, (error) => error instanceof ComfyError.RunFailed))
+      const interrupted = yield* stopped(cases.Interrupt.make({ cached: ["4", "3"], nodeId: "3" }))
+      assert.deepStrictEqual(interrupted.error, Option.some(new ComfyError.RunInterrupted({ promptId, nodeId: "3" })))
+    })
+  )
 })
 
 layer(Layer.empty)("FakeComfy time", (it) => {
-  it.effect("lets a node and its steps take their time, and hears an interrupt after the step that runs", () =>
+  it.effect("lets a node and its steps take their time, and tells nothing of the step that an interrupt ends", () =>
     withFake(
       FakeComfy.layerClientWith(
         always(
@@ -2672,10 +2718,7 @@ layer(Layer.empty)("FakeComfy time", (it) => {
         yield* TestClock.adjust("1 second")
         const error = yield* Fiber.join(running)
         assert.deepStrictEqual(error, new ComfyError.RunInterrupted({ promptId, nodeId: "3" }))
-        assert.deepStrictEqual(progressOf(yield* SubscriptionRef.get(seen)), [
-          ["3", 1, 3],
-          ["3", 2, 3]
-        ])
+        assert.deepStrictEqual(progressOf(yield* SubscriptionRef.get(seen)), [["3", 1, 3]])
       })
     )
   )

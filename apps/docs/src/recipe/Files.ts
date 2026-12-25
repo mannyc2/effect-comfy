@@ -1,30 +1,27 @@
 /** The model files of a workflow, and where in ComfyUI they go. */
 import { Array } from "effect"
 import type { Html } from "effect/ui/html"
+import type { Lacking } from "../comfy/Lacking.ts"
 import type { ModelFile } from "../data/RecipePage.ts"
+import { FileList } from "../ui/FileList.ts"
 
 export const Files = <M>(
   h: Html.H<M>,
   models: ReadonlyArray<ModelFile>,
-  /** Those that a connected ComfyUI hasn't, once that is known. */
-  missing?: ReadonlyArray<string>
+  /** What a connected ComfyUI said of them, once it has. */
+  yours?: Pick<Lacking, "files" | "has">
 ) =>
-  h.ul.class("files").children(
+  FileList(
+    h,
     Array.map(models, ({ file, folder, url }) => {
-      const isMissing = missing !== undefined && Array.contains(missing, file)
-      return h.li
-        .key(file)
-        .children(
-          h.span.class("file-name").children(url === undefined ? file : h.a.attr("href", url).children(file)),
-          h.span
-            .class("file-folder")
-            .children(
-              folder === "" ? "models" : `models/${folder}`,
-              missing !== undefined &&
-                h.span
-                  .class("file-state", isMissing && "is-missing")
-                  .children(isMissing ? "Yours doesn’t have it" : "Yours has it")
-            )
-        )
+      const isMissing = yours !== undefined && Array.contains(yours.files, file)
+      const isThere = !isMissing && yours !== undefined && Array.contains(yours.has, file)
+      return {
+        name: file,
+        folder: folder === "" ? "models" : `models/${folder}`,
+        href: url,
+        ...(isMissing && { says: "Yours doesn’t have it", tone: "wrong" }),
+        ...(isThere && { says: "Yours has it", tone: "good" })
+      }
     })
   )

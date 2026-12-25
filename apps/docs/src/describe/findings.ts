@@ -283,7 +283,7 @@ const idle: Check = ({ workflow }) =>
             id: `idle ${node}`,
             weight: "likely",
             title: "This LoRA does nothing",
-            text: "Its strength is 0. ComfyUI still reads the file.",
+            text: "Its strength is 0, so ComfyUI skips it.",
             at: { node, input: first }
           }
         ]

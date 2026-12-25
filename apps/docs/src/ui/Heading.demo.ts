@@ -7,16 +7,17 @@ const label = words("words", "Follow a run")
 
 export const HeadingDemo = demo<Parameters<typeof Heading>[1]>({
   name: "Heading",
-  says: "A heading that can be linked to. The link comes with the pointer or the focus, and takes no room.",
+  says: "A heading that is a link to its own place, for someone to pass on. The sign for that comes with the pointer or the focus, and takes no room.",
   code: code`Heading(h, {
   level: ${level},
   id: "follow-a-run",
   words: ${label}
 })`,
-  view: (h, { get, key }) =>
+  view: (h, { get }) =>
     Heading(h, {
       level: get(level) === "2" ? 2 : get(level) === "3" ? 3 : 4,
-      id: `${key}-follow-a-run`,
+      // Its own place on this page, so that a press leads nowhere else.
+      id: "heading",
       words: get(label)
     }),
   states: [
@@ -27,8 +28,8 @@ export const HeadingDemo = demo<Parameters<typeof Heading>[1]>({
   room: 13,
   props: {
     level: "Its level under the title of the page: 2, 3 or 4.",
-    id: "Its place, as in the page's address.",
+    id: "The part of the page that it begins, as in the page's address.",
     words: "The heading.",
-    end: "What goes at the end of its line, such as a button."
+    link: "Names its link, for what gives it the focus."
   }
 })

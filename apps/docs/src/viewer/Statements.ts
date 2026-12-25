@@ -68,6 +68,8 @@ const ComeIntoView = Mount.make("ComeIntoView", {}, (element: HTMLElement) =>
 
 /** The statement of a node, to scroll to. */
 export const StatementRef = Html.ref("ViewerStatement", "div")
+/** What of a statement has a place in the page's order of keys, whether it is chosen or not. */
+export const EndRef = Html.ref("ViewerStatementEnd", "button")
 
 // oxlint-disable-next-line max-params -- `h.lazy` compares each argument with the last one, so an object of them would always be new
 export const Statement = <M>(
@@ -91,7 +93,7 @@ export const Statement = <M>(
   error: string | undefined,
   help: View.Outlet | undefined
 ) => {
-  const { onLeave, onPick, onPoint } = handlers
+  const { onLeave, onPick, onPoint, onStepOut } = handlers
   const lines = Array.take(Array.drop(all, statement.from), statement.to - statement.from + 1)
   const under = lineWith(lines, input)
   const [set, marked] = [String.split(yours, " "), String.split(odd, " ")]
@@ -112,7 +114,11 @@ export const Statement = <M>(
             if (key === undefined) {
               return h.span.class(index === 0 && Array.contains(marked, itself) && "is-odd").children(content)
             }
-            const press = HtmlKeyboard.shortcuts(pressed(onPick({ node: node.id, input: key })))
+            const press = HtmlKeyboard.shortcuts([
+              ...pressed(onPick({ node: node.id, input: key })),
+              // The keys of a value are heard here alone, and not by the viewer around it.
+              { key: "Escape", message: onStepOut(node.id) }
+            ])
             return h.span
               .class(
                 "value",
@@ -156,6 +162,7 @@ export const Statement = <M>(
           .on("click", () => undefined)
           .children(h.p(error), help),
       h.button
+        .ref(EndRef.at(node.id))
         .class("statement-end")
         .attrs({
           type: "button",

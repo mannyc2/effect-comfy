@@ -1,6 +1,6 @@
 /** Writes what the search finds, from what the other scripts wrote. */
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
-import { Array, Effect, FileSystem, Option, Order, Record, Schema, String } from "effect"
+import { Array, Effect, FileSystem, Option, Record, Schema, String } from "effect"
 import { NodeSpec } from "effect-comfy/workflow"
 import { Collection } from "../../src/data/Collection.ts"
 import {
@@ -14,6 +14,7 @@ import {
 } from "../../src/reference/Data.ts"
 import { DocsRoute } from "../../src/routes.ts"
 import { type AreaId, Entries, type Entry } from "../../src/search/Entry.ts"
+import { NodeIndex } from "../../src/tools/nodes/Data.ts"
 import { folder, publishData } from "../files.ts"
 import { firstSentence } from "../reference/docs.ts"
 
@@ -46,6 +47,13 @@ const said = (says: string): Partial<Entry> => (says === "" ? {} : { says })
 
 const pages: ReadonlyArray<Entry> = [
   { title: "Workflows", section: "", href: DocsRoute.Workflows.href(), says: "Workflows of ComfyUI, with their code." },
+  {
+    title: "Nodes",
+    section: "Tools",
+    href: DocsRoute.ToolNodes.href(),
+    words: "types find",
+    says: "ComfyUI's nodes, by what they take and give."
+  },
   { title: "Guides", section: "", href: DocsRoute.Guides.href(), says: "From the first picture on." },
   {
     title: "Reference",
@@ -158,51 +166,25 @@ const layersOf = ({ services }: LayersData): ReadonlyArray<Entry> =>
   )
 
 const workflowsOf = ({ recipes }: Collection): ReadonlyArray<Entry> =>
-  Array.flatMap(recipes, ({ coded, family, id, parts, summary, title }) =>
-    coded
-      ? [
-          {
-            title,
-            section: family ?? "",
-            href: DocsRoute.Recipe.href({ params: { id } }),
-            words: Array.join(parts, " "),
-            says: short(summary)
-          }
-        ]
-      : []
-  )
+  Array.map(recipes, ({ family, id, parts, summary, title }) => ({
+    title,
+    section: family ?? "",
+    href: DocsRoute.Recipe.href({ params: { id } }),
+    words: Array.join(parts, " "),
+    says: short(summary)
+  }))
 
-/** Which node classes a workflow has. */
-const Used = Schema.Struct({ definitions: Schema.Record(Schema.String, Schema.Unknown) })
-
-/** The classes that a workflow of the site uses, each at the smallest that has it. */
-const nodesOf = Effect.fnUntraced(function* ({ recipes }: Collection, specs: NodeSpec.ObjectInfo) {
-  const coded = Array.filter(recipes, (recipe) => recipe.coded)
-  const smallest = Array.sortWith(coded, (recipe) => recipe.nodes, Order.Number)
-  const used = yield* Effect.forEach(
-    smallest,
-    (recipe) =>
-      Effect.map(read(`recipes/${recipe.id}.open`, Used), ({ definitions }) => ({
-        id: recipe.id,
-        title: recipe.title,
-        classes: new Set(Record.keys(definitions))
-      })),
-    { concurrency: 16 }
-  )
-  return Array.flatMap(Record.toEntries(specs), ([name, spec]): ReadonlyArray<Entry> => {
-    const first = Array.findFirst(used, ({ classes }) => classes.has(name))
-    return Array.map(Option.toArray(first), ({ id, title }) => ({
-      title: name,
-      section: title,
-      href: DocsRoute.Recipe.href({ params: { id } }),
-      words: `node ${spec.display_name ?? ""} ${spec.category ?? ""}`,
-      ...said(short(spec.description ?? ""))
-    }))
-  })
-})
+const nodesOf = ({ entries }: NodeIndex, specs: NodeSpec.ObjectInfo): ReadonlyArray<Entry> =>
+  Array.map(entries, ({ category, name, title }) => ({
+    title: name,
+    section: category,
+    href: DocsRoute.ToolNode.href({ params: { name } }),
+    words: `node ${title}`,
+    ...said(short(Option.getOrElse(Record.get(specs, name), () => ({ description: "" })).description ?? ""))
+  }))
 
 const program = Effect.gen(function* () {
-  const [index, listing, errors, commands, layers, collection, specs] = yield* Effect.all(
+  const [index, listing, errors, commands, layers, collection, nodes, specs] = yield* Effect.all(
     [
       read("reference/index", Index),
       read("reference/exports", Listing),
@@ -210,6 +192,7 @@ const program = Effect.gen(function* () {
       read("reference/commands", CommandsData),
       read("reference/layers", LayersData),
       read("collection", Collection),
+      read("nodes/index", NodeIndex),
       read("nodes", NodeSpec.ObjectInfo)
     ],
     { concurrency: "unbounded" }
@@ -222,7 +205,7 @@ const program = Effect.gen(function* () {
     types: [...layersOf(layers), ...questionsOf(listing)],
     commands: commandsOf(commands),
     workflows: workflowsOf(collection),
-    nodes: yield* nodesOf(collection, specs)
+    nodes: nodesOf(nodes, specs)
   }
   yield* Effect.forEach(Record.toEntries(all), ([area, entries]) => publishData(`search/${area}`, Entries, entries), {
     discard: true

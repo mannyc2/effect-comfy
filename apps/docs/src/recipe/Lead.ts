@@ -14,13 +14,23 @@ import { Files } from "./Files.ts"
 
 export const Lead = (h: Html.H<Asked>, bench: Bench) => {
   const { cost, gpu, lacking, page, took } = bench
-  const { models, recipe } = page
+  const { gallery, models, recipe } = page
   const { fits, load, seconds } = fitOf(cost, gpu)
   const isOne = models.length === 1
   return h.header.class("lead").children(
     h.h1(recipe.title),
-    h.p.class("lead-summary").children(recipe.summary),
-    h.p.class("lead-facts").children(
+    h.p
+      .class("lead-summary")
+      .children(
+        recipe.summary,
+        gallery !== undefined && [
+          " It is from ",
+          h.a.attr("href", gallery.href).children("ComfyUI’s gallery"),
+          gallery.by === undefined ? "." : `, by ${gallery.by}.`
+        ]
+      ),
+    // No `h.p`: a browser ends a paragraph where a `div` begins, and what opens under a choice is one.
+    h.div.class("lead-facts").children(
       "On ",
       MachineChoice(h, { key: "machine", props: { look: "word" } }),
       took !== undefined ? ` it took ${spoken(took)}. ` : fits ? ` it takes ${spoken(seconds)}. ` : " it doesn’t run. ",
@@ -30,7 +40,7 @@ export const Lead = (h: Html.H<Asked>, bench: Bench) => {
         Peek(h, {
           key: "files",
           props: { words: isOne ? "model file" : `${models.length} model files`, title: "Where the files go" },
-          slots: { body: Files(h, models, lacking?.files) }
+          slots: { body: Files(h, models, lacking) }
         }),
         ` ${isOne ? "is" : "are"} ${gigabytes(recipe.bytes / 1e9)}, and the first run reads ${
           isOne ? "it" : "them"

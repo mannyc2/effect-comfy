@@ -109,6 +109,19 @@ layer(TestHost.layer(), { buildPerTest: true })("Type", (it) => {
     })
   )
 
+  it.effect("NumberBox shows all of a number, so that leaving it changes nothing", () =>
+    Effect.gen(function* () {
+      const play = yield* open(3.1000000000000005, (h, { say, set, value }) =>
+        NumberBox(h, { name: "Steps", value: Number(value), step: 0.1, onSet: set, onEscape: say("escaped") })
+      )
+      yield* play.expect(steps).toHaveValue("3.1000000000000005")
+      yield* play.focus(steps)
+      yield* play.blur(steps)
+      yield* play.keydown(steps, "Escape")
+      yield* play.expect(sent).toHaveText("escaped")
+    })
+  )
+
   const search = HtmlLocator.role("searchbox", { name: "Find a name" })
 
   it.effect("SearchField is emptied by Escape and by its button", () =>

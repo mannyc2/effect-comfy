@@ -9,13 +9,15 @@ import * as Graph from "effect-comfy/graph"
 import * as Host from "effect-comfy/host"
 import * as Mcp from "effect-comfy/mcp"
 import * as Pool from "effect-comfy/pool"
+import * as Records from "effect-comfy/records"
+import * as Session from "effect-comfy/session"
 import * as Testing from "effect-comfy/testing"
 import * as Workflow from "effect-comfy/workflow"
 import type { Entry } from "./library.ts"
 import { placeOf } from "./names.ts"
 
 /** The modules of each entry point, by its place in the addresses. */
-const entryPoints: Readonly<Record<string, object>> = {
+export const entryPoints: Readonly<Record<string, object>> = {
   client: Client,
   cli: Cli,
   draw: Draw,
@@ -23,9 +25,15 @@ const entryPoints: Readonly<Record<string, object>> = {
   host: Host,
   mcp: Mcp,
   pool: Pool,
+  records: Records,
+  session: Session,
   testing: Testing,
   workflow: Workflow
 }
+
+/** The entry points whose values nobody loads above, by what a program imports them from. */
+export const unloaded = (entries: ReadonlyArray<Entry>, loaded = entryPoints): ReadonlyArray<string> =>
+  Array.flatMap(entries, ({ from, id }) => (Record.has(loaded, id) ? [] : [from]))
 
 const property = (value: unknown, name: string): unknown =>
   Predicate.hasProperty(value, name) ? value[name] : undefined
@@ -77,10 +85,12 @@ const fieldsIn = (value: unknown, name: "fields" | "cases"): Record.ReadonlyReco
 export const fieldsOf = (value: unknown): Record.ReadonlyRecord<string, Schema.Top> => {
   const members = property(value, "members")
   return Array.isArray(members)
-    ? Array.reduce(members, Record.empty<string, Schema.Top>(), (all, member) => ({
-        ...fieldsIn(member, "fields"),
-        ...all
-      }))
+    ? Array.reduce(members, Record.empty<string, Schema.Top>(), (all, member) =>
+        // Of two with one name, the one that says something: another is there to refuse the field.
+        Record.union(all, fieldsIn(member, "fields"), (one, other) =>
+          Option.isNone(saidOf(one).description) && Option.isSome(saidOf(other).description) ? other : one
+        )
+      )
     : fieldsIn(value, "fields")
 }
 

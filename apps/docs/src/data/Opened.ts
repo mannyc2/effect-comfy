@@ -14,6 +14,8 @@ export type Pack = typeof Pack.Type
 export const Opened = Schema.Struct({
   /** The name of its file. */
   file: Schema.String,
+  /** Whether someone has that file. They don't if they pasted the text, or opened a picture of the site's own. */
+  isOnDisk: Schema.Boolean,
   /** When it was opened first, in milliseconds. */
   at: Schema.Finite,
   /** It came with a picture that it made. */

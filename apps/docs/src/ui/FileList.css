@@ -37,6 +37,12 @@
 .filelist-says {
   grid-column: 1 / -1;
   color: var(--soft);
-  font-size: var(--note);
+  font-size: var(--small);
   line-height: 1.45;
+}
+.filelist-says.is-good {
+  color: var(--good);
+}
+.filelist-says.is-wrong {
+  color: var(--wrong);
 }

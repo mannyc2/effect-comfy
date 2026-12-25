@@ -1,5 +1,6 @@
 /** A run that a page shows: one that goes on, as it is heard of, or one that is over, to play once more. */
-import { Array, type Option, Schema } from "effect"
+import { Array, Equal, type Option, Schema } from "effect"
+import { Changes } from "../engine/changes.ts"
 import { By, Heard, type RunBroke } from "./Heard.ts"
 import {
   endedAt,
@@ -14,7 +15,12 @@ import {
   withNext
 } from "./Recording.ts"
 
-export const Broke = Schema.Struct({ node: Schema.NullOr(Schema.String), type: Schema.String, message: Schema.String })
+export const Broke = Schema.Struct({
+  node: Schema.NullOr(Schema.String),
+  type: Schema.String,
+  message: Schema.String,
+  isLost: Schema.Boolean
+})
 export type Broke = typeof Broke.Type
 
 export const Run = Schema.Struct({
@@ -23,6 +29,8 @@ export const Run = Schema.Struct({
   mode: Schema.Literals(["live", "replay", "still"]),
   /** A ComfyUI does it, and says when. Until then, its recording is what was expected. */
   isReal: Schema.Boolean,
+  /** Whose picture it gives, once it has begun. */
+  by: By,
   recording: Recording,
   moment: Moment,
   /** The node that works, once one does. */
@@ -37,6 +45,7 @@ export const begin = (id: number, recording: Recording, isReal: boolean): Run =>
   id,
   mode: "live",
   isReal,
+  by: "recipe",
   recording,
   moment: start,
   node: null,
@@ -70,7 +79,7 @@ const ended = (run: Run, at: number | undefined): Run => {
 /** The run after one more event of it. */
 export const heard = (run: Run, event: Heard): Run =>
   Heard.match(event, {
-    Queued: (): Run => run,
+    Queued: ({ by }): Run => ({ ...run, by }),
     Cached: ({ nodes }): Run => ({ ...run, recording: withKept(run.recording, nodes) }),
     Executing: ({ at, nodeId }): Run => working(run, nodeId, at),
     // Some nodes say how far they are and never that they started.
@@ -81,10 +90,10 @@ export const heard = (run: Run, event: Heard): Run =>
   })
 
 /** It stops at the node that raised. One that ComfyUI refuses to start has no node at work yet. */
-export const broken = (run: Run, { message, nodeId, type }: RunBroke): Run => ({
+export const broken = (run: Run, { isLost = false, message, nodeId, type }: RunBroke): Run => ({
   ...(nodeId === undefined ? run : working(run, nodeId, undefined)),
   mode: "still",
-  broke: { node: nodeId ?? null, type, message }
+  broke: { node: nodeId ?? null, type, message, isLost }
 })
 
 /** What someone sees of a run that is over, once they move its clock. */
@@ -105,8 +114,8 @@ export const replayed = (run: Run): Run => ({
 
 /** A picture that a run made, and what the workflow was set to. */
 export const Made = Schema.Struct({
-  /** As text, to find it by. */
-  changes: Schema.String,
+  /** To find it by. */
+  changes: Changes,
   href: Schema.NullOr(Schema.String),
   by: By,
   /** How long a ComfyUI took, in seconds. It is 0 if it still had all of it. */
@@ -118,5 +127,6 @@ export const Made = Schema.Struct({
 })
 export type Made = typeof Made.Type
 
-export const madeWith = (all: ReadonlyArray<Made>, changes: string): Option.Option<Made> =>
-  Array.findFirst(all, (each) => each.changes === changes)
+/** The one with these values, in whatever order someone set them. */
+export const madeWith = (all: ReadonlyArray<Made>, changes: Changes): Option.Option<Made> =>
+  Array.findFirst(all, (each) => Equal.equals(each.changes, changes))

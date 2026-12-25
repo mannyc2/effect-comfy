@@ -39,7 +39,8 @@ export const NumberBoxDemo = demo<Parameters<typeof NumberBox>[1]>({
     min: "The least it can be.",
     max: "The most it can be.",
     step: "How far a press goes.",
-    onSet: "The message for a new number. Text that isn't one sends nothing."
+    onSet: "The message for a new number. Text that isn't one sends nothing.",
+    onEscape: "The message for Escape, where what it lies in closes with it."
   },
   keys: [
     [["\u{2191}", "\u{2193}"], "go one step"],

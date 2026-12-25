@@ -1,5 +1,4 @@
 // @name follow.ts
-// @queue
 import { NodeRuntime } from "@effect/platform-node"
 import { Console, Effect, Stream } from "effect"
 import { ComfyClient } from "effect-comfy"

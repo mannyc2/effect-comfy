@@ -6,9 +6,20 @@
  * The frame is in custom properties of the pane, and `stage.css` turns it into
  * a transform. So the page looks right before any script runs, and at every size.
  */
-import { Array, Effect, FiberHandle, Queue, Record, Schema, Stream } from "effect"
+import { Array, Effect, Equal, FiberHandle, Queue, Record, Schema, Stream } from "effect"
 import { Mount } from "effect/ui"
-import { escort, frameThrough, itinerary, type Lens, lensFor, type Size, transformOf, zoomFor } from "./flight.ts"
+import { withoutClick } from "./dragged.ts"
+import {
+  escort,
+  frameThrough,
+  itinerary,
+  type Lens,
+  lensFor,
+  type Size,
+  transformOf,
+  zoomedAt,
+  zoomFor
+} from "./flight.ts"
 import type { Frame } from "./world.ts"
 
 export const FrameOf = Schema.Struct({
@@ -45,6 +56,8 @@ const start = (pane: HTMLElement, limits: Limits, report: Tell) => {
   const still = matchMedia("(prefers-reduced-motion: reduce)")
   let size: Size = { width: pane.clientWidth, height: pane.clientHeight }
   let frame: Frame | undefined
+  /** The last one that the page heard of. */
+  let told: Frame | undefined
   let animations: ReadonlyArray<Animation> = []
   let { closest, whole } = limits
 
@@ -62,12 +75,13 @@ const start = (pane: HTMLElement, limits: Limits, report: Tell) => {
     }
     animations = []
   }
-  const put = (lens: Lens): void => {
-    frame = frameThrough(lens, size)
-    for (const [name, value] of Record.toEntries(frameStyle(frame))) {
+  const show = (next: Frame): void => {
+    frame = next
+    for (const [name, value] of Record.toEntries(frameStyle(next))) {
       pane.style.setProperty(name, value)
     }
   }
+  const put = (lens: Lens): void => show(frameThrough(lens, size))
   /** Takes the camera from wherever it is, so that a hand can hold it. */
   const hold = (): Lens => {
     const lens = seen() ?? { zoom: 1, x: 0, y: 0 }
@@ -75,17 +89,14 @@ const start = (pane: HTMLElement, limits: Limits, report: Tell) => {
     put(lens)
     return lens
   }
-  const within = (zoom: number): number => Math.min(closest, Math.max(zoomFor(whole, size) * 0.7, zoom))
-  const zoomAt = (lens: Lens, at: { readonly x: number; readonly y: number }, times: number): Lens => {
-    const zoom = within(lens.zoom * times)
-    const share = zoom / lens.zoom
-    return { zoom, x: at.x - (at.x - lens.x) * share, y: at.y - (at.y - lens.y) * share }
-  }
+  const zoomAt = (lens: Lens, at: { readonly x: number; readonly y: number }, times: number): Lens =>
+    zoomedAt(lens, at, times, { least: zoomFor(whole, size) * 0.7, most: closest })
 
-  const tell = (after = 0): void => report(() => frame, after)
+  const tell = (after = 0): void => report(() => (told = frame), after)
 
   const quiet = new AbortController()
   const { signal } = quiet
+  const endDrag = withoutClick(signal)
   /** A pointer that rests points at nothing, whatever a flight brings under it. */
   const rest = (): void => {
     pane.dataset["resting"] = ""
@@ -114,11 +125,25 @@ const start = (pane: HTMLElement, limits: Limits, report: Tell) => {
     },
     { signal }
   )
+  const release = (event: PointerEvent): void => {
+    pointers.delete(event.pointerId)
+    if (isDragging && pointers.size === 0) {
+      isDragging = false
+      delete pane.dataset["held"]
+      endDrag()
+      tell()
+    }
+  }
   pane.addEventListener(
     "pointermove",
     (event) => {
       const last = pointers.get(event.pointerId)
       if (last === undefined) {
+        return
+      }
+      // It was let go where this pane doesn't hear of it, such as beside it.
+      if (event.buttons === 0) {
+        release(event)
         return
       }
       const next = spot(event)
@@ -129,7 +154,6 @@ const start = (pane: HTMLElement, limits: Limits, report: Tell) => {
         isDragging = true
         pane.dataset["held"] = ""
         hold()
-        // The click at the end is then the pane's, and not that of a node under the pointer.
         for (const id of pointers.keys()) {
           pane.setPointerCapture(id)
         }
@@ -143,14 +167,6 @@ const start = (pane: HTMLElement, limits: Limits, report: Tell) => {
     },
     { signal }
   )
-  const release = (event: PointerEvent): void => {
-    pointers.delete(event.pointerId)
-    if (isDragging && pointers.size === 0) {
-      isDragging = false
-      delete pane.dataset["held"]
-      tell()
-    }
-  }
   pane.addEventListener("pointerup", (event) => release(event), { signal })
   pane.addEventListener("pointercancel", (event) => release(event), { signal })
   // A plain wheel scrolls the page, as everywhere on it. A pinch on a trackpad comes with the control key.
@@ -200,11 +216,17 @@ const start = (pane: HTMLElement, limits: Limits, report: Tell) => {
     limit: (next: Limits): void => {
       ;({ closest, whole } = next)
     },
-    /** The page already has the frame in its styles, so this only fills in the way there. */
     fly: (next: Frame, isEscort: boolean): void => {
+      // A hand that holds the camera says where it is once it lets go, and by the time the page has that it can be further on.
+      if (isDragging || Equal.equals(next, told)) {
+        return
+      }
       const from = animations.length > 0 ? seen() : frame === undefined ? undefined : lensFor(frame, size)
-      frame = next
       stop()
+      // What a hand wrote in the styles stays there whatever the page writes, so this has to write it too.
+      show(next)
+      told = undefined
+      report(() => undefined, 0)
       const to = lensFor(next, size)
       if (from === undefined || still.matches || same(from, to)) {
         return

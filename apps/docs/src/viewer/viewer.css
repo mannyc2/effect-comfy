@@ -85,24 +85,7 @@
   margin: 0;
 }
 .places-save {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  min-height: 2.25rem;
-  padding: 0 0.75rem;
-  border: 0;
-  border-radius: var(--radius);
   background: var(--canvas-raised);
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-.places-save:hover:not(:disabled) {
-  color: var(--canvas-ink);
-}
-.places-save:disabled {
-  opacity: 0.6;
-  cursor: default;
 }
 
 .lens {
@@ -126,27 +109,11 @@
     display: none;
   }
 }
-.lens button {
-  display: grid;
-  place-items: center;
-  width: 2.25rem;
-  height: 2.25rem;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--canvas-soft);
-  cursor: pointer;
+.lens > .icon-button {
+  border-radius: 0;
 }
-.lens button:hover {
-  background: rgb(255 255 255 / 0.08);
-  color: #fff;
-}
-.lens button:focus-visible {
+.lens > .icon-button:focus-visible {
   outline-offset: -3px;
-}
-.lens .icon {
-  width: 1.15rem;
-  height: 1.15rem;
 }
 
 @media (max-width: 62rem) {

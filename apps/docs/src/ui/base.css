@@ -14,7 +14,7 @@ body {
   background: var(--paper);
   color: var(--ink);
   font:
-    400 1.0625rem/1.6 Recursive,
+    400 var(--body)/1.6 Recursive,
     system-ui,
     sans-serif;
   font-variation-settings:

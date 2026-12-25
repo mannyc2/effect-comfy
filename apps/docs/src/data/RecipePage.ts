@@ -29,6 +29,8 @@ export const RecipePage = Schema.Struct({
   recipe: Recipe,
   /** Its name in ComfyUI's gallery. One made for this site has none. */
   template: Schema.optionalKey(Schema.String),
+  /** Where it is there, and who made it if the gallery names someone. */
+  gallery: Schema.optionalKey(Schema.Struct({ href: Schema.String, by: Schema.optionalKey(Schema.String) })),
   models: Schema.Array(ModelFile),
   doc: Doc,
   takes: Schema.Array(Take),

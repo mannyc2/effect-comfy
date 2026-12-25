@@ -13,7 +13,7 @@
   initial-value: 0px;
 }
 .program {
-  --lit: light-dark(#fdfdfe, #44464d);
+  --lit: light-dark(#fdfdfe, #42444b);
   --pad: 1.25rem;
   container: program / inline-size;
   position: relative;
@@ -42,7 +42,7 @@
   display: flex;
   gap: 0.15rem;
   min-width: 0;
-  margin-left: -0.5rem;
+  margin: 0 auto 0 -0.5rem;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -73,29 +73,6 @@
   min-height: 0;
   padding: 0 var(--pad) 1rem;
   overflow-y: auto;
-}
-.program-copy {
-  display: grid;
-  place-items: center;
-  width: 2rem;
-  height: 2rem;
-  margin-left: auto;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-small);
-  background: none;
-  color: var(--soft);
-  cursor: pointer;
-}
-.program-copy:hover {
-  background: color-mix(in srgb, var(--ink) 10%, transparent);
-  color: var(--ink);
-}
-.program-file .button-quiet {
-  margin-left: auto;
-}
-.program-file .button-quiet + .program-copy {
-  margin-left: 0;
 }
 .program-scale {
   display: none;
@@ -156,11 +133,14 @@
 .program-row.is-lit {
   background: var(--lit);
 }
+/* The bar tells these from the others, since a ground that is far from the page's leaves the soft words too little. */
 .program-row.is-meant {
-  background: light-dark(#d8dce6, #565a66);
+  background: light-dark(#d8dce6, #42444b);
+  box-shadow: inset 3px 0 var(--strong-edge);
 }
 .program-row.is-now {
-  background: color-mix(in srgb, var(--ink) 12%, transparent);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  box-shadow: inset 3px 0 var(--ink);
 }
 .program-row.is-now .line {
   background: none;
@@ -252,6 +232,7 @@
   background: color-mix(in srgb, var(--ink) 11%, transparent);
 }
 .setting.is-yours {
+  background: var(--raised);
   color: light-dark(#8a3ffc, #d3b0ff);
   font-weight: 700;
 }
@@ -365,30 +346,6 @@
   border-top: 1px solid var(--edge);
   font-size: 0.875rem;
   line-height: 1.4rem;
-}
-.program-args {
-  display: flex;
-  gap: 1ch;
-  font-family: Recursive, ui-monospace, monospace;
-  font-variation-settings:
-    "MONO" 1,
-    "CASL" 0;
-}
-.program-args > span {
-  flex: none;
-  color: var(--soft);
-}
-.program-args > input {
-  flex: 1;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  border-bottom: 1.5px dotted var(--strong-edge);
-  border-radius: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  font-variation-settings: inherit;
 }
 .program-command:not(:first-child) {
   margin-top: 0.7rem;
@@ -556,7 +513,7 @@
 
 /* Without a script there is nothing to press. */
 @media (scripting: none) {
-  .program-file > :is(.button, .program-copy) {
+  .program-file > :is(.button, .copy) {
     display: none;
   }
   .program-fold,
@@ -683,7 +640,7 @@
     padding-left: 0.5rem;
   }
   .is-now .track-words {
-    background: color-mix(in srgb, var(--ink) 14%, var(--paper));
+    background: color-mix(in srgb, var(--ink) 10%, var(--paper));
   }
   .program-terminal {
     grid-column: 1 / -1;

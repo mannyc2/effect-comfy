@@ -5,7 +5,7 @@ import type { Setting } from "./Output.ts"
 
 const cuts = { above: /^\s*\/\/ ---cut---\s*$/, below: /^\s*\/\/ ---cut-after---\s*$/ }
 
-/** A line at the top of a file that says how to run it, such as `// @args "a fox" --steps 12`, or what lint is to leave. */
+/** A line at the top of a file that says how to run it, such as `// @env GREETING hello`, or what lint is to leave. */
 const note = /^\/\/ (?:@(\w+)(?: (.+))?|oxlint-disable.*)$/
 
 const notesOf = (lines: ReadonlyArray<string>): ReadonlyArray<readonly [name: string, text: string]> =>
@@ -27,8 +27,6 @@ export interface Away {
 export interface Setup {
   /** What to call the file, if not by its own name. */
   readonly name: Option.Option<string>
-  /** What the command line gives it. */
-  readonly args: Option.Option<string>
   /** The programs of `samples/programs` that run while it does, from before it starts, each by its path. */
   readonly beside: ReadonlyArray<string>
   /** The one that calls it, for a program that is a server. It has done when that one has. */
@@ -45,8 +43,8 @@ export interface Setup {
   readonly hasGraph: boolean
   /** What it and ComfyUI say to each other, if that is to be seen, and whether it looks into the queue itself. */
   readonly talk: Option.Option<{ readonly looks: boolean }>
-  /** Whether to show how its prompts wait for each other. */
-  readonly hasQueue: boolean
+  /** Whether it is there to show a failure. The build stops at any other that fails. */
+  readonly fails: boolean
 }
 
 export const setupOf = (source: string): Setup => {
@@ -59,7 +57,6 @@ export const setupOf = (source: string): Setup => {
   const has = (wanted: string) => Array.some(notes, ([name]) => name === wanted)
   return {
     name: Array.head(all("name")),
-    args: Array.head(all("args")),
     beside: all("beside"),
     caller: Array.head(all("caller")),
     open: Array.head(all("open")),
@@ -79,7 +76,7 @@ export const setupOf = (source: string): Setup => {
     }),
     hasGraph: has("graph"),
     talk: Option.map(Array.head(all("talk")), (text) => ({ looks: text === "looks" })),
-    hasQueue: has("queue")
+    fails: has("fails")
   }
 }
 
@@ -90,18 +87,6 @@ export const withoutNotes = (source: string): string => {
 }
 
 const unescaped = (text: string): string => String.replaceAll(text, /\\(.)/g, "$1")
-
-/** The words of a command line, as a shell gives them to a program. */
-export const wordsOf = (text: string): ReadonlyArray<string> =>
-  Array.map(Array.fromIterable(String.matchAll(text, /(?:"(?:[^"\\]|\\.)*"|'[^']*'|\\.|[^\s"'\\])+/g)), ([word]) => {
-    const parts = Array.fromIterable(String.matchAll(word, /"((?:[^"\\]|\\.)*)"|'([^']*)'|\\(.)|([^"'\\]+)/g))
-    return Array.join(
-      Array.map(parts, ([, double, single, escaped, plain]) =>
-        double === undefined ? (single ?? escaped ?? plain ?? "") : unescaped(double)
-      ),
-      ""
-    )
-  })
 
 /** Of each line of a file, which line of the shown code it is, if it is shown. */
 export const shownLines = (lines: ReadonlyArray<string>): ReadonlyArray<Option.Option<number>> => {

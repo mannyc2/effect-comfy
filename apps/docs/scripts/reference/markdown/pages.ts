@@ -263,7 +263,12 @@ export const errorsText = ({ example, mishaps, names }: ErrorsData): string =>
     ...Array.flatMap(mishaps, ({ errors, title }) => [
       `## ${escaped(title)}`,
       ...Array.map(errors, ({ catching, from, to, ...each }) =>
-        entryText(each, { names, to, catching: catching.source, home: `In ${named({ name: from, to })}.` })
+        entryText(each, {
+          names,
+          to,
+          ...(catching === undefined ? {} : { catching: catching.source }),
+          home: `In ${named({ name: from, to })}.`
+        })
       )
     ])
   ])

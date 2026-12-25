@@ -34,7 +34,7 @@ export const ChoiceDemo = demo<Component.Props<typeof Choice>>({
       props: { name: "Your GPU", look: get(look), value: get(value), disabled: get(disabled), options },
       onEmit: { Picked: ({ value: picked }) => take(value, "PickedGpu")(picked) }
     })
-    return get(look) === "word" ? h.p("On an ", choice, " it takes 12 seconds.") : choice
+    return get(look) === "word" ? h.div("On an ", choice, " it takes 12 seconds.") : choice
   },
   states: [
     { name: "Hover", under: "hover", at: ".choice-trigger" },

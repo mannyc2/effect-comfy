@@ -10,6 +10,14 @@ export class CannotRead extends Schema.TaggedError<CannotRead, { readonly brand:
   }
 }
 
+/** What someone hands to the site. */
+export const Handed = Schema.Struct({
+  file: Schema.instanceOf(File),
+  /** They have it as a file of this name. Text that they paste is in none, and a picture of the site's own isn't on their disk. */
+  isOnDisk: Schema.Boolean
+})
+export type Handed = typeof Handed.Type
+
 /** What a file dialog offers, and a page takes when it is dropped. */
 export const accepted = ["application/json", "image/png", ".json"]
 

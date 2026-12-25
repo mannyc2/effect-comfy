@@ -112,8 +112,9 @@ const parameterParts = (parameter: ParameterDeclaration): ReadonlyArray<Part> =>
   return [
     dotDotDotToken === undefined ? "" : "...",
     isIdentifier(name) ? name.text : "options",
-    questionToken !== undefined || initializer !== undefined ? "?" : "",
-    ...(type === undefined ? [] : [": ", type])
+    ...(type === undefined && initializer !== undefined
+      ? [" = ", initializer]
+      : [questionToken !== undefined || initializer !== undefined ? "?" : "", ...(type === undefined ? [] : [": ", type])])
   ]
 }
 

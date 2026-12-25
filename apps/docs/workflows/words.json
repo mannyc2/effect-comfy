@@ -19,6 +19,13 @@
     "title": "Qwen-Image in two steps",
     "summary": "An image from words with a LoRA that needs only two steps."
   },
+  "flux_dev_checkpoint_example": {
+    "title": "FLUX.1 dev",
+    "summary": "An image from words with the full model, its text encoders and the VAE loaded one by one."
+  },
+  "image_sensenova_u16_t2i": {
+    "bytes": 29420525978
+  },
   "audio_stable_audio_example": {
     "id": "stable-audio",
     "title": "Stable Audio",

@@ -475,8 +475,8 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
 - **The documentation site (`apps/docs`).** Nothing imports it. Delete the folder and `alchemy.docs.ts`,
   remove its project reference from `tsconfig.json`, its line in `tsconfig.tests.json` and in `.gitignore`,
   and `@alchemy.run/cloudflare` and `@alchemy.run/frontend-frameworks` from the root `package.json`, and drop its
-  mentions in `docs/effect-audit.md`. `GraphCodegen`'s `width` and `Generated.nodes`, and `FakeComfy`'s `takes`
-  and `cached`, came with it and are public API now.
+  mentions in `docs/effect-audit.md`. `GraphCodegen`'s `keepDefault`, `width` and `Generated.nodes`, and
+  `FakeComfy`'s `takes` and `cached`, came with it and are public API now.
 
 ## Trade-offs
 

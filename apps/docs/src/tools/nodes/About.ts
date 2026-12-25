@@ -8,12 +8,13 @@ import { Ribbon } from "./Ribbon.ts"
 
 const times = (count: number, of: string): string => (count === 1 ? `one ${of}` : `${count} ${of}s`)
 
+/** What needs a paid service isn't on this site, so that says nothing of who uses such a node. */
 const usage = ({ all, flows, isPaid, nodes }: NodeCard): string =>
-  `${
-    flows === 0
-      ? "None of ComfyUI’s templates uses it."
-      : `${flows} of ComfyUI’s ${all} templates ${flows === 1 ? "uses" : "use"} it${nodes > flows ? `, in ${times(nodes, "place")}` : ""}.`
-  }${isPaid === true ? " It runs on a paid service." : ""}`
+  isPaid === true
+    ? "It runs on a paid service."
+    : flows === 0
+      ? `None of the ${all} workflows on this site uses it.`
+      : `${flows} of the ${all} workflows on this site ${flows === 1 ? "uses" : "use"} it${nodes > flows ? `, in ${times(nodes, "place")}` : ""}.`
 
 const number = (value: number): string =>
   Math.abs(value) >= 1e15 ? String.replace(value.toExponential(1), "e+", "e") : `${value}`

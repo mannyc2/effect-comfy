@@ -15,8 +15,8 @@ interface Options<M> {
   readonly at: string | null
   readonly filter: string
   readonly onFilter: (text: string) => M
-  /** Someone went to a part. */
-  readonly onGo?: M
+  /** Someone went to a part, and not to it in another tab. */
+  readonly onGo: (id: string) => M
 }
 
 const keep = (groups: ReadonlyArray<Group>, filter: string): ReadonlyArray<Group> => {
@@ -35,13 +35,15 @@ const lists = <M>(h: Html.H<M>, { at, groups, onGo }: Pick<Options<M>, "at" | "g
     h.section.key(title).children(
       title !== "" && h.h2(title),
       h.ul.children(
-        Array.map(parts, ({ id, name }) => {
-          const link = h.a
-            .class(at === id && "is-read")
-            .attrs({ href: `#${id}`, "data-lists": id })
-            .children(name)
-          return h.li.key(id).children(onGo === undefined ? link : link.on("click", onGo))
-        })
+        Array.map(parts, ({ id, name }) =>
+          h.li.key(id).children(
+            h.a
+              .class(at === id && "is-read")
+              .attrs({ href: `#${id}`, "data-lists": id })
+              .on("click", ({ ctrl, meta, shift }) => (ctrl || meta || shift ? undefined : onGo(id)))
+              .children(name)
+          )
+        )
       )
     )
   )
@@ -58,7 +60,7 @@ export const Contents = <M>(h: Html.H<M>, { at, filter, groups, onFilter, onGo }
       .children(
         kept.length === 0
           ? h.p.class("contents-none").children("Nothing here has that in its name.")
-          : h.div.children(lists(h, { groups: kept, at, ...(onGo === undefined ? {} : { onGo }) }))
+          : h.div.children(lists(h, { groups: kept, at, onGo }))
       )
   ]
 }

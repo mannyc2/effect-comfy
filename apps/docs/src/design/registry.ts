@@ -12,7 +12,6 @@ import { FoldDemo } from "../ui/Fold.demo.ts"
 import { HeadingDemo } from "../ui/Heading.demo.ts"
 import { IconDemo } from "../ui/Icon.demo.ts"
 import { IconButtonDemo } from "../ui/IconButton.demo.ts"
-import { KeysDemo } from "../ui/Keys.demo.ts"
 import { NothingDemo } from "../ui/Nothing.demo.ts"
 import { NoticeDemo } from "../ui/Notice.demo.ts"
 import { NumberBoxDemo } from "../ui/NumberBox.demo.ts"
@@ -97,7 +96,6 @@ export const families: ReadonlyArray<Family> = [
       ["A place that is empty", "`Nothing`"],
       ["Something on its way", "`Busy`"],
       ["A part of a page that others link to", "`Heading`"],
-      ["What to press on a keyboard", "`Keys`"],
       ["What many programs have a sign for", "`Icon`"]
     ],
     demos: [
@@ -109,7 +107,6 @@ export const families: ReadonlyArray<Family> = [
       NothingDemo,
       BusyDemo,
       HeadingDemo,
-      KeysDemo,
       IconDemo
     ]
   },

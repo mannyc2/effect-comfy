@@ -199,6 +199,8 @@ export interface Handlers<M> {
   readonly onPick: (focus: Focus) => M
   readonly onPoint: (focus: Focus) => M
   readonly onLeave: M
+  /** Someone at a value of this node wants to be done with it. */
+  readonly onStepOut: (node: string) => M
 }
 
 const Spot = <M>(
@@ -414,6 +416,7 @@ export const Stage = <M>(
       tabindex: "0",
       role: "group",
       "aria-label": name,
+      "data-cable-room": "",
       "data-lit": Option.isSome(pointed)
         ? "pointed"
         : running !== undefined

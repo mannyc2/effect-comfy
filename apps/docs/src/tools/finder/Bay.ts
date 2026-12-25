@@ -176,7 +176,7 @@ export const wayHref = (way: Way): string =>
     search: print(way)
   })
 
-export const timesOf = (count: number): string => (count === 1 ? "1 template" : `${count} templates`)
+export const timesOf = (count: number): string => (count === 1 ? "1 workflow" : `${count} workflows`)
 
 const Ways = <M>(h: Html.H<M>, options: Options<M>, ways: ReadonlyArray<Way>) => {
   const { handlers, known, picked, pointed, rows } = options

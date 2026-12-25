@@ -4,7 +4,6 @@ import type { Html } from "effect/ui/html"
 import { subjectOf } from "../estimate/settings.ts"
 import { setupOf } from "../recipe/Setup.ts"
 import { Button } from "../ui/Button.ts"
-import { Icon } from "../ui/Icon.ts"
 import { TextBox } from "../ui/TextBox.ts"
 import { ask, type Asked, type Bench } from "./Workbench.ts"
 
@@ -21,8 +20,7 @@ export const Composer = (h: Html.H<Asked>, { changes, mode, page }: Bench) =>
         })
       ]
     }),
-    Button(h, { onPress: ask.run(mode) }).children(
-      Icon(h, mode === "live" ? "stop" : "play"),
+    Button(h, { icon: mode === "live" ? "stop" : "play", onPress: ask.run(mode) }).children(
       mode === "live" ? "Stop" : "Run"
     )
   )

@@ -73,7 +73,7 @@ export class Network extends Context.Service<
     /** Cuts what goes over the cable now, and keeps anything new from getting through. */
     readonly pull: (host: string) => Effect.Effect<void>
     readonly plug: (host: string) => Effect.Effect<void>
-    /** All that goes by from now on. */
+    /** All that goes by from now on. It begins with a `Pulled` for each cable that is out by then. */
     readonly traffic: Stream.Stream<Noted>
   }
 >()("docs/Network") {}
@@ -170,6 +170,8 @@ class Cable {
   }
 }
 
+const pulled = (host: string) => Traffic.cases.Pulled.make({ host })
+
 /** The way over the network, one way. It is long enough to be seen. */
 const usual = 45
 
@@ -197,15 +199,28 @@ const layerWires = (latency: number) =>
         Context.add(Network, {
           pull: (host) =>
             Effect.sync(() => {
-              note(Traffic.cases.Pulled.make({ host }))
-              to(host).pull()
+              if (to(host).isIn) {
+                note(pulled(host))
+                to(host).pull()
+              }
             }),
           plug: (host) =>
             Effect.sync(() => {
-              to(host).isIn = true
-              note(Traffic.cases.Plugged.make({ host }))
+              if (!to(host).isIn) {
+                to(host).isIn = true
+                note(Traffic.cases.Plugged.make({ host }))
+              }
             }),
-          traffic: Stream.fromPubSub(noted)
+          traffic: Stream.unwrap(
+            Effect.map(PubSub.subscribe(noted), (coming) => {
+              const out = Array.filter(Array.fromIterable(cables), ([, { isIn }]) => !isIn)
+              const at = clock.currentTimeMillisUnsafe() - start
+              return Stream.concat(
+                Stream.fromIterable(Array.map(out, ([host]) => ({ at, traffic: pulled(host) }))),
+                Stream.fromSubscription(coming)
+              )
+            })
+          )
         })
       )
     })

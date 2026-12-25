@@ -6,17 +6,18 @@ import { ApiWorkflow, NodeSpec } from "effect-comfy/workflow"
 import { FetchHttpClient, HttpClient, HttpRouter, HttpServerResponse } from "effect/http"
 import { TestClock } from "effect/testing"
 
-import { Contents, contentsAt, Shelf } from "../../src/program/comfy.ts"
+import { DidNotLoad } from "../../src/app/chunk.ts"
+import { Contents, contentsAt } from "../../src/program/comfy.ts"
 import { lineMark } from "../../src/program/forPage.ts"
 import { Output } from "../../src/program/Output.ts"
 import { createServer, NodeHttpServer, NodeServices, NodeSocket } from "../../src/program/platform.ts"
-import { Module, type Part, partOf, play, type Start } from "../../src/program/play.ts"
+import { Module, type Part, partOf, play, Site, type Start } from "../../src/program/play.ts"
 
 const bytesOf = (text: string) => new TextEncoder().encode(text)
 
 /** What the site has for a program: ComfyUI's classes and models, and at any other address a file of its own. */
-const layerShelf = Layer.effect(
-  Shelf,
+const layerSite = Layer.effect(
+  Site,
   Effect.gen(function* () {
     const classes = yield* Schema.decodeUnknownEffect(NodeSpec.ObjectInfo)(Samples.objectInfo)
     const contents = yield* Schema.encodeEffect(Schema.fromJsonString(Contents))({
@@ -25,7 +26,7 @@ const layerShelf = Layer.effect(
       saved: {},
       input: {}
     })
-    return Shelf.of({ bytes: (address) => Effect.succeed(bytesOf(address === contentsAt ? contents : address)) })
+    return Site.of({ bytes: (address) => Effect.succeed(bytesOf(address === contentsAt ? contents : address)) })
   })
 )
 
@@ -46,7 +47,7 @@ const part = (main: unknown, env: Part["env"] = {}): Part => {
 /** All that a program did, on a clock that skips ahead. */
 const recorded = (own: Part, start: Partial<Omit<Start, keyof Part>> = {}) =>
   Effect.raceFirst(
-    Stream.runCollect(play({ args: [], beside: [], files: [], ...start, ...own })),
+    Stream.runCollect(play({ beside: [], files: [], ...start, ...own })),
     Effect.forever(TestClock.adjust("10 millis"))
   )
 
@@ -116,7 +117,7 @@ const caller = program(
   })
 )
 
-layer(layerShelf)("play", (it) => {
+layer(layerSite)("play", (it) => {
   it.effect("tells what a program does as it does it", () =>
     Effect.gen(function* () {
       const main = Effect.gen(function* () {
@@ -208,13 +209,34 @@ layer(layerShelf)("play", (it) => {
   it.effect("says what a program ends with when it fails", () =>
     Effect.gen(function* () {
       const main = Effect.flatMap(HttpClient.HttpClient, (client) => client.get(`http://${near}/queue`))
+      const problems: Array<string> = []
       const outputs = yield* recorded(part(program(main)), {
-        away: [{ host: near, from: 0, to: Option.none() }]
+        away: [{ host: near, from: 0, to: Option.none() }],
+        onFailed: (problem) => problems.push(problem)
       })
       const words = wordsOf(outputs)
+      assert.deepStrictEqual(Array.map(problems, (problem) => `nowhere (error): ${problem}`), Array.drop(Array.take(words, 3), 2))
       assert.deepStrictEqual(Array.take(words, 2), ["began", `cut ${near} at 0`])
       assert.match(words[2] ?? "", /^nowhere \(error\): HttpClientError: Transport error/)
       assert.strictEqual(words[3], "ended")
+    })
+  )
+
+  it.effect("ends without a word of its own when the site has no such picture", () =>
+    Effect.gen(function* () {
+      const { bytes } = yield* Site
+      const outputs: Array<Output> = []
+      const error = yield* play({ beside: [], files: [], ...part(program(run(Samples.txt2img))) }).pipe(
+        Stream.runForEach((each) => Effect.sync(() => outputs.push(each))),
+        Effect.raceFirst(Effect.forever(TestClock.adjust("10 millis"))),
+        Effect.provideService(Site, {
+          bytes: (address) =>
+            address === contentsAt ? bytes(address) : Effect.fail(new DidNotLoad({ cause: "offline" }))
+        }),
+        Effect.flip
+      )
+      assert.strictEqual(error.message, "This part of the page did not load. Load the page again.")
+      assert.deepStrictEqual(wordsOf(outputs), ["began"])
     })
   )
 
@@ -225,22 +247,21 @@ layer(layerShelf)("play", (it) => {
     })
   )
 
-  it.effect("gives a program its environment, its arguments and its files", () =>
+  it.effect("gives a program its environment and its files", () =>
     Effect.gen(function* () {
       const main = Effect.gen(function* () {
         const stdio = yield* Stdio.Stdio
         const fs = yield* FileSystem.FileSystem
-        yield* Console.log(yield* Config.String("GREETING"), yield* stdio.args)
+        yield* Console.log(yield* Config.String("GREETING"))
         yield* Console.log(yield* fs.readFileString("in/boat.json"))
         yield* Stream.run(Stream.make("\u{1b}[32mgreen\u{1b}[0m\n"), stdio.stdout())
       })
       const outputs = yield* recorded(part(program(main), { GREETING: "hello" }), {
-        args: ["a fox", "--steps", "12"],
         files: [["in/boat.json", "/data/files/boat.json"]]
       })
       assert.deepStrictEqual(wordsOf(outputs), [
         "began",
-        "nowhere: hello [ 'a fox', '--steps', '12' ]",
+        "nowhere: hello",
         "nowhere: /data/files/boat.json",
         "nowhere: green",
         "ended"

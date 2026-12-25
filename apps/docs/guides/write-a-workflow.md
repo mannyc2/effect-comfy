@@ -9,7 +9,7 @@ next: change-a-workflow, follow-a-run
 
 In the editor a workflow is a drawing. In code it is a function: you can call it with other words, put it in a loop, leave a part out, and see in a pull request what somebody changed.
 
-The nodes come from `nodes.ts`, which `comfy codegen` writes from your own ComfyUI. [Get started](/guides/get-started) shows how.
+The nodes come from `nodes.ts`, which `comfy codegen` writes from your own ComfyUI, and `comfy.ts` says where that is. [Get started](/guides/get-started) makes both.
 
 ## A workflow is a function
 
@@ -17,7 +17,7 @@ The nodes come from `nodes.ts`, which `comfy codegen` writes from your own Comfy
 
 Calling a node gives you its outputs. `CheckpointLoaderSimple` has three, so you take it apart: `model`, `clip` and `vae`. A node with one output is that output: `latent` goes straight into `VAEDecode`.
 
-Give `Graph.compile` the nodes whose results you want to keep. It finds all that they need, and writes what ComfyUI's API takes: numbered nodes, with a link as the number of a node and which of its outputs.
+Give `Graph.compile` the nodes whose results you want to keep. It finds all that they need, and writes what ComfyUI's API takes: numbered nodes, with a link as the number of a node and which of its outputs. A `SaveImage` that you don't give it is left out, without an error.
 
 You name only what matters to you. Everything else, such as the sampler and its 20 steps, gets the value that the node starts with in the editor.
 
@@ -82,9 +82,9 @@ const latent = Nodes.KSampler({
 })
 ```
 
-A link has the type of what goes through it, so a model can't go where the picture's data belongs. An input that has no value to start with has to be there. And of the choices that a node has, only those that exist will do.
+A link has the type of what goes through it, so a model can't go where the picture's data belongs. An input that has no value to start with has to be there. And of the choices that a node has, only those that exist will do. Your editor shows such mistakes, and `npx tsc` finds them in all of your files, once you have [a `tsconfig.json`](/guides/get-started#check-the-types).
 
-Run `comfy codegen --check --out nodes.ts` where your tests run, and you also hear of it when an update of ComfyUI or of a custom node changed a node that you use.
+`comfy codegen --check --out nodes.ts` fails when ComfyUI's nodes are no longer those in `nodes.ts`. Run it where your tests run, and you hear of an update that added, changed or removed one. If there is no ComfyUI to ask, `--object-info` takes a file that `comfy get-object-info` wrote.
 
 ## Mistakes that only your ComfyUI knows
 
@@ -106,6 +106,6 @@ With this file in your project, your editor suggests the names of the files that
 ## What can go wrong
 
 - **PromptValidationError.** ComfyUI refused the workflow. The error says which input of which node, and `ComfyPreflight` says it before you queue.
-- **The same picture each time.** The seed is 0 unless you give one. Pass `seed` to the sampler, such as `Random.nextIntBetween(0, 2 ** 32)`.
+- **The same picture each time.** The seed is 0 unless you give one. Draw one with `const seed = yield* Random.nextIntBetween(0, 2 ** 32)`, and pass it to the sampler.
 - **A node is missing from `nodes.ts`.** The custom node isn't installed on the ComfyUI that you asked. Install it, start ComfyUI again, and run `comfy codegen`.
 - **A node takes something the types don't know.** Some custom nodes describe their inputs in ways of their own. `Graph.unchecked` makes a node of any class, and checks nothing about it.

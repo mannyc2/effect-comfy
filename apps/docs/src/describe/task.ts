@@ -1,4 +1,4 @@
-/** What a workflow is for, by the nodes in it. The gallery says it of its own, and nobody of the others. */
+/** What a workflow is for, by the nodes in it. The gallery says it of its own, but not always what the nodes do. */
 import { Array, Option, Predicate, Record } from "effect"
 import type { Task } from "../data/Collection.ts"
 import type { Api } from "../estimate/settings.ts"
@@ -35,7 +35,6 @@ const makesVideo = /^(?:SaveVideo|SaveWEBM|SaveAnimated|CreateVideo|PreviewVideo
 const makesSound = /^(?:Save|Preview)Audio/
 const makesPicture = /^(?:Save|Preview)Image|Image.*Sav|Sav.*Image/i
 const readsVideo = /LoadVideo|VideoLoad/
-const readsSound = /LoadAudio/
 const readsPicture = /LoadImage(?!Mask)|ImageLoad/
 
 const some = (classes: ReadonlySet<string>, pattern: RegExp): boolean =>
@@ -63,7 +62,42 @@ const ends = (api: Api): ReadonlyArray<ReadonlySet<string>> => {
   )
 }
 
-export const taskOf = (api: Api): Task => {
+/** Whether a workflow with these nodes can be for that: it reads and makes what the task does. */
+const isPossible = (task: Task, api: Api): boolean => {
+  const classes = new Set(Array.map(Record.values(api), ({ class_type: name }) => name))
+  const has = (pattern: RegExp) => some(classes, pattern)
+  const makes = has(makesShape) ? "shape" : has(makesVideo) ? "video" : has(makesSound) ? "sound" : "picture"
+  const [picture, video] = [has(readsPicture), has(readsVideo)]
+  switch (task) {
+    case "image":
+      return makes === "picture" && !picture
+    case "edit":
+      return makes === "picture" && picture
+    case "follow":
+      return makes === "picture" && picture && has(samples)
+    case "video":
+      return makes === "video" && !picture && !video
+    case "animate":
+      return makes === "video" && picture && !video
+    case "restage":
+      return makes === "video" && video
+    case "sound":
+    case "shape":
+      return makes === task
+    // A part or a size can be that of a picture or a video.
+    case "fill":
+    case "enlarge":
+    case "separate":
+    case "other":
+      return makes !== "shape"
+  }
+}
+
+/** What a workflow is for. What someone said of it counts, unless its nodes do something else. */
+export const taskOf = (api: Api, said?: Task): Task => {
+  if (said !== undefined && isPossible(said, api)) {
+    return said
+  }
   const all = ends(api)
   const classes = Array.reduce(all, new Set<string>(), (most, each) => (each.size > most.size ? new Set(each) : most))
   const has = (pattern: RegExp) => some(classes, pattern)
@@ -77,8 +111,11 @@ export const taskOf = (api: Api): Task => {
   if (has(/Inpaint|Outpaint/)) {
     return "fill"
   }
+  if (has(separates) && !has(samples)) {
+    return "separate"
+  }
   if (has(makesVideo)) {
-    return has(readsVideo) || has(readsSound) ? "restage" : reads ? "animate" : "video"
+    return has(readsVideo) ? "restage" : reads ? "animate" : "video"
   }
   if (has(makesSound)) {
     return "sound"

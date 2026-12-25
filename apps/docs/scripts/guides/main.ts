@@ -77,7 +77,7 @@ const picturesIn = (outputs: ReadonlyArray<Output>) =>
   )
 
 /** What a run of a program leaves behind, as someone finds it who ran it from a terminal. */
-const resultOf = ({ args, file, outputs }: Program): Exhibit => {
+const resultOf = ({ file, outputs }: Program): Exhibit => {
   const saved = picturesIn(outputs)
   // One that saves nothing has still had ComfyUI make something.
   const made = Array.dedupe(
@@ -87,7 +87,7 @@ const resultOf = ({ args, file, outputs }: Program): Exhibit => {
     )
   )
   return Exhibit.cases.Result.make({
-    command: Array.flatten(shellLines(`node ${file}${args === undefined ? "" : ` ${args}`}`)),
+    command: Array.flatten(shellLines(`node ${file}`)),
     printed: Array.map(
       Array.filter(outputs, (each) => Output.guards.Printed(each)),
       ({ isError = false, text }) => ({ text, isError })

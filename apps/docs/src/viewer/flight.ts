@@ -37,6 +37,18 @@ export const frameThrough = ({ x, y, zoom }: Lens, pane: Size): Frame => ({
   most: zoom
 })
 
+/** This many times closer, or as far as it may go. What is at this point of the pane stays there. */
+export const zoomedAt = (
+  lens: Lens,
+  at: { readonly x: number; readonly y: number },
+  times: number,
+  { least, most }: { readonly least: number; readonly most: number }
+): Lens => {
+  const zoom = Math.min(most, Math.max(least, lens.zoom * times))
+  const share = zoom / lens.zoom
+  return { zoom, x: at.x - (at.x - lens.x) * share, y: at.y - (at.y - lens.y) * share }
+}
+
 // How much backing off is worth next to moving sideways. The paper finds 1.42 on average, for maps.
 const rho = 1.25
 

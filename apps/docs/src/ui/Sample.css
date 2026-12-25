@@ -23,22 +23,4 @@
   position: absolute;
   top: 0.4rem;
   right: 0.4rem;
-  display: grid;
-  place-items: center;
-  width: 2.25rem;
-  height: 2.25rem;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-small);
-  background: none;
-  color: var(--soft);
-  cursor: pointer;
-}
-.sample-copy:hover {
-  background: var(--hover);
-  color: var(--ink);
-}
-.sample-copy .icon {
-  width: 1.25rem;
-  height: 1.25rem;
 }

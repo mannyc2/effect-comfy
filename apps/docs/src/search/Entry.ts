@@ -1,6 +1,6 @@
 /**
- * What the search finds. Each area of the site writes a file of these,
- * `data/search/<area>.json`, and one that isn't there has nothing to find.
+ * What the search finds. Each area of the site has a file of these,
+ * `data/search/<area>.json`, and the search asks for all of them.
  */
 import { Schema } from "effect"
 

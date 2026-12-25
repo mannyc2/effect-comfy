@@ -42,6 +42,7 @@ export const all = Effect.gen(function* () {
   if ((yield* Config.String("DOCS_DATA").pipe(Config.withDefault(""))) !== "kept") {
     const concurrency = yield* jobs
     yield* bun(["x", "tsc", "-b", "../../packages/effect-comfy"])
+    yield* script("gather")
     yield* Effect.all(
       [
         script("reference/main"),

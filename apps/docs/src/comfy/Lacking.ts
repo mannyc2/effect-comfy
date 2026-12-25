@@ -2,6 +2,7 @@
 import { Array, Effect, Predicate, Record, Schema } from "effect"
 import { Query } from "effect/ui"
 import { ApiWorkflow } from "effect-comfy/workflow"
+import { chunk } from "../app/chunk.ts"
 import { once } from "../app/once.ts"
 import { Finding } from "../describe/findings.ts"
 import { Comfys, withComfy } from "./Comfys.ts"
@@ -9,6 +10,8 @@ import { Comfys, withComfy } from "./Comfys.ts"
 export const Lacking = Schema.Struct({
   /** Model files, as the workflow names them. */
   files: Schema.Array(Schema.String),
+  /** Files that it was seen to have. One that is in neither list is with a node that it doesn't know, or that takes any text. */
+  has: Schema.Array(Schema.String),
   /** Files that it reads from ComfyUI's input folder. */
   inputs: Schema.Array(Schema.String),
   /** Classes of nodes. */
@@ -20,7 +23,12 @@ export type Lacking = typeof Lacking.Type
 
 const isNothing = ({ classes, files, inputs }: Lacking): boolean => classes.length + files.length + inputs.length === 0
 
-/** Asks again for as long as something is missing, so that a file that has come is seen. */
+/** It didn't answer, or what asks it didn't load. Nobody can say then what it has. */
+export class NoAnswer extends Schema.TaggedError<NoAnswer, { readonly brand: unique symbol }>()("NoAnswer", {
+  cause: Schema.Defect()
+}) {}
+
+/** Asks again for as long as something is missing, so that a file that has come is seen, or the ComfyUI itself. */
 export class GetLacking extends Query.Service<GetLacking>()("docs/GetLacking", {
   args: {
     address: Schema.String,
@@ -28,15 +36,20 @@ export class GetLacking extends Query.Service<GetLacking>()("docs/GetLacking", {
     nodes: ApiWorkflow.Nodes
   },
   success: Lacking,
+  error: NoAnswer,
   staleTime: "20 seconds",
   refetchInterval: (result) =>
-    Predicate.isTagged(result, "Success") && !isNothing(result.value) ? "15 seconds" : undefined
+    Predicate.isTagged(result, "Success") && isNothing(result.value) ? undefined : "15 seconds"
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const comfys = yield* Comfys
-      const checking = yield* once(Effect.promise(() => import("./check.ts")))
-      return ({ address, nodes }) => Effect.flatMap(checking, ({ check }) => withComfy(check(nodes), comfys, address))
+      const checking = yield* once(chunk(() => import("./check.ts")))
+      return ({ address, nodes }) =>
+        Effect.mapError(
+          Effect.flatMap(checking, ({ check }) => withComfy(check(nodes), comfys, address)),
+          (cause) => new NoAnswer({ cause })
+        )
     })
   )
 }

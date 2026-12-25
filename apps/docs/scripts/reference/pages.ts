@@ -79,7 +79,7 @@ export const makePages = (options: {
     )
 
   const exportOf = (entry: Entry): Export => {
-    const by = users(entry.to)
+    const by = users(entry.origin)
     const built = together(entry)
     return {
       name: entry.name,

@@ -19,9 +19,9 @@ import { DocsRoute, WorkflowsRoute } from "../routes.ts"
 import { ButtonLink } from "../ui/Button.ts"
 import { Cable, Socket } from "../ui/Cable.ts"
 import { Choice } from "../ui/Choice.ts"
-import { Icon } from "../ui/Icon.ts"
+import { SearchField } from "../ui/SearchField.ts"
 import { Segments } from "../ui/Segments.ts"
-import { Canvas, hrefOf, type Tag } from "./Canvas.ts"
+import { Canvas, hrefOf, matches, type Tag } from "./Canvas.ts"
 import { answerOf, type By, type Field, fieldOf, frontOf, type Pin, prefer, scaleOf, type Timed } from "./field.ts"
 import { Shot } from "./Shot.ts"
 
@@ -249,6 +249,8 @@ export const Surface = Html.component({
           )
       )
     )
+    const isNoneFound =
+      find !== "" && !Array.some([...field.spots, ...field.out], ({ recipe }) => matches(recipe, find))
     const waitOptions = Array.contains(waits, seconds) ? waits : Array.sort([...waits, seconds], Order.Number)
     return h.div.class("surface").children(
       h.section.class("ask").children(
@@ -302,24 +304,19 @@ export const Surface = Html.component({
                 )
               ]
             }),
-        h.p.class("honest").children("These times and votes are made up. Nobody has measured them yet.")
+        h.p.class("honest").children("These times, memory and votes are made up. Nobody has measured them yet.")
       ),
       h.section
         .class("field canvas-scope")
         .attrs({ "aria-label": "All recipes", "data-by": by })
         .children(
           h.div.class("field-bar").children(
-            h.label.class("find").children(
-              Icon(h, "search"),
-              h.input
-                .attrs({
-                  type: "search",
-                  placeholder: "Find a model",
-                  "aria-label": "Find a model or a part"
-                })
-                .value(find)
-                .on("input", ({ value }) => Message.TypedFind({ text: value }))
-            ),
+            SearchField(h, {
+              name: "Find a model or a part",
+              placeholder: "Find a model",
+              value: find,
+              onType: (text) => Message.TypedFind({ text })
+            }),
             Segments(h, {
               name: "Order by",
               value: by,
@@ -331,6 +328,10 @@ export const Surface = Html.component({
               onPick: (value) => Message.PickedBy({ by: value })
             })
           ),
+          h.p
+            .class("none-found")
+            .attr("role", "status")
+            .children(isNoneFound && `Nothing here has “${find}” in its name, its model or its parts.`),
           Canvas(h, {
             field,
             by,

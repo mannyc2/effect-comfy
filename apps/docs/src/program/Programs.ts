@@ -2,6 +2,7 @@
 import { Effect, type Layer, Schema, Stream } from "effect"
 import { HttpClient } from "effect/http"
 import { Command } from "effect/ui"
+import { chunk, DidNotLoad } from "../app/chunk.ts"
 import { Output } from "./Output.ts"
 
 /** Runs one, and hears what it does until it ends. Interrupted, it stops the program. */
@@ -9,11 +10,10 @@ export class RunProgram extends Command.Service<RunProgram>()("docs/RunProgram",
   args: {
     id: Schema.String,
     /** What someone put in the place of values in the code, by `keyOf`. */
-    values: Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Finite])),
-    /** What they typed after the program's name. */
-    args: Schema.optional(Schema.String)
+    values: Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Finite]))
   },
   success: Output,
+  error: DidNotLoad,
   stream: true,
   mode: "switch"
 }) {
@@ -21,11 +21,11 @@ export class RunProgram extends Command.Service<RunProgram>()("docs/RunProgram",
     Effect.map(
       HttpClient.HttpClient,
       (client) =>
-        ({ args, id, values }) =>
+        ({ id, values }) =>
           Stream.unwrap(
             Effect.map(
-              Effect.promise(() => import("./inPage.ts")),
-              ({ run }) => run(id, { args, values })
+              chunk(() => import("./inPage.ts")),
+              ({ run }) => run(id, values)
             )
           ).pipe(Stream.provideService(HttpClient.HttpClient, client))
     )

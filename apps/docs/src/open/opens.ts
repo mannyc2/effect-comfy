@@ -19,7 +19,7 @@ import type { Specs } from "../engine/code.ts"
 import { open } from "../engine/open.ts"
 import { type Api, settingsOf } from "../estimate/settings.ts"
 import { describe, othersFrom } from "./describe.ts"
-import { CannotRead, nameOf } from "./files.ts"
+import { CannotRead } from "./files.ts"
 import { guess, withoutNames } from "./guess.ts"
 import { type Given, itsPicture, noPicture, NotOpen, Opening } from "./Opening.ts"
 import { problemsOf } from "./problems.ts"
@@ -47,13 +47,6 @@ const cannotConvert = (error: EditorWorkflow.ConversionFailed): CannotRead =>
     reason: Array.some(error.problems, ({ _tag }) => _tag === "GroupNodes") ? groupNodes : error.message
   })
 const cannot = ({ message }: { readonly message: string }): CannotRead => new CannotRead({ reason: message })
-
-const slug = (text: string): string =>
-  String.replaceAll(
-    String.slice(String.replaceAll(String.toLowerCase(text), /[^a-z0-9]+/g, "-"), 0, 40),
-    /^-+|-+$/g,
-    ""
-  )
 
 const round = (value: number): number => Math.round(value * 10) / 10
 const across = 160
@@ -106,6 +99,17 @@ const shownIn = (workflow: Api, own: Option.Option<{ readonly width: number; rea
   )
 }
 
+const knownFrom = (definitions: NodeSpec.ObjectInfo) => ({
+  definitions,
+  specs: NodeSpec.fromObjectInfo(definitions)
+})
+const noOthers = othersFrom({
+  collection: { source: "", recipes: [] },
+  likeness: { features: [], recipes: [] },
+  usage: [],
+  files: {}
+})
+
 export const layer = Opening.toLayer(
   Effect.gen(function* () {
     const { digestHex } = yield* Digest.Digest
@@ -115,22 +119,23 @@ export const layer = Opening.toLayer(
     const usageOf = yield* reader(Schema.Array(Usage))
     const filesOf = yield* reader(KnownFiles)
     // A workflow can be shown without them, from what it says itself.
-    const known = yield* once(
-      definitionsOf("nodes").pipe(
-        Effect.orElseSucceed((): NodeSpec.ObjectInfo => ({})),
-        Effect.map((definitions) => ({ definitions, specs: NodeSpec.fromObjectInfo(definitions) }))
-      )
+    const known = Effect.orElseSucceed(
+      yield* once(Effect.map(definitionsOf("nodes"), (definitions) => knownFrom(definitions))),
+      () => knownFrom({})
     )
-    const others = yield* once(
-      Effect.all(
-        {
-          collection: Effect.orElseSucceed(collectionOf("collection"), (): Collection => ({ source: "", recipes: [] })),
-          likeness: Effect.orElseSucceed(likenessOf("likeness"), (): Likeness => ({ features: [], recipes: [] })),
-          usage: Effect.orElseSucceed(usageOf("usage"), (): ReadonlyArray<Usage> => []),
-          files: Effect.orElseSucceed(filesOf("files"), (): KnownFiles => ({}))
-        },
-        { concurrency: "unbounded" }
-      ).pipe(Effect.map((all) => othersFrom(all)))
+    const others = Effect.orElseSucceed(
+      yield* once(
+        Effect.all(
+          {
+            collection: collectionOf("collection"),
+            likeness: likenessOf("likeness"),
+            usage: usageOf("usage"),
+            files: filesOf("files")
+          },
+          { concurrency: "unbounded" }
+        ).pipe(Effect.map((all) => othersFrom(all)))
+      ),
+      () => noOthers
     )
     const entries = new Map<string, Entry>()
     const entryOf = (id: string) => Effect.mapError(Effect.fromNullishOr(entries.get(id)), () => new NotOpen({ id }))
@@ -153,7 +158,7 @@ export const layer = Opening.toLayer(
       Effect.mapError((each) => cannot(each))
     )
 
-    const Open = Effect.fnUntraced(function* ({ at, bytes, name, tidy }: Given) {
+    const Open = Effect.fnUntraced(function* ({ at, bytes, isOnDisk, name, tidy }: Given) {
       const { definitions, specs: all } = yield* known
       const { editor: saved, isResult } = yield* read(bytes, () => Effect.succeed(all))
       const { definitions: told, editor, named } = guess(saved, all)
@@ -171,14 +176,14 @@ export const layer = Opening.toLayer(
         shown: shownIn(workflow, size),
         tidy: Option.fromUndefinedOr(tidy)
       }
-      const hash = yield* Effect.orDie(digestHex(Digest.sha256, bytes))
-      const words = slug(nameOf(name))
-      const id = `${words === "" ? "workflow" : words}-${String.slice(hash, 0, 6)}`
+      // The address of its page has this, which the site's server gets, so it says nothing of the file's name.
+      const id = String.slice(yield* Effect.orDie(digestHex(Digest.sha256, bytes)), 0, 12)
       entries.set(id, entry)
       const { doc } = yield* drawn(entry, none, tidy === undefined ? "saved" : "tidy")
       const page = describe({
         id,
         file: name,
+        isOnDisk,
         at,
         isResult,
         editor,

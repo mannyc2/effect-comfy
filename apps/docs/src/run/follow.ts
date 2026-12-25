@@ -1,10 +1,10 @@
 /** Runs a workflow with the library's client, and tells a page what happens. */
-import { Array, Clock, Context, Effect, Layer, Match, Option, Stream } from "effect"
+import { Array, Clock, Context, Effect, Layer, Match, Option, Record, Stream } from "effect"
 import { type ComfyClient, ComfyError, ComfySchema } from "effect-comfy"
 import type { ApiWorkflow } from "effect-comfy/workflow"
 import { asked } from "../app/asked.ts"
 import { Heard, RunBroke } from "./Heard.ts"
-import { pictureOf } from "./picture.ts"
+import { pictureOf, typeOf } from "./picture.ts"
 
 // A page shows only the last few of the previews, and a few of what came out.
 const most = { preview: 12, finished: 24, file: 24 }
@@ -42,7 +42,8 @@ export class Pictures extends Context.Service<
 
 type Client = ComfyClient.ComfyClient["Service"]
 type Failed = Stream.Error<ReturnType<typeof runOn>>
-const runOn = (comfy: Client, workflow: ApiWorkflow.Nodes) => comfy("Run", { workflow, previews: true })
+const runOn = (comfy: Client, workflow: ApiWorkflow.Nodes, promptId: ComfySchema.PromptId | undefined) =>
+  comfy("Run", { workflow, previews: true, promptId })
 
 /** What ComfyUI says is wrong with the first of the nodes that it refuses. */
 const refusedBy = (error: ComfyError.PromptValidationError): RunBroke => {
@@ -70,7 +71,8 @@ const brokeBy = (error: Failed): RunBroke =>
     PromptValidationError: (refusal) => refusedBy(refusal),
     PromptNotFound: ({ _tag, message }) => new RunBroke({ type: _tag, message }),
     RunInterrupted: ({ _tag, message }) => new RunBroke({ type: _tag, message }),
-    ComfyRequestError: ({ _tag, message }) => new RunBroke({ type: _tag, message })
+    ComfyRequestError: (failure) =>
+      new RunBroke({ type: failure.reason._tag, message: failure.message, isLost: ComfyError.isTransient(failure) })
   })
 
 /** An event, and when it came, in seconds since the first node could start. */
@@ -93,18 +95,46 @@ const told = <E, R>(events: Stream.Stream<ComfySchema.RunEvent, E, R>): Stream.S
     Stream.buffer({ capacity: "unbounded" })
   )
 
-const some = (each: Heard) => Effect.succeedSome(each)
+const some = (each: Heard) => Effect.succeed([each])
 
 export const follow = (
   comfy: Client,
   workflow: ApiWorkflow.Nodes,
-  { by, isTimed }: { readonly by: (typeof Heard.cases.Queued.Type)["by"]; readonly isTimed: boolean }
+  {
+    by,
+    isTimed,
+    promptId
+  }: {
+    readonly by: (typeof Heard.cases.Queued.Type)["by"]
+    readonly isTimed: boolean
+    /** If ComfyUI has a prompt with this id, it is followed, and the workflow isn't queued again. */
+    readonly promptId?: ComfySchema.PromptId
+  }
 ): Stream.Stream<Heard, RunBroke, Pictures> => {
-  const heard = Effect.fnUntraced(function* ({ at: seconds, event }: Told) {
+  const executed = Effect.fnUntraced(function* (nodeId: string, output: ComfySchema.NodeOutput) {
     const { hold } = yield* Pictures
-    const none = Effect.succeed(Option.none<Heard>())
+    const { Executed } = Heard.cases
+    const file = Array.head(ComfySchema.filesOf({ [nodeId]: output }))
+    // A file that can't be fetched is no reason to stop a run that goes on.
+    const fetched = Option.isSome(file) ? yield* Effect.option(comfy("GetImage", file.value)) : Option.none()
+    if (Option.isNone(file) || Option.isNone(fetched)) {
+      return Executed.make({ nodeId })
+    }
+    const name = file.value.filename
+    const bytes = new Blob([new Uint8Array(fetched.value)], { type: typeOf(name) })
+    const href = yield* hold(bytes, "file")
+    const picture = yield* pictureOf(name, bytes, href)
+    return Executed.make({
+      nodeId,
+      file: { name, href },
+      ...(Option.isSome(picture) && { href: yield* hold(picture.value, "finished") })
+    })
+  })
+  const heard = Effect.fnUntraced(function* (saved: Set<string>, { at: seconds, event }: Told) {
+    const { hold } = yield* Pictures
+    const none = Effect.succeed(Array.empty<Heard>())
 
-    const { Cached, Executed, Executing, Preview, Progress, Queued, Succeeded } = Heard.cases
+    const { Cached, Executing, Preview, Progress, Queued, Succeeded } = Heard.cases
     const at = isTimed ? { at: seconds } : {}
     return yield* ComfySchema.RunEvent.match(event, {
       Queued: () => some(Queued.make({ by })),
@@ -115,31 +145,27 @@ export const follow = (
         nodeId === null ? none : some(Progress.make({ nodeId, value, max, ...at })),
       ProgressState: () => none,
       Preview: ({ image }) =>
-        Effect.map(hold(new Blob([new Uint8Array(image)]), "preview"), (href) => Option.some(Preview.make({ href }))),
-      Executed: ({ nodeId, output }) =>
-        Option.match(Array.head(ComfySchema.filesOf({ [nodeId]: output })), {
-          onNone: () => some(Executed.make({ nodeId })),
-          onSome: (file) =>
-            Effect.gen(function* () {
-              const name = file.filename
-              const bytes = new Blob([new Uint8Array(yield* comfy("GetImage", file))])
-              const href = yield* hold(bytes, "file")
-              const picture = yield* pictureOf(name, bytes, href)
-              return Option.some(
-                Executed.make({
-                  nodeId,
-                  file: { name, href },
-                  ...(Option.isSome(picture) && { href: yield* hold(picture.value, "finished") })
-                })
-              )
-            })
-        }),
-      Succeeded: () => some(Succeeded.make(at))
+        Effect.map(hold(new Blob([new Uint8Array(image)]), "preview"), (href) => [Preview.make({ href })]),
+      Executed: ({ nodeId, output }) => {
+        saved.add(nodeId)
+        return Effect.map(executed(nodeId, output), (each) => [each])
+      },
+      // What was saved while nobody heard of it comes now.
+      Succeeded: ({ outputs }) =>
+        Effect.map(
+          Effect.forEach(
+            Array.filter(Record.toEntries(outputs), ([nodeId]) => !saved.has(nodeId)),
+            ([nodeId, output]) => executed(nodeId, output)
+          ),
+          (missed) => [...missed, Succeeded.make(at)]
+        )
     })
   })
-  return told(runOn(comfy, workflow)).pipe(
-    Stream.mapEffect((each) => heard(each)),
-    Stream.flatMap((each) => Stream.fromIterable(Option.toArray(each))),
+  return Stream.suspend(() => {
+    const nodes = new Set<string>()
+    return Stream.mapEffect(told(runOn(comfy, workflow, promptId)), (each) => heard(nodes, each))
+  }).pipe(
+    Stream.flattenIterable,
     Stream.mapError((error) => brokeBy(error))
   )
 }

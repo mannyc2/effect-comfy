@@ -112,9 +112,11 @@ export const samplingsOf = (api: Api): ReadonlyArray<Sampling> =>
   )
 
 const sizeFrom = (api: Api, nodeId: string): Pick<Settings, "width" | "height" | "frames"> => {
-  const width = numberAt(api, nodeId, "width")
-  const height = numberAt(api, nodeId, "height")
-  const frames = firstSome([numberAt(api, nodeId, "length"), numberAt(api, nodeId, "video_frames")])
+  // A node that finds the size itself, from a picture or a part of the workflow, says so with 0.
+  const sizeAt = (key: string) => Option.filter(numberAt(api, nodeId, key), (size) => size > 0)
+  const width = sizeAt("width")
+  const height = sizeAt("height")
+  const frames = firstSome([sizeAt("length"), sizeAt("video_frames")])
   return Record.getSomes({ width, height, frames })
 }
 

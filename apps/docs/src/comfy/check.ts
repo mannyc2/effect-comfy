@@ -1,11 +1,12 @@
 /** Asks a ComfyUI, before a run, for what the run would need. */
-import { Array, Effect, Match, Option, Predicate } from "effect"
-import { ComfyPreflight } from "effect-comfy"
-import type { ApiWorkflow } from "effect-comfy/workflow"
+import { Array, Effect, Match, Option, Predicate, Record } from "effect"
+import { ComfyClient, type ComfyError, ComfyPreflight } from "effect-comfy"
+import { type ApiWorkflow, NodeSpec } from "effect-comfy/workflow"
 import type { Finding } from "../describe/findings.ts"
 import type { Lacking } from "./Lacking.ts"
 
-const nothing: Lacking = { files: [], inputs: [], classes: [], findings: [] }
+type Lacks = Omit<Lacking, "has">
+const nothing: Lacks = { files: [], inputs: [], classes: [], findings: [] }
 
 type Problem = ComfyPreflight.Problem
 type Choices = Extract<Problem, { readonly _tag: "MissingModel" }>["choices"]
@@ -23,7 +24,7 @@ const instead = (choices: Choices, node: string, key: string): Pick<Finding, "fi
   )
 
 /** What a problem adds to what is missing. */
-type Lack = Partial<Lacking> & { readonly findings: ReadonlyArray<Finding> }
+type Lack = Partial<Lacks> & { readonly findings: ReadonlyArray<Finding> }
 
 const lackOf = (problem: Problem): Option.Option<Lack> =>
   Match.value(problem).pipe(
@@ -49,8 +50,8 @@ const lackOf = (problem: Problem): Option.Option<Lack> =>
           {
             id: `file ${nodeId} ${input}`,
             weight: "refused",
-            title: "Your ComfyUI doesn’t have this file",
-            text: `${file} goes in ${folder === undefined ? "its folder of models" : `models/${folder}`}.`,
+            title: `${file} is missing`,
+            text: `It goes in ${folder === undefined ? "a folder of ComfyUI’s models" : `ComfyUI’s models/${folder}`}.`,
             at: { node: nodeId, input },
             file,
             ...instead(choices, nodeId, input)
@@ -65,8 +66,8 @@ const lackOf = (problem: Problem): Option.Option<Lack> =>
           {
             id: `input ${nodeId} ${input}`,
             weight: "refused",
-            title: "Your ComfyUI doesn’t have this file",
-            text: `It reads ${file} from ComfyUI’s input folder.`,
+            title: `${file} is missing`,
+            text: "It is read from ComfyUI’s input folder.",
             at: { node: nodeId, input },
             ...instead(choices, nodeId, input)
           }
@@ -77,21 +78,55 @@ const lackOf = (problem: Problem): Option.Option<Lack> =>
     Match.orElse(() => Option.none())
   )
 
-export const check = (nodes: ApiWorkflow.Nodes) =>
-  Effect.map(
-    // A ComfyUI that doesn't answer lacks nothing that anyone could say.
-    Effect.orElseSucceed(ComfyPreflight.check(nodes), () => ({ problems: Array.empty<Problem>() })),
-    ({ problems }) =>
-      Array.reduce(
-        Array.getSomes(Array.map(problems, (problem) => lackOf(problem))),
-        nothing,
-        (all, { classes = [], files = [], findings, inputs = [] }): Lacking => ({
-          files: Array.dedupe([...all.files, ...files]),
-          inputs: Array.dedupe([...all.inputs, ...inputs]),
-          classes: Array.dedupe([...all.classes, ...classes]),
-          findings: Array.some(findings, ({ id }) => Array.some(all.findings, (each) => each.id === id))
-            ? all.findings
-            : [...all.findings, ...findings]
-        })
-      )
+/**
+ * The values that are in the lists of the inputs that they are set for. An
+ * input that takes any text has no list, and neither has a node that this
+ * ComfyUI doesn't know, so a file there can be missing without a problem.
+ */
+const listed = Effect.fnUntraced(function* (nodes: ApiWorkflow.Nodes) {
+  const comfy = yield* ComfyClient.ComfyClient
+  const naming = Array.filter(Record.values(nodes), ({ inputs }) => !Record.isEmptyRecord(inputs))
+  const answers = yield* Effect.forEach(
+    Array.dedupe(Array.map(naming, ({ class_type }) => class_type)),
+    (nodeClass) => comfy("GetObjectInfo", { nodeClass }),
+    { concurrency: 4 }
   )
+  const specs = NodeSpec.fromObjectInfo(Record.fromEntries(Array.flatMap(answers, (each) => Record.toEntries(each))))
+  return Array.dedupe(
+    Array.flatMap(naming, ({ class_type, inputs }) =>
+      Array.flatMap(
+        Option.match(Record.get(specs, class_type), { onNone: () => [], onSome: (spec) => spec.inputs }),
+        ({ name, spec }) =>
+          NodeSpec.InputSpec.guards.Combo(spec)
+            ? Option.toArray(
+                Option.filter(
+                  Record.get(inputs, name),
+                  (value): value is string => Predicate.isString(value) && Array.contains(spec.options, value)
+                )
+              )
+            : []
+      )
+    )
+  )
+})
+
+export const check = Effect.fnUntraced(function* (nodes: ApiWorkflow.Nodes): Effect.fn.Return<
+  Lacking,
+  ComfyError.ComfyRequestError,
+  ComfyClient.ComfyClient
+> {
+  const [{ problems }, has] = yield* Effect.all([ComfyPreflight.check(nodes), listed(nodes)], { concurrency: 2 })
+  const lacks = Array.reduce(
+    Array.getSomes(Array.map(problems, (problem) => lackOf(problem))),
+    nothing,
+    (all, { classes = [], files = [], findings, inputs = [] }): Lacks => ({
+      files: Array.dedupe([...all.files, ...files]),
+      inputs: Array.dedupe([...all.inputs, ...inputs]),
+      classes: Array.dedupe([...all.classes, ...classes]),
+      findings: Array.some(findings, ({ id }) => Array.some(all.findings, (each) => each.id === id))
+        ? all.findings
+        : [...all.findings, ...findings]
+    })
+  )
+  return { ...lacks, has }
+})

@@ -78,10 +78,10 @@ export const Seen = <M>(h: Html.H<M>, templates: ReadonlyArray<Template>) =>
 
 const seenWords = (count: number, isAlone: boolean): string => {
   if (count === 0) {
-    return isAlone ? "No template uses it yet" : "No template goes this way"
+    return isAlone ? "No workflow here uses it" : "No workflow here goes this way"
   }
   const does = isAlone ? (count === 1 ? "uses it" : "use it") : count === 1 ? "goes this way" : "go this way"
-  return `${count === 1 ? "One template" : `${count} templates`} ${does}`
+  return `${count === 1 ? "One workflow" : `${count} workflows`} here ${does}`
 }
 
 export const Strip = <M>(
@@ -143,7 +143,7 @@ export const Strip = <M>(
         .children(
           h.p.children(
             Option.match(seen, {
-              onNone: () => "Looking through the templates…",
+              onNone: () => "Looking through the workflows…",
               onSome: ({ count }) => seenWords(count, isAlone)
             })
           ),

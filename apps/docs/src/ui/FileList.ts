@@ -10,8 +10,10 @@ export interface ListedFile {
   readonly href?: string | undefined
   /** How large it is, or another fact that fits beside its name. */
   readonly note?: string | undefined
-  /** What it is for, in a sentence. */
+  /** What it is for, or how it is, in a sentence. */
   readonly says?: string | undefined
+  /** Colors that sentence: `good` where the file is there, `wrong` where it is missing. */
+  readonly tone?: "good" | "wrong" | undefined
 }
 
 /** A name without room breaks after a dot, a dash or a low line, as long as that is enough. */
@@ -33,7 +35,7 @@ export const FileList = <M>(h: Html.H<M>, files: ReadonlyArray<ListedFile>) =>
           h.ul.children(
             Array.map(
               Array.filter(files, (file) => (file.folder ?? "") === folder),
-              ({ href, name, note, says }) =>
+              ({ href, name, note, says, tone }) =>
                 h.li
                   .key(name)
                   .class("filelist-file")
@@ -46,7 +48,7 @@ export const FileList = <M>(h: Html.H<M>, files: ReadonlyArray<ListedFile>) =>
                           .attrs({ href, "aria-label": name })
                           .children(...Name(h, name)),
                     note !== undefined && h.span.class("filelist-note").children(note),
-                    says !== undefined && h.span.class("filelist-says").children(says)
+                    says !== undefined && h.span.class("filelist-says", tone !== undefined && `is-${tone}`).children(says)
                   )
             )
           )

@@ -13,7 +13,7 @@ import * as Compiler from "./compiler.ts"
 import { makeExports } from "./exports.ts"
 import { makeCatching, makeHandling } from "./handling.ts"
 import { listingOf } from "./listing.ts"
-import { errorsOf } from "./mishaps.ts"
+import { errorsOf, unplaced } from "./mishaps.ts"
 import { commandsOf, samples } from "./commands.ts"
 import { makeKnown } from "./known.ts"
 import { jsonOf } from "../../src/value/json.ts"
@@ -30,9 +30,11 @@ import * as Platforms from "./platforms.ts"
 import { relationsOf, usersOf } from "./relations.ts"
 import * as Samples from "./samples.ts"
 import { session } from "./session.ts"
+import { withoutSubject } from "./subjects.ts"
 import { terminal } from "./terminal.ts"
 import { makeTones } from "./tones.ts"
-import { makeValues } from "./values.ts"
+import { wantNone } from "./unlisted.ts"
+import { makeValues, unloaded } from "./values.ts"
 import { versionOrder } from "./versions.ts"
 
 /** Every address in the pages, wherever it is. */
@@ -54,6 +56,7 @@ const program = Effect.gen(function* () {
   )
   const root = yield* fs.realPath(packageFolder)
   const { entries: entryPoints, version } = yield* readLibrary(root)
+  yield* wantNone(unloaded(entryPoints), "`entryPoints` in scripts/reference/values.ts")
   const modules = Array.flatMap(entryPoints, ({ modules: inside }) => inside)
 
   const own = yield* Effect.gen(function* () {
@@ -72,6 +75,11 @@ const program = Effect.gen(function* () {
   }).pipe(Effect.provide(Names.layer(entryPoints)))
 
   const entries = Array.flatMap(own.pages, ({ entries: each }) => each)
+  yield* wantNone(unplaced(entries), "`mishaps` in scripts/reference/mishaps.ts")
+  yield* wantNone(
+    withoutSubject(Array.flatMap(entries, ({ name, procedure }) => (Option.isSome(procedure) ? [name] : []))),
+    "`subjects` in scripts/reference/subjects.ts"
+  )
   const codes = Array.dedupe(Array.flatMap(own.pages, ({ entries: each, module }) => codesOf(module, each)))
   const laid = yield* Samples.layOut(codes)
   yield* Samples.write(laid, entryPoints, Platforms.packages)
@@ -180,8 +188,8 @@ const program = Effect.gen(function* () {
       { onNone: () => () => Option.none(), onSome: (module) => own.names.inComment(module) }
     )
   })
-  yield* publishData("reference/commands", CommandsData, commands.data)
-  yield* publish("reference/commands.md", commandsText(commands.data))
+  yield* publishData("reference/commands", CommandsData, commands)
+  yield* publish("reference/commands.md", commandsText(commands))
 
   const layersData = yield* layersOf(layers, known)
   yield* publishData("reference/layers", LayersData, layersData)

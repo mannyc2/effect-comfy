@@ -215,8 +215,8 @@ export const Mishap = Schema.Struct({
       from: Schema.String,
       /** Its name on this page, where another module has one of the same name. */
       id: Schema.String,
-      /** Code that answers it. */
-      catching: Code
+      /** Code that answers it, when an effect can fail with it. */
+      catching: Schema.optionalKey(Code)
     })
   )
 })

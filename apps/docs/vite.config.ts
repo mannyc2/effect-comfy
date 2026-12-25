@@ -1,28 +1,48 @@
 import { NodeServices } from "@effect/platform-node"
-import { Array, Config, Effect, Schema, String } from "effect"
+import { Array, Config, Effect, Queue, Schema, Semaphore, Stream, String } from "effect"
 import { plugin as htmlServer } from "effect/ui/html/HtmlServerVite"
-import { defineConfig, type Plugin } from "vite"
+import { defineConfig, normalizePath, type Plugin } from "vite"
 import { all } from "./scripts/all.ts"
 import { forPage } from "./src/program/forPage.ts"
 
 const here = import.meta.dirname
 const written = `${here}/.generated/public`
-const sources = [`${here}/guides`, `${here}/samples`, `${here}/workflows`, `${here}/../../packages/effect-comfy/src`]
+// Written as the watcher names what changed, without a `..`.
+const sources = Array.map(
+  ["guides", "samples", "workflows", "../cli/src", "../../packages/effect-comfy/src"],
+  (folder) => normalizePath(`${here}/${folder}/`)
+)
 
-const write = () => Effect.runPromise(Effect.provide(all, NodeServices.layer))
+// It fills the machine and writes the same files each time, so it runs once at a time.
+const write = Semaphore.makeUnsafe(1).withPermit(Effect.provide(all, NodeServices.layer))
 
 /** Writes what the pages show before Vite reads it, and again in `vite dev` when a source of it changes. */
 const pages = (): Plugin => ({
   name: "docs:pages",
   applyToEnvironment: ({ name }) => name === "client",
-  buildStart: write,
+  buildStart: () => Effect.runPromise(write),
   configureServer: ({ watcher, ws }) => {
     watcher.add(sources)
-    watcher.on("change", (file) => {
-      if (Array.some(sources, (folder) => String.startsWith(file, folder))) {
-        void write().then(() => ws.send({ type: "full-reload" }))
-      }
-    })
+    // Of the changes that come while it writes, one is enough to write it all again.
+    const changes = Stream.callback<string>(
+      (queue) =>
+        Effect.sync(() =>
+          watcher.on("change", (file) => {
+            if (Array.some(sources, (folder) => String.startsWith(normalizePath(file), folder))) {
+              Queue.offerUnsafe(queue, file)
+            }
+          })
+        ),
+      { bufferSize: 1, strategy: "sliding" }
+    )
+    // `all` has said what went wrong, and the next change is another try.
+    const again = Effect.ignore(
+      Effect.andThen(
+        write,
+        Effect.sync(() => ws.send({ type: "full-reload" }))
+      )
+    )
+    Effect.runFork(Stream.runForEach(changes, () => again))
   }
 })
 

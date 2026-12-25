@@ -5,15 +5,11 @@ import type { Difference, Recipe } from "../data/Collection.ts"
 import { fitOf, type Gpu } from "../data/Gpus.ts"
 import type { RecipePage } from "../data/RecipePage.ts"
 import { spoken } from "../data/Time.ts"
+import { listed, spokenPart } from "../describe/summary.ts"
 import { DocsRoute } from "../routes.ts"
 import { Shot } from "../workflows/Shot.ts"
 
 type Near = RecipePage["near"][number]
-
-const listed = (words: ReadonlyArray<string>): string =>
-  words.length < 2
-    ? Array.join(words, "")
-    : `${Array.join(Array.dropRight(words, 1), ", ")} and ${Array.lastNonEmpty([words[0] ?? "", ...Array.drop(words, 1)])}`
 
 const valueOf = (differences: ReadonlyArray<Difference>, setting: string) =>
   Option.flatMap(
@@ -30,11 +26,11 @@ const differenceOf = ({ adds, differences, drops }: Near): string => {
       Option.all([valueOf(differences, "width"), valueOf(differences, "height")]),
       ([width, height]) => `${width} \u{d7} ${height}`
     ),
-    Option.map(valueOf(differences, "guidance"), (cfg) => `cfg ${cfg}`),
+    Option.map(valueOf(differences, "guidance"), (guidance) => `a guidance of ${guidance}`),
     Option.map(valueOf(differences, "sampler"), (name) => `the ${name} sampler`)
   ])
   const parts = [
-    ...Array.map(adds, (part) => String.replace(`a ${part}`, /^a (?=[aeiou]|edge)/, "an ")),
+    ...Array.map(adds, (part) => spokenPart(part)),
     ...Array.map(drops, (part) => `no ${part}`)
   ]
   const words = Array.take([...Option.toArray(model), ...parts, ...settings], 3)
@@ -66,7 +62,6 @@ export const Relatives = <M>(
 ) => {
   const close = pipe(
     near,
-    Array.filter((each) => each.recipe.coded),
     Array.sortWith(({ likeness }) => -likeness, Order.Number),
     Array.take(5)
   )

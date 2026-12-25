@@ -1,9 +1,10 @@
 /** A page with many parts, and beside it what they are. It marks the part that is read as the page scrolls. */
 import { Array, Option, Schema } from "effect"
-import { Mount, UiSchema } from "effect/ui"
-import { Html } from "effect/ui/html"
+import { Command, Mount, UiSchema } from "effect/ui"
+import { Html, HtmlCommand } from "effect/ui/html"
 import { Sheet } from "../ui/Sheet.ts"
 import { Contents, Group } from "./Contents.ts"
+import { FocusPart } from "./FocusPart.ts"
 import { FollowParts } from "./Following.ts"
 import { LightLinked } from "./Lighting.ts"
 
@@ -11,7 +12,9 @@ const Message = UiSchema.TaggedEnum({
   Reached: { part: Schema.String },
   Filtered: { text: Schema.String },
   OpenedList: {},
-  ClosedList: {}
+  ClosedList: {},
+  WentTo: { part: Schema.String },
+  Arrived: { part: Schema.String }
 })
 
 const nameOf = (groups: ReadonlyArray<Group>, id: string | null) =>
@@ -42,12 +45,24 @@ export const LongPage = Html.component({
     Reached: ($, { part }) => $.evolve({ at: part }),
     Filtered: ($, { text }) => $.evolve({ filter: text }),
     OpenedList: ($) => $.evolve({ isListed: true, filter: "" }),
-    ClosedList: ($) => $.evolve({ isListed: false, filter: "" })
+    ClosedList: ($) => $.evolve({ isListed: false, filter: "" }),
+    // The router scrolls to the part. The list gives the focus back to its button as it closes, so this comes after.
+    WentTo: ($, { part }) =>
+      ($.model.isListed ? $.evolve({ isListed: false, filter: "" }) : $.evolve({})).run(
+        HtmlCommand.waitForPaint(() => Message.Arrived({ part }))
+      ),
+    Arrived: ($, { part }) => $.run(FocusPart.make({ part }).pipe(Command.asNoop))
   },
   subscriptions: () => [LightLinked],
   view: (h, { at, filter, isListed }) => {
     const { groups } = h.props
-    const contents = { groups, at, filter, onFilter: (text: string) => Message.Filtered({ text }) }
+    const contents = {
+      groups,
+      at,
+      filter,
+      onFilter: (text: string) => Message.Filtered({ text }),
+      onGo: (part: string) => Message.WentTo({ part })
+    }
     return h.div
       .class("manual")
       .onMount(FollowParts().pipe(Mount.map((part) => Message.Reached({ part }))))
@@ -62,7 +77,7 @@ export const LongPage = Html.component({
             button: { words: Option.getOrElse(nameOf(groups, at), () => "On this page"), icon: "list" },
             onOpen: Message.OpenedList(),
             onClose: Message.ClosedList(),
-            body: () => h.div.class("contents-sheet").children(Contents(h, { ...contents, onGo: Message.ClosedList() }))
+            body: () => h.div.class("contents-sheet").children(Contents(h, contents))
           })
         )
       )

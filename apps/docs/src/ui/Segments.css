@@ -58,6 +58,13 @@
     display: none;
   }
 }
+/* Colors that someone chose for all pages leave out the grounds. */
+@media (forced-colors: active) {
+  .segment[data-pressed] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
 @media (prefers-reduced-motion: no-preference) {
   .segment {
     transition: color var(--quick);

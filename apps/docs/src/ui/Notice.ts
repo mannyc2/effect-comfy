@@ -12,20 +12,19 @@ export const Notice = <M, R = never>(
   h: Html.H<M>,
   options: {
     readonly weight: Weight
-    /** What is so, in a few words. */
-    readonly title: string
+    /** What is so, in a few words. It can be a button, where the notice is about something in sight. */
+    readonly title: View.Content<M, R> | string
     /** Why, and what comes of it. */
     readonly words?: string | undefined
     /** A button, or a few, that answer it. */
     readonly actions?: ReadonlyArray<View.Content<M, R>> | undefined
-    /** It comes while someone is on the page, after something they did, so it is read aloud. */
-    readonly isNews?: boolean | undefined
+    /** In a box, or `plain` where it is one of a list or already in a box. */
+    readonly look?: "box" | "plain" | undefined
   }
 ) => {
-  const { actions = [], isNews = false, title, weight, words } = options
+  const { actions = [], look = "box", title, weight, words } = options
   return h.div
-    .class("notice", `is-${weight}`)
-    .attr("role", isNews ? (weight === "wrong" ? "alert" : "status") : undefined)
+    .class("notice", `is-${weight}`, `is-${look}`)
     .children(
       Icon(h, icons[weight]),
       h.div

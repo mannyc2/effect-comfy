@@ -72,7 +72,7 @@ export const Choice = Html.component({
               select.icon(h.span.class("choice-icon")).children(Icon(h, "down"))
             ),
           select.positioner(h.div.class("popup-place")).children(
-            select.popup(h.div.class("popup choice-popup")).children(
+            select.popup(h.div.class("popup choice-popup").attr("aria-label", name)).children(
               Array.map(options, ({ label, note, value: each }) =>
                 select.item({ element: h.div.class("choice-item"), value: each }).children(
                   h.span

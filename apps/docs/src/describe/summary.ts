@@ -25,6 +25,10 @@ export const listed = (words: ReadonlyArray<string>): string =>
     onNonEmpty: (init, last) => (Array.isReadonlyArrayNonEmpty(init) ? `${Array.join(init, ", ")} and ${last}` : last)
   })
 
+/** One of its parts as a sentence has it: a kind of thing, unless a capital inside makes it a name. */
+export const spokenPart = (part: string): string =>
+  isPlural(part) || /\s[A-Z]/.test(part) ? part : `${/^[aeiou]/i.test(part) ? "an" : "a"} ${part}`
+
 export const summaryOf = (about: {
   readonly task: Task
   readonly family: Option.Option<string>
@@ -37,10 +41,7 @@ export const summaryOf = (about: {
   const made = String.replace(does[task], /picture(?= from words| that follows| from another)/, `picture${size}`)
   const using = [
     ...Option.toArray(family),
-    // A part is a kind of thing, and what starts with a capital inside is a name.
-    ...Array.map(parts, (part) =>
-      isPlural(part) || /\s[A-Z]/.test(part) ? part : `${/^[aeiou]/i.test(part) ? "an" : "a"} ${part}`
-    )
+    ...Array.map(parts, (part) => spokenPart(part))
   ]
   const withParts = using.length === 0 ? "" : ` with ${listed(using)}`
   const inSteps = steps === undefined ? "" : `, in ${steps === 1 ? "one step" : `${steps} steps`}`

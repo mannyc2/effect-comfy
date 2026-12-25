@@ -118,8 +118,6 @@ export const Program = Schema.Struct({
   code: Code,
   outputs: Schema.Array(Output),
   settings: Schema.Array(Setting),
-  /** What the command line gives it, for one that takes arguments. */
-  args: Schema.optional(Schema.String),
   /** The file of the program that calls it, whose output is what no line of this one printed. */
   caller: Schema.optional(Schema.String),
   files: Schema.optional(Schema.Array(Beside)),
@@ -132,8 +130,6 @@ export const Program = Schema.Struct({
       /** Whether it looks into the queue itself, and not the library for it. */
       looks: Schema.Boolean
     })
-  ),
-  /** Whether to show how its prompts wait for each other. */
-  hasQueue: Schema.optional(Schema.Literal(true))
+  )
 })
 export type Program = typeof Program.Type

@@ -40,7 +40,10 @@
   user-select: none;
 }
 
-/* A value that you set. */
+/* A value that you set. The purple has too little contrast on paper. */
+.value.is-yours {
+  background: var(--raised);
+}
 .value.is-yours :is(.s, .n, .k) {
   color: light-dark(#8a3ffc, #d3b0ff);
   font-weight: 700;

@@ -2,7 +2,7 @@
 import { Array, Predicate, String } from "effect"
 import type { Html } from "effect/ui/html"
 import { Fold } from "../ui/Fold.ts"
-import { Icon } from "../ui/Icon.ts"
+import { Heading } from "../ui/Heading.ts"
 import { Sample } from "../ui/Sample.ts"
 import { type Caller, CallView } from "./CallView.ts"
 import type { Call, Export, Named } from "./Data.ts"
@@ -28,7 +28,7 @@ interface Options<M> {
   /** Its own page, where this is another one. */
   readonly home?: Named
   /** Code that answers it, for an error. */
-  readonly catching?: Code
+  readonly catching?: Code | undefined
   /** Who makes the calls on the page, where there are any. */
   readonly calls?: { readonly caller: Caller; readonly onCaller: (caller: string) => M }
 }
@@ -114,7 +114,7 @@ export const EntryView = <M>(h: Html.H<M>, options: Options<M>) => {
     h.div
       .class("entry-head")
       .children(
-        h.h3.children(h.a.class("entry-link").attr("href", `#${id}`).children(name, Icon(h, "link"))),
+        Heading(h, { level: 3, id, words: name }),
         h.p
           .class("entry-meta")
           .children(

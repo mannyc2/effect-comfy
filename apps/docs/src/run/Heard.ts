@@ -35,7 +35,9 @@ export class RunBroke extends Schema.TaggedError<RunBroke, { readonly brand: uni
   /** The node that raised, if one did. */
   nodeId: Schema.optional(Schema.String),
   type: Schema.String,
-  message: Schema.String
+  message: Schema.String,
+  /** ComfyUI stopped answering, and may go on with it. */
+  isLost: Schema.optional(Schema.Boolean)
 }) {}
 
 /** What the page's own painter is to paint. */

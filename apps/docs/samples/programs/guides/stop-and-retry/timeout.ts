@@ -1,5 +1,6 @@
 // @name once.ts
 // @talk
+// @fails
 import { NodeRuntime } from "@effect/platform-node"
 import { Console, Effect } from "effect"
 import { ComfyClient, ComfySchema } from "effect-comfy"

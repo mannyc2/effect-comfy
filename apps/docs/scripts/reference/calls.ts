@@ -144,7 +144,7 @@ const answerOf = Effect.fnUntraced(function* ({
   return codeOf(text)
 })
 
-const kebab = (name: string) => String.toLowerCase(String.replaceAll(name, /([a-z0-9])([A-Z])/g, "$1-$2"))
+export const kebab = (name: string) => String.toLowerCase(String.replaceAll(name, /([a-z0-9])([A-Z])/g, "$1-$2"))
 
 /** An argument as it is typed, and as the program gets it. */
 export interface Argument {

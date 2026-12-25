@@ -26,6 +26,7 @@ export const OnOffDemo = demo<Parameters<typeof OnOff>[1]>({
   ],
   props: {
     label: "What is so while it is on.",
+    name: "What it is, for those who hear the page, where the label doesn’t say it, such as `On`.",
     on: "Whether it is on.",
     isFixed: "It has to stay as it is for now.",
     onSet: "The message for what it was set to."
