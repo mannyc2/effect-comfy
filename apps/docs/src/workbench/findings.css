@@ -40,6 +40,7 @@
     650 1.0625rem/1.5 Recursive,
     sans-serif;
   letter-spacing: 0;
+  overflow-wrap: anywhere;
 }
 .finding-title {
   position: static;
@@ -79,6 +80,15 @@
   gap: 0.5rem;
   align-self: center;
   justify-content: end;
+}
+/* Two answers have no room beside the words. */
+.finding:has(.finding-fix > :nth-child(2)) {
+  grid-template-columns: 1.25rem minmax(0, 1fr);
+  .finding-fix {
+    grid-column: 2;
+    justify-content: start;
+    margin-top: 0.5rem;
+  }
 }
 /* A socket on the edge, as the statements of the code have. */
 .finding-end {

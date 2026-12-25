@@ -26,6 +26,16 @@ const between = (from: Point, to: Point, share: number): Point => ({
   y: from.y + (to.y - from.y) * share
 })
 
+/** A place on the screen as `origin` has it. What a camera has moved out of its room is at the edge where it went. */
+const within = (room: Element | null, { x, y }: Point, origin: DOMRect): Point => {
+  const edges: Partial<DOMRect> = room?.getBoundingClientRect() ?? {}
+  const { bottom = Infinity, left = -Infinity, right = Infinity, top = -Infinity } = edges
+  return {
+    x: Math.min(right, Math.max(left, x)) - origin.left,
+    y: Math.min(bottom, Math.max(top, y)) - origin.top
+  }
+}
+
 const start = (svg: SVGSVGElement) => {
   const scope = svg.parentElement ?? svg
   const paths = svg.querySelectorAll("path")
@@ -52,7 +62,7 @@ const start = (svg: SVGSVGElement) => {
       const one = { x: a.left + a.width / 2 - origin.left, y: height - origin.top }
       // It ends in the middle of a socket, and at the edge of anything else.
       const inset = to.hasAttribute("data-socket") ? b.width / 2 : 0
-      const two = { x: b.left + inset - origin.left, y: b.top + b.height / 2 - origin.top }
+      const two = within(to.closest("[data-cable-room]"), { x: b.left + inset, y: b.top + b.height / 2 }, origin)
       const share = swung === undefined || still.matches ? 1 : Math.min(1, (now - swung.at) / swing)
       // The first time, it grows out of its socket.
       const [first, second] = swung?.ends ?? [one, one]

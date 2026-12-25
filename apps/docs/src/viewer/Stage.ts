@@ -414,6 +414,7 @@ export const Stage = <M>(
       tabindex: "0",
       role: "group",
       "aria-label": name,
+      "data-cable-room": "",
       "data-lit": Option.isSome(pointed)
         ? "pointed"
         : running !== undefined

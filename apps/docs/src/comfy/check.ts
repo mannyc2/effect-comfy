@@ -49,8 +49,8 @@ const lackOf = (problem: Problem): Option.Option<Lack> =>
           {
             id: `file ${nodeId} ${input}`,
             weight: "refused",
-            title: "Your ComfyUI doesn’t have this file",
-            text: `${file} goes in ${folder === undefined ? "its folder of models" : `models/${folder}`}.`,
+            title: `${file} is missing`,
+            text: `It goes in ${folder === undefined ? "a folder of ComfyUI’s models" : `ComfyUI’s models/${folder}`}.`,
             at: { node: nodeId, input },
             file,
             ...instead(choices, nodeId, input)
@@ -65,8 +65,8 @@ const lackOf = (problem: Problem): Option.Option<Lack> =>
           {
             id: `input ${nodeId} ${input}`,
             weight: "refused",
-            title: "Your ComfyUI doesn’t have this file",
-            text: `It reads ${file} from ComfyUI’s input folder.`,
+            title: `${file} is missing`,
+            text: "It is read from ComfyUI’s input folder.",
             at: { node: nodeId, input },
             ...instead(choices, nodeId, input)
           }
