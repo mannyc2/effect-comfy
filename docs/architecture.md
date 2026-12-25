@@ -366,7 +366,8 @@ and opt-in `healthEndpoints` on `ComfyHost`):
     `Stream.withExecutionPlan({ preventFallbackOnPartialStream: true })`) for safe read failover and strictly
     pre-dispatch write failover (never failing over after an outcome-unknown `POST /prompt` failure). A node
     class whose definition fails is a workflow error too: ComfyUI answers 500 for it each time, but templates
-    count it as missing, so a run goes on to a backend that has it and the first one stays in use.
+    count it as missing, so a run goes on to a backend that has it and the first one stays in use. Nor does
+    the 500 for a model folder that ComfyUI cannot read count: `ListModels` gives what the other backends have.
     `PoolHooks.PoolHooks` observes health transitions, route decisions, failovers, and which backend took each
     call in the end (`onRouteSettled`) via `Effect.serviceOption`.
   - `PromptDirectory` tracks `PromptId -> BackendId`, and each file the pool knows of with every backend

@@ -961,10 +961,26 @@ export const makeHandlers = (
         (all) => Array.sort(Array.dedupe(Array.flatMap(all, (item) => item.value)), String.Order)
       ),
 
+    // ComfyUI answers 500 each time for a folder it cannot read, as when its drive is gone, and still
+    // runs prompts that need none of its files. So that is an answer to its circuit, though not to the caller.
     ListModels: ({ folder }: { readonly folder: string }) =>
-      fanOutMerged(
-        (handle) => handle.procedures.ListModels({ folder }),
-        (all) => Array.sort(Array.dedupe(Array.flatMap(all, (item) => item.value)), String.Order)
+      Effect.flatMap(
+        fanOutMerged<Result.Result<ReadonlyArray<string>, ComfyRequestError>, ComfyRequestError>(
+          (handle) =>
+            Effect.map(handle.procedures.ListModels({ folder }), (files) => Result.succeed(files)).pipe(
+              Effect.catchIf(
+                ({ status }) => status === 500,
+                (error) => Effect.succeed(Result.fail(error))
+              )
+            ),
+          (all) => {
+            const [listed, unread] = Array.partition(all, ({ value }) => value)
+            return Array.isReadonlyArrayNonEmpty(listed) || !Array.isReadonlyArrayNonEmpty(unread)
+              ? Result.succeed(Array.sort(Array.dedupe(Array.flatten(listed)), String.Order))
+              : Result.fail(unread[0])
+          }
+        ),
+        (files) => Effect.fromResult(files)
       ),
 
     // A pinned call, or one in a pool of one, asks that backend; any other

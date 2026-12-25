@@ -823,7 +823,7 @@ older versions of TypeScript.
   mapper asks for everything anew. It does so once more a minute later, for a new model that a host did not know of
   yet: a host keeps a node class for that long, with the models it lists. When ComfyUI answers a look but not that, the
   mapper asks again after 10 seconds, then 20, and so on up to five minutes, since ComfyUI goes through all its folders
-  each time. When the types are not what they were, it writes to `~/.cache/effect-comfy/live-types/changed`, the file it
+  each time. It keeps to that pause when ComfyUI misses a look meanwhile, and ends it when a look finds a change. When the types are not what they were, it writes to `~/.cache/effect-comfy/live-types/changed`, the file it
   named, and again every five seconds for a minute, since TypeScript can miss a change that comes before it has started
   to watch. TypeScript watches no folder as close to the top of the disk as `/root/.cache/effect-comfy`.
 - **What it can miss.** New nodes after a restart that no look ran into, where nothing says that there was one: a ComfyUI

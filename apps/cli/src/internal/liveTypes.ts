@@ -76,8 +76,11 @@ const follow = Effect.fnUntraced(function* (url: string | undefined) {
 
   const update = Effect.gen(function* () {
     // Once ComfyUI answers again, it is asked for everything: it may have started with other node
-    // classes, which `contents` cannot always tell.
-    const contents = yield* Effect.tapCause(ServerTypes.contents, () => Ref.set(asked, Option.none()))
+    // classes, which `contents` cannot always tell. But one that failed to answer that before can be
+    // too busy with it for a look, and keeps its pause.
+    const contents = yield* Effect.tapCause(ServerTypes.contents, () =>
+      Ref.update(asked, (last) => Option.filter(last, ({ failures }) => failures > 0))
+    )
     const last = Option.filter(yield* Ref.get(asked), (before) => Equal.equals(before.contents, contents))
     const now = yield* DateTime.now
     const isDue = Option.match(last, {
