@@ -4,8 +4,8 @@
  * the router takes the click, and when the page stays the same it only scrolls.
  */
 import { Array, Effect, Option, Stream } from "effect"
-import { Subscription } from "effect/ui"
-import { linkedPartsHere } from "./linked.ts"
+import { Command, Subscription } from "effect/ui"
+import { idOf, linkedPartsHere } from "./linked.ts"
 
 const nextFrame = Effect.callback<void>((resume) => {
   const frame = requestAnimationFrame(() => resume(Effect.void))
@@ -28,6 +28,19 @@ const focusOn = (id: string) =>
     }
     Option.getOrElse(heading, () => part).focus({ preventScroll: true })
   })
+
+/**
+ * For a dialog that led to another page, once it has closed. Until then nothing
+ * under it takes the focus, also when that page was there before.
+ */
+export const FocusHere = Command.make("docs/app/FocusHere", {}, () =>
+  Effect.suspend(() =>
+    Option.match(document.activeElement === document.body ? idOf(location.hash) : Option.none(), {
+      onNone: () => Effect.void,
+      onSome: (id) => focusOn(id)
+    })
+  )
+)
 
 export const FocusLinked = Subscription.make(
   "FocusLinked",

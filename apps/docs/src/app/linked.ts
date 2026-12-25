@@ -2,7 +2,7 @@
 import { Effect, Option, Stream, String } from "effect"
 import { Router } from "effect/ui"
 
-const idOf = (hash: string): Option.Option<string> =>
+export const idOf = (hash: string): Option.Option<string> =>
   hash.length > 1 ? Option.liftThrowable(() => decodeURIComponent(String.slice(hash, 1)))() : Option.none()
 
 type Place = Pick<Router.Location, "action" | "index" | "seq">

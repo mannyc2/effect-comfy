@@ -7,6 +7,7 @@ import { AsyncResult } from "effect/reactivity"
 import { Command, Component, Query, Router, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Combobox, Dialog } from "effect/ui/kit"
+import { FocusHere } from "../app/FocusLinked.ts"
 import { PageMissing, reader } from "../data/Pages.ts"
 import { Aloud } from "../ui/Aloud.ts"
 import { Button } from "../ui/Button.ts"
@@ -52,6 +53,7 @@ class GoTo extends Command.Service<GoTo>()("docs/search/GoTo", { args: { href: S
 const Message = UiSchema.TaggedEnum({
   Typed: { text: Schema.String },
   Picked: { value: Schema.String },
+  WentAway: {},
   AskedAgain: {},
   Closed: {}
 })
@@ -81,23 +83,28 @@ const Title = <M>(h: Html.H<M>, title: string, typed: string) =>
 export const PaletteNoDeps = Html.component({
   name: "Palette",
   props: Schema.Struct({ open: Schema.Boolean }),
-  model: Schema.Struct({ typed: Schema.String }),
+  model: Schema.Struct({
+    typed: Schema.String,
+    /** Someone goes to what they found. The page that they come to has the focus, and not what opened this. */
+    leads: Schema.Boolean
+  }),
   message: Message,
   events: UiSchema.TaggedEnum({ Closed: {} }),
   queries: { areas: { query: GetAreas, args: () => ({}), restore: false } }
 }).make({
-  init: () => ({ typed: "" }),
+  init: () => ({ typed: "", leads: false }),
   update: ($, message) =>
     Message.match(message, {
       Typed: ({ text }) => $.evolve({ typed: text }),
+      WentAway: () => ($.model.leads ? $.run(FocusHere.make().pipe(Command.asNoop)) : $.model),
       AskedAgain: () => $.run(AskAgain.make().pipe(Command.asNoop)),
-      Closed: () => $.set({ typed: "" }).emit({ _tag: "Closed" }),
+      Closed: () => $.set({ typed: "", leads: false }).emit({ _tag: "Closed" }),
       Picked: ({ value }) => {
         const [, href = "/"] = String.split(value, " ")
-        return $.set({ typed: "" }).run(GoTo.make({ href }).pipe(Command.asNoop)).emit({ _tag: "Closed" })
+        return $.set({ typed: "", leads: true }).run(GoTo.make({ href }).pipe(Command.asNoop)).emit({ _tag: "Closed" })
       }
     }),
-  view: (h, { typed }) => {
+  view: (h, { leads, typed }) => {
     const asked = h.queries.areas
     const all: ReadonlyArray<Area> = Option.getOrElse(AsyncResult.value(asked), () => [])
     const isTyped = String.trim(typed) !== ""
@@ -127,11 +134,11 @@ export const PaletteNoDeps = Html.component({
     ]
 
     return Dialog(h, {
-      props: { open: h.props.open },
+      props: { open: h.props.open, finalFocus: !leads },
       onEmit: {
         RequestedOpen: () => undefined,
         RequestedClose: () => Message.Closed(),
-        Settled: () => undefined
+        Settled: ({ open }) => (open ? undefined : Message.WentAway())
       },
       view: (dialog) =>
         h.div.class("search-dialog").children(

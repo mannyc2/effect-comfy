@@ -72,7 +72,10 @@ export const Pick = Html.component({
         autoHighlight: true,
         items: Array.map(options, ({ label, value: each }) => ({ value: each, label })),
         sideOffset: 8,
-        align: "start"
+        align: "start",
+        // Its field stays out of the page's `scroll-padding-top`. There, each letter typed
+        // would scroll the page, and bring another name under the mouse, which marks it.
+        collisionPadding: { top: 100, right: 5, bottom: 5, left: 5 }
       },
       onEmit: {
         RequestedOpen: () => Message.RequestedOpen(),
