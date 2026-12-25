@@ -10,7 +10,9 @@
  *   template gallery (`gallery:<name>`, `gallery:<custom node>/<name>`).
  *   `--set`, `--upload`, `--only` and `--randomize-seeds` run it as a
  *   template, checking every value against the server first; `--params`
- *   lists what can be set.
+ *   lists what can be set. It keeps a record of the run (`effect-comfy/records`)
+ *   on the user's own computer, unless `--no-record` or `COMFY_RECORD=false`
+ *   says not to.
  * - `comfy upload-asset <file> --tag input`, `create-asset-from-hash`,
  *   `add-asset-tags` and `remove-asset-tags`: the asset procedures that take
  *   tags, and `get-asset-content <id> --out <file>`, for a ComfyUI started
@@ -37,6 +39,8 @@
  * - `comfy to-ts <workflow>`: writes a workflow (either format, or a PNG) as
  *   TypeScript that calls the node classes in the module `codegen`
  *   writes (`--nodes`, default `./nodes.ts`), printed or written to `--out`.
+ * - `comfy trace`: reads those records: `list`, `show`, `diff`, `now` and
+ *   `export`, a timeline for Perfetto.
  * - `comfy draw <workflow>`: draws a workflow the way the editor shows it, as
  *   a PNG or an SVG written to `--out` or a PNG on the clipboard (`--copy`).
  *   The workflow is a file as for `run`, one on stdin (`-`), one saved in
@@ -69,6 +73,10 @@
  * - `COMFYUI_USER`: the user whose saved workflows to use, on a ComfyUI
  *   started with `--multi-user`.
  *
+ * `comfy run` keeps its records in `COMFY_RECORD_DIR`, or else in
+ * `effect-comfy/runs` in `XDG_STATE_HOME` (`~/.local/state` when unset).
+ * `COMFY_RECORD=false` turns them off.
+ *
  * A command reads them, and connects, only when it calls ComfyUI or serves
  * it: `--help`, `--version`, and `codegen`, `models`, `convert`, `to-ts` or `draw` with
  * `--object-info` need neither.
@@ -85,8 +93,10 @@ import {
   type Config,
   Context,
   Effect,
+  type FileSystem,
   Layer,
   Option,
+  type Path,
   type PlatformError,
   type Redacted,
   Schema,
@@ -102,6 +112,7 @@ import { ComfyClient, ComfyConnection, type ComfyError, ComfyRpcs } from "effect
 import { RpcCli } from "effect-comfy/cli"
 import { ClusterClient } from "effect-comfy/host"
 import { PoolRouting, PoolSchema } from "effect-comfy/pool"
+import type { RunRecords } from "effect-comfy/records"
 import type { EditorWorkflow, PngMetadata, Template } from "effect-comfy/workflow"
 import { addAssetTags, createAssetFromHash, getAssetContent, removeAssetTags, uploadAsset } from "./commands/assets.ts"
 import * as Backends from "./commands/backends.ts"
@@ -114,6 +125,7 @@ import { models } from "./commands/models.ts"
 import { run as runCommand } from "./commands/run.ts"
 import * as Serve from "./commands/serve.ts"
 import { toTs } from "./commands/toTs.ts"
+import { trace, type TraceUnavailable } from "./commands/trace.ts"
 import type { NotCopied } from "./internal/clipboard.ts"
 import { clientToken, comfyBackend, comfyEndpoint, hostToken, hostUrl } from "./internal/config.ts"
 import type { NotDrawn } from "./internal/drawImage.ts"
@@ -426,6 +438,7 @@ export type Failure<E> =
   | ComfyError.WorkflowNotFound
   | PngMetadata.InvalidPng
   | Unusable
+  | TraceUnavailable
   | NotDrawn
   | NotCopied
 
@@ -446,6 +459,12 @@ export interface Options<E, EC, RC, EN, RN> {
   readonly logClient: Layer.Layer<ComfyClient.ComfyClient, EC, RC>
   /** What single-backend `serve` serves (`layerConnection`), built only by `serve`. */
   readonly connection: Layer.Layer<ComfyConnection.ComfyConnection, EN, RN>
+  /**
+   * Where `run` keeps its records and `trace` reads them, which for the
+   * binary is `RunRecords.layer`. Left out, `run` keeps none, and there is no
+   * `trace`.
+   */
+  readonly records?: Layer.Layer<RunRecords.RunRecords, never, FileSystem.FileSystem | Path.Path> | undefined
 }
 
 /**
@@ -480,7 +499,7 @@ export const run = <E, EC, RC, EN, RN>(options: Options<E, EC, RC, EN, RN>) => {
     Command.withDescription("ComfyUI from the terminal, as MCP tools, or behind an RPC host"),
     Command.withSubcommands([
       ...derived,
-      withRoutingFlags(Command.provide(runCommand, options.client)),
+      withRoutingFlags(Command.provide(runCommand, Layer.merge(options.client, options.records ?? Layer.empty))),
       withRoutingFlags(Command.provide(getImage, options.client)),
       withRoutingFlags(Command.provide(uploadImage, options.client)),
       withRoutingFlags(Command.provide(uploadMask, options.client)),
@@ -495,6 +514,7 @@ export const run = <E, EC, RC, EN, RN>(options: Options<E, EC, RC, EN, RN>) => {
       ),
       Serve.serve({ server: options.server, connection: options.connection }),
       Backends.backends,
+      ...(options.records === undefined ? [] : [Command.provide(trace, options.records)]),
       Command.withGlobalFlags(codegen(client, routingHeaders), clientRoutingFlags),
       Command.withGlobalFlags(models(client, routingHeaders), clientRoutingFlags),
       Command.withGlobalFlags(convert(client, routingHeaders), clientRoutingFlags),

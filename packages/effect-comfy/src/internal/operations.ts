@@ -162,7 +162,8 @@ export const makeProcedures = (services: BackendServices): BackendProcedures => 
     GetImageStream: (ref) => files.imageStream(ref),
     UploadImage: (uploading) => files.upload(uploading).pipe(storing),
     UploadMask: (uploading) => files.uploadMask(uploading).pipe(storing),
-    Run: ({ workflow, ...queueing }) => notifyRun(prompts.run({ ...queueing, workflow: Effect.succeed(workflow) })),
+    Run: ({ extraData, workflow, ...queueing }) =>
+      notifyRun(prompts.run({ ...queueing, prompt: Effect.succeed({ workflow, extraData }) })),
     WatchPrompt: (watching) => prompts.watch(watching),
     QueueStatus: () => prompts.queueStatus,
     // ComfyUI's log reaches the connection while a `SubscribeLogs` runs on

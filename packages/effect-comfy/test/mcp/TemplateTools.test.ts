@@ -26,6 +26,10 @@ const draw: TemplateTools.TemplateTool = {
 
 const PostedPrompt = Schema.Struct({ prompt: Schema.Record(Schema.String, ApiWorkflow.ApiNode) })
 
+const PostedExtra = Schema.Struct({
+  extra_data: Schema.Struct({ extra_pnginfo: Schema.Record(Schema.String, Schema.Unknown) })
+})
+
 // The inputs of a node in the last prompt queued.
 const queuedInputs = (node: string) =>
   Effect.gen(function* () {
@@ -117,6 +121,21 @@ layer(Env, { buildPerTest: true })("TemplateTools calls", (it) => {
       assert.notStrictEqual(result.isError, true)
       assert.strictEqual((yield* queuedInputs("6"))["text"], "a fox")
       assert.strictEqual((yield* queuedInputs("3"))["steps"], 20)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("sends the extra data of its template with each run", () =>
+    Effect.gen(function* () {
+      const inline = ComfySchema.TemplateSource.cases.Inline.make({ workflow: Samples.txt2imgEditor })
+      const sent = Effect.fnUntraced(function* (tool: Partial<TemplateTools.TemplateTool>) {
+        const session = yield* connect([{ ...draw, source: inline, ...tool }], [])
+        yield* session.callTool({ name: "draw", arguments: { prompt: "a fox" } })
+        const last = Array.last(yield* (yield* FakeComfy.Fake).posted("/prompt"))
+        const posted = yield* Effect.orDie(Schema.decodeUnknownEffect(PostedExtra)(Option.getOrUndefined(last)))
+        return Record.keys(posted.extra_data.extra_pnginfo)
+      })
+      assert.deepStrictEqual(yield* sent({}), ["workflow"])
+      assert.deepStrictEqual(yield* sent({ extraData: { extra_pnginfo: {} } }), [])
     }).pipe(Effect.scoped)
   )
 

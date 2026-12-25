@@ -10,8 +10,9 @@
  */
 import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, Equal, Layer, Option, Order, Record, Result, Schema, String } from "effect"
-import { EditorWorkflow, NodeSpec } from "../../src/workflow/index.ts"
+import { Array, Effect, Equal, Layer, Option, Order, Predicate, Record, Result, Schema, String } from "effect"
+import { type ApiWorkflow, EditorWorkflow, NodeSpec } from "../../src/workflow/index.ts"
+import * as EditorInputs from "../../src/workflow/internal/editorInputs.ts"
 import * as Recording from "./Recording.ts"
 
 /** What the recorder writes for an input the editor's 3D viewer fills (`scripts/fixtures/Record.ts`). */
@@ -118,6 +119,59 @@ const line = Effect.fnUntraced(function* (
   return ["differs", `${template.name}: differs: ${Array.join(shown, "; ")}${more}`]
 })
 
+// A value other than this one, of the same kind.
+const another = (value: unknown): unknown =>
+  Predicate.isString(value)
+    ? `${value} {and more}`
+    : Predicate.isNumber(value)
+      ? value + 1
+      : Predicate.isBoolean(value)
+        ? !value
+        : value
+
+// A prompt with another value for each input that its class has a widget for.
+const withOthers = (
+  prompt: Readonly<Record<string, ApiWorkflow.ApiNode>>,
+  specs: Readonly<Record<string, NodeSpec.NodeSpec>>
+) =>
+  Record.map(prompt, (node) => {
+    const slots = Option.match(Record.get(specs, node.class_type), { onNone: () => [], onSome: ({ inputs }) => inputs })
+    // Another option has other inputs, the editor fills patterns into a prefix,
+    // and it works another input out from some.
+    const isSettable = (name: string) =>
+      name !== "filename_prefix" &&
+      Option.isNone(EditorInputs.workedOutFrom(node.class_type, name)) &&
+      Array.some(
+        slots,
+        (slot) =>
+          slot.name === name && NodeSpec.takesValue(slot.spec) && !NodeSpec.InputSpec.guards.DynamicCombo(slot.spec)
+      )
+    return { ...node, inputs: Record.map(node.inputs, (value, name) => (isSettable(name) ? another(value) : value)) }
+  })
+
+const inputOf = (
+  prompt: Readonly<Record<string, ApiWorkflow.ApiNode>>,
+  { input, nodeId }: { readonly nodeId: string; readonly input: string }
+) => Option.flatMap(Record.get(prompt, nodeId), ({ inputs }) => Record.get(inputs, input))
+
+const graphsOf = ({ definitions, nodes }: EditorWorkflow.EditorWorkflow) => [
+  nodes,
+  ...Array.map(definitions?.subgraphs ?? [], (subgraph) => subgraph.nodes)
+]
+
+// All that a file has but for the values of its widgets.
+const bare = (nodes: ReadonlyArray<EditorWorkflow.Node>) =>
+  Array.map(nodes, ({ properties: _, widgets_values: __, widgets_values_named: ___, ...node }) => node)
+
+const withoutValues = (editor: EditorWorkflow.EditorWorkflow) => {
+  const { definitions, ...file } = editor
+  return {
+    ...file,
+    nodes: bare(editor.nodes),
+    subgraphs: Array.map(definitions?.subgraphs ?? [], (subgraph) => ({ ...subgraph, nodes: bare(subgraph.nodes) }))
+  }
+}
+
 for (const version of Recording.recorded) {
   layer(Recording.layer(version).pipe(Layer.provideMerge(NodeServices.layer)))(`ComfyUI ${version} gallery`, (it) => {
     it.effect(
@@ -142,6 +196,48 @@ for (const version of Recording.recorded) {
           )
           assert.strictEqual(lines.length, recording.manifest.templates)
           yield* Effect.promise(() => expect(report).toMatchFileSnapshot(`./__snapshots__/gallery-${version}.txt`))
+        }),
+      { timeout: 120_000 }
+    )
+
+    it.effect(
+      "writes other values back into every template, and changes nothing else",
+      () =>
+        Effect.gen(function* () {
+          const recording = yield* Recording.Recording
+          const specs = NodeSpec.fromObjectInfo(
+            yield* Schema.decodeUnknownEffect(NodeSpec.ObjectInfo)(yield* recording.objectInfo)
+          )
+          const refused = yield* Effect.forEach(yield* recording.templates, ({ name, workflow }) =>
+            Effect.gen(function* () {
+              const editor = yield* EditorWorkflow.decode(workflow)
+              const api = yield* EditorWorkflow.toApi(editor, specs)
+              const prompt = withOthers(api, specs)
+              const written = yield* Effect.result(EditorWorkflow.withValues(editor, prompt, specs))
+              if (Result.isFailure(written)) {
+                // One saved value can feed two inputs, of which `withOthers` changed
+                // one. Then the refusal is about the other, and all it changed is held.
+                const isKept = (problem: EditorWorkflow.Problem) =>
+                  EditorWorkflow.Problem.guards.Unplaceable(problem) &&
+                  Equal.equals(inputOf(api, problem), inputOf(prompt, problem))
+                const problems = Array.filter(written.failure.problems, (problem) => !isKept(problem))
+                return Array.isReadonlyArrayNonEmpty(problems)
+                  ? [`${name}: ${new EditorWorkflow.ConversionFailed({ problems }).message}`]
+                  : []
+              }
+              assert.deepStrictEqual(yield* EditorWorkflow.toApi(written.success, specs), prompt)
+              const ids = Array.map([editor, written.success], (each) =>
+                Array.map(graphsOf(each), (nodes) => Array.map(nodes, ({ id }) => id))
+              )
+              // The editor gives some nodes of a few templates other ids.
+              if (Equal.equals(ids[0], ids[1])) {
+                assert.deepStrictEqual(withoutValues(written.success), withoutValues(editor))
+              }
+              return []
+              // One that does not convert is in the report above.
+            }).pipe(Effect.catchTag("ConversionFailed", () => Effect.succeed([])))
+          )
+          assert.deepStrictEqual(Array.flatten(refused), [])
         }),
       { timeout: 120_000 }
     )

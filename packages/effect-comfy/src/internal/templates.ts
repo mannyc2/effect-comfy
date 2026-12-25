@@ -9,6 +9,11 @@
  * converting or checking a workflow finds an unknown choice, a missing class,
  * or mismatched widgets, only the classes involved are invalidated and
  * fetched again before checking once more.
+ *
+ * A run of a workflow in the editor's format gives ComfyUI that workflow too,
+ * with the values that run, as the editor does (`extra_pnginfo.workflow`).
+ * ComfyUI's save nodes write it into the files they make, which then open in the
+ * editor as they were made.
  */
 import {
   Array,
@@ -71,6 +76,15 @@ export class Templates extends Context.Service<
 
 // How many node classes are fetched, or files uploaded, at once.
 const CONCURRENCY = 8
+
+/** A template, and the workflow it was made of when that is in the editor's format. */
+interface Made {
+  readonly template: Template.Template
+  readonly source: Option.Option<{
+    readonly editor: EditorWorkflow.EditorWorkflow
+    readonly specs: Readonly<Record<string, NodeSpec.NodeSpec>>
+  }>
+}
 
 // More node classes than any server has, so the cache never evicts in use.
 const SPEC_CAPACITY = 4096
@@ -214,26 +228,60 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | 
         Gallery: ({ module, name }) => files.readGallery(name, module)
       })
 
+    // The converter as this layer was built.
+    const converting = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, E> =>
+      effect.pipe(
+        Effect.provideService(EditorWorkflow.VirtualNodes, virtualNodes),
+        Effect.provideService(EditorWorkflow.NamedValuesRestore, restoreNamed)
+      )
+
     const make = Effect.fnUntraced(function* (
       workflow: typeof Wire.AnyWorkflow.Type,
       settings: Template.Settings | undefined,
       options: Template.MakeOptions | undefined,
       onApi: (api: ApiWorkflow) => Effect.Effect<void>
-    ): Effect.fn.Return<Template.Template, LoadError> {
+    ): Effect.fn.Return<Made, LoadError> {
       if (!EditorWorkflow.isEditorFormat(workflow)) {
         yield* onApi(workflow)
-        return yield* Template.make(workflow, yield* specsFor(Template.classTypes(workflow)), settings, options)
+        const own = yield* specsFor(Template.classTypes(workflow))
+        return { template: yield* Template.make(workflow, own, settings, options), source: Option.none() }
       }
       const editor = yield* EditorWorkflow.decode(workflow)
       const specs = yield* specsFor(EditorWorkflow.classTypes(editor))
-      const converted = yield* EditorWorkflow.toApi(editor, specs).pipe(
-        Effect.provideService(EditorWorkflow.VirtualNodes, virtualNodes),
-        Effect.provideService(EditorWorkflow.NamedValuesRestore, restoreNamed)
-      )
+      const converted = yield* converting(EditorWorkflow.toApi(editor, specs))
       yield* onApi(converted)
       const own = settings ?? Option.getOrUndefined(yield* EditorWorkflow.settings(editor))
-      return yield* Template.make(converted, specs, own, options)
+      return { template: yield* Template.make(converted, specs, own, options), source: Option.some({ editor, specs }) }
     })
+
+    // What a run sends beside its prompt: the workflow it was made of too, with
+    // the values in `prompt`, unless the caller says what a file is to hold
+    // (`extra_pnginfo`). A workflow that cannot hold those values is left out: a
+    // file without one opens from its prompt, which is better than one that opens
+    // with other values than it was made with.
+    const extraDataFor = (
+      given: Readonly<Record<string, unknown>> | undefined,
+      source: Made["source"],
+      prompt: Template.Template["workflow"]
+    ): Effect.Effect<Readonly<Record<string, unknown>> | undefined> =>
+      Option.match(
+        Option.filter(source, () => given === undefined || !Record.has(given, "extra_pnginfo")),
+        {
+          onNone: () => Effect.succeed(given),
+          onSome: ({ editor, specs }) =>
+            converting(EditorWorkflow.withValues(editor, prompt, specs)).pipe(
+              Effect.map((workflow) => ({ ...given, extra_pnginfo: { workflow } })),
+              Effect.catchTag("ConversionFailed", ({ problems }) =>
+                Effect.as(
+                  Effect.logDebug("The run's workflow is left out of its files: it cannot hold the values of the run", {
+                    inputs: problems.length
+                  }),
+                  given
+                )
+              )
+            )
+        }
+      )
 
     const load = Effect.fn("Templates.load")(function* (
       source: TemplateSource,
@@ -241,7 +289,9 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | 
       options?: Template.MakeOptions
     ): Effect.fn.Return<Template.Template, LoadError> {
       const workflow = yield* fetchSource(source)
-      return yield* checked(workflow, (onApi) => make(workflow, settings, options, onApi))
+      return yield* checked(workflow, (onApi) =>
+        Effect.map(make(workflow, settings, options, onApi), ({ template }) => template)
+      )
     })
 
     const run = (payload: Rpc.Payload<typeof ComfyRpcs.RunTemplate>) =>
@@ -249,14 +299,14 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | 
         Effect.gen(function* () {
           const uploads = payload.uploads ?? {}
           const params = payload.params ?? {}
-          const source = yield* fetchSource(payload.source)
-          const { applied, outputs, template } = yield* checked(
-            source,
+          const fetched = yield* fetchSource(payload.source)
+          const { applied, outputs, source, template } = yield* checked(
+            fetched,
             Effect.fnUntraced(function* (onApi: (api: ApiWorkflow) => Effect.Effect<void>) {
               // An input given a file need not hold one the server has: the
               // workflow may come from a server that had another image.
-              const made = yield* make(
-                source,
+              const { source: own, template: made } = yield* make(
+                fetched,
                 payload.settings,
                 { uploading: Record.keys(uploads), outputs: payload.outputs },
                 onApi
@@ -270,7 +320,7 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | 
                 randomizeSeeds: payload.randomizeSeeds,
                 uploaded: Record.map(uploads, (upload) => upload.filename)
               })
-              return { template: made, applied: checkedWorkflow, outputs: nodes }
+              return { template: made, applied: checkedWorkflow, outputs: nodes, source: own }
             })
           )
           // Made only when the workflow is queued: a retry whose prompt
@@ -312,13 +362,15 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | 
                 return yield* Template.apply(ready, {}, { uploaded })
               })
           return prompts.run({
-            workflow,
+            prompt: Effect.flatMap(workflow, (made) =>
+              Effect.map(extraDataFor(payload.extraData, source, made), (extraData) => ({ workflow: made, extraData }))
+            ),
             front: payload.front,
             promptId: payload.promptId,
             previews: payload.previews,
+            withWorkflow: payload.withWorkflow,
             outputs,
             queueNumber: payload.queueNumber,
-            extraData: payload.extraData,
             workflowMetadata: payload.workflowMetadata
           })
         })

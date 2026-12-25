@@ -57,7 +57,7 @@ import { Graph } from "../src/graph/index.ts"
 import { ApiWorkflow, EditorWorkflow, Template } from "../src/workflow/index.ts"
 import { FakeComfy } from "../src/testing/index.ts"
 import * as Png from "../src/testing/internal/png.ts"
-import { txt2img, txt2imgEditor, upscale } from "../src/testing/Samples.ts"
+import { subgraphEditor, txt2img, txt2imgEditor, upscale } from "../src/testing/Samples.ts"
 import {
   FakeComfyNode,
   hostThrough,
@@ -3021,6 +3021,24 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("reports the workflow it queued when asked to", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const payload = {
+        source: inline(upscale),
+        uploads: { "Photo.image": { filename: "new.png", bytes: new Uint8Array([1, 2, 3]) } }
+      }
+      const queued = (withWorkflow: boolean | undefined) =>
+        Effect.map(Stream.runCollect(comfy("RunTemplate", { ...payload, withWorkflow })), (events) =>
+          Array.filter(events, (event) => ComfySchema.RunEvent.guards.Queued(event))
+        )
+      const [reported] = yield* queued(true)
+      assert.deepStrictEqual(reported?.workflow, (yield* lastPrompt).prompt)
+      const [silent] = yield* queued(undefined)
+      assert.isFalse(Predicate.hasProperty(silent, "workflow"))
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("runs a workflow whose image the server lacks when a file is uploaded for it", () =>
     Effect.gen(function* () {
       const comfy = yield* client
@@ -3346,6 +3364,22 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
 const samplesOf = (bytes: Uint8Array) =>
   Effect.map(Png.decode(bytes), (image) => Option.map(image, (decoded) => [decoded.mode, [...decoded.samples]]))
 
+// What a prompt was posted with beside its workflow.
+const valuesIn = ({ nodes }: EditorWorkflow.EditorWorkflow, id: number) =>
+  Option.map(
+    Array.findFirst(nodes, (node) => node.id === id),
+    ({ widgets_values: values }) => values
+  )
+
+const ExtraData = Schema.Struct({
+  extra_data: Schema.optional(
+    Schema.StructWithRest(
+      Schema.Struct({ extra_pnginfo: Schema.optional(Schema.Struct({ workflow: Schema.optional(Schema.Unknown) })) }),
+      [Schema.Record(Schema.String, Schema.Unknown)]
+    )
+  )
+})
+
 const saved = (path: string) => ComfySchema.TemplateSource.cases.Saved.make({ path: workflowPath(path) })
 const fromGallery = (name: string, module?: string) =>
   ComfySchema.TemplateSource.cases.Gallery.make({
@@ -3430,6 +3464,98 @@ layer(Env, { buildPerTest: true })("Saved workflows and the template gallery", (
 
       const unknown = yield* Effect.flip(Stream.runDrain(comfy("RunTemplate", { source: fromGallery("nope") })))
       assert.include(expectError(ComfyError.ComfyRequestError, unknown).message, 'no workflow named "nope"')
+    }).pipe(Effect.scoped)
+  )
+
+  // ComfyUI's save nodes write `extra_pnginfo` into what they make.
+  it.effect("gives ComfyUI the workflow to save in the files, with the values that run", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const extra = Effect.flatMap(posted("/prompt"), (bodies) =>
+        Effect.orDie(Schema.decodeUnknownEffect(ExtraData)(Array.last(bodies).pipe(Option.getOrUndefined)))
+      )
+      const embedded = Effect.flatMap(extra, ({ extra_data: data }) =>
+        Effect.orDie(EditorWorkflow.decode(data?.extra_pnginfo?.workflow))
+      )
+      yield* Stream.runDrain(comfy("RunTemplate", { source: inline(txt2imgEditor) }))
+      assert.deepStrictEqual((yield* extra).extra_data?.extra_pnginfo?.workflow, txt2imgEditor)
+
+      yield* Stream.runDrain(
+        comfy("RunTemplate", {
+          source: inline(txt2imgEditor),
+          params: { "Positive.text": "a fox" },
+          randomizeSeeds: true,
+          extraData: { tag: "t-1" }
+        })
+      )
+      const { prompt } = yield* lastPrompt
+      const seeded = yield* embedded
+      assert.deepStrictEqual(valuesIn(seeded, 6), Option.some(["a fox"]))
+      assert.notStrictEqual(prompt["3"]?.inputs["seed"], 156680208700286)
+      assert.strictEqual(
+        Option.getOrUndefined(
+          Option.map(valuesIn(seeded, 3), (values) => (Array.isArray(values) ? values[0] : values))
+        ),
+        prompt["3"]?.inputs["seed"]
+      )
+      assert.strictEqual((yield* extra).extra_data?.tag, "t-1")
+
+      // The name that ComfyUI gives an uploaded file, not the one it had.
+      yield* Stream.runDrain(
+        comfy("RunTemplate", {
+          source: inline(subgraphEditor),
+          uploads: { "Photo.image": { filename: "new.png", bytes: new Uint8Array([1, 2, 3]) } },
+          params: { "2:4.scale_by": 1.5 }
+        })
+      )
+      const uploaded = yield* embedded
+      assert.deepStrictEqual(
+        [valuesIn(uploaded, 1), valuesIn(uploaded, 2)],
+        [Option.some([(yield* lastPrompt).prompt["1"]?.inputs["image"], "image"]), Option.some([1.5])]
+      )
+
+      // What the caller gives counts, and nothing is as good as something.
+      for (const own of [{}, { workflow: { nodes: [] } }]) {
+        yield* Stream.runDrain(
+          comfy("RunTemplate", { source: inline(txt2imgEditor), extraData: { extra_pnginfo: own } })
+        )
+        assert.deepStrictEqual((yield* extra).extra_data, { extra_pnginfo: own })
+      }
+      // ComfyUI saves the prompt itself, and that is all there is of this one.
+      yield* Stream.runDrain(comfy("RunTemplate", { source: inline(txt2img) }))
+      assert.deepStrictEqual((yield* extra).extra_data ?? {}, {})
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("runs a workflow that cannot hold the values, and saves none in the files", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      // One PrimitiveNode feeds both texts, and only one gets another value.
+      const editor = yield* EditorWorkflow.decode(txt2imgEditor)
+      const shared: EditorWorkflow.EditorWorkflow = {
+        ...editor,
+        nodes: [
+          ...Array.map(editor.nodes, (node) =>
+            node.type === "CLIPTextEncode"
+              ? {
+                  ...node,
+                  inputs: [
+                    ...(node.inputs ?? []),
+                    { name: "text", type: "STRING", widget: { name: "text" }, link: 90 + Number(node.id) }
+                  ]
+                }
+              : node
+          ),
+          { id: 90, type: "PrimitiveNode", widgets_values: ["a cat"], outputs: [{ name: "STRING", type: "STRING" }] }
+        ],
+        links: [...(editor.links ?? []), [96, 90, 0, 6, 1, "STRING"], [97, 90, 0, 7, 1, "STRING"]]
+      }
+      yield* Stream.runDrain(comfy("RunTemplate", { source: inline(shared), params: { "6.text": "a fox" } }))
+      const { prompt } = yield* lastPrompt
+      assert.deepStrictEqual([prompt["6"]?.inputs["text"], prompt["7"]?.inputs["text"]], ["a fox", "a cat"])
+      const [body] = Array.takeRight(yield* posted("/prompt"), 1)
+      const { extra_data: data } = yield* Effect.orDie(Schema.decodeUnknownEffect(ExtraData)(body))
+      assert.isUndefined(data?.extra_pnginfo)
     }).pipe(Effect.scoped)
   )
 

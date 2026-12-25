@@ -31,6 +31,7 @@ bun run comfy move-workflow --from fox.json --to portraits/fox.json --yes  # --y
 bun run comfy run workflow.json --set Positive.text="a cat" --set 3.steps=30
 bun run comfy run output.png --randomize-seeds   # rerun an image ComfyUI saved
 bun run comfy run workflow.json --params         # what --set can change
+bun run comfy run workflow.json --no-embed       # images without the workflow in them (the prompt stays)
 bun run comfy upload-image ./cat.png             # upload a local image to ComfyUI's input folder
 bun run comfy get-image ComfyUI_00001_.png --out ./cat-out.png  # download a stored file from ComfyUI
 bun run comfy codegen --out src/nodes.ts         # the server's node classes, as functions to call
@@ -66,6 +67,29 @@ saved with `comfy get-object-info > object_info.json`, they call no server, so t
 ComfyUI. That list also names every model on the server and every image in its input folder, so don't commit one from
 a server you use to a public repo. A node list read from a file does not say which ComfyUI it came from, so `codegen`
 records no version then.
+
+### Run records
+
+`comfy run` keeps a small record of each run on your computer, one JSON file each in
+`~/.local/state/effect-comfy/runs`: the settings and models it ran with and on which ComfyUI, how long it
+waited, how long each node took, what came from the cache, and how it ended. A run that hangs or is killed
+leaves one too, up to where it got. Prompts are hidden, and so is every other text that may not be a
+setting. The newest 500 are kept.
+
+`comfy run --no-record` leaves none, and `COMFY_RECORD=false` turns them off for good. `COMFY_RECORD_DIR`
+names another folder. `comfy trace` reads them, without asking ComfyUI anything:
+
+```sh
+bun run comfy trace list                         # the runs, the newest first
+bun run comfy trace show                         # the last run: what ran where, each node's time, why it failed
+bun run comfy trace show 5f0c1a                  # another one, by its id in the list
+bun run comfy trace diff                         # the last two: what changed, where the time went, what ran again
+bun run comfy trace now                          # what each run in progress is doing
+bun run comfy trace export --out run.json        # a timeline to open at https://ui.perfetto.dev
+```
+
+All but `export`, which writes JSON anyway, take `--json`. [docs/run-records.md](./docs/run-records.md) says
+what a record shows and what it hides.
 
 ### Drawing a workflow
 

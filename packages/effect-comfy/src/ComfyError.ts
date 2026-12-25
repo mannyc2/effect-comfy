@@ -626,6 +626,11 @@ export class RunFailed extends Schema.TaggedError<RunFailed, { readonly brand: u
 // for the host's.
 const outOfMemoryTypes: ReadonlyArray<string> = ["torch.OutOfMemoryError", "torch.cuda.OutOfMemoryError", "MemoryError"]
 
+// What the messages of the others say, in lower case. The second is from
+// ComfyUI's own memory manager (`comfy-aimdo`), which raises a `RuntimeError`
+// when it finds no room on the GPU for the weights a node needs next.
+const outOfMemoryMessages: ReadonlyArray<string> = ["out of memory", "vram grow failed"]
+
 /**
  * Whether a node failed for running out of memory, on its device or the
  * host, from ComfyUI's report of it: a `RunFailed`, a failed `HistoryEntry`,
@@ -634,7 +639,9 @@ const outOfMemoryTypes: ReadonlyArray<string> = ["torch.OutOfMemoryError", "torc
  * versions and backends raise a `RuntimeError` or `torch.AcceleratorError`
  * that says "out of memory", which ComfyUI's own check (`is_oom`) reads the
  * same way; so does this, and ComfyUI adds "This error means you ran out of
- * memory on your GPU" to the message of every error it counts.
+ * memory on your GPU" to the message of every error it counts. This also counts
+ * "VRAM grow failed", from ComfyUI's own memory manager, which ComfyUI does not:
+ * it keeps its models loaded after one.
  *
  * A smaller batch or image may run, or a server with more memory.
  *
@@ -663,7 +670,7 @@ const outOfMemoryTypes: ReadonlyArray<string> = ["torch.OutOfMemoryError", "torc
  */
 export const isOutOfMemory = (failure: NodeFailure): boolean =>
   (failure.exceptionType !== undefined && Array.contains(outOfMemoryTypes, failure.exceptionType)) ||
-  String.includes(String.toLowerCase(failure.message), "out of memory")
+  Array.some(outOfMemoryMessages, (said) => String.includes(String.toLowerCase(failure.message), said))
 
 /**
  * The prompt was interrupted before it finished.

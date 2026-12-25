@@ -11,6 +11,7 @@
 import { Array, Effect, Option, Record, Result, Schema, Stream, String } from "effect"
 import { Url, UrlParams } from "effect/http"
 import { secureRandom } from "./internal/random.ts"
+import { ApiWorkflow } from "./workflow/ApiWorkflow.ts"
 
 // -----------------------------------------------------------------------------
 // Identifiers
@@ -1162,7 +1163,8 @@ export type NodeProgress = typeof NodeProgress.Type
  * or `RunInterrupted`.
  *
  * - `Queued`: in the queue under `queueNumber`, with the `nodeErrors` of a workflow
- *   ComfyUI queued without some of its outputs (see `Queued`).
+ *   ComfyUI queued without some of its outputs (see `Queued`), and the `workflow`
+ *   itself when `RunTemplate` queued it and was asked for it (`withWorkflow`).
  * - `Started`: ComfyUI began running it.
  * - `Cached`: these nodes' results came from the cache.
  * - `Executing`: this node is running.
@@ -1178,7 +1180,7 @@ export type NodeProgress = typeof NodeProgress.Type
  * @category models
  */
 export const RunEvent = Schema.TaggedUnion({
-  Queued: Queued.fields,
+  Queued: { ...Queued.fields, workflow: Schema.optional(ApiWorkflow) },
   Started: { promptId: PromptId },
   Cached: { promptId: PromptId, nodes: Schema.Array(Schema.String) },
   Executing: { promptId: PromptId, nodeId: Schema.String },
