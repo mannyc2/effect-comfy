@@ -1,5 +1,5 @@
 /** A workflow as TypeScript and as JSON, whose every value is known by its node and input. */
-import { Array, Effect, Option, Predicate, Record, String } from "effect"
+import { Array, Effect, Option, Record, String } from "effect"
 import { GraphCodegen } from "effect-comfy/graph"
 import { ApiWorkflow, type NodeSpec } from "effect-comfy/workflow"
 import type { LinkedCode, Statement } from "../data/Doc.ts"
@@ -120,9 +120,3 @@ export const json = (workflow: ApiWorkflow.Nodes, specs: Specs): LinkedCode => {
   }
   return linked(`${source}}`, marks, spans)
 }
-
-/** Whether an input holds one of the values that a page can show and change. */
-export const isValue = (value: unknown): value is string | number | boolean =>
-  Predicate.isString(value) ||
-  Predicate.isBoolean(value) ||
-  (Predicate.isNumber(value) && globalThis.Number.isFinite(value))

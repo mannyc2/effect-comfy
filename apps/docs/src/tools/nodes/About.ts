@@ -77,7 +77,7 @@ const Statement = <M>(h: Html.H<M>, lines: ReadonlyArray<Line>, { onLeave, onPoi
     )
   )
 
-const Taken = <M>(h: Html.H<M>, { isRequired, key, text, type }: Socket, { onLeave, onPoint }: Handlers<M>) =>
+const Taken = <M>(h: Html.H<M>, { isRequired, key, type }: Socket, { onLeave, onPoint }: Handlers<M>) =>
   h.li
     .key(key)
     .class("taken is-wire")
@@ -94,8 +94,7 @@ const Taken = <M>(h: Html.H<M>, { isRequired, key, text, type }: Socket, { onLea
           h.span
             .class("taken-kind")
             .children(`${type === "*" ? "anything" : type}${isRequired === true ? "" : ", if you like"}`)
-        ),
-      text !== undefined && h.p.class("taken-text").children(text)
+        )
     )
 
 /** Of a seed, everyone has another one, which says nothing. */
@@ -107,13 +106,12 @@ const isTelling = ({ set, values }: Field): boolean => {
 const Set = <M>(h: Html.H<M>, field: Field, { onLeave, onPoint }: Handlers<M>) =>
   h.li
     .key(field.key)
-    .class("taken", field.text === undefined && !isTelling(field) && field.wired === 0 && "is-short")
+    .class("taken", !isTelling(field) && field.wired === 0 && "is-short")
     .on("pointerenter", onPoint(field.key, `row/${field.key}`))
     .on("pointerleave", onLeave)
     .children(
       Start(h, `row/${field.key}`),
       h.p.class("taken-name").children(h.code.children(field.key), h.span.class("taken-kind").children(rangeOf(field))),
-      field.text !== undefined && h.p.class("taken-text").children(field.text),
       isTelling(field) && Ribbon(h, field),
       field.wired > 0 &&
         h.p.class("taken-text").children(`A wire sets it ${field.wired === 1 ? "once" : `${field.wired} times`}.`)
@@ -127,14 +125,13 @@ export const About = <M>(
   }
 ) => {
   const { card, handlers } = options
-  const { category, code, fields, inputs, name, text, title } = card
+  const { category, code, fields, inputs, name, title } = card
   return h.div
     .key(name)
     .class("about")
     .children(
       h.h1.children(title),
       h.p.class("about-name").children(h.code.children(name), category !== "" && ` in ${category}`),
-      text !== undefined && h.p.class("about-text").children(text),
       h.p.class("about-usage").children(usage(card)),
       code.length > 0 && Statement(h, code, handlers),
       inputs.length + fields.length > 0 &&

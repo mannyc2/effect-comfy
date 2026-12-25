@@ -2,7 +2,7 @@
  * What there is to know of the value that someone chose, under its line: what
  * it may be, what others set it to, what it does to a run, and a way to set it.
  */
-import { Array, Number, Option, Order, String, Predicate } from "effect"
+import { Array, Number, Option, Order, Predicate } from "effect"
 import type { View } from "effect/ui"
 import { Html } from "effect/ui/html"
 import type { Usage } from "../data/Collection.ts"
@@ -133,8 +133,6 @@ const Editor = <M>(h: Html.H<M>, about: About, { onLeave, onRoll, onSet }: Actio
     : choices.length > 1 && Choice(h, { key: `choice-${key}`, props: { ...props, shown }, onEmit })
 }
 
-const sentence = (text: string): string => (/[.!?]$/.test(text) ? text : `${text}.`)
-
 const Wired = <M>(h: Html.H<M>, { key, title, type }: Feed, { onGo }: Actions<M>) =>
   h.div
     .class("card-row")
@@ -151,8 +149,7 @@ export const ValueCard = <M, R>(
   },
   actions: Actions<M>
 ) => {
-  const { before, feed, file, input, remarks, secondsWith, setting, trouble, usage, value } = about
-  const text = Option.flatMap(setting, ({ text: own }) => Option.fromUndefinedOr(own))
+  const { before, feed, file, input, remarks, secondsWith, trouble, usage, value } = about
   const bars = barsOf(about)
   const now = Option.map(value, (each) => secondsWith(each))
   const was = Option.map(before, (each) => secondsWith(each))
@@ -218,12 +215,6 @@ export const ValueCard = <M, R>(
             ". ",
             url !== undefined && h.a.attr("href", url).children(`Get it from ${hostOf(url)}`)
           )
-        )
-      ),
-      Option.getOrUndefined(
-        Option.map(
-          Option.filter(text, (own) => String.trim(own) !== ""),
-          (own) => h.p.class("card-text").children(sentence(String.trim(own)))
         )
       )
     )

@@ -27,8 +27,6 @@ export const Socket = Schema.Struct({
   label: Schema.String,
   type: Schema.String,
   color: Schema.String,
-  /** What ComfyUI says of it. */
-  text: Schema.optionalKey(Schema.String),
   isRequired: Schema.optionalKey(Schema.Literal(true)),
   /** Where it is on the open node. */
   at: Point,
@@ -60,7 +58,6 @@ export const NodeCard = Schema.Struct({
   name: Schema.String,
   title: Schema.String,
   category: Schema.String,
-  text: Schema.optionalKey(Schema.String),
   isEnd: Schema.optionalKey(Schema.Literal(true)),
   isPaid: Schema.optionalKey(Schema.Literal(true)),
   /** How many nodes of it the templates have, how many of the templates have one, and how many there are. */

@@ -33,8 +33,7 @@
   display: grid;
   gap: 0.5rem;
 }
-.card-usage figcaption,
-.card-text {
+.card-usage figcaption {
   color: var(--soft);
   font-size: var(--small);
 }

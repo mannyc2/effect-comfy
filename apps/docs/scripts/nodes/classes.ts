@@ -3,7 +3,7 @@
  * for each with its drawing, its code and what the templates connect it with,
  * and the templates as graphs of classes.
  */
-import { Array, Effect, Option, Order, Record, Schema, String } from "effect"
+import { Array, Effect, Option, Order, Record, Schema } from "effect"
 import { ApiWorkflow, NodeSpec } from "effect-comfy/workflow"
 import type { Line, Setting, Value } from "../../src/data/Doc.ts"
 import { classesOf } from "../../src/engine/classes.ts"
@@ -229,7 +229,6 @@ export const writeClasses = Effect.fnUntraced(function* (options: {
             label,
             type: plain(type),
             color,
-            ...(link?.text !== undefined && { text: link.text }),
             ...(link?.isRequired === true && { isRequired: true as const }),
             at: drawing.inside(place),
             ...connected(
@@ -284,9 +283,6 @@ export const writeClasses = Effect.fnUntraced(function* (options: {
       name,
       title,
       category,
-      ...Record.getSomes({
-        text: Option.filter(Option.fromUndefinedOr(spec.description), (one) => String.isNonEmpty(one))
-      }),
       ...(spec.outputNode && { isEnd: true as const }),
       ...(spec.apiNode === true && { isPaid: true as const }),
       nodes,

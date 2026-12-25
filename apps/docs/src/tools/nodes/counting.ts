@@ -2,7 +2,7 @@
 import { Array, Option, Order, Record, String } from "effect"
 import { ApiWorkflow } from "effect-comfy/workflow"
 import type { Value } from "../../data/Doc.ts"
-import { isValue } from "../../engine/code.ts"
+import { isValue } from "../../data/isValue.ts"
 
 /** A wire between two classes. */
 export interface Tie {

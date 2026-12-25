@@ -18,3 +18,6 @@ export const clientOf = (address: string) =>
   ComfyClient.layer({ baseUrl: new URL(address), connectTimeout: "5 seconds" }).pipe(
     Layer.provide([layerPlain, Socket.layerWebSocketConstructorGlobal])
   )
+
+/** What the ComfyUI is, and what it runs on. */
+export const stats = Effect.flatMap(ComfyClient.ComfyClient, (comfy) => comfy("GetSystemStats"))

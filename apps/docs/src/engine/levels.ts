@@ -21,8 +21,9 @@ import {
 import type { Shown } from "../data/Original.ts"
 import type { Changes } from "./changes.ts"
 import { withValues } from "./drawn.ts"
-import { isValue, type Specs, typeOfOutput } from "./code.ts"
+import { type Specs, typeOfOutput } from "./code.ts"
 import type { Placement, Placements } from "../data/Placements.ts"
+import { isValue } from "../data/isValue.ts"
 import { placed as laidOut, placementOf } from "./placement.ts"
 import { framed, placing } from "./placing.ts"
 

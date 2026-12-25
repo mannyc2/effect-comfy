@@ -13,7 +13,6 @@ export interface Link {
   readonly key: string
   readonly type: string
   readonly isRequired: boolean
-  readonly text: string | undefined
 }
 
 /** The inputs that only a wire can bring something to, with the first one of a list for all of it. */
@@ -31,8 +30,7 @@ export const linksOf = ({ inputs }: NodeSpec.NodeSpec): ReadonlyArray<Link> =>
         (each): Link => ({
           key: each.name,
           type: plain(NodeSpec.socketType(each)),
-          isRequired: NodeSpec.InputSpec.guards.Autogrow(spec) ? spec.required && spec.min > 0 : input.required,
-          text: input.tooltip ?? each.tooltip
+          isRequired: NodeSpec.InputSpec.guards.Autogrow(spec) ? spec.required && spec.min > 0 : input.required
         })
       )
     })

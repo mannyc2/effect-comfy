@@ -218,11 +218,11 @@ export const WalkNoDeps = Html.component({
   head: ({ props, queries }) =>
     Option.match(AsyncResult.value(queries.node), {
       onNone: () => [Head.title(props.route.params.name)],
-      onSome: ({ text, title }) => [
+      onSome: ({ title }) => [
         Head.title(title),
         HtmlHead.meta({
           name: "description",
-          content: `${title}, a ComfyUI node: what it takes and gives, what people set it to, and what they connect it with.${text === undefined ? "" : ` ${text}`}`
+          content: `${title}, a ComfyUI node: what it takes and gives, what people set it to, and what they connect it with.`
         })
       ]
     }),

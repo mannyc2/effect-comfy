@@ -147,7 +147,6 @@ export type Level = typeof Level.Type
 export const Setting = Schema.Struct({
   key: Schema.String,
   type: Schema.String,
-  text: Schema.optionalKey(Schema.String),
   usual: Schema.optionalKey(Value),
   min: Schema.optionalKey(Schema.Finite),
   max: Schema.optionalKey(Schema.Finite),
@@ -160,7 +159,6 @@ export type Setting = typeof Setting.Type
 export const NodeClass = Schema.Struct({
   name: Schema.String,
   category: Schema.String,
-  text: Schema.optionalKey(Schema.String),
   settings: Schema.Array(Setting),
   /** ComfyUI runs what leads to a node of such a class, and nothing else. */
   isEnd: Schema.optionalKey(Schema.Literal(true)),

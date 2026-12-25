@@ -1,8 +1,8 @@
 /** Whether a ComfyUI is at an address, and if not, why the browser says so. */
 import { Context, Effect, Layer, Option, Predicate, Schema, String } from "effect"
 import { FetchHttpClient, HttpClient } from "effect/http"
-import { ComfyClient } from "effect-comfy"
 import { asked } from "../app/asked.ts"
+import { chunk } from "../app/chunk.ts"
 import { isNearby, isNextDoor } from "./address.ts"
 import { Comfys, withComfy } from "./Comfys.ts"
 import { type Server, serverOf } from "./Server.ts"
@@ -114,8 +114,9 @@ export const layer = Layer.effect(
 
     const call = Effect.fnUntraced(
       function* (address: string) {
-        const comfy = yield* ComfyClient.ComfyClient
-        const stats = yield* comfy("GetSystemStats").pipe(
+        // The library is most of what a page would load, so it comes with the first call.
+        const { stats } = yield* chunk(() => import("./client.ts"))
+        const found = yield* stats.pipe(
           Effect.timeout("6 seconds"),
           Effect.catchTags({
             TimeoutError: () => refuse(address),
@@ -125,7 +126,7 @@ export const layer = Layer.effect(
                 : Effect.fail(new CannotReach({ why: "other" }))
           })
         )
-        return serverOf(address, stats)
+        return serverOf(address, found)
       },
       (self, address) => withComfy(self, comfys, address),
       Effect.catchTag("DidNotLoad", () => Effect.fail(new CannotReach({ why: "unloaded" })))
