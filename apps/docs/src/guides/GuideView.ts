@@ -78,6 +78,7 @@ const StepView = (h: Html.H<Message>, step: Step, code: Blocks, isRead: boolean)
       Title(h, step),
       Prose(h, step.words, {
         code,
+        id: `${step.id}-`,
         views: {
           InlineCode: (_, inline) =>
             Record.has(step.meant, inline.value)
@@ -101,7 +102,9 @@ const Troubles = (h: Html.H<Message>, troubles: ReadonlyArray<Trouble>, code: Bl
     .class("troubles")
     .children(
       Array.map(troubles, ({ problem, words }, index) =>
-        h.div.key(`${index}`).children(h.dt.children(Prose(h, problem)), h.dd.children(Prose(h, words, { code })))
+        h.div
+          .key(`${index}`)
+          .children(h.dt.children(Prose(h, problem)), h.dd.children(Prose(h, words, { code, id: `trouble-${index}-` })))
       )
     )
 
@@ -115,7 +118,7 @@ const RestView = (h: Html.H<Message>, step: Step, code: Blocks) =>
       h.div
         .class("rest-words")
         .children(
-          step.words.blocks.length > 0 && Prose(h, step.words, { code }),
+          step.words.blocks.length > 0 && Prose(h, step.words, { code, id: `${step.id}-` }),
           step.troubles !== undefined && Troubles(h, step.troubles, code)
         )
     )

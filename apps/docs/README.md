@@ -15,15 +15,15 @@ bun run test apps/docs                        # from the root
 A whole build writes about 1,500 pages. It takes two minutes and needs the network: it fetches ComfyUI's
 template gallery, at the commit in `scripts/gallery.ts`.
 
-| Setting        | What it does                                                             |
-| -------------- | ------------------------------------------------------------------------ |
-| `DOCS_PAGES`   | Writes only these pages, with commas between them                        |
-| `DOCS_ONLY`    | Writes the data of only these workflows, by their ids                    |
-| `DOCS_DATA`    | `kept` builds from the data that is there                                |
-| `DOCS_JOBS`    | How many processes write the data. Without it all cores but two are used |
-| `DOCS_GALLERY` | A folder with the gallery's templates, instead of GitHub's               |
-| `DOCS_OUT`     | Where the pages go, instead of `dist`                                    |
-| `DOCS_REF`     | The commit or tag that the reference links to. `GITHUB_SHA`, or `main`   |
+| Setting        | What it does                                                                        |
+| -------------- | ----------------------------------------------------------------------------------- |
+| `DOCS_PAGES`   | Writes only these pages, with commas between them                                   |
+| `DOCS_ONLY`    | Writes the data of only these workflows, by their ids                               |
+| `DOCS_DATA`    | `kept` builds from the data that is there                                           |
+| `DOCS_JOBS`    | How many processes write the data at a time. 3 without it, each of up to a gigabyte |
+| `DOCS_GALLERY` | A folder with the gallery's templates, instead of GitHub's                          |
+| `DOCS_OUT`     | Where the pages go, instead of `dist`                                               |
+| `DOCS_REF`     | The commit or tag that the reference links to. `GITHUB_SHA`, or `main`              |
 
 ## Where things are
 

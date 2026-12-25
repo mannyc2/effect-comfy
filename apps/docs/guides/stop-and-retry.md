@@ -3,7 +3,7 @@ title: Stop, retry, and never run twice
 summary: What happens to a prompt when your program stops, the network breaks, or you try again.
 search: cancel, abort, timeout, resume, restart, crash, overnight, batch, many pictures, idempotent
 section: Runs you can rely on
-next: images-and-files, write-a-workflow
+next: test-without-a-gpu, share-one-comfyui
 ---
 
 ::Result{file="again"}

@@ -1,5 +1,6 @@
 /** A guide as Markdown, for who reads it without a browser. It is at the page's address with `.md` after it. */
-import { Array, String } from "effect"
+import { Array, Option, Predicate, Record, String } from "effect"
+import type { Markdown } from "effect/ui/html"
 import { Exhibit, type Guide, type Step, Turn } from "../../src/guides/Guide.ts"
 import type { Line } from "../../src/data/Doc.ts"
 import { Beside } from "../../src/program/Output.ts"
@@ -68,10 +69,29 @@ const othersOf = (steps: ReadonlyArray<Step>): ReadonlyArray<ReadonlyArray<Besid
   return all
 }
 
-const step = ({ exhibit: shown, title, troubles = [], words }: Step, others: ReadonlyArray<Beside>): string =>
+/** Words with their code as the page shows it, without what is only there for the compiler. */
+const asShown = ({ blocks }: Markdown.Document, code: Guide["code"]): Markdown.Document => ({
+  blocks: Array.map(blocks, (block) =>
+    Predicate.isTagged(block, "CodeBlock")
+      ? {
+          ...block,
+          value: Option.match(Record.get(code, block.value), {
+            onNone: () => block.value,
+            onSome: ({ source }) => source
+          })
+        }
+      : block
+  )
+})
+
+const step = (
+  { exhibit: shown, title, troubles = [], words }: Step,
+  others: ReadonlyArray<Beside>,
+  code: Guide["code"]
+): string =>
   joined([
     `## ${title}`,
-    textOf(words, { link: (to) => link(to) }),
+    textOf(asShown(words, code), { link: (to) => link(to) }),
     joined(
       Array.map(troubles, ({ problem, words: answer }) => {
         const text = textOf(answer, { link: (to) => link(to) })
@@ -93,7 +113,7 @@ export const guideList = (guides: ReadonlyArray<Pick<Guide, "id" | "title" | "su
 
 /** One guide, with the others to go on with. */
 export const guideText = (
-  { intro, next, opening, steps, summary, title }: Guide,
+  { code, intro, next, opening, steps, summary, title }: Guide,
   all: ReadonlyArray<Guide>
 ): string => {
   const following = Array.getSomes(Array.map(next, (id) => Array.findFirst(all, (each) => each.id === id)))
@@ -102,7 +122,7 @@ export const guideText = (
     summary,
     textOf(intro, { link: (to) => link(to) }),
     opening === undefined ? "" : `You run the finished program like this:\n\n${exhibit(opening, [])}`,
-    ...Array.zipWith(steps, othersOf(steps), (each, others) => step(each, others)),
+    ...Array.zipWith(steps, othersOf(steps), (each, others) => step(each, others, code)),
     following.length > 0 ? `## Go on with\n\n${guideList(following)}` : ""
   ])}\n`
 }

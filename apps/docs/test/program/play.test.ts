@@ -279,6 +279,14 @@ layer(layerSite)("play", (it) => {
     })
   )
 
+  it.effect("says of a file that the caller wrote which it is, and no line of the server for it", () =>
+    Effect.gen(function* () {
+      const writing = Effect.flatMap(FileSystem.FileSystem, (fs) => fs.writeFileString("@line 4 hello.txt", "hello"))
+      const outputs = yield* recorded(part(server, { TOKEN: "you" }), { caller: part(program(writing)) })
+      assert.deepStrictEqual(wordsOf(outputs), ["began", "3: listens", "undefined saved hello.txt: hello", "ended"])
+    })
+  )
+
   it.effect("says why a server failed, whose caller only knows that it isn't there", () =>
     Effect.gen(function* () {
       const words = wordsOf(yield* recorded(part(server), { caller: part(caller) }))

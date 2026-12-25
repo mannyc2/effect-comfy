@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
-import { Array, Effect, FileSystem, Layer, Schema, String } from "effect"
-import { FetchHttpClient } from "effect/http"
+import { Array, Effect, FileSystem, Layer, Schema, Semaphore, String } from "effect"
+import { FetchHttpClient, HttpRouter } from "effect/http"
 import { KeyValueStore } from "effect/persistence"
 import { AtomRegistry } from "effect/reactivity"
 import { layerHttp } from "effect/ui/html/HtmlServerHttp"
@@ -15,6 +15,7 @@ import { GetLacking } from "./comfy/Lacking.ts"
 import * as Reach from "./comfy/Reach.ts"
 import { Collection } from "./data/Collection.ts"
 import { PageMissing, Pages, reader } from "./data/Pages.ts"
+import { nodeSpecsLayer } from "./data/nodes.ts"
 import { engineLayer } from "./engine/Engine.ts"
 import { OpenExample } from "./open/examples.ts"
 import * as Inbox from "./open/Inbox.ts"
@@ -44,11 +45,17 @@ const PagesFiles = Layer.effect(
   })
 ).pipe(Layer.provide(NodeServices.layer))
 
-// The build renders all pages at once, so each takes as long as all of them.
-export default layerHttp(App, {
+// The build asks for all pages at once, and all of them together need more memory than Node gives itself.
+const AFewAtATime = HttpRouter.middleware(
+  Effect.map(Semaphore.make(16), (lock) => (page) => Semaphore.withPermit(lock)(page)),
+  { global: true }
+)
+
+const PagesHttp = layerHttp(App, {
   routes: DocsRoute,
   document,
-  budget: "10 minutes",
+  // Those that are written together wait for each other.
+  budget: "1 minute",
   status: (route, rendered) => statusOf(route, rendered)
 }).pipe(
   Layer.provide([
@@ -56,6 +63,7 @@ export default layerHttp(App, {
       engineLayer,
       runnerLayer,
       GetLacking.layer,
+      nodeSpecsLayer,
       programsLayer,
       Layer.provideMerge(OpenExample.layer, Inbox.layer),
       Layer.provideMerge(Prepare.layer, Opener.layerNone)
@@ -68,6 +76,8 @@ export default layerHttp(App, {
     )
   ])
 )
+
+export default Layer.merge(PagesHttp, AFewAtATime)
 
 const { recipes } = await Effect.runPromise(
   Effect.flatMap(reader(Collection), (read) => read("collection")).pipe(Effect.provide(PagesFiles))

@@ -5,7 +5,12 @@ import { Code, Line } from "../data/Doc.ts"
 import { Program } from "../program/Output.ts"
 
 /** The parts of the list of guides, in its order. */
-export const Section = Schema.Literals(["Start here", "Workflows in your code", "Runs you can rely on"])
+export const Section = Schema.Literals([
+  "Start here",
+  "Workflows in your code",
+  "Runs you can rely on",
+  "When others depend on it"
+])
 export type Section = typeof Section.Type
 
 /** What happens in a terminal, one after the other. */

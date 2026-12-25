@@ -9,6 +9,7 @@ import {
   GetLine,
   GetLinks,
   GetPool,
+  GetPoster,
   GetProgram,
   GetRecipe,
   GetSamples
@@ -40,6 +41,10 @@ const Pool = Component.lazy(
   "Pool",
   near("pool", () => import("../lab/pool/Pool.ts").then((module) => module.Pool))
 )
+const Poster = Component.lazy(
+  "Poster",
+  near("drawings", () => import("../lab/poster/Poster.ts").then((module) => module.Poster))
+)
 
 export const HomeNoDeps = Html.component({
   name: "Home",
@@ -53,6 +58,7 @@ export const HomeNoDeps = Html.component({
     agent: { query: GetAgent, args: () => ({}) },
     pool: { query: GetPool, args: () => ({}) },
     cuts: { query: GetCuts, args: () => ({}) },
+    poster: { query: GetPoster, args: () => ({}) },
     samples: { query: GetSamples, args: () => ({}) },
     kinds: { query: GetKinds, args: () => ({}) }
   }
@@ -159,6 +165,18 @@ export const HomeNoDeps = Html.component({
             figure: Cuts(h, { key: "cuts", props: { drawn: value } })
           })
       }),
+      AsyncResult.match(h.queries.poster, {
+        onInitial: () => null,
+        onFailure: () => null,
+        onSuccess: ({ value }) =>
+          Part(h, {
+            id: "drawings",
+            title: "Draw any workflow",
+            words:
+              "The library drew every graph on this site, without ComfyUI or a browser. It finds a place for each node too, so that a small picture stays readable. The PNG holds its workflow: drop it on ComfyUI, and it opens there.",
+            figure: Poster(h, { key: "poster", props: value })
+          })
+      }),
       AsyncResult.match(h.queries.kinds, {
         onInitial: () => null,
         onFailure: () => null,
@@ -176,6 +194,7 @@ export const Home = HomeNoDeps.pipe(
     GetAgent.layer,
     GetPool.layer,
     GetCuts.layer,
+    GetPoster.layer,
     GetSamples.layer,
     GetKinds.layer
   ])

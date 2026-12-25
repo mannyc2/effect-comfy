@@ -1,4 +1,4 @@
-/** What someone does with a workflow outside this page: run it from their own code, a shell or an agent, or open it in ComfyUI. */
+/** What someone does with a workflow outside this page: run it from their own code, a shell or an agent, open it in ComfyUI, or show it. */
 import { Array, Option, Record, Schema, String } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, Component, UiSchema } from "effect/ui"
@@ -22,7 +22,11 @@ import { jsonOf } from "../value/json.ts"
 import { Files } from "./Files.ts"
 import { givenTo } from "./given.ts"
 
-const Way = Schema.Literals(["typescript", "shell", "agent", "comfyui"])
+const ExportPanel = Component.lazy("ExportPanel", () =>
+  import("../export/ExportPanel.ts").then((module) => module.ExportPanel)
+)
+
+const Way = Schema.Literals(["typescript", "shell", "agent", "comfyui", "picture"])
 type Way = typeof Way.Type
 const isWay = Schema.is(Way)
 
@@ -30,7 +34,8 @@ const ways: ReadonlyArray<readonly [Way, string]> = [
   ["typescript", "TypeScript"],
   ["shell", "Command line"],
   ["agent", "An agent"],
-  ["comfyui", "ComfyUI"]
+  ["comfyui", "ComfyUI"],
+  ["picture", "A picture"]
 ]
 
 const Message = UiSchema.TaggedEnum({
@@ -79,7 +84,9 @@ const UseView = Html.component({
         /** It has nodes of which the page knows only what the file says. */
         isStrange: Schema.Boolean
       })
-    )
+    ),
+    /** What it made, on the node that shows it. */
+    picture: Schema.NullOr(Schema.Struct({ node: Schema.String, href: Schema.String }))
   }),
   model: Schema.Struct({
     open: Schema.Boolean,
@@ -121,7 +128,7 @@ const UseView = Html.component({
     HtmlSubscription.onMediaQuery("(max-width: 56rem)", (isNarrow) => Message.Resized({ isNarrow }))
   ],
   view: (h, { failed, file, isNarrow, open, way }) => {
-    const { arrangement, changes, id, models, own, source, template, title } = h.props
+    const { arrangement, changes, id, models, own, picture, source, template, title } = h.props
     const taken = { id, file: own?.file, changes, arrangement, template, isOnDisk: own?.isOnDisk === true }
     // A server for agents, and what writes code, take a workflow as it is.
     const [settable, fixed] = [givenTo({ canSet: true }, taken), givenTo({ canSet: false }, taken)]
@@ -237,7 +244,17 @@ const UseView = Html.component({
           Files(h, models).key("files")
         ]
       )
-    const shown = { typescript: inTypeScript, shell: inShell, agent: inAgent, comfyui: inEditor }
+    const inPicture = () =>
+      h.div.class("use-picture canvas-scope").children(
+        file === null
+          ? null
+          : ExportPanel(h, {
+              key: jsonOf(changes),
+              props: { title, editor: file.editor, ...(picture !== null && { pictures: [picture] }) },
+              fallback: () => h.p.class("use-wait").children("Loading what draws it…")
+            })
+      )
+    const shown = { typescript: inTypeScript, shell: inShell, agent: inAgent, comfyui: inEditor, picture: inPicture }
 
     return Sheet(h, {
       key: "sheet",

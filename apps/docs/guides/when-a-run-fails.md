@@ -3,7 +3,7 @@ title: When a run fails
 summary: Know what went wrong from the error alone, and do something about it in your program.
 search: errors, exceptions, catch, crash, out of memory
 section: Runs you can rely on
-next: stop-and-retry, follow-a-run
+next: stop-and-retry, test-without-a-gpu
 ---
 
 ::Result{file="memory"}

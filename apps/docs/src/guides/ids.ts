@@ -7,5 +7,7 @@ export const ids = [
   "follow-a-run",
   "images-and-files",
   "when-a-run-fails",
-  "stop-and-retry"
+  "stop-and-retry",
+  "test-without-a-gpu",
+  "share-one-comfyui"
 ] as const
