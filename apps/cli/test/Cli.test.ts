@@ -715,11 +715,14 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       yield* comfy(["delete-workflow", "--path", "api/upscale.json", "--yes"])
       yield* comfy(["list-workflows"])
       yield* comfy(["list-templates"])
+      yield* comfy(["search-templates", "--query", "scaling a photo", "--local-only"])
       const lines = yield* stdoutLines
-      const [workflows = "", templates = ""] = Array.takeRight(lines, 2)
+      const [workflows = "", templates = "", found = ""] = Array.takeRight(lines, 3)
       assert.include(workflows, "kept/new.json")
       assert.notInclude(workflows, "api/upscale.json")
       assert.include(templates, "scale-photo")
+      assert.include(found, "scale-photo")
+      assert.notInclude(found, "Builtin")
     }).pipe(Effect.scoped)
   )
 
@@ -1314,6 +1317,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
           "ListWorkflows",
           "GetWorkflow",
           "ListTemplates",
+          "SearchTemplates",
           "ListAssets",
           "GetAsset",
           "GetAssetContent",

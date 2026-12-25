@@ -1,4 +1,4 @@
-ComfyUI 0.48.0: 56 keys the client does not read
+ComfyUI 0.48.0: 51 keys the client does not read
 
 GET /api/jobs/: execution_error.current_inputs
 GET /api/jobs/: execution_error.current_outputs
@@ -43,15 +43,10 @@ GET /templates/index.json: [].templates.[].isApp
 GET /templates/index.json: [].templates.[].logos
 GET /templates/index.json: [].templates.[].mediaSubtype
 GET /templates/index.json: [].templates.[].minComfyUIVersion
-GET /templates/index.json: [].templates.[].models
-GET /templates/index.json: [].templates.[].openSource
 GET /templates/index.json: [].templates.[].searchRank
-GET /templates/index.json: [].templates.[].size
-GET /templates/index.json: [].templates.[].tags
 GET /templates/index.json: [].templates.[].thumbnail
 GET /templates/index.json: [].templates.[].thumbnailVariant
 GET /templates/index.json: [].templates.[].tutorialUrl
-GET /templates/index.json: [].templates.[].usage
 GET /templates/index.json: [].templates.[].username
 GET /templates/index.json: [].type
 POST /userdata/: created

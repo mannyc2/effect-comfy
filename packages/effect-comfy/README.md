@@ -255,7 +255,14 @@ Drop an image it saved into ComfyUI and the workflow opens as you laid it out, w
 image was made with. As with an image made in ComfyUI, whoever has the file can read the workflow, its
 notes and muted nodes included; `extraData: { extra_pnginfo: {} }` leaves it out, and the prompt stays.
 
-`ListWorkflows` and `ListTemplates` list what there is, and `DescribeTemplate` lists a workflow's
+`ListWorkflows` and `ListTemplates` list what there is. The gallery has hundreds of templates, and
+`SearchTemplates` finds those for a task, the best fit first:
+
+```ts
+comfy("SearchTemplates", { query: "remove background", localOnly: true, limit: 5 })
+```
+
+`localOnly` leaves out those that use ComfyUI's paid partner nodes. `DescribeTemplate` lists a workflow's
 inputs and output nodes; `Template.outputNodes` finds one of those by its title in that answer, for
 `ComfySchema.imagesOf` to read the images of. `GetWorkflow`, `SaveWorkflow`, `MoveWorkflow` and `DeleteWorkflow` manage saved workflows,
 never replacing one unless asked to. `EditorWorkflow.toApi` (from `effect-comfy/workflow`)

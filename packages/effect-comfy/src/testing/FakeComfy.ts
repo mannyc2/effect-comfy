@@ -447,7 +447,19 @@ export const gallery: {
   index: [
     {
       title: "Basics",
-      templates: [{ name: "default", title: "Image Generation", description: "Make a picture", mediaType: "image" }]
+      templates: [
+        {
+          name: "default",
+          title: "Image Generation",
+          description: "Make a picture",
+          mediaType: "image",
+          tags: ["Text to Image", "Image"],
+          models: ["SD1.5"],
+          size: 4_265_146_304,
+          usage: 120,
+          openSource: true
+        }
+      ]
     }
   ],
   custom: { "comfyui-scaler": ["scale-photo"] },

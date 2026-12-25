@@ -21,6 +21,7 @@ import type * as Logs from "./logs.ts"
 import * as Prompts from "./prompts.ts"
 import { RawServerFeatures } from "./serverFeatures.ts"
 import type * as Templates from "./templates.ts"
+import { searchTemplates } from "./templateSearch.ts"
 import * as Wire from "./wire.ts"
 
 const isPreview = ServerEvent.isAnyOf(["Preview", "UnlabeledPreview"])
@@ -193,6 +194,7 @@ export const makeProcedures = (services: BackendServices): BackendProcedures => 
     MoveWorkflow: (moving) => files.moveWorkflow(moving).pipe(mutating([ReactivityKeys.workflows])),
     DeleteWorkflow: ({ path }) => files.deleteWorkflow(path).pipe(mutating([ReactivityKeys.workflows])),
     ListTemplates: () => files.listGallery,
+    SearchTemplates: (options) => Effect.map(files.listGallery, (gallery) => searchTemplates(gallery, options)),
     ListAssets: (query) => assets.list(query),
     GetAsset: ({ id }) => assets.get(id),
     GetAssetContent: ({ id }) => assets.content(id),

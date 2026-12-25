@@ -514,8 +514,8 @@ and checks once more before it fails.
   whose subfolder or name would not stay inside `dir` (a `..`) fails the command before anything
   is saved.
 
-- **MCP:** `RpcMcp` gives `DescribeTemplate` and `RunTemplate` as tools; the agent describes
-  first, then runs. `comfy mcp portrait.json` also registers one tool per workflow file named on
+- **MCP:** `RpcMcp` gives `SearchTemplates`, `DescribeTemplate` and `RunTemplate` as tools; the agent finds
+  a template, describes it, then runs it. `comfy mcp portrait.json` also registers one tool per workflow file named on
   the command line, through `TemplateTools.layer`, named after the file, whose input schema is the
   template's parameters, so an agent sees `portrait({ prompt, seed })` instead of a workflow.
   Per-template tools are opt-in: a file becomes a tool only when someone names it. They are
@@ -1182,6 +1182,42 @@ accepts editor-format files. The gallery is `GET /templates/index.json` and `/te
 (custom nodes' examples), all in the editor format. A `ListTemplates` procedure lists both; a
 server without the templates package has an empty gallery.
 
+### Searching the gallery
+
+ComfyUI 0.48 comes with 747 templates, which `ListTemplates` gives as 350 KB of JSON: too much to put in
+front of a model to find one. `SearchTemplates` gives the ten that fit a few words best, in 5 KB. It ranks
+what the server says in the answers above and has no data of its own, so it knows the templates of
+whatever version it asks. A pool ranks the galleries of its backends as one.
+
+- **What it searches:** a template's title, description, name, tags and models. An example of a custom
+  node has only its own name and the node's, so it is found by these alone.
+- **How it ranks:** a word of the request counts for more the fewer templates have it, short forms such as
+  `i2v` are spelled out, and of templates that fit about as well the most used go first.
+  `src/internal/templateSearch.ts` has the details.
+- **What costs money:** 468 of the 747 use ComfyUI's partner nodes, which run a company's paid API.
+  `apiNodes` marks them, and `localOnly` leaves them out. ComfyUI says so with `openSource: false`
+  (`OpenSource` in older versions), or, for a template without that field, by a name that starts with
+  `api_`.
+
+It was tried on 210 requests that the gallery of 0.48 has a template for, by where the first right one is:
+
+| Requests                                                            | First | In 3 | In 5 | In 10 |
+| ------------------------------------------------------------------- | ----- | ---- | ---- | ----- |
+| 55 of a few words                                                   | 39    | 49   | 51   | 52    |
+| 35 as someone says them who knows no models, put in words by Claude | 24    | 29   | 29   | 32    |
+| The same 35 as they were said                                       | 7     | 14   | 16   | 24    |
+| 120 written for one template each, with no other counted as right   | 54    | 71   | 78   | 84    |
+
+So a whole sentence finds much less than the few words `query` asks for, and a caller with a model
+should let it choose them. Claude Sonnet, given the tool for those 35 and free to search again, picked a
+right template for each, in 2.5 searches on average.
+
+In the first three rows, what counts as right was graded by Claude, for 1,875 pairs of a request and a
+template, without knowing how each was found. A template without a grade counts as wrong. A list of other
+names for each task, the tasks read from a template's nodes, and other weights were tried too, and found
+no more. `test/recorded/TemplateSearch.test.ts` holds 18 usual requests to the tags ComfyUI gives its
+templates, for each recorded gallery.
+
 ### Writing values back into a saved workflow
 
 `EditorWorkflow.withValues(editor, workflow, specs)` is the other way for values alone: `workflow` is
@@ -1362,8 +1398,8 @@ does not.
    uploads and seeds; `comfy run --set/--upload/--params`; PNG `prompt` chunks; then
    `comfy mcp portrait.json`. Done.
 3. **Saved workflows, read-only, and the converter.** `ListWorkflows`, `GetWorkflow`,
-   `EditorWorkflow.toApi` with its fixture pairs, then the `Saved` and `Gallery` sources and
-   `ListTemplates`. Done.
+   `EditorWorkflow.toApi` with its fixture pairs, then the `Saved` and `Gallery` sources,
+   `ListTemplates` and `SearchTemplates`. Done.
 4. **Saved workflow writes.** `SaveWorkflow`, `MoveWorkflow`, `DeleteWorkflow`. Done.
 5. **`comfy codegen` and the builder,** on top of `NodeSpec` and the layer 1 check. Done, except
    shipping `effect-comfy/nodes`.

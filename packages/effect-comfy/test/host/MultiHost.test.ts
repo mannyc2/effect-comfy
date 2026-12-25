@@ -938,7 +938,14 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
       )
       assert.isTrue(Schema.is(ComfyError.ComfyRequestError)(gone) && gone.status === 404)
 
-      assert.isTrue(Array.isReadonlyArrayNonEmpty(yield* cluster("ListTemplates")))
+      // Both have the same gallery, whose templates are listed and found once.
+      const gallery = yield* cluster("ListTemplates")
+      assert.lengthOf(gallery, 2)
+      assert.deepStrictEqual(yield* cluster("SearchTemplates", { query: "make an image" }), Array.take(gallery, 1))
+      assert.deepStrictEqual(
+        yield* cluster("SearchTemplates", { query: "scale a photo" }).pipe(PoolRouting.withBackend("gpu-1")),
+        Array.drop(gallery, 1)
+      )
       const ksampler = yield* cluster("GetObjectInfo", { nodeClass: "KSampler" })
       assert.isDefined(ksampler["KSampler"])
 

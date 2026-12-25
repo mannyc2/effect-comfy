@@ -63,6 +63,10 @@ the container's own Python convert it to JSON, with the PyYAML ComfyUI requires,
   each combo also offers the values the template gives it. The report,
   `__snapshots__/templates-<version>.txt`, gives each template the problems `make` finds, or the
   inputs `randomizeSeeds` draws anew and the inputs that hold a value but cannot be set.
+- `test/recorded/TemplateSearch.test.ts`: `SearchTemplates` on every gallery. For 18 usual requests
+  ("lip sync", "txt2img") the first three results have a tag that ComfyUI gives to templates for that
+  task, and the templates marked with `apiNodes` are those that have partner nodes. When ComfyUI renames a
+  tag, change the test's list.
 - `test/recorded/GalleryDrawing.test.ts`: every template, and what is inside each of its subgraphs,
   drawn by `WorkflowImage` in both looks, with nothing left out and all of it in the picture. The
   report, `__snapshots__/gallery-drawing-<version>.txt`, names the widgets that have only a label in

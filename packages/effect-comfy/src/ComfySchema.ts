@@ -1266,7 +1266,11 @@ export type WorkflowEntry = typeof WorkflowEntry.Type
  * A workflow in ComfyUI's template gallery.
  *
  * - `Builtin`: one of ComfyUI's own templates, which come in groups such as
- *   "Basics", with a title and description.
+ *   "Basics", with what ComfyUI says of it: a title and description, `tags`
+ *   such as "Image to Video", the `models` it is made for, the `size` of their
+ *   files in bytes, and `usage`, a count of how much it is used. `apiNodes`
+ *   marks one with ComfyUI's partner nodes, which run a company's paid API in
+ *   place of the server. `mediaType` is that of its picture in the gallery.
  * - `Custom`: an example a custom node ships, by the node's `module`.
  *
  * @since 0.0.0
@@ -1278,7 +1282,12 @@ export const GalleryEntry = Schema.TaggedUnion({
     group: Schema.optional(Schema.String),
     title: Schema.optional(Schema.String),
     description: Schema.optional(Schema.String),
-    mediaType: Schema.optional(Schema.String)
+    mediaType: Schema.optional(Schema.String),
+    tags: Schema.optional(Schema.Array(Schema.String)),
+    models: Schema.optional(Schema.Array(Schema.String)),
+    size: Schema.optional(Schema.Finite),
+    usage: Schema.optional(Schema.Finite),
+    apiNodes: Schema.optional(Schema.Boolean)
   },
   Custom: { name: GalleryName, module: GalleryName }
 })
