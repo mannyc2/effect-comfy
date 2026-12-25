@@ -57,7 +57,7 @@ import { Graph } from "../src/graph/index.ts"
 import { ApiWorkflow, EditorWorkflow, Template } from "../src/workflow/index.ts"
 import { FakeComfy } from "../src/testing/index.ts"
 import * as Png from "../src/testing/internal/png.ts"
-import { subgraphEditor, txt2img, txt2imgEditor, upscale } from "../src/testing/Samples.ts"
+import { objectInfo, subgraphEditor, txt2img, txt2imgEditor, upscale } from "../src/testing/Samples.ts"
 import {
   FakeComfyNode,
   hostThrough,
@@ -3159,11 +3159,13 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
         const { baseUrl } = yield* ComfyConnection.ComfyConnection
         const http = yield* HttpClient.HttpClient
         const lists = MutableRef.make(0)
-        // The fake lists ImageScaleBy, but has no BrokenNode.
         const failing = HttpClient.make((request) => {
           const path = new URL(request.url).pathname
           if (path === "/object_info") {
             MutableRef.update(lists, (times) => times + 1)
+            // It has no BrokenNode, and something in it cannot be read.
+            const all = Response.json({ ...objectInfo, Unreadable: {} })
+            return Effect.succeed(HttpClientResponse.fromWeb(request, all))
           }
           return Array.contains(["/object_info/BrokenNode", "/object_info/ImageScaleBy"], path)
             ? Effect.succeed(
@@ -3173,7 +3175,7 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
         })
         const context = yield* Layer.build(
           Layer.fresh(ComfyClient.layerFromConnection).pipe(
-            Layer.provide(
+            Layer.provideMerge(
               ComfyConnection.layer({ baseUrl }).pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, failing)))
             )
           )
@@ -3188,6 +3190,11 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
 
         const passing = yield* Effect.flip(comfy("DescribeTemplate", { source: inline(upscale) }))
         assert.strictEqual(expectError(ComfyError.ComfyRequestError, passing).status, 500)
+
+        // The server can have other classes after a reconnect.
+        yield* Context.get(context, ComfyConnection.ComfyConnection).events
+        assert.deepStrictEqual(yield* problems, [missing])
+        assert.strictEqual(MutableRef.get(lists), 2)
       }).pipe(Effect.scoped)
   )
 

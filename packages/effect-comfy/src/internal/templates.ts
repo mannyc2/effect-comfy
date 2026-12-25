@@ -99,6 +99,10 @@ const SPEC_CAPACITY = 4096
 const timeToLive = (exit: Exit.Exit<unknown, unknown>): Duration.Duration =>
   Exit.isSuccess(exit) ? Duration.minutes(1) : Duration.zero
 
+// The list of all classes, read for its names alone: a class in it that cannot
+// be read says nothing about the others.
+const ClassNames = Schema.Record(Schema.String, Schema.Unknown)
+
 const decodeNodeClass = Schema.decodeUnknownOption(Schema.Struct({ class_type: Schema.String }))
 
 // The class types of every node whose id can prefix `address` (`<nodeId>.<input>`).
@@ -164,7 +168,7 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | 
 
     // The names of all classes whose definition works.
     const working = yield* Cache.makeWith(
-      (_all: "all") => Effect.map(getJson("/object_info", ObjectInfo), (info) => Record.keys(info)),
+      (_all: "all") => Effect.map(getJson("/object_info", ClassNames), (info) => Record.keys(info)),
       { capacity: 1, timeToLive: (exit) => timeToLive(exit) }
     )
 

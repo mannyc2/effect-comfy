@@ -1010,7 +1010,7 @@ describe("Template.describeProblem", () => {
     ],
     UnknownNodeClass: [
       Template.Problem.cases.UnknownNodeClass.make({ nodeId: "10", classType: "UpscaleModelLoader" }),
-      "Node 10 is a UpscaleModelLoader, which this server does not have. Install the custom node that provides it, or remove node 10."
+      "Node 10 is a UpscaleModelLoader, which this server does not have. Install the custom node that provides it, or remove node 10. If it is installed, ComfyUI's log says why it does not work."
     ],
     UnknownInput: [
       Template.Problem.cases.UnknownInput.make({ nodeId: "5", classType: "EmptyLatentImage", input: "widht" }),

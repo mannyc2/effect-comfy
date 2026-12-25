@@ -10,9 +10,11 @@ import { NodeSpec, Template } from "effect-comfy/workflow"
 // How many model folders, or saved workflows, are asked for at once.
 const CONCURRENCY = 8
 
-// Gives up on a call that ComfyUI leaves open. Each has its own five minutes, since all of them
+// How long a call may take before it counts as left open: those of `contents`, and those about node
+// classes, for which ComfyUI looks through its folders. Each call has that long, since all of them
 // together can take a slow ComfyUI, or one with many workflows, longer.
-const inTime = <A, E, R>(call: Effect.Effect<A, E, R>) => Effect.timeout(call, "5 minutes")
+const QUICK = "1 minute"
+const SLOW = "5 minutes"
 
 /** ComfyUI did not answer a call, or not in time. */
 export type Unanswered = ComfyError.ComfyRequestError | Cause.TimeoutError
@@ -34,24 +36,24 @@ export interface Contents {
 
 /**
  * Takes a few quick requests, and says when `declarations` are worth asking for again. It does not
- * show every change: a custom node can read its choices from a file of its own.
+ * show every change: a host lists the models of all its ComfyUIs as one, and a custom node can read
+ * its choices from a file of its own.
  */
 export const contents: Effect.Effect<Contents, Unanswered, ComfyClient.ComfyClient> = Effect.gen(function* () {
   const comfy = yield* ComfyClient.ComfyClient
-  const { server_boot_id: bootId } = yield* inTime(
-    comfy("GetFeatures").pipe(
-      // 404 is from a ComfyUI that is older still, and 400 from a host that has to be told which one.
-      Effect.catchIf(
-        ({ status }) => status === 404 || status === 400,
-        () => Effect.succeed<ComfySchema.ServerFeatures>({})
-      )
-    )
+  const { server_boot_id: bootId } = yield* comfy("GetFeatures").pipe(
+    // 404 is from a ComfyUI that is older still, and 400 from a host that has to be told which one.
+    Effect.catchIf(
+      ({ status }) => status === 404 || status === 400,
+      () => Effect.succeed<ComfySchema.ServerFeatures>({})
+    ),
+    Effect.timeout(QUICK)
   )
-  const folders = yield* inTime(comfy("ListModelFolders"))
-  const models = yield* Effect.forEach(folders, (folder) => inTime(comfy("ListModels", { folder })), {
+  const folders = yield* Effect.timeout(comfy("ListModelFolders"), QUICK)
+  const models = yield* Effect.forEach(folders, (folder) => Effect.timeout(comfy("ListModels", { folder }), QUICK), {
     concurrency: CONCURRENCY
   })
-  return { bootId, models, workflows: yield* inTime(comfy("ListWorkflows")) }
+  return { bootId, models, workflows: yield* Effect.timeout(comfy("ListWorkflows"), QUICK) }
 })
 
 const missingFiles = (problems: ReadonlyArray<Template.Problem>): ReadonlyArray<string> =>
@@ -73,13 +75,13 @@ const refused = (reason: string) => Effect.succeed(Result.fail(reason))
 const describe = Effect.fnUntraced(function* (path: ComfySchema.WorkflowPath) {
   const comfy = yield* ComfyClient.ComfyClient
   const source = ComfySchema.TemplateSource.cases.Saved.make({ path })
-  const description = yield* inTime(comfy("DescribeTemplate", { source })).pipe(
+  const description = yield* Effect.timeout(comfy("DescribeTemplate", { source }), SLOW).pipe(
     // The picture a workflow was saved with may be gone, and a run can upload
     // another. This lets off only inputs that take uploads: a missing model still counts.
     Effect.catchTag("TemplateInvalid", (invalid) => {
       const uploading = missingFiles(invalid.problems)
       return Array.isReadonlyArrayNonEmpty(uploading)
-        ? inTime(comfy("DescribeTemplate", { source, uploading }))
+        ? Effect.timeout(comfy("DescribeTemplate", { source, uploading }), SLOW)
         : Effect.fail(invalid)
     }),
     Effect.map((described) => Result.succeed(described)),
@@ -110,8 +112,8 @@ const describe = Effect.fnUntraced(function* (path: ComfySchema.WorkflowPath) {
 /** Fills `ModelNames` and `SavedWorkflowInputs`, the interfaces that effect-comfy leaves empty. */
 export const declarations: Effect.Effect<string, Unanswered, ComfyClient.ComfyClient> = Effect.gen(function* () {
   const comfy = yield* ComfyClient.ComfyClient
-  const specs = NodeSpec.fromObjectInfo(yield* inTime(comfy("GetObjectInfo", {})))
-  const saved = yield* inTime(comfy("ListWorkflows"))
+  const specs = NodeSpec.fromObjectInfo(yield* Effect.timeout(comfy("GetObjectInfo", {}), SLOW))
+  const saved = yield* Effect.timeout(comfy("ListWorkflows"), QUICK)
   const workflows = yield* Effect.forEach(saved, ({ path }) => describe(path), { concurrency: CONCURRENCY })
   return `${ModelCodegen.generate(specs).source}\n${SavedWorkflowCodegen.generate(workflows)}`
 })

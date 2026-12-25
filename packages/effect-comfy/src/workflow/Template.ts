@@ -254,7 +254,8 @@ const MAX_LISTED_CHOICES = 10
  *   format (Export (API)). `EditorWorkflow.toApi` converts it.
  * - `BadSettings`: the settings a saved workflow carries are not readable.
  * - `MalformedNode`: a top-level entry is not a node.
- * - `UnknownNodeClass`: the server has no such class (a missing custom node).
+ * - `UnknownNodeClass`: the server has no such class (a missing custom node),
+ *   or its definition fails there.
  * - `UnknownInput`: the node sets an input its class does not declare, other
  *   than one the editor gives the class itself and sends (SaveGLB's 3D view,
  *   CustomCombo's index and options), which a template carries as it is.

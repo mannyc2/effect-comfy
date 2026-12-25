@@ -122,7 +122,7 @@ const typescript = Effect.fnUntraced(function* (environment: Readonly<Record<str
   const comfyui = yield* Ref.make<"answers" | "is slow" | "refuses" | "hangs">("answers")
   const bootId = yield* Ref.make(Option.none<string>())
   const requests = yield* Queue.unbounded<string>()
-  const held = yield* Queue.unbounded<string>()
+  const held = yield* Queue.unbounded<"4 minutes" | "40 seconds">()
   const answerTo = Effect.fnUntraced(function* (request: HttpClientRequest.HttpClientRequest) {
     const boot = yield* Ref.get(bootId)
     return Option.isSome(boot) && String.endsWith(request.url, "/features")
@@ -133,8 +133,9 @@ const typescript = Effect.fnUntraced(function* (environment: Readonly<Record<str
   const slowAnswerTo = Effect.fnUntraced(function* (request: HttpClientRequest.HttpClientRequest) {
     const { arrayBuffer, status } = yield* answerTo(request)
     const answer = new Response(yield* arrayBuffer, { status })
-    yield* Queue.offer(held, request.url)
-    return yield* Effect.delay(Effect.succeed(HttpClientResponse.fromWeb(request, answer)), "40 seconds")
+    const time = String.endsWith(request.url, "/object_info") ? "4 minutes" : "40 seconds"
+    yield* Queue.offer(held, time)
+    return yield* Effect.delay(Effect.succeed(HttpClientResponse.fromWeb(request, answer)), time)
   })
   const stamps = yield* Queue.unbounded<string>()
   const warnings = yield* Queue.unbounded<unknown>()
@@ -174,11 +175,11 @@ const typescript = Effect.fnUntraced(function* (environment: Readonly<Record<str
     requests,
     /** Moves the clock once every request under way to a slow ComfyUI only waits for that. */
     slowAnswers: Effect.gen(function* () {
-      yield* Queue.take(held)
-      // By now those that go together have all started.
+      const time = yield* Queue.take(held)
+      // By now those that go together have all started, and they take equally long.
       const others = (yield* Queue.clear(requests)).length - 1
       yield* Queue.takeN(held, others)
-      yield* TestClock.adjust("40 seconds")
+      yield* TestClock.adjust(time)
     }),
     /** An entry for each time the mapper wrote the file TypeScript watches. */
     stamps,
@@ -341,7 +342,7 @@ layer(Env)("LiveTypes", (it) => {
 
       yield* Ref.set(comfyui, "answers")
       // By then the mapper has given up on the first answer.
-      yield* TestClock.adjust("5 minutes")
+      yield* TestClock.adjust("1 minute")
       yield* Queue.take(warnings)
       yield* TestClock.adjust("10 seconds")
       yield* Queue.take(stamps)

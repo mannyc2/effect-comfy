@@ -9,9 +9,13 @@ export const isEditorFormat: (workflow: unknown) => boolean = Schema.is(
   Schema.Struct({ nodes: Schema.Array(Schema.Unknown) })
 )
 
-/** The one description both converters give a node whose class the server does not have. */
+/**
+ * The one description both converters give a node whose class the server does
+ * not have. That can be one of an installed custom node, which ComfyUI could not
+ * load, or whose definition fails.
+ */
 export const unknownNodeClass = (node: string, classType: string): string =>
-  `Node ${node} is a ${classType}, which this server does not have. Install the custom node that provides it, or remove node ${node}.`
+  `Node ${node} is a ${classType}, which this server does not have. Install the custom node that provides it, or remove node ${node}. If it is installed, ComfyUI's log says why it does not work.`
 
 /** An API-format input that holds a list that is no link. */
 export const malformedLink = (node: string, input: string): string =>

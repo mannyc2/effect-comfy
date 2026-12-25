@@ -611,8 +611,7 @@ SavedWorkflow.make("portraits/fox.json", { "Positive.txt": "a fox in the snow" }
 SavedWorkflow.make("portraits/fox.json", { "KSampler.steps": "30" }) // an error: this one takes a number
 ```
 
-A workflow you save in ComfyUI, or a model you add, shows up within about ten seconds (through `comfy serve`, a
-model can take a minute longer). To set it up:
+A workflow you save in ComfyUI, or a model you add, shows up within about ten seconds. To set it up:
 
 1. Run `npm install --save-dev effect-comfy-cli`. It holds the program that TypeScript asks through, which
    needs Node 22.19 or newer.
@@ -643,9 +642,11 @@ Good to know:
 - **When types are missing,** or a workflow takes any inputs, `TS_CONTENT_MAPPER_DEBUG=1 tsc --runExternalCode` shows
   why. It prints the names of your workflows and models too, so look before you share it. A ComfyUI that takes more
   than five seconds adds nothing to a run of `tsc`, and its types get to an editor when it is done.
+- **Through `comfy serve`,** a new model can take a minute longer, and the host has to be 0.0.8 or newer too. If it
+  serves several ComfyUIs, name one with `COMFY_BACKEND`, so that all types come from that one. Without it, they can
+  miss that one has restarted, or has got a model that another one had.
 - **When types look out of date,** restart the editor's TypeScript server. The program notices new custom nodes by
-  ComfyUI's restart, and a ComfyUI older than 0.47 does not say that it has restarted. Nor does a host with several,
-  unless `COMFY_BACKEND` names one of them.
+  ComfyUI's restart, and a ComfyUI older than 0.47 does not say that it has restarted.
 - **Error TS18069** can mean that the program did not start within the five seconds TypeScript 7.1 gives it, as on a very
   busy computer. Run `tsc` again, or restart the editor's TypeScript server.
 

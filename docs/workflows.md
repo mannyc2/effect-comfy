@@ -802,8 +802,10 @@ older versions of TypeScript.
   ComfyUI cannot run takes any inputs, and the reason is in a comment beside its path. Editors do not show it, but
   `TS_CONTENT_MAPPER_DEBUG=1` has `tsc` print it.
 - **What it asks ComfyUI.** For all node classes at once, which the model names are in, then for each workflow with
-  `DescribeTemplate`. A host with several sends that one to the ComfyUI that would run the workflow, and what the others
-  have plays no part in it.
+  `DescribeTemplate`. A host sends that to the ComfyUI it has for saved workflows (`--userdata-backend`), which also runs
+  them. When its ComfyUIs share their storage, both go to any of them, so the types can be those of another ComfyUI than
+  the one that runs the workflow. `COMFY_BACKEND` names one for everything the mapper asks. The host has to be 0.0.8 or
+  newer: an older one stops using a ComfyUI for a while when saved workflows have a node class whose definition fails.
 - **One file of the library stands for the server.** A mapper is asked about files only, and never about `.json`, which
   TypeScript keeps to itself. So the modules of the two interfaces have TypeScript load `live.comfy`, and a project
   needs no file of its own. Its text is not read. Without a mapper, TypeScript reads `live.d.comfy.ts` in its place,
@@ -819,13 +821,15 @@ older versions of TypeScript.
   to `~/.cache/effect-comfy/changed`, the file it named, and again every five seconds for a minute, since TypeScript can
   miss a change that comes before it has started to watch.
 - **What it can miss.** New nodes after a restart that no look ran into, where nothing says that there was one: a ComfyUI
-  older than 0.47 gives no such id, nor does a host with several, unless `COMFY_BACKEND` names one of them. And the
-  choices that a custom node reads from a file of its own. Both come with the next change that it does see. Asking for
-  everything now and then would find them, but each time ComfyUI looks through its folders for that.
+  older than 0.47 gives no such id, nor does a host with several. A model that one ComfyUI of such a host gets when
+  another has it already, since the host lists the models of all as one. And the choices that a custom node reads from a
+  file of its own. With `COMFY_BACKEND`, a host is no reason to miss anything. The rest comes with the next change that
+  the mapper does see. Asking for everything now and then would find it, but each time ComfyUI looks through its folders
+  for that.
 - **How long TypeScript waits.** An editor stands still while the mapper opens a project, so that takes five seconds at
-  most. What a slower ComfyUI has comes later, as a change. That can take minutes: the mapper gives up only on a call that
-  takes more than five of them. TypeScript 7.1 also gives the mapper five seconds to start, which is why its program loads
-  as little as it can.
+  most. What a slower ComfyUI has comes later, as a change. That can take minutes: a call about node classes or a
+  workflow may take five, and each of the quick ones that look for a change may take one. TypeScript 7.1 also gives the
+  mapper five seconds to start, which is why its program loads as little as it can.
 - **What a build gets.** Nothing, when it writes declaration files: TypeScript spells out the types it infers there, so
   whatever a program exports could name the files on somebody's server.
 
