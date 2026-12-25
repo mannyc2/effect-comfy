@@ -64,6 +64,17 @@ const outputsOf = (names: ReadonlyArray<string>) =>
     Pick: spec("Pick", { outputs: Array.map(names, (name) => ({ name, type: "IMAGE", isList: false })) })
   }).source
 
+// The module for a server whose `TrainLoraNode` lists `names`: the LoRAs it has,
+// then `[None]`, which ComfyUI always adds.
+const trainerListing = (names: ReadonlyArray<string>) =>
+  NodeCodegen.generate({
+    TrainLoraNode: NodeSpec.fromDefinition("TrainLoraNode", {
+      name: "TrainLoraNode",
+      input: { required: { existing_lora: ["COMBO", { options: names, default: "[None]" }] } },
+      output: ["LORA_MODEL"]
+    })
+  })
+
 // The module for a server whose `VAELoader` lists `names`, and another class
 // with an input of that name.
 const vaeLoaderListing = (names: ReadonlyArray<string>) =>
@@ -219,6 +230,15 @@ describe("NodeCodegen", () => {
     )
     assert.include(source, "checkpoint: Graph.file(),")
     assert.include(source, "windows: Graph.file(),\n")
+  })
+
+  it("writes TrainLoraNode the same whether or not its server has a LoRA, as a list of files", () => {
+    const none = trainerListing(["[None]"])
+    assert.include(declarationOf(none.source, "TrainLoraNode"), "existing_lora: Graph.file()")
+    assert.strictEqual(
+      none.hashes["TrainLoraNode"],
+      trainerListing(["made-up.safetensors", "[None]"]).hashes["TrainLoraNode"]
+    )
   })
 
   it("writes VAELoader the same whichever files its server has, as a list of files", () => {

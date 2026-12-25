@@ -29,6 +29,7 @@
 import { Array, Effect, Option, Predicate, Record, Result, Schema } from "effect"
 import { ComfyClient } from "./ComfyClient.ts"
 import type { ComfyRequestError } from "./ComfyError.ts"
+import * as FileList from "./internal/fileList.ts"
 import * as Validation from "./internal/validation.ts"
 import { ApiNode, type ApiWorkflow } from "./workflow/ApiWorkflow.ts"
 import * as NodeSpec from "./workflow/NodeSpec.ts"
@@ -183,7 +184,7 @@ const missed = (miss: Validation.Miss): Problem | Pending => {
   if (Predicate.isString(miss.value) && miss.files === "upload") {
     return Problem.cases.MissingInputFile.make({ ...where, file: miss.value, choices })
   }
-  if (Predicate.isString(miss.value) && (miss.files === "model" || Validation.looksLikeFile(miss.value))) {
+  if (Predicate.isString(miss.value) && (miss.files === "model" || FileList.looksLikeFile(miss.value))) {
     return {
       _tag: "Pending",
       problem: Problem.cases.MissingModel.make({ ...where, file: miss.value, choices }),

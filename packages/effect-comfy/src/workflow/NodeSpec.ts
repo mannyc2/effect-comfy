@@ -202,8 +202,9 @@ export type AutogrowNames = typeof AutogrowNames.Type
  *   and drops comments. A `Combo` with `multiselect` (a MultiCombo) takes a
  *   list of its choices. One with `remote` has no `options` here: the editor
  *   asks the server for them. `files` marks one whose choices are the server's
- *   files though they need not look like any: `VAELoader`'s `vae_name`, which
- *   lists `pixel_space` too, and nothing else on a server without VAEs.
+ *   files though they need not look like any: `VAELoader`'s `vae_name` lists
+ *   `pixel_space` too, and nothing else on a server without VAEs, and
+ *   `TrainLoraNode`'s `existing_lora` lists `[None]`.
  * - `DynamicCombo` (`COMFY_DYNAMICCOMBO_V3`): one of its `options`' keys.
  *   The inputs of the option it holds follow it, named under it
  *   (`format.codec`, see `expandedInputs`).
@@ -985,11 +986,14 @@ const ordered = (group: Readonly<Record<string, unknown>>, order: ReadonlyArray<
     Record.keys(group)
   )
 
-// Marks the choices of `VAELoader`'s `vae_name` as files. ComfyUI adds names of
-// its own to the VAEs it finds (`pixel_space` always, `taesd` and the like when
-// their halves are there), so without a VAE its list reads as a fixed one.
+// The inputs of ComfyUI's own classes that list names of its own besides the
+// files it finds, so that without a file the list reads as a fixed one:
+// `VAELoader` always adds `pixel_space` (and `taesd` and the like when their
+// halves are there), and `TrainLoraNode` adds `[None]`.
+const listsFiles: Readonly<Record<string, string>> = { VAELoader: "vae_name", TrainLoraNode: "existing_lora" }
+
 const withFiles = (classType: string, slot: InputSlot): InputSlot =>
-  classType === "VAELoader" && slot.name === "vae_name" && InputSpec.guards.Combo(slot.spec)
+  Option.contains(Record.get(listsFiles, classType), slot.name) && InputSpec.guards.Combo(slot.spec)
     ? { ...slot, spec: { ...slot.spec, files: true } }
     : slot
 

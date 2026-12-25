@@ -6,6 +6,7 @@
  * here, so the two cannot disagree.
  */
 import { Array, Codegen, Order, Predicate, Record, Result, String } from "effect"
+import * as FileList from "../../internal/fileList.ts"
 import { escapeInvisible, hasInvisible, invisible } from "../../internal/invisible.ts"
 import { type Choice, InputSpec, inputSlot, type InputSlot, type NodeSpec } from "../../workflow/NodeSpec.ts"
 
@@ -189,25 +190,8 @@ export const templateSlot = (spec: Extract<InputSpec, { readonly _tag: "Autogrow
 /** A choice input, read from its spec. */
 export type ComboSpec = Extract<InputSpec, { readonly _tag: "Combo" }>
 
-// A file name ends in an extension of two or more characters that starts
-// with a letter (`.pt`, `.safetensors`, `.png`), in a folder or not; sampler
-// and scheduler names do not, nor do versions (`v1.5`, `SD1.x`, `2.0`). A
-// slash alone says nothing: ComfyUI's own fixed lists hold choices such as
-// `hed/pidi/scribble/ted` and `pro mode / 5s duration / kling-v2-5-turbo`.
-const looksLikeFile = (choice: string | number): boolean =>
-  Predicate.isString(choice) && /\.[A-Za-z][A-Za-z0-9]{1,11}$/.test(choice)
-
-/**
- * Whether a choice list lists server files, and is written as any string
- * (`Graph.file`): it has an upload option, its class is known to list files
- * (`files`), it is empty, or its choices look like file names. A list of
- * folders cannot be told from a fixed list, and is written by its choices.
- */
-export const isFileList = (combo: ComboSpec): boolean =>
-  combo.upload !== undefined ||
-  combo.files === true ||
-  !Array.isReadonlyArrayNonEmpty(combo.options) ||
-  Array.some(combo.options, (choice) => looksLikeFile(choice))
+/** Whether a choice list holds the server's files, and is written as any string (`Graph.file`). */
+export const isFileList = (combo: ComboSpec): boolean => FileList.filesOf(combo) !== undefined
 
 // The choice the editor starts a combo at: its default, unless that is empty
 // (`""` or `0`), which the editor skips for the first choice. A default that is

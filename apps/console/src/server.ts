@@ -3,15 +3,20 @@
  * and `ComfyHost.layer` (`/rpc`, `/images`, `/previews`) mount cleanly onto
  * one `HttpRouter` sharing one `ComfyConnection` and one `Reactivity` service.
  *
+ * The pages are rendered with what ComfyUI answers, in their HTML and in their
+ * hydration state, so they are behind the host's login too. There is no layer
+ * with the pages alone: it would show them to anyone.
+ *
  * @since 0.0.0
  */
 import { Layer } from "effect"
-import type { HttpRouter } from "effect/http"
+import { type HttpRouter, HttpServerResponse } from "effect/http"
 import { Reactivity } from "effect/reactivity"
 import { HtmlServer } from "effect/ui/html"
 import { layerHttp } from "effect/ui/html/HtmlServerHttp"
 import { ComfyClient, type ComfyConnection, ComfyHost } from "effect-comfy"
 import { App } from "./App.ts"
+import { loginDocument, sessionPath } from "./login.ts"
 import { ConsoleRoute } from "./routes.ts"
 
 /**
@@ -34,7 +39,7 @@ export const renderDocument = <Model>(page: HtmlServer.Rendered<Model>): string 
   </body>
 </html>`
 
-const rawPages: Layer.Layer<
+const pages: Layer.Layer<
   never,
   never,
   HttpRouter.HttpRouter | ComfyConnection.ComfyConnection | Reactivity.Reactivity
@@ -45,29 +50,34 @@ const rawPages: Layer.Layer<
 }).pipe(Layer.provide(ComfyClient.layerFromConnection))
 
 /**
- * Registers the server-rendered console pages (`GET /`, `GET /system`, `GET *`)
- * on an `HttpRouter`, reading ComfyUI directly over `ComfyConnection`.
+ * What the console's server takes: the host's options, but for the two a
+ * browser needs to log in, which `layerServer` sets.
  *
  * @since 0.0.0
- * @category layers
+ * @category models
  */
-export const layerPages: Layer.Layer<never, never, HttpRouter.HttpRouter | ComfyConnection.ComfyConnection> =
-  rawPages.pipe(Layer.provide(Reactivity.layer))
+export type ServerOptions = Omit<ComfyHost.Options, "cookieAuth" | "sessionPath">
 
 /**
- * Mounts both the auth-gated `ComfyHost` routes (`/rpc`, `/images/:filename`,
- * `/previews/:promptId`) and the SSR console pages onto one `HttpRouter`,
- * sharing a single `ComfyConnection` and `Reactivity` instance so `/rpc`
- * mutations invalidate shared queries.
+ * Mounts the `ComfyHost` routes (`/rpc`, `/images/:filename`,
+ * `/previews/:promptId`) and the SSR console pages (`GET *`) onto one
+ * `HttpRouter`, all behind the host's login, sharing a single
+ * `ComfyConnection` and `Reactivity` instance so `/rpc` mutations invalidate
+ * shared queries.
  *
- * The browser half (`layerHydrate`) reaches `/rpc` with the session cookie, so
- * pass `cookieAuth: true` and a `sessionPath` (e.g. `"/session"`) in
- * `options`, and have the page log in with `POST <sessionPath>` first.
+ * Who isn't logged in gets `loginDocument` with a 401 on every page. It logs in
+ * with `POST /session`, whose cookie then opens the pages, and `/rpc` for the
+ * browser half (`layerHydrate`).
  *
  * @since 0.0.0
  * @category layers
  */
 export const layerServer = (
-  options: ComfyHost.Options
-): Layer.Layer<never, never, HttpRouter.HttpRouter | ComfyConnection.ComfyConnection> =>
-  Layer.mergeAll(ComfyHost.layer(options), rawPages).pipe(Layer.provide(Reactivity.layer))
+  options: ServerOptions
+): Layer.Layer<never, never, HttpRouter.HttpRouter | ComfyConnection.ComfyConnection> => {
+  const login = HttpServerResponse.text(loginDocument, { status: 401, contentType: "text/html" })
+  return Layer.mergeAll(
+    ComfyHost.layer({ ...options, cookieAuth: true, sessionPath }),
+    pages.pipe(Layer.provide(ComfyHost.layerRequireLogin(options, login)))
+  ).pipe(Layer.provide(Reactivity.layer))
+}

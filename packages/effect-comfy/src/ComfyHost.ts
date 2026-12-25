@@ -30,7 +30,8 @@
  * the host must be built with `cookieAuth: true` for that cookie to open
  * `/rpc`. The cookie is `SameSite=Strict`, so a browser sends it only from a
  * page on the host's own site, and the host answers no CORS preflight. What
- * works, then: a page on the host's own origin, over the WebSocket or HTTP;
+ * works, then: a page on the host's own origin (`layerRequireLogin` puts it
+ * behind the same login), over the WebSocket or HTTP;
  * a page on another origin of the same site (another port or subdomain) that
  * `allowedOrigins` lists, over the WebSocket only, with `/images` and
  * `/previews`. A page on another site cannot call the host from the browser;
@@ -73,7 +74,7 @@
  * @since 0.0.0
  */
 import { type ByteSize, Effect, Layer, Option, type Redacted, Result } from "effect"
-import { HttpRouter } from "effect/http"
+import { Headers, HttpRouter, HttpServerResponse } from "effect/http"
 import type { RpcSerialization } from "effect/rpc"
 import * as ComfyConnection from "./ComfyConnection.ts"
 import * as ComfyHandlers from "./ComfyHandlers.ts"
@@ -289,3 +290,42 @@ export const layer = (
       return Layer.mergeAll(rpc, images, livePreviews, health, setup.sessionLayer)
     })
   ).pipe(Layer.provide([Previews.layer, Files.layer.pipe(Layer.provide(ComfyHttp.layer)), HostCommon.layerCrypto]))
+
+/**
+ * Puts an app's own HTTP routes behind the host's login, such as the pages that
+ * call it. Provide it to the layer that adds the routes, with the options the
+ * host is built with.
+ *
+ * It is the check `/images` makes: the token as `authorization: Bearer <token>`,
+ * or the session cookie, which `cookieAuth` does not change. A route runs only
+ * for a caller that passes; any other gets `refused`, which defaults to a plain
+ * 401 and can be a page that logs in with `POST sessionPath`. An answer without
+ * a `cache-control` of its own gets `no-store`, so that no cache on the way
+ * hands one caller's page to the next.
+ *
+ * ```ts
+ * const options = { token, sessionPath: "/session", cookieAuth: true } as const
+ * const Pages = HttpRouter.add("GET", "/", page).pipe(Layer.provide(ComfyHost.layerRequireLogin(options)))
+ * const Host = Layer.merge(ComfyHost.layer(options), Pages)
+ * ```
+ *
+ * @since 0.0.6
+ * @category layers
+ */
+export const layerRequireLogin = (
+  options: Pick<Options, "token" | "cookieName">,
+  refused?: HttpServerResponse.HttpServerResponse
+): Layer.Layer<never> =>
+  HttpRouter.middleware(
+    Effect.map(
+      HostCommon.prepareHostSetup(options),
+      (setup) => (route) =>
+        Effect.map(
+          setup.withAuth(() => route, refused),
+          (response) =>
+            Headers.has(response.headers, "cache-control")
+              ? response
+              : HttpServerResponse.setHeader(response, "cache-control", "no-store")
+        )
+    )
+  ).layer.pipe(Layer.provide(HostCommon.layerCrypto))
