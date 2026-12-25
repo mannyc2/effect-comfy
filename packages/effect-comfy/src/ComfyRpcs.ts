@@ -387,6 +387,8 @@ export const ClearQueue = Rpc.make("ClearQueue", { error: ComfyRequestError })
 // not type-check. Given as `undefined` it is as good as left out.
 const otherTarget = Schema.optional(Schema.Never).annotate({ message: "Give either promptId or any, not both" })
 
+const noTarget = "Give promptId, or any to interrupt whatever runs"
+
 /**
  * `POST /interrupt`: stops the prompt `promptId` if it is the one running, or,
  * with `{ any: true }`, whatever runs, which may be someone else's prompt.
@@ -397,8 +399,10 @@ const otherTarget = Schema.optional(Schema.Never).annotate({ message: "Give eith
 export const Interrupt = Rpc.make("Interrupt", {
   payload: Schema.Union([
     Schema.Struct({
-      promptId: PromptId.annotate({ description: "Interrupt only if this prompt is the one running" }).pipe(
-        Schema.annotateKey({ messageMissingKey: "Give promptId, or any to interrupt whatever runs" })
+      // ComfyUI takes an empty id for none, and would stop whatever runs.
+      promptId: PromptId.check(Schema.isNonEmpty({ message: noTarget })).pipe(
+        Schema.annotate({ description: "Interrupt only if this prompt is the one running" }),
+        Schema.annotateKey({ messageMissingKey: noTarget })
       ),
       any: otherTarget
     }),

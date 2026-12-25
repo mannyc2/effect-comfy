@@ -855,7 +855,7 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   backends, one refusing connections while it boots.
 - `apps/cli`: `comfy`. `src/Cli.ts` builds the command tree from the derived subcommands and one
   module per hand-written command in `src/commands/`; `src/main.ts` picks Node. It has the derived subcommands, `comfy run <workflow.json> [--out dir]` (JSON
-  lines, then the files the prompt saved), `comfy mcp [--readonly] [templates...]` (stdio; `--readonly` exposes only the `Tool.Readonly` procedures and refuses workflow templates), `comfy codegen --out <file> [--check] [--classes <names>] [--from-workflows <file>] [--module <name>]` (only the classes named or the workflows use), `comfy models --out <file>.d.ts` (which has git ignore the file), `comfy convert <workflow> [--out <file>]`,
+  lines, then the files the prompt saved, each beside a different file of the same name), `comfy mcp [--readonly] [templates...]` (stdio; `--readonly` exposes only the `Tool.Readonly` procedures and refuses workflow templates), `comfy codegen --out <file> [--check] [--classes <names>] [--from-workflows <file>] [--module <name>]` (only the classes named or the workflows use), `comfy models --out <file>.d.ts` (which has git ignore the file), `comfy convert <workflow> [--out <file>]`,
   `comfy to-ts <workflow> [--out <file>] [--nodes <module>]` (all four take `--object-info <file>`,
   a saved node list, and then call no server), `comfy upload-asset <file> --tag input`,
   `create-asset-from-hash`, `add-asset-tags` and `remove-asset-tags` (by hand, as `--tags` already

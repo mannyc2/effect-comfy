@@ -108,6 +108,7 @@ layer(Env, { buildPerTest: true })("RpcCli", (it) => {
       const refusals = [
         { args: [], shown: "Give promptId, or any to interrupt whatever runs" },
         { args: ["--no-any"], shown: "Give promptId, or any to interrupt whatever runs" },
+        { args: ["--json", `{"promptId":""}`], shown: "Give promptId, or any to interrupt whatever runs" },
         { args: ["--prompt-id", promptId, "--any"], shown: "Give either promptId or any, not both" }
       ]
       for (const { args, shown } of refusals) {
@@ -115,6 +116,10 @@ layer(Env, { buildPerTest: true })("RpcCli", (it) => {
         assert.instanceOf(error, RpcCli.InvalidInput)
         assert.include(error.message, shown)
       }
+      // An unset shell variable: ComfyUI takes an empty id for none, and would stop whatever runs.
+      const unset = yield* Effect.flip(runCli(["interrupt", "--prompt-id", "", "--yes"], ["Interrupt"]))
+      assert.instanceOf(unset, CliError.ShowHelp)
+      assert.include(yield* stderr, "Give promptId, or any to interrupt whatever runs")
       assert.deepStrictEqual(yield* interrupts, sent)
     })
   )

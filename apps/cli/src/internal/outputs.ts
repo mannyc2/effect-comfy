@@ -1,7 +1,7 @@
 /**
  * Saving the files a prompt saved, for `comfy run --out`.
  */
-import { Array, Console, Effect, FileSystem, Option, Path, type PlatformError, Schema, String } from "effect"
+import { Array, Bytes, Console, Effect, FileSystem, Option, Path, type PlatformError, Schema, String } from "effect"
 import { CliError } from "effect/cli"
 import { ComfyClient, ComfySchema } from "effect-comfy"
 import type { RpcCli } from "effect-comfy/cli"
@@ -49,11 +49,37 @@ const isContained = (path: Path.Path, root: string, target: string): boolean => 
   )
 }
 
+// Saves `bytes` at `target` and gives the path they are at. ComfyUI numbers
+// files by what its own output folder holds, so a new container or a second
+// GPU starts again at `ComfyUI_00001_.png`: a different file already there is
+// kept, and this one becomes `ComfyUI_00001_ (2).png`, or the next one free.
+const saveBeside = Effect.fnUntraced(function* (
+  target: string,
+  bytes: Uint8Array
+): Effect.fn.Return<string, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const { dir, ext, name } = path.parse(target)
+  for (let count = 1; ; count++) {
+    const place = count === 1 ? target : path.join(dir, `${name} (${count})${ext}`)
+    const isSaved = yield* fs.writeFile(place, bytes, { flag: "wx" }).pipe(
+      Effect.as(true),
+      Effect.catchReason("PlatformError", "AlreadyExists", () =>
+        Effect.map(fs.readFile(place), (there) => Bytes.Equivalence(there, bytes))
+      )
+    )
+    if (isSaved) {
+      return place
+    }
+  }
+})
+
 /**
  * Saves the files a prompt saved in ComfyUI's output folder (images, videos,
  * sounds, models: not its previews) in `directory`, in the subfolders they
- * have there. Every file is placed before any is saved, so one that would
- * land outside the directory leaves it as it was.
+ * have there, beside a different file of the same name. Every file is placed
+ * before any is saved, so one that would land outside the directory leaves it
+ * as it was.
  */
 export const saveFiles = Effect.fnUntraced(function* (
   directory: string,
@@ -90,8 +116,7 @@ export const saveFiles = Effect.fnUntraced(function* (
       Effect.gen(function* () {
         const bytes = yield* comfy("GetImage", file).pipe(Effect.catch((error) => printDeclared(error, "GetImage")))
         yield* fs.makeDirectory(path.dirname(target), { recursive: true })
-        yield* fs.writeFile(target, bytes)
-        yield* Console.error(`saved ${target}`)
+        yield* Console.error(`saved ${yield* saveBeside(target, bytes)}`)
       }),
     { discard: true }
   )
