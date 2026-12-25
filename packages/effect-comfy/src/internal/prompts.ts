@@ -6,7 +6,11 @@
  * ComfyUI may or may not have queued it, the id is looked up in the queue
  * and history, and the workflow posted once more only when it is in neither.
  * `queuePrompt` looks a caller's id up before the first post too, so a
- * caller who retries with the same id queues the workflow once.
+ * caller who retries with the same id queues the workflow once. Calls at once
+ * with one id take turns from that look to the end of the post, so the second
+ * finds the prompt the first queued. Two processes on one ComfyUI cannot take
+ * turns, and ComfyUI has no "queue unless it is there", so they can still
+ * queue an id twice.
  *
  * `run` looks a caller's id up the same way, and follows the prompt ComfyUI
  * has with it: a queued or running one from its place in the queue, a
@@ -86,6 +90,7 @@ import {
 } from "../ComfyError.ts"
 import type { ApiWorkflow } from "../workflow/ApiWorkflow.ts"
 import { type Followed, finish, isLast, react, Reaction, type Step } from "./follow.ts"
+import { makeGate } from "./gate.ts"
 import {
   ComfyHttp,
   decodeJson,
@@ -256,6 +261,7 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
     const random = yield* secureRandom
     const previewStore = yield* Effect.serviceOption(PreviewStore)
     const { checkAfter, unreachableAfter } = connection
+    const promptGate = yield* makeGate<PromptId>()
 
     const recordPreviews = (batch: ReadonlyArray<ServerEvent>): Effect.Effect<void> =>
       Option.match(previewStore, {
@@ -346,6 +352,10 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
 
     const newPromptId = Effect.map(random.uuidV4(), (uuid) => PromptId.make(uuid))
 
+    // Waits while another call queues the caller's own id. A new id is nobody else's.
+    const takeTurn = (promptId: PromptId | undefined) =>
+      promptId === undefined ? Effect.succeed(Effect.void) : promptGate(promptId)
+
     // A caller's own id may be its retry of a call whose answer was lost, and
     // ComfyUI queues a prompt id it already has a second time, so it is looked
     // up before the first post.
@@ -353,9 +363,10 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
       if (queueing.promptId === undefined) {
         return yield* queueAs(yield* newPromptId, queueing)
       }
+      yield* Effect.asVoid(takeTurn(queueing.promptId))
       const found = yield* lookUp(queueing.promptId)
       return Option.isSome(found) ? found.value : yield* queueAs(queueing.promptId, queueing)
-    })
+    }, Effect.scoped)
 
     const queue = Effect.map(rawQueue, (answer) => Wire.toQueue(answer))
 
@@ -551,6 +562,9 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
     const run = <E>(running: Running<E>): Stream.Stream<RunEvent, E | PromptValidationError | FollowError> =>
       Stream.unwrap(
         Effect.gen(function* () {
+          // Taken before the finalizer below is added, so a run stopped during
+          // its post cancels the prompt before the next one looks the id up.
+          const endTurn = yield* takeTurn(running.promptId)
           // Subscribe before queueing, so no event is missed, and drop what
           // came before: the queue and history read after it are newer.
           const subscription = yield* connection.events
@@ -583,6 +597,7 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
           const place = yield* placeOf(promptId, running, Ref.set(cancels, true)).pipe(
             Effect.tapError((error) => keepOn(error))
           )
+          yield* endTurn
           return followFrom(subscription, place, running.previews ?? false, Ref.set(cancels, false)).pipe(
             Stream.tap((event) => (RunEvent.guards.Queued(event) ? Ref.set(findable, true) : Effect.void)),
             Stream.tapError((error) => keepOn(error))

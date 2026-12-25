@@ -992,7 +992,12 @@ const queueing = {
  * Retrying with the same `promptId` queues the workflow at most once: a
  * prompt ComfyUI already has with that id is followed instead, unless it was
  * interrupted, when it is queued again under the id. A prompt that failed
- * fails again, so a failed run needs a new id to run again.
+ * fails again, so a failed run needs a new id to run again. That holds for
+ * calls made at once through one client, `ComfyHost` or pool too: the second
+ * follows the prompt the first queued, and ends with it if the first is
+ * stopped. ComfyUI itself queues an id as often as it is sent, so clients in
+ * separate processes that share a ComfyUI can still queue one twice when they
+ * send it at the same moment. Put one `ComfyHost` or pool in front of it there.
  *
  * When the stream stops before the prompt ends, the prompt is taken off the
  * queue, or interrupted once it runs, but only a prompt this call queued, and

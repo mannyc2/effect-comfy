@@ -1623,6 +1623,101 @@ layer(Env, { buildPerTest: true })("Run", (it) => {
   )
 })
 
+// The ways to queue a workflow under an id of the caller's.
+const queueings = [
+  {
+    procedure: "Run",
+    send: (comfy: ComfyClient.ComfyClient["Service"], promptId: ComfySchema.PromptId) =>
+      Stream.runDrain(comfy("Run", { workflow: workflow("KSampler"), promptId }))
+  },
+  {
+    procedure: "QueuePrompt",
+    send: (comfy: ComfyClient.ComfyClient["Service"], promptId: ComfySchema.PromptId) =>
+      Effect.asVoid(comfy("QueuePrompt", { workflow: workflow("KSampler"), promptId }))
+  },
+  {
+    procedure: "RunTemplate",
+    send: (comfy: ComfyClient.ComfyClient["Service"], promptId: ComfySchema.PromptId) =>
+      Stream.runDrain(
+        comfy("RunTemplate", {
+          source: inline(upscale),
+          uploads: { "Photo.image": { filename: "new.png", bytes: new Uint8Array([1, 2, 3]) } },
+          promptId
+        })
+      )
+  }
+]
+
+layer(Env, { buildPerTest: true })("Calls at once with one prompt id", (it) => {
+  it.effect.each(
+    Array.cartesianWith(queueings, queueings, (first, second) => ({
+      calls: `${first.procedure} and ${second.procedure}`,
+      first,
+      second
+    }))
+  )("queue it once, and both succeed: $calls", ({ first, second }) =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const promptId = yield* ComfySchema.randomPromptId
+      yield* Effect.all([first.send(comfy, promptId), second.send(comfy, promptId)], {
+        concurrency: "unbounded",
+        discard: true
+      })
+      assert.deepStrictEqual(yield* postedIds, [promptId])
+      assert.isAtMost((yield* uploadBodies).length, 1)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("the second queues its own prompt when the first stops while posting, once that one is cancelled", () =>
+    Effect.gen(function* () {
+      const fake = yield* FakeComfy.Fake
+      const network = yield* cuttable
+      const promptId = yield* ComfySchema.randomPromptId
+      const run = network.comfy("Run", { workflow: workflow("Waits"), promptId })
+      // ComfyUI has the first post, and its answer never comes.
+      const reached = yield* Deferred.make<void>()
+      const posts = MutableRef.make(0)
+      yield* network.reach({
+        http: ({ path }) =>
+          path === "/prompt" && MutableRef.getAndIncrement(posts) === 0
+            ? { answersAfter: Effect.andThen(Deferred.succeed(reached, undefined), Effect.never) }
+            : "passes",
+        sockets: true
+      })
+      const first = yield* Effect.forkScoped(Stream.runDrain(run))
+      yield* Deferred.await(reached)
+      const second = yield* inBackground(run)
+      yield* Fiber.interrupt(first)
+      assert.deepStrictEqual(tags([yield* Queue.take(second)]), ["Queued"])
+      yield* fake.release
+      assert.strictEqual(tags(yield* Queue.collect(second)).at(-1), "Succeeded")
+      assert.deepStrictEqual(yield* posted("/queue"), [{ delete: [promptId] }])
+      assert.deepStrictEqual(yield* postedIds, [promptId, promptId])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("the second can be stopped while it waits for the first", () =>
+    Effect.gen(function* () {
+      const network = yield* cuttable
+      const promptId = yield* ComfySchema.randomPromptId
+      const reached = yield* Deferred.make<void>()
+      yield* network.reach({
+        http: ({ path }) =>
+          path === "/prompt"
+            ? { answersAfter: Effect.andThen(Deferred.succeed(reached, undefined), Effect.never) }
+            : "passes",
+        sockets: true
+      })
+      const queue = network.comfy("QueuePrompt", { workflow: workflow("Waits"), promptId })
+      yield* Effect.forkScoped(queue)
+      yield* Deferred.await(reached)
+      const second = yield* Effect.forkScoped(queue, { startImmediately: true })
+      yield* Fiber.interrupt(second)
+      assert.deepStrictEqual(yield* postedIds, [promptId])
+    }).pipe(Effect.scoped)
+  )
+})
+
 // The platform's WebSockets, which `cutOff` cuts off: the sockets open then
 // hear nothing more, and nothing reports them closed, as when a NAT forgets
 // them. Sockets opened after work.

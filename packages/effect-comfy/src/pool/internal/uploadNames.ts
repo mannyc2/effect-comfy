@@ -64,7 +64,7 @@ export const makeUploader = (
   // Sends the upload while no copy of a file of that name is written to `id`:
   // a copy of the file it replaces, landing after it, would replace it back.
   const send = <E>(id: BackendId, file: ImageRef, upload: Effect.Effect<ImageRef, E>): Effect.Effect<ImageRef, E> =>
-    Effect.scoped(Effect.andThen(internalsOf(backends).copyGate(copyKey(file, id), Effect.succeed(false)), upload))
+    Effect.scoped(Effect.andThen(internalsOf(backends).copyGate(copyKey(file, id)), upload))
 
   // Whether `file` on `holder` is these bytes, read up to the first that
   // differ. No, when it cannot be read.
@@ -140,9 +140,7 @@ export const makeUploader = (
       ? storeApart(id, uploading, upload)
       : Effect.tap(send(id, file, upload(uploading.filename)), (uploaded) => directory.recordArtifact(uploaded, id))
     return file.type === "input"
-      ? Effect.scoped(
-          Effect.andThen(internalsOf(backends).copyGate(`names\0${family(file)}`, Effect.succeed(false)), stored)
-        )
+      ? Effect.scoped(Effect.andThen(internalsOf(backends).copyGate(`names\0${family(file)}`), stored))
       : stored
   }
 
