@@ -36,6 +36,7 @@ const cases: ReadonlyArray<
   ["another title", { title: "Another cat" }, { frame: dotted("Another cat") }],
   ["no title", { title: "" }, { frame: dotted("") }],
   ["classic", { look: "classic" }, { look: Look.classic }],
+  ["overview", { look: "overview" }, { look: Look.overview }],
   ["square", { size: "square" }, { size: Frame.sizes.square }],
   [
     "vertical, nothing behind it",

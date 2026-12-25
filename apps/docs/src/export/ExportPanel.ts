@@ -294,7 +294,8 @@ export const ExportPanelNoDeps = Html.component({
                 value: settings.look,
                 items: [
                   { value: "nodes2", label: "Nodes 2.0" },
-                  { value: "classic", label: "Classic" }
+                  { value: "classic", label: "Classic" },
+                  { value: "overview", label: "Overview" }
                 ],
                 onPick: (look) => to(isLook(look) ? { look } : {})
               }),

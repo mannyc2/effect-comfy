@@ -21,7 +21,11 @@ const layouts: Readonly<Record<Arrangement, Layout.Layout>> = {
   saved: Layout.saved
 }
 
-const looks: Readonly<Record<LookName, Look.Look>> = { nodes2: Look.nodes2, classic: Look.classic }
+const looks: Readonly<Record<LookName, Look.Look>> = {
+  nodes2: Look.nodes2,
+  classic: Look.classic,
+  overview: Look.overview
+}
 
 const themes: Readonly<Record<Colors, Theme.Theme>> = { dark: Theme.dark, light: Theme.light }
 

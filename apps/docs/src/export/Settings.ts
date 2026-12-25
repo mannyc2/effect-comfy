@@ -4,7 +4,7 @@ import { Schema } from "effect"
 export const Arrangement = Schema.Literals(["tidy", "steps", "rows", "cards", "saved"])
 export type Arrangement = typeof Arrangement.Type
 
-export const LookName = Schema.Literals(["nodes2", "classic"])
+export const LookName = Schema.Literals(["nodes2", "classic", "overview"])
 export type LookName = typeof LookName.Type
 
 export const Colors = Schema.Literals(["dark", "light"])
