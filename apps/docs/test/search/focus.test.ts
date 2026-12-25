@@ -43,6 +43,13 @@ const press = (selector: string) =>
     }
   )
 
+/** Nobody can use it before its field has the focus. */
+const open = Effect.andThen(
+  press(".search-open"),
+  until(() => document.activeElement === find(".search-input"), "the field has the focus")
+)
+const closed = until(() => find(".search-over") === null, "the search is closed")
+
 describe("the focus, once the search has closed", () => {
   it.live("is on its button again, or on the part that someone went to", () =>
     Effect.gen(function* () {
@@ -53,12 +60,13 @@ describe("the focus, once the search has closed", () => {
           Layer.provide(BrowserRouter.layer({ routes: DocsRoute }))
         )
       )
-      yield* press(".search-open")
+      yield* open
       yield* press(".search-head button")
+      yield* closed
       yield* until(() => document.activeElement === find(".search-open"), "the button has the focus")
-      yield* press(".search-open")
+      yield* open
       yield* press(".search-hit")
-      yield* until(() => find(".search-over") === null, "the search is closed")
+      yield* closed
       yield* until(() => document.activeElement === find("#run"), "the part has the focus")
     }).pipe(Effect.scoped)
   )
