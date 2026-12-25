@@ -27,6 +27,7 @@ bun run comfy run workflow.json --out ./images   # a workflow saved or exported 
 bun run comfy run saved:portraits/fox.json       # a workflow saved in ComfyUI
 bun run comfy run gallery:default                # a template from ComfyUI's gallery
 bun run comfy search-templates --query "remove background"  # the gallery's templates for a task, the best fit first
+bun run comfy suggest-nodes --node-class KSampler  # what to link to a node's inputs and outputs, the likeliest first
 bun run comfy list-workflows                     # the workflows saved in ComfyUI
 bun run comfy move-workflow --from fox.json --to portraits/fox.json --yes  # --yes on commands that change data
 bun run comfy run workflow.json --set Positive.text="a cat" --set 3.steps=30
@@ -109,12 +110,13 @@ comfy draw workflow.json                            # writes workflow.workflow.p
 comfy draw ComfyUI_00001_.png --out fox.svg         # an image ComfyUI saved, shown on the node that saved it
 comfy draw saved:portraits/fox.json --look classic  # a workflow saved in ComfyUI, on the classic canvas
 comfy draw job:last --size og --copy                # the last run with its images, sized for a link preview
-comfy draw large.json --size og --look overview     # each node as a small tile, for a large workflow
+comfy draw large.json --size og --look nodes2       # whole nodes, also where their text gets very small
 comfy draw workflow.json --only Sampling --ids      # one group, with the nodes' ids
 comfy draw workflow.json --highlight KSampler       # all else faded
 comfy draw workflow.json --subgraph Upscale         # what is in a subgraph
 comfy draw workflow.json --layout saved             # with the nodes where you put them
 comfy draw workflow.json --theme nord.json --caption "28 steps" --no-embed
+comfy draw ComfyUI_00001_.png --card --size og      # the image, large, with what made it: ComfyUI_00001_.card.png
 ```
 
 - **What to draw:** a file in either format, a PNG ComfyUI saved, `-` for stdin, `saved:<path>`, or
@@ -127,7 +129,8 @@ comfy draw workflow.json --theme nord.json --caption "28 steps" --no-embed
   the workflow's notes, unless you pass `--notes`.
 - **How it looks:** `--look nodes2` or `classic` as in the editor, or `overview`, which draws each node as
   a tile with its title and the one value that tells most of it, such as its model or the first words of
-  a prompt. Its text is larger, and the command says when the text would be too small to read without it.
+  a prompt. Without the flag it is `nodes2`, or `overview` when a `--size` would leave the text of the nodes
+  smaller than 7 pixels. The command says when it does that, and `--look nodes2` draws the nodes whole anyway.
   `--theme dark`, `light` or a file exported from Settings > Appearance; `--size og`, `square`,
   `landscape`, `vertical`, `slide` or `1200x630`, at `--scale` 2; `--title` and `--caption` for the window
   around it, or `--bare` for the canvas alone and `--transparent` for the nodes alone.
@@ -139,8 +142,18 @@ comfy draw workflow.json --theme nord.json --caption "28 steps" --no-embed
 - **Where it goes:** `--out` ending in `.png` or `.svg`, or `--copy` for the clipboard, on a Mac or, with
   `wl-copy` or `xclip`, on Linux.
 
-**The picture gives the workflow away**, prompts and file names included, unless you pass
-`--no-embed`; `--only` leaves out the rest of the workflow. The names of a node's values come from
+**A card for a result:** `--card` shows the image itself, large, with the prompt, the model, the LoRAs, the
+settings and the seed that made it, and where there is room a small sketch of the workflow without its words.
+It takes these from what ComfyUI ran, which a PNG it saved and a `job:<id>` have. Of the workflow's many texts
+and numbers it shows those that lead to the image, and none that it is not certain of. With another workflow,
+give the image with `--picture cat.png`, up to four times. Then it shows what the workflow says now, without
+the seed, or what each PNG says that ComfyUI saved, as far as they agree. `--hide prompt`, `models`, `loras`,
+`settings`, `seed` or `workflow` (the sketch) leaves that out, and `--title` puts a
+line of yours above it all. The file of a card does not have the workflow in it, unless you pass `--embed`.
+
+**Any other picture gives the workflow away**, prompts, notes and file names included, unless you pass
+`--no-embed`, and then what its nodes show can still be read. With `--only` or `--subgraph` the file has just that part. What
+other programs wrote in the pictures it shows, such as the workflow in a PNG that ComfyUI saved, is left out. The names of a node's values come from
 ComfyUI or `--object-info`, and without either the picture shows the values alone. Chinese, Japanese and
 Korean text takes a typeface of your system, or `--font`.
 

@@ -196,6 +196,26 @@ describe("what run gives", () => {
       assert.deepStrictEqual(fake.workflows, [])
     })
   )
+
+  it.live("does not call a class missing when ComfyUI did not answer the question", () =>
+    Effect.gen(function* () {
+      const { fake, session } = yield* opened()
+      const { network } = fake
+      fake.network = (path, answer) =>
+        path === "/object_info/Save"
+          ? Effect.succeed(
+              HttpClientResponse.fromWeb(HttpClientRequest.get(path), new Response("Busy", { status: 503 }))
+            )
+          : answer
+      const image = yield* session.run(Paint({ width: 8 }))
+      const report = session.report({ saved: Save({ image }) })
+      const error = yield* Effect.flip(report)
+      assert.isTrue(Schema.is(ComfyError.ComfyRequestError)(error) && error.status === 503)
+      // It has the class, and saves the picture once it answers.
+      fake.network = network
+      assert.deepStrictEqual(yield* report, { saved: { images: [FakeComfy.outputImage] } })
+    })
+  )
 })
 
 describe("running a node once per call", () => {

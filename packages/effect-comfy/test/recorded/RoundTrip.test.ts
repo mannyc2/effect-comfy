@@ -15,7 +15,7 @@ import { Array, Effect, Equal, Layer, Option, Order, Predicate, Record, Result, 
 import type { ApiWorkflow } from "../../src/workflow/index.ts"
 import { EditorWorkflow, NodeSpec } from "../../src/workflow/index.ts"
 import * as ApiGraph from "../../src/internal/apiGraph.ts"
-import { typesMatch } from "../../src/internal/validation.ts"
+import { typesMatch } from "../../src/internal/linkTypes.ts"
 import * as Recording from "./Recording.ts"
 
 type Workflow = Readonly<Record<string, ApiWorkflow.ApiNode>>

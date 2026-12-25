@@ -118,11 +118,12 @@ export class PromptDirectory extends Context.Service<
     readonly evict: (promptId: PromptId, backendId: BackendId) => Effect.Effect<void>
     /**
      * Records that `backendId` holds a new file at `ref`: an upload, or an
-     * output a run made. Any other backend recorded for `ref` holds another
-     * file of that name (each backend numbers its outputs from 1), so it is
-     * forgotten. The pool passes each ref with its subfolder written one way
-     * (`pets/cats`, never `pets/cats/` or `./pets//cats`), so one file has one
-     * key.
+     * output a run made. An upload is the one file its name means in the pool,
+     * so any other backend recorded for it is forgotten. An output or temp file
+     * is not: each backend numbers its own from 1, so every backend that made
+     * one of the name stays recorded, each for a file of its own. The pool
+     * passes each ref with its subfolder written one way (`pets/cats`, never
+     * `pets/cats/` or `./pets//cats`), so one file has one key.
      */
     readonly recordArtifact: (ref: ImageRef, backendId: BackendId) => Effect.Effect<void>
     /**
@@ -136,9 +137,10 @@ export class PromptDirectory extends Context.Service<
     /** The backends `locateArtifact` gives for `ref`, with the version of the file they hold. */
     readonly getArtifact: (ref: ImageRef) => Effect.Effect<Option.Option<ArtifactRecord>>
     /**
-     * The backends known to hold `ref`, unexpired: the one it was recorded on,
-     * then those it was copied to, in the order they were. Empty when none is
-     * known. The pool asks with the subfolder written as `recordArtifact` got
+     * The backends known to hold `ref`, unexpired: the one it was recorded on
+     * last, then those it was copied to, in the order they were. Those of an
+     * output or temp file hold different files (`recordArtifact`). Empty when
+     * none is known. The pool asks with the subfolder written as `recordArtifact` got
      * it; a caller asking directly should write it the same way.
      */
     readonly locateArtifact: (ref: ImageRef) => Effect.Effect<ReadonlyArray<BackendId>>
@@ -315,7 +317,8 @@ interface DirectoryPersistenceHooks {
   readonly onSetArtifactTx: (key: string, holders: Holders, nowMs: number) => Effect.Effect<void>
 }
 
-// The backends holding one file: the one it was recorded on, then its copies.
+// The backends holding one file: the one it was recorded on, then its copies,
+// or for an output, the others that made one of the name.
 type Holders = ArtifactRecord["holders"]
 
 // The version of a file read from storage. A copy ends with the process that
@@ -406,7 +409,14 @@ const makeDirectory = (
       Effect.tx(
         Effect.gen(function* () {
           const version = yield* TxRef.modify(versions, (n) => [n + 1, n + 1])
-          yield* setArtifact(artifactKey(ref), { holders: [backendId], version })
+          const others =
+            ref.type === "input"
+              ? []
+              : Option.match(yield* getArtifact(ref), {
+                  onNone: () => [],
+                  onSome: ({ holders }) => Array.filter(holders, (holder) => holder !== backendId)
+                })
+          yield* setArtifact(artifactKey(ref), { holders: [backendId, ...others], version })
         })
       ),
 

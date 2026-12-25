@@ -8,7 +8,7 @@
  *
  * @since 0.0.0
  */
-import { Array, Effect, Option, Record, Result, Schema, Stream, String } from "effect"
+import { Array, Effect, Option, Predicate, Record, Result, Schema, Stream, String } from "effect"
 import { Url, UrlParams } from "effect/http"
 import { secureRandom } from "./internal/random.ts"
 import { ApiWorkflow } from "./workflow/ApiWorkflow.ts"
@@ -372,6 +372,12 @@ export type FolderType = typeof FolderType.Type
  * `executed` messages, history and jobs also carries `id`, the id of the asset
  * ComfyUI made for it; `id` is absent when assets are off and on uploads.
  *
+ * `backend` is set by a pool (`effect-comfy/pool`), on every output and preview
+ * its answers name: the backend that made the file. Each ComfyUI numbers its own
+ * outputs, so two backends both make a `ComfyUI_00001_.png`, and only `backend`
+ * tells them apart. Keep it with the rest of the ref: `GetImage` reads the file
+ * from there. One ComfyUI sets none, and ignores it.
+ *
  * @since 0.0.0
  * @category models
  */
@@ -379,7 +385,10 @@ export const ImageRef = Schema.Struct({
   filename: Schema.String,
   subfolder: Schema.String,
   type: FolderType,
-  id: Schema.optional(AssetId)
+  id: Schema.optional(AssetId),
+  backend: Schema.optional(Schema.String).annotate({
+    description: "The backend of a pool that made the file, as the run's outputs name it; none for a single ComfyUI"
+  })
 })
 
 /**
@@ -568,27 +577,27 @@ const decodeOutputImage = Schema.decodeUnknownOption(
     filename: Schema.String,
     subfolder: Schema.String,
     type: FolderType,
-    id: Schema.optional(Schema.Unknown)
+    id: Schema.optional(Schema.Unknown),
+    backend: Schema.optional(Schema.Unknown)
   })
 )
-const decodeAssetId = Schema.decodeUnknownOption(AssetId)
+const isAssetId = Schema.is(AssetId)
 
 // The `ImageRef`s in one value of a node's output, when it is a list. Keeps a
-// valid `AssetId` when ComfyUI attached one and omits any non-UUID `id` from a
-// custom node rather than dropping the file.
+// valid `AssetId` when ComfyUI attached one, and the `backend` a pool added; an
+// `id` or `backend` of another kind, from a custom node, is left out rather
+// than the file dropped.
 const refsIn = (value: NodeOutput[string] | undefined): ReadonlyArray<ImageRef> =>
   Array.isArray(value)
     ? Array.getSomes(
         Array.map(value, (entry) =>
-          Option.map(decodeOutputImage(entry), ({ filename, id, subfolder, type }): ImageRef =>
-            Option.match(
-              Option.flatMap(Option.fromUndefinedOr(id), (raw) => decodeAssetId(raw)),
-              {
-                onNone: () => ({ filename, subfolder, type }),
-                onSome: (valid) => ({ filename, subfolder, type, id: valid })
-              }
-            )
-          )
+          Option.map(decodeOutputImage(entry), ({ backend, filename, id, subfolder, type }): ImageRef => ({
+            filename,
+            subfolder,
+            type,
+            ...(isAssetId(id) ? { id } : {}),
+            ...(Predicate.isString(backend) ? { backend } : {})
+          }))
         )
       )
     : []
@@ -960,9 +969,10 @@ export type JobError = typeof JobError.Type
  * The output ComfyUI's editor shows for a finished job (`preview_output` on
  * `GET /api/jobs` and `GET /api/jobs/{job_id}`). For a file output it carries
  * `filename`, `subfolder`, `type`, `nodeId`, `mediaType`, and (when
- * `--enable-assets` is on) `id`, the asset id; for a text preview it carries
- * `content`, `truncated`, `nodeId`, and `mediaType`. Any other fields ComfyUI
- * or a custom node attached are kept as-is.
+ * `--enable-assets` is on) `id`, the asset id, and behind a pool `backend`, as
+ * an `ImageRef` does; for a text preview it carries `content`, `truncated`,
+ * `nodeId`, and `mediaType`. Any other fields ComfyUI or a custom node attached
+ * are kept as-is.
  *
  * @since 0.0.5
  * @category models
@@ -973,6 +983,7 @@ export const JobPreviewOutput = Schema.StructWithRest(
     filename: Schema.optional(Schema.String),
     subfolder: Schema.optional(Schema.String),
     type: Schema.optional(FolderType),
+    backend: Schema.optional(Schema.String),
     nodeId: Schema.optional(Schema.String),
     mediaType: Schema.optional(Schema.String),
     content: Schema.optional(Schema.String),

@@ -644,16 +644,16 @@ export const make = Effect.fnUntraced(function* (
     if (outputNodes.has(classType)) {
       return true
     }
-    const { outputNode } = yield* Effect.mapError(
-      Effect.flatMap(specOrReplacement(classType), (spec) => Effect.fromOption(spec)),
-      () =>
-        new PromptValidationError({
-          message: `This ComfyUI does not have ${classType}. Install the custom node that provides it. If it is installed, ComfyUI's log says why it does not work.`,
-          errorType: "missing_node_type",
-          extraInfo: { nodeId, classType },
-          nodeErrors: {}
-        })
-    )
+    const spec = yield* specOrReplacement(classType)
+    if (Option.isNone(spec)) {
+      return yield* new PromptValidationError({
+        message: `This ComfyUI does not have ${classType}. Install the custom node that provides it. If it is installed, ComfyUI's log says why it does not work.`,
+        errorType: "missing_node_type",
+        extraInfo: { nodeId, classType },
+        nodeErrors: {}
+      })
+    }
+    const { outputNode } = spec.value
     if (outputNode) {
       outputNodes.add(classType)
     }

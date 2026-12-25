@@ -34,6 +34,8 @@ export interface Source {
   readonly workflow: unknown
   /** The picture it was in, when that is what it made. */
   readonly picture: Option.Option<WorkflowView.Picture>
+  /** What ComfyUI ran, when that is known. */
+  readonly ran: Option.Option<ApiWorkflow.Nodes>
   /** For one of ComfyUI's: what each node gave when it ran, as far as it did. */
   readonly outputs: Option.Option<ComfySchema.Outputs>
   /** For a job that failed, the id ComfyUI has for the node it stopped at. */
@@ -52,13 +54,22 @@ export const placeOf = (reference: string): Place =>
 export const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))
 const decodeNodes = Schema.decodeUnknownEffect(ApiWorkflow.Nodes)
 
+/** What ComfyUI ran to make a picture, which it writes in the PNGs that it saves. */
+export const ranIn = (bytes: Uint8Array): Effect.Effect<Option.Option<ApiWorkflow.Nodes>> =>
+  PngMetadata.text(bytes, "prompt").pipe(
+    Effect.flatMap((text) => Effect.fromOption(text)),
+    Effect.flatMap((text) => decodeJson(text)),
+    Effect.flatMap((prompt) => decodeNodes(prompt)),
+    Effect.option
+  )
+
 // JSON, or a PNG with the workflow in it: the graph as it was in the editor or,
 // without that, what ComfyUI ran. An image that ComfyUI saved has both, and
 // shows what the workflow made. One with the graph alone is a drawing of it.
 const readBytes = Effect.fnUntraced(function* (bytes: Uint8Array) {
   const picture = WorkflowView.picture(bytes)
   if (Option.isNone(picture)) {
-    return { workflow: yield* decodeJson(new TextDecoder().decode(bytes)), picture }
+    return { workflow: yield* decodeJson(new TextDecoder().decode(bytes)), picture, ran: Option.none() }
   }
   if (picture.value.mime !== "image/png") {
     return yield* new PngMetadata.InvalidPng({
@@ -70,14 +81,15 @@ const readBytes = Effect.fnUntraced(function* (bytes: Uint8Array) {
       onNone: () => PngMetadata.workflow(bytes),
       onSome: (graph) => decodeJson(graph)
     }),
-    picture: Option.isSome(yield* PngMetadata.text(bytes, "prompt")) ? picture : Option.none()
+    picture: Option.isSome(yield* PngMetadata.text(bytes, "prompt")) ? picture : Option.none(),
+    ran: yield* ranIn(bytes)
   }
 })
 
 const readFile = Effect.fnUntraced(function* (file: string) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
-  const { picture, workflow } = yield* about(file)(Effect.flatMap(fs.readFile(file), (bytes) => readBytes(bytes)))
+  const { picture, ran, workflow } = yield* about(file)(Effect.flatMap(fs.readFile(file), (bytes) => readBytes(bytes)))
   const name = path.basename(file, path.extname(file))
   return {
     given: file,
@@ -85,6 +97,7 @@ const readFile = Effect.fnUntraced(function* (file: string) {
     title: Option.some(name),
     workflow,
     picture,
+    ran,
     outputs: Option.none(),
     failed: Option.none()
   } satisfies Source
@@ -92,7 +105,7 @@ const readFile = Effect.fnUntraced(function* (file: string) {
 
 const readStdin = Effect.gen(function* () {
   const stdio = yield* Stdio.Stdio
-  const { picture, workflow } = yield* about("stdin")(
+  const { picture, ran, workflow } = yield* about("stdin")(
     Effect.flatMap(Stream.mkUint8Array(stdio.stdin), (bytes) => readBytes(bytes))
   )
   return {
@@ -101,6 +114,7 @@ const readStdin = Effect.gen(function* () {
     title: Option.none(),
     workflow,
     picture,
+    ran,
     outputs: Option.none(),
     failed: Option.none()
   } satisfies Source
@@ -124,6 +138,7 @@ const readSaved = Effect.fnUntraced(function* (comfy: Client, saved: string) {
     title: Option.some(name),
     workflow,
     picture: Option.none(),
+    ran: Option.none(),
     outputs: Option.some({}),
     failed: Option.none()
   } satisfies Source
@@ -164,6 +179,9 @@ const readJob = Effect.fnUntraced(function* (comfy: Client, job: string) {
     title: Option.none(),
     workflow: workflow.value,
     picture: Option.none(),
+    ran: yield* Effect.option(
+      Effect.flatMap(Effect.fromOption(decodePrompt(queued)), ({ prompt }) => decodeNodes(prompt))
+    ),
     outputs: Option.some(outputs),
     failed: Option.map(Option.fromUndefinedOr(executionError), ({ nodeId }) => nodeId)
   } satisfies Source

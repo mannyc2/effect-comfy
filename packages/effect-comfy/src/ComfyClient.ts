@@ -102,10 +102,13 @@ export class ComfyClient extends Context.Service<ComfyClient, Client<RpcGroup.Rp
  * @since 0.0.0
  * @category layers
  */
-export const layerFromConnection: Layer.Layer<ComfyClient, never, ComfyConnection.ComfyConnection> = Layer.effect(
-  ComfyClient,
-  InProcess.makeClient(ComfyRpcs)
-).pipe(Layer.provide(ComfyHandlers.layer))
+export const layerFromConnection: Layer.Layer<ComfyClient, never, ComfyConnection.ComfyConnection> =
+  // Pure, so that a bundler leaves the handlers, and all they need, out of a page that only calls a host. Each call
+  // needs the mark: Bun keeps all of this when one inside lacks it.
+  /* @__PURE__ */ Layer.provide(
+    /* @__PURE__ */ Layer.effect(ComfyClient, /* @__PURE__ */ InProcess.makeClient(ComfyRpcs)),
+    ComfyHandlers.layer
+  )
 
 /**
  * The procedures `layerReplacing` answers itself, by name. Each handler takes
@@ -346,7 +349,10 @@ const makeRemoteLayer = <R>(protocol: Layer.Layer<RpcClient.Protocol, never, R>)
 /**
  * Calls a `ComfyHost` over its WebSocket. A call made while the host cannot be
  * reached fails with `ComfyUnreachable` at once, and the client keeps
- * reconnecting for the calls after it. Provide `RpcClient.ConnectionHooks` to
+ * reconnecting for the calls after it. The calls in progress fail with it once
+ * the host has said nothing for 30 seconds. That is also how long one answer may
+ * take to arrive over a slow network: for a large file, use `GetImageStream`,
+ * which has that time for each chunk. Provide `RpcClient.ConnectionHooks` to
  * run effects as that socket connects and disconnects; the host's own
  * connection to ComfyUI is the host's to observe (`ComfyConnection.state`).
  *

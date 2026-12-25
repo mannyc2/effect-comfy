@@ -34,6 +34,15 @@ what they leave out on purpose.
    first draws what is blurred behind the window at half the size. An SVG leaves the blur to whoever shows
    it, and holds that picture twice.
 
+A **`Card`** is a frame too, for a picture that a workflow made rather than for the workflow. It has the
+pictures and the words itself, and the workflow is a small sketch: `Card.outline` takes all words off the
+view, and the overview draws what is left. The words come from `Recipe` (`effect-comfy/workflow`), which goes
+from the node that saved the picture back to the sampler that made it from noise, and leaves out what it is
+not certain of, since a wrong prompt under a picture is worse than none. `Recipe.makersOf` finds the node
+by the name of the picture's file, and where several may have saved it, the card has what they agree on. What it finds in each template of
+the gallery is in `test/recorded/__snapshots__/recipes-<version>.txt`. On a tall card for a phone, the text
+stays out of the top 11% and the bottom 22%, which the apps cover.
+
 `stage.ts` is where a picture starts: it takes the layout, the look and the frame together, up to the
 place of every socket and of the whole in its picture. **`WorkflowGeometry`** starts there too and gives
 those places as data instead of drawing them, for a page that points at parts of the picture.
@@ -118,7 +127,11 @@ width and height, and then the first widget that is not the same in nearly every
 switch has its label with it. A node of a class that nobody told of here gets something sensible that
 way, and nothing when there is only a seed or a file name to tell.
 
-`comfy draw` says so when the text would be smaller than 7 pixels at the size asked for.
+`comfy draw` draws the overview by itself when text would be smaller than 7 pixels at the size asked for,
+and says so. It doesn't when a look was asked for, nor when tiles would have no larger text: with `--layout
+saved`, and in a workflow too large to lay out, they are as far apart as the whole nodes were. At 1200x630
+that is one in nine workflows of the gallery. The library draws the look it is given, and Nodes 2.0 without
+one.
 
 ## Where the looks come from
 

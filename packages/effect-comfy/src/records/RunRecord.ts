@@ -20,7 +20,8 @@
  * @since 0.0.7
  */
 import { Array, DateTime, Effect, Option, Order, Predicate, Record, Schema, String } from "effect"
-import { isLoraRow, isModelFile, markPrefix } from "./internal/hiding.ts"
+import { isModelFile } from "../internal/modelFiles.ts"
+import { isLoraRow, markPrefix } from "./internal/hiding.ts"
 
 const ms = Schema.Finite
 

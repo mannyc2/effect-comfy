@@ -152,8 +152,10 @@ const adminBearerTokenLayer = (
     )
   )
 
-const mapPoolImageError = (error: { readonly _tag: "UnknownBackend" | "NoAvailableBackend" }) =>
+const mapPoolImageError = (error: { readonly _tag: "UnknownBackend" | "NoAvailableBackend" | "BackendRequired" }) =>
   Match.valueTags(error, {
+    BackendRequired: () =>
+      HostCommon.textError("Several backends have a file of this name: say which with ?backend=", "BadRequest"),
     UnknownBackend: () => HostCommon.textError("Not found", "NotFound"),
     NoAvailableBackend: () => HostCommon.textError("Service unavailable", "ServiceUnavailable")
   })

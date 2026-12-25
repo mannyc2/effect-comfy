@@ -29,6 +29,7 @@ import { Choices } from "../workflow/Template.ts"
 import * as ApiGraph from "./apiGraph.ts"
 import * as Closest from "./closest.ts"
 import * as FileList from "./fileList.ts"
+import { typesMatch } from "./linkTypes.ts"
 
 // -----------------------------------------------------------------------------
 // What a class takes
@@ -407,28 +408,6 @@ interface Context<P> {
 interface At {
   readonly nodeId: string
   readonly classType: string
-}
-
-// Whether a link of `received` fits an input of `expected`, as ComfyUI's
-// `validate_node_input` decides (`comfy_execution/validation.py`, not strict):
-// the same type, either one `*` or a MatchType, or, read as comma-separated
-// lists of types, either one holding `*` or the two sharing a type.
-const typesIn = (type: string): ReadonlyArray<string> => Array.map(String.split(type, ","), (part) => String.trim(part))
-
-const matchType = "COMFY_MATCHTYPE_V3"
-
-export const typesMatch = (received: string, expected: string): boolean => {
-  if (received === expected) {
-    return true
-  }
-  if (received === "*" || expected === "*" || received === matchType || expected === matchType) {
-    return true
-  }
-  const given = typesIn(received)
-  const taken = typesIn(expected)
-  return (
-    Array.contains(given, "*") || Array.contains(taken, "*") || Array.some(given, (type) => Array.contains(taken, type))
-  )
 }
 
 const checkLink = <P>(

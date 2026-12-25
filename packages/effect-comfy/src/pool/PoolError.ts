@@ -10,7 +10,7 @@
  */
 import { Array, Match, Schema, String } from "effect"
 import { ComfyRequestError } from "../ComfyError.ts"
-import { ImageRef } from "../ComfySchema.ts"
+import { filePath, ImageRef } from "../ComfySchema.ts"
 import { errorStatus } from "../internal/http.ts"
 import { BackendId } from "./PoolSchema.ts"
 
@@ -99,6 +99,11 @@ export class NoAvailableBackend extends Schema.TaggedError<NoAvailableBackend, {
  * Carries `availableBackends` (opaque `BackendId`s only) so callers can select
  * one without guessing.
  *
+ * With `file`, a read or a run names an output that each of `availableBackends`
+ * made one of, under `storage: "local"`, and nothing says whose is meant. A
+ * run's outputs name their `backend`: read the file with it, or send a run that
+ * loads the file to that backend (`PoolRouting.withBackend`).
+ *
  * @since 0.0.3
  * @category errors
  */
@@ -106,13 +111,17 @@ export class BackendRequired extends Schema.TaggedError<BackendRequired, { reado
   "BackendRequired",
   {
     procedure: Schema.String,
-    availableBackends: Schema.Array(BackendId)
+    availableBackends: Schema.Array(BackendId),
+    file: Schema.optional(ImageRef)
   }
 ) {
   /**
    * @since 0.0.3
    */
   override get message(): string {
+    if (this.file !== undefined) {
+      return `${this.procedure} names ${filePath(this.file)}, and several ComfyUI servers made a file of that name (${Array.join(this.availableBackends, ", ")}). Say whose: give the file the backend its run named, or send x-comfy-backend`
+    }
     const choices = Array.isReadonlyArrayNonEmpty(this.availableBackends)
       ? ` (available: ${Array.join(this.availableBackends, ", ")})`
       : ""

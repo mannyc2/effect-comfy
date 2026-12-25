@@ -11,6 +11,7 @@ import { Url } from "effect/http"
 import type { NodeErrors } from "../../ComfySchema.ts"
 import { validationIssues } from "../../ComfyError.ts"
 import { isLink } from "../../internal/apiGraph.ts"
+import { isModelFile, modelFile } from "../../internal/modelFiles.ts"
 import { ApiNode, type ApiWorkflow } from "../../workflow/ApiWorkflow.ts"
 import type { Problem, RecordedNode, Source } from "../RunRecord.ts"
 import { isSetting } from "./settings.ts"
@@ -85,14 +86,6 @@ export const errorMessage = (mark: Mark, message: string): Effect.Effect<string>
     Array.findFirst(knownErrors, (known) => Option.map(String.match(message, known), ([part]) => part)),
     { onNone: () => mark(message), onSome: (part) => Effect.succeed(part) }
   )
-
-// A path inside a model folder, on one line. An absolute one tells where
-// someone keeps their files, and so does one that leaves the folder (`..`).
-const modelFile =
-  /^(?![~\\/])(?!(?:.*[\\/])?\.\.[\\/])[^\p{Cc}:*?"<>|]{1,250}\.(?:safetensors|sft|ckpt|pt2?|pth|bin|pkl|gguf|onnx)$/iu
-
-/** Whether a text is a model file's name, wherever it is. */
-export const isModelFile = (text: string): boolean => modelFile.test(text)
 
 // How ComfyUI's loaders and well-known custom ones name the inputs that take a
 // model file: `ckpt_name`, `clip_name2`, `loras.0.lora_name`, `lora_01`. A text

@@ -79,8 +79,8 @@ describe("ContentMapper", () => {
         configIdentity: "nothing",
         watchedFiles: [],
         optionDiagnostics: [
-          { path: ["marks"], messageText: 'Unexpected key with value "??"', code: 1 },
-          { path: ["mark"], messageText: "Expected string, got 5", code: 1 }
+          { path: ["marks"], messageText: "Expected no excess property", code: 1 },
+          { path: ["mark"], messageText: "Expected string", code: 1 }
         ]
       })
       assert.deepNestedInclude(yield* typescript.request("transform", file("p1", "hi")), { text: "export {}\n" })

@@ -1,0 +1,524 @@
+ComfyUI 0.48.0: 743 templates that run
+with a prompt: 443
+with a model: 516
+with a sampler: 224
+
+3d_ultratex_texture_3d_model: models flux-2-klein-base-9b_int8_convrot
+Image_capybara_v0_1_image_edit: "Keep the characters and fluttering co..."; models capybara_v0.1; passes 20/6/-/euler/simple/1; seed 1044901887090653
+Image_capybara_v0_1_text_to_image: "A serene portrait of a young woman, h..."; models capybara_v0.1; passes 20/6/-/euler/simple/1; seed 902334010808173
+api_beeble_switchx_video_edit: "The character stands in the wildernes..."; models Beeble SwitchX Video Edit
+api_bfl_flux1_expand_image: "Expand this image"; models Flux.1 Expand Image
+api_bfl_flux2_max_sofa_swap: "Replace the current sofa with the one..."; models Flux.2 [max]
+api_bfl_flux3_1_image_bboxes: models FLUX 3.1 Image
+api_bfl_flux3_1_image_edit: "In image 1, restyle her hair: replace..."; models FLUX 3.1 Image
+api_bfl_flux3_1_t2i: "striking fashion portrait, woman in d..."; models FLUX 3.1 Image
+api_bfl_flux3_i2v: "ONE continuous unbroken real-time sho..."; models Flux 3 Image to Video
+api_bfl_flux3_image_bboxes: "Edit image according to the caption"; models FLUX 3 Image
+api_bfl_flux3_image_edit: "remove the character's glasses"; models FLUX 3 Image
+api_bfl_flux3_t2i: "close-up of a race car driver inside ..."; models FLUX 3 Image
+api_bfl_flux3_t2v: "1980s detective show - Snake Detectiv..."; models Flux 3 Text to Video
+api_bfl_flux_1_kontext_max_image: "Using this style, a bunny, a dog and ..."; models Flux.1 Kontext [max] Image
+api_bfl_flux_1_kontext_multiple_images_input: "The character is sitting cross-legged..."; models Flux.1 Kontext [pro] Image
+api_bfl_flux_1_kontext_pro_image: "Change the image to pop art style poster"; models Flux.1 Kontext [pro] Image
+api_bfl_flux_pro_t2i: "A dreamy, surreal half-body portrait ..."; models Flux 1.1 [pro] Ultra Image
+api_bria_expand_image: "The night city street continuing seam..."; models Bria Expand Image
+api_bria_fibo2_t2i: "An elegant editorial poster in square..."; models Bria FIBO 2.0 Image Generate
+api_bria_genfill: "The girl is holding a cup of beverage..."; models Bria Generative Fill
+api_bria_guided_remove_background: "the archer with the bow and the quiver"; models Bria Guided Remove Background
+api_bria_image_edit: "Modern architectural photography at n..."; models FIBO
+api_bria_image_outpainting: "A baby otter is held in a person's ha..."; models FIBO
+api_bytedance_flf2v: "A wizard in a red robe, seen from beh..."; models Seedance 2.0
+api_bytedance_image_to_video: "The girl shows a charming smile"; models Seedance 2.0
+api_bytedance_omnihuman_2_0: "She speaks to the camera, one small n..."; models OmniHuman 2.0
+api_bytedance_seed_audio1_5_video_dubbing: "Sarah (woman, mid-thirties, warm and ..."; models ByteDance Seed Audio 1.5 Video to Audio
+api_bytedance_seedance2_5_flash_i2v: "[Generation Goal] A film-opening hype..."; models Seedance 2.5 Flash
+api_bytedance_seedance2_5_flash_r2v: "[Generation Goal] A film-opening clos..."; models Seedance 2.5 Flash
+api_bytedance_seedance2_5_flash_t2v: "【Generation Goal】 A lone rider gallop..."; models Seedance 2.5 Flash
+api_bytedance_seedream4: "A panoramic lens inside the space cap..."; models seedream-4-0-250828
+api_bytedance_seedream_5_0_flash_image_edit: "Photorealistic commercial product pho..."; models seedream 5.0 flash
+api_bytedance_seedream_5_0_flash_t2i: "High-fashion sports magazine editoria..."; models seedream 5.0 flash
+api_bytedance_seedream_5_0_layer_separation: "Separate the image into three layers:..."; models seedream 5.0 flash
+api_bytedance_seedream_5_0_lite_image_edit: "Refer to the second image and change ..."; models seedream 5.0 lite
+api_bytedance_seedream_5_0_lite_t2i: "A beautiful woman, wearing an elegant..."; models seedream 5.0 lite
+api_bytedance_seedream_5_0_pro_image_edit: "Convert the entire collage into a coh..."; models seedream 5.0 pro
+api_bytedance_seedream_5_0_pro_t2i: "A sci-fi cyberpunk graphic design pos..."; models seedream 5.0 pro
+api_bytedance_seedream_5_5_image_edit: "Change the chocolate to a lilac macar..."; models seedream 5.5
+api_bytedance_seedream_5_5_t2i: "1:1 worm's-eye low angle looking up a..."; models seedream 5.5
+api_bytedance_text_to_video: "A skier glides over fresh snow, kicki..."; models Seedance 2.0
+api_flux2: "Create a photoshoot-style group portr..."; models Flux.2 [pro]
+api_flux3_max_i2v: "Three-shot sequence, hard cuts, cold ..."; models FLUX 3 Max Image to Video
+api_flux3_max_t2v: "Wes Anderson style, pastel pink Art D..."; models FLUX 3 Max Text to Video
+api_flux_video_edit: "Replace the guitarist with a photorea..."; models Flux Video Edit
+api_flux_video_upscale: models Flux Video Upscale
+api_flux_vto: "Replace the full outfit with the refe..."; models Flux Virtual Try-On
+api_from_photo_2_miniature: models gemini-3-pro-image-preview
+api_google_gemini_image: "A giant yellow balloon in the shape o..."; models gemini-2.5-flash-image
+api_google_gemini_omni_flash_1_1_edit: "Change the character in the video to ..."; models Omni Flash 1.1
+api_google_gemini_omni_flash_1_1_extend: "Continue the scene: cut to a new shot..."; models Omni Flash 1.1
+api_google_gemini_omni_flash_1_1_i2v: "Use @Image1 as the first frame, keep ..."; models Omni Flash 1.1
+api_google_gemini_omni_flash_1_1_r2v: "[# References <IMAGE_REF_0>@Image1 <I..."; models Omni Flash 1.1
+api_google_gemini_omni_flash_1_1_t2v: "A 5-second, 16:9 cinematic shot, phot..."; models Omni Flash 1.1
+api_google_gemini_omni_flash_1_2_edit: "Only change the two tigers into fluff..."; models Omni Flash 1.2
+api_google_gemini_omni_flash_1_2_extend: "Extend this video by 5 seconds. The s..."; models Omni Flash 1.2
+api_google_gemini_omni_flash_1_2_i2v: "Use @Image1 as the first frame. Keep ..."; models Omni Flash 1.2
+api_google_gemini_omni_flash_1_2_r2v: "Two reference images wired in order: ..."; models Omni Flash 1.2
+api_google_gemini_omni_flash_1_2_t2v: "One continuous 5-second 16:9 co-op co..."; models Omni Flash 1.2
+api_google_gemini_omni_flash_i2v: models Omni Flash
+api_google_gemini_omni_flash_t2v: "Ratio: 16:9; Duration: 3s; Wes Anders..."; models Omni Flash
+api_google_gemini_omni_flash_video_edit: models Omni Flash
+api_google_nano_banana2_image_edit: "Edit the image: change the man's whit..."; models Nano Banana 2 (Gemini 3.1 Flash Image)
+api_google_nano_banana2_image_edit_continuation: models Nano Banana 2 (Gemini 3.1 Flash Image)
+api_google_nano_banana2_text_to_image: "A graphic design poster with a futuri..."; models Nano Banana 2 (Gemini 3.1 Flash Image)
+api_google_nano_banana_create_turnaround_sheet: "Orthographic character sheet, full bo..."; models gemini-3-pro-image-preview
+api_grok_image_edit: "Keep the original robot design and fr..."; models grok-imagine-image
+api_grok_imagine_image_2_image_edit: "Create a vertical beauty product phot..."; models grok-imagine-image-2.0
+api_grok_imagine_image_2_t2i: "Editorial fashion photography poster ..."; models grok-imagine-image-2.0
+api_grok_imagine_image_quality_image_edit: "Cinematic portrait of a young beautif..."; models grok-imagine-image
+api_grok_imagine_image_quality_image_generation: "hyperrealistic monochrome cyberpunk a..."; models grok-imagine-image-quality
+api_grok_imagine_video_1_5: "Cinematic 4K slow video, almost stati..."; models grok-imagine-video-1.5
+api_grok_imagine_video_1_5_lite_i2v: "High-fashion editorial video, vibrant..."; models grok-imagine-video-1.5-lite
+api_grok_imagine_video_1_5_lite_t2v: "Anthropomorphic frogs huddle closely ..."; models grok-imagine-video-1.5-lite
+api_grok_reference_to_video: "Surreal video, film-level smooth came..."; models grok-imagine-video
+api_grok_text_to_image: "Cinematic portrait of a young beautif..."; models grok-imagine-image
+api_grok_video: "Cinematic dolly in on a white sci-fi ..."; models grok-imagine-video
+api_grok_video_edit: "1990s Japanese manga style, retro ani..."; models grok-imagine-video
+api_grok_video_extend: "Begin in deep space, camera slowly as..."; models grok-imagine-video
+api_happyhorse1_0_i2v: "The camera performs a slow, sweeping ..."; models happyhorse-1.0-i2v
+api_happyhorse1_0_r2v: "Video Prompt: Based on the male chara..."; models happyhorse-1.0-r2v
+api_happyhorse1_0_t2v: "A lone white horse gallops through a ..."; models happyhorse-1.0-t2v
+api_happyhorse1_0_video_edit: "replace the woman in the video with t..."; models happyhorse-1.0-video-edit
+api_happyhorse1_1_i2v: "Gentle desert wind blowing through ha..."; models happyhorse-1.1-i2v
+api_happyhorse1_1_r2v: "Base Parameter Constraints: No subtit..."; models happyhorse-1.1-r2v
+api_happyhorse1_1_t2v: "Haute couture floral fantasy editoria..."; models happyhorse-1.1-t2v
+api_happywan_i2v: "Generate a 5-second video using the i..."; models happywan
+api_happywan_r2v: "Use the storyboard as the shot list: ..."; models happywan
+api_happywan_t2v: "Generate a 5-second, 16:9 cinematic c..."; models happywan
+api_happywan_video_edit: "Replace ONLY the product. Everything ..."; models happywan
+api_happywan_video_extend: "Continue from the last frame of the s..."; models happywan
+api_heygen_video_1_i2v: "The woman from the first frame raises..."; models heygen-video-1
+api_heygen_video_1_r2v: "@Image1 stands at a plain warm grey s..."; models heygen-video-1
+api_heygen_video_1_t2v: "A woman in her late twenties in a cre..."; models heygen-video-1
+api_higgsfield_genjutsu_motion_transfer: "Recast the dancer as the snow queen f..."; models genjutsu-v1.0
+api_hunyuan3d_3_6_text_to_model: "A vintage brass diving helmet standin..."; models Hy3D 3.6: Text to Model
+api_hunyuan3d_text_to_model: "A full-body muscular barbarian warrio..."; models 3.1
+api_ideogram_p_image_t2i: models Ideogram & Pruna P-Image
+api_ideogram_v4_5_image_edit: models ideogram-4.5
+api_ideogram_v4_5_precise_image_edit: models ideogram-4.5
+api_ideogram_v4_5_t2i: "A square 1:1 magazine poster cover in..."; models ideogram-4.5
+api_ideogram_v4_6_image_edit: models ideogram-4.6
+api_ideogram_v4_6_precise_image_edit: models ideogram-4.6
+api_ideogram_v4_6_t2i: "Playful children's fashion magazine c..."; models ideogram-4.6
+api_ideogram_v4_t2i: "{ "high_level_description": "A surrea..."; models Ideogram V4
+api_kling2_6_i2v: "Visual: A dimly lit, opulent private ..."; models kling-v2-6
+api_kling2_6_t2v: "Visual: In a livehouse, bathed in blu..."; models kling-v2-6
+api_kling4_i2v: "Three shots, hard cuts on the beat. 0..."; models kling-4.0
+api_kling4_image_edit: "Keep the same person exactly: same fa..."; models Kling 4.0 Image
+api_kling4_image_t2i: "Lively street poster, square format, ..."; models Kling 4.0 Image
+api_kling4_long_image: "A tall vertical marketing landing pag..."; models Kling 4.0 Long Image
+api_kling4_r2v: "Three shots, hard cuts on the beat. F..."; models kling-4.0
+api_kling4_t2v: "Generate a 10-second, 16:9 horizontal..."; models kling-4.0
+api_kling4_video_edit: "Edit @Video1: replace the frozen lake..."; models kling-4.0
+api_kling_motion_control: "an indoor gym or studio space with gr..."; models kling-v2-6
+api_kling_motion_control3: "metallic person shadow boxing, while ..."; models kling-v3
+api_kling_o3_flf2v: "A graceful pale-haired girl in an ivo..."; models kling-v3-omni
+api_kling_o3_i2v: "Wide shot of a free‑spirited young wo..."; models kling-v3-omni
+api_kling_o3_image: "A candid, high-fashion photograph of ..."; models kling-v3-omni
+api_kling_o3_t2v: "Dynamic follow shot. A woman in a red..."; models kling-v3-omni
+api_kling_o3_video_edit: "Keep the character (the man) and the ..."; models kling-v3-omni
+api_kling_omni_edit_video: "Change the human skateboarder in [@Vi..."; models kling-video-o1
+api_kling_omni_i2v: "An indoor scene at night where the qu..."; models kling-video-o1
+api_kling_omni_image: "A poised woman tilts her chin slightl..."; models kling-image-o1
+api_kling_omni_t2v: "A professional skateboarder performs ..."; models kling-video-o1
+api_kling_omni_v2v: "Transform the dancing person into the..."; models kling-video-o1
+api_kling_v3_flf2v: "A single continuous shot, about 5 sec..."; models kling-v3
+api_kling_v3_t2i: "A man in a beige suit, white shirt, a..."; models kling-v3
+api_krea2_style_reference: "90s spaghetti western movie still, lo..."; models Krea 2 Medium
+api_krea2_t2i: "high fashion editorial close-up portr..."; models Krea 2 Medium
+api_krea3_image_edit: "Replace the green muscle car with a p..."; models Krea 3
+api_krea3_t2i: "Extreme low-angle shot of a female at..."; models Krea 3
+api_ltx2_5_flf2v: "The camera opens on a WIDE SHOT of a ..."; models LTX-2.5 (Pro)
+api_ltx2_5_i2v: "Use the provided start image as the f..."; models LTX-2.5 (Fast)
+api_ltx2_5_t2v: "CLOSE-UP: A man in a rumpled shirt st..."; models LTX-2.5 (Pro)
+api_ltx_video_compositing: "Blend the warrior into the golden gra..."; models LTX Video Compositing
+api_luma_ray3_2_video_edit: "Keep the man playing acoustic guitar ..."; models Luma Ray 3.2 Video Edit
+api_luma_ray3_3_i2v: "Monochrome black and white mechanical..."; models Luma Ray 3.2 Image to Video
+api_luma_ray3_3_t2v: "Cinematic tracking shot of a fierce y..."; models Luma Ray 3.2 Text to Video
+api_luma_uni_1_image_create: "Photorealistic minimalist side-profil..."; models uni-1
+api_luma_uni_1_image_edit: "Change the scene to an outdoor vast g..."; models uni-1-max
+api_magi2_i2v: "One continuous take, 5 seconds, no cu..."; models MAGI-2 Image to Video
+api_magi2_r2v: "@Image1 is the character - keep its g..."; models MAGI-2 Reference to Video
+api_magi2_t2v: "Photoreal street video with a flat 2D..."; models MAGI-2 Text to Video
+api_magnific_image_relight: "warm natural sunlight from upper left..."; models Magnific Image Relight
+api_magnific_image_style_transfer: "Fantasy portrait of a winged rider an..."; models Magnific Image Style Transfer
+api_magnific_image_upscale_creative: "A photo from the 1950s in New York Ci..."; models Magnific Image Upscale (Creative)
+api_meta_muse_image_image_edit: "Use the whale figure from @image1 and..."; models muse-image-1.0
+api_meta_muse_image_t2i: "A dynamic high-speed studio sports po..."; models muse-image-1.0
+api_minimax_h3_flf2v: "Use Image 1 as the first frame and Im..."; models MiniMax H3
+api_minimax_h3_image_image_edit: "Add one woman reclining across the sc..."; models MiniMax-H3-Image
+api_minimax_h3_image_t2i: "Square 1:1 street-culture poster, sho..."; models MiniMax-H3-Image
+api_minimax_h3_max_camera_control: "For the target video, at 0.00 seconds..."; models MiniMax H3 Max
+api_minimax_h3_max_flf2v: "[Segment 1] Style: dream physics, dee..."; models MiniMax H3 Max
+api_minimax_h3_max_i2v: "[Product] An all-black chunky sneaker..."; models MiniMax H3 Max
+api_minimax_h3_max_r2v: "subject_definitions: <Subject 1> is t..."; models MiniMax H3 Max
+api_minimax_h3_max_recast: "@Image1 is now the woman in the video..."; models MiniMax H3 Max
+api_minimax_h3_max_reframe: "Continue what is already behind the s..."; models MiniMax H3 Max
+api_minimax_h3_max_t2v: "[Global Lock]: High-energy music vide..."; models MiniMax H3 Max
+api_minimax_h3_max_turbo_i2v: "At 0.00 seconds, cinematic live-actio..."; models MiniMax H3 Max Turbo
+api_minimax_h3_max_turbo_t2v: "integrated_multimodal_description: [S..."; models MiniMax H3 Max Turbo
+api_minimax_h3_r2v: "Use the uploaded 9-panel storyboard i..."; models MiniMax H3
+api_minimax_h3_t2v: "Single continuous shot, 5 seconds, on..."; models MiniMax H3
+api_nano_banana_2_1_image_edit: "Change the background to dark, and re..."; models Gemini Nano Banana 2.1
+api_nano_banana_2_1_t2i: "Create an original high-fashion exper..."; models Gemini Nano Banana 2.1
+api_nano_banana_2_lite_image_edit: "NO changes to the F1 car's position, ..."; models Nano Banana 2 Lite
+api_nano_banana_2_lite_t2i: "90s vintage F1 editorial poster, extr..."; models Nano Banana 2 Lite
+api_nano_banana_pro: "Have the suit corresponding to this c..."; models gemini-3-pro-image-preview
+api_nano_banana_pro_3_image_edit: "Keep the photo unchanged. Add one hid..."; models Gemini Nano Banana 3
+api_nano_banana_pro_3_layer_split: "Split this illustration into layers. ..."; models Gemini Nano Banana 3
+api_nano_banana_pro_3_t2i: "Hyper-detailed 3D rendered scene, Cin..."; models Gemini Nano Banana 3
+api_openai_fashion_billboard_generator: models gpt-image-2.6-sunburst
+api_openai_gpt_image_25_flare_image_edit: "Keep the background environment, conc..."; models gpt-image-2.5-flare
+api_openai_gpt_image_25_flare_t2i: "1:1 square poster, an extreme close-u..."; models gpt-image-2.5-flare
+api_openai_gpt_image_25_sunburst_image_edit: "Keep head, face, body, flowers, sweat..."; models gpt-image-2.5-sunburst
+api_openai_gpt_image_25_sunburst_t2i: "1:1 square editorial fashion poster, ..."; models gpt-image-2.5-sunburst
+api_openai_gpt_image_26_flare_gif: "1990s streetwear sticker illustration..."; models gpt-image-2.6-flare
+api_openai_gpt_image_26_flare_image_edit: "Edit this photo into a high-fashion c..."; models gpt-image-2.6-flare
+api_openai_gpt_image_26_flare_t2i: "Square 1:1 neo-brutalist acid graphic..."; models gpt-image-2.6-flare
+api_openai_gpt_image_26_sunburst_image_edit: "Edit this color photo into a photorea..."; models gpt-image-2.6-sunburst
+api_openai_gpt_image_26_sunburst_t2i: "Square 1:1 neo-brutalist acid graphic..."; models gpt-image-2.6-sunburst
+api_openai_gpt_image_2_image_edit: "Analyze the visual style, layout, col..."; models gpt-image-2
+api_openai_gpt_image_2_t2i: "An extreme close-up, high-contrast po..."; models gpt-image-2
+api_openrouter_mai_image_26_flash: "ethereal fashion portrait, pastel blu..."; models mai-image-2.6-flash
+api_openrouter_mai_image_26_flash_image_edit: "The clothing presents a realistic 3D ..."; models mai-image-2.6-flash
+api_openrouter_mai_image_26_image_edit: "Refer to the lighting and scene of th..."; models mai-image-2.6
+api_openrouter_mai_image_26_t2i: "editorial adventure poster, dynamic e..."; models mai-image-2.6
+api_patina_material_extract: "chair webbing fabric"; models Patina Material Extract
+api_patina_material_i2m: "seamless tiling grey-brown brick wall..."; models Patina Material
+api_patina_material_t2m: "weathered red brick wall with pale li..."; models Patina Material
+api_pika_h3_flex_t2v: "integrated_multimodal_description: [S..."; models Pika H3 Flex Video
+api_pixverse6_i2v: "Multi-shot fashion ad, three shots, s..."; models PixVerse V6
+api_pixverse6_r2v: "Youthful streetwear ad, two shots, co..."; models PixVerse V6
+api_pixverse6_t2v: "single continuous shot, 8K CG animate..."; models PixVerse V6
+api_pixverse_i2v: "An astronaut was lying on a field ful..."; models PixVerse Image to Video
+api_pixverse_t2v: "A band of adorable toy rabbits rocks ..."; models PixVerse Text to Video
+api_pixverse_template_i2v: "put on suite"; models PixVerse Image to Video
+api_pixverse_v6_max_i2v: "The astronaut turns slowly in vacuum,..."; models PixVerse V6 Max
+api_pixverse_v6_max_t2v: "Product advertising film for a light ..."; models PixVerse V6 Max
+api_pruna_p_video_2_pro_avatar: "She speaks straight to camera with ca..."; models Pruna P-Video-2 Pro Avatar
+api_pruna_p_video_2_pro_reference: "A live-action vintage 1970s climbing ..."; models p-video-2-pro-reference
+api_pruna_p_video_i2v: "The shot starts low behind a rain-sli..."; models p-video-2
+api_pruna_p_video_t2v: "A lone lighthouse on a black basalt i..."; models p-video-2
+api_qwen3_image_edit: "The reference image is an apocalyptic..."; models qwen-image-3.0-pro
+api_qwen3_t2i: "Editorial poster design, square forma..."; models qwen-image-3.0-pro
+api_recraft_image_gen_with_color_control: "A young boy performing a dynamic skat..."; models Recraft V3 Text to Image
+api_recraft_image_gen_with_style_control: "A young boy performing a dynamic skat..."; models Recraft V3 Text to Image
+api_recraft_style_reference: "A soft-focus, painterly vintage photo..."; models Recraft V3 Text to Image
+api_recraft_v4_1_flash_t2i: "Extreme low-angle shot of a female at..."; models recraftv4_1_flash
+api_recraft_v4_1_t2i: "portrait of a young man with a short ..."; models recraftv4_1
+api_recraft_v4_style_reference: "A dramatic silhouette portrait of an ..."; models recraftv4_1
+api_recraft_v4_t2i: "Full-length stunning model in long bl..."; models recraftv4
+api_runway_aleph2_video_edit: "Change the scene to a surfing scene a..."; models Runway Aleph2 Video to Video
+api_runway_gen4_turbo_image_to_video: "A man sits alone in a dimly lit room,..."; models Runway Image to Video (Gen4 Turbo)
+api_runway_reference_to_image: "An astronaut is lying on a recliner i..."; models Runway Text to Image
+api_runway_text_to_image: "Close-up portrait of a 20-year-old No..."; models Runway Text to Image
+api_seedance2_0_flf2v: "Cinematic drone perspective shot, smo..."; models Seedance 2.0
+api_seedance2_0_flf2v_real_human: "[Style] Futuristic magical water obse..."; models Seedance 2.0
+api_seedance2_0_mini_r2v: "Shot 1: Medium close-up, three-quarte..."; models Seedance 2.0 Mini
+api_seedance2_0_mini_t2v: "[Style] Photorealistic futuristic spa..."; models Seedance 2.0 Mini
+api_seedance2_0_r2v: "fast-paced fashion showcase video, fi..."; models Seedance 2.0
+api_seedance2_0_r2v_4k: "Using the attached character as the s..."; models Seedance 2.0
+api_seedance2_0_r2v_real_human: "Use @asset_1 as a reference character..."; models Seedance 2.5
+api_seedance2_0_t2v: "[Style] Magical dreamspace couture fa..."; models Seedance 2.0
+api_seedance2_5_blockout_to_video: "## Subject Reference definitions. Use..."; models Seedance 2.5
+api_seedance2_5_draft_i2v: "A high-energy 2D flat vector animatio..."; models Seedance 2.5 Draft
+api_seedance2_5_draft_r2v: "Photoreal cinematic sci-fi action fas..."; models Seedance 2.5 Draft
+api_seedance2_5_draft_t2v: "**Cinematic rocket launch sequence, 5..."; models Seedance 2.5 Draft
+api_seedance2_5_flf2v: "The input images are the first and la..."; models Seedance 2.5
+api_seedance2_5_i2v_1080p: "Epic cinematic hard sci-fi one-take s..."; models Seedance 2.5
+api_seedance2_5_r2v: "The crimson marble Medusa statue come..."; models Seedance 2.5
+api_seedance2_5_t2v: "Classic western comedy, live-action, ..."; models Seedance 2.5
+api_seedance2_5_t2v_1080p: "1990s American courtroom drama scene,..."; models Seedance 2.5
+api_seedance2_5_video_editing: "Transform the input video to clay sty..."; models Seedance 2.5
+api_seedance2_5_video_extend: "Continuing from the previous shot, li..."; models Seedance 2.5
+api_sync_so_talking_image: "Close-up beauty ad. She holds the Ber..."; models sync-3
+api_tencent_hy_image_3_5_preview_image_edit: "Take the attached motorcycle as the d..."; models hy-image-3.5-preview
+api_tencent_hy_image_3_5_preview_t2i: "Create a black-and-blue acid-style gr..."; models hy-image-3.5-preview
+api_topaz_image_enhance: models Reimagine
+api_topaz_image_enhance_bloom2: models Bloom 2
+api_veed_fabric_h3: "She looks into the camera and keeps t..."; models VEED Fabric H3
+api_vidu_image_to_video: "A sleek leopard explodes into a full-..."; models viduq1
+api_vidu_q2_flf2v: "A cinematic sequence opens with an ex..."; models viduq2-pro-fast
+api_vidu_q2_i2v: "The bear takes a slow, appreciative s..."; models viduq2-pro-fast
+api_vidu_q2_r2v: "@a(red-haired woman in elegant attire..."; models viduq2
+api_vidu_q2_t2v: "An elderly woman receives an unexpect..."; models viduq2
+api_vidu_q3_image_to_video: "Shot 1 (0-2s): Boy turns alarmed, sho..."; models viduq3-pro
+api_vidu_q3_text_to_video: "Urban street chase, night, neon refle..."; models viduq3-pro
+api_vidu_q4_preview_i2v: "5-second image-to-video luxury fashio..."; models Vidu Q4 Preview
+api_vidu_q4_preview_r2v: "5-second stylish 3D cartoon using bot..."; models Vidu Q4 Preview
+api_vidu_reference_to_video: "In a strange alien desert scene, a fu..."; models viduq1
+api_vidu_start_end_to_video: "The shot starts with a close-up of th..."; models viduq1
+api_vidu_text_to_video: "A snowboarder completes a difficult a..."; models viduq1
+api_vidu_video_extension: models viduq2-pro
+api_wan2_6_i2v: "A cinematic low-angle tracking shot f..."; models wan2.6-i2v
+api_wan2_6_t2v: "Edge light, side light, soft light, m..."; models wan2.6-t2v
+api_wan2_7_i2v: "Starting from the front view, the cam..."; models wan2.7-i2v
+api_wan2_7_r2v: "Steadicam tracking shot from the side..."; models wan2.7-r2v
+api_wan2_7_t2v: "Golden hour backlight, close-up. A fl..."; models wan2.7-t2v
+api_wan2_7_video_edit: "Replace the two elderly men with the ..."; models wan2.7-videoedit
+api_wan3_0_i2v: "Generate a 5-second, 16:9 video using..."; models wan3.0-video
+api_wan3_0_r2v: "Generate a 5-second, 16:9 street danc..."; models wan3.0-video
+api_wan3_0_t2v: "Generate a 5-second, 16:9 ultra-wides..."; models wan3.0-video
+api_wan_image_to_video: "A cinematic, over-the-shoulder shot o..."; models wan2.5-i2v-preview
+api_wan_r2v: "Shot 1: Extreme close-up of Character..."; models wan2.6-r2v
+api_wan_text_to_image: "Backlighting, medium shot, sunset, so..."; models wan2.5-t2i-preview
+api_wan_text_to_video: "In a dimly lit room, the detective si..."; models wan2.5-t2v-preview
+basic_switch_node: "Pixel art style, retro, a 27 year old..."; models z_image_turbo_bf16; loras pixel_art_style_z_image_turbo:1; passes 4/1/-/res_multistep/simple/1; seed 12673005598788
+flux1_dev_uso_reference_image_gen: "A European girl with a heartfelt smil..."; models flux1-dev-fp8; loras uso-flux1-dit-lora-v1:1; passes 20/1/3.5/euler/simple/1; seed 1058487910949722
+flux1_krea_dev: "Highly realistic portrait of a Nordic..."; models flux1-krea-dev_fp8_scaled; passes 20/1/-/euler/simple/1; seed 0
+flux_canny_model_example: "A vibrant red ladybug rests on a bloo..."; models flux1-canny-dev; passes 20/1/30/euler/normal/1; seed 1125476660951871
+flux_depth_lora_example: "A cute ghost-shaped desktop ornament,..."; models flux1-dev-fp8; loras flux1-depth-dev-lora:1; passes 20/1/10/euler/normal/1; seed 229472716717627
+flux_dev_checkpoint_example: "Beautiful photography of a gorgeous-h..."; models flux1-dev; passes 20/1/-/euler/simple/1; seed 53943644181156
+flux_dev_full_text_to_image: "A fairy tale scene of a young girl wi..."; models flux1-dev; passes 20/1/-/euler/simple/1; seed 0
+flux_fill_inpaint_example: "anime girl with massive fennec ears b..."; models flux1-fill-dev; passes 20/1/30/euler/normal/1; seed 190664687740330
+flux_fill_outpaint_example: "beautiful scenery"; models flux1-fill-dev; passes 20/1/30/euler/normal/1; seed 164211176398261
+flux_kontext_dev_basic: "Using this elegant style, create a po..."; models flux1-dev-kontext_fp8_scaled; passes 20/1/2.5/euler/simple/1; seed 169405236028824
+flux_redux_model_example: "A girl is walking in the natural wild..."; models flux1-dev; passes 20/-/3.5/euler/simple/1; seed 1006963725794704
+flux_schnell: "a bottle with a beautiful rainbow gal..."; models flux1-schnell-fp8; passes 4/1/-/euler/simple/1; seed 173805153958730
+flux_schnell_full_text_to_image: "Create a 3D - styled image: A cute, r..."; models flux1-schnell; passes 4/1/3.5/euler/simple/1; seed 167447334682596
+hidream_e1_1: "Change the image to let the girl’s ha..."; models hidream_e1_1_bf16; passes 20/-/-/euler/simple/1; seed 567500569211369
+hidream_e1_full: "Let the girl put on the VR glasses fu..."; models hidream_e1_full_bf16; passes 28/-/-/euler/normal/1; seed 705826023365990
+hidream_i1_dev: "A photograph of an albino woman with ..."; models hidream_i1_dev_fp8; passes 28/1/-/lcm/normal/1; seed 426270906276990
+hidream_i1_fast: "A lo-fi, grungy wide shot of a ragged..."; models hidream_i1_fast_fp8; passes 16/1/-/lcm/normal/1; seed 833271177511441
+hidream_i1_full: "A lo-fi, grungy wide shot of a ragged..."; models hidream_i1_full_fp8; passes 50/5/-/uni_pc/simple/1; seed 647719102242276
+hunyuan_video_text_to_video: "anime style anime girl with massive f..."; models hunyuan_video_t2v_720p_bf16; passes 20/-/6/euler/simple/1; seed 1
+image-qwen_image_edit_2511_lora_inflation: "inflate the man"; models qwen_image_edit_2511_bf16; loras Qwen_Image_Edit_2511-SYSTMS_INFL8:1; passes 40/4/-/euler/simple/1; seed 1123448499955428
+image_anima_base_v1: "Anime monochrome cyberpunk front port..."; models anima-base-v1.0; passes 30/4/-/euler/simple/1; seed 755918130909406
+image_anima_lllite_any_control_to_image: "Vertical symmetrical bust portrait, y..."; models anima-base-v1.0; passes 30/4/-/euler/simple/1; seed 1986030987480
+image_anima_lllite_depth_control_to_image: "front view perspective, cozy sunlit l..."; models anima-base-v1.0; passes 30/4/-/euler/simple/1; seed 520254185749746
+image_anima_lllite_image_inpainting: "girl with red eyes"; models anima-base-v1.0; loras anima-turbo-lora-v0.2:1; passes 8/1/-/euler/simple/1; seed 1376514088921
+image_anima_preview: "masterpiece, best quality, score_7, s..."; models anima-preview3-base; passes 30/4/-/er_sde/simple/1; seed 875817230929465
+image_boogu_image_0_1_edit: "remove the hat"; models boogu_image_edit_fp8_scaled; passes 25/3.5/-/dpmpp_2m/simple/1; seed 22
+image_boogu_image_0_1_edit_int8: "Keep the character unchanged, replace..."; models boogu_image_edit_int8_convrot; passes 25/3.5/-/dpmpp_2m/simple/1; seed 22
+image_boogu_image_0_1_turbo_t2i: "Abstract close-up portrait of a young..."; models boogu_image_turbo_fp8_scaled; passes 4/1/-/lcm/sgm_uniform/1; seed 896977722960984
+image_chroma1_radiance_text_to_image: "Hyperrealistic macro photograph of a ..."; models chroma-radiance-x0; passes 30/3.5/-/euler/-/-; seed 883855055680159
+image_chroma_text_to_image: "This is a nature documentary close-up..."; models Chroma1-HD-fp8mixed; passes 26/3.5/-/euler/beta/1; seed 68346347456896
+image_chrono_edit_14B: "A bottle of facial cleansing foam and..."; models chrono_edit_14B_fp16; passes 20/4/-/uni_pc/simple/1; seed 164026091171544
+image_ernie_image: models ernie-image; passes 20/4/-/euler/simple/1; seed 182596410725960
+image_ernie_image_turbo: models ernie-image-turbo; passes 8/1/-/euler/simple/1; seed 423299999918804
+image_fibo2_edit_dev_pe: models fibo2_dev_int8_convrot; passes 50/5/-/euler/simple/1; seed 1234
+image_fibo2_edit_turbo_pe: models fibo2_edit_turbo_int8_convrot; passes 4/1/-/euler/simple/1; seed 1234
+image_firered_image_edit1_1: "A young woman in a layered, ethereal ..."; models FireRed-Image-Edit-1.1-transformer; passes 40/4/-/euler/simple/1; seed 43
+image_flux2: "The woman is wearing a small pale yel..."; models flux2_dev_fp8mixed; passes 20/-/4/euler/-/-; seed 342971778941390
+image_flux2_fp8: "Apply the design from Reference Image..."; models flux2_dev_fp8mixed; passes 20/-/4/euler/-/-; seed 315616751694460
+image_flux2_klein_9b_kv_image_edit: "Have the man in Figure 1 put on the c..."; models flux-2-klein-9b-kv-fp8; passes 4/1/-/euler/-/-; seed 720512742793301
+image_flux2_klein_image_edit_4b_base: "Change the background to a cozy, soft..."; models flux-2-klein-base-4b-fp8; passes 20/5/-/euler/-/-; seed 1111443136920027
+image_flux2_klein_image_edit_4b_distilled: "Change the bag color to blue."; models flux-2-klein-4b-fp8; passes 4/1/-/euler/-/-; seed 43301611940728
+image_flux2_klein_image_edit_9b_base: "Change the camera angle to a first-pe..."; models flux-2-klein-base-9b-fp8; passes 20/5/-/euler/-/-; seed 192774551144773
+image_flux2_klein_image_edit_9b_distilled: "Replace the background with a quiet c..."; models flux-2-klein-9b-fp8; passes 4/1/-/euler/-/-; seed 26416064315367
+image_flux2_klein_text_to_image: "A hedgehog wearing a tiny party hat s..."; models flux-2-klein-base-4b; passes 20/5/-/euler/-/-; seed 0
+image_flux2_text_to_image: "high fashion, vintage couture, street..."; models flux2_dev_fp8mixed; passes 20/-/4/euler/-/-; seed 1027111520328378
+image_flux2_text_to_image_9b: "A vintage motorcycle parked in front ..."; models flux-2-klein-base-9b-fp8; passes 20/5/-/euler/-/-; seed 145965955694731
+image_flux3_klein_distilled_image_edit: models flux3-image-klein-int8-convrot; passes 16/1/-/euler/simple/1; seed 563228241303057
+image_flux3_klein_distilled_t2i: models flux3-image-klein-int8-convrot; passes 16/1/-/euler/simple/1; seed 605452029419059
+image_flux3_klein_image_edit: models flux3-image-klein-base-int8-convrot; passes 50/1/-/euler/simple/1; seed 341993890347040
+image_flux3_klein_t2i: models flux3-image-klein-base-int8-convrot; passes 50/3.5/-/euler/simple/1; seed 758781618552631
+image_hidream_o1: "Graceful female skincare shot, light ..."; models hidream_o1_image_bf16; passes 40/5/-/dpmpp_2m_sde_gpu/normal/1; seed 493576922569549
+image_hidream_o1_dev: "Transform the background into a rainy..."; models hidream_o1_image_dev_fp8_scaled; passes 28/1/-/-/normal/1; seed 270186383729385
+image_ideogram4_t2i: "{ "high_level_description": "A surrea..."; models ideogram4_fp8_scaled; passes -/7/-/euler/-/-; seed 885894517601261
+image_ideogram4_t2i_int8: "{"aspect_ratio":"1:1","high_level_des..."; models ideogram4_int8_convrot; passes -/7/-/euler/-/-; seed 71584314815009
+image_ideogram_4_6_image_edit: models ideogram_4.6_int8_convrot; passes 12/-/-/euler/-/-; seed 42
+image_ideogram_4_6_text_to_image: models ideogram_4.6_int8_convrot; passes 12/-/-/euler/-/-; seed 42
+image_joyai_image_edit: "Change the background to a glacial sc..."; models joyai_image_edit_int8_convrot; passes 40/4/-/euler/normal/1; seed 42
+image_kandinsky5_t2i: "A three-quarter side profile shot cap..."; models kandinsky5lite_t2i; passes 50/3.5/-/euler/simple/1; seed 297935044336751
+image_krea2_turbo_int8_image_style_reference: "a white yeti with horns reading a boo..."; models krea2_turbo_int8_convrot; loras krea2_style_reference:1; passes 8/1/-/euler/simple/1; seed 251161685108094
+image_krea2_turbo_t2i: models krea2_turbo_fp8_scaled; passes 8/1/-/euler/simple/1; seed 594361197674106
+image_krea2_turbo_t2i_int8: models krea2_turbo_int8_convrot; passes 8/1/-/euler/simple/1; seed 45862206397178
+image_lens_t2i: "A cluster of wild cosmos flowers sway..."; models lens_bf16; passes 20/5/-/euler/simple/1; seed 199454112061500
+image_lens_turbo_t2i: "A stylish vintage Porsche driving thr..."; models lens_turbo_bf16; passes 4/1/-/euler/simple/1; seed 455122126103069
+image_longcat_image_edit: "Change the scene to a time when it is..."; models longcat_image_edit_bf16; passes 50/4.5/4.5/euler/simple/1; seed 43
+image_longcat_text_to_image: "High-fashion portrait of a man with a..."; models longcat_image_bf16; passes 20/4/4/euler/simple/1; seed 284089112874294
+image_lotus_depth_v1_1: models lotus-depth-d-v1-1; passes 1/-/-/euler/normal/1
+image_mage_flow_edit_int8: "Keep the woman, pose, pink dress, cha..."; models mage_flow_edit_int8_convrot; passes 30/5/-/euler/simple/1; seed 1088076636138798
+image_mage_flow_edit_turbo_int8: "Remove all hot air balloons"; models mage_flow_edit_turbo_int8_convrot; passes 4/1/-/euler/simple/1; seed 478849483548042
+image_mage_flow_t2i_int8: "Analog film photograph, wide landscap..."; models mage_flow_int8_convrot; passes 30/5/-/euler/simple/1; seed 499442600682718
+image_mage_flow_turbo_t2i_int8: "Vintage analogue film photograph, a s..."; models mage_flow_turbo_int8_convrot; passes 4/1/-/euler/simple/1; seed 151355717311033
+image_marigold_v2_albedo_estimation: models qwen_image_edit_2509_int8_convrot; loras marigold_v2_albedo:1; passes 1/-/-/euler/-/-
+image_marigold_v2_depth_estimation: models qwen_image_edit_2509_int8_convrot; loras marigold_v2_depth_log_stage2:1; passes 1/-/-/euler/-/-
+image_marigold_v2_surface_normal_estimation: models qwen_image_edit_2509_int8_convrot; loras marigold_v2_normals:1; passes 1/-/-/euler/-/-
+image_ming_image_01_design_image_edit: models ming_image_0.2_design_int8_convrot; passes 12/-/-/-/simple/1; seed 247081603831298
+image_ming_image_01_design_t2i: models ming_image_0.2_design_int8_convrot; passes 12/-/-/euler/simple/1; seed 43
+image_minimax_h3_image_character_swap: "Swap the human in <Picture 1> with hu..."; models minimax_h3_image_pruned_int8_convrot; loras h3_image_character_swap_v1:1; passes 6/1/-/euler/simple/1; seed 142232601287349
+image_minimax_h3_image_edit: models minimax_h3_image_pruned_int8_convrot; passes 6/1/-/euler/simple/1; seed 422033620208127
+image_minimax_h3_image_t2i: models minimax_h3_image_pruned_int8_convrot; passes 6/1/-/euler/simple/1; seed 42
+image_minimax_h3_t2i: "Epic sci-fi concept art, extreme low-..."; models minimax_h3_fl2va_pruned_int8_convrot; passes 30/-/-/res_multistep/simple/1; seed 697447143149280
+image_moss_image_base_t2i: models moss_image_base_int8_convrot; passes 25/2.5/-/er_sde/simple/1; seed 673347510569297
+image_moss_image_base_t2i_bboxes: models moss_image_base_int8_convrot; passes 25/2.5/-/er_sde/simple/1; seed 246188418917220
+image_moss_image_color_depth_control: "a photograph of a woman in the night ..."; models moss_image_sft_int8_convrot; loras moss_image_color_depth_control:1; passes 25/3/-/-/simple/1; seed 1099957152091484
+image_moss_image_edit: "Change only the pink floral blazer to..."; models moss_image_sft_int8_convrot; loras moss_image_edit_lora_rank_64_bf16:1; passes 30/4/-/euler/normal/1; seed 42
+image_moss_image_t2i: models moss_image_sft_int8_convrot; passes 25/2.5/-/er_sde/simple/1; seed 571710880652220
+image_moss_image_t2i_bboxes: models moss_image_sft_int8_convrot; passes 25/2.5/-/er_sde/simple/1; seed 571710880652220
+image_netayume_lumina_t2i: "You are an assistant designed to gene..."; models NetaYumev35_pretrained_all_in_one; passes 30/4/-/res_multistep/simple/1; seed 0
+image_newbieimage_exp0_1-t2i: models NewBie-Image-Exp0.1-bf16; passes 20/5.5/-/res_multistep/simple/1; seed 27582042565232
+image_omnigen2_image_edit: "Transform character into crystal mate..."; models omnigen2_fp16; passes 20/-/-/euler/simple/1; seed 441693270797774
+image_omnigen2_t2i: "A cat with a crown lounging on a velv..."; models omnigen2_fp16; passes 20/-/-/euler/simple/1; seed 375248071721913
+image_ovis_text_to_image: "Child lying on bed with balloons, str..."; models ovis_image_bf16; passes 20/5/-/euler/simple/1; seed 775709856082329
+image_p_h3_image_edit: models minimax_h3_fl2va_pruned_int8_convrot; loras p-image-oss_lora_bf16:1; passes 8/-/-/er_sde/-/-; seed 691899913323484
+image_p_h3_t2i: models minimax_h3_fl2va_pruned_int8_convrot; loras p-image-oss_lora_bf16:1; passes 8/-/-/er_sde/-/-; seed 573653164445910
+image_pixeldit_t2i: "A surreal architectural scene featuri..."; models pixeldit_1300m_1024px_bf16; passes 30/4/-/er_sde/simple/1; seed 59233627785266
+image_qwen_Image_2512: "Urban alleyway at dusk. Tall, statues..."; models qwen_image_2512_fp8_e4m3fn; passes 50/4/-/euler/simple/1; seed 464857551335368
+image_qwen_Image_2512_controlnet: "A woman with curly hair, wearing oran..."; models qwen_image_2512_fp8_e4m3fn; passes 50/4/-/euler/simple/1; seed 985578626029454
+image_qwen_image: ""A vibrant, warm neon-lit street scen..."; models qwen_image_fp8_e4m3fn; passes 20/4/-/euler/simple/1; seed 50347169638278
+image_qwen_image_2512_with_2steps_lora: "High-contrast black and white fashion..."; models qwen_image_2512_fp8_e4m3fn; loras Wuli-Qwen-Image-2512-Turbo-LoRA-2steps-V1.0-bf16:1; passes 2/1/-/euler/simple/1; seed 318036859179089
+image_qwen_image_2_1_background_removal: "Remove the background, and output a P..."; models qwen_image_2.1_int8_convrot; passes 25/1/-/euler/simple/1; seed 733114857276099
+image_qwen_image_2_1_image_edit: "Replace costumes for the character"; models qwen_image_2.1_int8_convrot; passes 25/1/-/euler/simple/1; seed 891836227295375
+image_qwen_image_2_1_t2i: "Greyscale fashion editorial portrait ..."; models qwen_image_2.1_int8_convrot; passes 25/1/-/euler/simple/1; seed 447606998181262
+image_qwen_image_2_1_turbo_image_edit: "Relight the scene as a clear moonlit ..."; models qwen_image_2.1_turbo_int8_convrot; passes 8/1/-/euler/-/-; seed 891836227295375
+image_qwen_image_2_1_turbo_t2i: "Underground techno event poster: blac..."; models qwen_image_2.1_turbo_int8_convrot; passes 8/1/-/euler/-/-; seed 531123706903762
+image_qwen_image_controlnet_patch: "Conceptual makeup, a fairy girl with ..."; models qwen_image_fp8_e4m3fn; passes 20/2.5/-/euler/simple/1; seed 91832422759220
+image_qwen_image_edit: "Remove all UI text elements from the ..."; models qwen_image_edit_fp8_e4m3fn; passes 20/2.5/-/euler/simple/1; seed 344147753686358
+image_qwen_image_edit_2509: "Replace the cat with a dalmatian, kee..."; models qwen_image_edit_2509_fp8_e4m3fn; loras Qwen-Image-Edit-2509-Lightning-4steps-V1.0-bf16:1; passes 4/1/-/euler/simple/1; seed 362225868152841
+image_qwen_image_edit_2509_relight: "重新照明, relight the image using twiligh..."; models qwen_image_edit_2509_fp8_e4m3fn; loras Qwen-Image-Edit-2509-Lightning-4steps-V1.0-bf16:1, Qwen-Image-Edit-2509-Relight:1; passes 4/1/-/euler/simple/1; seed 1118877715456453
+image_qwen_image_edit_2511: "Change the furniture leather differen..."; models qwen_image_edit_2511_fp8mixed; passes 40/4/-/euler/simple/1; seed 677909188488042
+image_qwen_image_edit_2511_int8: "Convert this image to pop art poster ..."; models qwen_image_edit_2511_int8_convrot; passes 40/4/-/euler/simple/1; seed 1119496583977398
+image_qwen_image_instantx_controlnet: "Post-apocalyptic style clothing, long..."; models qwen_image_fp8_e4m3fn; loras Qwen-Image-Lightning-4steps-V1.0:1; passes 4/1/-/euler/simple/1; seed 498544006715206
+image_qwen_image_instantx_inpainting_controlnet: "The Queen, on a throne, surrounded by..."; models qwen_image_fp8_e4m3fn; passes 20/2.5/-/euler/simple/1; seed 134554158057228
+image_qwen_image_layered: "A cinematic medium shot of a beautifu..."; models qwen_image_layered_bf16; passes 20/2.5/-/euler/simple/1; seed 331728509923362
+image_qwen_image_layered_control: "guitar"; models qwen_image_layered_control_bf16; passes 20/2.5/-/euler/simple/1; seed 657641993490688
+image_qwen_image_union_control_lora: "Extreme close-up shot, realistic digi..."; models qwen_image_fp8_e4m3fn; loras qwen_image_union_diffsynth_lora:1; passes 20/2.5/-/euler/simple/1; seed 761977315566722
+image_sdxl_simple: "a giant classical marble statue stand..."; models sd_xl_base_1.0; passes 25/7/-/dpmpp_2m/karras/1; seed 812045847300606
+image_to_video_wan: "a cute anime girl with massive fennec..."; models wan2.1_i2v_480p_14B_fp16; passes 20/6/-/uni_pc/simple/1; seed 987948718394761
+image_z_image: "A fashion photography work full of su..."; models z_image_bf16; passes 25/4/-/res_multistep/simple/1; seed 677498465340151
+image_z_image_int8: "Surreal double exposure portrait, sem..."; models z_image_int8_convrot; passes 25/4/-/res_multistep/simple/1; seed 677498465340151
+image_z_image_turbo: "Latina female with thick wavy hair, h..."; models z_image_turbo_bf16; passes 8/1/-/res_multistep/simple/1; seed 0
+image_z_image_turbo_fun_union_controlnet: "Realistic photo, close-up of a latina..."; models z_image_turbo_bf16; passes 8/1/-/res_multistep/simple/1; seed 729703840979498
+image_z_image_turbo_int8: "Dramatic black and white high fashion..."; models z_image_turbo_int8_convrot; passes 8/1/-/res_multistep/simple/1; seed 121725701057393
+ltxv_image_to_video: "A red fox moving gracefully, its russ..."; models ltx-video-2b-v0.9.5; passes 30/3/-/euler/-/-; seed 712395695050634
+ltxv_text_to_video: "A woman with long brown hair and ligh..."; models ltx-video-2b-v0.9; passes 30/3/-/euler/-/-; seed 497797676867141
+sd3.5_large_blur: "crystal butterfly above the sea, whit..."; models sd3.5_large_fp8_scaled; passes 30/4/-/euler/simple/1; seed 268264726798396
+sd3.5_large_canny_controlnet_example: "crystal pink dragon on a blue mystery..."; models sd3.5_large_fp8_scaled; passes 32/4.5/-/euler/simple/1; seed 840657187058661
+sd3.5_large_depth: "A cute, plush - like light green baby..."; models sd3.5_large_fp8_scaled; passes 20/8/-/euler/normal/1; seed 1020711502084247
+sd3.5_simple_example: "a bottle with a pink and red galaxy i..."; models sd3.5_large_fp8_scaled; passes 20/4.01/-/euler/sgm_uniform/1; seed 585483408983215
+sdxl_refiner_prompt_example: "daytime sky nature dark blue galaxy b..."; models sd_xl_base_1.0, sd_xl_refiner_1.0; passes 25/8/-/euler/normal/- > 25/8/-/euler/normal/-; seed 6767725640732
+sdxl_revision_text_prompts: "car, city, anime style"; models sd_xl_base_1.0; passes 26/8/-/dpmpp_3m_sde_gpu/exponential/1; seed 900749379955168
+sdxl_simple_example: "evening sunset scenery blue sky natur..."; models sd_xl_base_1.0, sd_xl_refiner_1.0; passes 25/8/-/euler/normal/- > 25/8/-/euler/normal/-; seed 721897303308196
+sdxlturbo_example: "beautiful landscape scenery glass bot..."; models sd_xl_turbo_1.0_fp16; passes 1/1/-/euler_ancestral/-/1; seed 0
+template-multistyle-magazine-cover-nanobananapro: models gemini-3-pro-image-preview
+template-recraft_create_style: "extreme wide shot of an grand colosse..."; models Recraft V3 Text to Image
+template_character_portrait_relighting: models Nano Banana 2 (Gemini 3.1 Flash Image)
+template_contact_sheet-step_1.app: "Generate a fashion editorial photosho..."; models gemini-3-pro-image-preview
+template_contact_sheet-step_3.app: models kling-v3
+template_eric_seedance_5_subject_and_outfit_combine: models seedream 5.0 lite
+template_eric_thumbnail_generator: "how to feed dogs"; models Nano Banana 2 (Gemini 3.1 Flash Image)
+template_image_speech_to_video: models ltx-2.3-22b-dev-fp8; loras ltx-2.3-22b-distilled-lora-384:0.5, ltx-2.3-id-lora-talkvid-3k:1; passes 8/1/-/euler_ancestral_cfg_pp/-/- > 3/1/-/euler/-/-; seed 3333
+template_ltx2_3_ic_lora_ingredients: "### Reference Sheet Description **Top..."; models ltx-2.3-22b-distilled-fp8; loras ltx-2.3-22b-ic-lora-ingredients-0.9:1; passes 8/1/-/euler_ancestral/linear_quadratic/1; seed 288370150520961
+template_ltx2_3_style_transition: "The red hair wizard girl looks up as ..."; models ltx-2.3-22b-distilled-fp8; loras ltx2.3-transition:1; passes 8/1/-/-/-/-; seed 767871932424233
+template_product_placement: models kling-v3
+template_qwen_Image_2512_360_lora: "equirectangular 360 image, A spacious..."; models qwen_image_2512_fp8_e4m3fn; loras qwen-360-diffusion-2512-int8-bf16-v2:1; passes 50/4/-/euler/simple/1; seed 662848447520565
+template_qwen_image_edit_2511_systms_action: "action the scene"; models qwen_image_edit_2511_bf16; loras QWEN_EDIT_ACTION_V1:1, Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16:1; passes 4/1/-/euler/simple/1; seed 314630365089879
+template_qwen_image_illustration_lora: "a girl with short hair in a bomber ja..."; models qwen_image_fp8_e4m3fn; loras illustration-1.0-qwen-image:1; passes 45/3.5/-/euler/simple/1; seed 1124798614324697
+template_qwen_multiangle.app: models qwen_image_edit_2511_int8_convrot; loras qwen-image-edit-2511-multiple-angles-lora:1, Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16:1; passes 4/1/-/euler/simple/1; seed 281553052619924
+template_seedance_2_0_plus_llm_prompt_helper: models Seedance 2.0
+template_sferro21_product_ad.app: "Have the male character wearing this ..."; models gemini-3-pro-image-preview
+template_sirolim_image_script_video: models kling-v3-omni
+template_sugar_coated_gummy_style_qwen: "cat,sugar-coated sour gummy candy sty..."; models qwen_image_fp8_e4m3fn; loras gummycandy_qwen:1; passes 25/3/-/euler/simple/1; seed 671299924443981
+templates-1_click_multiple_character_angles-v1.0: models qwen_image_edit_2511_bf16; loras qwen-image-edit-2511-multiple-angles-lora:1, Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16:1; passes 4/1/-/euler/simple/1
+templates-1_click_multiple_scene_angles-v1.0: models qwen_image_edit_2509_fp8_e4m3fn; loras Qwen-Image-Edit-2509-Lightning-4steps-V1.0-bf16:1, Qwen-Edit-2509-Multiple-angles:1; passes 4/1/-/euler/simple/1
+templates-1_input-multiple_styles_prompt.app: models grok-imagine-image
+templates-6-key-frames: models wan2.2_i2v_high_noise_14B_fp8_scaled, wan2.2_i2v_low_noise_14B_fp8_scaled; loras wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise:1, wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise:1; passes 4/1/-/euler/simple/- > 4/1/-/euler/simple/-; seed 106238756028535
+templates-all_in_one-image_edit_models: "Change the style to anime, maintain i..."
+templates-assemble_dieline: "Assemble the dieline into a perfectly..."; models gemini-3-pro-image-preview
+templates-character_sheet: models gemini-3-pro-image-preview
+templates-color_illustration: "Color this image"; models gemini-3-pro-image-preview
+templates-image_to_real: "change image 1 to realistic photograph"; models qwen_image_edit_2509_fp8_e4m3fn; loras Qwen-Image-Edit-2509-Anything2RealAlpha:1, Qwen-Image-Edit-2509-Lightning-8steps-V1.0-bf16:1; passes 8/1/-/euler/beta/1; seed 27584544029937
+templates-photo_to_product_vid: "Professional studio product photograp..."; models seedream-4-5-251128
+templates-portrait_light_migration: "参考色调，移除图1原有的光照并参考图2的光照和色调对图1重新照明, mai..."; models qwen_image_edit_2509_fp8_e4m3fn; loras Qwen-Image-Edit-2509-Light-Migration:1; passes 20/4/-/euler/simple/1; seed 919727647002936
+templates-product_ad-v2.0: models gemini-3-pro-image-preview
+templates-product_scene_relight: models seedream-4-5-251128
+templates-subject_holding_product.app: "The subject from image 1 is holding t..."; models gemini-3-pro-image-preview
+templates-subject_product_swap.app: "Swap the product the subject is holdi..."; models gemini-3-pro-image-preview
+templates_3d_match_game_art_style.app: "strictly preserve the composition and..."; models gemini-3-pro-image-preview
+templates_doc_workbox_poster_recreator: "You are a master poster designer. Ref..."; models Nano Banana 2 (Gemini 3.1 Flash Image)
+templates_mjm_image_to_3d: models Nano Banana 2 (Gemini 3.1 Flash Image)
+templates_mjm_looped_restyler: models wan2.2_i2v_high_noise_14B_fp8_scaled, wan2.2_i2v_low_noise_14B_fp8_scaled; loras wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise:1, wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise:1; passes 4/1/-/euler/simple/- > 4/1/-/euler/simple/-
+templates_rob_portrait_light_migration.app: "参考色调，移除图1原有的光照并参考图2的光照和色调对图1重新照明"; models qwen_image_edit_2509_fp8_e4m3fn; loras Qwen-Image-Edit-2509-Light-Migration:1; passes 20/4/-/euler/simple/1; seed 67733640390271
+text_to_video_wan: "a fox moving quickly in a beautiful w..."; models wan2.1_t2v_1.3B_fp16; passes 30/6/-/uni_pc/simple/1; seed 82628696717253
+txt_to_image_to_video: models svd_xt; passes 20/2.5/-/euler/karras/1; seed 237514639057514
+utility-topaz_landscape_upscaler: models Reimagine
+utility_nanobanana_pro_ai_image_fix: "upscale this image. refine details. p..."; models gemini-3-pro-image-preview
+utility_nanobanana_pro_illustration_upscale: "upscale this. refine details. preserv..."; models gemini-3-pro-image-preview
+utility_nanobanana_pro_product_upscale: "upscale this image. refine details. p..."; models gemini-3-pro-image-preview
+utility_pid_latent_upscale_dit: "A cinematic shot of a solitary figure..."; models pid_flux1_1024_to_4096_4step_bf16; passes 4/1/-/lcm/simple/1; seed 3
+utility_relayvsr_video_x2_upscale: models relayvsr_x2_lightx2v_int8_convrot; passes 1/1/-/euler/simple/1; seed 42
+utility_relayvsr_video_x4_upscale: models relayvsr_x4_int8_convrot; passes 1/1/-/euler/simple/1; seed 184958125111612
+utility_seedvr2_3b_int8_upscale_image: models seedvr2_3b_int8_convrot; passes 1/1/-/euler/simple/1; seed 959948902156062
+utility_seedvr2_3b_int8_upscale_video: models seedvr2_3b_int8_convrot; passes 1/1/-/euler/simple/1; seed 959948902156062
+utility_seedvr2_7b_int8_upscale_image: models seedvr2_7b_int8_convrot; passes 1/1/-/euler/simple/1; seed 959948902156062
+utility_topaz_illustration_upscale: models Reimagine
+utility_void_video_inpainting: "Skateboard sliding down the snowy mou..."; passes 30/6/-/-/simple/1
+utility_z_image_turbo_2k_upscaler.app: "masterpiece, 8k"; models z_image_turbo_bf16; passes 5/1/-/dpmpp_2m_sde/beta/0.33; seed 824287194145573
+video_bernini_r_image_editing: models wan2.2_bernini_r_high_noise_fp8_scaled, wan2.2_bernini_r_low_noise_fp8_scaled; loras lightx2v_T2V_14B_cfg_step_distill_v2_lora_rank64_bf16:3, lightx2v_T2V_14B_cfg_step_distill_v2_lora_rank64_bf16:1.5; passes 6/1/-/res_multistep/simple/1 > 6/1/-/res_multistep/simple/1; seed 283365432432581
+video_bernini_r_video_editing: models wan2.2_bernini_r_high_noise_fp8_scaled, wan2.2_bernini_r_low_noise_fp8_scaled; loras lightx2v_T2V_14B_cfg_step_distill_v2_lora_rank64_bf16:3, lightx2v_T2V_14B_cfg_step_distill_v2_lora_rank64_bf16:1.5; passes 6/1/-/res_multistep/simple/1 > 6/1/-/res_multistep/simple/1; seed 852303761886160
+video_capybara_v0_1_image_to_video: "A vibrant, sunny video scene: a young..."; models capybara_v0.1; passes 20/6/-/euler/simple/1; seed 663555858763862
+video_capybara_v0_1_video_edit: "Change the ocean background in the vi..."; models capybara_v0.1; passes 20/6/-/euler/simple/1; seed 908966882718651
+video_causal_forcing_i2v: "A blonde girl rides a white wolf runn..."; models causal_forcing-framewise; passes 4/1/-/-/simple/1; seed 483145124184881
+video_fasth3_ominiref_r2v: "subject_definitions: <Subject 1> is t..."; models fasth3_omniref_8step_pruned_int8_convrot; passes 8/-/-/euler/simple/1; seed 771204598
+video_fastpan2: models fastpan2_int8_convrot; passes 8/1/-/euler/simple/1; seed 43
+video_fastvideo_fasth3_i2v: "For the target video, at 0.00 seconds..."; models fastvideo_fasth3_8step_v2_pruned_int8_convrot; passes 8/-/-/res_multistep/simple/1; seed 793369680225544
+video_fastvideo_fasth3_t2v: "integrated_multimodal_description: [S..."; models fastvideo_fasth3_8step_v2_pruned_int8_convrot; passes 8/-/-/res_multistep/simple/1; seed 631153434041465
+video_humo: "A young boy in sci-fi style clothing ..."; models humo_17B_fp8_e4m3fn; loras lightx2v_I2V_14B_480p_cfg_step_distill_rank64_bf16:1; passes 6/1/-/uni_pc/simple/1; seed 1067760026265042
+video_hunyuan_video_1.5_720p_i2v: "A feathered young dinosaur (with ruff..."; models hunyuanvideo1.5_720p_i2v_fp16; passes 20/6/-/euler/simple/1; seed 887963123424675
+video_hunyuan_video_1.5_720p_t2v: "A paper airplane released from the to..."; models hunyuanvideo1.5_720p_t2v_fp16; passes 20/6/-/euler/simple/1; seed 887963123424675
+video_kandinsky5_i2v: "Cinematic dynamic scene in deep blue ..."; models kandinsky5lite_i2v_5s; passes 50/5/-/euler_ancestral/beta/1; seed 611409204875324
+video_kandinsky5_t2v: "Rim light, side light, soft light, me..."; models kandinsky5lite_t2v_sft_5s; passes 50/5/-/euler_ancestral/beta/1; seed 102704842425568
+video_ltx2_3_flf2v: "The camera move from a high position ..."; models ltx-2.3-22b-distilled-fp8; passes 8/1/-/-/-/-; seed 315253765879496
+video_ltx2_3_i2v: "Egyptian royal in blue-and-gold headd..."; models ltx-2.3-22b-dev-fp8; loras ltx_2.3_22b_distilled_1.1_lora_dynamic_fro09_avg_rank_111_bf16:0.5; passes 8/1/-/euler/-/- > 3/1/-/euler/-/-; seed 60540193790228
+video_ltx2_3_ia2v: models ltx-2.3-22b-dev-fp8; loras ltx_2.3_22b_distilled_1.1_lora_dynamic_fro09_avg_rank_111_bf16:0.5; passes 8/1/-/euler/-/- > 3/1/-/euler/-/-; seed 225158785956033
+video_ltx2_3_ic_lora: "A slow forward dolly shot on a bright..."; models ltx-2.3-22b-distilled-fp8; loras ltx-2.3-22b-ic-lora-union-control-ref0.5:1; passes 8/1/-/euler_ancestral/linear_quadratic/1; seed 0
+video_ltx2_3_id_lora: "[VISUAL]: Opens with a medium shot, c..."; models ltx-2.3-22b-dev-fp8; loras ltx_2.3_22b_distilled_1.1_lora_dynamic_fro09_avg_rank_111_bf16:0.5, ltx-2.3-id-lora-talkvid-3k:1; passes 8/1/-/euler/-/- > 3/1/-/euler/-/-; seed 597157848195547
+video_ltx2_3_t2v: models ltx-2.3-22b-dev-fp8; loras ltx_2.3_22b_distilled_1.1_lora_dynamic_fro09_avg_rank_111_bf16:0.5; passes 8/1/-/euler/-/- > 3/1/-/euler/-/-; seed 810138461690240
+video_ltx2_5_flf2v: "Use the provided start image as the f..."; models ltx-2.5-22b-distilled-transformer-comfy-int8-convrot; passes 8/-/-/-/-/-; seed 873293130933086
+video_ltx2_5_i2v: "Use the provided start image as the f..."; models ltx-2.5-22b-distilled-transformer-comfy-int8-convrot; passes 8/-/-/euler_ancestral/-/- > 3/-/-/euler_ancestral/-/-; seed 875362541677469
+video_ltx2_5_t2v: "A close-up of an Arctic hunter's face..."; models ltx-2.5-22b-distilled-transformer-comfy-int8-convrot; passes 8/-/-/euler_ancestral/-/- > 3/-/-/euler_ancestral/-/-; seed 558811532553686
+video_ltx2_canny_to_video: "A wide shot reveals a whimsical outdo..."; models ltx-2-19b-dev-fp8; loras ltx-2-19b-ic-lora-canny-control:1, ltx-2-19b-distilled-lora-384:1; passes 20/3/-/euler/-/- > 3/1/-/gradient_estimation/-/-; seed 0
+video_ltx2_depth_to_video: "An expansive, sunlit modern lounge pe..."; models ltx-2-19b-dev-fp8; loras ltx-2-19b-ic-lora-depth-control:1, ltx-2-19b-distilled-lora-384:1; passes 20/3/-/euler/-/- > 3/1/-/gradient_estimation/-/-; seed 0
+video_ltx2_i2v: "A close-up shot of a young waitress i..."; models ltx-2-19b-dev-fp8; loras ltx-2-19b-distilled-lora-384:1; passes 20/4/-/euler/-/- > 3/1/-/gradient_estimation/-/-; seed 10
+video_ltx2_i2v_distilled: "A wide, dynamic tracking shot follows..."; models ltx-2-19b-distilled; passes 8/1/-/euler/-/- > 3/1/-/gradient_estimation/-/-; seed 10
+video_ltx2_t2v: "A close-up of a cheerful girl puppet ..."; models ltx-2-19b-dev-fp8; loras ltx-2-19b-distilled-lora-384:1; passes 20/4/-/euler_ancestral/-/- > 3/1/-/euler_ancestral/-/-; seed 10
+video_ltx2_t2v_distilled: "A man in a black tuxedo stands motion..."; models ltx-2-19b-distilled; passes 8/1/-/euler_ancestral/-/- > 3/1/-/euler_ancestral/-/-; seed 45
+video_minimax_h3_fun_controlnet_union: "Scene: Hyperreal desert-storm aesthet..."; models minimax_h3_ref2va_pruned_int8_convrot; passes 20/-/-/res_multistep/simple/1; seed 1086599926715797
+video_minimax_h3_i2v: "Editorial tech product film. The tran..."; models minimax_h3_fl2va_pruned_int8_convrot; passes 20/-/-/res_multistep/simple/1; seed 757358688076805
+video_minimax_h3_i2v_continuation: models minimax_h3_fl2va_pruned_int8_convrot; passes 20/-/-/res_multistep/simple/1; seed 757358688076805
+video_minimax_h3_multiframe_reference: "subject_definitions: <Subject 1> is t..."; models minimax_h3_ref2va_pruned_int8_convrot; passes 20/-/-/res_multistep/simple/1; seed 148096032077131
+video_minimax_h3_r2v: "Bold comic-book ink style, heavy line..."; models minimax_h3_ref2va_pruned_int8_convrot; passes 20/-/-/res_multistep/simple/1; seed 261662374822964
+video_minimax_h3_t2v: "Realistic live-action cinematic look,..."; models minimax_h3_fl2va_pruned_int8_convrot; passes 20/-/-/res_multistep/simple/1; seed 757358688076805
+video_pika_h3_flex_fl2va: "How the reference pictures align with..."; models minimax_h3_fl2va_pruned_int8_convrot; loras pika_h3_flex_fl2va_v1_bf16:1; passes 6/-/-/lcm/-/-; seed 915756813683825
+video_pika_h3_flex_ref2va: "subject_definitions: <Subject 1> is t..."; models minimax_h3_ref2va_pruned_int8_convrot; loras pika_h3_flex_ref2va_v1_bf16:1; passes 6/-/-/lcm/-/-; seed 261662374822964
+video_pika_h3_flex_t2v: "integrated_multimodal_description: [S..."; models minimax_h3_fl2va_pruned_int8_convrot; loras pika_h3_flex_fl2va_v1_bf16:1; passes 6/-/-/lcm/-/-; seed 914757319624586
+video_wan2.1_alpha_t2v_14B: ""Medium shot. A little girl holds a b..."; models wan2.1_t2v_14B_fp8_scaled; loras wan_alpha_2.1_rgba_lora:1; passes 20/6/-/uni_pc/simple/1; seed 558449140107503
+video_wan2.1_fun_camera_v1.1_1.3B: "Origami-style Chinese landscapes, min..."; models wan2.1_fun_camera_v1.1_1.3B_bf16; passes 20/6/-/uni_pc/simple/1; seed 987948718394762
+video_wan2.1_fun_camera_v1.1_14B: "a vintage 1950s jazz bar, cinematic l..."; models wan2.1_fun_camera_v1.1_14B_bf16; passes 20/6/-/uni_pc/simple/1; seed 536456977716011
+video_wan21_scail2_character_replacement: "A young woman with dark hair tied in ..."; models wan2.1_14B_SCAIL_2_fp16; loras wan2.1_SCAIL_2_DPO_lora_bf16:1, lightx2v_I2V_14B_480p_cfg_step_distill_rank64_bf16:0.8; passes 6/1/-/euler/simple/1; seed 1
+video_wan21_scail2_character_replacement_int8: "A young East Asian woman with dark ha..."; models wan2.1_14B_SCAIL_2_int8_convrot; loras wan2.1_SCAIL_2_DPO_lora_bf16:1, lightx2v_I2V_14B_480p_cfg_step_distill_rank64_bf16:0.8; passes 6/1/-/euler/simple/1; seed 1
+video_wan2_1_infinitetalk: "The camera zooms in. Two characters a..."; models Wan2_1-I2V-14B-480p_fp8_e4m3fn_scaled_KJ; loras lightx2v_I2V_14B_480p_cfg_step_distill_rank64_bf16:1; passes 6/1/-/euler/normal/1
+video_wan2_2_14B_flf2v: "冰晶组成的小猫突然被惊醒，愤怒的它抬头，渐渐长出色彩毛发变成为一个巨兽，像..."; models wan2.2_i2v_high_noise_14B_fp8_scaled, wan2.2_i2v_low_noise_14B_fp8_scaled; passes 20/4/-/euler/simple/- > 20/4/-/euler/simple/-; seed 984937593540091
+video_wan2_2_14B_fun_camera: "Two rovers race past, leaving clear t..."; models wan2.2_fun_camera_high_noise_14B_fp8_scaled, wan2.2_fun_camera_low_noise_14B_fp8_scaled; passes 20/3.5/-/euler/simple/- > 20/3.5/-/euler/simple/-; seed 12802742726693
+video_wan2_2_14B_fun_control: "On a sunny summer day, there are mars..."; models wan2.2_fun_control_high_noise_14B_fp8_scaled, wan2.2_fun_control_low_noise_14B_fp8_scaled; passes 20/3.5/-/euler/simple/- > 20/3.5/-/euler/simple/-; seed 909895218860439
+video_wan2_2_14B_fun_inpaint: "A dreamy scene where a little cat is ..."; models wan2.2_fun_inpaint_high_noise_14B_fp8_scaled, wan2.2_fun_inpaint_low_noise_14B_fp8_scaled; loras wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise:1, wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise:1; passes 4/1/-/euler/simple/- > 4/1/-/euler/simple/-; seed 221824495232956
+video_wan2_2_14B_i2v: "The white dragon warrior stands still..."; models wan2.2_i2v_high_noise_14B_fp8_scaled, wan2.2_i2v_low_noise_14B_fp8_scaled; passes 20/3.5/-/euler/simple/- > 20/3.5/-/euler/simple/-; seed 264244520398999
+video_wan2_2_14B_s2v: "The man is playing the guitar. He loo..."; models wan2.2_s2v_14B_fp8_scaled; loras wan2.2_t2v_lightx2v_4steps_lora_v1.1_high_noise:1; passes 4/1/-/uni_pc/simple/1
+video_wan2_2_14B_t2v: "Beautiful young European woman with h..."; models wan2.2_t2v_high_noise_14B_fp8_scaled, wan2.2_t2v_low_noise_14B_fp8_scaled; passes 20/3.5/-/euler/simple/- > 20/3.5/-/euler/simple/-; seed 923510416338945
+video_wan2_2_5B_fun_control: "In a post-apocalyptic world, a charac..."; models wan2.2_fun_control_5B_bf16; passes 20/5/-/uni_pc/simple/1; seed 436961904444694
+video_wan2_2_5B_fun_inpaint: "Flowers are in full bloom, time-lapse..."; models wan2.2_fun_inpaint_5B_bf16; passes 20/6/-/uni_pc/simple/1; seed 115716327295867
+video_wan2_2_5B_ti2v: "Low contrast. In a retro 1970s-style ..."; models wan2.2_ti2v_5B_fp16; passes 20/5/-/uni_pc/simple/1; seed 898471028164125
+video_wan_animate2_distilled: "Character appearance description: A r..."; models wan_animate_2_distill_int8_convrot; passes 10/1/-/lcm/simple/1; seed 714297762067883
+video_wan_ati: "The white dragon warrior stands still..."; models Wan2_1-I2V-ATI-14B_fp8_e4m3fn; passes 20/3/-/uni_pc/simple/1; seed 48
+video_wan_dancer: passes 6/1/-/euler/simple/1
+video_wan_vace_14B_ref2v: "An icicle dragon lunges forward, mout..."; models wan2.1_vace_14B_fp16; loras Wan21_CausVid_14B_T2V_lora_rank32:0.30000000000000004; passes 4/1/-/uni_pc/simple/1; seed 552837504311715
+video_wan_vace_14B_t2v: "Fujifilm Portra 400H film still, slam..."; models wan2.1_vace_14B_fp16; loras Wan21_CausVid_14B_T2V_lora_rank32:0.7000000000000002; passes 4/1/-/uni_pc/simple/1; seed 675909971186865
+video_wan_vace_14B_v2v: "The girl is dancing in a sea of flowe..."; models wan2.1_vace_14B_fp16; loras Wan21_CausVid_14B_T2V_lora_rank32:0.30000000000000004; passes 4/1/-/uni_pc/simple/1; seed 654654950714624
+video_wan_vace_flf2v: "A girl is dancing in a sea of flowers..."; models wan2.1_vace_14B_fp16; passes 20/6/-/uni_pc/simple/1; seed 989352111712134
+video_wan_vace_inpainting: "A little boy and a dog are hiking in ..."; models wan2.1_vace_14B_fp16; loras Wan21_CausVid_14B_T2V_lora_rank32:0.30000000000000004; passes 6/1/-/uni_pc/simple/1; seed 832378512055965
+video_wan_vace_outpainting: "A portrait of a woman with her eyes c..."; models wan2.1_vace_14B_fp16; loras Wan21_CausVid_14B_T2V_lora_rank32:0.4000000000000001; passes 3/1/-/uni_pc/simple/1; seed 776767434080331
+video_wanmove_480p: "a man is skiing"; models Wan21-WanMove_fp8_scaled_e4m3fn_KJ; passes 20/6/-/er_sde/simple/1; seed 129
+wan2.1_flf2v_720_f16: "glass flower blossom"; models wan2.1_flf2v_720p_14B_fp16; passes 20/3/-/uni_pc/simple/1; seed 1012535162155917
+wan2.1_fun_control: "a women sticking out her toungue whil..."; models wan2.1_fun_control_1.3B_bf16; passes 20/6/-/uni_pc/simple/1; seed 887940314022885
+wan2.1_fun_inp: "Fashion photography, a inflated man w..."; models wan2.1_fun_inp_1.3B_bf16; passes 20/6/-/uni_pc/simple/1; seed 622093119444720

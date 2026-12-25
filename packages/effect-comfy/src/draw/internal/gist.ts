@@ -3,7 +3,13 @@
  * someone who sees only that and its title.
  */
 import { Array, Number, Option, Predicate, String } from "effect"
-import { type Node, type Widget, WidgetKind } from "../WorkflowView.ts"
+import type { Node, Widget } from "../WorkflowView.ts"
+import { WidgetKind } from "./kinds.ts"
+
+// Values that say nothing: there is none, or the node finds one.
+const usual: ReadonlyArray<string> = ["", "auto", "default", "none"]
+
+const saysSomething = (text: string): boolean => !Array.contains(usual, String.toLowerCase(text))
 
 const modelEnding = /\.(?:safetensors|sft|ckpt|pth?|gguf|bin|onnx)$/iu
 
@@ -13,23 +19,27 @@ const fileName = (path: string): string => String.replace(String.replace(path, /
 const numberText = (value: number | string, places: number): string =>
   Predicate.isNumber(value) ? `${Number.round(value, places)}` : value
 
-// The widgets that a node shows values in: those that nothing is linked to, and those of its rows.
+// The widgets that a node shows values in: those that nothing is linked to, and those of its rows. A key is
+// never what a node is about.
 const valuesOf = ({ widgets }: Node): ReadonlyArray<Widget> =>
   Array.filter(
     Array.flatMap(widgets, (widget) => (WidgetKind.$is("Rows")(widget.kind) ? widget.kind.widgets : [widget])),
-    ({ linked }) => !linked
+    ({ linked, secret }) => !linked && secret !== true
   )
 
 const numberOf = (widgets: ReadonlyArray<Widget>, name: string): Option.Option<string> =>
   Option.flatMap(
     Array.findFirst(widgets, (widget) => widget.name === name),
-    ({ kind }) => (WidgetKind.$is("Number")(kind) ? Option.some(numberText(kind.value, kind.places)) : Option.none())
+    ({ kind }) =>
+      Option.liftPredicate(WidgetKind.$is("Number")(kind) ? numberText(kind.value, kind.places) : "", (text) =>
+        saysSomething(text)
+      )
   )
 
 // The files of the models that a node loads. The editor does not know every loader, as those of custom nodes.
 const models = (widgets: ReadonlyArray<Widget>): Option.Option<string> => {
   const [first, ...others] = Array.flatMap(widgets, ({ kind }) =>
-    WidgetKind.$is("Choice")(kind) && (kind.model || modelEnding.test(kind.text)) && kind.text !== "None"
+    WidgetKind.$is("Choice")(kind) && (kind.model || modelEnding.test(kind.text)) && saysSomething(kind.text)
       ? [fileName(kind.text)]
       : []
   )
@@ -72,7 +82,6 @@ const plain: ReadonlyArray<string> = [
   "batch_size",
   "upscale_method"
 ]
-const usual: ReadonlyArray<string> = ["", "auto", "default", "none"]
 
 // Whether a value says only that something is so, which says nothing without what that is.
 const isSwitch = (text: string): boolean => /^(?:enabled?|disabled?|true|false|yes|no|on|off)$/iu.test(text)
@@ -107,7 +116,7 @@ const first = (widgets: ReadonlyArray<Widget>): Option.Option<string> =>
       Array.filter(widgets, ({ name }) => !Array.contains(plain, name)),
       (widget) => told(widget)
     ),
-    (text) => !Array.contains(usual, String.toLowerCase(text))
+    (text) => saysSomething(text)
   )
 
 /** The value of a node that tells most of it, if it has any that does. */

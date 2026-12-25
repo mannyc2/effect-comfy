@@ -25,7 +25,7 @@ interface Given {
 // `<node id>=<file>` when a node has that id, or it is a number and so can be
 // nothing else. Otherwise all of it is the name of a file, which can have a `=`
 // in it too.
-const parse = (view: WorkflowView.WorkflowView, text: string): Given =>
+export const parse = (view: WorkflowView.WorkflowView, text: string): Given =>
   Option.fromNullishOr(/^([^=/\\]+)=(.+)$/su.exec(text)).pipe(
     Option.filter(([, node = ""]) => /^\d+(?::\d+)*$/u.test(node) || Option.isSome(WorkflowView.nodeFor(view, node))),
     Option.match({
@@ -119,7 +119,10 @@ const ofFiles = Effect.fnUntraced(function* (view: WorkflowView.WorkflowView, gi
 // A picture that ComfyUI has, which it writes anew as a PNG when it is of a kind
 // that a PNG cannot show. A drawing can do without one that is gone, as previews
 // are once ComfyUI restarts, so that is said and no more.
-const fetched = (comfy: Client, file: ComfySchema.ImageRef): Effect.Effect<Option.Option<WorkflowView.Picture>> =>
+export const fetched = (
+  comfy: Client,
+  file: ComfySchema.ImageRef
+): Effect.Effect<Option.Option<WorkflowView.Picture>> =>
   Effect.gen(function* () {
     const own = WorkflowView.picture(yield* comfy("GetImage", file))
     return Option.exists(own, (picture) => WorkflowImage.fitsPng(picture))
@@ -143,7 +146,7 @@ const fetchAll = (comfy: Client, files: ReadonlyArray<readonly [node: string, fi
     (pictures): Pictures => Record.fromEntries(Array.getSomes(pictures))
   )
 
-const isPicture = ({ filename }: ComfySchema.ImageRef): boolean =>
+export const isPicture = ({ filename }: ComfySchema.ImageRef): boolean =>
   /\.(?:png|jpe?g|gif|webp|avif|bmp|tiff?)$/iu.test(filename)
 
 // What a job's nodes made that are drawn, or are in a subgraph that is: the

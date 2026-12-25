@@ -24,6 +24,7 @@ import * as Previews from "../../internal/previews.ts"
 import * as Prompts from "../../internal/prompts.ts"
 import * as Templates from "../../internal/templates.ts"
 import type { BackendId } from "../PoolSchema.ts"
+import { withFileOrigins } from "./fileOrigins.ts"
 
 /** What every backend of a pool is built with, and shares. */
 export type BackendPlatform = HttpClient.HttpClient | Socket.WebSocketConstructor | Reactivity.Reactivity
@@ -35,7 +36,8 @@ export interface BackendHandle {
   /**
    * Direct in-fiber handlers for every procedure in `ComfyRpcs` on this
    * backend (no inner RPC hop, so caller interruption causes and fiber context
-   * propagate straight through).
+   * propagate straight through). The outputs they answer with name this
+   * backend (`ImageRef.backend`).
    */
   readonly procedures: BackendProcedures
 }
@@ -102,7 +104,10 @@ const makeHandle = (id: BackendId, bindCallbacks: Effect.Effect<BackendCallbacks
     })
     yield* Effect.forkScoped(watchStatus)
 
-    const procedures = makeProcedures({ connection, http, prompts, files, assets, nodeClasses, templates, logs })
+    const procedures = withFileOrigins(
+      id,
+      makeProcedures({ connection, http, prompts, files, assets, nodeClasses, templates, logs })
+    )
 
     return BackendEntry.of({
       id,
