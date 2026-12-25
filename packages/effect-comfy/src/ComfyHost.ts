@@ -82,6 +82,7 @@ import { ComfyRpcs } from "./ComfyRpcs.ts"
 import * as Files from "./internal/files.ts"
 import * as HostCommon from "./internal/host.ts"
 import * as ComfyHttp from "./internal/http.ts"
+import * as IfRunning from "./internal/ifRunning.ts"
 import * as Previews from "./internal/previews.ts"
 import * as RpcGuards from "./RpcGuards.ts"
 
@@ -252,10 +253,11 @@ export const layer = (
       const previews = yield* Previews.PreviewStore
 
       const rpc = setup
-        .rpc(HostRpcs, options.path ?? "/rpc")
+        .rpc(HostRpcs.middleware(IfRunning.HonorIfRunning), options.path ?? "/rpc")
         .pipe(
           Layer.provide([
             ComfyHandlers.layer.pipe(Layer.provide(setup.handlerSafety)),
+            IfRunning.layer,
             setup.rateLimit,
             RpcGuards.layerHideDefects,
             setup.bearerToken,

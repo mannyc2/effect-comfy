@@ -37,25 +37,28 @@ Write a file that says where your ComfyUI is, as JSON, YAML or TOML, and name it
 export COMFY_LOCAL=~/comfy.json
 comfy run workflow.json   # starts ComfyUI if it does not run
 comfy up                  # starts it ahead
-comfy down                # stops it now, whoever uses it
+comfy down                # stops it now, whoever uses it: their next run starts it again
 ```
 
-| Setting          | What it is                                                                                                            |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `folder.path`    | The folder with ComfyUI's `main.py`. A relative path starts at the file's folder                                      |
-| `folder.python`  | The Python to run it with. Without it, the one in the folder's `.venv` or `venv`, or else `python3`                   |
-| `folder.args`    | ComfyUI's own arguments                                                                                               |
-| `docker.image`   | An image that is on this computer                                                                                     |
-| `docker.options` | What `docker run` gets before the image: the GPU, and a folder for all that should stay, as the container is removed  |
-| `docker.args`    | What it gets after the image, in place of the image's own command. For an image whose entry point passes arguments on |
-| `port`           | Where to use it, 8188 by default. It can be reached from this computer only                                           |
-| `unloadAfter`    | How long after the last prompt the models leave the memory, 5 minutes by default                                      |
-| `stopAfter`      | How long after its last use ComfyUI stops, 30 minutes by default                                                      |
-| `startTimeout`   | How long it may take to start, 5 minutes by default                                                                   |
+| Setting          | What it is                                                                                                                                 |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `folder.path`    | The folder with ComfyUI's `main.py`. A relative path starts at the file's folder                                                           |
+| `folder.python`  | The Python to run it with. Without it, the one in the folder's `.venv` or `venv`, or else `python3`                                        |
+| `folder.args`    | ComfyUI's own arguments                                                                                                                    |
+| `docker.image`   | An image that is on this computer                                                                                                          |
+| `docker.options` | What `docker run` gets before the image: the GPU, and a folder for all that should stay, as the container is removed before the next start |
+| `docker.args`    | What it gets after the image, in place of the image's own command. For an image whose entry point passes arguments on                      |
+| `port`           | Where to use it, 8188 by default. It can be reached from this computer only                                                                |
+| `unloadAfter`    | How long after the last prompt the models leave the memory, 5 minutes by default                                                           |
+| `stopAfter`      | How long after its last use ComfyUI stops, 30 minutes by default                                                                           |
+| `startTimeout`   | How long it may take to start, 5 minutes by default                                                                                        |
 
 `COMFYUI_URL` and `COMFY_HOST_URL` name a server, and come before `COMFY_LOCAL`. `comfy mcp` starts ComfyUI at
 the first tool call that needs it, or as it starts when it is given workflows, whose inputs it asks ComfyUI
 about. `comfy serve` starts it at the first call too.
+
+A ComfyUI that runs already keeps the settings it was started with, also when another file or program asks for
+others at the same port.
 
 ## From a program
 
@@ -74,7 +77,12 @@ has stopped starts it again.
 
 ComfyUI stays while something is in its queue, a program has a session of single nodes open, or somebody is
 connected to its WebSocket: its editor in a browser, or a program that runs a workflow or listens, and for a
-minute after. Each greeting (below) and each prompt starts both times over.
+minute after. Each call to ComfyUI and each prompt starts both times over.
+
+What only follows ComfyUI is no use, and never starts it: the checks on a prompt or the queue, a session's
+calls once it is open, the live types of an editor, and calls marked with `ComfyClient.ifRunning`, also through a
+host. They fail while ComfyUI is stopped. So does the `/readyz` of `comfy serve`: ask `/healthz` whether to send
+it calls.
 
 A ComfyUI that somebody started some other way is used as it is, and never stopped.
 
@@ -94,8 +102,10 @@ when the program that started it ends, so there is no process of ours to keep ru
 starts the next one. All this is decided on ComfyUI's event loop, so a greeting never falls between the
 decision to stop and the stop.
 
-**No request is sent twice.** The greeting goes ahead of a request, at most every five seconds. A request that
-fails is never repeated, since ComfyUI may have queued the prompt.
+**No prompt is given to a second ComfyUI.** The greeting goes ahead of a request, at most every five seconds, and
+the request itself is sent as to any ComfyUI. When the answer to a prompt is lost, the library looks whether ComfyUI
+has it before it sends it again. That look starts no ComfyUI, since a new one would not know the prompt and run it
+once more.
 
 **One ComfyUI per port, also when programs start at once.** Docker gives a container's name,
 `effect-comfy-<port>`, to one of them. In a folder, `on_demand/start.py` holds a lock on
@@ -111,4 +121,6 @@ however that happens. The programs that come second wait for the first one's Com
 - An image whose start script ignores its arguments never gets the add-on. The start then fails with
   `WithoutAddOn`, and the container is stopped again, since nothing else would. Give such an image its whole
   command in `docker.args`.
-- Whoever can use Docker or your account on this computer can use ComfyUI, as with one you start yourself.
+- Every user of this computer can use ComfyUI, as with one you start yourself, and in Docker so can the other
+  containers on its network. Leave `--network host` out of `docker.options`: it opens ComfyUI to everyone who
+  reaches this computer over the network.

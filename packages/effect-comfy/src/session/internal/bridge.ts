@@ -17,6 +17,7 @@ import {
   requestError,
   unreachable
 } from "../../internal/http.ts"
+import { ifRunning } from "../../internal/ifRunning.ts"
 import { BridgeMismatch, BridgeMissing, NotAPicture, SessionEnded, ValueNotHeld } from "../SessionError.ts"
 import { protocol, Collected, Descriptions, Opened, Refusal, toValueInfo } from "./wire.ts"
 
@@ -139,8 +140,11 @@ export const make = (connection: ComfyConnection["Service"]) => {
     )
 
   const session = (key: Redacted.Redacted) => {
+    // Only the ComfyUI that opened the session has it, so none is started for it.
+    const send = <E = never>(path: string, body: HttpBody.HttpBody, refusing: Refusing<E>) =>
+      ifRunning(post(path, body, Option.some(key), refusing))
     const ask = <E = never>(path: string, body: unknown, refusing: Refusing<E>) =>
-      post(path, HttpBody.jsonUnsafe(body), Option.some(key), refusing)
+      send(path, HttpBody.jsonUnsafe(body), refusing)
     const tell = (path: string, body: unknown) => Effect.flatMap(ask(path, body, {}), (response) => drain(response))
     return {
       renew: soon(tell("sessions/renew", {})),
@@ -165,10 +169,9 @@ export const make = (connection: ComfyConnection["Service"]) => {
           (call) => again(call)
         ),
       givePicture: (value: string, type: "IMAGE" | "MASK", file: Uint8Array) =>
-        post(
+        send(
           `pictures/give?type=${type}&value=${value}`,
           HttpBody.uint8Array(file, "application/octet-stream"),
-          Option.some(key),
           notAPicture
         ).pipe(
           Effect.flatMap((response) => drain(response)),

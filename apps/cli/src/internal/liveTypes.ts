@@ -25,8 +25,9 @@ import {
   Stream,
   SubscriptionRef
 } from "effect"
+import { ComfyClient } from "effect-comfy"
 import { PoolRouting } from "effect-comfy/pool"
-import { layerClientOfRunning } from "./client.ts"
+import { layerClient } from "./client.ts"
 import { comfyBackend, HttpUrlFromString } from "./config.ts"
 import * as ContentMapper from "./contentMapper.ts"
 import * as ServerTypes from "./serverTypes.ts"
@@ -35,7 +36,7 @@ const Options = Schema.Struct({ url: Schema.optionalKey(HttpUrlFromString) })
 
 // The ComfyUI the environment variables name, as for every command, or else the one at `url`.
 const clientOf = (url: string | undefined) =>
-  Layer.provide(layerClientOfRunning, ConfigProvider.layerAdd(ConfigProvider.fromUnknown({ COMFYUI_URL: url })))
+  Layer.provide(layerClient, ConfigProvider.layerAdd(ConfigProvider.fromUnknown({ COMFYUI_URL: url })))
 
 // Sends the calls of `effect` to the one of a host's ComfyUIs that `COMFY_BACKEND` names, when it is set.
 const toBackend = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -63,9 +64,10 @@ const follow = Effect.fnUntraced(function* (url: string | undefined) {
     }
   })
   // Each look has a client of its own, since a client keeps node classes for a minute too. It is made
-  // here, so that a look also fails when an environment variable cannot be read.
+  // here, so that a look also fails when an environment variable cannot be read. An editor stays open
+  // for days, so a look neither starts a ComfyUI nor has it stay.
   const look = Layer.build(Layer.fresh(clientOf(url))).pipe(
-    Effect.flatMap((client) => Effect.provideContext(toBackend(update), client)),
+    Effect.flatMap((client) => Effect.provideContext(ComfyClient.ifRunning(toBackend(update)), client)),
     Effect.scoped,
     // The declarations stay, but are written anew once ComfyUI answers again: it may have started
     // with other node classes, which `contents` cannot always tell.

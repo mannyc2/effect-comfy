@@ -806,6 +806,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
 - `src/local/` (`effect-comfy/local`): a ComfyUI on this computer that starts when it is needed and stops
   when it is idle. `internal/engine.ts` has the two ways to run one, `internal/addOn.ts` what the add-on is
   given and asked, and `LocalComfy.ts` what follows from its answers. [on-demand.md](on-demand.md) says how.
+  `src/internal/ifRunning.ts` marks the requests that only follow ComfyUI, which start none: put it around a
+  new one that is made again and again.
   `test/local/FakeMachine.ts` is the fake Docker, starter and ComfyUI its tests run against.
 - `src/session/` (`effect-comfy/session`): one node at a time, or a few as one step, whose values stay in
   one ComfyUI. The `effect-comfy-bridge` add-on in `comfyui/` holds them. [single-nodes.md](single-nodes.md)

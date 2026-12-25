@@ -348,8 +348,8 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `bridge/idle.py`, `on_demand/` and their tests. Then drop the `./local` entry from the package's
   `exports`, `dist/comfyui/**` from its `files` and `build:add-on` from its scripts; the check of the add-on
   in `scripts/check-dist.ts`; `Local.up`, `Local.down`, their errors in
-  `apps/cli/src/Cli.ts`; what starts one in `apps/cli/src/internal/client.ts`, with
-  `layerClientOfRunning`; their tests in `Cli.test.ts` and `liveTypes.test.ts`; `comfyLocal` in the CLI's
+  `apps/cli/src/Cli.ts`; what starts one in `apps/cli/src/internal/client.ts`; their tests in `Cli.test.ts`;
+  `ComfyClient.ifRunning`, `src/internal/ifRunning.ts` with what uses it, and `test/ifRunning.test.ts`; `comfyLocal` in the CLI's
   `internal/config.ts`; the `src/local/**` override and the `**/local/**` patterns in `.oxlintrc.json`; the
   idle parts of the add-on's `install.py` and `routes.py`; and the sections in the three READMEs. The
   connection's `closeAfter` stays: it is of use to any program that calls ComfyUI now and then.

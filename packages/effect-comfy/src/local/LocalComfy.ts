@@ -34,6 +34,7 @@ import type { Socket } from "effect/socket"
 import * as ComfyConnection from "../ComfyConnection.ts"
 import { InvalidOption } from "../ComfyConnection.ts"
 import { ComfyRequestError, ComfyUnreachable } from "../ComfyError.ts"
+import { IfRunning } from "../internal/ifRunning.ts"
 import * as AddOn from "./internal/addOn.ts"
 import * as Engine from "./internal/engine.ts"
 import { ComfyNotStarted, type LauncherFailed } from "./LocalError.ts"
@@ -69,9 +70,12 @@ export interface DockerOptions extends Options {
    * What `docker run` is given before the image, such as `["--gpus", "all"]`
    * and `["--volume", "/my/models:/comfyui/models:ro"]`.
    *
-   * The container is removed once it has stopped, with what ComfyUI wrote in it.
-   * So mount a folder for all that should stay, such as ComfyUI's `output` and
-   * `user` folders.
+   * A stopped container is removed before the next one starts, with what ComfyUI
+   * wrote in it. So mount a folder for all that should stay, such as ComfyUI's
+   * `output` and `user` folders.
+   *
+   * Leave the network as it is. With `--network host`, everyone who reaches this
+   * computer over the network reaches ComfyUI.
    */
   readonly options?: ReadonlyArray<string> | undefined
   /**
@@ -146,7 +150,7 @@ export const folder = ({ args, path, python, ...rest }: FolderOptions): LocalCom
 
 const timeOf = (option: string, value: Duration.Input) =>
   Option.match(
-    Option.filter(Duration.fromInput(value), (time) => Duration.isFinite(time) && !Duration.isZero(time)),
+    Option.filter(Duration.fromInput(value), (time) => Duration.isFinite(time) && Duration.isPositive(time)),
     {
       onNone: () =>
         Effect.die(
@@ -191,13 +195,20 @@ export const start: (
     // ComfyUI that takes it and is slow to answer is there, and busy.
     const staying = Effect.gen(function* () {
       const answer = yield* greeting
-      if (Option.isSome(answer) && !answer.value.comfyUI) {
+      if (Option.isNone(answer)) {
+        return Option.none()
+      }
+      if (!answer.value.comfyUI) {
         return yield* failed("OtherServer")
       }
-      return Option.filter(answer, (each) => each.comfyUI && each.stays)
+      return answer.value.stays ? Option.some(answer.value) : Option.none()
     })
-    if (Option.isSome(yield* inTime(staying))) {
-      return false
+    const found = yield* inTime(staying)
+    if (Option.isSome(found)) {
+      // Somebody else's, unless a program that started one without the add-on was
+      // ended before it could see that. Nothing would stop that one.
+      const isLeftOver = !found.value.onDemand && (yield* Effect.orElseSucceed(engine.stop, () => false))
+      return isLeftOver ? yield* failed("WithoutAddOn") : false
     }
 
     const answers = Effect.repeat(staying, {
@@ -213,7 +224,7 @@ export const start: (
       ({ log, started }) => (started ? Effect.fail(failed("Ended", log)) : ends)
     )
     const answer = yield* inTime(Effect.raceFirst(answers, ends))
-    if (Option.exists(answer, (each) => each.comfyUI && !each.onDemand)) {
+    if (Option.exists(answer, (each) => !each.onDemand)) {
       // Nobody would stop it.
       yield* engine.stop
       return yield* failed("WithoutAddOn")
@@ -223,13 +234,14 @@ export const start: (
 )
 
 /**
- * Stops the ComfyUI that `start` or `layer` started at this port, whoever uses
- * it, and waits until it has. It does nothing when there is none.
+ * Stops the ComfyUI that `start` or a layer started at this port, whoever uses
+ * it, and waits until it has. Gives whether there was one: a ComfyUI that was
+ * started some other way goes on.
  *
  * @since 0.0.8
  * @category lifecycle
  */
-export const stop = (self: LocalComfy): Effect.Effect<void, LauncherFailed, Platform> => self.engine.stop
+export const stop = (self: LocalComfy): Effect.Effect<boolean, LauncherFailed, Platform> => self.engine.stop
 
 // How long an answer of ComfyUI's stands for its being there. It stays for at
 // least `stopAfter` once it has answered.
@@ -242,6 +254,11 @@ const standsFor = (self: LocalComfy) =>
  * A connection to ComfyUI that has it running for every call: a call starts it
  * when it has not started yet, or has stopped since. For a program that goes on
  * for long and may not need ComfyUI, such as a server.
+ *
+ * What only follows ComfyUI does not start it: the checks on a prompt or the
+ * queue after the first, a session's calls once it is open, a host's `/readyz`,
+ * and the calls you mark with `ComfyClient.ifRunning`. They fail while it is
+ * stopped, as with any other ComfyUI.
  *
  * A call waits while ComfyUI starts. When it cannot start, the call fails as it
  * does when ComfyUI cannot be reached, and the reason is logged. `start` fails
@@ -276,11 +293,12 @@ export const layerLazy = (
         ),
         (exit) => (Exit.isSuccess(exit) ? stands : 0)
       )
+      const ready = Effect.flatMap(IfRunning, (only) => (only ? Effect.void : running))
       return ComfyConnection.ComfyConnection.of({
         ...connection,
         // Before the request is sent, so that none is sent twice.
         http: HttpClient.transform(connection.http, (answer, request) =>
-          running.pipe(
+          ready.pipe(
             Effect.mapError(
               (cause) =>
                 new HttpClientError.HttpClientError({ reason: new HttpClientError.TransportError({ request, cause }) })
@@ -288,7 +306,7 @@ export const layerLazy = (
             Effect.andThen(answer)
           )
         ),
-        events: running.pipe(
+        events: ready.pipe(
           Effect.mapError(() => new ComfyRequestError({ reason: new ComfyUnreachable({}) })),
           Effect.andThen(connection.events)
         )
