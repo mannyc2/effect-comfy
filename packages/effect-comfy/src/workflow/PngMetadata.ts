@@ -19,7 +19,7 @@
  *
  * @since 0.0.0
  */
-import { Array, Bytes, Effect, Option, Predicate, Record, Ref, Result, Schema } from "effect"
+import { Array, Bytes, Effect, Option, Predicate, Record, Ref, Result, Schema, String, Struct } from "effect"
 import { escapeMatches } from "../internal/invisible.ts"
 import * as Png from "../internal/png.ts"
 import { ApiWorkflow } from "./ApiWorkflow.ts"
@@ -233,12 +233,38 @@ export const text = Effect.fnUntraced(function* (
 
 const decodeWorkflow = Schema.decodeUnknownEffect(Schema.fromJsonString(ApiWorkflow))
 
+// What Python's `json.dumps` writes for the floats that JSON has no word for.
+const floatWords = ["NaN", "Infinity", "-Infinity"]
+
+// JSON with `null` for each of them that is not part of a string.
+const withoutFloatWords = (json: string): string => {
+  let isInString = false
+  return Array.join(
+    Array.map(String.split(json, /(\\[^]|"|NaN|-?Infinity)/), (part) => {
+      isInString = part === '"' ? !isInString : isInString
+      return !isInString && Array.contains(floatWords, part) ? "null" : part
+    }),
+    ""
+  )
+}
+
+// What a node's `IS_CHANGED` gave, which ComfyUI adds to the node as it runs it.
+// It is often `NaN`, for a node that has to run each time. A prompt that comes
+// with it is not asked again, so the node would count as unchanged.
+const withoutIsChanged = (workflow: ApiWorkflow): ApiWorkflow =>
+  Record.map(workflow, (node) => (Predicate.isReadonlyObject(node) ? Struct.omit(node, ["is_changed"]) : node))
+
 /**
  * The API-format workflow in the `prompt` chunk of a PNG that ComfyUI saved
  * (the last one when the file holds several). Only that chunk's text is read,
  * so another chunk that cannot be read does not stop it. A picture of the
  * workflow itself, from `effect-comfy/draw` or the editor's own export, has none:
  * it holds the editor's graph alone, which `text(bytes, "workflow")` gives.
+ *
+ * It is the workflow as it was queued: the `is_changed` that ComfyUI adds to
+ * some nodes as it runs them is left out, so that they run again when the
+ * workflow does. A `NaN` or an infinity, which Python writes though JSON has
+ * neither, is read as `null`.
  *
  * **Example** (Reading the workflow an image was made with)
  *
@@ -264,8 +290,11 @@ export const workflow = Effect.fnUntraced(function* (bytes: Uint8Array): Effect.
         : "This PNG holds no workflow. ComfyUI's SaveImage stores one unless metadata is turned off."
     })
   }
-  return yield* decodeWorkflow(prompt.value).pipe(
-    Effect.mapError((error) => new InvalidPng({ message: `The PNG's workflow is not valid JSON: ${error.message}` }))
+  return yield* decodeWorkflow(withoutFloatWords(prompt.value)).pipe(
+    Effect.mapBoth({
+      onFailure: (error) => new InvalidPng({ message: `The PNG's workflow is not valid JSON: ${error.message}` }),
+      onSuccess: (read) => withoutIsChanged(read)
+    })
   )
 })
 

@@ -29,13 +29,14 @@ import type { ImageRequest } from "../../internal/files.ts"
 import { isNotFound } from "../../internal/http.ts"
 import type * as NodeSuggestions from "../../workflow/NodeSuggestions.ts"
 import type { BackendHandle, ComfyBackends } from "../ComfyBackends.ts"
-import { NoAvailableBackend, NoBackendReason, UnknownBackend } from "../PoolError.ts"
+import { BackendRequired, NoAvailableBackend, NoBackendReason, UnknownBackend } from "../PoolError.ts"
 import type { BackendId } from "../PoolSchema.ts"
 import type { PromptDirectory } from "../PromptDirectory.ts"
 import {
   circuitErrorToNoAvailableBackend,
   executeWithCircuit,
   executeWithCircuitMapped,
+  guardStreamOpenMapped,
   isCircuitBreakerError,
   openStream
 } from "./circuit.ts"
@@ -146,7 +147,7 @@ const toScatterFailure = <E>(error: E | CircuitBreaker.CircuitBreakerError): E |
 // Of the reasons no backend answered: a non-404 request failure, then an open
 // circuit (which both may pass), then a concrete refusal (`AssetRefused`),
 // then `AssetsDisabled`, then anything else (such as a 404 from an older server).
-const firstScatterFailure = <E>(
+export const firstScatterFailure = <E>(
   errors: Array.NonEmptyReadonlyArray<E | CircuitBreaker.CircuitBreakerError>
 ): E | NoAvailableBackend =>
   toScatterFailure(
@@ -327,6 +328,67 @@ export const locateHistory = (
     })
   )
 
+// The backends that have a file at `ref`: each is asked for its first bytes.
+// One that cannot answer may have one too; it is left out when another does, so
+// that a backend out of use does not take every file with it, and nothing is
+// recorded then, so that the next read asks it again.
+const askWhoHolds = Effect.fnUntraced(function* (
+  backends: BackendsService,
+  directory: DirectoryService,
+  ref: ImageRef,
+  breaker: MaybeBreaker
+): Effect.fn.Return<Array.NonEmptyReadonlyArray<BackendId>, ComfyRequestError | NoAvailableBackend> {
+  const probes = yield* Effect.forEach(
+    yield* backends.ids,
+    (id) =>
+      withCircuitBackend(backends, breaker, id, (handle) =>
+        Effect.as(Stream.runHead(handle.procedures.GetImageStream(ref)), id)
+      ).pipe(Effect.result),
+    { concurrency: SCATTER_CONCURRENCY }
+  )
+  const [answers, errors] = Array.separate(probes)
+  const holders = Array.getSomes(answers)
+  if (Array.isReadonlyArrayNonEmpty(holders)) {
+    if (Array.every(errors, (error) => !isCircuitBreakerError(error) && isNotFound(error))) {
+      yield* Effect.forEach(holders, (id) => directory.recordArtifact(ref, id), { discard: true })
+    }
+    return holders
+  }
+  return yield* Array.isReadonlyArrayNonEmpty(errors)
+    ? firstScatterFailure(errors)
+    : new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
+})
+
+/**
+ * The backend whose output or temp file `ref` is, under `storage: "local"`:
+ * the one it names (`ImageRef.backend`), the one the directory saw make it, or
+ * without either, the only one that has it. Each backend numbers its own
+ * outputs, so when several made a file of that name and `ref` says no more,
+ * this fails with `BackendRequired` rather than give one of them.
+ */
+export const findMaker = Effect.fnUntraced(function* (
+  backends: BackendsService,
+  directory: DirectoryService,
+  procedure: string,
+  { backend, filename, subfolder, type }: ImageRef,
+  breaker: MaybeBreaker
+): Effect.fn.Return<BackendId, ComfyRequestError | UnknownBackend | NoAvailableBackend | BackendRequired> {
+  if (backend !== undefined) {
+    return yield* Array.findFirst(yield* backends.ids, (id) => id === backend).pipe(
+      Effect.fromOption,
+      Effect.mapError(() => new UnknownBackend({ backendId: backend }))
+    )
+  }
+  const ids = yield* backends.ids
+  if (Array.isReadonlyArrayNonEmpty(ids) && ids.length === 1) {
+    return ids[0]
+  }
+  const file: ImageRef = { filename, subfolder, type }
+  const known = yield* Effect.filter(yield* directory.locateArtifact(file), (id) => backends.has(id))
+  const holders = Array.isReadonlyArrayNonEmpty(known) ? known : yield* askWhoHolds(backends, directory, file, breaker)
+  return holders.length === 1 ? holders[0] : yield* new BackendRequired({ procedure, availableBackends: holders, file })
+})
+
 // The search `findImage` describes, with `probe` asking one backend for the
 // file and giving `None` when that backend left the pool.
 const findHolder = Effect.fnUntraced(function* <A>(
@@ -389,9 +451,26 @@ const findHolder = Effect.fnUntraced(function* <A>(
   return yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
 })
 
+/** Streams `ref` from `id`, whose circuit guards the read up to its first chunk. */
+export const streamFromBackend = (
+  backends: BackendsService,
+  breaker: MaybeBreaker,
+  id: BackendId,
+  ref: ImageRequest
+): Stream.Stream<Uint8Array, ComfyRequestError | UnknownBackend | NoAvailableBackend> =>
+  Stream.unwrap(
+    Effect.map(internalsOf(backends).circuitKeyFor(id), (key) =>
+      guardStreamOpenMapped(
+        breaker,
+        key,
+        Stream.unwrap(Effect.map(leaseForCall(backends, id), (handle) => handle.procedures.GetImageStream(ref)))
+      )
+    )
+  )
+
 /**
- * Finds the backend holding `ref` in `storage: "local"` mode, and downloads
- * it: tries the backends `PromptDirectory` records as holding it first, in
+ * Finds a backend holding the upload `ref` in `storage: "local"` mode, and
+ * downloads it: tries the backends `PromptDirectory` records as holding it first, in
  * order, then a bounded scatter-probe across the remaining backends that
  * stops at the first one that has it, and records it. Fails with the 404 of
  * `/view` when no backend has it.
@@ -413,14 +492,14 @@ export const findImage = (
   )
 
 /**
- * Streams `ref` in `storage: "local"` mode from the backend that holds it,
- * found as `findImage` finds it. Each backend asked is pulled up to its first
+ * Streams the upload `ref` in `storage: "local"` mode from a backend that holds
+ * it, found as `findImage` finds it. Each backend asked is pulled up to its first
  * chunk (`openStream`), so one without the file answers its 404 before a
  * byte reaches the caller. The first to answer with the file is read; any
  * other that answers with it too has its request closed at once rather than
  * held while the winner is read.
  */
-export const locateImageStream = (
+const streamUpload = (
   backends: BackendsService,
   directory: DirectoryService,
   ref: ImageRequest,
@@ -668,16 +747,42 @@ export const findHashHolders = (
     () => new AssetBlobNotFound({ hash })
   )
 
-/** Downloads `ref` in `storage: "local"` mode from whichever backend holds it (`findImage`). */
+// Whether any backend with a file at `ref` has the file meant: an upload that
+// names no backend, which the pool copies under its name.
+const isOnAnyHolder = (ref: ImageRef): boolean => ref.type === "input" && ref.backend === undefined
+
+/**
+ * Downloads `ref` in `storage: "local"` mode: an upload from whichever backend
+ * holds it (`findImage`), an output from the one that made it (`findMaker`).
+ */
 export const locateImage = (
   backends: BackendsService,
   directory: DirectoryService,
   ref: ImageRequest,
   breaker: MaybeBreaker
-): Effect.Effect<Uint8Array, ComfyRequestError | NoAvailableBackend> =>
-  Effect.flatMap(findImage(backends, directory, ref, breaker), ({ backendId, bytes }) =>
-    Effect.as(nameBackends([backendId]), bytes)
-  )
+): Effect.Effect<Uint8Array, ComfyRequestError | UnknownBackend | NoAvailableBackend | BackendRequired> =>
+  isOnAnyHolder(ref)
+    ? Effect.flatMap(findImage(backends, directory, ref, breaker), ({ backendId, bytes }) =>
+        Effect.as(nameBackends([backendId]), bytes)
+      )
+    : Effect.flatMap(findMaker(backends, directory, "GetImage", ref, breaker), (id) =>
+        withGuardedBackend(backends, breaker, id, (handle) => handle.procedures.GetImage(ref))
+      )
+
+/** `locateImage`, streaming the file as `GetImageStream` does. */
+export const locateImageStream = (
+  backends: BackendsService,
+  directory: DirectoryService,
+  ref: ImageRequest,
+  breaker: MaybeBreaker
+): Stream.Stream<Uint8Array, ComfyRequestError | UnknownBackend | NoAvailableBackend | BackendRequired> =>
+  isOnAnyHolder(ref)
+    ? streamUpload(backends, directory, ref, breaker)
+    : Stream.unwrap(
+        Effect.map(findMaker(backends, directory, "GetImageStream", ref, breaker), (id) =>
+          streamFromBackend(backends, breaker, id, ref)
+        )
+      )
 
 /**
  * Fans out a read across all registered backends with bounded concurrency.

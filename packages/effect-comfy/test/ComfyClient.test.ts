@@ -1647,6 +1647,101 @@ layer(Env, { buildPerTest: true })("Run", (it) => {
   )
 })
 
+// The ways to queue a workflow under an id of the caller's.
+const queueings = [
+  {
+    procedure: "Run",
+    send: (comfy: ComfyClient.ComfyClient["Service"], promptId: ComfySchema.PromptId) =>
+      Stream.runDrain(comfy("Run", { workflow: workflow("KSampler"), promptId }))
+  },
+  {
+    procedure: "QueuePrompt",
+    send: (comfy: ComfyClient.ComfyClient["Service"], promptId: ComfySchema.PromptId) =>
+      Effect.asVoid(comfy("QueuePrompt", { workflow: workflow("KSampler"), promptId }))
+  },
+  {
+    procedure: "RunTemplate",
+    send: (comfy: ComfyClient.ComfyClient["Service"], promptId: ComfySchema.PromptId) =>
+      Stream.runDrain(
+        comfy("RunTemplate", {
+          source: inline(upscale),
+          uploads: { "Photo.image": { filename: "new.png", bytes: new Uint8Array([1, 2, 3]) } },
+          promptId
+        })
+      )
+  }
+]
+
+layer(Env, { buildPerTest: true })("Calls at once with one prompt id", (it) => {
+  it.effect.each(
+    Array.cartesianWith(queueings, queueings, (first, second) => ({
+      calls: `${first.procedure} and ${second.procedure}`,
+      first,
+      second
+    }))
+  )("queue it once, and both succeed: $calls", ({ first, second }) =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const promptId = yield* ComfySchema.randomPromptId
+      yield* Effect.all([first.send(comfy, promptId), second.send(comfy, promptId)], {
+        concurrency: "unbounded",
+        discard: true
+      })
+      assert.deepStrictEqual(yield* postedIds, [promptId])
+      assert.isAtMost((yield* uploadBodies).length, 1)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("the second queues its own prompt when the first stops while posting, once that one is cancelled", () =>
+    Effect.gen(function* () {
+      const fake = yield* FakeComfy.Fake
+      const network = yield* cuttable
+      const promptId = yield* ComfySchema.randomPromptId
+      const run = network.comfy("Run", { workflow: workflow("Waits"), promptId })
+      // ComfyUI has the first post, and its answer never comes.
+      const reached = yield* Deferred.make<void>()
+      const posts = MutableRef.make(0)
+      yield* network.reach({
+        http: ({ path }) =>
+          path === "/prompt" && MutableRef.getAndIncrement(posts) === 0
+            ? { answersAfter: Effect.andThen(Deferred.succeed(reached, undefined), Effect.never) }
+            : "passes",
+        sockets: true
+      })
+      const first = yield* Effect.forkScoped(Stream.runDrain(run))
+      yield* Deferred.await(reached)
+      const second = yield* inBackground(run)
+      yield* Fiber.interrupt(first)
+      assert.deepStrictEqual(tags([yield* Queue.take(second)]), ["Queued"])
+      yield* fake.release
+      assert.strictEqual(tags(yield* Queue.collect(second)).at(-1), "Succeeded")
+      assert.deepStrictEqual(yield* posted("/queue"), [{ delete: [promptId] }])
+      assert.deepStrictEqual(yield* postedIds, [promptId, promptId])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("the second can be stopped while it waits for the first", () =>
+    Effect.gen(function* () {
+      const network = yield* cuttable
+      const promptId = yield* ComfySchema.randomPromptId
+      const reached = yield* Deferred.make<void>()
+      yield* network.reach({
+        http: ({ path }) =>
+          path === "/prompt"
+            ? { answersAfter: Effect.andThen(Deferred.succeed(reached, undefined), Effect.never) }
+            : "passes",
+        sockets: true
+      })
+      const queue = network.comfy("QueuePrompt", { workflow: workflow("Waits"), promptId })
+      yield* Effect.forkScoped(queue)
+      yield* Deferred.await(reached)
+      const second = yield* Effect.forkScoped(queue, { startImmediately: true })
+      yield* Fiber.interrupt(second)
+      assert.deepStrictEqual(yield* postedIds, [promptId])
+    }).pipe(Effect.scoped)
+  )
+})
+
 // The platform's WebSockets, which `cutOff` cuts off: the sockets open then
 // hear nothing more, and nothing reports them closed, as when a NAT forgets
 // them. Sockets opened after work.
@@ -2693,6 +2788,43 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("leaves the prompt of a run whose host goes silent, for a run with its id to follow", () =>
+    Effect.gen(function* () {
+      const { release } = yield* FakeComfy.Fake
+      const promptId = promptIdOf("5a0c7e9e-2d41-4f8b-9c3e-7b1d2f6a8e03")
+      const network = yield* cuttableSockets
+      const opened = yield* Queue.unbounded<string>()
+      const { comfy } = yield* Effect.provideService(
+        remoteToCut(yield* FakeComfy.hostUrl, {
+          onConnect: Queue.offer(opened, "opened"),
+          onDisconnect: Effect.void
+        }),
+        Socket.WebSocketConstructor,
+        network.constructor
+      )
+      yield* Queue.take(opened)
+      const events = yield* inBackground(comfy("Run", { workflow: workflow("Busy"), promptId }))
+      yield* Effect.repeat(Queue.take(events), { until: (event) => ComfySchema.RunEvent.guards.Started(event) })
+      yield* network.cutOff
+      const lost = yield* Effect.forkChild(Effect.flip(Queue.collect(events)))
+      yield* TestClock.adjust("35 seconds")
+      assert.deepStrictEqual(
+        yield* Fiber.join(lost),
+        new ComfyError.ComfyRequestError({ reason: new ComfyError.ComfyUnreachable({}) })
+      )
+      // The client opens another socket by itself.
+      yield* TestClock.adjust("1 second")
+      yield* Queue.take(opened)
+      const retry = yield* inBackground(comfy("Run", { workflow: workflow("Busy"), promptId }))
+      const following = yield* Queue.take(retry)
+      yield* release
+      const rest = yield* Queue.collect(retry)
+      assert.deepStrictEqual(tags([following, ...rest]).at(-1), "Succeeded")
+      assert.deepStrictEqual(yield* postedIds, [promptId])
+      assert.deepStrictEqual(yield* posted("/interrupt"), [])
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("cancels the prompt of a run its caller stops, though the caller has its id", () =>
     Effect.gen(function* () {
       const promptId = promptIdOf("5a0c7e9e-2d41-4f8b-9c3e-7b1d2f6a8e02")
@@ -2907,8 +3039,10 @@ layer(Env, { buildPerTest: true })("DescribeTemplate", (it) => {
       assert.strictEqual((yield* classRequests).length, 12)
 
       yield* (yield* ComfyConnection.ComfyConnection).events
+      // Whatever asks about a class first.
+      yield* comfy("GetObjectInfo", { nodeClass: "KSampler" })
       yield* comfy("DescribeTemplate", { source: inline(txt2img) })
-      assert.strictEqual((yield* classRequests).length, 18)
+      assert.strictEqual((yield* classRequests).length, 19)
     }).pipe(Effect.scoped)
   )
 
@@ -3208,15 +3342,24 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
         const broken = inline({ "1": { class_type: "BrokenNode", inputs: {} } })
         const problems = problemsOf(comfy("DescribeTemplate", { source: broken }))
         const missing = Template.Problem.cases.UnknownNodeClass.make({ nodeId: "1", classType: "BrokenNode" })
+        const definition = comfy("GetObjectInfo", { nodeClass: "BrokenNode" })
+        assert.deepStrictEqual(yield* definition, {})
         assert.deepStrictEqual(yield* problems, [missing])
         assert.deepStrictEqual(yield* problems, [missing])
         assert.strictEqual(MutableRef.get(lists), 1)
 
-        const passing = yield* Effect.flip(comfy("DescribeTemplate", { source: inline(upscale) }))
-        assert.strictEqual(expectError(ComfyError.ComfyRequestError, passing).status, 500)
+        const passing = yield* Effect.all([
+          Effect.flip(comfy("GetObjectInfo", { nodeClass: "ImageScaleBy" })),
+          Effect.flip(comfy("DescribeTemplate", { source: inline(upscale) }))
+        ])
+        assert.deepStrictEqual(
+          Array.map(passing, (error) => expectError(ComfyError.ComfyRequestError, error).status),
+          [500, 500]
+        )
 
         // The server can have other classes after a reconnect.
         yield* Context.get(context, ComfyConnection.ComfyConnection).events
+        assert.deepStrictEqual(yield* definition, {})
         assert.deepStrictEqual(yield* problems, [missing])
         assert.strictEqual(MutableRef.get(lists), 2)
       }).pipe(Effect.scoped)

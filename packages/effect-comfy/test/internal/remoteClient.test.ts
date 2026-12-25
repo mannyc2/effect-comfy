@@ -209,6 +209,35 @@ const encodeMessage = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))
 
 const saying = (text: string) => ({ "1": { class_type: "Say", inputs: { text } } })
 
+layer(Layer.empty)("A host that says nothing for a while", (it) => {
+  it.effect("has 30 seconds to get one answer across", () =>
+    Effect.gen(function* () {
+      const { answer, comfy, messageSent } = yield* unansweringHost
+      const embeddings = yield* Effect.forkChild(comfy("ListEmbeddings"))
+      const { id: requestId } = yield* decodeRequest(yield* messageSent)
+      // The answers to the client's pings would come after this one.
+      yield* TestClock.adjust("30 seconds")
+      const exit = { _tag: "Success", value: ["easynegative"] }
+      yield* answer(yield* encodeMessage({ _tag: "Exit", requestId, exit }))
+      assert.deepStrictEqual(yield* Fiber.join(embeddings), ["easynegative"])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("is taken for unreachable after that", () =>
+    Effect.gen(function* () {
+      const { comfy, sending } = yield* unansweringHost
+      const calls = [
+        yield* sending(comfy("ListEmbeddings")),
+        yield* sending(Stream.runDrain(comfy("Run", { workflow: saying("hi") })))
+      ]
+      yield* TestClock.adjust("35 seconds")
+      for (const call of calls) {
+        assert.deepStrictEqual(yield* Fiber.join(call), unreachable)
+      }
+    }).pipe(Effect.scoped)
+  )
+})
+
 layer(Layer.empty)("A host that closes the socket over a message that is too large", (it) => {
   it.effect("refuses the call with the most bytes alone, and leaves the others' outcome unknown", () =>
     Effect.gen(function* () {

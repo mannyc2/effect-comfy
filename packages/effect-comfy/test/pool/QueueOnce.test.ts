@@ -171,7 +171,7 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool queueing a prompt once",
   )
 
   // When a class's definition fails, ComfyUI answers 500 about it, and leaves it out of the list of all classes.
-  it.effect("RunTemplate goes on to the backend where all its node classes work, and leaves the first in use", () =>
+  it.effect("GetObjectInfo and RunTemplate go on to the backend where a class works, and leave the first in use", () =>
     Effect.gen(function* () {
       const { pool, queuedOn } = yield* poolOf((sent, answer) => {
         if (sent.backend === gpu0 && sent.path === "/object_info/KSampler") {
@@ -181,9 +181,45 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool queueing a prompt once",
           ? answered(sent, Response.json(Record.remove(Samples.objectInfo, "KSampler")))
           : answer
       })
+      const definition = pool("GetObjectInfo", { nodeClass: "KSampler" })
+      assert.deepStrictEqual(Record.keys(yield* definition), ["KSampler"])
+      assert.deepStrictEqual(yield* PoolRouting.withBackend(definition, "gpu-0"), {})
       const source = ComfySchema.TemplateSource.cases.Inline.make({ workflow: Samples.txt2img })
       yield* Stream.runDrain(pool("RunTemplate", { source, promptId }))
       assert.deepStrictEqual(yield* queuedOn, { "gpu-0": 0, "gpu-1": 1 })
+      // One failure would have opened its circuit, which refuses every call.
+      yield* PoolRouting.withBackend(pool("GetSystemStats"), "gpu-0")
+    })
+  )
+
+  it.effect("GetObjectInfo does not call a class missing that a backend may have which does not answer", () =>
+    Effect.gen(function* () {
+      const { pool } = yield* poolOf((sent, answer) =>
+        sent.backend === gpu1 && sent.path === "/object_info/NotOnGpu0" ? unreachable(sent) : answer
+      )
+      const definition = pool("GetObjectInfo", { nodeClass: "NotOnGpu0" })
+      assert.deepStrictEqual(yield* PoolRouting.withBackend(definition, "gpu-0"), {})
+      assert.deepStrictEqual(
+        yield* Effect.flip(definition),
+        new ComfyError.ComfyRequestError({ reason: new ComfyError.ComfyUnreachable({}) })
+      )
+      // Its circuit is open now, so it is not asked.
+      assert.instanceOf(yield* Effect.flip(definition), PoolError.NoAvailableBackend)
+    })
+  )
+
+  it.effect("a backend that cannot read a model folder stays in use, and the others say what theirs has", () =>
+    Effect.gen(function* () {
+      const { pool } = yield* poolOf((sent, answer) =>
+        sent.backend === gpu0 && sent.path === "/models/checkpoints"
+          ? answered(sent, new Response("Server got itself in trouble", { status: 500 }))
+          : answer
+      )
+      const list = pool("ListModels", { folder: "checkpoints" })
+      assert.include(yield* list, "v1-5-pruned-emaonly.safetensors")
+      const error = yield* Effect.flip(PoolRouting.withBackend(list, "gpu-0"))
+      assert.instanceOf(error, ComfyError.ComfyRequestError)
+      assert.strictEqual(error.status, 500)
       // One failure would have opened its circuit, which refuses every call.
       yield* PoolRouting.withBackend(pool("GetSystemStats"), "gpu-0")
     })

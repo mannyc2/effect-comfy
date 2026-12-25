@@ -1152,7 +1152,9 @@ const decodeGroupNode = Schema.decodeUnknownOption(
 )
 
 // The subgraphs and the legacy group nodes that these nodes of a settled
-// workflow are made of, all the way down.
+// workflow are made of, all the way down. Of what a subgraph has under `extra`
+// only that comes along which says how it looks: an extension can keep anything there.
+const looks = ["workflowRendererVersion", "reroutes", "linkExtensions", "linkPresentation"]
 const madeOf = (editor: EditorWorkflow, nodes: ReadonlyArray<Node>) => {
   const definitions = editor.definitions?.subgraphs ?? []
   const groupNodes = Option.getOrElse(decodeKeyed(editor.extra?.["groupNodes"]), () => ({}))
@@ -1171,7 +1173,17 @@ const madeOf = (editor: EditorWorkflow, nodes: ReadonlyArray<Node>) => {
     }
   }
   return {
-    subgraphs: Array.filter(definitions, ({ id }) => types.has(id)),
+    subgraphs: Array.map(
+      Array.filter(definitions, ({ id }) => types.has(id)),
+      (subgraph) => ({
+        ...subgraph,
+        ...Record.getSomes({
+          extra: Option.map(decodeKeyed(subgraph["extra"]), (extra) =>
+            Record.filter(extra, (_, key) => Array.contains(looks, key))
+          )
+        })
+      })
+    ),
     groupNodes: Record.filter(groupNodes, (_, name) => Array.some(groupNodeTypes(name), (type) => types.has(type)))
   }
 }
@@ -3782,6 +3794,26 @@ const feedingInput = (
   return Source.$is("Value")(source) && Option.isNone(widgetOf(input)) ? noSource : source
 }
 
+// The values a custom node saved by name for widgets that its class does not
+// tell of, which its script makes: the rows of a list of LoRAs (`lora_1`), the
+// settings of a video format (`crf`). The editor sends each widget by its name,
+// whatever the class declares, and the class may take any name; ComfyUI
+// ignores what it does not take.
+const scriptValues = (spec: NodeSpec.NodeSpec, { layout, saved }: Read): ReadonlyArray<ApiInput> => {
+  if (shipsWithComfyUI(spec) || !Saved.$is("ByName")(saved)) {
+    return []
+  }
+  const known = HashSet.fromIterable([
+    ...Array.map(layout.inputs, ({ name }) => name),
+    ...Array.flatten(Array.fromIterable(savedNames(layout.widgets).values()))
+  ])
+  return Array.filterMap(Record.toEntries(saved.values), ([name, value]) =>
+    HashSet.has(known, name) || Array.some(spec.inputs, (slot) => isUnder(name, slot.name))
+      ? Result.failVoid
+      : Result.succeed([name, wrapList(value)] as const)
+  )
+}
+
 // One real node, with its inputs resolved.
 const convertNode = (
   conversion: Conversion,
@@ -3789,8 +3821,9 @@ const convertNode = (
   { id, node }: Data.TaggedEnum.Value<Vertex, "Node">,
   spec: NodeSpec.NodeSpec
 ): Result.Result<readonly [string, ApiNode], Array.NonEmptyReadonlyArray<Problem>> => {
-  const valued = widgetValues(node, id, spec, conversion.restoreNamed)
-  const saved = Result.getOrElse(valued, (): ReadonlyArray<Widget> => [])
+  const valued = readWidgets(node, id, spec, conversion.restoreNamed)
+  const reads = Array.fromOption(Result.getSuccess(valued))
+  const saved = Array.flatMap(reads, (values) => Array.getSomes(widgetsOf(values.layout, values.saved)))
   const savedByName = Record.fromEntries(Array.map(saved, ([slot, raw]) => [slot.name, raw] as const))
   const drawn = drawnIn(spec)
   const added = addedWidgets(spec)
@@ -3925,7 +3958,8 @@ const convertNode = (
     ...Array.map(dynamic, ([, result]) => result),
     ...optionWidgets
   ])
-  const sent = Record.fromEntries(resolved)
+  // A link that feeds one of the script's widgets counts, not its value.
+  const sent = Record.fromEntries([...Array.flatMap(reads, (values) => scriptValues(spec, values)), ...resolved])
   // The widgets that work their value out from the others, unless a link
   // feeds them.
   const computed = Array.filterMap(

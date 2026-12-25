@@ -65,10 +65,13 @@ export const customComboOption = (index: number): string => `option${index + 1}`
 /** Whether `input` is one of CustomCombo's options. */
 export const isCustomComboOption = (input: string): boolean => /^option[1-9]\d*$/.test(input)
 
+/** The inputs in `classWidgets` that the editor gives a node of class `classType`. */
+export const givenTo = (classType: string): ReadonlyArray<string> =>
+  Option.getOrElse(Record.get(byClass, classType), () => [])
+
 /** Whether the editor gives a node of class `classType` the input `input` itself. */
 export const givenByEditor = (classType: string, input: string): boolean =>
-  Option.exists(Record.get(byClass, classType), (inputs) => Array.contains(inputs, input)) ||
-  (classType === "CustomCombo" && isCustomComboOption(input))
+  Array.contains(givenTo(classType), input) || (classType === "CustomCombo" && isCustomComboOption(input))
 
 /**
  * The input of the node that the editor works out from `input` when it

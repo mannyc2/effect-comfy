@@ -11,6 +11,14 @@
  *   location-transparent `ComfyClient` so programs written against
  *   `ComfyClient` move from 1 GPU to N GPUs simply by swapping the layer.
  *
+ * Unless the backends share their storage, each has an output folder of its
+ * own, and each makes a `ComfyUI_00001_.png`. A run's outputs say which
+ * backend made each file (`ImageRef.backend`), so hand `GetImage` the ref as it
+ * came, and keep `backend` when you store one. A workflow has no place for it:
+ * send a run that loads an earlier run's output to that backend, with
+ * `PoolRouting.withBackend(image.backend)`. A name that could be several files
+ * fails with `BackendRequired`.
+ *
  * @since 0.0.3
  */
 import { Context, Effect, Layer, Match } from "effect"

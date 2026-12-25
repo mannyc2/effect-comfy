@@ -10,9 +10,10 @@
  * suggests `"3.seed"`, not also `"seen"` (one edit), and `"Positive.txt"`
  * suggests `"Positive.text"` (one edit), not also `"Negative.text"` (four).
  *
- * A few edits is at most a third of the given text's length, and at least
- * one, and never every character of it: a candidate that shares nothing with
- * a short name (`"7"` for `"9"`, `"a"` for `"x"`) is not near it.
+ * An edit puts in, takes out or changes one character, or swaps two side by
+ * side. A few is at most a third of the given text's length, and at least one,
+ * and never every character of it: a candidate that shares nothing with a short
+ * name (`"7"` for `"9"`, `"a"` for `"x"`) is not near it.
  */
 import { Array, Option, Result, String } from "effect"
 
@@ -28,33 +29,40 @@ const separators = [".", "/", "\\"]
 // name is longer.
 const MAX_EDITED = 255
 
-// The fewest single-character insertions, deletions and substitutions that
-// turn `a` into `b` (Levenshtein distance), or `None` when it takes more than
-// `limit`: a row of the table at a time, until every distance in one is over.
+const at = (distances: Uint32Array, j: number): number => distances.at(j) ?? 0
+
+// The fewest single-character insertions, deletions and substitutions, and
+// swaps of two characters side by side (`widht` for `width`), that turn `a`
+// into `b`, or `None` when it takes more than `limit`: a row of the table at a
+// time, until every distance in one is over.
 const editDistance = (a: string, b: string, limit: number): Option.Option<number> => {
   const from = String.split(a, "")
   const to = String.split(b, "")
-  // The distances from the characters of `a` read so far to each start of `b`.
-  const row = Uint32Array.from({ length: b.length + 1 }, (_, j) => j)
-  let last = b.length
+  // The distances from the characters of `a` read so far to each start of `b`,
+  // and the two rows before.
+  let row = Uint32Array.from({ length: b.length + 1 }, (_, j) => j)
+  let above = new Uint32Array(b.length + 1)
+  let aboveThat = new Uint32Array(b.length + 1)
   for (let i = 1; i <= a.length; i++) {
-    let diagonal = i - 1
-    let left = i
-    let lowest = i
+    ;[aboveThat, above, row] = [above, row, aboveThat]
     row[0] = i
+    let lowest = i
     for (let j = 1; j <= b.length; j++) {
-      const up = row.at(j) ?? 0
-      left = Math.min(up + 1, left + 1, diagonal + (from[i - 1] === to[j - 1] ? 0 : 1))
-      row[j] = left
-      diagonal = up
-      lowest = Math.min(lowest, left)
+      const isSwap = i > 1 && j > 1 && from[i - 1] === to[j - 2] && from[i - 2] === to[j - 1]
+      const distance = Math.min(
+        at(above, j) + 1,
+        at(row, j - 1) + 1,
+        at(above, j - 1) + (from[i - 1] === to[j - 1] ? 0 : 1),
+        isSwap ? at(aboveThat, j - 2) + 1 : Number.POSITIVE_INFINITY
+      )
+      row[j] = distance
+      lowest = Math.min(lowest, distance)
     }
     if (lowest > limit) {
       return Option.none()
     }
-    last = left
   }
-  return last <= limit ? Option.some(last) : Option.none()
+  return Option.liftPredicate(at(row, b.length), (distance) => distance <= limit)
 }
 
 // How far `candidate` is from `given` (both lower case), or `None` when it is

@@ -37,6 +37,17 @@ const parameterAt = (template: Template.Template, address: string) =>
 
 const inputs = (workflow: Readonly<Record<string, ApiWorkflow.ApiNode>>, node: string) => workflow[node]?.inputs ?? {}
 
+// An image loaded with these inputs, and saved.
+const loading = (given: Readonly<Record<string, unknown>>) => ({
+  "1": { class_type: "LoadImage", inputs: given },
+  "2": { class_type: "SaveImage", inputs: { images: ["1", 0], filename_prefix: "x" } }
+})
+
+const loadingLatent = (latent: string) => ({
+  "1": { class_type: "LoadLatent", inputs: { latent } },
+  "2": { class_type: "KeepLatent", inputs: { samples: ["1", 0] } }
+})
+
 // A Random that fails the test when anything draws from it.
 const unused: Random.Random = {
   nextIntUnsafe: () => assert.fail("drew a random number"),
@@ -94,14 +105,14 @@ describe("Template.make", () => {
         make({
           ...txt2img,
           "4": { class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: "missing.safetensors" } },
-          "5": { class_type: "EmptyLatentImage", inputs: { width: 512, height: 512, batch_size: 1, widht: 640 } },
+          "5": { class_type: "EmptyLatentImage", inputs: { height: 512, batch_size: 1, widht: 640 } },
           "10": { class_type: "UpscaleModelLoader", inputs: { model_name: "4x.pth" } },
           "11": "not a node"
         })
       )
       assert.deepStrictEqual(problems, [
         { _tag: "MalformedNode", nodeId: "11", message: "Expected object" },
-        { _tag: "UnknownInput", nodeId: "5", classType: "EmptyLatentImage", input: "widht" },
+        { _tag: "UnknownInput", nodeId: "5", classType: "EmptyLatentImage", input: "widht", closest: ["width"] },
         { _tag: "UnknownNodeClass", nodeId: "10", classType: "UpscaleModelLoader" },
         {
           _tag: "UnknownChoice",
@@ -112,7 +123,7 @@ describe("Template.make", () => {
         }
       ])
       const message = new Template.TemplateInvalid({ problems }).message
-      assert.include(message, `Node 5 sets "widht", which EmptyLatentImage does not have`)
+      assert.include(message, `Node 5 sets "widht", which EmptyLatentImage does not have. Did you mean "width"?`)
       assert.include(message, `"4.ckpt_name" (4.ckpt_name)`)
     })
   )
@@ -459,6 +470,63 @@ describe("Template.make", () => {
         assert.isTrue(EditorWorkflow.isEditorFormat(workflow))
         assert.deepStrictEqual(yield* problemsOf(make(workflow)), [{ _tag: "EditorFormat" }])
       }
+    })
+  )
+
+  it.effect("carries an input that its class does not declare, unless it reads as one the node leaves out", () =>
+    Effect.gen(function* () {
+      // An older editor's upload button, a button of a script, and a second
+      // `image` of a class that takes any.
+      const extra = { upload: "image", "Open in editor": null, image_2: "cat.png" }
+      const template = yield* make(loading({ image: "dog.png", ...extra }))
+      assert.deepStrictEqual(inputs(yield* Template.apply(template, {}), "1"), { image: "dog.png", ...extra })
+      assert.deepStrictEqual(yield* problemsOf(Template.apply(template, { "1.image_2": "dog.png" })), [
+        Template.Problem.cases.NotSettable.make({
+          name: "1.image_2",
+          address: "1.image_2",
+          reason: "the server does not say what values it takes"
+        })
+      ])
+    })
+  )
+
+  it.effect("takes a file in a folder under the input folder, or of another folder, which no list holds", () =>
+    Effect.gen(function* () {
+      const template = yield* make(loading({ image: "dog.png" }))
+      for (const file of [
+        "pasted/image.png",
+        "a\\b.png",
+        "ComfyUI_00001_.png [output]",
+        "x.png [temp]",
+        "cat.png [input]"
+      ]) {
+        const read = yield* make(loading({ image: file }))
+        assert.strictEqual(parameterAt(read, "1.image").value, file)
+        assert.strictEqual(inputs(yield* Template.apply(template, { "1.image": file }), "1")["image"], file)
+      }
+      for (const file of ["bird.png", "bird.png [input]"]) {
+        const [problem] = yield* problemsOf(Template.apply(template, { "1.image": file }))
+        assert.isTrue(problem !== undefined && Template.Problem.guards.UnknownChoice(problem), file)
+      }
+
+      // LoadLatent, whose definition has no upload option, and a model list,
+      // whose names ComfyUI looks up in the list alone.
+      const all = yield* withClasses({
+        LoadLatent: { name: "LoadLatent", input: { required: { latent: [["a.latent"]] } }, output: ["LATENT"] },
+        KeepLatent: { name: "KeepLatent", input: { required: { samples: ["LATENT"] } }, output: [], output_node: true }
+      })
+      const saved = "latents/ComfyUI_00001_.latent [output]"
+      assert.strictEqual(parameterAt(yield* Template.make(loadingLatent(saved), all), "1.latent").value, saved)
+      assert.lengthOf(yield* problemsOf(Template.make(loadingLatent("b.latent"), all)), 1)
+      assert.lengthOf(
+        yield* problemsOf(
+          make({
+            ...txt2img,
+            "4": { class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: "xl/other.safetensors" } }
+          })
+        ),
+        1
+      )
     })
   )
 

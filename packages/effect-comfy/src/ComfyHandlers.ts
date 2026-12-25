@@ -50,6 +50,7 @@ import { withCallDetails } from "./internal/callDetails.ts"
 import * as Files from "./internal/files.ts"
 import * as ComfyHttp from "./internal/http.ts"
 import * as Logs from "./internal/logs.ts"
+import * as NodeClasses from "./internal/nodeClasses.ts"
 import { makeProcedures } from "./internal/operations.ts"
 import * as Prompts from "./internal/prompts.ts"
 import * as Templates from "./internal/templates.ts"
@@ -61,18 +62,21 @@ const handlers = ComfyRpcs.toLayer(
     const prompts = yield* Prompts.Prompts
     const files = yield* Files.Files
     const assets = yield* Assets.Assets
+    const nodeClasses = yield* NodeClasses.NodeClasses
     const templates = yield* Templates.Templates
     const logs = yield* Logs.Logs
 
     return ComfyRpcs.of(
-      withCallDetails<never, never>(makeProcedures({ connection, http, prompts, files, assets, templates, logs }))
+      withCallDetails<never, never>(
+        makeProcedures({ connection, http, prompts, files, assets, nodeClasses, templates, logs })
+      )
     )
   })
 )
 
 // The services the handlers are written with, all over one connection.
 const services = Templates.layer.pipe(
-  Layer.provideMerge(Layer.mergeAll(Prompts.layer, Files.layer, Assets.layer, Logs.layer)),
+  Layer.provideMerge(Layer.mergeAll(Prompts.layer, Files.layer, Assets.layer, NodeClasses.layer, Logs.layer)),
   Layer.provideMerge(ComfyHttp.layer)
 )
 

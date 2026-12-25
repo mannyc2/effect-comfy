@@ -1,6 +1,6 @@
 ComfyUI 0.48.0: 747 templates
-read: 737
-refused: 2
+read: 738
+refused: 1
 not converted: 8
 
 3d_hunyuan3d-v2.1: seeds KSampler.seed; not settable SaveGLB.image
@@ -184,7 +184,7 @@ api_ideogram_vector_1_text_to_svg: seeds IdeogramVectorGenerateApi.model.seed
 api_kling2_6_i2v: seeds none
 api_kling2_6_t2v: seeds none
 api_kling4_i2v: seeds Kling4ImageToVideoNode.model.seed
-api_kling4_image_edit: refused: UnknownChoice 1.image
+api_kling4_image_edit: seeds Kling4ImageNode.seed
 api_kling4_image_t2i: seeds Kling4ImageNode.seed
 api_kling4_long_image: seeds Kling4LongImageNode.skill.seed
 api_kling4_r2v: seeds Kling4ReferenceToVideoNode.model.seed

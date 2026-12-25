@@ -34,11 +34,11 @@ import {
   TemplateSource
 } from "../../ComfySchema.ts"
 import { withCallDetails } from "../../internal/callDetails.ts"
+import { StoreUpload, type Uploading } from "../../internal/files.ts"
 import { isNotFound } from "../../internal/http.ts"
 import { searchTemplates } from "../../internal/templateSearch.ts"
 import * as Wire from "../../internal/wire.ts"
 import type { ApiWorkflow } from "../../workflow/ApiWorkflow.ts"
-import type { ObjectInfo } from "../../workflow/NodeSpec.ts"
 import type { BackendHandle, ComfyBackends } from "../ComfyBackends.ts"
 import type { ComfyRouter } from "../ComfyRouter.ts"
 import {
@@ -80,8 +80,10 @@ import {
   findAsset,
   findHashHolders,
   findImage,
+  findMaker,
   findModelMetadata,
   findSuggestions,
+  firstScatterFailure,
   hasAssetHash,
   leaseForCall,
   locateHistory,
@@ -91,14 +93,16 @@ import {
   nameBackends,
   SCATTER_CONCURRENCY,
   scatterByPromptIds,
+  streamFromBackend,
   withBackend,
   withCallBackend,
-  withGuardedBackend,
-  withGuardedRead
+  withCircuitBackend,
+  withGuardedBackend
 } from "./scatter.ts"
 import { isReadyBackend } from "./eligibility.ts"
-import { copyKey, makeCopier } from "./replicate.ts"
+import { makeCopier } from "./replicate.ts"
 import { reportOnlyRoute } from "./routeReport.ts"
+import { keepsNames, makeUploader, requestedFile, type SendUpload } from "./uploadNames.ts"
 import { canonicalRef, type FileSources, filesNamedBy } from "./uploads.ts"
 import { internalsOf } from "./backendInternals.ts"
 
@@ -145,6 +149,11 @@ interface FileNeeds {
    * holds them all.
    */
   readonly holders: Option.Option<Array.NonEmptyReadonlyArray<BackendId>>
+  /**
+   * An output or temp file the write names that several backends made one of:
+   * the name does not say whose, so only a pinned backend may load it.
+   */
+  readonly unclear: Option.Option<{ readonly ref: ImageRef; readonly holders: ReadonlyArray<BackendId> }>
 }
 
 /** What a write's payload says about where it should go, when no header pins it. */
@@ -205,6 +214,7 @@ export const makeHandlers = (
 ) => {
   const { breaker, hooks, router } = options
   const copyUploads = makeCopier(backends, directory, breaker)
+  const uploader = makeUploader(backends, directory, breaker)
   // A call queueing a prompt id waits while another call through the pool
   // queues it, until the directory records an owner it is sure of.
   const acquireQueueGate = (promptId: PromptId | undefined): Effect.Effect<Effect.Effect<void>, never, Scope.Scope> =>
@@ -332,17 +342,20 @@ export const makeHandlers = (
     }
   })
 
-  // `among` limits which backends the router is offered; `shouldFailover` says
-  // which failures did nothing, so another backend may try.
+  // `among` limits which backends the router is offered, and `first` names
+  // some to try before the others it ranks; `shouldFailover` says which
+  // failures did nothing, so another backend may try.
   const runPooledWrite = <A, E>(
     procedure: string,
     ctx: RoutingMetadata,
     run: (handle: BackendHandle, backendId: BackendId) => Effect.Effect<A, E>,
     {
       among = Option.none(),
+      first = [],
       shouldFailover = (error) => canFailoverWrite(error)
     }: {
       readonly among?: Option.Option<ReadonlyArray<BackendId>>
+      readonly first?: ReadonlyArray<BackendId>
       readonly shouldFailover?: (error: unknown) => boolean
     } = {}
   ): Effect.Effect<A, E | UnknownBackend | NoAvailableBackend> =>
@@ -350,9 +363,26 @@ export const makeHandlers = (
       Effect.gen(function* () {
         const primaryScope = yield* Scope.make()
         yield* Effect.addFinalizer(() => Scope.close(primaryScope, Exit.void))
+        const rank = (offered: ReadonlyArray<BackendSnapshot>) =>
+          router.route(routingRequestOf(procedure, "write", ctx), offered)
         const candidates = yield* Scope.provide(
           internalsOf(backends).reserveWithPlan((plan) =>
-            plan((all) => router.route(routingRequestOf(procedure, "write", ctx), snapshotsAmong(all, among)))
+            plan((all) => {
+              const offered = snapshotsAmong(all, among)
+              const [others, leading] = Array.partition(offered, (snapshot) =>
+                Array.contains(first, snapshot.id) ? Result.succeed(snapshot) : Result.fail(snapshot)
+              )
+              return Array.isReadonlyArrayEmpty(leading)
+                ? rank(offered)
+                : Effect.matchEffect(rank(leading), {
+                    onFailure: () => rank(offered),
+                    onSuccess: (ranked) =>
+                      Effect.match(rank(others), {
+                        onFailure: () => ranked,
+                        onSuccess: (after) => Array.appendAll(ranked, after)
+                      })
+                  })
+            })
           ),
           primaryScope
         )
@@ -459,7 +489,7 @@ export const makeHandlers = (
   const fileNeeds = Effect.fnUntraced(function* (sources: FileSources): Effect.fn.Return<FileNeeds> {
     const files = options.storage === "local" ? filesNamedBy(sources) : Option.none()
     if (Option.isNone(files)) {
-      return { copies: [], holders: Option.none() }
+      return { copies: [], holders: Option.none(), unclear: Option.none() }
     }
     const refs = Array.dedupeWith(
       Array.map(files.value, (ref) => canonicalRef(ref)),
@@ -483,7 +513,8 @@ export const makeHandlers = (
     )
     return {
       copies: Array.filterMap(known, ({ ref }) => (ref.type === "input" ? Result.succeed(ref) : Result.failVoid)),
-      holders: Option.filter(holders, (ids) => Array.isReadonlyArrayNonEmpty(ids))
+      holders: Option.filter(holders, (ids) => Array.isReadonlyArrayNonEmpty(ids)),
+      unclear: Array.findFirst(fixed, (file) => file.holders.length > 1)
     }
   })
 
@@ -573,11 +604,13 @@ export const makeHandlers = (
   // `promptId` owners NEVER fail over to a second GPU.
   // A header's backend comes first, then a saved template's, and only then
   // the router, offered only the backends holding the outputs the write
-  // loads when it loads any the pool knows of.
+  // loads when it loads any the pool knows of. Without a header, a new write
+  // that loads an output several backends made one of is refused: it would run
+  // with whichever picture the backend chosen has.
   const placeWrite = Effect.fnUntraced(function* ({
     ctx,
     hints,
-    holders,
+    needs: { holders, unclear },
     primaryScope,
     procedure,
     promptId
@@ -586,9 +619,9 @@ export const makeHandlers = (
     readonly ctx: RoutingMetadata
     readonly promptId: PromptId | undefined
     readonly hints: WriteHints
-    readonly holders: FileNeeds["holders"]
+    readonly needs: FileNeeds
     readonly primaryScope: Scope.Closeable
-  }): Effect.fn.Return<Placement, UnknownBackend | NoAvailableBackend> {
+  }): Effect.fn.Return<Placement, UnknownBackend | NoAvailableBackend | BackendRequired> {
     if (Option.isSome(ctx.backendId)) {
       return yield* claimTargetedPlan(ctx.backendId.value, promptId, true, primaryScope)
     }
@@ -597,6 +630,13 @@ export const makeHandlers = (
     // whose backend left is placed anew.
     const owner = promptId === undefined ? Option.none() : yield* directory.get(promptId)
     const placed = Option.isSome(owner) && (yield* backends.has(owner.value.backendId))
+    if (!placed && Option.isSome(unclear)) {
+      return yield* new BackendRequired({
+        procedure,
+        availableBackends: unclear.value.holders,
+        file: unclear.value.ref
+      })
+    }
     if (hints.savedOn !== undefined) {
       // For a new prompt, the router still decides whether that backend may
       // take the write (its tags, health, capabilities): no other backend has
@@ -679,11 +719,11 @@ export const makeHandlers = (
     ctx: RoutingMetadata,
     promptId: PromptId | undefined,
     hints: WriteHints
-  ): Effect.fn.Return<WritePlan, UnknownBackend | NoAvailableBackend, Scope.Scope> {
+  ): Effect.fn.Return<WritePlan, UnknownBackend | NoAvailableBackend | BackendRequired, Scope.Scope> {
     const primaryScope = yield* Scope.make()
     yield* Effect.addFinalizer(() => Scope.close(primaryScope, Exit.void))
     const needs = yield* fileNeeds(hints.files ?? {})
-    const placement = yield* placeWrite({ procedure, ctx, promptId, hints, holders: needs.holders, primaryScope })
+    const placement = yield* placeWrite({ procedure, ctx, promptId, hints, needs, primaryScope })
     return { ...placement, copies: needs.copies }
   })
 
@@ -692,7 +732,11 @@ export const makeHandlers = (
     promptId: PromptId | undefined,
     start: (handle: BackendHandle) => Stream.Stream<RunEvent, E>,
     hints: WriteHints
-  ): Stream.Stream<RunEvent, E | UnknownBackend | NoAvailableBackend | UploadNotCopied, RoutingContext> =>
+  ): Stream.Stream<
+    RunEvent,
+    E | UnknownBackend | NoAvailableBackend | BackendRequired | UploadNotCopied,
+    RoutingContext
+  > =>
     Stream.unwrap(
       Effect.gen(function* () {
         const ctx = yield* RoutingContext
@@ -760,36 +804,35 @@ export const makeHandlers = (
     })
   )
 
-  // Uploads a file to one backend and records it, while no copy of a file of
-  // that name is written there: a copy of the file it replaces, landing after
-  // it, would replace it back.
-  const uploadAndRecord = <E>(
-    id: BackendId,
-    uploading: Pick<Rpc.Payload<typeof ComfyRpcs.UploadImage>, "filename" | "subfolder" | "type">,
-    upload: Effect.Effect<ImageRef, E>
-  ): Effect.Effect<ImageRef, E> => {
-    const file = canonicalRef({
-      filename: uploading.filename,
-      subfolder: uploading.subfolder ?? "",
-      type: uploading.type ?? "input"
-    })
-    return Effect.scoped(
-      Effect.andThen(
-        internalsOf(backends).copyGate(copyKey(file, id), Effect.succeed(false)),
-        Effect.tap(upload, (uploaded) => directory.recordArtifact(uploaded, id))
+  // Backends that share a disk name an upload apart themselves.
+  const storeUpload = <E>(id: BackendId, uploading: Uploading, upload: SendUpload<E>): Effect.Effect<ImageRef, E> =>
+    options.storage === "local"
+      ? uploader.store(id, uploading, upload)
+      : Effect.tap(upload(uploading.filename), (uploaded) => directory.recordArtifact(uploaded, id))
+
+  const storeImage = (handle: BackendHandle, uploading: Rpc.Payload<typeof ComfyRpcs.UploadImage>) =>
+    storeUpload(handle.id, uploading, (filename) => handle.procedures.UploadImage({ ...uploading, filename }))
+
+  const storeMask = (handle: BackendHandle, uploading: Rpc.Payload<typeof ComfyRpcs.UploadMask>) =>
+    storeUpload(handle.id, uploading, (filename) => handle.procedures.UploadMask({ ...uploading, filename }))
+
+  const holderOfOriginal = Effect.fnUntraced(function* (original: ImageRef) {
+    if (original.type !== "input" || original.backend !== undefined) {
+      return yield* findMaker(backends, directory, "UploadMask", original, breaker)
+    }
+    // Of several backends with a copy, one that takes work comes first.
+    const snapshots = yield* backends.snapshots
+    const known = Array.getSomes(
+      Array.map(yield* directory.locateArtifact(original), (id) =>
+        Array.findFirst(snapshots, (snapshot) => snapshot.id === id)
       )
     )
-  }
-
-  const uploadToBackend = Effect.fnUntraced(function* (
-    procedure: string,
-    id: BackendId,
-    pinned: boolean,
-    uploading: Pick<Rpc.Payload<typeof ComfyRpcs.UploadImage>, "filename" | "subfolder" | "type">,
-    upload: (handle: BackendHandle) => Effect.Effect<ImageRef, ComfyRequestError>
-  ) {
-    yield* notifyRoute(procedure, id, pinned)
-    return yield* withGuardedBackend(backends, breaker, id, (handle) => uploadAndRecord(id, uploading, upload(handle)))
+    return Array.isReadonlyArrayNonEmpty(known)
+      ? Option.getOrElse(
+          Array.findFirst(known, (snapshot) => isReadyBackend(snapshot)),
+          () => known[0]
+        ).id
+      : (yield* findImage(backends, directory, original, breaker)).backendId
   })
 
   // An asset's file is loaded by runs as an upload is, so the pool notes who
@@ -891,22 +934,19 @@ export const makeHandlers = (
       const results = yield* Effect.forEach(
         others,
         (other) =>
-          withGuardedRead(backends, breaker, other, (handle) => handle.procedures.GetObjectInfo({ nodeClass })).pipe(
-            Effect.catchTags({
-              UnknownBackend: () => Effect.succeed<ObjectInfo>({}),
-              NoAvailableBackend: () => Effect.succeed<ObjectInfo>({}),
-              ComfyRequestError: () => Effect.succeed<ObjectInfo>({})
-            }),
-            Effect.map((info) => ({ id: other, info }))
-          ),
+          withCircuitBackend(backends, breaker, other, (handle) =>
+            Effect.map(handle.procedures.GetObjectInfo({ nodeClass }), (info) => ({ id: other, info }))
+          ).pipe(Effect.result),
         { concurrency: SCATTER_CONCURRENCY }
       )
-      const having = Array.findFirst(results, ({ info }) => !Record.isEmptyReadonlyRecord(info))
-      if (Option.isNone(having)) {
-        return primary.info
+      const [answered, errors] = Array.separate(results)
+      const having = Array.findFirst(Array.getSomes(answered), ({ info }) => !Record.isEmptyReadonlyRecord(info))
+      if (Option.isSome(having)) {
+        yield* nameBackends([having.value.id])
+        return having.value.info
       }
-      yield* nameBackends([having.value.id])
-      return having.value.info
+      // One that did not answer may have the class.
+      return Array.isReadonlyArrayNonEmpty(errors) ? yield* firstScatterFailure(errors) : primary.info
     }),
 
     SearchNodes: Effect.fnUntraced(function* (payload: Rpc.Payload<typeof ComfyRpcs.SearchNodes>) {
@@ -961,10 +1001,26 @@ export const makeHandlers = (
         (all) => Array.sort(Array.dedupe(Array.flatMap(all, (item) => item.value)), String.Order)
       ),
 
+    // ComfyUI answers 500 each time for a folder it cannot read, as when its drive is gone, and still
+    // runs prompts that need none of its files. So that is an answer to its circuit, though not to the caller.
     ListModels: ({ folder }: { readonly folder: string }) =>
-      fanOutMerged(
-        (handle) => handle.procedures.ListModels({ folder }),
-        (all) => Array.sort(Array.dedupe(Array.flatMap(all, (item) => item.value)), String.Order)
+      Effect.flatMap(
+        fanOutMerged<Result.Result<ReadonlyArray<string>, ComfyRequestError>, ComfyRequestError>(
+          (handle) =>
+            Effect.map(handle.procedures.ListModels({ folder }), (files) => Result.succeed(files)).pipe(
+              Effect.catchIf(
+                ({ status }) => status === 500,
+                (error) => Effect.succeed(Result.fail(error))
+              )
+            ),
+          (all) => {
+            const [listed, unread] = Array.partition(all, ({ value }) => value)
+            return Array.isReadonlyArrayNonEmpty(listed) || !Array.isReadonlyArrayNonEmpty(unread)
+              ? Result.succeed(Array.sort(Array.dedupe(Array.flatten(listed)), String.Order))
+              : Result.fail(unread[0])
+          }
+        ),
+        (files) => Effect.fromResult(files)
       ),
 
     // A pinned call, or one in a pool of one, asks that backend; any other
@@ -1284,12 +1340,7 @@ export const makeHandlers = (
         Effect.gen(function* () {
           const ctx = yield* RoutingContext
           if (Option.isSome(ctx.backendId)) {
-            const id = ctx.backendId.value
-            return guardStreamOpenMapped(
-              breaker,
-              yield* internalsOf(backends).circuitKeyFor(id),
-              Stream.unwrap(Effect.map(leaseForCall(backends, id), (handle) => handle.procedures.GetImageStream(ref)))
-            )
+            return streamFromBackend(backends, breaker, ctx.backendId.value, ref)
           }
           if (options.storage === "shared") {
             const candidates = yield* router.route(
@@ -1321,13 +1372,22 @@ export const makeHandlers = (
       Effect.gen(function* () {
         const ctx = yield* RoutingContext
         if (Option.isSome(ctx.backendId)) {
-          return yield* uploadToBackend("UploadImage", ctx.backendId.value, true, uploading, (handle) =>
-            handle.procedures.UploadImage(uploading)
-          )
+          const id = ctx.backendId.value
+          yield* notifyRoute("UploadImage", id, true)
+          return yield* withGuardedBackend(backends, breaker, id, (handle) => storeImage(handle, uploading))
         }
-        return yield* runPooledWrite("UploadImage", ctx, (handle, backendId) =>
-          uploadAndRecord(backendId, uploading, handle.procedures.UploadImage(uploading))
-        )
+        // A backend that has a file of the name compares the two, and keeps
+        // the name for the same bytes. When none takes work, another stores it.
+        const holders =
+          options.storage === "local" && keepsNames(uploading)
+            ? yield* uploader.holdersOf(requestedFile(uploading))
+            : []
+        return yield* Array.isReadonlyArrayNonEmpty(holders)
+          ? runPooledWrite("UploadImage", ctx, (handle) => storeImage(handle, uploading), {
+              first: holders,
+              shouldFailover: (error) => canFailoverRead(error)
+            })
+          : runPooledWrite("UploadImage", ctx, (handle) => storeImage(handle, uploading))
       }),
 
     UploadMask: (uploading: Rpc.Payload<typeof ComfyRpcs.UploadMask>) =>
@@ -1337,36 +1397,21 @@ export const makeHandlers = (
         // than a direct client does.
         const direct = yield* pinnedOrSole(ctx)
         if (Option.isSome(direct)) {
-          return yield* uploadToBackend("UploadMask", direct.value, Option.isSome(ctx.backendId), uploading, (handle) =>
-            handle.procedures.UploadMask(uploading)
-          )
+          yield* notifyRoute("UploadMask", direct.value, Option.isSome(ctx.backendId))
+          return yield* withGuardedBackend(backends, breaker, direct.value, (handle) => storeMask(handle, uploading))
         }
         // ComfyUI answers a mask upload whose original it lacks with 200 and
         // a reference, writing nothing, so under local storage the mask goes
         // where the original is, found by downloading it when the directory
         // has no record (a pool restarted, an image that came another way).
-        // A record the backend no longer matches still sends it there.
+        // A record the backend no longer matches still sends it there. The
+        // original can be a run's output, which is on the backend that made it.
         if (options.storage === "local") {
-          // Of several backends with a copy, one that takes work comes first.
-          const snapshots = yield* backends.snapshots
-          const known = Array.getSomes(
-            Array.map(yield* directory.locateArtifact(uploading.originalRef), (id) =>
-              Array.findFirst(snapshots, (snapshot) => snapshot.id === id)
-            )
-          )
-          const owner = Array.isReadonlyArrayNonEmpty(known)
-            ? Option.getOrElse(
-                Array.findFirst(known, (snapshot) => isReadyBackend(snapshot)),
-                () => known[0]
-              ).id
-            : (yield* findImage(backends, directory, uploading.originalRef, breaker)).backendId
-          return yield* uploadToBackend("UploadMask", owner, false, uploading, (handle) =>
-            handle.procedures.UploadMask(uploading)
-          )
+          const owner = yield* holderOfOriginal(uploading.originalRef)
+          yield* notifyRoute("UploadMask", owner, false)
+          return yield* withGuardedBackend(backends, breaker, owner, (handle) => storeMask(handle, uploading))
         }
-        return yield* runPooledWrite("UploadMask", ctx, (handle, backendId) =>
-          uploadAndRecord(backendId, uploading, handle.procedures.UploadMask(uploading))
-        )
+        return yield* runPooledWrite("UploadMask", ctx, (handle) => storeMask(handle, uploading))
       }),
 
     // --- Templates & saved workflows (userdata) ---
@@ -1386,7 +1431,11 @@ export const makeHandlers = (
           const savedOn = TemplateSource.guards.Saved(payload.source)
             ? yield* resolveSavedTemplateFallback(ctx)
             : undefined
-          return runStream("RunTemplate", payload.promptId, (handle) => handle.procedures.RunTemplate(payload), {
+          const start = (handle: BackendHandle) =>
+            Stream.provideService(handle.procedures.RunTemplate(payload), StoreUpload, (uploading, upload) =>
+              storeUpload(handle.id, uploading, upload)
+            )
+          return runStream("RunTemplate", payload.promptId, (handle) => start(handle), {
             savedOn,
             // An inline workflow and the params may name files uploaded earlier;
             // `uploads` go with the run to its backend, which stores them.

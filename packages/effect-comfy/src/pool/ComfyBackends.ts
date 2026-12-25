@@ -4,9 +4,9 @@
  *
  * Each backend gets its own `MemoMap` (`Layer.fresh`), isolating its
  * `ComfyConnection` (WebSocket, `clientId`, `PubSub`), `ComfyHttp`, `Prompts`,
- * `Files`, `Assets`, and `Templates` (`specCache`) while sharing outer platform
- * services (`HttpClient`, `Socket.WebSocketConstructor`, `Reactivity`) and one
- * bounded live preview cache.
+ * `Files`, `Assets`, `NodeClasses` (which keeps some) and `Templates` while
+ * sharing outer platform services (`HttpClient`, `Socket.WebSocketConstructor`,
+ * `Reactivity`) and one bounded live preview cache.
  *
  * Provide optional `CircuitBreaker.CircuitBreaker` (via `layerCircuitBreaker`)
  * and `PoolHooks` to the pool layer itself so health probes, snapshots, and
@@ -52,6 +52,7 @@ import * as ComfyConnection from "../ComfyConnection.ts"
 import type { ComfyRequestError } from "../ComfyError.ts"
 import { allReactivityKeys } from "../ComfyRpcs.ts"
 import type * as ComfySchema from "../ComfySchema.ts"
+import { makeGate } from "../internal/gate.ts"
 import type { BackendProcedures, ProcedureFn } from "../internal/operations.ts"
 import * as Previews from "../internal/previews.ts"
 import {
@@ -97,7 +98,6 @@ import { NoAvailableBackend, NoBackendReason, UnknownBackend } from "./PoolError
 import { PoolHooks, runHook } from "./PoolHooks.ts"
 import * as PromptDirectory from "./PromptDirectory.ts"
 import type { BackendInternals } from "./internal/backendInternals.ts"
-import { makeGate } from "./internal/queueGate.ts"
 import { BackendHealth, BackendId, type BackendSnapshot, type CircuitState } from "./PoolSchema.ts"
 
 export type { BackendHandle, BackendProcedures, CircuitBreakerOptions, ProcedureFn }
@@ -143,7 +143,7 @@ export interface PoolOptions {
   /**
    * How long an idle backend layer stays cached before closing. Defaults to
    * `Duration.infinity` so finishing a call never tears down the WebSocket or
-   * `specCache`.
+   * the node classes it keeps.
    */
   readonly idleTimeToLive?: Duration.Input | undefined
   /**

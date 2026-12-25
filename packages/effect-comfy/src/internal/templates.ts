@@ -1,53 +1,30 @@
 /**
  * Loading templates and running them.
  *
- * A template is checked against the node classes it uses, fetched one class
- * at a time from `GET /object_info/{class}`. A class is kept for a minute, and
- * not past a reconnect, since a restarted server may have other custom nodes.
- * A class's choices list files, such as models and input images, which change
- * while the server runs, and custom nodes can be added or updated: when
- * converting or checking a workflow finds an unknown choice, a missing class,
- * or mismatched widgets, only the classes involved are invalidated and
- * fetched again before checking once more.
- *
- * A class whose definition fails counts as one the server does not have, since
- * ComfyUI cannot run a node of it either. In a pool, another server then gets
- * the call, and the one with that class stays in use.
+ * A template is checked against the node classes it uses, which `NodeClasses`
+ * keeps for a while. A class's choices list files, such as models and input
+ * images, which change while the server runs, and custom nodes can be added or
+ * updated: when converting or checking a workflow finds an unknown choice, a
+ * missing class, or mismatched widgets, only the classes involved are asked for
+ * again before checking once more.
  *
  * A run of a workflow in the editor's format gives ComfyUI that workflow too,
  * with the values that run, as the editor does (`extra_pnginfo.workflow`).
  * ComfyUI's save nodes write it into the files they make, which then open in the
  * editor as they were made.
  */
-import {
-  Array,
-  Cache,
-  Context,
-  Duration,
-  Effect,
-  Exit,
-  Layer,
-  Option,
-  Record,
-  Ref,
-  Result,
-  Schema,
-  Stream,
-  String,
-  SynchronizedRef
-} from "effect"
+import { Array, Context, Effect, Layer, Option, Record, Ref, Result, Schema, Stream, String } from "effect"
 import type { Rpc } from "effect/rpc"
 import { ComfyConnection } from "../ComfyConnection.ts"
 import * as ComfyRpcs from "../ComfyRpcs.ts"
 import { filePath, TemplateSource } from "../ComfySchema.ts"
 import type { ComfyRequestError, WorkflowNotFound } from "../ComfyError.ts"
 import type { ApiWorkflow } from "../workflow/ApiWorkflow.ts"
-import { ObjectInfo } from "../workflow/NodeSpec.ts"
 import * as EditorWorkflow from "../workflow/EditorWorkflow.ts"
-import * as NodeSpec from "../workflow/NodeSpec.ts"
+import type { NodeSpec } from "../workflow/NodeSpec.ts"
 import * as Template from "../workflow/Template.ts"
-import { Files } from "./files.ts"
-import { ComfyHttp, pathPart } from "./http.ts"
+import { Files, StoreUpload } from "./files.ts"
+import { NodeClasses } from "./nodeClasses.ts"
 import { Prompts } from "./prompts.ts"
 import * as Wire from "./wire.ts"
 
@@ -78,7 +55,7 @@ export class Templates extends Context.Service<
   }
 >()("effect-comfy/internal/Templates") {}
 
-// How many node classes are fetched, or files uploaded, at once.
+// How many files are uploaded at once.
 const CONCURRENCY = 8
 
 /** A template, and the workflow it was made of when that is in the editor's format. */
@@ -86,22 +63,9 @@ interface Made {
   readonly template: Template.Template
   readonly source: Option.Option<{
     readonly editor: EditorWorkflow.EditorWorkflow
-    readonly specs: Readonly<Record<string, NodeSpec.NodeSpec>>
+    readonly specs: Readonly<Record<string, NodeSpec>>
   }>
 }
-
-// More node classes than any server has, so the cache never evicts in use.
-const SPEC_CAPACITY = 4096
-
-// How long an answer about node classes is kept, so that a template loaded
-// again soon after lists the same models and images without asking the server.
-// Failures are not kept.
-const timeToLive = (exit: Exit.Exit<unknown, unknown>): Duration.Duration =>
-  Exit.isSuccess(exit) ? Duration.minutes(1) : Duration.zero
-
-// The list of all classes, read for its names alone: a class in it that cannot
-// be read says nothing about the others.
-const ClassNames = Schema.Record(Schema.String, Schema.Unknown)
 
 const decodeNodeClass = Schema.decodeUnknownOption(Schema.Struct({ class_type: Schema.String }))
 
@@ -153,72 +117,23 @@ const staleFromConversion = (problems: ReadonlyArray<EditorWorkflow.Problem>): R
     )
   )
 
-/** Needs the connection, for the server's node classes, and the services a run uses. */
-export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | Files | Prompts> = Layer.effect(
+/** Needs the server's node classes, and what a run uses. */
+export const layer: Layer.Layer<Templates, never, ComfyConnection | Files | NodeClasses | Prompts> = Layer.effect(
   Templates,
   Effect.gen(function* () {
     const connection = yield* ComfyConnection
-    const { getJson } = yield* ComfyHttp
     const files = yield* Files
+    const nodeClasses = yield* NodeClasses
     const prompts = yield* Prompts
     // Read once, when the layer is built: `load` provides these values to
     // `toApi`, so providing either around a later call changes nothing.
     const virtualNodes = yield* EditorWorkflow.VirtualNodes
     const restoreNamed = yield* EditorWorkflow.NamedValuesRestore
 
-    // The names of all classes whose definition works.
-    const working = yield* Cache.makeWith(
-      (_all: "all") => Effect.map(getJson("/object_info", ClassNames), (info) => Record.keys(info)),
-      { capacity: 1, timeToLive: (exit) => timeToLive(exit) }
-    )
-
-    // ComfyUI answers 500 each time it is asked about a class whose definition
-    // fails, and leaves that class out when it is asked about all of them. An
-    // error that passes says nothing about the class, so that one stays an error.
-    const definitionOf = (classType: string) =>
-      Effect.catchIf(
-        getJson(`/object_info/${pathPart(classType)}`, ObjectInfo),
-        ({ status }) => status === 500,
-        (error) =>
-          Effect.flatMap(Cache.get(working, "all"), (names) =>
-            Array.contains(names, classType) ? Effect.fail(error) : Effect.succeed<ObjectInfo>({})
-          )
-      )
-
-    // A class the server does not have is absent, not an error: the template
-    // check reports it with the rest.
-    const specCache = yield* Cache.makeWith(
-      (classType: string) =>
-        Effect.map(definitionOf(classType), (info) =>
-          Option.map(Record.get(info, classType), (definition) => NodeSpec.fromDefinition(classType, definition))
-        ),
-      { capacity: SPEC_CAPACITY, timeToLive: (exit) => timeToLive(exit) }
-    )
-    // The connection count the caches were filled under. Updated with the
-    // invalidation, so no lookup reads them while they are being emptied.
-    const cachedAt = yield* SynchronizedRef.make(0)
-    const forgetAll = Effect.andThen(Cache.invalidateAll(working), Cache.invalidateAll(specCache))
-
-    const specsFor = Effect.fn("Templates.specsFor")(function* (classTypes: ReadonlyArray<string>) {
-      // A reconnect may mean a restarted server with other nodes or models.
-      const connects = yield* connection.connects
-      yield* SynchronizedRef.updateEffect(cachedAt, (filledAt) =>
-        filledAt === connects ? Effect.succeed(filledAt) : Effect.as(forgetAll, connects)
-      )
-      const specs = yield* Effect.all(
-        Record.fromIterableWith(classTypes, (classType) => [classType, Cache.get(specCache, classType)]),
-        { concurrency: CONCURRENCY }
-      )
-      return Record.getSomes(specs)
-    })
-
-    const invalidate = (classTypes: ReadonlyArray<string>) =>
-      Effect.forEach(classTypes, (classType) => Cache.invalidate(specCache, classType), { discard: true })
-
     // Checks with the kept classes, then once more after dropping only the
-    // classes whose kept definitions may be stale. Invalidate + get shares one
-    // in-flight lookup across concurrent callers and never writes a stale
-    // entry back after a reconnect clears the cache.
+    // classes whose kept definitions may be stale. Forgetting a class and asking
+    // for it again shares one in-flight lookup across concurrent callers and
+    // never writes a stale entry back after a reconnect clears the cache.
     const checked = <A>(
       workflow: typeof Wire.AnyWorkflow.Type,
       check: (onApi: (api: ApiWorkflow) => Effect.Effect<void>) => Effect.Effect<A, LoadError>
@@ -229,7 +144,7 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | 
         const retry = (stale: ReadonlyArray<string>, error: LoadError) =>
           Array.isReadonlyArrayNonEmpty(stale)
             ? Effect.andThen(
-                invalidate(stale),
+                nodeClasses.forget(stale),
                 check((api) => remember(api))
               )
             : Effect.fail(error)
@@ -270,11 +185,11 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | 
     ): Effect.fn.Return<Made, LoadError> {
       if (!EditorWorkflow.isEditorFormat(workflow)) {
         yield* onApi(workflow)
-        const own = yield* specsFor(Template.classTypes(workflow))
+        const own = yield* nodeClasses.specsOf(Template.classTypes(workflow))
         return { template: yield* Template.make(workflow, own, settings, options), source: Option.none() }
       }
       const editor = yield* EditorWorkflow.decode(workflow)
-      const specs = yield* specsFor(EditorWorkflow.classTypes(editor))
+      const specs = yield* nodeClasses.specsOf(EditorWorkflow.classTypes(editor))
       const converted = yield* converting(EditorWorkflow.toApi(editor, specs))
       yield* onApi(converted)
       const own = settings ?? Option.getOrUndefined(yield* EditorWorkflow.settings(editor))
@@ -355,6 +270,7 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | 
           const workflow = Record.isEmptyReadonlyRecord(uploads)
             ? Effect.succeed(applied)
             : Effect.gen(function* () {
+                const store = yield* StoreUpload
                 const uploaded = yield* connection.reactivity.withBatch(
                   Effect.all(
                     Record.map(uploads, (upload) =>
@@ -364,8 +280,11 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | 
                           ComfyRpcs.ReactivityKeys.assets,
                           ComfyRpcs.ReactivityKeys.assetTags
                         ],
-                        Effect.map(files.upload({ image: upload.bytes, filename: upload.filename }), (answer) =>
-                          filePath(answer)
+                        Effect.map(
+                          store({ image: upload.bytes, filename: upload.filename }, (filename) =>
+                            files.upload({ image: upload.bytes, filename })
+                          ),
+                          (answer) => filePath(answer)
                         )
                       )
                     ),

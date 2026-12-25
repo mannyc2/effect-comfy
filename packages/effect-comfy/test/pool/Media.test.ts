@@ -272,10 +272,10 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool streamed downloads", (it
       assert.deepStrictEqual(yield* directory.locateArtifact(ref), [PoolSchema.BackendId.make("gpu-1")])
       // The location-transparent client reads it the same way.
       assert.isTrue(Bytes.Equivalence((yield* download(comfy("GetImageStream", ref))).bytes, video))
-      // When both hold a file, one serves it, and the other's request is closed.
-      const both = { filename: "both.mp4", subfolder: "", type: "output" } as const
-      yield* own[0]("UploadImage", { image: video, filename: both.filename, type: "output" })
-      yield* own[1]("UploadImage", { image: video, filename: both.filename, type: "output" })
+      // When both hold an upload, one serves it, and the other's request is closed.
+      const both = { filename: "both.mp4", subfolder: "", type: "input" } as const
+      yield* own[0]("UploadImage", { image: video, filename: both.filename })
+      yield* own[1]("UploadImage", { image: video, filename: both.filename })
       assert.isTrue(Bytes.Equivalence((yield* download(pool("GetImageStream", both))).bytes, video))
       assert.strictEqual((yield* directory.locateArtifact(both)).length, 1)
 

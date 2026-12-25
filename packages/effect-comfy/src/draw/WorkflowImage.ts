@@ -223,10 +223,12 @@ export const scene = Effect.fnUntraced(function* (
     marks,
     groups,
     title: "ComfyUI workflow",
-    description: `Nodes: ${Array.join(
-      Array.filterMap(view.nodes, (node) => (isPanel(node) ? Result.failVoid : Result.succeed(node.title))),
-      ", "
-    )}`,
+    description:
+      frame.framing.description ??
+      `Nodes: ${Array.join(
+        Array.filterMap(view.nodes, (node) => (isPanel(node) ? Result.failVoid : Result.succeed(node.title))),
+        ", "
+      )}`,
     defs: {
       fills: { ...canvasFills(theme), ...fills },
       effects: { shadow: { _tag: "Blur", radius: painter.blur }, ...effects }
@@ -274,6 +276,11 @@ export const png = Effect.fnUntraced(function* (
       reason:
         `a PNG shows pictures that are a PNG, JPEG or GIF themselves, which the one for node ${Array.join(ids, ", ")} ` +
         "is not. Convert it, or draw an SVG"
+    })
+  }
+  if (Array.some(options.frame?.framing.pictures ?? [], (picture) => !fitsPng(picture))) {
+    return yield* new DrawFailed({
+      reason: "a PNG shows pictures that are a PNG, JPEG or GIF themselves. Convert the one on the card, or draw an SVG"
     })
   }
   const drawn = yield* scene(view, options)

@@ -130,7 +130,10 @@ export const GetFeatures = Rpc.make("GetFeatures", { success: ServerFeatures, er
   .annotate(Tool.Readonly, true)
 
 /**
- * `GET /object_info`, or `/object_info/{nodeClass}` for one node class.
+ * `GET /object_info`, or `/object_info/{nodeClass}` for one node class. The
+ * answer is empty when the server does not have that class. Since 0.0.8 it is
+ * empty too when the class's definition fails there, for which ComfyUI
+ * answers 500 each time, and leaves the class out of the answer for all.
  *
  * @since 0.0.0
  * @category rpcs
@@ -144,7 +147,10 @@ export const GetObjectInfo = Rpc.make("GetObjectInfo", {
   success: ObjectInfo,
   error: ComfyRequestError
 })
-  .annotate(OpenRpc.Description, "Describe node classes: their inputs (types, ranges, choices) and outputs.")
+  .annotate(
+    OpenRpc.Description,
+    "Describe node classes: their inputs (types, ranges, choices) and outputs. Empty for a node class the server does not have, or whose definition fails there."
+  )
   .annotate(Tool.Readonly, true)
 
 /**
@@ -537,6 +543,10 @@ const viewing = {
   filename: Schema.String,
   subfolder: Schema.String,
   type: FolderType,
+  backend: Schema.optional(Schema.String).annotate({
+    description:
+      "The backend of a pool to read the file from: `backend` of the file in a run's outputs. Several backends can each have made a file of one name"
+  }),
   channel: Schema.optional(ImageChannel).annotate({
     description:
       'Have ComfyUI write the image anew as a PNG of its colors ("rgb") or of its alpha on black ("a"); left out, the file as stored'
@@ -988,7 +998,12 @@ const queueing = {
  * Retrying with the same `promptId` queues the workflow at most once: a
  * prompt ComfyUI already has with that id is followed instead, unless it was
  * interrupted, when it is queued again under the id. A prompt that failed
- * fails again, so a failed run needs a new id to run again.
+ * fails again, so a failed run needs a new id to run again. That holds for
+ * calls made at once through one client, `ComfyHost` or pool too: the second
+ * follows the prompt the first queued, and ends with it if the first is
+ * stopped. ComfyUI itself queues an id as often as it is sent, so clients in
+ * separate processes that share a ComfyUI can still queue one twice when they
+ * send it at the same moment. Put one `ComfyHost` or pool in front of it there.
  *
  * When the stream stops before the prompt ends, the prompt is taken off the
  * queue, or interrupted once it runs, but only a prompt this call queued, and

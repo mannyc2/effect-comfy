@@ -163,12 +163,20 @@ const namedOf = (slot: NodeSpec.InputSlot): Named => ({
   field: fieldOf(slot)
 })
 
+// An input of the class itself, whose name tells more than its definition does.
+const inputOf = (classType: string, slot: NodeSpec.InputSlot): Named => {
+  const named = namedOf(slot)
+  return Field.$is("Combo")(named.field) && FileList.isInputFile(classType, slot)
+    ? { ...named, field: Field.Combo({ ...named.field, files: "upload" }) }
+    : named
+}
+
 /** A class as the server's definition describes it. */
 export const fromSpec = (spec: NodeSpec.NodeSpec): Class => ({
   classType: spec.classType,
   inputs: Array.map(
     Array.dedupeWith(spec.inputs, (a, b) => a.name === b.name),
-    (slot) => namedOf(slot)
+    (slot) => inputOf(spec.classType, slot)
   ),
   outputs: Array.map(spec.outputs, (output) => output.type),
   outputNode: spec.outputNode
@@ -469,23 +477,6 @@ const unwrapped = (value: unknown): unknown =>
 
 const isChoice = Schema.is(NodeSpec.Choice)
 
-// An annotation ComfyUI reads at the end of an input file's name, naming the
-// folder it is in (`folder_paths.annotated_filepath`).
-const annotations = [" [input]", " [output]", " [temp]"]
-
-// Whether ComfyUI may take an uploaded file that is not among the input's
-// choices: the list holds the files at the top of the input folder, and a
-// node that loads one (`LoadImage`) checks that the file exists instead, so a
-// file in a folder under it, or annotated as being in the output or temp
-// folder, may be there.
-const mayExist = (value: NodeSpec.Choice, options: ReadonlyArray<NodeSpec.Choice>): boolean =>
-  Predicate.isString(value) &&
-  (String.includes(value, "/") ||
-    String.includes(value, "\\") ||
-    (String.endsWith(value, " [input]")
-      ? Array.contains(options, String.slice(value, 0, -" [input]".length))
-      : Array.some(annotations, (annotation) => String.endsWith(value, annotation))))
-
 const checkChoice = <P>(
   context: Context<P>,
   at: At,
@@ -496,7 +487,7 @@ const checkChoice = <P>(
   Option.match(combo.options, {
     onNone: () => [],
     onSome: (options) =>
-      Array.contains(options, value) || (combo.files === "upload" && mayExist(value, options))
+      Array.contains(options, value) || (combo.files === "upload" && FileList.mayExist(value, options))
         ? []
         : [context.missed({ ...at, input, value, options, files: combo.files })]
   })

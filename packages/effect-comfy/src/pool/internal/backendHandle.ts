@@ -4,8 +4,9 @@
  *
  * `LayerMap.make` shares one `MemoMap` across all keys, so every non-factory
  * layer (`ComfyHttp.layer`, `Prompts.layer`, `Files.layer`, `Assets.layer`,
- * `Logs.layer`, `Templates.layer`) MUST sit inside `Layer.fresh(...)` to prevent backends from collapsing onto
- * the first backend's connection and `specCache`.
+ * `NodeClasses.layer`, `Logs.layer`, `Templates.layer`) MUST sit inside
+ * `Layer.fresh(...)` to prevent backends from collapsing onto the first
+ * backend's connection and node classes.
  */
 import { Context, Effect, Layer, Option, Stream } from "effect"
 import type { HttpClient } from "effect/http"
@@ -17,11 +18,13 @@ import * as Assets from "../../internal/assets.ts"
 import * as Files from "../../internal/files.ts"
 import * as ComfyHttp from "../../internal/http.ts"
 import * as Logs from "../../internal/logs.ts"
+import * as NodeClasses from "../../internal/nodeClasses.ts"
 import { type BackendProcedures, makeProcedures } from "../../internal/operations.ts"
 import * as Previews from "../../internal/previews.ts"
 import * as Prompts from "../../internal/prompts.ts"
 import * as Templates from "../../internal/templates.ts"
 import type { BackendId } from "../PoolSchema.ts"
+import { withFileOrigins } from "./fileOrigins.ts"
 
 /** What every backend of a pool is built with, and shares. */
 export type BackendPlatform = HttpClient.HttpClient | Socket.WebSocketConstructor | Reactivity.Reactivity
@@ -33,7 +36,8 @@ export interface BackendHandle {
   /**
    * Direct in-fiber handlers for every procedure in `ComfyRpcs` on this
    * backend (no inner RPC hop, so caller interruption causes and fiber context
-   * propagate straight through).
+   * propagate straight through). The outputs they answer with name this
+   * backend (`ImageRef.backend`).
    */
   readonly procedures: BackendProcedures
 }
@@ -57,6 +61,7 @@ const makeHandle = (id: BackendId, bindCallbacks: Effect.Effect<BackendCallbacks
     const prompts = yield* Prompts.Prompts
     const files = yield* Files.Files
     const assets = yield* Assets.Assets
+    const nodeClasses = yield* NodeClasses.NodeClasses
     const templates = yield* Templates.Templates
     const logs = yield* Logs.Logs
     const callbacks = yield* bindCallbacks
@@ -99,7 +104,10 @@ const makeHandle = (id: BackendId, bindCallbacks: Effect.Effect<BackendCallbacks
     })
     yield* Effect.forkScoped(watchStatus)
 
-    const procedures = makeProcedures({ connection, http, prompts, files, assets, templates, logs })
+    const procedures = withFileOrigins(
+      id,
+      makeProcedures({ connection, http, prompts, files, assets, nodeClasses, templates, logs })
+    )
 
     return BackendEntry.of({
       id,
@@ -114,7 +122,7 @@ const bundleOverConnection = (
   bindCallbacks: Effect.Effect<BackendCallbacks>
 ): Layer.Layer<BackendEntry, never, ComfyConnection.ComfyConnection> => {
   const stack = Templates.layer.pipe(
-    Layer.provideMerge(Layer.mergeAll(Prompts.layer, Files.layer, Assets.layer, Logs.layer)),
+    Layer.provideMerge(Layer.mergeAll(Prompts.layer, Files.layer, Assets.layer, NodeClasses.layer, Logs.layer)),
     Layer.provideMerge(ComfyHttp.layer),
     Layer.provide(Layer.succeed(Previews.PreviewStore, previewStore))
   )
@@ -123,8 +131,8 @@ const bundleOverConnection = (
 
 /**
  * Builds a `Layer.fresh` backend layer from `ComfyConnection.Options` so every
- * key in `LayerMap` gets its own `MemoMap`, connection, `PubSub`, and
- * `specCache` while sharing outer platform services and `previewStore`. The
+ * key in `LayerMap` gets its own `MemoMap`, connection, `PubSub`, and node
+ * classes while sharing outer platform services and `previewStore`. The
  * `Reactivity` is one of those: a layer that built its own in here would
  * invalidate queries nobody made.
  */

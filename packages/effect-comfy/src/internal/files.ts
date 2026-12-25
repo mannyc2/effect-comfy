@@ -38,6 +38,20 @@ export interface UploadingMask extends Uploading {
   readonly originalRef: ImageRef
 }
 
+/**
+ * How a run stores the files uploaded with it: `upload` sends one under the
+ * name given. As it is asked to, unless a pool, which has other servers to
+ * keep the name free on, says otherwise.
+ */
+export const StoreUpload = Context.Reference<
+  (
+    uploading: Uploading,
+    upload: (filename: string) => Effect.Effect<ImageRef, ComfyRequestError>
+  ) => Effect.Effect<ImageRef, ComfyRequestError>
+>("effect-comfy/internal/StoreUpload", {
+  defaultValue: () => (uploading, upload) => upload(uploading.filename)
+})
+
 const encodeImageRefJson = Schema.encodeEffect(Schema.fromJsonString(ImageRef))
 
 const Names = Schema.Array(Schema.String)

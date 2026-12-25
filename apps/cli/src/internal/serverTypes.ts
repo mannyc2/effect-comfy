@@ -16,6 +16,10 @@ const CONCURRENCY = 8
 const QUICK = "1 minute"
 const SLOW = "5 minutes"
 
+// ComfyUI names these beside its model folders, and lists every file in them: the code of all custom
+// nodes, and pictures to train with. Neither holds a model.
+const NOT_MODELS = ["custom_nodes", "datasets"]
+
 /** ComfyUI did not answer a call, or not in time. */
 export type Unanswered = ComfyError.ComfyRequestError | Cause.TimeoutError
 
@@ -34,6 +38,23 @@ export interface Contents {
   readonly workflows: ReadonlyArray<ComfySchema.WorkflowEntry>
 }
 
+// Whether an error passes, such as a busy host's, and so says nothing about what was asked for. A 500
+// may come each time, and then the rest has to do without what was asked for.
+const isPassing = (error: ComfyError.ComfyRequestError): boolean =>
+  ComfyError.isTransient(error) && error.status !== 500
+
+// The files in a model folder: none in one that ComfyUI fails to read, as when its drive is gone.
+const filesIn = Effect.fnUntraced(function* (folder: string) {
+  const comfy = yield* ComfyClient.ComfyClient
+  return yield* comfy("ListModels", { folder }).pipe(
+    Effect.catchIf(
+      (error) => !isPassing(error),
+      () => Effect.succeed<ReadonlyArray<string>>([])
+    ),
+    Effect.timeout(QUICK)
+  )
+})
+
 /**
  * Takes a few quick requests, and says when `declarations` are worth asking for again. It does not
  * show every change: a host lists the models of all its ComfyUIs as one, and a custom node can read
@@ -50,9 +71,11 @@ export const contents: Effect.Effect<Contents, Unanswered, ComfyClient.ComfyClie
     Effect.timeout(QUICK)
   )
   const folders = yield* Effect.timeout(comfy("ListModelFolders"), QUICK)
-  const models = yield* Effect.forEach(folders, (folder) => Effect.timeout(comfy("ListModels", { folder }), QUICK), {
-    concurrency: CONCURRENCY
-  })
+  const models = yield* Effect.forEach(
+    Array.filter(folders, (folder) => !Array.contains(NOT_MODELS, folder)),
+    (folder) => filesIn(folder),
+    { concurrency: CONCURRENCY }
+  )
   return { bootId, models, workflows: yield* Effect.timeout(comfy("ListWorkflows"), QUICK) }
 })
 
@@ -100,9 +123,7 @@ const describe = Effect.fnUntraced(function* (path: ComfySchema.WorkflowPath) {
         if (Predicate.isTagged(error.reason, "InvalidAnswer")) {
           return refused("The answer about it could not be read. The file may hold something else than a workflow.")
         }
-        // An error that passes, such as a busy host's, says nothing about the workflow. A 500 may
-        // come each time, and one workflow must not keep the types of the others away.
-        return ComfyError.isTransient(error) && error.status !== 500 ? Effect.fail(error) : refused(error.message)
+        return isPassing(error) ? Effect.fail(error) : refused(error.message)
       }
     })
   )

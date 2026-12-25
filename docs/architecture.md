@@ -277,7 +277,10 @@ How the handlers do it:
 - The prompt id is chosen before sending, so a POST whose answer is lost is retried only after
   checking the queue and the history for that id: the workflow is queued once. A caller's own
   prompt id is looked up the same way before the first POST, since ComfyUI queues an id it already
-  has again; a caller that retries with the same id gets the prompt it queued before. `Run` follows
+  has again; a caller that retries with the same id gets the prompt it queued before. Calls at once
+  with one id take turns (`internal/gate.ts`), from the look-up until the post is answered, so the
+  second finds the prompt the first queued; two processes on one ComfyUI cannot, and may still queue
+  it twice. `Run` follows
   that prompt where it is: queued, running, or finished, to how it ended. One that was interrupted
   (as a `Run` that stops early interrupts its own) is queued again under the same id, which
   ComfyUI accepts, and a lost answer to that post is looked up ignoring the earlier run's history
@@ -367,8 +370,12 @@ and opt-in `healthEndpoints` on `ComfyHost`):
     user workflow errors) and pairs with `ExecutionPlan` (`Effect.withExecutionPlan` /
     `Stream.withExecutionPlan({ preventFallbackOnPartialStream: true })`) for safe read failover and strictly
     pre-dispatch write failover (never failing over after an outcome-unknown `POST /prompt` failure). A node
-    class whose definition fails is a workflow error too: ComfyUI answers 500 for it each time, but templates
-    count it as missing, so a run goes on to a backend that has it and the first one stays in use.
+    class whose definition fails is a workflow error too: ComfyUI answers 500 for it each time, but it counts as
+    missing (`internal/nodeClasses.ts`), so `GetObjectInfo` for that class and a run of a template go on to a
+    backend that has it, and the first one stays in use. When no backend has the class and one did not
+    answer, `GetObjectInfo` fails with that one's error, since it may have it.
+    The 500 for a model folder that ComfyUI cannot read does not count either: `ListModels` gives what the
+    other backends have.
     `PoolHooks.PoolHooks` observes health transitions, route decisions, failovers, and which backend took each
     call in the end (`onRouteSettled`) via `Effect.serviceOption`.
   - `PromptDirectory` tracks `PromptId -> BackendId`, and each file the pool knows of with every backend
@@ -398,7 +405,24 @@ and opt-in `healthEndpoints` on `ComfyHost`):
       Outputs and temp files are never copied, since each backend numbers its own outputs from 1 and a copy
       would replace one of them: a write loading outputs the pool knows of is offered to the router only among
       the backends holding all of them.
-    - Limits: the directory cannot tell when a backend's disk was wiped under the same id, so it may skip a
+    - So one output name can be a different picture on each backend. Every answer that lists outputs (run
+      events, history, jobs, `Events`) names the backend on each file, `ImageRef.backend`
+      (`internal/fileOrigins.ts`), and `GetImage`, `GetImageStream`, `UploadMask` and the host's
+      `/images/:filename?backend=` read it there. For a ref without one, the directory keeps every backend that
+      made a file of the name, and with no record the pool asks them all; when there are several, the call
+      fails with `BackendRequired`, which carries the `file`, rather than give one of them. A workflow names an
+      output as text (`ComfyUI_00001_.png [output]`), where no backend fits, so a run that loads such a name
+      fails the same way unless it is pinned. Under shared storage a name is one file, and `backend` is ignored.
+    - An upload's name is one file in the whole pool (`internal/uploadNames.ts`). ComfyUI stores a different
+      file under a free name (`photo (1).png`) unless told to overwrite, but sees only its own folder. So an
+      upload without `overwrite` goes first to a backend that has a file of its name, which compares the two;
+      sent to any other (pinned, a mask, a `RunTemplate`'s, or no holder takes work), the pool compares its
+      bytes with the holder's file, and picks a name nobody in the pool has when they differ. Uploads that may
+      end up with one name are stored one at a time.
+    - Limits: the pool keeps apart the uploads it knows of, so not from a file that reached a backend another
+      way, or before a restart with the in-memory directory: a copy replaces such a file of the same name
+      (`ComfyUploads` names a file after its bytes, which avoids this). The directory cannot tell when a
+      backend's disk was wiped under the same id, so it may skip a
       copy the backend needs (ComfyUI then reports the file missing); a re-upload under the same name on the
       same backend during a copy is not seen; an artifact entry 0.0.3 persisted with one backend is dropped
       when `layerKeyValueStore` hydrates.
@@ -478,7 +502,9 @@ The contract decides the operations; the client keeps its plain service API.
     a host that cannot be reached `ComfyUnreachable`. A protocol defect stays a defect. The host
     refuses the upgrade itself with 401, which no `WebSocket` reports, so with an `HttpClient`
     provided the client asks the host once over HTTP after the socket fails to open; without one, a
-    refused token reads as `ComfyUnreachable`.
+    refused token reads as `ComfyUnreachable`. The client gives a host up that has said nothing for 30 s,
+    where Effect's allows 5: the answer to a ping waits behind the message before it, so that is also how
+    long a large answer, such as all node classes, may take over a slow network.
 - `ComfyHost`: `RpcServer.layerHttp` at `/rpc` over WebSocket, serving `HostRpcs` (the contract
   behind `RpcGuards.BearerToken` and `RpcGuards.HideDefects`). A `Run` whose caller's connection
   drops keeps its prompt when the caller can find it again (above).

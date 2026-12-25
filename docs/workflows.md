@@ -322,17 +322,22 @@ either the template or **one** error listing **every** problem, so a broken temp
 one pass:
 
 - a node whose `class_type` the server doesn't have (custom node not installed);
-- an input name the class doesn't declare (the silent-drop case), except the inputs the editor
-  gives some classes itself and sends: the 3D view of `Preview3D` and `SaveGLB`, and a
+- an input name that reads as a misspelling (the silent-drop case): one the class doesn't declare
+  that is close to one the node leaves out, or under a dynamic input that does not expand into it.
+  A template carries any other undeclared input as it is, since a definition tells neither that a
+  class takes any name (a list of LoRAs in `lora_1`, `lora_2`) nor which widgets a script adds to a
+  node in the editor, and ComfyUI ignores what a class does not take. So it does with the inputs
+  the editor gives some classes itself: the 3D view of `Preview3D` and `SaveGLB`, and a
   CustomCombo's `index` and `option1`, `option2`, ... (`internal/editorInputs.ts`, which the
-  converter reads too). A template carries them as they are. A CustomCombo's `choice` is not
-  settable either: the editor works its `index` out from it when it queues;
+  converter reads too). None of these can be set. A CustomCombo's `choice` is not settable
+  either: the editor works its `index` out from it when it queues;
 - no output node (ComfyUI's `prompt_no_outputs`), once every entry is a node of a known class:
   until then, the one that isn't may be the output node;
 - a settings entry that names no input, an ambiguous title, or a linked input, or a default that
   fails its input's checks;
 - a current value that is out of range or not in a combo's list (a model file that isn't on this
-  server), or a DynamicCombo key that none of its options has (ComfyUI would then check none of
+  server; an image that the server can still have, in a folder under the input folder or marked
+  `[output]`, passes, as in `ComfyPreflight`), or a DynamicCombo key that none of its options has (ComfyUI would then check none of
   the option's inputs, and the node would fail when it runs);
 - on a node that a checked output node reads from, a list that is no link (ComfyUI reads every
   list among a node's inputs as `[node id, output]`), a link to a node the workflow doesn't have or
@@ -471,11 +476,11 @@ checks when it knows the server ("Live types" below).
 
 The handlers need specs for the classes a template uses. They fetch `/object_info/{class}` per
 class, not the whole `/object_info` (which is large and lists every model file), and cache them
-in a `Cache` inside `ComfyHandlers`, not a new service. A class the server lacks is cached as
-absent; a failed fetch is not cached. A class whose definition fails counts as absent too: ComfyUI
-answers 500 for it each time, but a 500 can also mean something else, so the handlers then look
-whether the whole `/object_info` has the class, which leaves out those that fail. A class is kept
-for a minute, and the cache starts over
+in a `Cache` (`internal/nodeClasses.ts`). A class the server lacks is cached as absent; a failed
+fetch is not cached. A class whose definition fails counts as absent too: ComfyUI answers 500 for
+it each time, but a 500 can also mean something else, so the handlers then look whether the whole
+`/object_info` has the class, which leaves out those that fail. `GetObjectInfo` for one class goes
+by the same rule, but always asks ComfyUI. A class is kept for a minute, and the cache starts over
 when the WebSocket has reconnected since it was filled (`ComfyConnection.connects` counts
 connections without opening the socket), because a restarted server may have new custom nodes.
 Combo lists change without a restart, when a model is downloaded or an image uploaded, so a
@@ -587,10 +592,10 @@ Only the classes named are written: an input links by type, never by the class o
 reads, so no class needs another. `--check` with the same flags compares just those classes.
 
 ComfyUI answers `GET /object_info/{class}` for a class it lacks with `{}`, so a misspelled class
-would otherwise give an empty module. A class the server or the list lacks fails the command with
-`MissingNodeClasses` before anything is written, naming each with the nearest classes by name or
-display name. A saved list offers every class it has; asked one class at a time, the server names
-no others, so there the nearest are among the classes asked for.
+would otherwise give an empty module. A class the server or the list lacks, or whose definition
+fails there, fails the command with `MissingNodeClasses` before anything is written, naming each with
+the nearest classes by name or display name. A saved list offers every class it has; asked one class
+at a time, the server names no others, so there the nearest are among the classes asked for.
 
 The command's steps are library functions, for a build script that writes the module itself, as
 `examples/src/codegen.ts` does. `NodeCodegen.fetchClasses(classes, (nodeClass) =>
@@ -798,7 +803,7 @@ older versions of TypeScript.
 - **What it answers.** The model names, as `comfy models` writes them, and the inputs of each saved workflow. Those
   go into a second empty interface of the library, `SavedWorkflowInputs`, where `SavedWorkflow.make` looks up the
   path it is given. They have the names and types that `RunTemplate` takes, and are worked out as it does. An editor also
-  shows the number or choice each input was saved with, but no text, which can be a prompt or a key. A workflow that
+  shows the number, switch or choice each input was saved with, but no text, which can be a prompt or a key. A workflow that
   ComfyUI cannot run takes any inputs, and the reason is in a comment beside its path. Editors do not show it, but
   `TS_CONTENT_MAPPER_DEBUG=1` has `tsc` print it.
 - **What it asks ComfyUI.** For all node classes at once, which the model names are in, then for each workflow with
@@ -817,11 +822,15 @@ older versions of TypeScript.
   address (`6.text`) and a model's name are not: they may be right on the server that runs them.
 - **How TypeScript hears of a change.** It asks again when a file that the mapper named changes. So the mapper looks
   at ComfyUI every ten seconds: what is in each model folder, when each workflow was saved, and whether ComfyUI has
-  started anew (`server_boot_id`), since it can have other nodes then. When that is not what it was, or the look before
-  failed, it asks for everything anew. It does so once more a minute later, for a new model that a host did not know of
-  yet: a host keeps a node class for that long, with the models it lists. When the types are not what they were, it writes
-  to `~/.cache/effect-comfy/changed`, the file it named, and again every five seconds for a minute, since TypeScript can
-  miss a change that comes before it has started to watch.
+  started anew (`server_boot_id`), since it can have other nodes then. It leaves out `custom_nodes` and `datasets`, which
+  ComfyUI names beside the model folders: it would list every file in them, and none is a model. A folder that ComfyUI
+  fails to read counts as empty. When what it finds is not what it was, or ComfyUI did not answer the look before, the
+  mapper asks for everything anew. It does so once more a minute later, for a new model that a host did not know of
+  yet: a host keeps a node class for that long, with the models it lists. When ComfyUI answers a look but not that, the
+  mapper asks again after 10 seconds, then 20, and so on up to five minutes, since ComfyUI goes through all its folders
+  each time. It keeps to that pause when ComfyUI misses a look meanwhile, and ends it when a look finds a change. When the types are not what they were, it writes to `~/.cache/effect-comfy/live-types/changed`, the file it
+  named, and again every five seconds for a minute, since TypeScript can miss a change that comes before it has started
+  to watch. TypeScript watches no folder as close to the top of the disk as `/root/.cache/effect-comfy`.
 - **What it can miss.** New nodes after a restart that no look ran into, where nothing says that there was one: a ComfyUI
   older than 0.47 gives no such id, nor does a host with several. A model that one ComfyUI of such a host gets when
   another has it already, since the host lists the models of all as one. And the choices that a custom node reads from a
@@ -1128,6 +1137,10 @@ It needs `NodeSpec`s for every class in the file, and:
    index and options. Like the editor, the converter skips saved values past the widgets of one of
    ComfyUI's classes, such as those of widgets an older editor drew; for a custom node's class it
    skips only `null`s, since its script can add widgets that hold values before others.
+   A value that such a script's widget saved by name is sent under that name, as the editor sends
+   it, though the class does not declare it: the rows of a LoRA list (`lora_1`), the settings of a
+   video format (`crf`). Which of them the class reads, only ComfyUI knows, and it ignores the
+   others. What a script sends instead of the value it saved is in no file.
    A node that saved `widgets_values_named` is read by name instead, and a widget it does not name
    starts at its default; a subgraph instance's values go by its inputs' names, and a
    PrimitiveNode's by `value`. This is the editor's setting `Comfy.Workflow.NamedValuesRestore`, on
