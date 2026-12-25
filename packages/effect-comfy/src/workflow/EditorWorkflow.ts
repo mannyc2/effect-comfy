@@ -4160,13 +4160,16 @@ const holdingValues = (
         const length = Array.reduce(Array.fromIterable(at.keys()), list.length, (most, index) =>
           Math.max(most, index + 1)
         )
-        return Array.makeBy(length, (index) =>
-          at.has(index)
-            ? at.get(index)
-            : index < list.length
-              ? list[index]
-              : Option.getOrNull(Option.flatMap(Array.get(entries, index), ({ value }) => value))
-        )
+        // `makeBy` makes one element at least.
+        return length === 0
+          ? []
+          : Array.makeBy(length, (index) =>
+              at.has(index)
+                ? at.get(index)
+                : index < list.length
+                  ? list[index]
+                  : Option.getOrNull(Option.flatMap(Array.get(entries, index), ({ value }) => value))
+            )
       }
     })
   }

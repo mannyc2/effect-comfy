@@ -233,7 +233,7 @@ comfy("RunTemplate", { source: portrait, params: { "Positive.text": "a fox in th
 
 Drop an image it saved into ComfyUI and the workflow opens as you laid it out, with the values that
 image was made with. As with an image made in ComfyUI, whoever has the file can read the workflow, its
-notes included; `extraData: { extra_pnginfo: {} }` leaves it out, and the prompt stays.
+notes and muted nodes included; `extraData: { extra_pnginfo: {} }` leaves it out, and the prompt stays.
 
 `ListWorkflows` and `ListTemplates` list what there is, and `DescribeTemplate` lists a workflow's
 inputs and output nodes; `Template.outputNodes` finds one of those by its title in that answer, for

@@ -35,6 +35,13 @@ const readonlyTools = (tools: ReadonlyArray<Tag>): ReadonlyArray<Tag> =>
     return rpc !== undefined && Rpc.isRpc(rpc) && Context.get(rpc.annotations, Tool.Readonly)
   })
 
+// In front of the client, so that it counts for the `RunTemplate` tool as much as
+// for the tools of the workflows given.
+const WithoutWorkflow = ComfyClient.layerReplacing((comfy) => ({
+  RunTemplate: (payload, { headers }) =>
+    comfy("RunTemplate", { ...payload, extraData: { ...withoutWorkflow, ...payload.extraData } }, { headers })
+}))
+
 /**
  * The command, serving the procedures in `tools` (or only the `Tool.Readonly`
  * subset with `--readonly`). It builds `client` only after checking flags and
@@ -77,12 +84,8 @@ export const mcp = <E, R, EH = never, RH = never>(options: {
       if (readonly && Array.isReadonlyArrayNonEmpty(templates)) {
         return yield* new ReadonlyTemplates()
       }
-      const read = yield* Effect.forEach(templates, (file) =>
-        Effect.map(readTemplate(file, Option.none()), (template) => ({
-          ...template,
-          extraData: embed ? undefined : withoutWorkflow
-        }))
-      )
+      const read = yield* Effect.forEach(templates, (file) => readTemplate(file, Option.none()))
+      const client = Layer.effect(ComfyClient.ComfyClient, options.client)
       const expose = readonly ? readonlyTools(options.tools) : options.tools
       const rpcTools = RpcMcp.layer(ComfyRpcs.ComfyRpcs, {
         client: Effect.service(ComfyClient.ComfyClient),
@@ -106,7 +109,7 @@ export const mcp = <E, R, EH = never, RH = never>(options: {
           // Built before the server reads its first request, so every tool
           // is listed from the start.
           registrations
-        }).pipe(Layer.provide(Layer.effect(ComfyClient.ComfyClient, options.client)))
+        }).pipe(Layer.provide(embed ? client : Layer.provide(WithoutWorkflow, client)))
       )
       return yield* options.headers === undefined
         ? launch

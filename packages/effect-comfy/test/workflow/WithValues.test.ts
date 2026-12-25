@@ -262,15 +262,17 @@ describe("withValues", () => {
         { originalEntry: ["9", "gone"], reason: "missingSourceNode" }
       ]
       const after = [{ ...aside[0], hostValue: 1.5 }, aside[1]]
-      for (const [saved, now] of [
-        [aside, after],
-        [yield* encodeJson(aside), yield* encodeJson(after)]
+      for (const { saved, now, list, listNow } of [
+        { saved: aside, now: after, list: [3], listNow: [1.5] },
+        { saved: yield* encodeJson(aside), now: yield* encodeJson(after), list: [3], listNow: [1.5] },
+        // A list with no place for the value stays as it was.
+        { saved: aside, now: after, list: [], listNow: [] }
       ]) {
         const properties = { proxyWidgetErrorQuarantine: saved }
-        const file = withSubgraph([4], [{ id: 1, properties, widgets_values: [3] }])
+        const file = withSubgraph([4], [{ id: 1, properties, widgets_values: list }])
         const [node] = (yield* changed(file, { "1:4": { scale_by: 1.5 } })).after.nodes
         assert.deepStrictEqual(node?.["properties"], { proxyWidgetErrorQuarantine: now })
-        assert.deepStrictEqual(node?.widgets_values, [1.5])
+        assert.deepStrictEqual(node?.widgets_values, listNow)
       }
     })
   )

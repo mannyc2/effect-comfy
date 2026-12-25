@@ -1263,6 +1263,31 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("mcp --no-embed keeps the workflow out of the files of every tool that runs one", () =>
+    Effect.gen(function* () {
+      const { file } = yield* writeFiles({ "draw.json": yield* toJson(Samples.txt2imgEditor) })
+      const sent = Effect.fnUntraced(function* (flags: ReadonlyArray<string>, name: string, args: unknown) {
+        const called = yield* mcpAnswer(["mcp", ...flags, file("draw.json")], {
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: { name, arguments: args }
+        })
+        yield* Effect.orDie(decodeToolCalled(called))
+        const last = Array.last(yield* (yield* FakeComfy.Fake).posted("/prompt"))
+        const posted = yield* Effect.orDie(Schema.decodeUnknownEffect(PostedExtra)(Option.getOrUndefined(last)))
+        return posted.extra_data.extra_pnginfo
+      })
+      const source = { _tag: "Inline", workflow: Samples.txt2imgEditor }
+      assert.deepStrictEqual(yield* sent([], "RunTemplate", { source }), { workflow: Samples.txt2imgEditor })
+      assert.deepStrictEqual(yield* sent(["--no-embed"], "RunTemplate", { source }), {})
+      assert.deepStrictEqual(yield* sent(["--no-embed"], "draw", {}), {})
+      // What a call asks for itself still goes.
+      const own = { extra_pnginfo: { by: "me" } }
+      assert.deepStrictEqual(yield* sent(["--no-embed"], "RunTemplate", { source, extraData: own }), { by: "me" })
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("mcp --readonly serves only the read-only tools and refuses non-readonly calls", () =>
     Effect.gen(function* () {
       const listed = yield* mcpAnswer(["mcp", "--readonly"], { jsonrpc: "2.0", id: 2, method: "tools/list" })

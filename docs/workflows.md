@@ -450,14 +450,17 @@ It also sends what the editor sends beside a prompt: the workflow itself, as
 `extra_data.extra_pnginfo.workflow`, so that a file ComfyUI saves opens in the editor as it was made.
 
 - The workflow has the values that ran (`EditorWorkflow.withValues`): the params, the seeds that were
-  drawn, the names of the uploaded files. All else is as the source has it, its notes and groups
-  included, so whoever gets such a file can read those, as with a file made in the editor.
+  drawn, the names of the uploaded files. All else is as the source has it, its notes, groups and
+  muted nodes included, so whoever gets such a file can read those, as with a file made in the editor.
 - `extraData.extra_pnginfo` replaces it: `{}` writes nothing beside the prompt. `comfy run --no-embed` and
-  `comfy mcp --no-embed` send that, and a `TemplateTool` takes an `extraData` of its own.
+  `comfy mcp --no-embed` send that for every run that doesn't set its own, and a `TemplateTool` takes an
+  `extraData` of its own.
 - A source in the API format has no such workflow. Its files hold the prompt alone, which the editor
   opens too, laying the nodes out itself.
 - A workflow that cannot hold the values is left out as well, since a file that opens with other values
-  than it was made with misleads. The run goes on, and says so in the log at debug level.
+  than it was made with misleads. The run goes on, and says so in the log at debug level. It happens
+  when one saved value feeds two inputs that ran with different ones: with `randomizeSeeds`, which the
+  template tools of `comfy mcp` always use, two samplers that share one seed each get their own.
 - It is made only when the prompt is queued, after the uploads, so a retry that finds its prompt
   does neither again.
 
