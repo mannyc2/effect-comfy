@@ -18,7 +18,7 @@ import {
   Tracer
 } from "effect"
 import { HttpClientRequest, HttpClientResponse } from "effect/http"
-import { ComfySchema } from "../../src/index.ts"
+import { ComfyError, ComfySchema } from "../../src/index.ts"
 import { Graph } from "../../src/graph/index.ts"
 import { NodeSession, SessionError, ValueInfo } from "../../src/session/index.ts"
 import { FakeComfy } from "../../src/testing/index.ts"
@@ -158,6 +158,62 @@ describe("what run gives", () => {
       const saved = yield* session.report({ saved: Graph.unchecked("Save", { image }) })
       assert.deepStrictEqual(saved, { saved: { images: [FakeComfy.outputImage] } })
       assert.isTrue(NodeSession.isHeld(yield* session.run(unread.output(0))))
+    })
+  )
+
+  it.live("takes a class that ComfyUI replaces for the one it runs", () =>
+    Effect.gen(function* () {
+      const { fake, session } = yield* opened()
+      const image = yield* session.run(Paint({ width: 8 }))
+      const saved = yield* session.report({ saved: Graph.unchecked("OldSave", { image }) })
+      assert.deepStrictEqual(saved, { saved: { images: [FakeComfy.outputImage] } })
+      assert.strictEqual(fake.runs("Save"), 1)
+      // ComfyUI would leave the new class out as well.
+      const error = yield* Effect.flip(session.report({ image: Graph.unchecked("OldPaint", { width: 8 }) }))
+      assert.deepStrictEqual(error, new SessionError.NotAnOutputNode({ classType: "OldPaint" }))
+    })
+  )
+
+  it.live("refuses a node that is to report when its class is missing or its definition fails", () =>
+    Effect.gen(function* () {
+      const { fake, session } = yield* opened()
+      // ComfyUI refuses `Missing` by itself, but would leave `Broken` out.
+      fake.network = (path, answer) =>
+        path === "/object_info/Broken"
+          ? Effect.succeed(
+              HttpClientResponse.fromWeb(
+                HttpClientRequest.get(path),
+                new Response("Server got itself in trouble", { status: 500 })
+              )
+            )
+          : answer
+      for (const classType of ["Missing", "Broken"]) {
+        const unread = Graph.unchecked(classType, { width: 8 })
+        const error = yield* Effect.flip(session.report({ seen: Paint({ width: 8 }), unread }))
+        assert.isTrue(Schema.is(ComfyError.PromptValidationError)(error) && ComfyError.isMissingNodeClass(error))
+        assert.include(error.message, classType)
+      }
+      assert.deepStrictEqual(fake.workflows, [])
+    })
+  )
+
+  it.live("does not call a class missing when ComfyUI did not answer the question", () =>
+    Effect.gen(function* () {
+      const { fake, session } = yield* opened()
+      const { network } = fake
+      fake.network = (path, answer) =>
+        path === "/object_info/Save"
+          ? Effect.succeed(
+              HttpClientResponse.fromWeb(HttpClientRequest.get(path), new Response("Busy", { status: 503 }))
+            )
+          : answer
+      const image = yield* session.run(Paint({ width: 8 }))
+      const report = session.report({ saved: Save({ image }) })
+      const error = yield* Effect.flip(report)
+      assert.isTrue(Schema.is(ComfyError.ComfyRequestError)(error) && error.status === 503)
+      // It has the class, and saves the picture once it answers.
+      fake.network = network
+      assert.deepStrictEqual(yield* report, { saved: { images: [FakeComfy.outputImage] } })
     })
   )
 })

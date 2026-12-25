@@ -93,7 +93,7 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("ComfyPreflight", (it) => {
         [
           `Node 3 is a KSamplr, which this server does not have. Did you mean "KSampler"?`,
           `Node 10 is a LoadCheckpoint, which this server does not have. Did you mean "CheckpointLoaderSimple"?`,
-          "Node 11 is a NoSuchNode, which this server does not have. Install the custom node that provides it, or remove node 11."
+          "Node 11 is a NoSuchNode, which this server does not have. Install the custom node that provides it, or remove node 11. If it is installed, ComfyUI's log says why it does not work."
         ]
       )
     })

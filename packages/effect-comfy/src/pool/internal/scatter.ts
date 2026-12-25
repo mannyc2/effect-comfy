@@ -147,7 +147,7 @@ const toScatterFailure = <E>(error: E | CircuitBreaker.CircuitBreakerError): E |
 // Of the reasons no backend answered: a non-404 request failure, then an open
 // circuit (which both may pass), then a concrete refusal (`AssetRefused`),
 // then `AssetsDisabled`, then anything else (such as a 404 from an older server).
-const firstScatterFailure = <E>(
+export const firstScatterFailure = <E>(
   errors: Array.NonEmptyReadonlyArray<E | CircuitBreaker.CircuitBreakerError>
 ): E | NoAvailableBackend =>
   toScatterFailure(

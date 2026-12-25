@@ -80,6 +80,20 @@ export const SaveOn = Graph.node("SaveOn", {
 // and leaves any other out without a word.
 const outputNodes = ["Save", "SaveOn", "EffectComfyStep"]
 // What `GET /object_info/{class}` says of two of the classes.
+const renaming = (from: string, to: string, input: string) => ({
+  new_node_id: to,
+  old_node_id: from,
+  old_widget_ids: null,
+  input_mapping: [{ new_id: input, old_id: input }],
+  output_mapping: null
+})
+
+// `GET /node_replacements`: two classes that ComfyUI has under another name.
+const nodeReplacements = {
+  OldSave: [renaming("OldSave", "Save", "image")],
+  OldPaint: [renaming("OldPaint", "Paint", "width")]
+}
+
 const objectInfo = Record.fromEntries(
   Array.map(["Paint", "Save"], (name) => [
     name,
@@ -507,6 +521,7 @@ export const layer: Layer.Layer<ComfyConnection.ComfyConnection | FakeBridge> = 
     const { behind, fake, play } = makeFake()
     const Comfy = FakeComfy.layerClientWith({
       objectInfo,
+      nodeReplacements,
       onPrompt: ({ outputs, workflow }) =>
         Effect.match(play(Record.getSomes(Record.map(workflow, (node) => decodeNode(node))), outputs ?? []), {
           onFailure: ({ exceptionType, message, nodeId }) => Failed.make({ nodeId, exceptionType, message }),

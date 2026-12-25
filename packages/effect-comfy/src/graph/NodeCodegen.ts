@@ -581,9 +581,10 @@ const listed = (items: ReadonlyArray<string>): string =>
 
 /**
  * Node classes asked for that the node classes they were picked from lack:
- * a name mistyped, a custom node that is not installed, or a class an older
- * ComfyUI does not have. Each is named with the classes nearest to it, by
- * class name or display name (`closest`), or none when no class is near.
+ * a name mistyped, a custom node that is not installed, a class an older
+ * ComfyUI does not have, or one whose definition fails. Each is named with
+ * the classes nearest to it, by class name or display name (`closest`), or
+ * none when no class is near.
  *
  * @since 0.0.4
  * @category errors
@@ -686,10 +687,11 @@ export interface FetchOptions {
  * The specs of exactly `classes`, each asked for on its own with `fetch`, a
  * few at a time, rather than the whole node list: pass it
  * `(nodeClass) => comfy("GetObjectInfo", { nodeClass })`. ComfyUI answers a
- * class it lacks with `{}`, which fails with `MissingNodeClasses` naming
- * every class it lacked, so a module is never written without them. Its
- * suggestions come from the classes asked for, as the server names no
- * others. A failure of `fetch` fails the whole, and stops the rest.
+ * class it lacks with `{}`, and so does the client for one whose definition
+ * fails there. That fails with `MissingNodeClasses` naming every such class,
+ * so a module is never written without them. Its suggestions come from the
+ * classes asked for, as the server names no others. A failure of `fetch`
+ * fails the whole, and stops the rest.
  *
  * **Example** (Asking a server for the classes a project uses)
  *

@@ -3015,8 +3015,10 @@ layer(Env, { buildPerTest: true })("DescribeTemplate", (it) => {
       assert.strictEqual((yield* classRequests).length, 12)
 
       yield* (yield* ComfyConnection.ComfyConnection).events
+      // Whatever asks about a class first.
+      yield* comfy("GetObjectInfo", { nodeClass: "KSampler" })
       yield* comfy("DescribeTemplate", { source: inline(txt2img) })
-      assert.strictEqual((yield* classRequests).length, 18)
+      assert.strictEqual((yield* classRequests).length, 19)
     }).pipe(Effect.scoped)
   )
 
@@ -3316,15 +3318,24 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
         const broken = inline({ "1": { class_type: "BrokenNode", inputs: {} } })
         const problems = problemsOf(comfy("DescribeTemplate", { source: broken }))
         const missing = Template.Problem.cases.UnknownNodeClass.make({ nodeId: "1", classType: "BrokenNode" })
+        const definition = comfy("GetObjectInfo", { nodeClass: "BrokenNode" })
+        assert.deepStrictEqual(yield* definition, {})
         assert.deepStrictEqual(yield* problems, [missing])
         assert.deepStrictEqual(yield* problems, [missing])
         assert.strictEqual(MutableRef.get(lists), 1)
 
-        const passing = yield* Effect.flip(comfy("DescribeTemplate", { source: inline(upscale) }))
-        assert.strictEqual(expectError(ComfyError.ComfyRequestError, passing).status, 500)
+        const passing = yield* Effect.all([
+          Effect.flip(comfy("GetObjectInfo", { nodeClass: "ImageScaleBy" })),
+          Effect.flip(comfy("DescribeTemplate", { source: inline(upscale) }))
+        ])
+        assert.deepStrictEqual(
+          Array.map(passing, (error) => expectError(ComfyError.ComfyRequestError, error).status),
+          [500, 500]
+        )
 
         // The server can have other classes after a reconnect.
         yield* Context.get(context, ComfyConnection.ComfyConnection).events
+        assert.deepStrictEqual(yield* definition, {})
         assert.deepStrictEqual(yield* problems, [missing])
         assert.strictEqual(MutableRef.get(lists), 2)
       }).pipe(Effect.scoped)

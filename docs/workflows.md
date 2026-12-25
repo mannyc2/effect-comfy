@@ -476,11 +476,11 @@ checks when it knows the server ("Live types" below).
 
 The handlers need specs for the classes a template uses. They fetch `/object_info/{class}` per
 class, not the whole `/object_info` (which is large and lists every model file), and cache them
-in a `Cache` inside `ComfyHandlers`, not a new service. A class the server lacks is cached as
-absent; a failed fetch is not cached. A class whose definition fails counts as absent too: ComfyUI
-answers 500 for it each time, but a 500 can also mean something else, so the handlers then look
-whether the whole `/object_info` has the class, which leaves out those that fail. A class is kept
-for a minute, and the cache starts over
+in a `Cache` (`internal/nodeClasses.ts`). A class the server lacks is cached as absent; a failed
+fetch is not cached. A class whose definition fails counts as absent too: ComfyUI answers 500 for
+it each time, but a 500 can also mean something else, so the handlers then look whether the whole
+`/object_info` has the class, which leaves out those that fail. `GetObjectInfo` for one class goes
+by the same rule, but always asks ComfyUI. A class is kept for a minute, and the cache starts over
 when the WebSocket has reconnected since it was filled (`ComfyConnection.connects` counts
 connections without opening the socket), because a restarted server may have new custom nodes.
 Combo lists change without a restart, when a model is downloaded or an image uploaded, so a
@@ -592,10 +592,10 @@ Only the classes named are written: an input links by type, never by the class o
 reads, so no class needs another. `--check` with the same flags compares just those classes.
 
 ComfyUI answers `GET /object_info/{class}` for a class it lacks with `{}`, so a misspelled class
-would otherwise give an empty module. A class the server or the list lacks fails the command with
-`MissingNodeClasses` before anything is written, naming each with the nearest classes by name or
-display name. A saved list offers every class it has; asked one class at a time, the server names
-no others, so there the nearest are among the classes asked for.
+would otherwise give an empty module. A class the server or the list lacks, or whose definition
+fails there, fails the command with `MissingNodeClasses` before anything is written, naming each with
+the nearest classes by name or display name. A saved list offers every class it has; asked one class
+at a time, the server names no others, so there the nearest are among the classes asked for.
 
 The command's steps are library functions, for a build script that writes the module itself, as
 `examples/src/codegen.ts` does. `NodeCodegen.fetchClasses(classes, (nodeClass) =>

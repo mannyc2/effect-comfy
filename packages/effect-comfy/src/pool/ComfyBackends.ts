@@ -4,9 +4,9 @@
  *
  * Each backend gets its own `MemoMap` (`Layer.fresh`), isolating its
  * `ComfyConnection` (WebSocket, `clientId`, `PubSub`), `ComfyHttp`, `Prompts`,
- * `Files`, `Assets`, and `Templates` (`specCache`) while sharing outer platform
- * services (`HttpClient`, `Socket.WebSocketConstructor`, `Reactivity`) and one
- * bounded live preview cache.
+ * `Files`, `Assets`, `NodeClasses` (which keeps some) and `Templates` while
+ * sharing outer platform services (`HttpClient`, `Socket.WebSocketConstructor`,
+ * `Reactivity`) and one bounded live preview cache.
  *
  * Provide optional `CircuitBreaker.CircuitBreaker` (via `layerCircuitBreaker`)
  * and `PoolHooks` to the pool layer itself so health probes, snapshots, and
@@ -143,7 +143,7 @@ export interface PoolOptions {
   /**
    * How long an idle backend layer stays cached before closing. Defaults to
    * `Duration.infinity` so finishing a call never tears down the WebSocket or
-   * `specCache`.
+   * the node classes it keeps.
    */
   readonly idleTimeToLive?: Duration.Input | undefined
   /**
