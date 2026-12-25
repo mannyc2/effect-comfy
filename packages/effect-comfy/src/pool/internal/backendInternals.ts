@@ -13,11 +13,12 @@
 import { type Array, type Effect, Option, type Scope } from "effect"
 import type { CircuitBreaker } from "effect/persistence"
 import { InvalidOption } from "../../ComfyConnection.ts"
+import type { PromptId } from "../../ComfySchema.ts"
+import type { Gate } from "../../internal/gate.ts"
 import type { ComfyBackends } from "../ComfyBackends.ts"
 import type { NoAvailableBackend } from "../PoolError.ts"
 import type { BackendId, BackendSnapshot } from "../PoolSchema.ts"
 import type * as PromptDirectory from "../PromptDirectory.ts"
-import type { CopyGate, QueueGate } from "./queueGate.ts"
 
 export interface BackendInternals {
   /**
@@ -67,15 +68,16 @@ export interface BackendInternals {
    * through; closing the scope does too. This is what keeps two clients of
    * one pool from queueing a prompt id twice.
    */
-  readonly queueGate: QueueGate
+  readonly queueGate: Gate<PromptId>
   /**
    * Holds a call that copies an upload to a backend (keyed by both) while
    * another call through this pool copies it there, until `settled` says
    * the backend holds it or the other call lets go. This is what keeps
    * writes that need the same upload on the same backend from copying it
-   * twice, which would rewrite the file under a run already reading it.
+   * twice, which would rewrite the file under a run already reading it. An
+   * upload holds it too, for the backend it goes to and for its name.
    */
-  readonly copyGate: CopyGate
+  readonly copyGate: Gate<string>
 }
 
 /**

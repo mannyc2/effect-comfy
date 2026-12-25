@@ -4,19 +4,17 @@ import { Zip } from "effect/encoding"
 import { NodeSpec } from "effect-comfy/workflow"
 import { recordedVersions, recordings } from "./recordings.ts"
 
-/**
- * Whether the site has what ComfyUI says of its nodes, their inputs and their
- * outputs. Those are texts of a project under the GPL. With `false`, the site
- * has the names, types and values alone, and `src/pages/Licences.ts` has to say so.
- */
-const withTexts = true
-
 const texts = new Set(["description", "tooltip", "output_tooltips"])
 
 /** An input can have such a name too, and has no text there but its type. */
 const isText = (name: string, value: unknown): boolean =>
   texts.has(name) && (Predicate.isString(value) || name === "output_tooltips")
 
+/**
+ * The names, types and values, without what ComfyUI says of its nodes, their
+ * inputs and their outputs: those are texts of a project under the GPL, and the
+ * site has none of them, as `src/pages/Licences.ts` says.
+ */
 export const withoutTexts = (value: unknown): unknown =>
   Array.isArray(value)
     ? Array.map(value, (each) => withoutTexts(each))
@@ -38,8 +36,6 @@ export const nodeSpecs = Effect.gen(function* () {
     Effect.flatMap((found) => Effect.fromOption(found))
   )
   const recorded = yield* Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown))(text)
-  const definitions = yield* Schema.decodeUnknownEffect(NodeSpec.ObjectInfo)(
-    withTexts ? recorded : withoutTexts(recorded)
-  )
+  const definitions = yield* Schema.decodeUnknownEffect(NodeSpec.ObjectInfo)(withoutTexts(recorded))
   return { version: newest, definitions, specs: NodeSpec.fromObjectInfo(definitions) }
 })

@@ -48,6 +48,24 @@ describe("EditorWorkflow.pick", () => {
     })
   )
 
+  it.effect("takes of a subgraph how it looks, and nothing that an extension keeps with it", () =>
+    Effect.gen(function* () {
+      const reroutes = [{ id: 1, pos: [0, 0], linkIds: [] }]
+      const extra = { workflowRendererVersion: "Vue", reroutes, chat: "secret" }
+      const { definitions } = yield* pick(
+        {
+          nodes: [{ id: 1, type: "a" }],
+          definitions: { subgraphs: [{ ...subgraph("a", ["b"]), extra }, subgraph("b", [])] }
+        },
+        ["1"]
+      )
+      assert.deepStrictEqual(
+        Array.map(definitions?.subgraphs ?? [], (each) => each["extra"]),
+        [{ workflowRendererVersion: "Vue", reroutes }, undefined]
+      )
+    })
+  )
+
   it.effect("takes over nothing else of the workflow", () =>
     Effect.gen(function* () {
       const part = yield* pick(

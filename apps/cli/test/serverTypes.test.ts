@@ -120,6 +120,44 @@ layer(layerFailing(answered(503)))("ServerTypes, where every ComfyUI of a host i
   )
 })
 
+// A ComfyUI with one model, that lists `folders` too and answers with `error` when it is asked for one of these.
+const layerWithFolders = (folders: ReadonlyArray<string>, error: ComfyError.ComfyRequestError) =>
+  ComfyClient.layerReplacing((comfy) => ({
+    ListModelFolders: () => Effect.succeed(["checkpoints", ...folders]),
+    ListModels: (payload) =>
+      Array.contains(folders, payload.folder) ? Effect.fail(error) : comfy("ListModels", payload)
+  })).pipe(Layer.provide(FakeComfy.layerClientWith({ models: { checkpoints: ["fox.safetensors"] } })))
+
+layer(layerWithFolders(["custom_nodes", "datasets"], answered(503)))(
+  "ServerTypes, of the folders ComfyUI lists that hold no models",
+  (it) => {
+    it.effect("asks for no file in them, since ComfyUI would list every one", () =>
+      Effect.gen(function* () {
+        const { models } = yield* ServerTypes.contents
+        assert.deepStrictEqual(models, [["fox.safetensors"]])
+      })
+    )
+  }
+)
+
+layer(layerWithFolders(["loras"], answered(500)))("ServerTypes, where ComfyUI cannot read a model folder", (it) => {
+  it.effect("counts it as empty, and has the others", () =>
+    Effect.gen(function* () {
+      const { models } = yield* ServerTypes.contents
+      assert.deepStrictEqual(models, [["fox.safetensors"], []])
+    })
+  )
+})
+
+layer(layerWithFolders(["loras"], answered(503)))("ServerTypes, where a host is too busy to list a folder", (it) => {
+  it.effect("fails, and does not count the folder as empty", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(ServerTypes.contents)
+      assert.strictEqual(error.message, "answered 503")
+    })
+  )
+})
+
 const layerWithoutFeatures = ComfyClient.layerReplacing(() => ({
   GetFeatures: () => Effect.fail(answered(404))
 })).pipe(Layer.provide(FakeComfy.layerClient))

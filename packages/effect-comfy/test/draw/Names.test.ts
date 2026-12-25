@@ -1,7 +1,8 @@
 import { WorkflowView } from "../../src/draw/index.ts"
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Effect, Option } from "effect"
+import { Array, Effect, Option, Schema } from "effect"
 import { Samples } from "../../src/testing/index.ts"
+import type { EditorWorkflow } from "../../src/workflow/index.ts"
 import { nodeOf, open, specs, viewOf, written } from "./samples.ts"
 
 // A loader and two prompts of one title in a group, the prompts in another
@@ -226,6 +227,14 @@ const scaled = {
   }
 }
 
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))
+
+// The nodes and the subgraphs of the workflow that goes in the file.
+const keptBy = ({ workflow }: WorkflowView.WorkflowView) => [
+  idsOf(workflow),
+  Array.map(workflow.definitions?.subgraphs ?? [], ({ id, name }) => name ?? id)
+]
+
 describe("WorkflowView.makeInside", () => {
   it.effect("shows what is in a subgraph between the panels with its inputs and outputs", () =>
     Effect.gen(function* () {
@@ -271,8 +280,34 @@ describe("WorkflowView.makeInside", () => {
           ["3", { nodeId: "4", slot: 0 }, { nodeId: "-20", slot: 0 }]
         ]
       )
-      // Whoever opens the image gets all of the workflow.
-      assert.deepStrictEqual(idsOf(view.workflow), ["1", "2", "3"])
+    })
+  )
+
+  it.effect("has only that subgraph as its workflow, which opens as the same", () =>
+    Effect.gen(function* () {
+      const secret = { id: 90, type: "Note", title: "Mine", pos: [0, 0], size: [200, 100], widgets_values: ["SECRET"] }
+      const withSecret = (file: EditorWorkflow.EditorWorkflow) => ({
+        ...file,
+        nodes: [...file.nodes, secret],
+        groups: [{ title: "SECRET", bounding: [0, 0, 100, 100] }],
+        extra: { prompt: "SECRET" }
+      })
+      const cases: ReadonlyArray<
+        readonly [file: unknown, path: string, own: string, subgraphs: ReadonlyArray<string | undefined>]
+      > = [
+        [scaled, "2", "2", ["Scale"]],
+        [Samples.nestedEditor, "5", "5", ["outer", "inner"]],
+        // One in another, without that.
+        [Samples.nestedEditor, "5:7", "7", ["inner"]]
+      ]
+      for (const [file, path, own, subgraphs] of cases) {
+        const view = yield* inside(withSecret(yield* open(file)), path)
+        assert.deepStrictEqual(keptBy(view), [[own], subgraphs])
+        assert.notInclude(yield* encodeJson(view.workflow), "SECRET")
+        const again = yield* inside(view.workflow, own)
+        assert.deepStrictEqual(keptBy(again), keptBy(view))
+        assert.deepStrictEqual([again.nodes, again.links], [view.nodes, view.links])
+      }
     })
   )
 

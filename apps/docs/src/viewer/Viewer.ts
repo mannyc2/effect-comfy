@@ -20,6 +20,7 @@ import { IconButton } from "../ui/IconButton.ts"
 import { Segments } from "../ui/Segments.ts"
 import { FrameOf, SizeOf } from "./Camera.ts"
 import { shareInSight, type Size } from "./flight.ts"
+import { endOf } from "./FocusStatement.ts"
 import { ScrubNumbers, Steps } from "./Scrub.ts"
 import { endAt, Stage } from "./Stage.ts"
 import { type CodeHandlers, EndRef, itself, type Progress, type State, Statement, StatementRef } from "./Statements.ts"
@@ -475,7 +476,7 @@ export const Viewer = Html.component({
         ({ node, statement }) =>
           said !== undefined
             ? Option.some({ end: said.from, node })
-            : Option.map(statement, () => ({ end: `[data-statement="${node.id}"] > .statement-end`, node }))
+            : Option.map(statement, () => ({ end: endOf(node.id), node }))
       ),
       to: Option.orElse(over, () => held)
     })

@@ -20,10 +20,12 @@ import { Array, type Data, Effect, Option, Predicate, Record, Result, Schema, St
 import { Base64 } from "effect/encoding"
 import * as EditorWorkflow from "../workflow/EditorWorkflow.ts"
 import type * as NodeSpec from "../workflow/NodeSpec.ts"
+import * as Bare from "./internal/bare.ts"
 import * as Kinds from "./internal/kinds.ts"
 import * as Names from "./internal/names.ts"
 import * as NodeWidgets from "./internal/nodeWidgets.ts"
 import * as Saved from "./internal/saved.ts"
+import * as Secrets from "./internal/secrets.ts"
 import * as Slots from "./internal/slots.ts"
 
 // -----------------------------------------------------------------------------
@@ -195,7 +197,8 @@ export const WidgetKind: Data.TaggedEnum.Constructor<WidgetKind> = Kinds.WidgetK
  * whose own node shows it. `advanced` when Nodes 2.0 keeps it folded away, which
  * it does with no promoted one. `control` is what the editor does to its value
  * after each run, such as `randomize`, for one with a "control after generate".
- * `height` is what a layout gave it in place of a share of the node's.
+ * `height` is what a layout gave it in place of a share of the node's. `secret`
+ * when it seems to hold a key or a password (`secrets`).
  *
  * @since 0.0.5
  * @category models
@@ -208,6 +211,7 @@ export interface Widget {
   readonly advanced: boolean
   readonly control: Option.Option<string>
   readonly height?: number | undefined
+  readonly secret?: boolean | undefined
   readonly kind: WidgetKind
 }
 
@@ -334,8 +338,9 @@ export interface Inside {
 }
 
 /**
- * A workflow as the editor shows it. `workflow` is all of the workflow that the
- * view is of, also when it shows only what is `inside` a subgraph.
+ * A workflow as the editor shows it. `workflow` is what the view is of, and what
+ * goes in the file of a drawing: for a part that part, and for what is `inside` a
+ * subgraph the node of that subgraph.
  *
  * The widgets shown for some classes can be a guess: `guessed` holds those that no
  * spec was given for, and `unfit` those that a node saved other values for than
@@ -543,30 +548,34 @@ export const make = Effect.fnUntraced(function* (
     ({ view: { classType } }) => (Record.has(specs, classType) ? Result.fail(classType) : Result.succeed(classType))
   )
 
-  return {
-    workflow: editor,
-    inside: Option.none(),
-    nodes: Array.map(viewed, ({ view }) => view),
-    links: [
-      // A node's input names the link that feeds it.
-      ...Array.flatMap(viewed, ({ inputs, view }) =>
-        Array.getSomes(
-          Array.map(inputs, ({ saved }, slot) =>
-            Option.flatMap(saved, ({ link: id }) =>
-              Option.map(
-                Predicate.isNotNullish(id) ? Option.fromUndefinedOr(linksById.get(id)) : Option.none(),
-                (link) => linkTo(link, { nodeId: view.id, slot })
-              )
+  const allLinks = [
+    // A node's input names the link that feeds it.
+    ...Array.flatMap(viewed, ({ inputs, view }) =>
+      Array.getSomes(
+        Array.map(inputs, ({ saved }, slot) =>
+          Option.flatMap(saved, ({ link: id }) =>
+            Option.map(Predicate.isNotNullish(id) ? Option.fromUndefinedOr(linksById.get(id)) : Option.none(), (link) =>
+              linkTo(link, { nodeId: view.id, slot })
             )
           )
         )
-      ),
-      // What feeds the outputs of a subgraph only the links say.
-      ...Array.map(
-        Array.filter(links, ({ to }) => to.nodeId === outputsId),
-        (link) => linkTo(link, link.to)
       )
-    ],
+    ),
+    // What feeds the outputs of a subgraph only the links say.
+    ...Array.map(
+      Array.filter(links, ({ to }) => to.nodeId === outputsId),
+      (link) => linkTo(link, link.to)
+    )
+  ]
+
+  return {
+    workflow: editor,
+    inside: Option.none(),
+    nodes: Secrets.marked(
+      Array.map(viewed, ({ view }) => view),
+      allLinks
+    ),
+    links: allLinks,
     groups: Saved.groupsOf(opened, scale),
     guessed: Array.dedupe(guessed),
     unfit: Array.dedupe(unfit)
@@ -619,8 +628,9 @@ export const makePart = Effect.fnUntraced(function* (
   specs: Readonly<Record<string, NodeSpec.NodeSpec>>,
   names: ReadonlyArray<string>
 ): Effect.fn.Return<WorkflowView, UnknownName> {
-  const part = yield* partOf(yield* make(editor, specs), names)
-  return yield* make(EditorWorkflow.pick(editor, part), specs)
+  const whole = yield* make(editor, specs)
+  const picked = yield* make(EditorWorkflow.pick(editor, yield* partOf(whole, names)), specs)
+  return { ...picked, nodes: Secrets.markedAsIn(whole.nodes, picked.nodes) }
 })
 
 // The ids LiteGraph gives the two panels beside what is in a subgraph.
@@ -651,11 +661,27 @@ const instanceNamed = (
     }
   })
 
+// The node at the end of this path of ids as a workflow of its own, with the subgraph that it stands for. It is taken
+// from the file as its author saved it: a normalized one is not made to be saved.
+const aloneAt = (
+  editor: EditorWorkflow.EditorWorkflow,
+  [first, ...rest]: Array.NonEmptyReadonlyArray<string>
+): EditorWorkflow.EditorWorkflow => {
+  const alone = EditorWorkflow.pick(editor, { nodes: [first], groups: [] })
+  const [holders, subgraphs] = Array.partition(alone.definitions?.subgraphs ?? [], (each) =>
+    Array.some(alone.nodes, ({ type }) => type === each.id) ? Result.succeed(each) : Result.fail(each)
+  )
+  const [holder] = holders
+  return holder !== undefined && Array.isReadonlyArrayNonEmpty(rest)
+    ? aloneAt({ ...alone, nodes: holder.nodes, definitions: { subgraphs } }, rest)
+    : alone
+}
+
 /**
  * The view of what is inside one of a workflow's subgraphs, with the two panels
  * that have its inputs and outputs. `name` is the id ComfyUI has for the
  * subgraph's node (`12`, or `12:5` for one that is in a subgraph itself) or its
- * title.
+ * title. The `workflow` of the view has that node and nothing around it.
  *
  * **Example** (Showing what is in a subgraph)
  *
@@ -727,37 +753,40 @@ export const makeInside = Effect.fnUntraced(function* (
     )
   return {
     ...view,
-    workflow: editor,
+    workflow: aloneAt(editor, String.split(id, ":")),
     inside: Option.some({ id, title }),
-    nodes: [
-      ...nodes,
-      ...Array.getSomes([
-        panel(
-          "Inputs",
-          subgraph["inputNode"],
-          Slots.panelSlots(
-            subgraph.inputs ?? [],
-            Slots.slotsAt(
-              inputsId,
-              Array.map(links, ({ from }) => from)
-            ),
-            widgets
+    nodes: Secrets.marked(
+      [
+        ...nodes,
+        ...Array.getSomes([
+          panel(
+            "Inputs",
+            subgraph["inputNode"],
+            Slots.panelSlots(
+              subgraph.inputs ?? [],
+              Slots.slotsAt(
+                inputsId,
+                Array.map(links, ({ from }) => from)
+              ),
+              widgets
+            )
+          ),
+          panel(
+            "Outputs",
+            subgraph["outputNode"],
+            Slots.panelSlots(
+              subgraph.outputs ?? [],
+              Slots.slotsAt(
+                outputsId,
+                Array.map(links, ({ to }) => to)
+              ),
+              []
+            )
           )
-        ),
-        panel(
-          "Outputs",
-          subgraph["outputNode"],
-          Slots.panelSlots(
-            subgraph.outputs ?? [],
-            Slots.slotsAt(
-              outputsId,
-              Array.map(links, ({ to }) => to)
-            ),
-            []
-          )
-        )
-      ])
-    ],
+        ])
+      ],
+      links
+    ),
     links
   }
 })
@@ -944,6 +973,72 @@ export const withoutNotes = (view: WorkflowView): WorkflowView => ({
 })
 
 /**
+ * A widget that seems to hold a key or a password, by its name and the id that
+ * ComfyUI has for its node (`12:5` for one in a subgraph).
+ *
+ * @since 0.0.8
+ * @category models
+ */
+export interface Secret {
+  readonly nodeId: string
+  readonly name: string
+}
+
+const secretsShown = ({ inside, nodes }: WorkflowView): ReadonlyArray<Secret> =>
+  Array.flatMap(nodes, (node) =>
+    Array.map(Secrets.secretsOf(node.widgets), ({ name }) => ({
+      nodeId: Option.match(inside, {
+        onNone: () => node.id,
+        // A panel shows the widgets of the subgraph's own node.
+        onSome: ({ id }) => (node.kind === "Inputs" ? id : `${id}:${node.id}`)
+      }),
+      name
+    }))
+  )
+
+/**
+ * The widgets of a workflow that seem to hold a key or a password, in its
+ * subgraphs too. ComfyUI saves these as any other value and shows them, so they
+ * are in the file of the workflow, in that of a drawing with it, and often to be
+ * seen in the picture. It goes by what a widget is called, or the input that a node
+ * gives its only text to, so it can miss one. Give it the whole workflow, also for a
+ * drawing of a part: that has no link to an input outside it.
+ *
+ * **Example** (Finding a key before sharing a picture)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect } from "effect"
+ * import { WorkflowView } from "effect-comfy/draw"
+ * import { EditorWorkflow } from "effect-comfy/workflow"
+ *
+ * const editor = Effect.runSync(
+ *   EditorWorkflow.decode({
+ *     nodes: [{ id: 7, type: "AskModel", inputs: [{ name: "api_key", widget: { name: "api_key" } }], widgets_values: ["sk-1"] }]
+ *   })
+ * )
+ *
+ * Effect.runSync(WorkflowView.secrets(editor, {})) // => [{ nodeId: "7", name: "api_key" }]
+ * ```
+ *
+ * @since 0.0.8
+ * @category getters
+ */
+export const secrets = Effect.fnUntraced(function* (
+  editor: EditorWorkflow.EditorWorkflow,
+  specs: Readonly<Record<string, NodeSpec.NodeSpec>>
+): Effect.fn.Return<ReadonlyArray<Secret>> {
+  // What is in a subgraph is the same in each place that has it.
+  const subgraphs = Array.dedupeWith(
+    Names.instancesOf(yield* EditorWorkflow.normalize(editor, specs)),
+    (one, other) => one.subgraph.id === other.subgraph.id
+  )
+  const insides = yield* Effect.forEach(subgraphs, ({ id }) => Effect.option(makeInside(editor, specs, id)))
+  return Array.dedupe(
+    Array.flatMap([yield* make(editor, specs), ...Array.getSomes(insides)], (view) => secretsShown(view))
+  )
+})
+
+/**
  * The view with each node's id on a badge above it, as the editor shows it when
  * its settings ask for that.
  *
@@ -973,6 +1068,10 @@ export const withIds = (view: WorkflowView): WorkflowView => ({
  * A picture from the bytes of its file: a PNG, JPEG or GIF, or a WebP or AVIF,
  * which only an SVG can show (`WorkflowImage.fitsPng`). None for any other file.
  *
+ * It leaves out what the file says beside the picture. A PNG that ComfyUI saved
+ * has its prompt and its workflow in it, and a photo can have the place it was
+ * taken at, all of which would otherwise be in the SVG.
+ *
  * **Example** (Reading a picture, and a file that is none)
  *
  * ```ts import.meta.vitest
@@ -990,9 +1089,10 @@ export const withIds = (view: WorkflowView): WorkflowView => ({
  * @category constructors
  */
 export const picture = (bytes: Uint8Array): Option.Option<Picture> =>
-  Option.map(
+  Option.flatMap(
     Option.all([Assets.mimeOf(bytes), Option.filter(Assets.sizeOf(bytes), ({ height, width }) => width * height > 0)]),
-    ([mime, { height, width }]) => ({ mime, data: Base64.encode(bytes), width, height })
+    ([mime, { height, width }]) =>
+      Option.map(Bare.bare(mime, bytes), (file) => ({ mime, data: Base64.encode(file), width, height }))
   )
 
 /**

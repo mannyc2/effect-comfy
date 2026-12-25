@@ -38,6 +38,7 @@ import { type About, CardRef, ValueCard } from "../value/Card.ts"
 import { stepped } from "../value/step.ts"
 import { RollSeed } from "../value/RollSeed.ts"
 import { all as whole, Look, Viewer, Words } from "../viewer/Viewer.ts"
+import { FocusStatement } from "../viewer/FocusStatement.ts"
 import { find, inputOf, together, worldOf } from "../viewer/world.ts"
 import { remarksOf, remarksOn } from "./remarks.ts"
 import { sayingOf } from "./saying.ts"
@@ -46,6 +47,8 @@ const Message = UiSchema.TaggedEnum({
   /** The page is up, and shows what the workflow makes. */
   Started: {},
   Looked: { look: Look },
+  /** Someone left the card of a value with the keyboard. What had the focus is gone then. */
+  LeftCard: {},
   /** Someone chose another card, or connected a ComfyUI. */
   ChangedMachine: {},
   /** Someone wants it to run on a ComfyUI of their own. */
@@ -359,6 +362,12 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
           const step = $.evolve({ look: next, watched: isMoved && $.model.watched })
           return next.chosen?.input === undefined ? step : step.run(WarmUp.make({ id: recipe.id }).pipe(Command.asNoop))
         },
+        LeftCard: () => {
+          const step = $.evolve({ look: { ...look, chosen: null, moved: null }, watched: false })
+          return look.chosen === null
+            ? step
+            : step.run(FocusStatement.make({ node: look.chosen.node }).pipe(Command.asNoop))
+        },
         // What ran somewhere else says nothing of a run here, and another ComfyUI has kept none of it.
         ChangedMachine: () => $.evolve({ ...stopped, ran: null }).run(Command.interrupt(RunWorkflow)),
         RequestedConnect: () => $.run(AskForYours.make({ open: true }).pipe(Command.asNoop)),
@@ -550,7 +559,7 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
                   onSetAll: (values) => ask.setAll(values),
                   onReset: Message.ResetValue({ keys }),
                   onRoll: Message.RequestedSeed({ keys }),
-                  onLeave: Message.Looked({ look: { ...look, chosen: null, moved: null } }),
+                  onLeave: Message.LeftCard(),
                   onGo: (node) => Message.Looked({ look: { chosen: { node }, level: "", moved: null } })
                 }
               )

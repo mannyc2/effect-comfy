@@ -231,12 +231,22 @@ const tellingTooBig = (
     })
 })
 
+// How long a host may say nothing before the client drops the socket and fails
+// the calls on it, as long as a run waits for ComfyUI (`unreachableAfter`).
+// Effect's client asks the host for a sign every 5 seconds, which arrives behind
+// any message on its way, and counts a message once it has all of it. So this is
+// also how long one message may take over a slow network, such as the node classes
+// of a ComfyUI with many custom nodes. Effect's own limit is 5 seconds, and what
+// takes longer than that fails each time it is asked for.
+const silenceLimit = Duration.seconds(30)
+
 /**
  * Builds an `RpcClient.Protocol` layer over an authenticated WebSocket. When
  * an `HttpClient` is provided too, a socket the host refused fails as an HTTP
  * call refused with that status does (see `tellingRefusals`). A socket the
  * host closed over a message larger than it accepts fails that message's call
- * alone as too large (see `tellingTooBig`).
+ * alone as too large (see `tellingTooBig`). A host that says nothing for
+ * `silenceLimit` is taken for gone.
  */
 export const socketProtocolLayer = (
   options: SocketProtocolOptions
@@ -257,7 +267,7 @@ export const socketProtocolLayer = (
     const largest = MutableRef.make(nothingSent)
     const serialization = measuring(yield* RpcSerialization.RpcSerialization, largest)
     const plain = yield* Effect.provideService(
-      RpcClient.makeProtocolSocket(),
+      RpcClient.makeProtocolSocket({ pingTimeout: silenceLimit }),
       RpcSerialization.RpcSerialization,
       serialization
     )

@@ -12,6 +12,7 @@ import {
   Layer,
   Logger,
   Option,
+  Predicate,
   Queue,
   Record,
   Redacted,
@@ -90,7 +91,7 @@ const serveTwo = Effect.gen(function* () {
   }
 })
 
-const stampFile = "/home/ann/.cache/effect-comfy/changed"
+const stampFile = "/home/ann/.cache/effect-comfy/live-types/changed"
 
 // Waits until the mapper has looked at ComfyUI, and sleeps for ten seconds.
 const lookEnds = TestClock.testClockWith((clock) =>
@@ -104,6 +105,16 @@ const lookEnds = TestClock.testClockWith((clock) =>
 
 // Moves the clock with no request under way, which would run out of time.
 const nextLook = Effect.andThen(lookEnds, TestClock.adjust("10 seconds"))
+
+const nextLooks = (times: number) =>
+  Effect.andThen(Effect.replicateEffect(nextLook, times, { discard: true }), lookEnds)
+
+// How often `requests`, taken since the last time, asked for all node classes.
+const timesAsked = (requests: Queue.Queue<string>) =>
+  Effect.map(
+    Queue.clear(requests),
+    (asked) => Array.filter(asked, (each) => String.endsWith(each, "/object_info")).length
+  )
 
 const Opened = Schema.Struct({
   configIdentity: Schema.String,
@@ -119,7 +130,7 @@ const Transformed = Schema.Struct({ text: Schema.String })
  */
 const typescript = Effect.fnUntraced(function* (environment: Readonly<Record<string, string | undefined>> = {}) {
   const http = yield* HttpClient.HttpClient
-  const comfyui = yield* Ref.make<"answers" | "is slow" | "refuses" | "hangs">("answers")
+  const comfyui = yield* Ref.make<"answers" | "is slow" | "refuses" | "hangs" | "lists no nodes">("answers")
   const bootId = yield* Ref.make(Option.none<string>())
   const requests = yield* Queue.unbounded<string>()
   const held = yield* Queue.unbounded<"4 minutes" | "40 seconds">()
@@ -138,7 +149,7 @@ const typescript = Effect.fnUntraced(function* (environment: Readonly<Record<str
     return yield* Effect.delay(Effect.succeed(HttpClientResponse.fromWeb(request, answer)), time)
   })
   const stamps = yield* Queue.unbounded<string>()
-  const warnings = yield* Queue.unbounded<unknown>()
+  const warnings = yield* Queue.unbounded<string>()
   const mapper = yield* start(
     Layer.provide(LiveTypes.layer, [
       Layer.succeed(
@@ -150,6 +161,9 @@ const typescript = Effect.fnUntraced(function* (environment: Readonly<Record<str
               answers: answerTo(request),
               "is slow": slowAnswerTo(request),
               hangs: Effect.never,
+              "lists no nodes": String.endsWith(request.url, "/object_info")
+                ? Effect.succeed(HttpClientResponse.fromWeb(request, new Response("too large", { status: 502 })))
+                : answerTo(request),
               refuses: Effect.fail(
                 new HttpClientError.HttpClientError({
                   reason: new HttpClientError.TransportError({ request, description: "connect ECONNREFUSED" })
@@ -166,7 +180,19 @@ const typescript = Effect.fnUntraced(function* (environment: Readonly<Record<str
         writeFileString: (file) => Effect.asVoid(Queue.offer(stamps, file))
       }),
       ConfigProvider.layer(ConfigProvider.fromUnknown({ HOME: "/home/ann", ...environment })),
-      Logger.layer([Logger.make(({ message }) => Queue.offerUnsafe(warnings, message))])
+      Logger.layer([
+        Logger.make(({ logLevel, message }) =>
+          logLevel === "Warn"
+            ? Queue.offerUnsafe(
+                warnings,
+                Array.join(
+                  Array.filter(Array.ensure(message), (part) => Predicate.isString(part)),
+                  " "
+                )
+              )
+            : false
+        )
+      ])
     ])
   )
   return {
@@ -183,7 +209,7 @@ const typescript = Effect.fnUntraced(function* (environment: Readonly<Record<str
     }),
     /** An entry for each time the mapper wrote the file TypeScript watches. */
     stamps,
-    /** An entry for each time ComfyUI did not say what it has. */
+    /** What the mapper warned of, such as that ComfyUI did not say what it has. */
     warnings,
     open: (options: unknown, compilerOptions: Readonly<Record<string, boolean>> = {}) =>
       Effect.flatMap(mapper.request("openProject", { projectHandle: "p1", options, compilerOptions }), (opened) =>
@@ -321,12 +347,35 @@ layer(Env)("LiveTypes", (it) => {
     })
   )
 
-  it.effect("adds nothing while no ComfyUI answers", () =>
+  it.effect("adds nothing while no ComfyUI answers, and says which one, without a password", () =>
     Effect.gen(function* () {
-      const { comfyui, open, types } = yield* typescript()
+      const { comfyui, open, types, warnings } = yield* typescript()
       yield* Ref.set(comfyui, "refuses")
-      yield* open({})
+      yield* open({ url: "http://ann:secret@gpu.lan:8188/comfy" })
       assert.strictEqual(yield* types, "export {}\n")
+      assert.strictEqual(
+        yield* Queue.take(warnings),
+        "http://gpu.lan:8188 did not say what it has, so there are no types of it"
+      )
+    })
+  )
+
+  it.effect("asks a ComfyUI that fails to list its node classes less and less often, until that changes", () =>
+    Effect.gen(function* () {
+      const { bootId, comfyui, open, requests } = yield* typescript()
+      yield* Ref.set(bootId, Option.some("first"))
+      yield* Ref.set(comfyui, "lists no nodes")
+      yield* open({ url: yield* url })
+      // At 0, 10, 30, 70, 150 and 310 seconds.
+      yield* nextLooks(31)
+      assert.strictEqual(yield* timesAsked(requests), 6)
+      // Every five minutes from then on.
+      yield* nextLooks(60)
+      assert.strictEqual(yield* timesAsked(requests), 2)
+
+      yield* Ref.set(bootId, Option.some("second"))
+      yield* nextLooks(1)
+      assert.strictEqual(yield* timesAsked(requests), 1)
     })
   )
 
@@ -363,15 +412,40 @@ layer(Env)("LiveTypes", (it) => {
     })
   )
 
+  it.effect("does not ask sooner when a ComfyUI that failed to list its node classes misses a look too", () =>
+    Effect.gen(function* () {
+      const { comfyui, open, requests } = yield* typescript()
+      yield* Ref.set(comfyui, "lists no nodes")
+      yield* open({ url: yield* url })
+      yield* nextLooks(1)
+      assert.strictEqual(yield* timesAsked(requests), 2)
+
+      // The next time is 20 seconds later, not at once.
+      yield* Ref.set(comfyui, "refuses")
+      yield* nextLooks(1)
+      yield* Ref.set(comfyui, "lists no nodes")
+      yield* nextLooks(1)
+      assert.strictEqual(yield* timesAsked(requests), 1)
+      yield* Ref.set(comfyui, "refuses")
+      yield* nextLooks(1)
+      yield* Ref.set(comfyui, "lists no nodes")
+      yield* nextLooks(2)
+      assert.strictEqual(yield* timesAsked(requests), 0)
+      yield* nextLooks(1)
+      assert.strictEqual(yield* timesAsked(requests), 1)
+    })
+  )
+
   it.effect("adds nothing to a project whose build writes declaration files, which would hold the names", () =>
     Effect.gen(function* () {
-      const { close, open, types } = yield* typescript({ COMFYUI_URL: yield* url })
+      const { close, open, types, warnings } = yield* typescript({ COMFYUI_URL: yield* url })
       const typesWith = Effect.fnUntraced(function* (compilerOptions: Readonly<Record<string, boolean>>) {
         yield* open({}, compilerOptions)
         return yield* Effect.ensuring(Effect.orDie(types), Effect.orDie(close))
       })
       assert.strictEqual(yield* typesWith({ declaration: true }), "export {}\n")
       assert.strictEqual(yield* typesWith({ composite: true }), "export {}\n")
+      assert.match(yield* Queue.take(warnings), /turn off `declaration`/)
       assert.include(yield* typesWith({ declaration: true, noEmit: true }), '"txt2img.json": {')
     })
   )
@@ -413,15 +487,15 @@ layer(Env)("LiveTypes", (it) => {
     Effect.gen(function* () {
       const { open } = yield* typescript({ HOME: undefined, USERPROFILE: "/Users/ann" })
       const { watchedFiles } = yield* open({ url: yield* url })
-      assert.deepStrictEqual(watchedFiles, ["/Users/ann/.cache/effect-comfy/changed"])
+      assert.deepStrictEqual(watchedFiles, ["/Users/ann/.cache/effect-comfy/live-types/changed"])
     })
   )
 
-  it.effect("reports a `url` that is none, and an option it does not have", () =>
+  it.effect("reports a `url` that is none, and an option it does not have, but not what they hold", () =>
     Effect.gen(function* () {
       const { open } = yield* typescript()
-      assert.deepStrictEqual((yield* open({ url: "gpu.lan:8188", user: "ann" })).optionDiagnostics, [
-        { path: ["user"], messageText: 'Unexpected key with value "ann"', code: 1 },
+      assert.deepStrictEqual((yield* open({ url: "gpu.lan:8188", token: "secret" })).optionDiagnostics, [
+        { path: ["token"], messageText: "Expected no excess property", code: 1 },
         { path: ["url"], messageText: "must start with http:// or https://", code: 1 }
       ])
     })

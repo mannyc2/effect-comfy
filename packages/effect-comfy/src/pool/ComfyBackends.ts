@@ -52,6 +52,7 @@ import * as ComfyConnection from "../ComfyConnection.ts"
 import type { ComfyRequestError } from "../ComfyError.ts"
 import { allReactivityKeys } from "../ComfyRpcs.ts"
 import type * as ComfySchema from "../ComfySchema.ts"
+import { makeGate } from "../internal/gate.ts"
 import type { BackendProcedures, ProcedureFn } from "../internal/operations.ts"
 import * as Previews from "../internal/previews.ts"
 import {
@@ -97,7 +98,6 @@ import { NoAvailableBackend, NoBackendReason, UnknownBackend } from "./PoolError
 import { PoolHooks, runHook } from "./PoolHooks.ts"
 import * as PromptDirectory from "./PromptDirectory.ts"
 import type { BackendInternals } from "./internal/backendInternals.ts"
-import { makeGate } from "./internal/queueGate.ts"
 import { BackendHealth, BackendId, type BackendSnapshot, type CircuitState } from "./PoolSchema.ts"
 
 export type { BackendHandle, BackendProcedures, CircuitBreakerOptions, ProcedureFn }

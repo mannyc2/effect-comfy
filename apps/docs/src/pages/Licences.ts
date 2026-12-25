@@ -55,11 +55,11 @@ export const Licences = Html.component({
         h.blockquote.children(Array.map(notice, (part) => h.p.key(part).children(part))),
         h.h2("Nodes"),
         h.p.children(
-          "The names of the nodes and their inputs, and the texts that explain them, are from ",
+          "The names of the nodes and their inputs are those of ",
           link(comfy, "ComfyUI"),
           ", which is under the ",
           link(`${comfy}/blob/master/LICENSE`, "GNU General Public License 3.0"),
-          "."
+          ". What ComfyUI says about them is not on this site."
         ),
         h.h2("Fonts"),
         h.ul.children(

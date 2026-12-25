@@ -52,8 +52,12 @@ layer(services)("the page of commands", (it) => {
           )
         )
       )
+      // ComfyUI has types of inputs with such names too, so only what is read as a setting counts.
       const names = Array.flatMap(Array.flatten(read), (text) =>
-        Array.map(Array.fromIterable(String.matchAll(text, /"(COMFY[A-Z_]+)"/g)), ([, name = ""]) => name)
+        Array.map(
+          Array.fromIterable(String.matchAll(text, /Config\.\w+\((?:[\w.]+, )?"(COMFY[A-Z_]+)"/g)),
+          ([, name = ""]) => name
+        )
       )
       const said = written(yield* fs.readFileString(`${root}/apps/cli/src/Cli.ts`))
       assert.deepStrictEqual(

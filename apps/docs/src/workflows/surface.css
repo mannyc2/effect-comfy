@@ -149,9 +149,13 @@
 .field-bar > .search-field {
   width: 15rem;
 }
-.none-found {
+.none-found:not(:empty) {
   position: absolute;
-  inset: 4rem 1.25rem auto;
+  inset: 3.75rem auto auto 0.75rem;
+  max-width: calc(100% - 1.5rem);
+  /* It lies over the first name of the axis. */
+  padding: 0.5rem;
+  background: var(--canvas);
   z-index: 5;
   overflow-wrap: anywhere;
 }

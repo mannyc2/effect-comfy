@@ -67,9 +67,12 @@ the container's own Python convert it to JSON, with the PyYAML ComfyUI requires,
   ("lip sync", "txt2img") the first three results have a tag that ComfyUI gives to templates for that
   task, and the templates marked with `apiNodes` are those that have partner nodes. When ComfyUI renames a
   tag, change the test's list.
+- `test/recorded/NodeSuggestions.test.ts`: `SuggestNodes` over the node classes of every recorded
+  ComfyUI. For 19 inputs and outputs of the nodes people use most, what ComfyUI's templates link there is
+  among the first three it offers.
 - `test/recorded/GalleryDrawing.test.ts`: every template, and what is inside each of its subgraphs,
-  drawn by `WorkflowImage` in both looks, with nothing left out and all of it in the picture. The
-  report, `__snapshots__/gallery-drawing-<version>.txt`, names the widgets that have only a label in
+  drawn by `WorkflowImage` in both looks, with nothing left out and all of it in the picture. What is
+  the same in several versions is drawn once, and a sample is laid out in each layout too. The report, `__snapshots__/gallery-drawing-<version>.txt`, names the widgets that have only a label in
   the place of what the editor draws, and the classes that ComfyUI does not define
   ([drawing.md](drawing.md)).
 - `test/recorded/Sheets.test.ts`: the workflows of `test/recorded/sheets/`, made for this, which have
@@ -158,6 +161,8 @@ a recording changes, every week, and by hand. When the check fails, it uploads w
    ones: a new message type, a changed answer, a template that now converts differently.
 4. Fix what the recording shows, in the library or in `FakeComfy`. Keep the old folder as long as
    that ComfyUI version is supported.
+5. Run `bun run node-links:update`, which counts the new version's templates for `SuggestNodes`
+   ("What to link to a node" in [workflows.md](workflows.md)).
 
 ## An older version again
 

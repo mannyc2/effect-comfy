@@ -34,6 +34,15 @@ what they leave out on purpose.
    first draws what is blurred behind the window at half the size. An SVG leaves the blur to whoever shows
    it, and holds that picture twice.
 
+A **`Card`** is a frame too, for a picture that a workflow made rather than for the workflow. It has the
+pictures and the words itself, and the workflow is a small sketch: `Card.outline` takes all words off the
+view, and the overview draws what is left. The words come from `Recipe` (`effect-comfy/workflow`), which goes
+from the node that saved the picture back to the sampler that made it from noise, and leaves out what it is
+not certain of, since a wrong prompt under a picture is worse than none. `Recipe.makersOf` finds the node
+by the name of the picture's file, and where several may have saved it, the card has what they agree on. What it finds in each template of
+the gallery is in `test/recorded/__snapshots__/recipes-<version>.txt`. On a tall card for a phone, the text
+stays out of the top 11% and the bottom 22%, which the apps cover.
+
 `stage.ts` is where a picture starts: it takes the layout, the look and the frame together, up to the
 place of every socket and of the whole in its picture. **`WorkflowGeometry`** starts there too and gives
 those places as data instead of drawing them, for a page that points at parts of the picture.

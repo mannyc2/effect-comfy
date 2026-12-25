@@ -379,6 +379,7 @@ const RawJobPreviewOutput = Schema.StructWithRest(
     filename: typedField(Schema.String),
     subfolder: typedField(Schema.String),
     type: typedField(FolderType),
+    backend: typedField(Schema.String),
     nodeId: typedField(Schema.String),
     mediaType: typedField(Schema.String),
     content: typedField(Schema.String),

@@ -11,6 +11,7 @@ export const subjects: ReadonlyArray<{ readonly name: string; readonly procedure
     name: "Nodes and models",
     procedures: [
       "SearchNodes",
+      "SuggestNodes",
       "GetObjectInfo",
       "GetNodeReplacements",
       "ListModelFolders",

@@ -74,7 +74,9 @@ export type BackendTag = typeof BackendTag.Type
 
 /**
  * Whether the ComfyUI backends in a pool have independent local disks (`local`)
- * or share their input/output/userdata storage (`shared`, e.g. NFS/EFS).
+ * or share their input/output/userdata storage (`shared`, e.g. NFS/EFS). With
+ * local disks, two backends can have different outputs of one name, which
+ * `ImageRef.backend` tells apart.
  *
  * @since 0.0.3
  * @category models

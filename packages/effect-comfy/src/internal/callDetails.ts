@@ -98,6 +98,12 @@ export const withCallDetails = <E, R>(procedures: Procedures<E, R>): Procedures<
       procedures.SearchNodes(payload),
       (found) => ({ "comfy.match_count": found.total, "comfy.result_count": found.nodes.length })
     ),
+  SuggestNodes: (payload) =>
+    call(
+      { "comfy.node_class": payload.nodeClass, "comfy.limit": payload.limit, "comfy.local_only": payload.localOnly },
+      procedures.SuggestNodes(payload),
+      ({ inputs, outputs }) => ({ "comfy.input_count": inputs.length, "comfy.output_count": outputs.length })
+    ),
   ListModelFolders: (payload) =>
     call({}, procedures.ListModelFolders(payload), (folders) => ({ "comfy.folder_count": folders.length })),
   ListModels: (payload) =>

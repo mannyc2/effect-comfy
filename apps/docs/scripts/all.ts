@@ -24,7 +24,8 @@ const bun = Effect.fnUntraced(function* (args: ReadonlyArray<string>, env: Reado
       extendEnv: true,
       forceKillAfter: "3 seconds",
       stdin: "ignore",
-      stdout: "ignore",
+      // A part that fails says why there: Effect's logger writes to it.
+      stdout: "inherit",
       stderr: "inherit"
     })
   )

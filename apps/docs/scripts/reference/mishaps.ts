@@ -62,6 +62,7 @@ export const mishaps: ReadonlyArray<{ readonly title: string; readonly errors: R
       "ComfyError.AssetFileMissing",
       "ComfyError.AssetBlobNotFound",
       "PoolError.UnknownBackend",
+      "ComfyError.NodeSlotNotFound",
       "NodeCodegen.MissingNodeClasses",
       "ApiWorkflow.SingleNodeNotFound",
       "ApiWorkflow.UnknownNodes",

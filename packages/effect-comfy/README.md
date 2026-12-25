@@ -330,6 +330,17 @@ const withLora = Result.map(Graph.findSingle(saved, Nodes.CheckpointLoaderSimple
 )
 ```
 
+`SuggestNodes` says what to link to a node's inputs and outputs, for a menu or an agent that adds nodes:
+
+```ts
+comfy("SuggestNodes", { nodeClass: "KSampler", output: "LATENT" }) // VAEDecode's samples, then others that take it
+```
+
+It offers only classes that the server has and that take the link. The likeliest come first: those that
+ComfyUI's templates and the examples of popular custom nodes link there, by how many of them do (`seen`).
+`localOnly` leaves out partner nodes here too. `NodeSuggestions` (from `effect-comfy/workflow`) does the same
+over `NodeSpec`s in your own code.
+
 `Graph.toSchema(Nodes.KSampler)` is an Effect `Schema` of the values a class takes (its links left
 out), with each input's bounds, choices and default, and `Graph.toSchema(Nodes.KSampler.inputs.steps)`
 one input's: for a form, command line flags or an HTTP API whose decoded values a call of the class takes.
@@ -381,7 +392,8 @@ yield * comfy("QueuePrompt", { workflow })
 `ComfyClient.layerRemote({ url, token })` (WebSocket) and `ComfyClient.layerRemoteHttp({ url, token })`
 (HTTP) give the same client against a `ComfyHost` (`comfy serve`), with the same error types, so the
 code above does not change when ComfyUI moves behind a host. A host that cannot be reached is
-`ComfyUnreachable`, and a refused token an `ErrorStatus` 401 (over the WebSocket, when an
+`ComfyUnreachable`, as is one that says nothing over the WebSocket for 30 seconds, or needs longer
+to send one answer over a slow network, and a refused token an `ErrorStatus` 401 (over the WebSocket, when an
 `HttpClient` is provided too: the host refuses the upgrade, which a WebSocket does not report, so
 the client asks it over HTTP). A browser logs in at the host's
 `sessionPath`, which sets an `HttpOnly`, `SameSite=Strict` session cookie for `/images` and
@@ -613,9 +625,11 @@ SavedWorkflow.make("portraits/fox.json", { "KSampler.steps": "30" }) // an error
 
 A workflow you save in ComfyUI, or a model you add, shows up within about ten seconds. To set it up:
 
-1. Run `npm install --save-dev effect-comfy-cli`. It holds the program that TypeScript asks through, which
+1. Run `npm install effect-comfy@latest` and `npm install --save-dev effect-comfy-cli@latest typescript@7`.
+   `effect-comfy` has to be 0.0.8 or newer. The program that TypeScript asks through is in `effect-comfy-cli`, and
    needs Node 22.19 or newer.
-2. Name the package in `tsconfig.json`, with the address of your ComfyUI:
+2. Name the package in the `tsconfig.json` that includes your code (`tsconfig.app.json` in a project made by Vite),
+   with the address of your ComfyUI:
 
    ```json
    {
@@ -623,11 +637,18 @@ A workflow you save in ComfyUI, or a model you add, shows up within about ten se
    }
    ```
 
-3. Call `tsc` with `--runExternalCode`, without which it runs no package's program and refuses the project. In VS Code
-   there is nothing to set, as long as it uses TypeScript 7.1.
+   If `tsc --init` wrote that file, take out `declaration` and `declarationMap`: a project that writes declaration
+   files gets no types.
+
+3. Call `tsc` with `--runExternalCode`, in CI too. Without it, `tsc` runs no package's program and refuses the
+   project. In VS Code, install Microsoft's extension
+   [TypeScript 7](https://marketplace.visualstudio.com/items?itemName=TypeScriptTeam.native-preview), set
+   `js/ts.experimental.useTsgo` to `true`, and trust the folder: the TypeScript that comes with VS Code is older.
+4. To see that it works, misspell an input of a saved workflow. TypeScript then reports it.
 
 Good to know:
 
+- **Node classes still come from `comfy codegen`.** These types are the models and the saved workflows.
 - **Your code compiles without a ComfyUI too**, in CI or on another computer. A workflow that TypeScript knows
   nothing of takes any inputs, and `RunTemplate` checks them when it runs, as it always does.
 - **A model name is only suggested.** Any other string compiles.
@@ -636,12 +657,14 @@ Good to know:
   Leave those two to the config you build with. What a text input holds, such as a prompt, is never part of the
   types.
 - **Environment variables win over `url`:** `COMFYUI_URL`, `COMFYUI_USER`, `COMFY_HOST_URL`,
-  `COMFY_HOST_TOKEN` and `COMFY_BACKEND`, as for the `comfy` command.
-- **Delete the file `comfy models` wrote,** if you have one: TypeScript refuses the same names twice. Older versions
-  of TypeScript ignore the setting, and that command is for them.
+  `COMFY_HOST_TOKEN` and `COMFY_BACKEND`, as for the `comfy` command. So an address you'd rather not commit can go
+  in `COMFYUI_URL`. A host's token goes in `COMFY_HOST_TOKEN`, never in `options`.
+- **Delete the file `comfy models` wrote,** if you have one: TypeScript can report an error in it once its names differ
+  from the server's. Older versions of TypeScript ignore the setting, and that command is for them.
 - **When types are missing,** or a workflow takes any inputs, `TS_CONTENT_MAPPER_DEBUG=1 tsc --runExternalCode` shows
-  why. It prints the names of your workflows and models too, so look before you share it. A ComfyUI that takes more
-  than five seconds adds nothing to a run of `tsc`, and its types get to an editor when it is done.
+  why. It prints the names of your workflows and models too, and the `options`, so look before you share it. A
+  ComfyUI that takes more than five seconds adds nothing to a run of `tsc`, and its types get to an editor when it is
+  done.
 - **Error TS18069** means that the program did not run. Check that `node --version` is 22.19 or newer where TypeScript
   runs. If it is, the command above shows the program's own error.
 - **Through `comfy serve`,** a new model can take a minute longer, and the host has to be 0.0.8 or newer too. If it
@@ -707,9 +730,32 @@ a new layout too, since with `Layout.saved` the tiles are as far apart as the wh
 one (`WorkflowView.withPictures`). The others are `aurora`, `gradient`, `dots`, `blueprint` and `none`,
 and without one it is a gradient in the colors of the theme.
 
+`Card.frame` is for the result rather than the workflow: the picture, large, with what made it, which
+`Recipe.make` of `effect-comfy/workflow` reads from the prompt that ComfyUI ran:
+
+```ts
+import { Card, Layout, Look, WorkflowImage, type WorkflowView } from "effect-comfy/draw"
+import { type ApiWorkflow, type NodeSpec, Recipe } from "effect-comfy/workflow"
+
+const card = (
+  view: WorkflowView.WorkflowView,
+  picture: WorkflowView.Picture,
+  ran: ApiWorkflow.Nodes,
+  specs: Record<string, NodeSpec.NodeSpec>
+) =>
+  WorkflowImage.png(Card.outline(view), {
+    layout: Layout.tidy,
+    look: Look.overview,
+    frame: Card.frame({ pictures: [picture], recipe: Recipe.make(ran, specs) }),
+    embed: false // or the file has the whole workflow
+  })
+```
+
 **The image holds the workflow** as its author saved it, prompts and file names included, so that ComfyUI opens it when the
 image is dropped on the editor. `embed: false` leaves it out. Many sites strip it from what is
-uploaded to them.
+uploaded to them. A view of a part (`makePart`, `makeInside`) has only that part to give, and `WorkflowView.picture` takes
+out what a picture's own file says, such as the workflow that made it. `WorkflowView.secrets` finds widgets such as
+`api_key`, which a workflow saves and shows as any other value.
 
 A view can be of some nodes only (`WorkflowView.makePart`) or of the inside of a subgraph
 (`makeInside`). It can show the pictures a run made on the nodes that made them (`withPictures`) and
@@ -758,8 +804,8 @@ What is not in the picture:
 | `effect-comfy`          | The client: `ComfyClient`, `ComfyConnection`, `ComfyRpcs`, `ComfyError`, `ComfyHost`, `ComfyUploads`, `SavedWorkflow`, `RunSse`, `ComfyLifecycle`, ...                                                                           |
 | `effect-comfy/pool`     | In-process multi-backend pooling: `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PromptDirectory`, `PoolRouting`, `PoolAffinity`, `PoolLifecycle`                                                                                 |
 | `effect-comfy/host`     | Multi-backend fleet host & control plane: `MultiHost`, `ClusterClient`, `ClusterRpcs`, `HostObservability`                                                                                                                       |
-| `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                                                                                                                    |
-| `effect-comfy/draw`     | A workflow as a picture: `WorkflowView`, `WorkflowImage`, `WorkflowGeometry`, `Layout`, `Look`, `Theme`, `Frame`, `Backdrop` and `Fonts`, with the packages named under [Drawing a workflow](#drawing-a-workflow)                |
+| `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `NodeSuggestions`, `PngMetadata`, `Recipe`, `Template`                                                                                       |
+| `effect-comfy/draw`     | A workflow as a picture: `WorkflowView`, `WorkflowImage`, `WorkflowGeometry`, `Layout`, `Look`, `Theme`, `Frame`, `Card`, `Backdrop` and `Fonts`, with the packages named under [Drawing a workflow](#drawing-a-workflow)        |
 | `effect-comfy/graph`    | `Graph` (the typed builder), `NodeCodegen` (what `comfy codegen` writes), `ModelCodegen` (what `comfy models` writes), `SavedWorkflowCodegen` (the types of your saved workflows) and `GraphCodegen` (what `comfy to-ts` writes) |
 | `effect-comfy/records`  | A file for each run that says how it went: `RunRecorder` writes them, `RunRecords` keeps and finds them, `RunRecord` is the format, `RunDiff` compares two, and `RunTimeline` exports one                                        |
 | `effect-comfy/session`  | `NodeSession` (runs single nodes, with the `effect-comfy-bridge` add-on in ComfyUI), `ValueInfo` (what a value is) and `SessionError`                                                                                            |

@@ -189,6 +189,23 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool queueing a prompt once",
     })
   )
 
+  it.effect("a backend that cannot read a model folder stays in use, and the others say what theirs has", () =>
+    Effect.gen(function* () {
+      const { pool } = yield* poolOf((sent, answer) =>
+        sent.backend === gpu0 && sent.path === "/models/checkpoints"
+          ? answered(sent, new Response("Server got itself in trouble", { status: 500 }))
+          : answer
+      )
+      const list = pool("ListModels", { folder: "checkpoints" })
+      assert.include(yield* list, "v1-5-pruned-emaonly.safetensors")
+      const error = yield* Effect.flip(PoolRouting.withBackend(list, "gpu-0"))
+      assert.instanceOf(error, ComfyError.ComfyRequestError)
+      assert.strictEqual(error.status, 500)
+      // One failure would have opened its circuit, which refuses every call.
+      yield* PoolRouting.withBackend(pool("GetSystemStats"), "gpu-0")
+    })
+  )
+
   // Each client is built on its own, so all they share is what the service carries.
   it.effect.each(procedures)(
     "$procedure sent through two clients at once is queued once, on a pool that was passed on or copied",

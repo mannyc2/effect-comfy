@@ -377,15 +377,15 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyUploads over a pool", (it) =>
       const runs = yield* Ref.make(0)
       const edit = uploads.retryStale(editOf(FakeComfy.imageBytes, runs)).pipe(Effect.provideContext(context))
 
-      assert.deepStrictEqual(yield* edit, [FakeComfy.outputImage])
-      assert.deepStrictEqual(yield* edit, [FakeComfy.outputImage])
+      assert.deepStrictEqual(yield* edit, [{ ...FakeComfy.outputImage, backend: "gpu-1" }])
+      assert.deepStrictEqual(yield* edit, [{ ...FakeComfy.outputImage, backend: "gpu-1" }])
       assert.deepStrictEqual(yield* Ref.get(posted), [gpu0, gpu1])
       assert.strictEqual(yield* Ref.get(runs), 2)
 
       // Both disks cleaned: the run on gpu-1 is refused, and the second one
       // uploads to gpu-0 again, which the pool copies to gpu-1 again.
       yield* Effect.forEach(backends, (backend) => backend.fake.clearUploads, { discard: true })
-      assert.deepStrictEqual(yield* edit, [FakeComfy.outputImage])
+      assert.deepStrictEqual(yield* edit, [{ ...FakeComfy.outputImage, backend: "gpu-1" }])
       assert.strictEqual(yield* Ref.get(runs), 4)
       assert.deepStrictEqual(yield* Ref.get(posted), [gpu0, gpu1, gpu0, gpu1])
       for (const backend of backends) {

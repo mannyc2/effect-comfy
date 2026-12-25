@@ -574,6 +574,18 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         assert.strictEqual(pooledRes.status, 200)
         assert.isTrue(Bytes.Equivalence(new Uint8Array(yield* pooledRes.arrayBuffer), bytes1))
 
+        // Both backends have an output of this name, so a link to it says whose.
+        const linked = (query: string) =>
+          http.execute(
+            HttpClientRequest.get(new URL(`/images/${FakeComfy.outputImage.filename}${query}`, host.baseUrl)).pipe(
+              HttpClientRequest.setHeader("authorization", `Bearer ${Redacted.value(FakeComfy.token)}`)
+            )
+          )
+        const unclear = yield* linked("")
+        assert.strictEqual(unclear.status, 400)
+        assert.include(yield* unclear.text, "?backend=")
+        assert.strictEqual((yield* linked("?backend=gpu-1")).status, 200)
+
         // Shared /previews/:promptId serves live previews even when Run had previews: false.
         const pid = yield* ComfySchema.randomPromptId
         yield* ComfySchema.outputsOf(cluster("Run", { workflow: workflow("KSampler"), promptId: pid, previews: false }))
@@ -1504,7 +1516,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
       const baseUrl = yield* serverBaseUrl.pipe(Effect.provide(ctx))
       const cluster = yield* makeClusterClient(`ws://${baseUrl.host}/rpc`)
       const outputs = yield* ComfySchema.outputsOf(cluster("Run", { workflow: workflow("KSampler") }))
-      assert.deepStrictEqual(ComfySchema.imagesOf(outputs), [FakeComfy.outputImage])
+      assert.deepStrictEqual(ComfySchema.imagesOf(outputs), [{ ...FakeComfy.outputImage, backend: "gpu-0" }])
       const backends = Context.get(ctx, ComfyBackends.ComfyBackends)
       assert.isTrue(Option.isNone(yield* internalsOf(backends).circuitBreaker))
       assert.strictEqual((yield* backends.snapshot(gpu0)).circuit, undefined)
@@ -1653,7 +1665,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         )
         const comfyHttp = Context.get(comfyHttpCtx, ComfyClient.ComfyClient)
         const runOutputs = yield* ComfySchema.outputsOf(comfyHttp("Run", { workflow: workflow("KSampler") }))
-        assert.deepStrictEqual(ComfySchema.imagesOf(runOutputs), [FakeComfy.outputImage])
+        assert.deepInclude(ComfySchema.imagesOf(runOutputs)[0], FakeComfy.outputImage)
 
         const controlHttpCtx = yield* Layer.build(
           ClusterClient.layerControlRemoteHttp({ url: httpRpcUrl, token: adminToken })
@@ -1694,10 +1706,9 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
             const comfy = yield* makeComfyClient(url, { token: undefined, headers: { cookie, origin } })
             return ComfySchema.imagesOf(yield* ComfySchema.outputsOf(comfy("Run", { workflow: workflow("KSampler") })))
           })
-        assert.deepStrictEqual(yield* runFrom(host.rpcUrl, hostOrigin), [FakeComfy.outputImage])
-        assert.deepStrictEqual(yield* runFrom(host.pinnedRpcUrl("gpu-0"), "https://studio.example"), [
-          FakeComfy.outputImage
-        ])
+        const made = [{ ...FakeComfy.outputImage, backend: "gpu-0" }]
+        assert.deepStrictEqual(yield* runFrom(host.rpcUrl, hostOrigin), made)
+        assert.deepStrictEqual(yield* runFrom(host.pinnedRpcUrl("gpu-0"), "https://studio.example"), made)
         // A page on an origin the host does not list is refused before the
         // upgrade, which the client learns over HTTP.
         for (const url of [host.rpcUrl, host.pinnedRpcUrl("gpu-0")]) {
