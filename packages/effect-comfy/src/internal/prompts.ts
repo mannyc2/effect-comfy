@@ -96,6 +96,7 @@ import {
   requestError,
   unreachable
 } from "./http.ts"
+import { ifRunning } from "./ifRunning.ts"
 import { PreviewStore } from "./previews.ts"
 import { secureRandom } from "./random.ts"
 import * as Wire from "./wire.ts"
@@ -334,7 +335,9 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
         extra_data: queueing.extraData,
         workflow_metadata: queueing.workflowMetadata
       }
-      const retry = Effect.flatMap(lookUp(promptId, earlier), (found) =>
+      // A ComfyUI that ended with the prompt knows nothing of it, and one that a
+      // look-up starts in its place would be given it a second time.
+      const retry = Effect.flatMap(ifRunning(lookUp(promptId, earlier)), (found) =>
         Option.isSome(found)
           ? Effect.succeed(found.value)
           : post(body).pipe(Effect.catchTag("HttpClientError", (error) => requestError(error)))
@@ -374,6 +377,7 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
           yield* postJson("/interrupt", { prompt_id: promptId })
         }
       }).pipe(
+        ifRunning,
         Effect.interruptible,
         Effect.timeout(cancelTimeout),
         Effect.ignore({ log: "Warn", message: `Could not cancel the prompt ${promptId}` })
@@ -402,7 +406,7 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
           return yield* Option.isSome(failed) ? failed.value.error : unreachable()
         }
         const result = yield* Effect.result(
-          Effect.timeoutOrElse(check, { duration: left, orElse: () => Effect.fail(unreachable()) })
+          Effect.timeoutOrElse(ifRunning(check), { duration: left, orElse: () => Effect.fail(unreachable()) })
         )
         if (Result.isSuccess(result)) {
           yield* Ref.set(failing, Option.none())

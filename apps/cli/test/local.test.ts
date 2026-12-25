@@ -5,7 +5,7 @@ import { SecureRandom } from "effect/crypto"
 import { FetchHttpClient } from "effect/http"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { ComfyClient, ComfyError } from "effect-comfy"
-import { layerClient, layerClientOfRunning } from "../src/internal/client.ts"
+import { layerClient } from "../src/internal/client.ts"
 import { comfyTarget, InvalidLocalFile } from "../src/internal/local.ts"
 
 const withConfig = (config: Record<string, string>) =>
@@ -45,7 +45,7 @@ layer(
     }).pipe(Effect.scoped)
   )
 
-  it.effect("is started by the commands' client, and never by the one that asks while an editor is open", () =>
+  it.effect("is started by a call of the commands' client, and not by one marked as the live types' are", () =>
     Effect.gen(function* () {
       // Nothing listens at port 1.
       const file = yield* fileOf("comfy.json", '{"docker": {"image": "comfyui"}, "port": 1}')
@@ -57,16 +57,14 @@ layer(
           return yield* PlatformError.systemError({ _tag: "NotFound", module: "ChildProcess", method: "spawn" })
         })
       )
-      const ask = (client: typeof layerClient) =>
-        Layer.build(client).pipe(
-          Effect.flatMap((built) => Context.get(built, ComfyClient.ComfyClient)("GetFeatures")),
-          Effect.flip,
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-          withConfig({ COMFY_LOCAL: file })
-        )
-      assert.instanceOf(yield* ask(layerClientOfRunning), ComfyError.ComfyRequestError)
+      const client = yield* Layer.build(layerClient).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        withConfig({ COMFY_LOCAL: file })
+      )
+      const ask = Context.get(client, ComfyClient.ComfyClient)("GetFeatures")
+      assert.instanceOf(yield* Effect.flip(ComfyClient.ifRunning(ask)), ComfyError.ComfyRequestError)
       assert.deepStrictEqual(yield* Ref.get(programs), [])
-      assert.instanceOf(yield* ask(layerClient), ComfyError.ComfyRequestError)
+      assert.instanceOf(yield* Effect.flip(ask), ComfyError.ComfyRequestError)
       assert.deepStrictEqual(yield* Ref.get(programs), ["docker"])
     }).pipe(Effect.scoped)
   )

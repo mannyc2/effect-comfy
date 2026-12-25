@@ -68,6 +68,47 @@ def alive(process):
     return True
 
 
+def test_stop_is_done_when_a_program_that_waited_starts_the_next(starter):
+    first = starter.run()
+    comfyui = starter.started()
+    # Does as effect-comfy does: when the ComfyUI it waited for has ended, it starts one.
+    line = '"$0" "$@"; exec "$0" "$@"'
+    command = [sys.executable, str(START), "run", "8188", str(starter.folder)]
+    second = subprocess.Popen(["sh", "-c", line, *command], env=starter.environment, stdout=subprocess.DEVNULL)
+    time.sleep(0.3)
+    before = time.monotonic()
+    assert starter.stop() == 0
+    assert time.monotonic() - before < 5
+    assert first.wait(5) == 0
+    assert not alive(comfyui)
+    starter.until(lambda: starter.lock.read_text() not in ("", str(comfyui)))
+    assert alive(int(starter.lock.read_text()))
+    assert starter.stop() == 0
+    second.wait(5)
+    assert starter.stop() == 3
+
+
+def test_what_outlives_comfyui_does_not_keep_its_place(starter):
+    (starter.folder / "main.py").write_text("import os\nos.fork()\n" + MAIN)
+    starter.run().stdout.close()
+    comfyui = starter.started()
+    os.kill(comfyui, signal.SIGKILL)
+    starter.until(lambda: not alive(comfyui))
+    # The other process still has the lock.
+    waiting = starter.run()
+    assert waiting.wait(15) == 3
+    waiting.stdout.close()
+
+    starter.log.write_text("")
+    starter.run().stdout.close()
+    comfyui = starter.started()
+    os.kill(comfyui, signal.SIGKILL)
+    starter.until(lambda: not alive(comfyui))
+    before = time.monotonic()
+    assert starter.stop() == 0
+    assert time.monotonic() - before < 5
+
+
 def test_comfyui_goes_on_when_the_starter_is_killed(starter):
     running = starter.run("--port", "8188")
     comfyui = starter.started()
@@ -114,7 +155,7 @@ def test_stopping_what_does_not_run_kills_nothing(starter):
         starter.run("--broken").wait(timeout=20)
         # As if the system had given the number to another process since.
         starter.lock.write_text(str(bystander.pid))
-        assert starter.stop() == 0
+        assert starter.stop() == 3
         assert bystander.poll() is None
     finally:
         bystander.kill()

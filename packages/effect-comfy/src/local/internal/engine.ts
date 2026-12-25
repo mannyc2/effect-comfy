@@ -2,7 +2,19 @@
  * The two ways to run a ComfyUI that goes on after the program that started it:
  * a Docker container, and a folder with ComfyUI in it.
  */
-import { Array, Effect, FileSystem, Option, Path, Record, Schedule, Schema, Stream, String } from "effect"
+import {
+  Array,
+  Effect,
+  FileSystem,
+  Option,
+  Path,
+  type PlatformError,
+  Record,
+  Schedule,
+  Schema,
+  Stream,
+  String
+} from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { LauncherFailed } from "../LocalError.ts"
 import * as AddOn from "./addOn.ts"
@@ -35,8 +47,8 @@ export interface Engine {
    * Interrupting this leaves ComfyUI running. `env` is for ComfyUI.
    */
   readonly run: (env: Env) => Effect.Effect<Ended, LauncherFailed, Needs>
-  /** Stops ComfyUI as Ctrl-C does, and waits until it has. Does nothing when there is none. */
-  readonly stop: Effect.Effect<void, LauncherFailed, Needs>
+  /** Stops the ComfyUI that `run` started as Ctrl-C does, and waits until it has. Gives whether there was one. */
+  readonly stop: Effect.Effect<boolean, LauncherFailed, Needs>
   /** Tells a person where its log is. */
   readonly logs: string
 }
@@ -46,20 +58,43 @@ interface Said {
   readonly text: string
 }
 
-const say = Effect.fnUntraced(
-  function* (command: string, args: ReadonlyArray<string>, env: Env = {}) {
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-    const running = yield* spawner.spawn(
-      ChildProcess.make(command, args, { env, extendEnv: true, stdin: "ignore", forceKillAfter: "2 seconds" })
+const textOf = <E>(output: Stream.Stream<Uint8Array, E>) =>
+  Effect.map(Stream.mkString(Stream.decodeText(output)), (text) => String.trim(text))
+
+const use = (
+  command: string,
+  args: ReadonlyArray<string>,
+  env: Env,
+  read: (running: ChildProcessSpawner.ChildProcessHandle) => Effect.Effect<Said, PlatformError.PlatformError>
+) =>
+  ChildProcessSpawner.ChildProcessSpawner.pipe(
+    Effect.flatMap((spawner) =>
+      spawner.spawn(
+        ChildProcess.make(command, args, { env, extendEnv: true, stdin: "ignore", forceKillAfter: "2 seconds" })
+      )
+    ),
+    Effect.flatMap((running) => read(running)),
+    Effect.scoped,
+    Effect.mapError(({ message }) => new LauncherFailed({ command, log: message }))
+  )
+
+/** All that a program prints. */
+const say = (command: string, args: ReadonlyArray<string>, env: Env = {}) =>
+  use(command, args, env, ({ all, exitCode }) =>
+    Effect.all({ text: textOf(all), code: exitCode }, { concurrency: "unbounded" })
+  )
+
+/**
+ * What a program answers, without the warnings that Docker and podman print
+ * beside it on standard error, or what it says there when it fails.
+ */
+const ask = (command: string, ...args: ReadonlyArray<string>) =>
+  use(command, args, {}, ({ exitCode, stderr, stdout }) =>
+    Effect.map(
+      Effect.all([textOf(stdout), textOf(stderr), exitCode], { concurrency: "unbounded" }),
+      ([answer, wrong, code]) => ({ code, text: code === 0 ? answer : wrong })
     )
-    const [text, code] = yield* Effect.all([Stream.mkString(Stream.decodeText(running.all)), running.exitCode], {
-      concurrency: 2
-    })
-    return { code, text: String.trim(text) }
-  },
-  Effect.scoped,
-  (effect, command) => Effect.mapError(effect, ({ message }) => new LauncherFailed({ command, log: message }))
-)
+  )
 
 const orRefused = (command: string, said: Effect.Effect<Said, LauncherFailed, Needs>) =>
   Effect.flatMap(said, ({ code, text }) =>
@@ -93,23 +128,36 @@ const inShell = (
 const run = (...command: ReadonlyArray<string>) => say("docker", command)
 const must = (...command: ReadonlyArray<string>) => orRefused("docker", run(...command))
 
+// By its id: another program may have given its name to a new one by now.
+const remove = (id: string) => run("container", "rm", "--volumes", id)
+
 /** ComfyUI in a container that is named after its port, which Docker gives to one. */
 export const docker = ({ args, image, options }: Docker, port: number): Engine => {
   const name = `effect-comfy-${port}`
   // "created" is one that somebody is starting now, or that could not start.
-  const state = Effect.map(
-    run("container", "inspect", "--format", `{{.State.Status}} {{index .Config.Labels "${label}"}}`, name),
-    ({ code, text }) => (code === 0 ? Option.some(text) : Option.none())
+  const container = Effect.map(
+    ask(
+      "docker",
+      "container",
+      "inspect",
+      "--format",
+      `{{.Id}} {{.State.Status}} {{if index .Config.Labels "${label}"}}ours{{end}}`,
+      name
+    ),
+    ({ code, text }) => {
+      const [id, status = "", mark] = String.split(text, " ")
+      return code === 0 ? Option.some({ id, status, isOurs: mark === "ours" }) : Option.none()
+    }
   )
-  const settled = Effect.repeat(state, {
-    while: (found) => Option.exists(found, (text) => String.startsWith(text, "created")),
-    schedule: Schedule.max([Schedule.spaced("250 millis"), Schedule.during("10 seconds")])
+  const settled = Effect.repeat(container, {
+    while: (found) => Option.exists(found, ({ status }) => status === "created"),
+    schedule: Schedule.max([Schedule.spaced("250 millis"), Schedule.during("1 minute")])
   })
 
   const start = Effect.fnUntraced(function* (env: Env) {
     // `docker run` puts what is given after the image in place of its own
     // command, so that has to be given again for anything to be added to it.
-    const own = yield* must("image", "inspect", "--format", "{{json .Config.Cmd}}", image)
+    const own = yield* orRefused("docker", ask("docker", "image", "inspect", "--format", "{{json .Config.Cmd}}", image))
     const command = Option.getOrElse(
       Option.orElse(args, () => decodeCommand(own)),
       () => []
@@ -138,17 +186,17 @@ export const docker = ({ args, image, options }: Docker, port: number): Engine =
     run: Effect.fnUntraced(function* (env) {
       const found = yield* settled
       if (Option.isSome(found)) {
-        if (!String.endsWith(found.value, " true")) {
+        if (!found.value.isOurs) {
           return yield* new LauncherFailed({
             command: "docker",
             log: `There is a container named ${name} that effect-comfy did not make. Remove or rename it, or use another port.`
           })
         }
-        if (String.startsWith(found.value, "running")) {
+        if (found.value.status === "running") {
           return yield* wait(false)
         }
         // Kept until now for its log.
-        yield* run("container", "rm", "--volumes", name)
+        yield* remove(found.value.id)
       }
       const { code, text } = yield* start(env)
       if (code === 0) {
@@ -158,19 +206,27 @@ export const docker = ({ args, image, options }: Docker, port: number): Engine =
         return yield* wait(false)
       }
       // What is left of one that could not start, such as for a port in use.
-      yield* run("container", "rm", "--volumes", name)
+      const left = Option.filter(yield* container, ({ isOurs, status }) => isOurs && status === "created")
+      if (Option.isSome(left)) {
+        yield* remove(left.value.id)
+      }
       return yield* new LauncherFailed({ command: "docker", log: text })
     }),
     stop: Effect.gen(function* () {
-      if (Option.exists(yield* state, (text) => text === "running true")) {
-        yield* must("stop", "-t", patience, name)
+      const found = Option.filter(yield* container, ({ isOurs, status }) => isOurs && status === "running")
+      if (Option.isSome(found)) {
+        yield* must("stop", "-t", patience, found.value.id)
       }
+      return Option.isSome(found)
     })
   }
 }
 
 // Where a folder has its Python, as ComfyUI's own instructions and `uv` make it.
 const environments = [".venv/bin/python", "venv/bin/python"]
+
+// How `start.py` ends when another program had started ComfyUI, or none has.
+const notMine = 3
 
 /** ComfyUI in a folder, started by the add-on's `on_demand/start.py`. */
 export const folder = ({ args, path: root, python }: Folder, port: number): Engine => {
@@ -198,11 +254,14 @@ export const folder = ({ args, path: root, python }: Folder, port: number): Engi
         path.resolve(root),
         ...AddOn.loading(["--listen", "127.0.0.1", "--port", `${port}`, ...args], addOn)
       )
-      return { started: said.code !== 3, log: said.text }
+      return { started: said.code !== notMine, log: said.text }
     }),
     stop: Effect.gen(function* () {
       const { program, said } = yield* start({}, "stop", `${port}`)
-      yield* orRefused(program, Effect.succeed(said))
+      if (said.code !== notMine) {
+        yield* orRefused(program, Effect.succeed(said))
+      }
+      return said.code !== notMine
     })
   }
 }

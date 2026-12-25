@@ -14,7 +14,8 @@ runs which does not, and of two programs that start ComfyUI at once one gets to.
 `run` ends when ComfyUI does, with the end of its log, whichever program started
 it: a caller waits for either that or ComfyUI's first answer. Ending `run` itself
 leaves ComfyUI alone. Exit codes: 0 when it stopped by itself or `stop` was done,
-1 when it failed, 3 when another program had started it.
+1 when it failed, 3 when another program had started it, or when there was none to
+stop.
 """
 
 import fcntl
@@ -24,13 +25,16 @@ import sys
 import time
 from collections import deque
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 LOG_LINES = 40
 
 # How long ComfyUI may take to end by itself before it is made to, in seconds.
 PATIENCE = 30.0
+
+# The same for a program it started, once ComfyUI itself has ended.
+PATIENCE_AFTER = 3.0
 
 
 def files(name: str) -> tuple[Path, Path]:
@@ -55,6 +59,42 @@ def taken(lock: int) -> bool:
     except BlockingIOError:
         return True
     return False
+
+
+def holder(lock: int) -> int | None:
+    """The process that became ComfyUI, or `None` when one is only about to."""
+    number = os.pread(lock, 32, 0)
+    return int(number) if number else None
+
+
+def alive(process: int) -> bool:
+    try:
+        os.kill(process, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def kill(process: int) -> None:
+    """Ends ComfyUI and all it started, which are a group of their own."""
+    with suppress(ProcessLookupError):
+        os.killpg(process, signal.SIGKILL)
+
+
+def wait(lock: int) -> None:
+    """Until ComfyUI has ended.
+
+    A program that a custom node started can outlive ComfyUI and have its lock, and
+    nothing could be started at this port again.
+    """
+    seen = time.monotonic()
+    while taken(lock):
+        process = holder(lock)
+        if process is None or alive(process):
+            seen = time.monotonic()
+        elif time.monotonic() - seen > PATIENCE_AFTER:
+            kill(process)
+        time.sleep(0.1)
 
 
 def ended(log: Path) -> None:
@@ -83,7 +123,7 @@ def run(name: str, folder: str, arguments: list[str]) -> int:
     path, log = files(name)
     with opened(path) as lock:
         if taken(lock):
-            fcntl.flock(lock, fcntl.LOCK_SH)
+            wait(lock)
             ended(log)
             return 3
         # Of the ComfyUI before this one.
@@ -100,30 +140,33 @@ def run(name: str, folder: str, arguments: list[str]) -> int:
     return 0 if status == 0 else 1
 
 
-def holder(lock: int) -> int | None:
-    """The process that is ComfyUI, or `None` when none is."""
+def found(lock: int) -> int | None:
+    """The ComfyUI that runs, or `None` when none does."""
     while taken(lock):
         # A `run` that waited has the lock for an instant after ComfyUI ended, and
         # one that starts it has not written the number yet.
-        number = os.pread(lock, 32, 0)
+        process = holder(lock)
         time.sleep(0.05)
-        if number and taken(lock) and os.pread(lock, 32, 0) == number:
-            return int(number)
+        if process is not None and taken(lock) and holder(lock) == process:
+            return process
     return None
 
 
 def stop(name: str) -> int:
     path, _ = files(name)
     with opened(path) as lock:
-        process = holder(lock)
+        process = found(lock)
         if process is None:
-            return 0
-        os.kill(process, signal.SIGINT)
+            return 3
+        with suppress(ProcessLookupError):
+            os.kill(process, signal.SIGINT)
         until = time.monotonic() + PATIENCE
-        while taken(lock):
+        # Another number is of the next ComfyUI, for a program that waited.
+        while taken(lock) and holder(lock) == process:
+            if not alive(process):
+                until = min(until, time.monotonic() + PATIENCE_AFTER)
             if time.monotonic() > until:
-                os.killpg(process, signal.SIGKILL)
-                until = float("inf")
+                kill(process)
             time.sleep(0.1)
     return 0
 

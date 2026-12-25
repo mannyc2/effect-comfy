@@ -47,6 +47,7 @@ import { HostRpcs } from "./ComfyHost.ts"
 import { ComfyRpcs } from "./ComfyRpcs.ts"
 import { errorStatus } from "./internal/http.ts"
 import { type CallError, type Client, type Handlers, replacing } from "./internal/erasedRpc.ts"
+import * as IfRunning from "./internal/ifRunning.ts"
 import * as InProcess from "./internal/inProcess.ts"
 import {
   httpProtocolLayer,
@@ -104,8 +105,8 @@ export class ComfyClient extends Context.Service<ComfyClient, Client<RpcGroup.Rp
  */
 export const layerFromConnection: Layer.Layer<ComfyClient, never, ComfyConnection.ComfyConnection> = Layer.effect(
   ComfyClient,
-  InProcess.makeClient(ComfyRpcs)
-).pipe(Layer.provide(ComfyHandlers.layer))
+  InProcess.makeClient(ComfyRpcs.middleware(IfRunning.HonorIfRunning))
+).pipe(Layer.provide([ComfyHandlers.layer, IfRunning.layer]))
 
 /**
  * The procedures `layerReplacing` answers itself, by name. Each handler takes
@@ -330,6 +331,35 @@ export const withHeaders: {
       : RpcClient.withHeaders(self, extra)
   }
 )
+
+/**
+ * Has the calls made inside `self` (an `Effect` or a `Stream`) go only to a
+ * ComfyUI that already runs. For what asks again and again without anybody
+ * waiting for it, such as a display of the queue.
+ *
+ * It matters for a ComfyUI that starts on demand (`effect-comfy/local`), here or
+ * behind a `ComfyHost`: these calls neither start it nor keep it or its models
+ * from going when nobody else uses it. While it is stopped they fail with
+ * `ComfyUnreachable`. Of any other ComfyUI, they are calls like all others.
+ *
+ * **Example** (Marking a call)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Option } from "effect"
+ * import { Headers } from "effect/http"
+ * import { RpcClient } from "effect/rpc"
+ * import { ComfyClient } from "effect-comfy"
+ *
+ * const read = Effect.map(RpcClient.CurrentHeaders, (headers) => Headers.get(headers, "x-comfy-if-running"))
+ *
+ * Effect.runSync(read.pipe(ComfyClient.ifRunning)) // => Option.some("true")
+ * ```
+ *
+ * @since 0.0.8
+ * @category headers
+ */
+export const ifRunning: <A, E, R, Self extends Effect.Effect<A, E, R> | Stream.Stream<A, E, R>>(self: Self) => Self =
+  withHeaders({ [IfRunning.header]: "true" })
 
 const makeRemoteLayer = <R>(protocol: Layer.Layer<RpcClient.Protocol, never, R>): Layer.Layer<ComfyClient, never, R> =>
   Layer.effect(

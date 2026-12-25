@@ -15,36 +15,28 @@ import { comfyTarget, type InvalidLocalFile } from "./local.ts"
 type Unreadable = Config.ConfigError | InvalidLocalFile
 type Reaching = Command.Environment | HttpClient.HttpClient | Socket.WebSocketConstructor
 
-const connectionTo = (options: { readonly start: boolean }) =>
-  Layer.unwrap(
-    Effect.gen(function* () {
-      const { baseUrl, local } = yield* comfyTarget
-      const user = Option.getOrUndefined(yield* comfyUser)
-      return options.start && Option.isSome(local)
-        ? LocalComfy.layerLazy(local.value, { user })
-        : ComfyConnection.layer({ baseUrl, user })
-    })
-  )
-
 /**
  * ComfyUI at `COMFYUI_URL`, or else the one `COMFY_LOCAL` tells of, as
  * `COMFYUI_USER`: what single-backend `serve` serves, and what the client calls
  * when `COMFY_HOST_URL` is unset. The one of `COMFY_LOCAL` is started by the first
  * call that finds it stopped.
  */
-export const layerConnection: Layer.Layer<ComfyConnection.ComfyConnection, Unreadable, Reaching> = connectionTo({
-  start: true
-})
+export const layerConnection: Layer.Layer<ComfyConnection.ComfyConnection, Unreadable, Reaching> = Layer.unwrap(
+  Effect.gen(function* () {
+    const { baseUrl, local } = yield* comfyTarget
+    const user = Option.getOrUndefined(yield* comfyUser)
+    return Option.isSome(local) ? LocalComfy.layerLazy(local.value, { user }) : ComfyConnection.layer({ baseUrl, user })
+  })
+)
 
 const clientLayer = (
-  token: Effect.Effect<Option.Option<Redacted.Redacted>, Config.ConfigError>,
-  connection = layerConnection
+  token: Effect.Effect<Option.Option<Redacted.Redacted>, Config.ConfigError>
 ): Layer.Layer<ComfyClient.ComfyClient, Unreadable, Reaching> =>
   Layer.unwrap(
     Effect.gen(function* () {
       const host = yield* hostUrl
       if (Option.isNone(host)) {
-        return ComfyClient.layerFromConnection.pipe(Layer.provide(connection))
+        return ComfyClient.layerFromConnection.pipe(Layer.provide(layerConnection))
       }
       return ClusterClient.layerComfyClient({ url: host.value.href, token: Option.getOrUndefined(yield* token) })
     })
@@ -58,16 +50,6 @@ const clientLayer = (
  * It never sends `COMFY_HOST_ADMIN_TOKEN`, which these commands do not need.
  */
 export const layerClient: Layer.Layer<ComfyClient.ComfyClient, Unreadable, Reaching> = clientLayer(hostToken)
-
-/**
- * `layerClient`, for what asks ComfyUI again and again without anybody waiting for
- * it, as the live types do while an editor is open. It asks the ComfyUI of
- * `COMFY_LOCAL` while that runs, and neither starts it nor has it stay.
- */
-export const layerClientOfRunning: Layer.Layer<ComfyClient.ComfyClient, Unreadable, Reaching> = clientLayer(
-  hostToken,
-  connectionTo({ start: false })
-)
 
 /**
  * The client of `subscribe-logs`: `layerClient`, but with

@@ -36,6 +36,7 @@ interface Running {
 }
 
 interface Container {
+  readonly id: string
   readonly running: Running
   readonly state: "running" | "exited"
   readonly ours: boolean
@@ -46,6 +47,8 @@ export interface Machine {
   readonly next: (then: Serves | "nothing" | number) => Effect.Effect<void>
   /** Starts one as another program does. It answers so once `ready` is run. */
   readonly startedElsewhere: (serves: Serves) => Effect.Effect<{ readonly ready: Effect.Effect<void> }>
+  /** Starts one by hand, which neither Docker nor the starter knows of. */
+  readonly startedByHand: (serves: Serves) => Effect.Effect<void>
   /** Waits until a program waits for the one that runs to end, for the next time that one does. */
   readonly waited: Effect.Effect<void>
   /** While it is closed, a ComfyUI takes requests and does not answer them, as a busy one. */
@@ -60,7 +63,11 @@ export interface Machine {
   readonly commands: Effect.Effect<ReadonlyArray<ReadonlyArray<string>>>
   /** The variables given to the last command. */
   readonly env: Effect.Effect<Readonly<Record<string, string>>>
+  /** How often a ComfyUI was greeted. */
+  readonly greetings: Effect.Effect<number>
 }
+
+const encode = (text: string) => new TextEncoder().encode(`${text}\n`)
 
 const said = (code: number, text: string) => Effect.succeed({ code, text })
 
@@ -77,6 +84,9 @@ export const make = Effect.fnUntraced(function* (options?: {
 }) {
   const then = yield* Ref.make<Serves | "nothing" | number>("on demand")
   const container = yield* Ref.make(Option.none<Container>())
+  const byHand = yield* Ref.make(Option.none<Serves>())
+  const ids = yield* Ref.make(0)
+  const greetings = yield* Ref.make(0)
   const commands = yield* Ref.make<ReadonlyArray<ReadonlyArray<string>>>([])
   const env = yield* Ref.make<Readonly<Record<string, string>>>({})
   const answering = yield* Latch.make(true)
@@ -88,7 +98,8 @@ export const make = Effect.fnUntraced(function* (options?: {
       serves === "nothing" || Predicate.isNumber(serves) ? Option.none<Serves>() : Option.some(serves)
     )
     const running: Running = { ended, answers, stays: yield* Ref.make(true) }
-    yield* Ref.set(container, Option.some({ running, state: "running", ours: true }))
+    const id = `c${yield* Ref.updateAndGet(ids, (count) => count + 1)}`
+    yield* Ref.set(container, Option.some({ id, running, state: "running", ours: true }))
     if (Predicate.isNumber(serves)) {
       yield* endWith(serves)
     }
@@ -122,7 +133,10 @@ export const make = Effect.fnUntraced(function* (options?: {
           return yield* said(1, "Error: No such container")
         }
         if (second === "inspect") {
-          return yield* said(0, `${found.value.state} ${found.value.ours ? "true" : ""}`)
+          return yield* said(0, `${found.value.id} ${found.value.state} ${found.value.ours ? "ours" : ""}`)
+        }
+        if (!Array.contains(args, found.value.id)) {
+          return yield* said(1, "Error: No such container")
         }
         yield* Ref.set(container, Option.none())
         return yield* said(0, "")
@@ -159,7 +173,7 @@ export const make = Effect.fnUntraced(function* (options?: {
     const before = yield* there
     if (what === "stop") {
       yield* endWith(0)
-      return yield* said(0, "")
+      return yield* said(Option.isSome(before) ? 0 : 3, "")
     }
     const one = Option.isSome(before) ? before.value.running : yield* begin(yield* Ref.get(then))
     const code = yield* endOf(one)
@@ -190,9 +204,10 @@ export const make = Effect.fnUntraced(function* (options?: {
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         stdin: Sink.drain,
-        stdout: Stream.empty,
-        stderr: Stream.empty,
-        all: Stream.fromEffect(Effect.map(answer, ({ text }) => new TextEncoder().encode(`${text}\n`))),
+        stdout: Stream.fromEffect(Effect.map(answer, ({ code, text }) => encode(code === 0 ? text : ""))),
+        // Docker warns of a setting it cannot read, and goes on.
+        stderr: Stream.fromEffect(Effect.map(answer, ({ code, text }) => encode(code === 0 ? "WARNING: a" : text))),
+        all: Stream.fromEffect(Effect.map(answer, ({ text }) => encode(text))),
         getInputFd: () => Sink.drain,
         getOutputFd: () => Stream.empty,
         unref: Effect.succeed(Effect.void)
@@ -203,15 +218,16 @@ export const make = Effect.fnUntraced(function* (options?: {
   const http = HttpClient.make((request, url) =>
     Effect.gen(function* () {
       const running = Option.map(yield* there, ({ running: each }) => each)
-      const answers = Option.isSome(running) ? yield* Ref.get(running.value.answers) : Option.none<Serves>()
-      if (Option.isNone(answers) || Option.isNone(running)) {
+      const answers = Option.isSome(running) ? yield* Ref.get(running.value.answers) : yield* Ref.get(byHand)
+      if (Option.isNone(answers)) {
         return yield* new HttpClientError.HttpClientError({
           reason: new HttpClientError.TransportError({ request, description: "connect ECONNREFUSED" })
         })
       }
       yield* answering.await
       if (url.pathname === "/effect_comfy/greet" && answers.value === "on demand") {
-        const stays = yield* Ref.get(running.value.stays)
+        yield* Ref.update(greetings, (count) => count + 1)
+        const stays = Option.isSome(running) ? yield* Ref.get(running.value.stays) : true
         return respond(request, 200, { version: "0.2.0", protocol: 1, onDemand: true, stays })
       }
       return url.pathname === "/system_stats" && answers.value !== "something else"
@@ -231,6 +247,7 @@ export const make = Effect.fnUntraced(function* (options?: {
     next: (serves) => Ref.set(then, serves),
     startedElsewhere: (serves) =>
       Effect.map(begin("nothing"), ({ answers }) => ({ ready: Ref.set(answers, Option.some(serves)) })),
+    startedByHand: (serves) => Ref.set(byHand, Option.some(serves)),
     answering,
     waited: Effect.asVoid(Queue.take(waits)),
     stopping: Effect.flatMap(there, (one) =>
@@ -244,7 +261,8 @@ export const make = Effect.fnUntraced(function* (options?: {
       )
     ),
     commands: Ref.get(commands),
-    env: Ref.get(env)
+    env: Ref.get(env),
+    greetings: Ref.get(greetings)
   }
   return { machine, layer }
 })

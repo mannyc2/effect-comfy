@@ -43,6 +43,7 @@ import { ComfyRequestError } from "../ComfyError.ts"
 import { FolderType, ImageChannel, PromptId } from "../ComfySchema.ts"
 import type { ImageRequest } from "./files.ts"
 import * as ComfyHttp from "./http.ts"
+import { ifRunning } from "./ifRunning.ts"
 import { mimeTypeOf } from "./media.ts"
 import type { CachedPreview } from "./previews.ts"
 import * as Prompts from "./prompts.ts"
@@ -753,7 +754,8 @@ const freshReadiness = Effect.fnUntraced(function* (
  * behind `connection` ready when it answered `GET /system_stats` with a
  * success within two seconds, and the connection's WebSocket has not given up
  * without connecting since. One check stands for five seconds, and checks run
- * one at a time, so `/readyz` polling does not reach ComfyUI more often.
+ * one at a time, so `/readyz` polling does not reach ComfyUI more often. It
+ * does not start a ComfyUI that a call would, nor keep it from stopping.
  *
  * A WebSocket that gave up while ComfyUI answers again is opened again, as
  * the next call through the host would: once the host reads as not ready, a
@@ -767,7 +769,7 @@ export const layerConnectionHealth = (
     Effect.gen(function* () {
       const scope = yield* Effect.scope
       const http = HttpClient.filterStatusOk(connection.http)
-      const answers = http.get("/system_stats").pipe(
+      const answers = ifRunning(http.get("/system_stats")).pipe(
         Effect.flatMap((response) => response.arrayBuffer),
         Effect.as(true),
         Effect.catchTag("HttpClientError", () =>
@@ -775,7 +777,7 @@ export const layerConnectionHealth = (
         ),
         Effect.timeoutOrElse({ duration: readinessTimeout, orElse: () => Effect.succeed(false) })
       )
-      const reopen = Effect.scoped(connection.events).pipe(
+      const reopen = ifRunning(Effect.scoped(connection.events)).pipe(
         Effect.catchTag("ComfyRequestError", () =>
           Effect.logDebug("Could not reopen ComfyUI's WebSocket after it gave up")
         )

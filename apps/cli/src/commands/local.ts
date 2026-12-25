@@ -50,7 +50,9 @@ export const down: Subcommand<"down", Failure, Command.Environment> = Command.ma
   {},
   Effect.fnUntraced(function* () {
     const local = yield* required
-    yield* LocalComfy.stop(local)
-    yield* Console.log("ComfyUI is stopped")
+    const stopped = yield* LocalComfy.stop(local)
+    yield* Console.log(
+      stopped ? "ComfyUI is stopped" : `No ComfyUI that comfy or a program started runs at ${local.baseUrl.origin}`
+    )
   })
 ).pipe(Command.withDescription("Stop the ComfyUI that COMFY_LOCAL tells of, whoever uses it."))

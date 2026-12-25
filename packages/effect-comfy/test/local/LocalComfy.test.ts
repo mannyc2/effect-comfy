@@ -18,6 +18,7 @@ import {
 import type { HttpClient } from "effect/http"
 import { TestClock } from "effect/testing"
 import { ComfyConnection, ComfyError } from "../../src/index.ts"
+import { ifRunning } from "../../src/internal/ifRunning.ts"
 import { LocalComfy, LocalError } from "../../src/local/index.ts"
 import { loading } from "../../src/local/internal/addOn.ts"
 import * as FakeMachine from "./FakeMachine.ts"
@@ -194,13 +195,24 @@ describe("LocalComfy.start", () => {
     )
   )
 
-  it.live("uses a ComfyUI without the add-on that was started some other way", () =>
+  it.live("does so too when the program that started it was ended before it answered", () =>
     on({}, (machine) =>
       Effect.gen(function* () {
         const other = yield* machine.startedElsewhere("without the add-on")
         yield* other.ready
+        assert.deepStrictEqual(yield* Effect.flip(LocalComfy.start(image)), failure("WithoutAddOn"))
+        assert.deepStrictEqual(programs(yield* machine.commands), ["docker stop"])
+      })
+    )
+  )
+
+  it.live("uses a ComfyUI without the add-on that was started some other way", () =>
+    on({}, (machine) =>
+      Effect.gen(function* () {
+        yield* machine.startedByHand("without the add-on")
         assert.isFalse(yield* LocalComfy.start(image))
         assert.deepStrictEqual(yield* machine.commands, [])
+        assert.isFalse(yield* LocalComfy.stop(image))
       })
     )
   )
@@ -337,6 +349,28 @@ describe("LocalComfy's layers", () => {
         })
         assert.strictEqual(answer.status, 200)
         assert.deepStrictEqual(programs(yield* machine.commands), ["docker run", "docker container", "docker run"])
+      }).pipe(Effect.scoped)
+    )
+  )
+
+  it.effect("layerLazy neither starts ComfyUI nor greets it for a call that only follows it", () =>
+    on({}, (machine) =>
+      Effect.gen(function* () {
+        const { http } = yield* connectionOf(LocalComfy.layerLazy(image))
+        const refused = yield* Effect.flip(ifRunning(http.get("/system_stats")))
+        assert.isTrue(Predicate.isTagged(refused.reason, "TransportError"))
+        assert.deepStrictEqual(yield* machine.commands, [])
+
+        const starting = yield* Effect.forkChild(http.get("/system_stats"))
+        yield* TestClock.adjust("1 second")
+        yield* Fiber.join(starting)
+        const greetings = yield* machine.greetings
+        // Longer than one answer stands for.
+        yield* TestClock.adjust("6 seconds")
+        assert.strictEqual((yield* ifRunning(http.get("/system_stats"))).status, 200)
+        assert.strictEqual(yield* machine.greetings, greetings)
+        yield* http.get("/system_stats")
+        assert.strictEqual(yield* machine.greetings, greetings + 1)
       }).pipe(Effect.scoped)
     )
   )

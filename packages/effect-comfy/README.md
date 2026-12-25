@@ -638,8 +638,8 @@ Good to know:
   types.
 - **Environment variables win over `url`:** `COMFYUI_URL`, `COMFYUI_USER`, `COMFY_HOST_URL`,
   `COMFY_HOST_TOKEN` and `COMFY_BACKEND`, as for the `comfy` command.
-- **An editor starts no ComfyUI.** With `COMFY_LOCAL` and no `url`, the types come from that ComfyUI while it runs, and
-  it still stops when it is idle.
+- **An editor starts no ComfyUI.** With `COMFY_LOCAL` and no `url`, or through a host that starts ComfyUI on demand, the
+  types come from that ComfyUI while it runs, and it still stops when it is idle.
 - **Delete the file `comfy models` wrote,** if you have one: TypeScript refuses the same names twice. Older versions
   of TypeScript ignore the setting, and that command is for them.
 - **When types are missing,** or a workflow takes any inputs, `TS_CONTENT_MAPPER_DEBUG=1 tsc --runExternalCode` shows
@@ -669,7 +669,7 @@ import { LocalComfy } from "effect-comfy/local"
 
 const local = LocalComfy.docker({
   image: "my-comfyui",
-  // Mount what should stay: the container is removed once it has stopped.
+  // Mount what should stay: a stopped container is removed before the next one starts.
   options: ["--gpus", "all", "--volume", "/home/me/models:/comfyui/models"]
 })
 // or LocalComfy.folder({ path: "/home/me/ComfyUI" })
@@ -688,6 +688,8 @@ Effect.gen(function* () {
 - `layer` fails with `ComfyNotStarted` and the end of ComfyUI's log when it cannot start. `layerLazy` starts it
   at the first call, for a server that may not need it. Both start it again for a call after it has stopped.
 - `LocalComfy.stop` stops it at once.
+- Following a prompt or the queue never starts it, and neither do calls you mark with `ComfyClient.ifRunning`, for a
+  display that asks again and again.
 - Single nodes work in it without installing the add-on, which this package brings.
 - It needs Linux or a Mac, and installs neither ComfyUI nor Python.
 
