@@ -20,6 +20,8 @@ import { Array, type Data, Effect, Option, Predicate, Record, Result, Schema, St
 import { Base64 } from "effect/encoding"
 import * as EditorWorkflow from "../workflow/EditorWorkflow.ts"
 import type * as NodeSpec from "../workflow/NodeSpec.ts"
+import * as Bare from "./internal/bare.ts"
+import * as Gist from "./internal/gist.ts"
 import * as Kinds from "./internal/kinds.ts"
 import * as Names from "./internal/names.ts"
 import * as NodeWidgets from "./internal/nodeWidgets.ts"
@@ -334,8 +336,9 @@ export interface Inside {
 }
 
 /**
- * A workflow as the editor shows it. `workflow` is all of the workflow that the
- * view is of, also when it shows only what is `inside` a subgraph.
+ * A workflow as the editor shows it. `workflow` is what the view is of, and what
+ * goes in the file of a drawing: for a part that part, and for what is `inside` a
+ * subgraph the node of that subgraph.
  *
  * The widgets shown for some classes can be a guess: `guessed` holds those that no
  * spec was given for, and `unfit` those that a node saved other values for than
@@ -651,11 +654,27 @@ const instanceNamed = (
     }
   })
 
+// The node at the end of this path of ids as a workflow of its own, with the subgraph that it stands for. It is taken
+// from the file as its author saved it: a normalized one is not made to be saved.
+const aloneAt = (
+  editor: EditorWorkflow.EditorWorkflow,
+  [first, ...rest]: Array.NonEmptyReadonlyArray<string>
+): EditorWorkflow.EditorWorkflow => {
+  const alone = EditorWorkflow.pick(editor, { nodes: [first], groups: [] })
+  const [holders, subgraphs] = Array.partition(alone.definitions?.subgraphs ?? [], (each) =>
+    Array.some(alone.nodes, ({ type }) => type === each.id) ? Result.succeed(each) : Result.fail(each)
+  )
+  const [holder] = holders
+  return holder !== undefined && Array.isReadonlyArrayNonEmpty(rest)
+    ? aloneAt({ ...alone, nodes: holder.nodes, definitions: { subgraphs } }, rest)
+    : alone
+}
+
 /**
  * The view of what is inside one of a workflow's subgraphs, with the two panels
  * that have its inputs and outputs. `name` is the id ComfyUI has for the
  * subgraph's node (`12`, or `12:5` for one that is in a subgraph itself) or its
- * title.
+ * title. The `workflow` of the view has that node and nothing around it.
  *
  * **Example** (Showing what is in a subgraph)
  *
@@ -727,7 +746,7 @@ export const makeInside = Effect.fnUntraced(function* (
     )
   return {
     ...view,
-    workflow: editor,
+    workflow: aloneAt(editor, String.split(id, ":")),
     inside: Option.some({ id, title }),
     nodes: [
       ...nodes,
@@ -913,6 +932,33 @@ export const withoutNotes = (view: WorkflowView): WorkflowView => ({
 })
 
 /**
+ * The widgets of a view that hold a key or a password, going by their names, such
+ * as `api_key`. ComfyUI saves these as any other value and shows them, so they
+ * are in a picture of the workflow, and in its file.
+ *
+ * **Example** (Finding a key before sharing a picture)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect } from "effect"
+ * import { WorkflowView } from "effect-comfy/draw"
+ * import { EditorWorkflow } from "effect-comfy/workflow"
+ *
+ * const editor = Effect.runSync(
+ *   EditorWorkflow.decode({
+ *     nodes: [{ id: 7, type: "AskModel", inputs: [{ name: "api_key", widget: { name: "api_key" } }], widgets_values: ["sk-1"] }]
+ *   })
+ * )
+ *
+ * WorkflowView.secrets(Effect.runSync(WorkflowView.make(editor, {}))) // => [{ nodeId: "7", name: "api_key" }]
+ * ```
+ *
+ * @since 0.0.8
+ * @category getters
+ */
+export const secrets = (view: WorkflowView): ReadonlyArray<{ readonly nodeId: string; readonly name: string }> =>
+  Array.flatMap(view.nodes, (node) => Array.map(Gist.secretsOf(node), ({ name }) => ({ nodeId: node.id, name })))
+
+/**
  * The view with each node's id on a badge above it, as the editor shows it when
  * its settings ask for that.
  *
@@ -942,6 +988,10 @@ export const withIds = (view: WorkflowView): WorkflowView => ({
  * A picture from the bytes of its file: a PNG, JPEG or GIF, or a WebP or AVIF,
  * which only an SVG can show (`WorkflowImage.fitsPng`). None for any other file.
  *
+ * It leaves out what the file says beside the picture. A PNG that ComfyUI saved
+ * has its prompt and its workflow in it, and a photo can have the place it was
+ * taken at, all of which would otherwise be in the SVG.
+ *
  * **Example** (Reading a picture, and a file that is none)
  *
  * ```ts import.meta.vitest
@@ -959,9 +1009,10 @@ export const withIds = (view: WorkflowView): WorkflowView => ({
  * @category constructors
  */
 export const picture = (bytes: Uint8Array): Option.Option<Picture> =>
-  Option.map(
+  Option.flatMap(
     Option.all([Assets.mimeOf(bytes), Option.filter(Assets.sizeOf(bytes), ({ height, width }) => width * height > 0)]),
-    ([mime, { height, width }]) => ({ mime, data: Base64.encode(bytes), width, height })
+    ([mime, { height, width }]) =>
+      Option.map(Bare.bare(mime, bytes), (file) => ({ mime, data: Base64.encode(file), width, height }))
   )
 
 /**

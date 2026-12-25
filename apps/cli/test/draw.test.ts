@@ -296,7 +296,7 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
         why ?? "",
         /^The text of the nodes would be about [2-6] pixels high at this size, .* --look nodes2 draws them whole\.$/
       )
-      assert.deepStrictEqual(rest, ["The image is on the clipboard."])
+      assert.deepStrictEqual(rest, ["The image is on the clipboard, with the workflow in it."])
       // A look that was asked for stays, and so do the places of the workflow, where tiles would be as small.
       const kept = [
         yield* drawn([...small, "--look", "nodes2"]),
@@ -551,12 +551,17 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
       assert.include(inside, ">Upscale Image By<")
       assert.include(inside, ">photo \u{203a} Scale<")
       assert.notInclude(inside, ">Save Image<")
+      // The file has that subgraph and nothing around it either.
+      assert.deepStrictEqual(
+        Array.map((yield* heldBy(inside)).nodes, ({ id }) => id),
+        [2]
+      )
       yield* draw([file("nested.json"), "--out", file("b.svg"), "--only", "5", "--subgraph", "5:7", "--ids"])
       const nested = yield* readText(file("b.svg"))
       assert.include(nested, ">#2<")
       assert.deepStrictEqual(
         Array.map((yield* heldBy(nested)).nodes, ({ id }) => id),
-        [5]
+        [7]
       )
     })
   )
@@ -619,14 +624,31 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
       assert.deepStrictEqual(
         Array.filter(yield* stderr, (line) => String.includes(line, "note")),
         [
-          "The picture is without the workflow's note. Show it with --notes.",
-          "The picture is without the workflow's 2 notes. Show them with --notes."
+          "The picture does not show the workflow's note. Show it with --notes. The workflow in the file still has it, unless you pass --no-embed.",
+          "The picture does not show the workflow's 2 notes. Show them with --notes. The workflow in the file still has them, unless you pass --no-embed."
         ]
       )
       for (const args of [["--notes"], ["--layout", "saved"], ["--only", "2"], ["--highlight", "2"]]) {
         assert.isTrue(yield* shows("one.json", args), Array.join(args, " "))
       }
       assert.isTrue(yield* shows("notes.json", []))
+    })
+  )
+
+  it.effect("warns of a key that a node shows, and has none as what a node is about", () =>
+    Effect.gen(function* () {
+      const node = {
+        id: 7,
+        type: "AskModel",
+        inputs: Array.map(["api_key", "name"], (name) => ({ name, type: "STRING", widget: { name }, link: null })),
+        widgets_values: ["sk-12345", "Ann"]
+      }
+      const file = yield* writeFiles({ "ask.json": { nodes: [node] } })
+      yield* draw([file("ask.json"), "--out", file("a.svg"), "--look", "overview", "--no-embed"])
+      assert.include(yield* stderr, "Node 7 has a value for api_key. Look whether it is a key before you share this.")
+      const svg = yield* readText(file("a.svg"))
+      assert.include(svg, ">Ann<")
+      assert.notInclude(svg, "sk-12345")
     })
   )
 
@@ -731,7 +753,7 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
       const { workflow } = yield* PngMetadata.textChunks(copy?.png ?? new Uint8Array())
       assert.deepStrictEqual(yield* parseJson(workflow), Samples.txt2imgEditor)
       assert.deepStrictEqual(yield* stdout, [])
-      assert.deepStrictEqual(yield* stderr, ["The image is on the clipboard."])
+      assert.deepStrictEqual(yield* stderr, ["The image is on the clipboard, with the workflow in it."])
       assert.isFalse(yield* fs.exists("sampler.workflow.png"))
     })
   )

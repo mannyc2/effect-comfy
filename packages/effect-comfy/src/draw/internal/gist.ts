@@ -3,7 +3,8 @@
  * someone who sees only that and its title.
  */
 import { Array, Number, Option, Predicate, String } from "effect"
-import { type Node, type Widget, WidgetKind } from "../WorkflowView.ts"
+import type { Node, Widget } from "../WorkflowView.ts"
+import { WidgetKind } from "./kinds.ts"
 
 // Values that say nothing: there is none, or the node finds one.
 const usual: ReadonlyArray<string> = ["", "auto", "default", "none"]
@@ -81,6 +82,14 @@ const plain: ReadonlyArray<string> = [
   "upscale_method"
 ]
 
+// The names that nodes give to a key or a password. ComfyUI saves its value as any other, and shows it.
+const secretName =
+  /^(?:.*_)?(?:api_?key|secret|secret_?key|password|passwd|(?:access|auth|api|bearer|hf|civitai)_?token)$|^token$/iu
+
+/** The widgets of a node that hold a key or a password, by what they are called. */
+export const secretsOf = ({ widgets }: Node): ReadonlyArray<Widget> =>
+  Array.filter(widgets, (widget) => secretName.test(widget.name) && valueOf(widget) !== "")
+
 // Whether a value says only that something is so, which says nothing without what that is.
 const isSwitch = (text: string): boolean => /^(?:enabled?|disabled?|true|false|yes|no|on|off)$/iu.test(text)
 
@@ -119,6 +128,7 @@ const first = (widgets: ReadonlyArray<Widget>): Option.Option<string> =>
 
 /** The value of a node that tells most of it, if it has any that does. */
 export const gistOf = (node: Node): Option.Option<string> => {
-  const widgets = valuesOf(node)
+  const secrets = secretsOf(node)
+  const widgets = Array.filter(valuesOf(node), (widget) => !Array.contains(secrets, widget))
   return Option.firstSomeOf([models(widgets), words(widgets), sampling(widgets), size(widgets), first(widgets)])
 }
