@@ -132,6 +132,17 @@ const Halted = FakeComfy.layerClientWith({
     )
 })
 
+// One where a loop's copy of a node, which the workflow does not have, gave the picture.
+const Looped = FakeComfy.layerClientWith({
+  onPrompt: () =>
+    Effect.succeed(
+      FakeComfy.Outcome.cases.Succeed.make({
+        outputs: { "8.0.0.a": { images: [output("loop.png")] } },
+        files: [{ file: output("loop.png"), bytes: picture }]
+      })
+    )
+})
+
 const envWith = <A, E, R>(fake: Layer.Layer<A, E, R>) =>
   Layer.mergeAll(
     fake,
@@ -1361,6 +1372,20 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw --card
       assert.match(yield* tried("--hide", "seed"), /^comfy draw: --hide: .*--card/)
       assert.match(yield* tried("--card", "--hide", "seed", "--embed"), /^comfy draw: --embed: /)
       assert.match(yield* tried("--card", "--picture", file("sampler.json")), /This is not a PNG, JPEG/)
+    })
+  )
+})
+
+layer(envWith(Looped), { buildPerTest: true })("comfy draw --card, for a job with a loop", (it) => {
+  it.effect("shows a picture of a node that the workflow does not have, and not what made it", () =>
+    Effect.gen(function* () {
+      const client = yield* ComfyClient.ComfyClient
+      yield* Stream.runDrain(client("Run", { workflow: saying("a red fox", 7) }))
+      const file = yield* writeFiles({})
+      yield* draw(["job:last", "--card", "--out", file("a.svg")])
+      assert.include(yield* readText(file("a.svg")), "<image")
+      assert.notInclude(yield* readText(file("a.svg")), "a red fox")
+      assert.include(Array.join(yield* stderr, "\n"), "The card does not say what made the picture")
     })
   )
 })

@@ -244,8 +244,10 @@ export const gather = Effect.fnUntraced(function* <E, R>({
       onNone: () => Recipe.makersOf(graph, specs, name),
       onSome: (id) => nodesOf(graph, specs, id, name)
     })
-    // A mistake in the command, as it is without a card.
-    return Option.isSome(node) &&
+    // A mistake in the command, as it is without a card. A job can have pictures of nodes that are not in
+    // its workflow: a loop's copy of one has an id of its own.
+    return Array.isReadonlyArrayNonEmpty(given) &&
+      Option.isSome(node) &&
       !Array.isReadonlyArrayNonEmpty(nodes) &&
       Option.isNone(WorkflowView.nodeFor(view, node.value))
       ? new Unusable({ given: name, reason: `The workflow has no node ${safe(node.value)} that this could be of` })
