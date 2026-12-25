@@ -14,6 +14,10 @@
  * draws each as a small tile instead (`--look overview`), and says so. `--look
  * nodes2` always draws them whole.
  *
+ * `--card` draws the picture that the workflow made, large, with the prompt, the
+ * models and the settings that made it, which it reads from what ComfyUI ran. The
+ * workflow is a small sketch there, and in the file only with `--embed`.
+ *
  * `--only` draws some of its nodes and groups as if they were the workflow, and
  * `--subgraph` what is in one of its subgraphs. `--highlight` and `--ids` point
  * at nodes, and one that a job stopped at is marked as in the editor.
@@ -47,9 +51,10 @@ import type { ChildProcessSpawner } from "effect/process"
 import { RpcClient } from "effect/rpc"
 import { type ComfyClient, ComfyError } from "effect-comfy"
 import type { RpcCli } from "effect-comfy/cli"
-import { Backdrop, Fonts, Frame, Layout, Look, Theme, WorkflowView } from "effect-comfy/draw"
+import { Backdrop, Card, Fonts, Frame, Layout, Look, Theme, WorkflowView } from "effect-comfy/draw"
 import { EditorWorkflow, NodeSpec } from "effect-comfy/workflow"
 import * as Clipboard from "../internal/clipboard.ts"
+import * as CardOf from "../internal/drawCard.ts"
 import * as Image from "../internal/drawImage.ts"
 import * as Pictures from "../internal/drawPictures.ts"
 import * as Source from "../internal/drawSource.ts"
@@ -57,7 +62,7 @@ import { nodeClasses } from "../internal/nodeClasses.ts"
 import { objectInfoFlag } from "../internal/objectInfo.ts"
 import { isDeclared, printDeclared } from "../internal/printError.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
-import { about, safe, safeLines, type Unusable } from "../internal/unusable.ts"
+import { about, safe, safeLines, Unusable } from "../internal/unusable.ts"
 import { workflowArgument } from "../internal/workflows.ts"
 
 // A file to write, and what its name says to write in it.
@@ -123,7 +128,7 @@ const LayoutName = Schema.Literals(Struct.keys(layouts))
 const flags = {
   workflow: workflowArgument(
     "workflow",
-    "A workflow file (either format, or a PNG that ComfyUI saved), - for one on stdin, saved:<path> for one saved in ComfyUI, or job:<id> for one that ComfyUI ran, with the pictures it made (job:last for the newest). One that ComfyUI has is drawn with the pictures that its nodes load too"
+    "A workflow file (either format, or a PNG that ComfyUI saved), - for one on stdin, saved:<path> for one saved in ComfyUI, or job:<id> for one that ComfyUI ran, with the pictures it made (job:last for the newest, whoever asked for it). One that ComfyUI has is drawn with the pictures that its nodes load too"
   ),
   out: Flag.File("out").pipe(
     Flag.filterMap(
@@ -131,7 +136,7 @@ const flags = {
       () => "a file name that ends in .png or .svg"
     ),
     Flag.withDescription(
-      "Write the image to this .png or .svg (default: <name>.workflow.png in this folder). An .svg has the pictures in it at their full size"
+      "Write the image to this .png or .svg (default: <name>.workflow.png in this folder, or <name>.card.png for a --card). An .svg has the pictures in it at their full size"
     ),
     Flag.optional
   ),
@@ -203,11 +208,13 @@ const flags = {
     Flag.optional
   ),
   title: Flag.String("title").pipe(
-    Flag.withDescription("What the window's tab says (default: the workflow's file name)"),
+    Flag.withDescription(
+      "What the window's tab says (default: the workflow's file name), or a line above what a --card tells (default: none)"
+    ),
     Flag.optional
   ),
   caption: Flag.String("caption").pipe(
-    Flag.withDescription("Words at the right of the window's bar"),
+    Flag.withDescription("Words at the right of the window's bar, or at the end of a --card"),
     Flag.withFallbackConfig(Config.String("COMFY_DRAW_CAPTION")),
     Flag.withDefault("")
   ),
@@ -243,8 +250,18 @@ const flags = {
   ),
   picture: Flag.String("picture").pipe(
     Flag.withDescription(
-      "Show this picture on the node that saved it, or on another as <node id>=<file>; repeat for more"
+      "Show this picture on the node that saved it, or on another as <node id>=<file>; repeat for more. A --card shows up to four of these in place of the workflow's own"
     ),
+    Flag.atLeast(0)
+  ),
+  card: Flag.Boolean("card").pipe(
+    Flag.withDescription(
+      "Draw a card with the picture that the workflow made, large, and the prompt, models and settings that made it, over a small sketch of the workflow. The image has no workflow in it unless you pass --embed"
+    ),
+    Flag.withDefault(false)
+  ),
+  hide: Flag.Literals("hide", CardOf.Part.literals).pipe(
+    Flag.withDescription("Leave this off the card: prompt, models, loras, settings, seed or workflow; repeat for more"),
     Flag.atLeast(0)
   ),
   objectInfo: objectInfoFlag,
@@ -255,10 +272,44 @@ const flags = {
   ),
   embed: Flag.Boolean("embed").pipe(
     Flag.withDescription(
-      "Keep the workflow in the image, so that ComfyUI opens it (default; --no-embed leaves it out)"
+      "Keep the workflow in the image, so that ComfyUI opens it (default, but not for a --card; --no-embed leaves it out)"
     ),
-    Flag.withDefault(true)
+    Flag.optional
   )
+}
+
+type Input = Command.Command.Config.Infer<typeof flags>
+
+// What goes together only by mistake.
+const refuseMixed = ({
+  bare,
+  card,
+  embed,
+  hide,
+  only,
+  subgraph,
+  transparent
+}: Input): Effect.Effect<void, Unusable> => {
+  const hides = Array.isReadonlyArrayNonEmpty(hide)
+  if (card && (Array.isReadonlyArrayNonEmpty(only) || Option.isSome(subgraph))) {
+    return new Unusable({
+      given: Option.isSome(subgraph) ? "--subgraph" : "--only",
+      reason: "A --card tells what made the picture in all of the workflow. --hide leaves things off it"
+    })
+  }
+  return card && (bare || transparent)
+    ? new Unusable({
+        given: bare ? "--bare" : "--transparent",
+        reason: "This is for a drawing of the nodes alone, which a --card is not"
+      })
+    : hides && !card
+      ? new Unusable({ given: "--hide", reason: "This leaves something off a card. Pass --card too" })
+      : hides && Option.contains(embed, true)
+        ? new Unusable({
+            given: "--embed",
+            reason: "The workflow in the file would have all that --hide leaves off the card"
+          })
+        : Effect.void
 }
 
 // The file for the text that the library's own typefaces lack, wherever it is named.
@@ -353,13 +404,8 @@ const warnOfSecrets = Effect.fnUntraced(function* (
 // with `--notes`, or by a name that `--only` or `--highlight` has.
 const withNotesAsked = Effect.fnUntraced(function* (
   view: WorkflowView.WorkflowView,
-  {
-    embed,
-    highlight,
-    layout,
-    notes,
-    only
-  }: Pick<Command.Command.Config.Infer<typeof flags>, "embed" | "highlight" | "layout" | "notes" | "only">
+  { highlight, layout, notes, only }: Pick<Input, "highlight" | "layout" | "notes" | "only">,
+  embed: boolean
 ) {
   const all = Array.filter(view.nodes, (node) => WorkflowView.isNote(node))
   const isAsked =
@@ -423,12 +469,15 @@ export const draw = <E, R, EH = never, RH = never>(
   | RH
 > => {
   const program = Effect.fnUntraced(function* <E2, R2>(
-    input: Command.Command.Config.Infer<typeof flags>,
+    input: Input,
     place: Source.Place,
     comfy: Effect.Effect<ComfyClient.ComfyClient["Service"], E2, R2>
   ) {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
+    yield* refuseMixed(input)
+    // A card is made to be shown to others, so it has the workflow in it only when that is asked for.
+    const embed = Option.getOrElse(input.embed, () => !input.card)
     const source = yield* Source.read(place, comfy)
     const theme = yield* readTheme(input.theme)
     const read = yield* Source.decode(source)
@@ -444,40 +493,74 @@ export const draw = <E, R, EH = never, RH = never>(
     const here = <A, E3 extends { readonly message: string }, R3>(self: Effect.Effect<A, E3, R3>) =>
       about(source.given)(Effect.mapError(self, ({ message }) => ({ message: safe(message) })))
     const view = yield* here(viewOf(editor, specs, input))
-    yield* warnOfLosses(lost)
-    yield* warnOfGuesses(view)
-    yield* warnOfSecrets(editor, view, specs, input.embed)
-    const pictures = yield* Pictures.gather({ source, view, specs, given: input.picture, comfy })
-    const marked = Option.match(source.failed, {
-      onNone: () => WorkflowView.withPictures(view, pictures),
-      onSome: (node) => WorkflowView.withFailure(WorkflowView.withPictures(view, pictures), node)
-    })
-    const lit = Array.isReadonlyArrayNonEmpty(input.highlight)
-      ? yield* here(WorkflowView.withHighlight(marked, input.highlight))
-      : marked
-    const kept = yield* withNotesAsked(lit, input)
-    const shown = input.ids ? WorkflowView.withIds(kept) : kept
-    const options = {
-      layout: layouts[input.layout],
-      look: Option.getOrUndefined(Option.map(input.look, (name) => looks[name])),
+    const drawing = {
       theme,
       size: Option.getOrUndefined(input.size),
       scale: Option.getOrUndefined(input.scale),
-      embed: input.embed,
-      frame: input.transparent
-        ? Frame.transparent
-        : input.bare
-          ? Frame.none
-          : Frame.window({
-              title: Option.getOrUndefined(Option.orElse(input.title, () => titleOf(source.title, view))),
-              caption: input.caption,
-              backdrop: input.backdrop,
-              padding: Option.getOrUndefined(input.padding)
-            })
+      embed
     }
+    const card = Effect.gen(function* () {
+      if (embed) {
+        yield* warnOfSecrets(editor, view, specs, embed)
+      }
+      const shown = yield* CardOf.gather({
+        source,
+        read,
+        editor,
+        view,
+        specs,
+        given: input.picture,
+        hidden: input.hide,
+        embed,
+        comfy
+      })
+      const frame = Card.frame({
+        ...shown,
+        title: Option.getOrUndefined(input.title),
+        caption: input.caption,
+        backdrop: input.backdrop
+      })
+      return {
+        view: Card.outline(view, theme),
+        options: { ...drawing, layout: Layout.tidy, look: Look.overview, frame }
+      }
+    })
+    const nodes = Effect.gen(function* () {
+      yield* warnOfLosses(lost)
+      yield* warnOfGuesses(view)
+      yield* warnOfSecrets(editor, view, specs, embed)
+      const pictures = yield* Pictures.gather({ source, view, specs, given: input.picture, comfy })
+      const marked = Option.match(source.failed, {
+        onNone: () => WorkflowView.withPictures(view, pictures),
+        onSome: (node) => WorkflowView.withFailure(WorkflowView.withPictures(view, pictures), node)
+      })
+      const lit = Array.isReadonlyArrayNonEmpty(input.highlight)
+        ? yield* here(WorkflowView.withHighlight(marked, input.highlight))
+        : marked
+      const kept = yield* withNotesAsked(lit, input, embed)
+      return {
+        view: input.ids ? WorkflowView.withIds(kept) : kept,
+        options: {
+          ...drawing,
+          layout: layouts[input.layout],
+          look: Option.getOrUndefined(Option.map(input.look, (name) => looks[name])),
+          frame: input.transparent
+            ? Frame.transparent
+            : input.bare
+              ? Frame.none
+              : Frame.window({
+                  title: Option.getOrUndefined(Option.orElse(input.title, () => titleOf(source.title, view))),
+                  caption: input.caption,
+                  backdrop: input.backdrop,
+                  padding: Option.getOrUndefined(input.padding)
+                })
+        }
+      }
+    })
+    const { options, view: shown } = yield* input.card ? card : nodes
     const files = yield* fontsOf(input.font)
     const out = Option.orElse(input.out, () =>
-      input.copy ? Option.none() : parseTarget(`${source.name}.workflow.png`)
+      input.copy ? Option.none() : parseTarget(`${source.name}.${input.card ? "card" : "workflow"}.png`)
     )
     const isSvg = Option.exists(out, ({ format }) => format === "svg")
     // The clipboard takes a PNG, which can be the one that is written too.
@@ -492,7 +575,7 @@ export const draw = <E, R, EH = never, RH = never>(
     }
     if (input.copy) {
       yield* Clipboard.copyPng(Option.getOrThrow(png))
-      yield* Console.error(`The image is on the clipboard${input.embed ? ", with the workflow in it" : ""}.`)
+      yield* Console.error(`The image is on the clipboard${embed ? ", with the workflow in it" : ""}.`)
     }
   })
   return Command.make(

@@ -12,6 +12,13 @@
 export * as Backdrop from "./Backdrop.ts"
 
 /**
+ * A card with a picture that a workflow made and what made it.
+ *
+ * @since 0.0.8
+ */
+export * as Card from "./Card.ts"
+
+/**
  * The typefaces the drawings are set in.
  *
  * @since 0.0.5
