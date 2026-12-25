@@ -10,8 +10,9 @@
  * the editor, notes and all. The workflow kept in the image is always the
  * author's.
  *
- * `--look overview` draws each node as a small tile, for a workflow that is too
- * large to read with all its widgets, as the command says when it is.
+ * Where the size asked for would leave the text of the nodes too small to read, it
+ * draws each as a small tile instead (`--look overview`), and says so. `--look
+ * nodes2` always draws them whole.
  *
  * `--only` draws some of its nodes and groups as if they were the workflow, and
  * `--subgraph` what is in one of its subgraphs. `--highlight` and `--ids` point
@@ -170,10 +171,10 @@ const flags = {
   ),
   look: Flag.Literals("look", LookName.literals).pipe(
     Flag.withDescription(
-      "How the nodes look: nodes2 (default) for Nodes 2.0, classic for the classic canvas, or overview for each as a tile with its title and the value that tells most of it, to fit a large workflow in a small picture"
+      "How the nodes look: nodes2 for Nodes 2.0, classic for the classic canvas, or overview for each as a tile with its title and the value that tells most of it (default: nodes2, or overview where --size would leave the text of that too small to read)"
     ),
     Flag.withFallbackConfig(Config.schema(LookName, "COMFY_DRAW_LOOK")),
-    Flag.withDefault("nodes2")
+    Flag.optional
   ),
   theme: Flag.String("theme").pipe(
     Flag.withDescription("dark (default), light, or a theme file exported from ComfyUI's Settings > Appearance"),
@@ -414,7 +415,7 @@ export const draw = <E, R, EH = never, RH = never>(
     const shown = input.ids ? WorkflowView.withIds(kept) : kept
     const options = {
       layout: layouts[input.layout],
-      look: looks[input.look],
+      look: Option.getOrUndefined(Option.map(input.look, (name) => looks[name])),
       theme,
       size: Option.getOrUndefined(input.size),
       scale: Option.getOrUndefined(input.scale),
