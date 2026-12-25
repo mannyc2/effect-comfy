@@ -1,17 +1,17 @@
 /**
  * Where run records are kept: a folder with a JSON file for each run, named by
- * its `RunId`, and the `key` their hidden texts are marked with.
+ * its `RunId`, and `run-records.key`, which their hidden texts are marked with.
  *
  * Nothing is written until something records a run (`RunRecorder`), so
  * providing `layer` alone does nothing. A file is written whole under another
  * name and then renamed, so several programs can use a folder at once, and one
  * that is killed as it writes damages nothing. The oldest records are removed
- * once there are too many (`Keep`).
+ * once there are too many (`Keep`). Any other file in the folder is left alone.
  *
  * `layer` uses the folder that the `comfy` command uses, so a program that
  * provides it reads the records of `comfy run`.
  *
- * @since 0.0.6
+ * @since 0.0.7
  */
 import {
   Array,
@@ -41,7 +41,7 @@ import * as RunRecord from "./RunRecord.ts"
  * How many records a folder keeps: the newest `runs`, or fewer when their
  * files take more than `bytes` together. The newest is always kept.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export interface Keep {
@@ -53,7 +53,7 @@ export interface Keep {
  * What a folder keeps unless told otherwise: 500 runs, in no more than 50 MB.
  * A run of an ordinary workflow takes a few kilobytes.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category constants
  */
 export const defaultKeep: Keep = { runs: 500, bytes: 50_000_000 }
@@ -61,7 +61,7 @@ export const defaultKeep: Keep = { runs: 500, bytes: 50_000_000 }
 /**
  * The folder of the records cannot be read or written, for `reason`.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category errors
  */
 export class RecordsUnavailable extends Schema.TaggedError<RecordsUnavailable, { readonly brand: unique symbol }>()(
@@ -69,7 +69,7 @@ export class RecordsUnavailable extends Schema.TaggedError<RecordsUnavailable, {
   { directory: Schema.optional(Schema.String), reason: Schema.String }
 ) {
   /**
-   * @since 0.0.6
+   * @since 0.0.7
    */
   override get message(): string {
     return this.directory === undefined
@@ -81,7 +81,7 @@ export class RecordsUnavailable extends Schema.TaggedError<RecordsUnavailable, {
 /**
  * No record matches `run`: the end of an id, a prompt id, `last` or `last-2`.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category errors
  */
 export class RunNotFound extends Schema.TaggedError<RunNotFound, { readonly brand: unique symbol }>()("RunNotFound", {
@@ -89,7 +89,7 @@ export class RunNotFound extends Schema.TaggedError<RunNotFound, { readonly bran
   directory: Schema.String
 }) {
   /**
-   * @since 0.0.6
+   * @since 0.0.7
    */
   override get message(): string {
     return `No run record in ${this.directory} matches "${this.run}"`
@@ -99,7 +99,7 @@ export class RunNotFound extends Schema.TaggedError<RunNotFound, { readonly bran
 /**
  * More than one record matches `run`: more of the id tells them apart.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category errors
  */
 export class AmbiguousRun extends Schema.TaggedError<AmbiguousRun, { readonly brand: unique symbol }>()(
@@ -107,7 +107,7 @@ export class AmbiguousRun extends Schema.TaggedError<AmbiguousRun, { readonly br
   { run: Schema.String, matches: Schema.Array(RunRecord.RunId) }
 ) {
   /**
-   * @since 0.0.6
+   * @since 0.0.7
    */
   override get message(): string {
     return `"${this.run}" matches ${this.matches.length} runs: ${Array.join(Array.take(this.matches, 5), ", ")}`
@@ -117,7 +117,7 @@ export class AmbiguousRun extends Schema.TaggedError<AmbiguousRun, { readonly br
 /**
  * How finding one record can fail.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category errors
  */
 export type FindError = RunNotFound | AmbiguousRun | RunRecord.UnreadableRecord | RecordsUnavailable
@@ -125,7 +125,7 @@ export type FindError = RunNotFound | AmbiguousRun | RunRecord.UnreadableRecord 
 /**
  * A run as `recent` lists it: its record, or why its file cannot be read.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export interface Listed {
@@ -137,7 +137,7 @@ export interface Listed {
  * Marks the texts that a record hides. `id` names the key: marks of different
  * keys cannot be compared.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export interface Marker {
@@ -159,7 +159,7 @@ export interface Marker {
  * - `find`: the record that `run` names: `last`, `last-1` for the one before,
  *   a part of the id that no other has, or the start of a prompt id.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category services
  */
 export class RunRecords extends Context.Service<
@@ -211,8 +211,15 @@ const runOf = (file: string): Option.Option<RunRecord.RunId> =>
     ? Option.liftPredicate(String.slice(file, 0, -extension.length), (name) => isRunId(name))
     : Option.none()
 
+const keyFile = "run-records.key"
+
+// What a file is called until it is whole. Other programs use such names too.
 const temporary = (name: string): string => `.${name}.tmp`
-const isTemporary = (file: string): boolean => /^\..+\.tmp$/.test(file)
+const isTemporary = (file: string): boolean =>
+  Option.exists(
+    String.match(file, /^\.(.+)\.tmp$/),
+    ([, name = ""]) => Option.isSome(runOf(name)) || /^run-records\.key-[0-9a-f]{8}$/.test(name)
+  )
 
 // Longer than any write takes.
 const abandonedAfterMs = 3_600_000
@@ -261,30 +268,39 @@ const make = Effect.fnUntraced(function* (options: { readonly directory: Option.
     )
   }
 
+  // None when there is no such file, or an empty one, as a full disk can leave
+  // one. It fails for one that cannot be read or holds something else: that may
+  // be someone's own, or a key that other records are marked with.
   const readKey = (at: string) =>
-    Effect.map(Effect.option(fs.readFileString(path.join(at, "key"))), (text) =>
-      Option.filter(
-        Option.flatMap(text, (hex) => Result.getSuccess(Hex.decode(String.trim(hex)))),
-        (bytes) => bytes.length === keyBytes
+    fs.readFileString(path.join(at, keyFile)).pipe(
+      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("")),
+      Effect.flatMap((text) =>
+        String.isEmpty(text)
+          ? Effect.succeedNone
+          : Effect.asSome(
+              Effect.fromOption(
+                Option.filter(Result.getSuccess(Hex.decode(String.trim(text))), (bytes) => bytes.length === keyBytes)
+              )
+            )
       )
     )
 
   // Several runs can be the first at once: `link` lets one of them make the
-  // key, since it never replaces a file, and the others read that one. A file
-  // that holds no key, as a full disk can leave one, is replaced. So is none
-  // at all, in a file system without links.
+  // key, since it never replaces a file, and the others read that one. An empty
+  // file is replaced, and so is none at all, in a file system without links.
   const makeKey = Effect.fnUntraced(function* (at: string) {
     const bytes = yield* random.randomBytes(keyBytes)
-    const unfinished = path.join(at, temporary(`key-${Hex.encode(yield* random.randomBytes(4))}`))
-    const file = path.join(at, "key")
+    const unfinished = path.join(at, temporary(`${keyFile}-${Hex.encode(yield* random.randomBytes(4))}`))
+    const file = path.join(at, keyFile)
     yield* makeFolder(at)
-    yield* fs.writeFileString(unfinished, Hex.encode(bytes), { mode: 0o600 })
-    yield* Effect.ignore(fs.link(unfinished, file))
-    if (Option.isNone(yield* readKey(at))) {
-      yield* fs.rename(unfinished, file)
-    }
-    yield* fs.remove(unfinished, { force: true })
-    return Option.getOrElse(yield* readKey(at), () => bytes)
+    return yield* Effect.gen(function* () {
+      yield* fs.writeFileString(unfinished, Hex.encode(bytes), { mode: 0o600 })
+      yield* Effect.ignore(fs.link(unfinished, file))
+      if (Option.isNone(yield* readKey(at))) {
+        yield* fs.rename(unfinished, file)
+      }
+      return Option.getOrElse(yield* readKey(at), () => bytes)
+    }).pipe(Effect.ensuring(Effect.ignore(fs.remove(unfinished, { force: true }))))
   })
 
   const key = Effect.gen(function* () {
@@ -308,11 +324,22 @@ const make = Effect.fnUntraced(function* (options: { readonly directory: Option.
 
   const fileOf = (at: string, id: RunRecord.RunId): string => path.join(at, `${id}${extension}`)
 
-  // None for a file that was pruned after it was listed.
-  const read = (at: string, id: RunRecord.RunId): Effect.Effect<Option.Option<Listed>, PlatformError.PlatformError> =>
-    Effect.flatMap(fs.readFileString(fileOf(at, id)), (text) =>
-      Effect.map(Effect.result(RunRecord.decode(text)), (record) => Option.some({ id, record }))
-    ).pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeedNone))
+  // None for a file that was pruned after it was listed. One that cannot be
+  // opened, as `sudo comfy run` can leave one, keeps nobody from the others.
+  const read = Effect.fnUntraced(function* (at: string, id: RunRecord.RunId) {
+    const text = yield* Effect.asSome(fs.readFileString(fileOf(at, id))).pipe(
+      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeedNone),
+      Effect.result
+    )
+    if (Result.isFailure(text)) {
+      const unavailable = new RunRecord.UnreadableRecord({ reason: "unavailable" })
+      return Option.some<Listed>({ id, record: Result.fail(unavailable) })
+    }
+    if (Option.isNone(text.success)) {
+      return Option.none<Listed>()
+    }
+    return Option.some<Listed>({ id, record: yield* Effect.result(RunRecord.decode(text.success.value)) })
+  })
 
   const readAll = (at: string, of: ReadonlyArray<RunRecord.RunId>) =>
     Effect.map(
@@ -435,7 +462,7 @@ const layerMac = Mac.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCryp
 /**
  * Keeps records in `directory`, or, without one, in the folder `layer` uses.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category layers
  */
 export const layerWith = (options: {
@@ -460,7 +487,7 @@ export const layerWith = (options: {
  * `effect-comfy/runs` in the user's folder for such data, which is
  * `$XDG_STATE_HOME` or `~/.local/state`, and `%LOCALAPPDATA%` on Windows.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category layers
  */
 export const layer: Layer.Layer<RunRecords, never, FileSystem.FileSystem | Path.Path> = layerWith({})

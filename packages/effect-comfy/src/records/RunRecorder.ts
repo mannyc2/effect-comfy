@@ -18,7 +18,7 @@
  * reason goes to Effect's log at the debug level. The end of the stream waits
  * for the last write, but no longer than a second.
  *
- * @since 0.0.6
+ * @since 0.0.7
  */
 import { Array, Clock, DateTime, Effect, Fiber, Function, Predicate, Queue, Ref, Stream, String } from "effect"
 import { Hex } from "effect/encoding"
@@ -44,7 +44,7 @@ import { RunRecords } from "./RunRecords.ts"
  * - `comfy`: the client that runs it, to ask ComfyUI for its version and
  *   devices while the run goes on.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export interface Options {
@@ -276,7 +276,7 @@ const recorded = <E, R>(
  * record.workflow?.["3"]?.inputs.sampler_name // => "euler"
  * ```
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category recording
  */
 export const record: {

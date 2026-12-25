@@ -41,7 +41,7 @@ export const texts = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const at = yield* directory
-  const files = Array.filter(yield* fs.readDirectory(at), (file) => file !== "key")
+  const files = Array.filter(yield* fs.readDirectory(at), (file) => file !== "run-records.key")
   return yield* Effect.forEach(files, (file) => fs.readFileString(path.join(at, file)))
 })
 

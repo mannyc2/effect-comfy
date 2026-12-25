@@ -110,6 +110,7 @@ const modelsOf = (record: Run): string => Array.join(RunRecord.modelsOf(record),
 
 const unreadable: Record<RunRecord.UnreadableRecord["reason"], string> = {
   damaged: "its record is damaged",
+  unavailable: "its record cannot be opened",
   newer: "a newer comfy wrote its record"
 }
 

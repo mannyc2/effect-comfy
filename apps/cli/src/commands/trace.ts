@@ -39,7 +39,7 @@ const Summary = Schema.Struct({
   cached: Schema.Int,
   outcome: Schema.optional(RunRecord.Outcome)
 })
-const Unreadable = Schema.Struct({ id: RunRecord.RunId, unreadable: Schema.Literals(["damaged", "newer"]) })
+const Unreadable = Schema.Struct({ id: RunRecord.RunId, unreadable: RunRecord.UnreadableRecord.fields.reason })
 const ListJson = Schema.fromJsonString(Schema.Array(Schema.Union([Summary, Unreadable])), Json)
 
 const Shown = Schema.Struct({ status: Schema.String, times: RunRecord.Times, record: RunRecord.RunRecord })

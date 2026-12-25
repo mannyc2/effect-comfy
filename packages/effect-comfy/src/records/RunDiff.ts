@@ -5,7 +5,7 @@
  * ComfyUI does not say why it ran a node again whose result it had, so
  * `ranAgain` holds guesses, drawn from what else changed.
  *
- * @since 0.0.6
+ * @since 0.0.7
  */
 import { Array, type DateTime, HashSet, Option, Order, Record, Schema } from "effect"
 import { isLink } from "../internal/apiGraph.ts"
@@ -27,7 +27,7 @@ import {
  * What a node did in one of the runs: it `ran`, its result came from the
  * cache, or the run ended before it (`none`).
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export const Side = Schema.Struct({
@@ -39,7 +39,7 @@ export const Side = Schema.Struct({
 })
 
 /**
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export type Side = typeof Side.Type
@@ -49,7 +49,7 @@ export type Side = typeof Side.Type
  * when that run's workflow does not have the node. `difference` is how much
  * longer it took in the later run, in milliseconds.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export const NodeTime = Schema.Struct({
@@ -60,7 +60,7 @@ export const NodeTime = Schema.Struct({
 })
 
 /**
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export type NodeTime = typeof NodeTime.Type
@@ -76,13 +76,13 @@ export type NodeTime = typeof NodeTime.Type
  *   always runs, a file it reads may have changed, or ComfyUI dropped its
  *   result, for want of memory or for another prompt in between.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export const Guess = Schema.Literals(["changed", "upstream", "otherServer", "restarted", "unknown"])
 
 /**
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export type Guess = typeof Guess.Type
@@ -91,7 +91,7 @@ export type Guess = typeof Guess.Type
  * A node that ran in the later run although the earlier one had its result.
  * `from` names the changed nodes that it reads from, for `upstream`.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export const RanAgain = Schema.Struct({
@@ -102,7 +102,7 @@ export const RanAgain = Schema.Struct({
 })
 
 /**
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export type RanAgain = typeof RanAgain.Type
@@ -111,7 +111,7 @@ export type RanAgain = typeof RanAgain.Type
  * Something the two runs' ComfyUIs differ in, such as its version. A side is
  * absent when that run's record does not say.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export const ServerChange = Schema.Struct({
@@ -121,7 +121,7 @@ export const ServerChange = Schema.Struct({
 })
 
 /**
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export type ServerChange = typeof ServerChange.Type
@@ -140,7 +140,7 @@ export type ServerChange = typeof ServerChange.Type
  * - `ranAgain`: the nodes that ran again, in the order of the workflow. None
  *   when `before` is not the earlier run.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export const RunDiff = Schema.Struct({
@@ -155,7 +155,7 @@ export const RunDiff = Schema.Struct({
 })
 
 /**
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export type RunDiff = typeof RunDiff.Type
@@ -330,7 +330,7 @@ const ranAgain = ({ after, before, now, server, workflow }: Compared): ReadonlyA
  * diff.ranAgain // => [{ node: "3", classType: "KSampler", guess: "changed" }]
  * ```
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category comparing
  */
 export const compare = (before: RunRecord, after: RunRecord, now: DateTime.DateTime): RunDiff => {

@@ -87,8 +87,9 @@ export const errorMessage = (mark: Mark, message: string): Effect.Effect<string>
   )
 
 // A path inside a model folder, on one line. An absolute one tells where
-// someone keeps their files.
-const modelFile = /^(?![~\\/])[^\p{Cc}:*?"<>|]{1,250}\.(?:safetensors|sft|ckpt|pt2?|pth|bin|pkl|gguf|onnx)$/iu
+// someone keeps their files, and so does one that leaves the folder (`..`).
+const modelFile =
+  /^(?![~\\/])(?!(?:.*[\\/])?\.\.[\\/])[^\p{Cc}:*?"<>|]{1,250}\.(?:safetensors|sft|ckpt|pt2?|pth|bin|pkl|gguf|onnx)$/iu
 
 /** Whether a text is a model file's name, wherever it is. */
 export const isModelFile = (text: string): boolean => modelFile.test(text)

@@ -9,7 +9,8 @@ records, and one that follows runs itself can keep them the same way.
 
 Each run is one JSON file in `$XDG_STATE_HOME/effect-comfy/runs`, or `~/.local/state/effect-comfy/runs`
 without that variable (`%LOCALAPPDATA%\effect-comfy\runs` on Windows). `COMFY_RECORD_DIR` names another
-folder. The folder and its files can be read by their owner only.
+folder. The files can be read by their owner only, and so can the folder, unless it was there before.
+Nothing in it is changed or removed but the records and their key.
 
 - `comfy run --no-record` leaves no record of that run.
 - `COMFY_RECORD=false` turns records off for good, and `--record` turns them on for one run then. Any value
@@ -33,7 +34,8 @@ prompt can be in any input of a custom node, and get from there into a title, a 
 | ------------------------------------------------------------------ | ------------------------------------------------------- |
 | Numbers, booleans, links between nodes                             | Any other text input, of any node                       |
 | A choice ComfyUI's own nodes offer under that input name (`euler`) | A choice only a custom node offers                      |
-| A model file's name in an input that loaders have (`ckpt_name`)    | The same name anywhere else, and an absolute path       |
+| A model file's name in an input that loaders have (`ckpt_name`)    | The same name anywhere else, and a path out of there    |
+| An input's name that is an identifier (`ckpt_name`)                | Any other input's name                                  |
 | A node's class                                                     | Its title, and the class of a group node or a blueprint |
 | Ids that ComfyUI's editor or `Graph` makes (`12:5`)                | Any other id: it may have been made of a title          |
 | The kind of an error, its node and its input                       | What the error said, except for known wordings          |
@@ -52,9 +54,10 @@ prompt can be in any input of a custom node, and get from there into a title, a 
 In place of a hidden text is a mark such as `~5f0c1ab2c3d4`. The same text has the same mark in all records
 of a folder, so one can tell that a prompt changed between two runs. A plain hash would let anyone who gets
 hold of a record try short texts until one fits. The mark is therefore an HMAC, with a random key in the
-file `key` next to the records. **A record can be given to someone else, but never together with `key`**:
-who has both can test guesses, though not read a text back. Without the file a new key is made. Marks of
-different keys say nothing about each other, which a record's `key` field tells.
+file `run-records.key` next to the records. **A record can be given to someone else, but never together with
+that file**: who has both can test guesses, though not read a text back. Without the file a new key is
+made. When it holds something else or can't be read, it stays as it is, and each run is marked with a key of
+its own. Marks of different keys say nothing about each other, which a record's `key` field tells.
 
 ## Reading them
 

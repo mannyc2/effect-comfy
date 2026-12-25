@@ -17,7 +17,7 @@
  * optional; any other change makes a new one, and `decode` reads the versions
  * before it.
  *
- * @since 0.0.6
+ * @since 0.0.7
  */
 import { Array, DateTime, Effect, Option, Order, Predicate, Record, Schema, String } from "effect"
 import { isLoraRow, isModelFile, markPrefix } from "./internal/hiding.ts"
@@ -29,13 +29,13 @@ const ms = Schema.Finite
  * hexadecimal digits that tell runs of the same moment apart
  * (`20260314-150926535-5f0c1a`). Sorting ids sorts the runs by when they started.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category identifiers
  */
 export const RunId = Schema.String.check(Schema.isPattern(/^\d{8}-\d{9}-[0-9a-f]{6}$/)).pipe(Schema.brand("RunId"))
 
 /**
- * @since 0.0.6
+ * @since 0.0.7
  * @category identifiers
  */
 export type RunId = typeof RunId.Type
@@ -44,7 +44,7 @@ export type RunId = typeof RunId.Type
  * Where the workflow came from: a file, one saved in ComfyUI, or its template
  * gallery. The `name` is hidden, except a template's that ComfyUI ships.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export const Source = Schema.Struct({
@@ -53,7 +53,7 @@ export const Source = Schema.Struct({
 })
 
 /**
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export type Source = typeof Source.Type
@@ -65,7 +65,7 @@ export type Source = typeof Source.Type
  * one. `bootId` is another each time ComfyUI starts, which empties its cache,
  * from a version that reports it (0.48).
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export const Server = Schema.Struct({
@@ -80,7 +80,7 @@ export const Server = Schema.Struct({
 })
 
 /**
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export type Server = typeof Server.Type
@@ -98,7 +98,7 @@ export type Server = typeof Server.Type
  * - `since`: when the turn it is in began, while it runs.
  * - `bar`: the progress it showed last, while it runs.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export const NodeRun = Schema.Struct({
@@ -113,7 +113,7 @@ export const NodeRun = Schema.Struct({
 })
 
 /**
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export type NodeRun = typeof NodeRun.Type
@@ -121,13 +121,13 @@ export type NodeRun = typeof NodeRun.Type
 /**
  * One turn of a node, from its start to its end.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export const Turn = Schema.Struct({ node: Schema.String, start: ms, end: ms })
 
 /**
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export type Turn = typeof Turn.Type
@@ -137,7 +137,7 @@ export type Turn = typeof Turn.Type
  * (`value_not_in_list`) or of this library's own check (`UnknownChoice`), and
  * the node and input it is about.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export const Problem = Schema.Struct({
@@ -148,7 +148,7 @@ export const Problem = Schema.Struct({
 })
 
 /**
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export type Problem = typeof Problem.Type
@@ -168,7 +168,7 @@ export type Problem = typeof Problem.Type
  *   workflow went wrong. How the prompt ended is not known when it had been
  *   queued. `status` is the HTTP status ComfyUI answered with, if it did.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export const Outcome = Schema.TaggedUnion({
@@ -187,7 +187,7 @@ export const Outcome = Schema.TaggedUnion({
 })
 
 /**
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export type Outcome = typeof Outcome.Type
@@ -197,7 +197,7 @@ export type Outcome = typeof Outcome.Type
  * for `ApiWorkflow`'s functions to read, but hidden texts keep it from running
  * again.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export const RecordedNode = Schema.Struct({
@@ -206,7 +206,7 @@ export const RecordedNode = Schema.Struct({
 })
 
 /**
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export type RecordedNode = typeof RecordedNode.Type
@@ -232,7 +232,7 @@ export type RecordedNode = typeof RecordedNode.Type
  *   in `nodes`.
  * - `leftOut`: why ComfyUI queued the workflow without some of its outputs.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export const RunRecord = Schema.Struct({
@@ -259,7 +259,7 @@ export const RunRecord = Schema.Struct({
 })
 
 /**
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export type RunRecord = typeof RunRecord.Type
@@ -270,7 +270,7 @@ export type RunRecord = typeof RunRecord.Type
  * run ended: the program that followed it was killed, most likely. What became
  * of the prompt on ComfyUI is not known then.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export type Status = "running" | "succeeded" | "failed" | "interrupted" | "stopped" | "refused" | "broken" | "lost"
@@ -279,7 +279,7 @@ export type Status = "running" | "succeeded" | "failed" | "interrupted" | "stopp
  * How often the record of a run is written again while nothing happens, in
  * milliseconds, to tell that the run is still followed.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category constants
  */
 export const heartbeatMs = 5_000
@@ -288,7 +288,7 @@ export const heartbeatMs = 5_000
  * How long after its record was last written a run counts as lost, in
  * milliseconds.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category constants
  */
 export const silentAfterMs = 4 * heartbeatMs
@@ -296,7 +296,7 @@ export const silentAfterMs = 4 * heartbeatMs
 /**
  * How a run stands at `now`.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category getters
  */
 export const statusOf = (record: RunRecord, now: DateTime.DateTime): Status =>
@@ -324,7 +324,7 @@ export const statusOf = (record: RunRecord, now: DateTime.DateTime): Status =>
  * - `outsideNodes`: the part of `running` in which no node ran. Absent when
  *   the record left out some turns of a long loop.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export const Times = Schema.Struct({
@@ -336,7 +336,7 @@ export const Times = Schema.Struct({
 })
 
 /**
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export type Times = typeof Times.Type
@@ -345,7 +345,7 @@ export type Times = typeof Times.Type
  * How long after its start a run is known to have lasted: until its end, until
  * `now` while it runs, and until its record was last written when it is lost.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category getters
  */
 export const lastedMs = (record: RunRecord, now: DateTime.DateTime): number => {
@@ -371,7 +371,7 @@ const covered = (turns: ReadonlyArray<Pick<Turn, "end" | "start">>): number =>
 /**
  * Where the time of a run went, as far as it is known at `now`.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category getters
  */
 export const timesOf = (record: RunRecord, now: DateTime.DateTime): Times => {
@@ -397,7 +397,7 @@ export const timesOf = (record: RunRecord, now: DateTime.DateTime): Times => {
 /**
  * The model files a run used, in the order its workflow names them.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category getters
  */
 export const modelsOf = ({ workflow = {} }: RunRecord): ReadonlyArray<string> =>
@@ -425,7 +425,7 @@ export const modelsOf = ({ workflow = {} }: RunRecord): ReadonlyArray<string> =>
  * RunRecord.stepsPerSecond({ ms: 9000, turns: 1, steps: 20, firstStepMs: 4200, timedSteps: 19, timedMs: 4750 }) // => 4
  * ```
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category getters
  */
 export const stepsPerSecond = ({ timedMs = 0, timedSteps = 0 }: NodeRun): number | undefined =>
@@ -444,7 +444,7 @@ export const stepsPerSecond = ({ timedMs = 0, timedSteps = 0 }: NodeRun): number
  * RunRecord.isHidden(20) // => false
  * ```
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category predicates
  */
 export const isHidden = (value: unknown): boolean => Predicate.isString(value) && String.startsWith(value, markPrefix)
@@ -453,20 +453,22 @@ export const isHidden = (value: unknown): boolean => Predicate.isString(value) &
  * Why a text is not a record this version can read: a newer version wrote it,
  * or it is `damaged`.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category errors
  */
 export class UnreadableRecord extends Schema.TaggedError<UnreadableRecord, { readonly brand: unique symbol }>()(
   "UnreadableRecord",
-  { reason: Schema.Literals(["newer", "damaged"]) }
+  { reason: Schema.Literals(["newer", "damaged", "unavailable"]) }
 ) {
   /**
-   * @since 0.0.6
+   * @since 0.0.7
    */
   override get message(): string {
-    return this.reason === "newer"
-      ? "A newer version of effect-comfy wrote this run record. Update to read it."
-      : "This is not a run record, or it is damaged."
+    return {
+      newer: "A newer version of effect-comfy wrote this run record. Update to read it.",
+      damaged: "This is not a run record, or it is damaged.",
+      unavailable: "The file of this run record cannot be opened. It may belong to another user."
+    }[this.reason]
   }
 }
 
@@ -476,7 +478,7 @@ const Version = Schema.fromJsonString(Schema.Struct({ version: Schema.Int }))
 /**
  * A record as the text of its file.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category codecs
  */
 export const encode = (record: RunRecord): Effect.Effect<string, Schema.SchemaError> =>
@@ -486,7 +488,7 @@ export const encode = (record: RunRecord): Effect.Effect<string, Schema.SchemaEr
  * Reads a record from the text of its file, of this version of the format or
  * one before it.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category codecs
  */
 export const decode = Effect.fnUntraced(function* (text: string): Effect.fn.Return<RunRecord, UnreadableRecord> {

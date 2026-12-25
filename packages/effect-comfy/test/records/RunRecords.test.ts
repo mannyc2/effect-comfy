@@ -10,6 +10,7 @@ import {
   Layer,
   Option,
   Path,
+  Record,
   Result,
   Stream,
   String
@@ -70,7 +71,7 @@ layer(Folder, { buildPerTest: true })("the records of a folder", (it) => {
     })
   )
 
-  it.effect("tells a record that is damaged, or of a newer version, and reads the others", () =>
+  it.effect("tells a record that is damaged, of a newer version or cannot be opened, and reads the others", () =>
     Effect.gen(function* () {
       const records = yield* RunRecords.RunRecords
       const fs = yield* FileSystem.FileSystem
@@ -80,16 +81,17 @@ layer(Folder, { buildPerTest: true })("the records of a folder", (it) => {
       yield* fs.writeFileString(path.join(at, `${idAt(2)}.json`), '{"version":1,"id":"2026')
       yield* fs.writeFileString(path.join(at, `${idAt(3)}.json`), '{"version":2,"runs":[]}')
       yield* fs.writeFileString(path.join(at, `${idAt(4)}.json`), "")
+      yield* fs.makeDirectory(path.join(at, `${idAt(5)}.json`))
       yield* fs.writeFileString(path.join(at, "notes.txt"), "not ours")
       const listed = yield* records.recent(10)
       assert.deepStrictEqual(
         Array.map(listed, ({ record }) =>
           Result.match(record, { onFailure: ({ reason }) => reason, onSuccess: () => "read" })
         ),
-        ["damaged", "newer", "damaged", "read"]
+        ["unavailable", "damaged", "newer", "damaged", "read"]
       )
       assert.strictEqual(
-        (yield* Effect.flip(records.find("last-1"))).message,
+        (yield* Effect.flip(records.find("last-2"))).message,
         "A newer version of effect-comfy wrote this run record. Update to read it."
       )
     })
@@ -134,7 +136,7 @@ layer(Folder, { buildPerTest: true })("the records of a folder", (it) => {
         ...fs,
         writeFileString: (file, text, options) =>
           Effect.andThen(
-            String.includes(file, "key-") ? fs.writeFileString(path.join(at, "key"), theirs) : Effect.void,
+            String.includes(file, "key-") ? fs.writeFileString(path.join(at, "run-records.key"), theirs) : Effect.void,
             fs.writeFileString(file, text, options)
           )
       }
@@ -142,12 +144,29 @@ layer(Folder, { buildPerTest: true })("the records of a folder", (it) => {
         Layer.provide(Layer.merge(Layer.succeed(FileSystem.FileSystem, late), Path.layer))
       )
       const { key } = yield* provideNew(recordOf(Stream.empty), Late)
-      assert.strictEqual(yield* fs.readFileString(path.join(at, "key")), theirs)
+      assert.strictEqual(yield* fs.readFileString(path.join(at, "run-records.key")), theirs)
       assert.strictEqual((yield* recordOf(Stream.empty)).key, key)
       assert.sameMembers(
         Array.filter(yield* fs.readDirectory(at), (file) => String.includes(file, "key")),
-        ["key"]
+        ["run-records.key"]
       )
+    })
+  )
+
+  it.effect("replaces no file that holds something else, and marks with a key used once", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const at = yield* directory
+      const own = { "run-records.key": "not a key of ours", key: "-----BEGIN PRIVATE KEY-----" }
+      yield* Effect.forEach(Record.toEntries(own), ([name, text]) => fs.writeFileString(path.join(at, name), text))
+      const { key } = yield* recordOf(Stream.empty)
+      assert.notStrictEqual((yield* recordOf(Stream.empty)).key, key)
+      for (const [name, text] of Record.toEntries(own)) {
+        assert.strictEqual(yield* fs.readFileString(path.join(at, name)), text)
+      }
+      // Two records, and nothing left over of the keys.
+      assert.lengthOf(yield* fs.readDirectory(at), 4)
     })
   )
 
@@ -156,10 +175,10 @@ layer(Folder, { buildPerTest: true })("the records of a folder", (it) => {
       const fs = yield* FileSystem.FileSystem
       const path = yield* Path.Path
       const at = yield* directory
-      yield* fs.writeFileString(path.join(at, "key"), "")
+      yield* fs.writeFileString(path.join(at, "run-records.key"), "")
       const { key } = yield* recordOf(Stream.empty)
       assert.strictEqual((yield* recordOf(Stream.empty)).key, key)
-      assert.strictEqual(String.length(yield* fs.readFileString(path.join(at, "key"))), 64)
+      assert.strictEqual(String.length(yield* fs.readFileString(path.join(at, "run-records.key"))), 64)
     })
   )
 })
@@ -213,13 +232,14 @@ layer(kept({ runs: 1, bytes: 1 }), realTime)("pruning", (it) => {
       const path = yield* Path.Path
       const at = yield* directory
       const hoursAgo = DateTime.toDateUtc(DateTime.subtract(yield* DateTime.now, { hours: 2 }))
-      for (const name of [`.${idAt(1)}.json.tmp`, "notes.txt"]) {
+      const theirs = [".notes.tmp", ".key-0011aabb.tmp", ".run-records.key.tmp", "notes.txt"]
+      for (const name of [`.${idAt(1)}.json.tmp`, ".run-records.key-0011aabb.tmp", ...theirs]) {
         yield* fs.writeFileString(path.join(at, name), "")
         yield* fs.utimes(path.join(at, name), hoursAgo, hoursAgo)
       }
       yield* fs.writeFileString(path.join(at, `.${idAt(2)}.json.tmp`), "being written")
       yield* (yield* RunRecords.RunRecords).prune
-      assert.sameMembers(yield* fs.readDirectory(at), ["notes.txt", `.${idAt(2)}.json.tmp`])
+      assert.sameMembers(yield* fs.readDirectory(at), [...theirs, `.${idAt(2)}.json.tmp`])
     })
   )
 })

@@ -7,7 +7,7 @@
  * same time are on tracks of their own. A slice that a run had not finished
  * when its record ended says so in its name.
  *
- * @since 0.0.6
+ * @since 0.0.7
  */
 import { Array, DateTime, Option, Order, Record, Schema } from "effect"
 import { lastedMs, type RunRecord, statusOf, stepsPerSecond, type Turn } from "./RunRecord.ts"
@@ -16,7 +16,7 @@ import { lastedMs, type RunRecord, statusOf, stepsPerSecond, type Turn } from ".
  * An event of a trace: a slice (`X`), a moment (`i`), or the name of a
  * process or a track (`M`). `ts` and `dur` are in microseconds.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export const TraceEvent = Schema.Struct({
@@ -31,7 +31,7 @@ export const TraceEvent = Schema.Struct({
 })
 
 /**
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export type TraceEvent = typeof TraceEvent.Type
@@ -39,7 +39,7 @@ export type TraceEvent = typeof TraceEvent.Type
 /**
  * A trace, as its file holds it.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export const Trace = Schema.Struct({
@@ -49,7 +49,7 @@ export const Trace = Schema.Struct({
 })
 
 /**
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export type Trace = typeof Trace.Type
@@ -124,7 +124,7 @@ const named = (name: "process_name" | "thread_name", tid: number, value: string)
  * Array.map(Array.filter(traceEvents, ({ ph }) => ph === "X"), ({ dur, name, ts }) => [name, ts, dur]) // => [["before the queue", 0, 2000], ["in the queue", 2000, 3000], ["running", 5000, 85000], ["KSampler (3)", 8000, 80000]]
  * ```
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category converting
  */
 export const trace = (record: RunRecord, now: DateTime.DateTime): Trace => {

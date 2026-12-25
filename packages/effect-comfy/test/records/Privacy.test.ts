@@ -53,6 +53,8 @@ const workflow = {
       model: `/home/${secret}/models/a.safetensors`,
       model_name: `C:\\${secret}\\a.safetensors`,
       vae_name: `~/${secret}/a.safetensors`,
+      model_path: `../../home/${secret}/a.safetensors`,
+      clip_name: `loras\\..\\..\\${secret}\\a.safetensors`,
       lora_name: `<lora:${secret}:1>.safetensors`,
       unet_name: `${secret} is not a file`,
       list: [secret],

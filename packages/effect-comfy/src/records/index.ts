@@ -6,30 +6,30 @@
  * reads what is kept with `RunRecords`. `RunDiff` compares two records, and
  * `RunTimeline` makes one into a timeline.
  *
- * @since 0.0.6
+ * @since 0.0.7
  */
 
 /**
- * @since 0.0.6
+ * @since 0.0.7
  */
 export * as RunDiff from "./RunDiff.ts"
 
 /**
- * @since 0.0.6
+ * @since 0.0.7
  */
 export * as RunRecord from "./RunRecord.ts"
 
 /**
- * @since 0.0.6
+ * @since 0.0.7
  */
 export * as RunRecorder from "./RunRecorder.ts"
 
 /**
- * @since 0.0.6
+ * @since 0.0.7
  */
 export * as RunRecords from "./RunRecords.ts"
 
 /**
- * @since 0.0.6
+ * @since 0.0.7
  */
 export * as RunTimeline from "./RunTimeline.ts"
