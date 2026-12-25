@@ -275,7 +275,10 @@ How the handlers do it:
 - The prompt id is chosen before sending, so a POST whose answer is lost is retried only after
   checking the queue and the history for that id: the workflow is queued once. A caller's own
   prompt id is looked up the same way before the first POST, since ComfyUI queues an id it already
-  has again; a caller that retries with the same id gets the prompt it queued before. `Run` follows
+  has again; a caller that retries with the same id gets the prompt it queued before. Calls at once
+  with one id take turns (`internal/gate.ts`), from the look-up until the post is answered, so the
+  second finds the prompt the first queued; two processes on one ComfyUI cannot, and may still queue
+  it twice. `Run` follows
   that prompt where it is: queued, running, or finished, to how it ended. One that was interrupted
   (as a `Run` that stops early interrupts its own) is queued again under the same id, which
   ComfyUI accepts, and a lost answer to that post is looked up ignoring the earlier run's history
