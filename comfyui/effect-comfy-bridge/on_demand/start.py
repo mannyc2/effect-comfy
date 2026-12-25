@@ -8,8 +8,9 @@ else of it. The effect-comfy library runs it, and has Docker do the same for an
 image.
 
 ComfyUI holds a lock on a file for as long as it runs. The system takes the lock
-away when a process ends, however it ends, so the file never says that something
-runs which does not, and of two programs that start ComfyUI at once one gets to.
+away when it and all that has the lock from it have ended, however they did, so the
+file never says that something runs which does not, and of two programs that start
+ComfyUI at once one gets to.
 
 `run` ends when ComfyUI does, with the end of its log, whichever program started
 it: a caller waits for either that or ComfyUI's first answer. Ending `run` itself
@@ -27,6 +28,7 @@ from collections import deque
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
+from typing import NoReturn
 
 LOG_LINES = 40
 
@@ -70,18 +72,24 @@ def holder(lock: int) -> int | None:
 def alive(process: int) -> bool:
     try:
         os.kill(process, 0)
-    except ProcessLookupError:
+    # The system can give the number to another user's process once ComfyUI ended.
+    except (ProcessLookupError, PermissionError):
         return False
     return True
 
 
 def kill(process: int) -> None:
     """Ends ComfyUI and all it started, which are a group of their own."""
-    with suppress(ProcessLookupError):
+    with suppress(ProcessLookupError, PermissionError):
         os.killpg(process, signal.SIGKILL)
 
 
-def wait(lock: int) -> None:
+def give_up(path: Path) -> NoReturn:
+    """For a program that a custom node started in a group of its own."""
+    sys.exit(f"ComfyUI has ended, but a program that it started goes on and holds {path}. End that program first.")
+
+
+def wait(lock: int, path: Path) -> None:
     """Until ComfyUI has ended.
 
     A program that a custom node started can outlive ComfyUI and have its lock, and
@@ -90,15 +98,19 @@ def wait(lock: int) -> None:
     seen = time.monotonic()
     while taken(lock):
         process = holder(lock)
+        gone = time.monotonic() - seen
         if process is None or alive(process):
             seen = time.monotonic()
-        elif time.monotonic() - seen > PATIENCE_AFTER:
+        elif gone > 2 * PATIENCE_AFTER:
+            give_up(path)
+        elif gone > PATIENCE_AFTER:
             kill(process)
         time.sleep(0.1)
 
 
 def ended(log: Path) -> None:
-    with open(log, errors="replace") as lines:
+    # There is none when nothing was ever started.
+    with suppress(FileNotFoundError), open(log, errors="replace") as lines:
         sys.stdout.write("".join(deque(lines, LOG_LINES)))
 
 
@@ -123,7 +135,7 @@ def run(name: str, folder: str, arguments: list[str]) -> int:
     path, log = files(name)
     with opened(path) as lock:
         if taken(lock):
-            wait(lock)
+            wait(lock, path)
             ended(log)
             return 3
         # Of the ComfyUI before this one.
@@ -163,9 +175,12 @@ def stop(name: str) -> int:
         until = time.monotonic() + PATIENCE
         # Another number is of the next ComfyUI, for a program that waited.
         while taken(lock) and holder(lock) == process:
+            now = time.monotonic()
             if not alive(process):
-                until = min(until, time.monotonic() + PATIENCE_AFTER)
-            if time.monotonic() > until:
+                until = min(until, now + PATIENCE_AFTER)
+                if now > until + PATIENCE_AFTER:
+                    give_up(path)
+            if now > until:
                 kill(process)
             time.sleep(0.1)
     return 0

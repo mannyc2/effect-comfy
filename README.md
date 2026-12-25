@@ -76,8 +76,9 @@ terminal: see [Types from your ComfyUI](./packages/effect-comfy/README.md#types-
 ### ComfyUI on demand
 
 With `COMFY_LOCAL` naming a file that says where ComfyUI is on your computer, a folder or a Docker image, the
-commands start it when they need it. It gives the GPU's memory back 5 minutes after the last prompt and stops
-after 30 minutes without use, and commands and programs that run at once share it.
+commands start it when they need it. It gives the GPU's memory back 5 minutes after the last prompt or call and
+stops after 30 minutes without use, and commands and programs that run at once share it. `COMFYUI_URL` and
+`COMFY_HOST_URL` come first, so unset them.
 
 ```sh
 echo '{"folder": {"path": "/home/me/ComfyUI"}}' > ~/comfy.json

@@ -335,12 +335,14 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
         extra_data: queueing.extraData,
         workflow_metadata: queueing.workflowMetadata
       }
-      // A ComfyUI that ended with the prompt knows nothing of it, and one that a
-      // look-up starts in its place would be given it a second time.
-      const retry = Effect.flatMap(ifRunning(lookUp(promptId, earlier)), (found) =>
-        Option.isSome(found)
-          ? Effect.succeed(found.value)
-          : post(body).pipe(Effect.catchTag("HttpClientError", (error) => requestError(error)))
+      // A ComfyUI that ended with the prompt knows nothing of it, and one that is
+      // started in its place would be given it a second time.
+      const retry = ifRunning(
+        Effect.flatMap(lookUp(promptId, earlier), (found) =>
+          Option.isSome(found)
+            ? Effect.succeed(found.value)
+            : post(body).pipe(Effect.catchTag("HttpClientError", (error) => requestError(error)))
+        )
       )
       return yield* post(body).pipe(
         Effect.catchTag("HttpClientError", (error) => (isOutcomeUnknown(error) ? retry : requestError(error)))
@@ -598,9 +600,10 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
       Stream.unwrap(
         Effect.gen(function* () {
           const { promptId } = watching
-          const subscription = yield* connection.events
+          // A ComfyUI that this started would not have the prompt.
+          const subscription = yield* ifRunning(connection.events)
           yield* drain(subscription)
-          const place = yield* locate(promptId)
+          const place = yield* ifRunning(locate(promptId))
           if (Option.isNone(place)) {
             return yield* new PromptNotFound({ promptId })
           }

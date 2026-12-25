@@ -5,7 +5,9 @@
  */
 import {
   Array,
+  DateTime,
   Deferred,
+  type Duration,
   Effect,
   Fiber,
   FileSystem,
@@ -38,7 +40,8 @@ interface Running {
 interface Container {
   readonly id: string
   readonly running: Running
-  readonly state: "running" | "exited"
+  readonly state: "created" | "running" | "exited"
+  readonly created: DateTime.Utc
   readonly ours: boolean
 }
 
@@ -59,6 +62,10 @@ export interface Machine {
   readonly end: Effect.Effect<void>
   /** Puts a container of the name there that somebody else made. */
   readonly foreign: Effect.Effect<void>
+  /** Puts one there that was made this long ago and is not started. */
+  readonly created: (ago: Duration.Input) => Effect.Effect<void>
+  /** Has Docker make the next containers and fail to start them, as for a port in use. */
+  readonly portInUse: Effect.Effect<void>
   /** Every command line that was run, but for those that only look. */
   readonly commands: Effect.Effect<ReadonlyArray<ReadonlyArray<string>>>
   /** The variables given to the last command. */
@@ -69,7 +76,14 @@ export interface Machine {
 
 const encode = (text: string) => new TextEncoder().encode(`${text}\n`)
 
-const said = (code: number, text: string) => Effect.succeed({ code, text })
+interface Said {
+  readonly code: number
+  readonly text: string
+  /** What it prints as its answer before it fails. */
+  readonly answer?: string
+}
+
+const said = (code: number, text: string) => Effect.succeed<Said>({ code, text })
 
 const respond = (request: HttpClientRequest.HttpClientRequest, status: number, body: unknown) =>
   HttpClientResponse.fromWeb(request, Response.json(body, { status }))
@@ -83,6 +97,7 @@ export const make = Effect.fnUntraced(function* (options?: {
   readonly command?: string | undefined
 }) {
   const then = yield* Ref.make<Serves | "nothing" | number>("on demand")
+  const starts = yield* Ref.make(true)
   const container = yield* Ref.make(Option.none<Container>())
   const byHand = yield* Ref.make(Option.none<Serves>())
   const ids = yield* Ref.make(0)
@@ -99,7 +114,7 @@ export const make = Effect.fnUntraced(function* (options?: {
     )
     const running: Running = { ended, answers, stays: yield* Ref.make(true) }
     const id = `c${yield* Ref.updateAndGet(ids, (count) => count + 1)}`
-    yield* Ref.set(container, Option.some({ id, running, state: "running", ours: true }))
+    yield* Ref.set(container, Option.some({ id, running, state: "running", created: yield* DateTime.now, ours: true }))
     if (Predicate.isNumber(serves)) {
       yield* endWith(serves)
     }
@@ -116,6 +131,8 @@ export const make = Effect.fnUntraced(function* (options?: {
           )
       })
     )
+  const change = (to: Partial<Container>) =>
+    Ref.update(container, (found) => Option.map(found, (one): Container => ({ ...one, ...to })))
   const endOf = ({ ended }: Running) => Effect.andThen(Queue.offer(waits, true), Deferred.await(ended))
   const there = Effect.map(Ref.get(container), (found) => Option.filter(found, ({ state }) => state === "running"))
 
@@ -133,7 +150,8 @@ export const make = Effect.fnUntraced(function* (options?: {
           return yield* said(1, "Error: No such container")
         }
         if (second === "inspect") {
-          return yield* said(0, `${found.value.id} ${found.value.state} ${found.value.ours ? "ours" : ""}`)
+          const { created, id, ours, state } = found.value
+          return yield* said(0, `${id} ${state} ${ours ? "ours" : ""} "${DateTime.formatIso(created)}"`)
         }
         if (!Array.contains(args, found.value.id)) {
           return yield* said(1, "Error: No such container")
@@ -148,8 +166,14 @@ export const make = Effect.fnUntraced(function* (options?: {
             'Conflict. The container name "/effect-comfy-8188" is already in use by container "a1".'
           )
         }
+        if (!(yield* Ref.get(starts))) {
+          yield* begin("nothing")
+          yield* change({ state: "created" })
+          const id = Option.match(yield* Ref.get(container), { onNone: () => "", onSome: (one) => one.id })
+          return { code: 125, answer: id, text: "Bind for 127.0.0.1:8188 failed: port is already allocated" }
+        }
         yield* begin(yield* Ref.get(then))
-        return yield* said(0, "a1b2c3")
+        return yield* said(0, Option.match(yield* Ref.get(container), { onNone: () => "", onSome: ({ id }) => id }))
       }
       case "wait": {
         return Option.isNone(found)
@@ -204,7 +228,9 @@ export const make = Effect.fnUntraced(function* (options?: {
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         stdin: Sink.drain,
-        stdout: Stream.fromEffect(Effect.map(answer, ({ code, text }) => encode(code === 0 ? text : ""))),
+        stdout: Stream.fromEffect(
+          Effect.map(answer, ({ answer: before = "", code, text }) => encode(code === 0 ? text : before))
+        ),
         // Docker warns of a setting it cannot read, and goes on.
         stderr: Stream.fromEffect(Effect.map(answer, ({ code, text }) => encode(code === 0 ? "WARNING: a" : text))),
         all: Stream.fromEffect(Effect.map(answer, ({ text }) => encode(text))),
@@ -254,12 +280,13 @@ export const make = Effect.fnUntraced(function* (options?: {
       Option.match(one, { onNone: () => Effect.void, onSome: ({ running }) => Ref.set(running.stays, false) })
     ),
     end: endWith(0),
-    foreign: Effect.andThen(
-      begin("nothing"),
-      Ref.update(container, (found) =>
-        Option.map(found, (one): Container => ({ ...one, ours: false, state: "exited" }))
-      )
-    ),
+    foreign: Effect.andThen(begin("nothing"), change({ ours: false, state: "exited" })),
+    created: (ago) =>
+      Effect.gen(function* () {
+        yield* begin("nothing")
+        yield* change({ state: "created", created: DateTime.subtractDuration(yield* DateTime.now, ago) })
+      }),
+    portInUse: Ref.set(starts, false),
     commands: Ref.get(commands),
     env: Ref.get(env),
     greetings: Ref.get(greetings)

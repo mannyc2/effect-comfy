@@ -109,6 +109,26 @@ def test_what_outlives_comfyui_does_not_keep_its_place(starter):
     assert time.monotonic() - before < 5
 
 
+def test_what_outlives_comfyui_in_a_group_of_its_own_is_named_and_left_alone(starter):
+    other = starter.folder / "other"
+    lines = f"import os\nif os.fork() == 0:\n    os.setsid()\n    open({str(other)!r}, 'w').write(str(os.getpid()))\n"
+    (starter.folder / "main.py").write_text(lines + MAIN)
+    starter.run().stdout.close()
+    comfyui = starter.started()
+    starter.until(lambda: other.exists() and other.read_text())
+    try:
+        os.kill(comfyui, signal.SIGKILL)
+        starter.until(lambda: not alive(comfyui))
+        waiting = starter.run(stderr=subprocess.STDOUT)
+        assert starter.stop() == 1
+        said, _ = waiting.communicate(timeout=20)
+        assert waiting.returncode == 1
+        assert f"holds {starter.lock}" in said
+        assert alive(int(other.read_text()))
+    finally:
+        os.kill(int(other.read_text()), signal.SIGKILL)
+
+
 def test_comfyui_goes_on_when_the_starter_is_killed(starter):
     running = starter.run("--port", "8188")
     comfyui = starter.started()

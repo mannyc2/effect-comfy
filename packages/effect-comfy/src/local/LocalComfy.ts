@@ -10,8 +10,8 @@
  * models loaded. Programs that use the same port share one ComfyUI, also when
  * they start at the same time.
  *
- * **It takes care of itself.** After `unloadAfter` without a prompt it takes the
- * models out of the memory, which gives the GPU back. After `stopAfter` in which
+ * **It takes care of itself.** After `unloadAfter` without a prompt or a call it
+ * takes the models out of the memory, which gives the GPU back. After `stopAfter` in which
  * nothing ran and nobody was connected, it stops. ComfyUI's editor is connected
  * while it is open in a browser, a `NodeSession` while it is open, and a program
  * while it runs a workflow or listens to ComfyUI, and for a minute after. The
@@ -51,7 +51,7 @@ export interface Options {
    * on this computer reach it.
    */
   readonly port?: number | undefined
-  /** How long after the last prompt the models leave the memory. Defaults to 5 minutes. */
+  /** How long after the last prompt or call the models leave the memory. Defaults to 5 minutes. */
   readonly unloadAfter?: Duration.Input | undefined
   /** How long after its last use ComfyUI stops. Defaults to 30 minutes. */
   readonly stopAfter?: Duration.Input | undefined
@@ -207,7 +207,7 @@ export const start: (
     if (Option.isSome(found)) {
       // Somebody else's, unless a program that started one without the add-on was
       // ended before it could see that. Nothing would stop that one.
-      const isLeftOver = !found.value.onDemand && (yield* Effect.orElseSucceed(engine.stop, () => false))
+      const isLeftOver = !found.value.onDemand && (yield* inTime(Effect.orElseSucceed(engine.stop, () => false)))
       return isLeftOver ? yield* failed("WithoutAddOn") : false
     }
 
@@ -255,10 +255,10 @@ const standsFor = (self: LocalComfy) =>
  * when it has not started yet, or has stopped since. For a program that goes on
  * for long and may not need ComfyUI, such as a server.
  *
- * What only follows ComfyUI does not start it: the checks on a prompt or the
- * queue after the first, a session's calls once it is open, a host's `/readyz`,
- * and the calls you mark with `ComfyClient.ifRunning`. They fail while it is
- * stopped, as with any other ComfyUI.
+ * What is only about the ComfyUI that runs does not start one: `WatchPrompt`, the
+ * checks on the queue after the first, a session's calls once it is open, a host's
+ * `/readyz`, and the calls you mark with `ComfyClient.ifRunning`. They fail while
+ * it is stopped, as with any other ComfyUI.
  *
  * A call waits while ComfyUI starts. When it cannot start, the call fails as it
  * does when ComfyUI cannot be reached, and the reason is logged. `start` fails
