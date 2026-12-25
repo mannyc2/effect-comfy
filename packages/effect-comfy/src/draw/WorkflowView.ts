@@ -628,8 +628,9 @@ export const makePart = Effect.fnUntraced(function* (
   specs: Readonly<Record<string, NodeSpec.NodeSpec>>,
   names: ReadonlyArray<string>
 ): Effect.fn.Return<WorkflowView, UnknownName> {
-  const part = yield* partOf(yield* make(editor, specs), names)
-  return yield* make(EditorWorkflow.pick(editor, part), specs)
+  const whole = yield* make(editor, specs)
+  const picked = yield* make(EditorWorkflow.pick(editor, yield* partOf(whole, names)), specs)
+  return { ...picked, nodes: Secrets.markedAsIn(whole.nodes, picked.nodes) }
 })
 
 // The ids LiteGraph gives the two panels beside what is in a subgraph.
@@ -969,7 +970,8 @@ const secretsShown = ({ inside, nodes }: WorkflowView): ReadonlyArray<Secret> =>
  * subgraphs too. ComfyUI saves these as any other value and shows them, so they
  * are in the file of the workflow, in that of a drawing with it, and often to be
  * seen in the picture. It goes by what a widget is called, or the input that a node
- * gives its only text to, so it can miss one.
+ * gives its only text to, so it can miss one. Give it the whole workflow, also for a
+ * drawing of a part: that has no link to an input outside it.
  *
  * **Example** (Finding a key before sharing a picture)
  *

@@ -23,6 +23,13 @@ const hasText = ({ kind }: Widget): boolean =>
     WidgetKind.$is("Markdown")(kind)) &&
   String.isNonEmpty(String.trim(kind.text))
 
+const mark = (widget: Widget, isSecret: (widget: Widget) => boolean): Widget =>
+  WidgetKind.$is("Rows")(widget.kind)
+    ? { ...widget, kind: WidgetKind.Rows({ widgets: Array.map(widget.kind.widgets, (each) => mark(each, isSecret)) }) }
+    : isSecret(widget)
+      ? { ...widget, secret: true }
+      : widget
+
 /**
  * The nodes with each widget marked that holds a key or a password. A node that has
  * one text and gives it to an input for a key, as a primitive does, holds that key.
@@ -40,20 +47,11 @@ export const marked = (nodes: ReadonlyArray<Node>, links: ReadonlyArray<Link>): 
       ({ from }) => from.nodeId
     )
   )
-  const mark = (widget: Widget, isKey: boolean): Widget => {
-    if (WidgetKind.$is("Rows")(widget.kind)) {
-      return {
-        ...widget,
-        kind: WidgetKind.Rows({ widgets: Array.map(widget.kind.widgets, (each) => mark(each, isKey)) })
-      }
-    }
-    return hasText(widget) && (isKey || isSecretName(widget.name) || isSecretName(widget.label))
-      ? { ...widget, secret: true }
-      : widget
-  }
   return Array.map(nodes, (node) => {
     const isKey = feeding.has(node.id) && Array.countBy(node.widgets, (widget) => hasText(widget)) === 1
-    return { ...node, widgets: Array.map(node.widgets, (widget) => mark(widget, isKey)) }
+    const isSecret = (widget: Widget) =>
+      hasText(widget) && (isKey || isSecretName(widget.name) || isSecretName(widget.label))
+    return { ...node, widgets: Array.map(node.widgets, (widget) => mark(widget, (each) => isSecret(each))) }
   })
 }
 
@@ -63,3 +61,20 @@ export const secretsOf = (widgets: ReadonlyArray<Widget>): ReadonlyArray<Widget>
     Array.flatMap(widgets, (widget) => (WidgetKind.$is("Rows")(widget.kind) ? widget.kind.widgets : [widget])),
     ({ secret }) => Predicate.isNotUndefined(secret) && secret
   )
+
+/**
+ * Part of these nodes, with what is marked in the whole marked in them too. The link
+ * that told of a key can go to a node that is not in the part.
+ */
+export const markedAsIn = (whole: ReadonlyArray<Node>, part: ReadonlyArray<Node>): ReadonlyArray<Node> => {
+  const secrets = new Map(
+    Array.map(whole, ({ id, widgets }) => [id, Array.map(secretsOf(widgets), ({ name }) => name)] as const)
+  )
+  return Array.map(part, (node) => {
+    const names = secrets.get(node.id) ?? []
+    return {
+      ...node,
+      widgets: Array.map(node.widgets, (widget) => mark(widget, ({ name }) => Array.contains(names, name)))
+    }
+  })
+}

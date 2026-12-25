@@ -65,6 +65,9 @@ describe("WorkflowView.secrets", () => {
       assert.deepStrictEqual(yield* WorkflowView.secrets(editor, {}), [{ nodeId: "2", name: "value" }])
       const { nodes } = yield* WorkflowView.make(editor, {})
       assert.deepStrictEqual(Array.getSomes(Array.map(nodes, (node) => gistOf(node))), [])
+      // Without the node that it is for, too.
+      const part = yield* WorkflowView.makePart(editor, {}, ["2"])
+      assert.deepStrictEqual(Array.getSomes(Array.map(part.nodes, (node) => gistOf(node))), [])
     })
   )
 })

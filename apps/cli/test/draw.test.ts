@@ -673,6 +673,33 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
     })
   )
 
+  it.effect("warns of a key that a drawn node holds for one that is not drawn", () =>
+    Effect.gen(function* () {
+      const file = yield* writeFiles({
+        "held.json": {
+          nodes: [
+            { id: 2, type: "PrimitiveNode", outputs: [{ name: "STRING", links: [1] }], widgets_values: ["sk-12345"] },
+            { id: 7, type: "AskModel", inputs: [{ name: "api_key", widget: { name: "api_key" }, link: 1 }] },
+            {
+              id: 8,
+              type: "AskModel",
+              inputs: [{ name: "token", widget: { name: "token" } }],
+              widgets_values: ["sk-6"]
+            }
+          ],
+          links: [[1, 2, 0, 7, 0, "STRING"]]
+        }
+      })
+      const told = "Node 2 has a value for value. Look whether it is a key before you share this."
+      const warned = Effect.map(stderr, (lines) => Array.filter(lines, (line) => String.includes(line, "is a key")))
+      yield* draw([file("held.json"), "--out", file("a.svg"), "--only", "2", "--look", "overview"])
+      assert.deepStrictEqual(yield* warned, [told])
+      assert.notInclude(yield* readText(file("a.svg")), ">sk-12345<")
+      yield* draw([file("held.json"), "--out", file("a.svg"), "--only", "2", "--no-embed"])
+      assert.deepStrictEqual(yield* warned, [told, told])
+    })
+  )
+
   it.effect("draws the nodes alone, and a PNG as many times its size as asked", () =>
     Effect.gen(function* () {
       const file = yield* writeFiles({ "sampler.json": Samples.txt2imgEditor })
