@@ -312,9 +312,11 @@ How the handlers do it:
   the first such check. Events that come after do not reset it, so a proxy that passes the socket
   but fails every request still fails the stream, and a check gets only the time left, so one
   ComfyUI holds open without answering fails it too. Time is read from the monotonic clock, so a
-  change of the wall clock moves no deadline. The stream then fails with that check's
-  `ComfyRequestError`, so a caller can retry, give up or report it; any other failed check fails
-  the stream at once.
+  change of the wall clock moves no deadline. That clock may go on while a laptop sleeps or a
+  browser freezes the tab, so a check that comes, or ends, more than `checkAfter` late starts the
+  count again: a run is never given up without asking ComfyUI once more. The stream then fails
+  with that check's `ComfyRequestError`, so a caller can retry, give up or report it; any other
+  failed check fails the stream at once.
 - Binary previews of type 1 carry no prompt id, so no `Run` emits them; type 4 previews carry it.
 
 What each surface does with `Run`, with no extra code beyond the generic adapters: the CLI prints

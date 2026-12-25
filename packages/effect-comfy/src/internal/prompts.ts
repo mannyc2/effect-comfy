@@ -29,7 +29,8 @@
  * queue without reaching the history fails the stream with `PromptNotFound`.
  * A check ComfyUI does not answer (or answers that it cannot yet) is let go
  * until ComfyUI has gone `unreachableAfter` without answering; the stream then
- * fails with that check's error.
+ * fails with that check's error. Time in which the program stood still does not
+ * count, so a run outlives a laptop's sleep.
  *
  * When a `run` stream stops before its prompt ends (interrupted, taken from,
  * or failed), the prompt is taken off the queue, or interrupted if it already
@@ -396,6 +397,10 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
         Effect.ignore({ log: "Warn", message: `Could not cancel the prompt ${promptId}` })
       )
 
+    // Later than a busy machine explains.
+    const isLate = (time: Duration.Duration, due: Duration.Duration) =>
+      Duration.isGreaterThan(Duration.subtract(time, due), checkAfter)
+
     // The checks of one stream. A check ComfyUI does not answer, or answers
     // that it cannot yet, gives `unanswered`, until ComfyUI has gone
     // `unreachableAfter` without being heard from (an event or an answered
@@ -403,20 +408,38 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
     // events no longer count, so a proxy that passes the socket but fails
     // every request still fails the stream. A check gets only the time left,
     // so one that is never answered fails it too.
+    //
+    // Only time in which ComfyUI is asked counts. When the program stands still
+    // (a laptop sleeps, a browser freezes the tab), nobody asks, though its
+    // clock may go on. Nor does anyone while the prompt's own events put the
+    // next check off. ComfyUI may have been there all along, so it is asked
+    // again after either, and has `unreachableAfter` anew to answer.
     const makeChecks = Effect.gen(function* () {
       const heard = yield* Ref.make(yield* now)
       // Since when ComfyUI has gone unheard, counted from before the first
-      // check that failed, and that check's error.
+      // check that failed, and when and how the last one did.
       const failing = yield* Ref.make(
-        Option.none<{ readonly since: Duration.Duration; readonly error: ComfyRequestError }>()
+        Option.none<{
+          readonly since: Duration.Duration
+          readonly at: Duration.Duration
+          readonly error: ComfyRequestError
+        }>()
       )
       const hear = Effect.flatMap(now, (time) => Ref.set(heard, time))
       const attempt = Effect.fnUntraced(function* <A, E>(check: Effect.Effect<A, E>, unanswered: A) {
-        const failed = yield* Ref.get(failing)
-        const since = Option.isSome(failed) ? failed.value.since : yield* Ref.get(heard)
-        const left = Duration.subtract(Duration.sum(since, unreachableAfter), yield* now)
-        if (!Duration.isPositive(left)) {
-          return yield* Option.isSome(failed) ? failed.value.error : unreachable()
+        const started = yield* now
+        const lastHeard = yield* Ref.get(heard)
+        const failed = Option.filter(
+          yield* Ref.get(failing),
+          ({ at }) => !isLate(started, Duration.sum(at, checkAfter))
+        )
+        const since = Option.match(failed, {
+          onNone: () => Duration.max(lastHeard, Duration.subtract(started, checkAfter)),
+          onSome: (last) => last.since
+        })
+        const left = Duration.subtract(Duration.sum(since, unreachableAfter), started)
+        if (Option.isSome(failed) && !Duration.isPositive(left)) {
+          return yield* failed.value.error
         }
         const result = yield* Effect.result(
           Effect.timeoutOrElse(ifRunning(check), { duration: left, orElse: () => Effect.fail(unreachable()) })
@@ -427,10 +450,14 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
           return result.success
         }
         const error = result.failure
-        if (!isUnanswered(error) || !Duration.isLessThan(Duration.subtract(yield* now, since), unreachableAfter)) {
+        const at = yield* now
+        // The program stood still while it waited, so an answer could not reach it.
+        const stoodStill = isLate(at, Duration.sum(started, left))
+        const isOver = !stoodStill && !Duration.isLessThan(Duration.subtract(at, since), unreachableAfter)
+        if (!isUnanswered(error) || isOver) {
           return yield* Effect.fail(error)
         }
-        yield* Ref.set(failing, Option.some({ since, error }))
+        yield* Ref.set(failing, Option.some({ since: stoodStill ? at : since, at, error }))
         return unanswered
       })
       return { hear, attempt }

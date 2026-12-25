@@ -121,11 +121,13 @@ export interface Options {
    * `ComfyRequestError`. It counts from when ComfyUI was last heard from (an
    * event or an answered check) before the first unanswered check; events
    * that come after do not stop it, and a check that gets no answer is given
-   * only the time left. A `Run` whose caller can find its prompt again (by the
-   * caller's prompt id, or the one `Queued` reported) leaves the prompt on
-   * the server, for a `Run` with that id to follow to its end. A check that
-   * fails for good, such as with `InvalidAnswer`, fails the stream at once.
-   * Defaults to 30 seconds; it must be a finite duration longer than zero.
+   * only the time left. It counts anew after a time in which nothing was
+   * asked, as when a laptop slept or a browser froze the tab. A `Run` whose
+   * caller can find its prompt again (by the caller's prompt id, or the one
+   * `Queued` reported) leaves the prompt on the server, for a `Run` with that
+   * id to follow to its end. A check that fails for good, such as with
+   * `InvalidAnswer`, fails the stream at once. Defaults to 30 seconds; it must
+   * be a finite duration longer than zero.
    */
   readonly unreachableAfter?: Duration.Input | undefined
   /**
