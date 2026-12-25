@@ -1036,6 +1036,13 @@ export const DescribeTemplate = Rpc.make("DescribeTemplate", {
  * `extraData.extra_pnginfo` to choose what goes into the files instead, `{}` for
  * nothing beside the prompt. A workflow that cannot hold the values is left out.
  *
+ * With `withWorkflow`, the `Queued` event carries the workflow as it was
+ * queued: converted, with the values set, the seeds drawn and the names
+ * ComfyUI gave the uploads. It is there only when this call queued the prompt,
+ * not when it found one under its `promptId`. A group of your own that serves
+ * `RunTemplate` to callers who must not read a saved workflow has to refuse
+ * it, as it has to leave out `GetWorkflow`, `GetJob` and `DescribeTemplate`.
+ *
  * @since 0.0.0
  * @category rpcs
  */
@@ -1053,6 +1060,9 @@ export const RunTemplate = Rpc.make("RunTemplate", {
     }),
     outputs: Schema.optional(Schema.Array(Schema.String)).annotate({
       description: "Run only these output nodes (by id or title) and what they depend on"
+    }),
+    withWorkflow: Schema.optional(Schema.Boolean).annotate({
+      description: "Send the workflow as it was queued, in the API format, with the Queued event"
     }),
     ...queueing
   },

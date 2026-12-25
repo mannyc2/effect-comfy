@@ -368,6 +368,7 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | 
             front: payload.front,
             promptId: payload.promptId,
             previews: payload.previews,
+            withWorkflow: payload.withWorkflow,
             outputs,
             queueNumber: payload.queueNumber,
             workflowMetadata: payload.workflowMetadata

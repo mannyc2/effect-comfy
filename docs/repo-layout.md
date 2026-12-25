@@ -1,7 +1,7 @@
 # Repository layout: following Effect's conventions, and an apps/packages split
 
 Status: the move into `packages/effect-comfy` and the workspace tooling are done (PR #3), and
-`apps/cli` (the `comfy` command, published as `effect-comfy-cli`) is the first app. The library is split into nine
+`apps/cli` (the `comfy` command, published as `effect-comfy-cli`) is the first app. The library is split into ten
 entry points (see "The library's entry points" below); the second published package comes with its
 milestone. Answers "are we following Effect's folder conventions, and how should we split apps
 and packages?"
@@ -112,6 +112,7 @@ packages/
       draw/index.ts       "effect-comfy/draw": WorkflowView, WorkflowImage, Look, Theme, Frame and Fonts
       pool/index.ts       "effect-comfy/pool": in-process ComfyBackends, ComfyPool, ComfyRouter, PromptDirectory, PoolRouting, PoolAffinity, PoolLifecycle
       host/index.ts       "effect-comfy/host": multi-backend MultiHost, ClusterRpcs, ClusterClient, HostObservability
+      records/index.ts    "effect-comfy/records": RunRecord, RunRecorder, RunRecords, RunDiff and RunTimeline
       cli/index.ts        "effect-comfy/cli": RpcCli
       mcp/index.ts        "effect-comfy/mcp": RpcMcp and TemplateTools
       eval/index.ts       "effect-comfy/eval": Eval, Step, Scorer, Compare, ComfyEval (not published yet)
@@ -209,7 +210,7 @@ Left for later, each with the work that needs it:
 Effect splits `effect` by area (`effect/rpc`, `effect/cli`, `effect/http`, `effect/testing`), each a
 folder with an `index.ts` barrel. One root barrel for a library with three audiences (client
 code, workflow tooling, tests) made every user see every module, and let anything import
-anything. The library now has nine entry points, chosen by what each one needs:
+anything. The library now has ten entry points, chosen by what each one needs:
 
 | Entry point             | Modules                                                                                                                                                                                                                                                                    | Needs                                                                   |
 | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
@@ -219,6 +220,7 @@ anything. The library now has nine entry points, chosen by what each one needs:
 | `effect-comfy/draw`     | `Fonts`, `Frame`, `Look`, `Theme`, `WorkflowImage`, `WorkflowView`                                                                                                                                                                                                         | `workflow`; effect-diagram and resvg, optional peers                    |
 | `effect-comfy/pool`     | `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PoolAffinity`, `PoolError`, `PoolHooks`, `PoolLifecycle`, `PoolRouting`, `PoolSchema`, `PromptDirectory`                                                                                                                     | the client, `workflow`                                                  |
 | `effect-comfy/host`     | `ClusterClient`, `ClusterRpcs`, `HostGuards`, `HostObservability`, `HostSchema`, `MultiHost`                                                                                                                                                                               | the client, `pool`, `workflow`                                          |
+| `effect-comfy/records`  | `RunRecord`, `RunRecorder`, `RunRecords`, `RunDiff`, `RunTimeline`                                                                                                                                                                                                         | the client, `workflow`; a `FileSystem`                                  |
 | `effect-comfy/cli`      | `RpcCli`                                                                                                                                                                                                                                                                   | `effect/cli`, any `RpcGroup`                                            |
 | `effect-comfy/mcp`      | `RpcMcp`, `TemplateTools`                                                                                                                                                                                                                                                  | `effect/ai`; the client for `TemplateTools`                             |
 | `effect-comfy/eval`     | `Artifact`, `ComfyEval`, `Compare`, `Eval`, `EvalError`, `Report`, `Scorer`, `Step` (not published yet)                                                                                                                                                                    | `effect/ai`; the client and `workflow` for `ComfyEval`                  |
@@ -233,7 +235,7 @@ anything. The library now has nine entry points, chosen by what each one needs:
   `workflow` and those helpers (`internal/validation.ts` is the check `Graph.validate` and
   `ComfyPreflight` share, and `internal/fileList.ts` says for them and for codegen which choices are
   files), `draw` only `workflow` and those helpers too, `pool` the client and
-  `workflow`, and `host`, `cli` and `mcp` sit on top (`RpcCli` and `RpcMcp` take any `RpcGroup`;
+  `workflow`, `records` too, and `host`, `cli` and `mcp` sit on top (`RpcCli` and `RpcMcp` take any `RpcGroup`;
   `TemplateTools` and `host` use the client). `eval` sits on top too: only its `ComfyEval.ts` uses the
   client and `workflow`, and the rest of it nothing outside its folder, by path or by the package's name.
   Nothing in `src/` imports `eval`, `testing` included, since it is not published. Nothing in `src/` imports `testing`, except JSDoc examples:
@@ -410,10 +412,20 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `test/ImageInfo.test.ts`, then drop the export line in `src/index.ts`, the test "the image ComfyUI
   saved has the size its EmptyImage made" and its import in `test/recorded/Recorded.test.ts`, the
   paragraph in the package README and the `ImageInfo` line in `docs/effect-audit.md`'s `Bytes` row.
+- **Run records (`effect-comfy/records`: `RunRecord`, `RunRecorder`, `RunRecords`, `RunDiff`, `RunTimeline`).** Delete
+  `packages/effect-comfy/src/records/`, `packages/effect-comfy/test/records/`,
+  `packages/effect-comfy/test/fixtures/records/`, `packages/effect-comfy/test/recorded/RecordSettings.test.ts`,
+  `apps/cli/test/records.test.ts`, `apps/cli/test/trace.test.ts`, `apps/cli/test/recording.ts`,
+  `apps/cli/src/commands/trace.ts`, `apps/cli/src/internal/traceText.ts` and `docs/run-records.md`. Then drop the `./records` entry from the
+  package's `exports`; the `src/records/**` override and the `**/records/**` groups in `.oxlintrc.json`; the
+  `records` option in `apps/cli/src/Cli.ts` and `main.ts`; in `apps/cli/src/commands/run.ts` the `--record`
+  flag, `sourceOf`, `destination`, `asPrinted` and `recorded`, with `comfyRecord` in `internal/config.ts`; and
+  the sections on records in the READMEs. `RunTemplate`'s `withWorkflow` can stay: it is the client's own.
+  `src/internal/steps.ts` stays for `ComfyTrace`.
 - **Run tracing (`ComfyTrace`).** Delete `packages/effect-comfy/src/ComfyTrace.ts` and
   `packages/effect-comfy/test/ComfyTrace.test.ts`, drop its line in `src/index.ts` and its mention
   in `ComfyHandlers`' module doc, the README and `docs/effect-audit.md`. `src/internal/workflowNode.ts`
-  and `src/internal/runningNodes.ts` stay for `PromptState`, and the handlers' own span attributes
+  and `src/internal/runningNodes.ts` stay for `PromptState`, `src/internal/steps.ts` for the run records, and the handlers' own span attributes
   stay, since `RpcServer` makes those spans.
 - **The Effect UI spike (`packages/console-data`, `apps/console`, `apps/tui`, `apps/native`).**
   All four are private and nothing in `packages/effect-comfy` or `apps/cli` imports them. Delete

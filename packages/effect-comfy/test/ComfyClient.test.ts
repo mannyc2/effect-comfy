@@ -3021,6 +3021,24 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("reports the workflow it queued when asked to", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const payload = {
+        source: inline(upscale),
+        uploads: { "Photo.image": { filename: "new.png", bytes: new Uint8Array([1, 2, 3]) } }
+      }
+      const queued = (withWorkflow: boolean | undefined) =>
+        Effect.map(Stream.runCollect(comfy("RunTemplate", { ...payload, withWorkflow })), (events) =>
+          Array.filter(events, (event) => ComfySchema.RunEvent.guards.Queued(event))
+        )
+      const [reported] = yield* queued(true)
+      assert.deepStrictEqual(reported?.workflow, (yield* lastPrompt).prompt)
+      const [silent] = yield* queued(undefined)
+      assert.isFalse(Predicate.hasProperty(silent, "workflow"))
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("runs a workflow whose image the server lacks when a file is uploaded for it", () =>
     Effect.gen(function* () {
       const comfy = yield* client

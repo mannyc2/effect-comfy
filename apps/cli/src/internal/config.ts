@@ -115,6 +115,18 @@ export const comfyEndpoint = Config.all({
   user: Config.option(Config.String("COMFYUI_USER"))
 })
 
+/**
+ * `COMFY_RECORD`: whether `comfy run` keeps a record of each run, which it
+ * does when this is unset. A value that is not understood turns it off: it was
+ * set for a reason, and a run is not to fail over its record.
+ */
+export const comfyRecord = Config.map(Config.option(Config.String("COMFY_RECORD")), (value) =>
+  Option.match(
+    Option.filter(value, (text) => !String.isEmpty(text)),
+    { onNone: () => true, onSome: (text) => /^(?:true|yes|on|1)$/i.test(text) }
+  )
+)
+
 /** `COMFY_HOST_URL`: optional WebSocket URL of a `comfy serve` host. */
 export const hostUrl = Config.option(Config.schema(WsUrl, "COMFY_HOST_URL"))
 

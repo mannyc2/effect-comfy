@@ -10,8 +10,14 @@ npm install --global effect-comfy-cli
 comfy --help
 comfy run workflow.json --out ./images   # a workflow saved or exported from ComfyUI
 comfy draw workflow.json                 # a picture of a workflow to share, as the editor shows it
+comfy trace show                         # how the last run went: each node's time, or why it failed
 comfy mcp                                # MCP tools over stdio
 ```
+
+`comfy run` keeps a record of each run on your computer, with its settings, model names and timings but
+not its prompts. `comfy trace` lists them, sums one up, compares two, shows what a run in progress does, and
+exports one as a timeline for [Perfetto](https://ui.perfetto.dev). `--no-record` leaves none, and `COMFY_RECORD=false` turns them off for good
+([what is in one](https://github.com/mannyc2/effect-comfy/blob/main/docs/run-records.md)).
 
 `COMFYUI_URL` (default `http://127.0.0.1:8188`) picks the ComfyUI server. Every command and
 setting is described in the

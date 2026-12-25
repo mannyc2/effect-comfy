@@ -714,6 +714,12 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `PromptState` (`internal/runningNodes.ts`), so a node's spans add up to its `nodeMs`: one for each
   turn of a loop, and one over the whole loop for the node that starts it. A failure or interruption
   ends the open spans with it. It wraps any stream of `RunEvent` (`ComfyClient`, a pool, a remote host).
+- `src/records/` (`effect-comfy/records`): a file for each run, that says how it went. `RunRecorder.record` is
+  an opt-in stream combinator like `ComfyTrace.run`. It reads events the same way (`internal/runningNodes.ts`,
+  `internal/steps.ts`) and hands each one to a detached fiber that folds and writes, so a slow disk never holds
+  up the run. What may be written is decided in one file, `internal/hiding.ts`. `RunRecords` keeps the files:
+  each is written whole and renamed, so runs at the same time need no lock. `docs/run-records.md` says what is
+  shown, where the files are and how to change the format.
 - `src/ComfyClient.ts`, `src/ComfyHost.ts`: the client's layers (`layer`, `layerFromConnection`,
   `layerReplacing`, `layerRemote`, and `layerRemoteHttp`) and the host. Both `ComfyHost.layer` and remote clients
   accept an optional `serialization` layer (default `RpcSerialization.layerJson` for WebSocket,

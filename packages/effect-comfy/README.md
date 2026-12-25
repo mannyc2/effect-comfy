@@ -158,6 +158,26 @@ export them:
 const traced = comfy("Run", { workflow }).pipe(ComfyTrace.run({ workflow }))
 ```
 
+`RunRecorder.record` (from `effect-comfy/records`) writes how a run went to a file as it goes, in the
+folder where `comfy run` keeps its own: settings and model names, timings, what was cached, and how it
+ended. Prompts and any other text that may not be a setting are hidden
+([what is shown](https://github.com/mannyc2/effect-comfy/blob/main/docs/run-records.md)). Nothing is
+recorded without it, and a record that cannot be written changes nothing about the run. `RunRecords` reads
+the records, `RunDiff.compare` compares two, and `RunTimeline.trace` makes one into a timeline that
+[Perfetto](https://ui.perfetto.dev) opens, as `comfy trace` does:
+
+```ts
+import { RunRecord, RunRecorder, RunRecords } from "effect-comfy/records"
+
+const recorded = comfy("Run", { workflow }).pipe(RunRecorder.record({ workflow, comfy }))
+
+const stepsPerSecond = Effect.gen(function* () {
+  const records = yield* RunRecords.RunRecords
+  const last = yield* records.find("last")
+  return Record.map(last.nodes, (node) => RunRecord.stepsPerSecond(node))
+}).pipe(Effect.provide(RunRecords.layer))
+```
+
 Every procedure fails with `ComfyRequestError` when ComfyUI cannot be reached or answers badly.
 Its `reason` says which (`ComfyUnreachable`, `ErrorStatus` or `InvalidAnswer`), and no message
 names ComfyUI's address. Recover from one with `Effect.catchReason`:
@@ -579,6 +599,7 @@ What is not in the picture:
 | `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                                                                                             |
 | `effect-comfy/draw`     | A workflow as a picture: `WorkflowView`, `WorkflowImage`, `Look`, `Theme`, `Frame` and `Fonts`, with the packages named under [Drawing a workflow](#drawing-a-workflow)                                   |
 | `effect-comfy/graph`    | `Graph` (the typed builder), `NodeCodegen` (what `comfy codegen` writes), `ModelCodegen` (what `comfy models` writes) and `GraphCodegen` (what `comfy to-ts` writes)                                      |
+| `effect-comfy/records`  | A file for each run that says how it went: `RunRecorder` writes them, `RunRecords` keeps and finds them, `RunRecord` is the format, `RunDiff` compares two, and `RunTimeline` exports one                 |
 | `effect-comfy/cli`      | `RpcCli`: any `RpcGroup` as command-line subcommands                                                                                                                                                      |
 | `effect-comfy/mcp`      | `RpcMcp` and `TemplateTools`: any `RpcGroup`, and workflows, as MCP tools                                                                                                                                 |
 | `effect-comfy/testing`  | `FakeComfy`, a fake ComfyUI to test against, on your server or in memory, `Samples`, the data it serves, `DryRun`, your code run without a GPU, and `Cassette`, a ComfyUI's answers recorded and replayed |
@@ -615,6 +636,9 @@ Each promise a caller relies on, and the tests that check it. A row without a te
 | A picture of a workflow, PNG or SVG, holds that workflow as its file has it, and none with `embed: false`                                             | [WorkflowImage.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/draw/WorkflowImage.test.ts)                                                                                                                                   |
 | An SVG of a workflow is sound XML that loads no other file, whatever the workflow has for text                                                        | [WorkflowImage.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/draw/WorkflowImage.test.ts)                                                                                                                                   |
 | Every prompt a recorded ComfyUI ran passes `Graph.validate` and `ComfyPreflight`, and each one it refused fails with what ComfyUI refused             | [Graph.validate.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/graph/Graph.validate.test.ts), [ComfyPreflight.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyPreflight.test.ts) |
+| No text someone wrote is in a run's record, wherever it came from: a prompt, a title, a file's name, an error, a custom node's input                  | [Privacy.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/records/Privacy.test.ts)                                                                                                                                            |
+| Recording a run never fails it, changes what it emits or holds it up by more than about a second                                                      | [RunRecorder.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/records/RunRecorder.test.ts)                                                                                                                                    |
+| A run whose program is killed leaves a record of how far it got, and runs at the same time damage no record                                           | [RunRecorder.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/records/RunRecorder.test.ts), [RunRecords.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/records/RunRecords.test.ts)     |
 
 ## Examples
 
