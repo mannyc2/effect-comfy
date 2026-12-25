@@ -1299,8 +1299,9 @@ have, without a server.
   ComfyUI's partner nodes, which cost money, and `localOnly` leaves them out.
 - **In a pool,** the first backend that has the class, and the input or output asked for, answers from its
   own classes alone, since a prompt runs on one backend.
-- **What it weighs:** 121 KB of JavaScript, 27 KB compressed, in every bundle with `ComfyClient`, also one
-  that only calls a host. One with the contract alone (`ComfyRpcs`) has none of the counts.
+- **What it weighs:** 121 KB of JavaScript, 27 KB compressed, in a bundle that calls ComfyUI itself
+  (`ComfyClient.layer`) or serves a host. A page that only calls a host (`ComfyClient.layerRemote`), and one
+  with the contract alone (`ComfyRpcs`), have none of the counts.
 
 It was tried on the links of real workflows: given the node at one end, does it find the class at the other?
 The counts were made anew for every workflow, without the template or pack it comes from and without any
