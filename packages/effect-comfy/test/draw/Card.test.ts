@@ -40,6 +40,15 @@ const cardOf = Effect.fnUntraced(function* (options: Partial<Card.Options>, size
   })
 })
 
+/** A card that has only the sketch beside its picture. */
+const sketchOf = (each: WorkflowView.WorkflowView) =>
+  WorkflowImage.scene(each, {
+    frame: Card.frame({ pictures: [pictureOf(64, 64)], recipe: Recipe.empty }),
+    look: Look.overview,
+    layout: Layout.tidy,
+    size: Frame.sizes.og
+  })
+
 const isImage = (mark: Scene.Mark): mark is Scene.Image => Predicate.isTagged(mark, "Image")
 
 const wordsOf = ({ marks }: Scene.Scene): ReadonlyArray<string> =>
@@ -62,7 +71,7 @@ layer(Env)("Card", (it) => {
       const words = Array.join(wordsOf(scene), " ")
       assert.include(words, "a red fox at dawn")
       assert.include(words, "flux1-dev")
-      assert.include(words, "film_gr")
+      assert.match(words, /film(?:_grain|\S*\u{2026}\S*rain)/u)
       // A narrow card has no room for all of the rest, nor for the whole name.
       if (String.includes(words, "film_grain")) {
         for (const each of ["0.8 \u{2192} 0.4", "20 \u{2192} 8", "1 \u{2192} 0.3", "42"]) {
@@ -87,6 +96,37 @@ layer(Env)("Card", (it) => {
       assert.notInclude(words, "CFG")
       assert.notInclude(words, "Denoise")
       assert.include(words, "Guidance")
+    })
+  )
+
+  it.effect("tells a setting only when it is known of every pass", () =>
+    Effect.gen(function* () {
+      const passes = [{ steps: 20 }, { steps: 8, sampler: "euler", denoise: 0.4 }]
+      const words = wordsOf(yield* cardOf({ recipe: { ...recipe, passes }, sketch: false }))
+      assert.include(words, "20 \u{2192} 8")
+      assert.notInclude(words, "Denoise")
+      assert.notInclude(words, "Sampler")
+    })
+  )
+
+  it.effect("sets its text smaller before it leaves out a setting, and tells long names apart", () =>
+    Effect.gen(function* () {
+      const loras = Array.map(["Anything2Real", "Lightning-8steps"], (end) => ({
+        name: `Qwen-Image-Edit-2509-with-a-long-name-${end}`,
+        strength: 1
+      }))
+      const one = pictureOf(832, 1216)
+      const long = { ...recipe, loras, passes: Array.take(recipe.passes, 1), seed: 27584544029937 }
+      for (const size of [Frame.sizes.og, Frame.sizes.square]) {
+        const words = wordsOf(yield* cardOf({ pictures: [one, one, one, one], recipe: long }, size))
+        for (const each of ["Steps", "Guidance", "Sampler", "Seed", "27584544029937"]) {
+          assert.include(words, each)
+        }
+        // Where there is no room for their names, it says how many there are.
+        const names = Array.filter(words, (word) => String.startsWith(word, "Qwen"))
+        assert.isTrue(names.length === 2 ? names[0] !== names[1] : Array.contains(words, "+2 LoRAs"))
+        assert.strictEqual(names.length, size === Frame.sizes.square ? 2 : 0)
+      }
     })
   )
 
@@ -165,6 +205,40 @@ layer(Env)("Card", (it) => {
       const none = yield* cardOf({ recipe: Recipe.empty, sketch: false })
       assert.deepStrictEqual(wordsOf(none), [])
       assert.closeTo(none.width / none.height, 832 / 1216, 0.01)
+    })
+  )
+
+  it.effect("gives the sketch the panel that no text is in, and leaves no empty panel", () =>
+    Effect.gen(function* () {
+      const alone = { recipe: Recipe.empty, pictures: [pictureOf(1344, 768)] } as const
+      const view = Card.outline(yield* viewOf(Samples.txt2imgEditor))
+      const sceneOf = (each: WorkflowView.WorkflowView, size?: Frame.Size) =>
+        WorkflowImage.scene(each, {
+          frame: Card.frame({ ...alone, backdrop: Backdrop.gradient() }),
+          look: Look.overview,
+          layout: Layout.saved,
+          size
+        })
+      const shown = yield* sceneOf(view, Frame.sizes.og)
+      assert.isBelow(imagesOf(shown)[0]?.width ?? 0, 0.9 * Frame.sizes.og.width)
+      // So far apart that its nodes would be specks.
+      const far = {
+        ...view,
+        nodes: Array.map(view.nodes, (node, index) => ({ ...node, position: { ...node.position, x: index * 9000 } }))
+      }
+      const bare = yield* sceneOf(far)
+      assert.closeTo(bare.width / bare.height, 1344 / 768, 0.01)
+      assert.closeTo(imagesOf(bare)[0]?.width ?? 0, bare.width, 1)
+      assert.isBelow(bare.marks.length, shown.marks.length)
+    })
+  )
+
+  it.effect("has in its sketch no name that a hidden link was given", () =>
+    Effect.gen(function* () {
+      const view = yield* viewOf(Samples.txt2imgEditor)
+      const links = Array.map(view.links, (link) => ({ ...link, hidden: true, name: Option.some("Acme client") }))
+      assert.include(wordsOf(yield* sketchOf({ ...view, links })), "Acme client")
+      assert.deepStrictEqual(wordsOf(yield* sketchOf(Card.outline({ ...view, links }))), [])
     })
   )
 

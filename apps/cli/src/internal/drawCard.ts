@@ -29,29 +29,29 @@ type Client = ComfyClient.ComfyClient["Service"]
 export const Part = Schema.Literals(["prompt", "models", "loras", "settings", "seed", "workflow"])
 export type Part = typeof Part.Type
 
-/** A picture for the card, what ran to make it, and the nodes that may have given it, as far as these are known. */
+/** A picture for the card, the name of its file, and as far as these are known, what ran to make it and the node that gave it. */
 interface Made {
   readonly picture: WorkflowView.Picture
+  readonly name: string
   readonly ran: Option.Option<ApiWorkflow.Nodes>
-  readonly nodes: Option.Option<ReadonlyArray<string>>
+  readonly node: Option.Option<string>
 }
 
-// The nodes that may have saved a file, by its name: ComfyUI starts it with the node's prefix, and has
-// `_temp_` in that of a preview. A pattern such as `%date%` in a prefix it fills in.
-const saversOf = (ran: ApiWorkflow.Nodes, name: string): Option.Option<ReadonlyArray<string>> => {
-  const isPreview = /_temp_[a-z]{5}_/.test(name)
-  return Option.liftPredicate(
-    Array.filterMap(Record.toEntries(ran), ([id, { class_type: classType, inputs }]) => {
-      const prefix = Option.getOrUndefined(Record.get(inputs, "filename_prefix"))
-      const start = Predicate.isString(prefix)
-        ? String.replace(String.replace(prefix, /%.*$/su, ""), /^.*[\\/]/su, "")
-        : ""
-      return (isPreview ? String.startsWith(classType, "Preview") : start !== "" && String.startsWith(name, start))
-        ? Result.succeed(id)
-        : Result.failVoid
-    }),
-    (ids) => Array.isReadonlyArrayNonEmpty(ids)
-  )
+// The nodes of what ran that a node of the drawing is: itself, or for one that is a subgraph those
+// inside it that give a picture. Where the drawing was laid out anew, `57:9` is `57_9` in it.
+const nodesOf = (
+  ran: ApiWorkflow.Nodes,
+  specs: Readonly<Record<string, NodeSpec.NodeSpec>>,
+  id: string,
+  name: string
+): ReadonlyArray<string> => {
+  const own = Array.filter([id, String.replaceAll(id, "_", ":")], (each) => Record.has(ran, each))
+  if (Array.isReadonlyArrayNonEmpty(own)) {
+    return Array.take(own, 1)
+  }
+  const inside = Record.filter(ran, (_, each) => String.startsWith(each, `${id}:`))
+  const makers = Array.filter(Recipe.makersOf(ran, specs, name), (each) => Record.has(inside, each))
+  return Array.isReadonlyArrayNonEmpty(makers) ? makers : Record.keys(inside)
 }
 
 // The most pictures of a card.
@@ -67,11 +67,9 @@ const ofFile = Effect.fnUntraced(function* (view: WorkflowView.WorkflowView, tex
     onSome: (picture) =>
       Effect.map(ranIn(bytes), (ran): Made => ({
         picture,
+        name: path.basename(file),
         ran,
-        nodes: Option.orElse(
-          Option.map(node, (id) => [id]),
-          () => Option.flatMap(ran, (nodes) => saversOf(nodes, path.basename(file)))
-        )
+        node
       }))
   })
 })
@@ -90,7 +88,12 @@ const ofJob = Effect.fnUntraced(function* (comfy: Client, source: Source, output
     chosen,
     ({ file, node }) =>
       Effect.map(Pictures.fetched(comfy, file), (found) =>
-        Option.map(found, (picture): Made => ({ picture, nodes: Option.some([node]), ran: source.ran }))
+        Option.map(found, (picture): Made => ({
+          picture,
+          name: file.filename,
+          ran: source.ran,
+          node: Option.some(node)
+        }))
       ),
     { concurrency: 4 }
   )
@@ -108,8 +111,9 @@ const madeOf = Effect.fnUntraced(function* <E, R>(
   }
   if (Option.isSome(source.picture)) {
     const path = yield* Path.Path
-    const nodes = Option.flatMap(source.ran, (ran) => saversOf(ran, path.basename(source.given)))
-    return [{ picture: source.picture.value, nodes, ran: source.ran }] satisfies ReadonlyArray<Made>
+    return [
+      { picture: source.picture.value, name: path.basename(source.given), ran: source.ran, node: Option.none() }
+    ] satisfies ReadonlyArray<Made>
   }
   return Option.isSome(source.outputs) ? yield* ofJob(yield* comfy, source, source.outputs.value) : []
 })
@@ -185,13 +189,15 @@ const wouldRun = Effect.fnUntraced(function* (
   return Option.none<ApiWorkflow.Nodes>()
 })
 
-// Whether this workflow can be the one that ran: all that ran is in it. What is in a subgraph has the
-// id of the subgraph's node first.
-const isOf = (ran: ApiWorkflow.Nodes, { nodes }: EditorWorkflow.EditorWorkflow): boolean => {
-  const types = new Map(Array.map(nodes, ({ id, type }) => [`${id}`, type] as const))
+// Whether this workflow can be the one that ran: all that ran is in it. In the editor's format, what
+// is in a subgraph has the id of the subgraph's node first.
+const isOf = (ran: ApiWorkflow.Nodes, read: Read): boolean => {
+  const types = Predicate.isTagged(read, "Api")
+    ? new Map(Array.map(Record.toEntries(read.workflow), ([id, node]) => [id, node.class_type] as const))
+    : new Map(Array.map(read.workflow.nodes, ({ id, type }) => [`${id}`, type] as const))
   return Array.every(Record.toEntries(ran), ([id, { class_type: classType }]) => {
-    const type = types.get(String.replace(id, /:.*$/su, ""))
-    return type !== undefined && (String.includes(id, ":") || type === classType)
+    const outer = types.get(String.replace(id, /:.*$/su, ""))
+    return types.get(id) === classType || (String.includes(id, ":") && outer !== undefined)
   })
 }
 
@@ -229,15 +235,22 @@ export const gather = Effect.fnUntraced(function* <E, R>({
   const isRun = Array.every(made, ({ ran }) => Option.isSome(ran))
   // One that is given without what made it may be of the job or the image that the workflow is from.
   const now = isRun || Option.isSome(source.ran) ? source.ran : yield* wouldRun(read, editor, specs)
-  const recipes = Array.map(made, ({ nodes, ran }) =>
-    Option.match(
+  const recipes = yield* Effect.forEach(made, ({ name, node, ran }) => {
+    const graph = Option.getOrElse(
       Option.orElse(ran, () => now),
-      {
-        onNone: () => Recipe.empty,
-        onSome: (graph) => Recipe.make(graph, specs, Option.getOrUndefined(nodes))
-      }
+      (): ApiWorkflow.Nodes => ({})
     )
-  )
+    const nodes = Option.match(node, {
+      onNone: () => Recipe.makersOf(graph, specs, name),
+      onSome: (id) => nodesOf(graph, specs, id, name)
+    })
+    // A mistake in the command, as it is without a card.
+    return Option.isSome(node) &&
+      !Array.isReadonlyArrayNonEmpty(nodes) &&
+      Option.isNone(WorkflowView.nodeFor(view, node.value))
+      ? new Unusable({ given: name, reason: `The workflow has no node ${safe(node.value)} that this could be of` })
+      : Effect.succeed(Recipe.make(graph, specs, nodes))
+  })
   const [first, ...others] = recipes
   const whole = Array.reduce(others, first ?? Recipe.empty, (all, each) => Recipe.common(all, each))
   const recipe = without(whole, isRun ? hidden : [...hidden, "seed"])
@@ -245,7 +258,7 @@ export const gather = Effect.fnUntraced(function* <E, R>({
     yield* Console.error("The card does not say what made the picture, for the workflow that ran does not tell.")
   }
   yield* describe(recipe, isRun, embed)
-  const isOther = Array.some(made, ({ ran }) => Option.exists(ran, (graph) => !isOf(graph, editor)))
+  const isOther = Array.some(made, ({ ran }) => Option.exists(ran, (graph) => !isOf(graph, read)))
   if (isOther) {
     yield* Console.error(
       `The card has no sketch of ${safe(source.given)}, which is not the workflow that made the picture.`

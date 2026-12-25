@@ -27,7 +27,7 @@ import { ComfyClient, ComfyConnection, ComfySchema } from "effect-comfy"
 import { RpcCli } from "effect-comfy/cli"
 import { Theme, WorkflowView } from "effect-comfy/draw"
 import { FakeComfy, Samples } from "effect-comfy/testing"
-import { type ApiWorkflow, EditorWorkflow, PngMetadata } from "effect-comfy/workflow"
+import { ApiWorkflow, EditorWorkflow, PngMetadata } from "effect-comfy/workflow"
 import * as Cli from "../src/Cli.ts"
 import { NotCopied } from "../src/internal/clipboard.ts"
 import { NotDrawn } from "../src/internal/drawImage.ts"
@@ -1225,6 +1225,52 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw --card
       )
       assert.deepStrictEqual(shown, [true, false, false, false])
     })
+  )
+
+  it.effect("does not tell of a picture what another node made that may have saved it too", () =>
+    Effect.gen(function* () {
+      const prompt = {
+        ...saying("a red fox", 7),
+        "20": { class_type: "LoadImage", inputs: { image: "photo.png" } },
+        "21": { class_type: "SaveImage", inputs: { images: ["20", 0], filename_prefix: "%year%/ComfyUI" } }
+      }
+      const file = yield* writeFiles({ "ComfyUI_00001_.png": yield* savedBy(Samples.txt2imgEditor, prompt) })
+      yield* draw([file("ComfyUI_00001_.png"), "--card", "--out", file("a.svg")])
+      assert.notMatch(yield* readText(file("a.svg")), /a red fox|>Seed</)
+    })
+  )
+
+  it.effect(
+    "knows what made a picture inside a subgraph, by the node that is one, and refuses a node there is not",
+    () =>
+      Effect.gen(function* () {
+        const outside = yield* Schema.decodeUnknownEffect(ApiWorkflow.Nodes)(saying("a red fox", 7))
+        const inside = Record.fromEntries(
+          Array.map(Record.toEntries(outside), ([id, node]) => [
+            `57:${id}`,
+            {
+              ...node,
+              inputs: Record.map(node.inputs, (value) =>
+                Option.match(ApiWorkflow.followLink(outside, value), {
+                  onNone: () => value,
+                  onSome: (source) => [`57:${source.id}`, source.slot]
+                })
+              )
+            }
+          ])
+        )
+        const file = yield* writeFiles({
+          "api.json": inside,
+          "fox.png": yield* savedBy(Samples.txt2imgEditor, inside)
+        })
+        const card = (given: string) => draw([file("api.json"), "--card", "--out", file("a.svg"), "--picture", given])
+        for (const node of ["57", "57:9", "57_9"]) {
+          yield* card(`${node}=${file("fox.png")}`)
+          assert.include(yield* readText(file("a.svg")), ">a red fox<")
+        }
+        assert.isEmpty(Array.filter(yield* stderr, (line) => String.includes(line, "no sketch of")))
+        assert.include(yield* refusal(card(`999=${file("fox.png")}`)), "The workflow has no node 999")
+      })
   )
 
   it.effect("shows no sketch of a workflow that did not make the picture", () =>

@@ -12,7 +12,7 @@ import { Array, Number, Option, Predicate, Record, String } from "effect"
 import type { Recipe } from "../workflow/Recipe.ts"
 import * as Backdrop from "./Backdrop.ts"
 import type { Frame, Size } from "./Frame.ts"
-import type { Framing } from "./internal/frame.ts"
+import type { Framing, Stage } from "./internal/frame.ts"
 import { drop, ellipsized, type Pen, type Type, wrapped } from "./internal/pen.ts"
 import { dark, type Theme } from "./Theme.ts"
 import { type Box, isNote, type Picture, type WorkflowView } from "./WorkflowView.ts"
@@ -23,8 +23,8 @@ import { type Box, isNote, type Picture, type WorkflowView } from "./WorkflowVie
  * - `pictures`: up to four, side by side, all of them whole. What does not fit is
  *   filled with the `backdrop`.
  * - `recipe`: what made them (`Recipe.make`). A card has no place kept for what is
- *   missing, so leave out of it what is not to be told. With nothing to tell and no
- *   sketch, the pictures have all of the card.
+ *   missing, so leave out of it what is not to be told. With nothing to tell the sketch
+ *   has the place of the text, and without a sketch the pictures have all of the card.
  * - `title`: a line above the prompt.
  * - `caption`: small words at the end.
  * - `sketch`: whether to show the workflow where there is room for it, which it does
@@ -58,6 +58,8 @@ const natural = 1200
 
 // How high a node of the sketch is on the canvas, and how high at least in the picture.
 const tile = { height: 28, least: 9 }
+
+const isLarge = ({ scale }: Stage): boolean => scale * tile.height >= tile.least
 
 /** Where the parts of a card are. The text has two columns where it is much wider than it is high. */
 interface Parts {
@@ -183,6 +185,7 @@ const columnsOf = ({ isCovered, isWide, panel, strip, unit, whole }: Parts) => {
   const under = panel.y + panel.height
   return {
     pad,
+    inside,
     left,
     right,
     sketch: strip
@@ -196,17 +199,15 @@ const columnsOf = ({ isCovered, isWide, panel, strip, unit, whole }: Parts) => {
 // Numbers as people write them: a strength of 0.30000000000000004 is 0.3.
 const numberText = (value: number): string => `${Number.round(value, 3)}`
 
-// What each pass was set to, or once what is the same for all.
+// What each pass was set to, or once what is the same for all. What is not known of one is not told of any.
 const throughPasses = (values: ReadonlyArray<string | undefined>): Option.Option<string> => {
   const told = Array.filter(values, (value) => Predicate.isNotUndefined(value))
   const [first, ...others] = Array.dedupe(told)
-  return first === undefined
+  return first === undefined || told.length < values.length
     ? Option.none()
     : others.length === 0
       ? Option.some(first)
-      : told.length === values.length && told.length <= 3
-        ? Option.some(Array.join(told, " \u{2192} "))
-        : Option.none()
+      : Option.liftPredicate(Array.join(told, " \u{2192} "), () => told.length <= 3)
 }
 
 type Fact = readonly [label: string, value: string]
@@ -272,6 +273,19 @@ const factsOf = (recipe: Recipe, pictures: Array.NonEmptyReadonlyArray<Picture>)
     ),
     settings
   }
+}
+
+// A name cut in its middle, since names of the same family of models are alike up to their end.
+const cutInside = (text: string, room: number, width: (part: string) => number): string => {
+  const characters = Array.fromIterable(text)
+  const ends = Array.makeBy(Math.min(16, characters.length), (index) =>
+    Array.join(Array.takeRight(characters, index + 1), "")
+  )
+  const end = Option.getOrElse(
+    Array.findLast(ends, (each) => width(each) <= 0.45 * room),
+    () => ""
+  )
+  return ellipsized(text, room, (part) => width(part), `\u{2026}${end}`)
 }
 
 /** A part of the text: how high it is, and what draws it from its top. */
@@ -439,14 +453,15 @@ const modelsBlock = (
       ...Array.map(Array.take(models, mostModels), (text) =>
         centered(34 * unit, (middle) => {
           pen.circle({ x: x + dot / 2, y: middle }, dot / 2, { fill: color })
-          line(pen, name, text, model, 0).draw(middle)
+          const shown = cutInside(text, name.width, (part) => pen.width(part, model))
+          line(pen, name, shown, model, 0).draw(middle)
         })
       ),
       more(models.length - mostModels, models.length === mostModels + 1 ? "model" : "models"),
       ...Array.map(Array.take(loras, shownLoras), ([text, amount]) =>
         centered(28 * unit, (middle) => {
           const after = amount === "" ? 0 : pen.width(amount, strength) + 12 * unit
-          const shown = ellipsized(text, name.width - after, (part) => pen.width(part, lora))
+          const shown = cutInside(text, name.width - after, (part) => pen.width(part, lora))
           pen.circle({ x: x + dot / 2, y: middle }, dot / 2 - unit, {
             fill: "none",
             stroke: color,
@@ -501,7 +516,35 @@ const modelsBlock = (
  */
 export const frame = ({ backdrop, caption = "", pictures, recipe, sketch = true, title = "" }: Options): Frame => {
   const { painting } = backdrop ?? Backdrop.picture()
-  const hasPanel = sketch || title !== "" || caption !== "" || tellsAnything(recipe)
+  const hasText = title !== "" || caption !== "" || tellsAnything(recipe)
+  const layOut = (hasPanel: boolean, size: Option.Option<Size>) =>
+    partsOf(pictures, { hasPanel, sketch: sketch && hasText }, size)
+  // The sketch as large as it can be in a panel that it has for itself.
+  const alone = (content: Size, size: Option.Option<Size>): Stage => {
+    const { unit, whole, ...parts } = layOut(true, size)
+    const { inside } = columnsOf({ unit, whole, ...parts })
+    const canvas = within(inside, content.width / content.height)
+    const scale = Math.min(canvas.width / content.width, 1.1 * unit)
+    const [width, height] = [content.width * scale, content.height * scale]
+    return {
+      ...whole,
+      canvas: {
+        x: inside.x + (inside.width - width) / 2,
+        y: inside.y + (inside.height - height) / 2,
+        width,
+        height
+      },
+      unit,
+      scale
+    }
+  }
+  const bare = (content: Size, size: Option.Option<Size>): Stage => {
+    const { unit, whole } = layOut(false, size)
+    const scale = Math.min(whole.width / content.width, whole.height / content.height, 1.1 * unit)
+    return { ...whole, canvas: { x: 0, y: 0, width: content.width * scale, height: whole.height }, unit, scale }
+  }
+  // The canvas is as high as the picture only of a card without a panel.
+  const isBare = (stage: Stage): boolean => !hasText && stage.canvas.height === stage.height
   const framing: Framing = {
     pictures: Array.take(pictures, most),
     // It is in the file, so it says no more than the card shows.
@@ -514,8 +557,12 @@ export const frame = ({ backdrop, caption = "", pictures, recipe, sketch = true,
       " "
     ),
     arrange: (content, size) => {
-      const parts = partsOf(pictures, { hasPanel, sketch }, size)
-      const canvas: Box = hasPanel ? columnsOf(parts).sketch : { x: 0, y: 0, ...parts.whole }
+      if (!hasText) {
+        const stage = alone(content, size)
+        return sketch && isLarge(stage) ? stage : bare(content, size)
+      }
+      const parts = layOut(true, size)
+      const canvas = columnsOf(parts).sketch
       const scale = Math.min(canvas.width / content.width, canvas.height / content.height, 1.1 * parts.unit)
       return {
         ...parts.whole,
@@ -526,7 +573,8 @@ export const frame = ({ backdrop, caption = "", pictures, recipe, sketch = true,
       }
     },
     draw: (pen, theme, stage, layers) => {
-      const parts = partsOf(pictures, { hasPanel, sketch }, Option.some({ width: stage.width, height: stage.height }))
+      const hasPanel = !isBare(stage)
+      const parts = layOut(hasPanel, Option.some({ width: stage.width, height: stage.height }))
       const { panel, unit, whole } = parts
       const { icon, panel: ground, rule } = theme.nodes2
       painting(pen, { ...whole, window: panel, unit, theme, result: Option.some(pictures[0]) })
@@ -548,7 +596,10 @@ export const frame = ({ backdrop, caption = "", pictures, recipe, sketch = true,
       for (const [picture, box] of Array.zip(pictures, parts.pictures)) {
         pen.picture(box, picture)
       }
-      if (!hasPanel) {
+      if (!hasText) {
+        if (hasPanel) {
+          layers.nodes()
+        }
         return
       }
       const { left, pad, right, sketch: canvas } = columnsOf(parts)
@@ -561,25 +612,27 @@ export const frame = ({ backdrop, caption = "", pictures, recipe, sketch = true,
       const gap = 24 * unit
       const bottom = left.y + left.height - footer.height - (footer.height > 0 ? gap / 2 : 0)
 
-      // As much as there is room for, with what tells most first. A prompt is left half of a single column.
+      // As much as there is room for, with what tells most first, and rather smaller than with less.
+      // A prompt is left half of a single column.
       const space = parts.isWide
         ? right.height
         : (bottom - left.y - heading.height) * (recipe.prompt === undefined ? 1 : 0.6)
       const told = fitted(
         Array.flatMap(Array.range(0, facts.settings.length), (dropped) =>
-          Array.map(dropped < 2 ? [3, 1] : [1, 0], (loras) =>
-            stacked(
-              [
-                modelsBlock(pen, theme, right, unit, { ...facts, shownLoras: loras }),
-                settingsBlock(pen, theme, right, unit, Array.dropRight(facts.settings, dropped))
-              ],
-              14 * unit
+          Array.flatMap([3, 1, 0], (loras) =>
+            Array.map([unit, 0.8 * unit], (size) =>
+              stacked(
+                [
+                  modelsBlock(pen, theme, right, size, { ...facts, shownLoras: loras }),
+                  settingsBlock(pen, theme, right, size, Array.dropRight(facts.settings, dropped))
+                ],
+                12 * size
+              )
             )
           )
         ),
         space
       )
-      const isLarge = stage.scale * tile.height >= tile.least
       const factsEnd = parts.isWide ? right.y + right.height : bottom
       const room = factsEnd - left.y - told.height - (parts.isWide ? 0 : heading.height + 2 * gap)
       // The prompt comes before the sketch when there is not room for both.
@@ -587,7 +640,7 @@ export const frame = ({ backdrop, caption = "", pictures, recipe, sketch = true,
       const isSketched =
         sketch &&
         (parts.strip !== undefined ||
-          (isLarge &&
+          (isLarge(stage) &&
             (parts.isCovered || room > canvas.height + (parts.isWide || recipe.prompt === undefined ? gap : 5 * gap))))
       const sketchTop = isApart ? canvas.y : canvas.y - (left.y + left.height - bottom)
       const textEnd = isSketched && parts.strip === undefined ? sketchTop - gap : factsEnd
@@ -626,7 +679,8 @@ export const frame = ({ backdrop, caption = "", pictures, recipe, sketch = true,
 /**
  * The view of a workflow as the sketch of it on a card: each node a tile in the color
  * of what it gives, without words. It says nothing of what is in the workflow but how
- * it is built, and leaves out its notes and groups. On a dark card its tiles are lighter
+ * it is built, and leaves out its notes, its groups and the names of its links, so one
+ * that the editor hides is drawn as any other. On a dark card its tiles are lighter
  * than nodes are, so that they can be told from the card: give it the `theme` of the card.
  *
  * @since 0.0.8
@@ -635,6 +689,8 @@ export const frame = ({ backdrop, caption = "", pictures, recipe, sketch = true,
 export const outline = (view: WorkflowView, theme: Theme = dark): WorkflowView => ({
   ...view,
   groups: [],
+  // A hidden link would show as its name.
+  links: Array.map(view.links, (link) => ({ ...link, hidden: false, name: Option.none() })),
   nodes: Array.map(
     Array.filter(view.nodes, (node) => !isNote(node)),
     (node) => ({

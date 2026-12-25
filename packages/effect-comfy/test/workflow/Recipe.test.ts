@@ -3,7 +3,7 @@
  * texts, models and numbers it was, and nothing where that is not certain.
  */
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Record, Schema } from "effect"
+import { Array, Effect, Record, Schema } from "effect"
 import { Samples } from "../../src/testing/index.ts"
 import { type ApiWorkflow, NodeSpec, Recipe } from "../../src/workflow/index.ts"
 
@@ -75,6 +75,14 @@ const combined = (from: unknown) =>
 /** The models found where a checkpoint has this name. */
 const modelsFrom = (name: string) => made({ "4": ["CheckpointLoaderSimple", { ckpt_name: name }] }).models
 
+// A text joined to itself.
+const join = (from: string) =>
+  ["StringConcatenate", { string_a: [from, 0], string_b: [from, 0], delimiter: "" }] as const
+
+// Sixty nodes, `100` to `159`, each made from the one before it.
+const chain = <A>(first: A, next: (from: string) => A) =>
+  Record.fromEntries(Array.makeBy(60, (index) => [`${100 + index}`, index === 0 ? first : next(`${99 + index}`)]))
+
 describe("Recipe.make", () => {
   it("has the prompt, the model without its folder, the settings and the seed", () => {
     assert.deepStrictEqual(made(), {
@@ -106,6 +114,33 @@ describe("Recipe.make", () => {
     })
     assert.deepStrictEqual(passes, [usual, { ...usual, steps: 10, denoise: 0.5 }])
     assert.deepStrictEqual([first, seed], ["a red fox", 7])
+  })
+
+  it("tells only what is true either way when a pass may have begun the picture or gone on with it", () => {
+    const second = (inputs: Inputs) =>
+      made({
+        "11": ["CLIPTextEncode", { text: "sharp", clip: ["4", 1] }],
+        "12": [
+          "KSampler",
+          Record.filter({ ...sampler, seed: 9, latent_image: ["3", 0], ...inputs }, (value) => value !== undefined)
+        ],
+        "8": ["VAEDecode", { samples: ["12", 0], vae: ["4", 2] }],
+        "40": ["FloatConstant", { number: 0.5 }],
+        "41": ["BasicScheduler", { steps: 20, denoise: ["40", 0] }]
+      })
+    const unread: ReadonlyArray<Inputs> = [
+      { denoise: ["40", 0] },
+      { start_at_step: ["40", 0] },
+      { add_noise: ["40", 0] },
+      { sigmas: ["41", 0], denoise: undefined }
+    ]
+    for (const inputs of unread) {
+      assert.deepStrictEqual(second({ ...inputs, positive: ["11", 0] }), { ...Recipe.empty, models: ["dream_v8"] })
+      assert.strictEqual(second(inputs).prompt, "a red fox")
+    }
+    // Alone it began the picture, whatever the value is.
+    const alone = made({ "3": ["KSampler", { ...sampler, denoise: ["40", 0] }], "40": ["FloatConstant", {}] })
+    assert.deepStrictEqual([alone.prompt, alone.seed, alone.passes.length], ["a red fox", 7, 1])
   })
 
   it("leaves out what made a picture that another was made after", () => {
@@ -316,5 +351,67 @@ describe("Recipe.make", () => {
       "31": ["ConditioningConcat", { conditioning_to: ["31", 0], conditioning_from: ["6", 0] }]
     })
     assert.deepStrictEqual([round.models, round.passes[0]?.steps, round.prompt], [[], undefined, "a red fox"])
+  })
+
+  it("comes to an end where texts, switches and guiders lead to themselves, or double at each node", () => {
+    assert.isUndefined(prompt(["40", 0], { "40": join("40") }))
+    assert.isUndefined(
+      prompt(
+        ["159", 0],
+        chain<readonly [string, Inputs]>(["PrimitiveString", { value: "fox" }], (from) => join(from))
+      )
+    )
+    const switched = made({
+      ...chain<readonly [string, Inputs]>(["PrimitiveBoolean", { value: true }], (from) => [
+        "ComfySwitchNode",
+        { switch: [from, 0], on_true: [from, 0], on_false: false }
+      ]),
+      "3": ["KSampler", { ...sampler, add_noise: ["159", 0] }]
+    })
+    assert.strictEqual(switched.seed, 7)
+    const guided = made({
+      "3": ["SamplerCustomAdvanced", { guider: ["41", 0], sampler: ["42", 0], latent_image: ["5", 0] }],
+      "41": ["LoopGuider", { guider: ["41", 0] }],
+      "42": ["KSamplerSelect", { sampler_name: "euler" }]
+    })
+    assert.strictEqual(guided.passes[0]?.sampler, "euler")
+  })
+})
+
+describe("Recipe.makersOf", () => {
+  const all = nodes({
+    "1": ["LoadImage", { image: "photo.png" }],
+    "2": ["SaveImage", { images: ["1", 0], filename_prefix: "in/fox" }],
+    "3": ["SaveImage", { images: ["1", 0], filename_prefix: "%date:yyyy/MM%/fox_%seed%" }],
+    "4": ["SaveImage", { images: ["1", 0], filename_prefix: "owl" }],
+    "5": ["PreviewImage", { images: ["1", 0] }],
+    "6": ["PreviewAny", { source: ["1", 0] }],
+    "7": ["SaveAudio", { audio: ["9", 0], filename_prefix: "audio/fox" }]
+  })
+  const linked = {
+    ...all,
+    ...nodes({
+      "8": ["SaveImage", { images: ["1", 0], filename_prefix: ["9", 0] }],
+      "9": ["NameMaker", {}],
+      "10": ["SaveImage", { images: ["1", 0], filename_prefix: "%year%" }],
+      "11": ["SaveImage", { images: ["12", 0], filename_prefix: "fox" }],
+      "12": ["AnySwitch", { any_01: ["1", 0] }]
+    })
+  }
+
+  it("has those that save a picture under a name like it", () => {
+    assert.deepStrictEqual(Recipe.makersOf(all, {}, "fox_00001_.png"), ["2", "3"])
+    assert.deepStrictEqual(Recipe.makersOf(all, {}, "owl_00001_.png"), ["4"])
+  })
+
+  it("has those that may have, for all that the workflow tells", () => {
+    assert.deepStrictEqual(Recipe.makersOf(linked, {}, "owl_00001_.png"), ["4", "8", "10"])
+    assert.deepStrictEqual(Recipe.makersOf(linked, {}, "fox_00001_.png"), ["2", "3", "8", "10", "11"])
+  })
+
+  it("has those that show a picture for a preview, and all that save one for a file that was renamed", () => {
+    assert.deepStrictEqual(Recipe.makersOf(all, {}, "ComfyUI_temp_abcde_00001_.png"), ["5"])
+    assert.deepStrictEqual(Recipe.makersOf(all, {}, "holiday.png"), ["2", "3", "4"])
+    assert.deepStrictEqual(Recipe.makersOf({}, {}, "holiday.png"), [])
   })
 })

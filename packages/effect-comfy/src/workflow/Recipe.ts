@@ -93,10 +93,17 @@ export const empty: Recipe = { models: [], loras: [], passes: [] }
 
 type Specs = Readonly<Record<string, NodeSpec.NodeSpec>>
 
+// What is read once is kept. In a broken workflow, texts and switches can lead to
+// themselves by several ways, and following each way anew would never end.
 interface Run {
   readonly nodes: ApiWorkflow.Nodes
   readonly specs: Specs
+  /** What the outputs that only hand a value on give. */
+  readonly values: Map<string, unknown>
+  readonly texts: Map<string, Option.Option<string>>
 }
+
+const runOf = (nodes: ApiWorkflow.Nodes, specs: Specs): Run => ({ nodes, specs, values: new Map(), texts: new Map() })
 
 /** A link into a node: the input it goes to, the type of what it gives, and where from. */
 interface Wire {
@@ -115,21 +122,30 @@ const farthest = 1000
 const settled = (run: Run, value: unknown, hops = 0): unknown =>
   Option.match(ApiWorkflow.followLink(run.nodes, value), {
     onNone: () => value,
-    onSome: ({ node: { class_type: classType, inputs } }) => {
+    onSome: ({ id, node: { class_type: classType, inputs }, slot }) => {
       const next = (input: string) =>
         hops > farthest ? undefined : settled(run, Option.getOrUndefined(Record.get(inputs, input)), hops + 1)
-      if (/^Primitive(?:Int|Float|Boolean|String|StringMultiline)$/.test(classType)) {
-        return next("value")
+      const read = () => {
+        if (/^Primitive(?:Int|Float|Boolean|String|StringMultiline)$/.test(classType)) {
+          return next("value")
+        }
+        if (classType === "PreviewAny") {
+          return next("source")
+        }
+        if (classType === "ComfySwitchNode") {
+          const isOn = next("switch")
+          return Predicate.isBoolean(isOn) ? next(isOn ? "on_true" : "on_false") : undefined
+        }
+        // `BeebleSwitchXImageEdit` is no switch.
+        return /switch(?!x)/i.test(classType) ? undefined : value
       }
-      if (classType === "PreviewAny") {
-        return next("source")
+      const key = `${id} ${slot}`
+      if (!run.values.has(key)) {
+        // What leads back here gives nothing.
+        run.values.set(key, undefined)
+        run.values.set(key, read())
       }
-      if (classType === "ComfySwitchNode") {
-        const isOn = next("switch")
-        return Predicate.isBoolean(isOn) ? next(isOn ? "on_true" : "on_false") : undefined
-      }
-      // `BeebleSwitchXImageEdit` is no switch.
-      return /switch(?!x)/i.test(classType) ? undefined : value
+      return run.values.get(key)
     }
   })
 
@@ -137,6 +153,12 @@ const given = (run: Run, { inputs }: ApiWorkflow.ApiNode, input: string): unknow
   settled(run, Option.getOrUndefined(Record.get(inputs, input)))
 
 const isNumber = Schema.is(Schema.Finite)
+
+// Whether an input has a value that is not known here, such as one that a node of a node pack works out.
+const isUnread = (run: Run, node: ApiWorkflow.ApiNode, input: string): boolean => {
+  const value = given(run, node, input)
+  return Record.has(node.inputs, input) && !isNumber(value) && !Predicate.isString(value) && !Predicate.isBoolean(value)
+}
 
 const numberAt = (run: Run, node: ApiWorkflow.ApiNode, input: string): Option.Option<number> =>
   Option.liftPredicate(given(run, node, input), (value) => isNumber(value))
@@ -289,7 +311,8 @@ const denoiseOf = (run: Run, node: ApiWorkflow.ApiNode): Option.Option<number> =
   )
 
 // Whether a pass begins with nothing but noise. One that goes on from a picture keeps some of what is in it.
-const isFresh = (run: Run, node: ApiWorkflow.ApiNode): boolean => {
+// None when a value that says so is not known.
+const isFresh = (run: Run, node: ApiWorkflow.ApiNode): Option.Option<boolean> => {
   const sigmas = sigmasOf(run, node)
   const adds = given(run, node, "add_noise")
   const isPartial =
@@ -302,7 +325,13 @@ const isFresh = (run: Run, node: ApiWorkflow.ApiNode): boolean => {
       sigmas,
       ({ isRest, node: from }) => isRest || Option.exists(Array.head(listed(run, from)), (most) => most < 1)
     )
-  return !isPartial
+  const isUnknown =
+    Array.some(["add_noise", "start_at_step", "denoise"], (input) => isUnread(run, node, input)) ||
+    Option.exists(sigmas, ({ node: from }) =>
+      Array.some(["denoise", "sigmas"], (input) => isUnread(run, from, input))
+    ) ||
+    Array.some(["NOISE", "SIGMAS"], (type) => linkedOf(run, node, type) > 0 && Option.isNone(part(run, node, type)))
+  return isPartial ? Option.some(false) : isUnknown ? Option.none() : Option.some(true)
 }
 
 // Nodes that ask a company's service for a picture say what for in an input called `prompt`, or `model.prompt`.
@@ -320,28 +349,40 @@ const isPartner = ({ specs }: Run, node: ApiWorkflow.ApiNode): boolean =>
 // What a node that holds one text calls it.
 const textNames = ["value", "text", "string", "prompt", "positive"]
 
+// More than any prompt. A few nodes that each join a text to itself make one that no computer can hold.
+const longest = 1_000_000
+
 // A text that an input was given. None when another model wrote it, or a node made it in a way that is not known here.
 const textOf = (run: Run, value: unknown, hops = 0): Option.Option<string> => {
   const own = settled(run, value)
   if (Predicate.isString(own)) {
     return Option.some(own)
   }
-  return Option.flatMap(ApiWorkflow.followLink(run.nodes, own), ({ node: { class_type: classType, inputs } }) => {
-    const get = (input: string) => Option.flatMap(Record.get(inputs, input), (each) => textOf(run, each, hops + 1))
-    if (hops > farthest) {
-      return Option.none()
+  return Option.flatMap(ApiWorkflow.followLink(run.nodes, own), ({ id, node: { class_type: classType, inputs } }) => {
+    const get = (input: string) =>
+      hops > farthest ? Option.none() : Option.flatMap(Record.get(inputs, input), (each) => textOf(run, each, hops + 1))
+    const read = () => {
+      if (classType === "StringConcatenate") {
+        return Option.filter(
+          Option.map(Option.all([get("string_a"), get("delimiter"), get("string_b")]), (parts) =>
+            Array.join(parts, "")
+          ),
+          (text) => text.length <= longest
+        )
+      }
+      const [only, ...others] = Record.keys(inputs)
+      const isText =
+        /text|string|prompt/i.test(classType) &&
+        Array.contains(textNames, String.toLowerCase(only ?? "")) &&
+        others.length === 0
+      return only !== undefined && isText ? get(only) : Option.none()
     }
-    if (classType === "StringConcatenate") {
-      return Option.map(Option.all([get("string_a"), get("delimiter"), get("string_b")]), (parts) =>
-        Array.join(parts, "")
-      )
+    if (!run.texts.has(id)) {
+      // What leads back here gives nothing.
+      run.texts.set(id, Option.none())
+      run.texts.set(id, read())
     }
-    const [only, ...others] = Record.keys(inputs)
-    const isText =
-      /text|string|prompt/i.test(classType) &&
-      Array.contains(textNames, String.toLowerCase(only ?? "")) &&
-      others.length === 0
-    return only !== undefined && isText ? get(only) : Option.none()
+    return Option.flatten(Option.fromUndefinedOr(run.texts.get(id)))
   })
 }
 
@@ -382,14 +423,19 @@ const conditionsOf = (run: Run, source: ApiWorkflow.LinkSource): ReadonlyArray<W
   return negative.length > 0 ? (nth === 0 ? positive : nth === 1 ? negative : []) : positive
 }
 
-const positiveOf = (run: Run, node: ApiWorkflow.ApiNode): Option.Option<ApiWorkflow.LinkSource> =>
-  Option.orElse(
-    Option.map(
-      Array.findFirst(wiresOf(run, node, "CONDITIONING"), (wire) => !isNegative(wire)),
-      ({ source }) => source
-    ),
-    () => Option.flatMap(part(run, node, "GUIDER"), ({ node: guider }) => positiveOf(run, guider))
+// Of a sampler, or else of its guider.
+const positiveOf = (run: Run, node: ApiWorkflow.ApiNode): Option.Option<ApiWorkflow.LinkSource> => {
+  const guiders = Array.flatMap(Array.fromOption(part(run, node, "GUIDER")), (first) =>
+    reached(first, ({ node: guider }) => wiresOf(run, guider, "GUIDER"))
   )
+  return Option.map(
+    Array.findFirst(
+      Array.flatMap([node, ...Array.map(guiders, (each) => each.node)], (each) => wiresOf(run, each, "CONDITIONING")),
+      (wire) => !isNegative(wire)
+    ),
+    ({ source }) => source
+  )
+}
 
 // The nodes that the positive condition of a pass was made by.
 const conditioning = (run: Run, node: ApiWorkflow.ApiNode): ReadonlyArray<ApiWorkflow.LinkSource> =>
@@ -550,9 +596,11 @@ const seedOf = (run: Run, node: ApiWorkflow.ApiNode): Option.Option<number> =>
 // -----------------------------------------------------------------------------
 
 const from = (run: Run, id: string, node: ApiWorkflow.ApiNode): Recipe => {
-  // Whether a node makes a picture from nothing. What it was given before that, it only looked at.
-  const isStart = (each: ApiWorkflow.LinkSource) =>
-    isPartner(run, each.node) || (isPass(run, each.node) && isFresh(run, each.node))
+  // Whether this is a pass that makes a picture from nothing. None where that is not known.
+  const freshness = (each: ApiWorkflow.LinkSource) =>
+    isPass(run, each.node) ? isFresh(run, each.node) : Option.some(false)
+  // What such a node was given before that, it only looked at.
+  const isStart = (each: ApiWorkflow.LinkSource) => isPartner(run, each.node) || Option.contains(freshness(each), true)
   const upstream = (source: ApiWorkflow.LinkSource) =>
     onceEach(reached(source, (each) => (isStart(each) ? [] : wiresOf(run, each.node, ...pictures))))
   const sources = upstream({ id, node, slot: 0 })
@@ -560,7 +608,9 @@ const from = (run: Run, id: string, node: ApiWorkflow.ApiNode): Recipe => {
   const fresh = Array.filter(sources, (each) => isStart(each))
   // What began the picture, or else the first that worked on one. A picture that is put together from
   // several has several.
-  const starts = Array.isReadonlyArrayNonEmpty(fresh) ? fresh : Array.fromOption(Array.last(passes))
+  const certain = Array.isReadonlyArrayNonEmpty(fresh) ? fresh : Array.fromOption(Array.last(passes))
+  // One that may have begun it too leaves only what is true either way.
+  const starts = onceEach([...certain, ...Array.filter(passes, (each) => Option.isNone(freshness(each)))])
   return ofAll(
     Array.map(starts, (first) => {
       const later = Array.reverse(
@@ -609,25 +659,87 @@ export const common = (one: Recipe, other: Recipe): Recipe => ({
 const ofAll = ([first, ...others]: ReadonlyArray<Recipe>): Recipe =>
   first === undefined ? empty : Array.reduce(others, first, (all, each) => common(all, each))
 
-// The nodes that show or save a picture. One that saves it says under which name.
-const makersIn = (run: Run): ReadonlyArray<string> => {
-  const all = Array.filter(
+// The nodes that show or save what is of these types, also where the workflow does not tell which one they got.
+const outputsOf = (run: Run, ...types: ReadonlyArray<string>) =>
+  Array.filter(
     Record.toEntries(run.nodes),
     ([, node]) =>
       (Option.exists(Record.get(run.specs, node.class_type), ({ outputNode }) => outputNode) ||
+        Record.has(node.inputs, "filename_prefix") ||
         /^(?:Save|Preview)/.test(node.class_type)) &&
-      wiresOf(run, node, ...pictures).length > 0
+      // It writes out what a value is.
+      node.class_type !== "PreviewAny" &&
+      wiresOf(run, node, ...types).length + linkedOf(run, node, ...types) > 0
   )
-  const saving = Array.filter(all, ([, { inputs }]) => Record.has(inputs, "filename_prefix"))
+
+const isSaving = ([, { inputs }]: readonly [id: string, node: ApiWorkflow.ApiNode]): boolean =>
+  Record.has(inputs, "filename_prefix")
+
+// Those that save, or else those that show.
+const savingFirst = (all: ReturnType<typeof outputsOf>): ReadonlyArray<string> => {
+  const saving = Array.filter(all, (each) => isSaving(each))
   return Array.map(saving.length > 0 ? saving : all, ([id]) => id)
+}
+
+// What the names of a node's files start with, without their folder and up to the first
+// `%pattern%`, which ComfyUI fills in. None when that is nothing, or is not known.
+const startOf = (run: Run, node: ApiWorkflow.ApiNode): Option.Option<string> =>
+  Option.filter(
+    Option.map(nameAt(run, node, "filename_prefix"), (prefix) =>
+      // A pattern can have a slash in it.
+      String.replace(String.replace(String.replaceAll(prefix, /%[^%]*%/g, "%"), /^.*[\\/]/su, ""), /%.*$/su, "")
+    ),
+    (start) => String.isNonEmpty(start)
+  )
+
+/**
+ * The nodes that may have given a picture whose file has this name: those that save
+ * under a name like it, or for a preview (`ComfyUI_temp_…`) those that show one. One whose
+ * name for its files is not known may have too. For a file that was renamed it is every
+ * node that saves a picture.
+ *
+ * **Example** (Finding what saved a file)
+ *
+ * ```ts import.meta.vitest
+ * import { Schema } from "effect"
+ * import { Samples } from "effect-comfy/testing"
+ * import { ApiWorkflow, Recipe } from "effect-comfy/workflow"
+ *
+ * const ran = Schema.decodeUnknownSync(ApiWorkflow.Nodes)(Samples.txt2img)
+ *
+ * Recipe.makersOf(ran, {}, "ComfyUI_00001_.png") // => ["9"]
+ * ```
+ *
+ * @since 0.0.8
+ * @category getters
+ */
+export const makersOf = (ran: ApiWorkflow.Nodes, specs: Specs, fileName: string): ReadonlyArray<string> => {
+  const run = runOf(ran, specs)
+  const all = outputsOf(run, "IMAGE")
+  if (/_temp_[a-z]{5}_/.test(fileName)) {
+    const showing = Array.filter(all, (each) => !isSaving(each))
+    return Array.map(showing.length > 0 ? showing : all, ([id]) => id)
+  }
+  const saving = Array.map(
+    Array.filter(all, (each) => isSaving(each)),
+    ([id, node]) => ({ id, start: startOf(run, node) })
+  )
+  const isLike = (start: string) => String.startsWith(fileName, start)
+  return Array.some(saving, ({ start }) => Option.exists(start, (text) => isLike(text)))
+    ? Array.map(
+        Array.filter(saving, ({ start }) => Option.isNone(start) || isLike(start.value)),
+        ({ id }) => id
+      )
+    : savingFirst(all)
 }
 
 /**
  * Reads what made a picture from the workflow that ran. `madeBy` has the ids of the
  * nodes that gave it, such as the `SaveImage` that ComfyUI lists it under, and is all
- * nodes that save a picture when it is left out. Of several, the recipe has what they
- * have in common, as it does of a picture put together from several. It tells more with the `specs` of ComfyUI, and needs them for nodes
- * whose inputs are called other things than in ComfyUI's own.
+ * nodes that save a picture when it is left out (`makersOf` finds them by the name of a
+ * file). Of several, the recipe has what they have in common, as it does of a picture put
+ * together from several. It tells more with the `specs` of ComfyUI, and needs them for
+ * nodes whose inputs are called other things than in ComfyUI's own.
  *
  * The seed is that of the workflow. In one that the editor saved it can be the seed of
  * the next run, so leave it out there.
@@ -652,10 +764,10 @@ const makersIn = (run: Run): ReadonlyArray<string> => {
  * @category constructors
  */
 export const make = (ran: ApiWorkflow.Nodes, specs: Specs, madeBy?: ReadonlyArray<string>): Recipe => {
-  const run = { nodes: ran, specs }
+  const run = runOf(ran, specs)
   // A picture that nothing is known of has nothing in common with the others.
   return ofAll(
-    Array.map(madeBy ?? makersIn(run), (id) =>
+    Array.map(madeBy ?? savingFirst(outputsOf(run, ...pictures)), (id) =>
       Option.match(Record.get(ran, id), { onNone: () => empty, onSome: (node) => from(run, id, node) })
     )
   )
