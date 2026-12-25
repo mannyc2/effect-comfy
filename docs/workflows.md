@@ -1199,14 +1199,15 @@ whatever version it asks. A pool ranks the galleries of its backends as one.
   (`OpenSource` in older versions), or, for a template without that field, by a name that starts with
   `api_`.
 
-It was tried on 210 requests that the gallery of 0.48 has a template for, by where the first right one is:
+It was tried on 210 requests, all written by Claude, that the gallery of 0.48 has a template for. The table
+counts those with a right template in the first place, the first three, five or ten:
 
-| Requests                                                            | First | In 3 | In 5 | In 10 |
-| ------------------------------------------------------------------- | ----- | ---- | ---- | ----- |
-| 55 of a few words                                                   | 39    | 49   | 51   | 52    |
-| 35 as someone says them who knows no models, put in words by Claude | 24    | 29   | 29   | 32    |
-| The same 35 as they were said                                       | 7     | 14   | 16   | 24    |
-| 120 written for one template each, with no other counted as right   | 54    | 71   | 78   | 84    |
+| Requests                                                                      | First | In 3 | In 5 | In 10 |
+| ----------------------------------------------------------------------------- | ----- | ---- | ---- | ----- |
+| 55 of a few words                                                             | 39    | 49   | 51   | 52    |
+| 35 sentences, as from someone who knows no models                             | 7     | 14   | 16   | 24    |
+| The same 35, in a few words that Claude made of each                          | 24    | 29   | 29   | 32    |
+| 120 from the description of one template each, with no other counted as right | 54    | 71   | 78   | 84    |
 
 So a whole sentence finds much less than the few words `query` asks for, and a caller with a model
 should let it choose them. Claude Sonnet, given the tool for those 35 and free to search again, picked a
