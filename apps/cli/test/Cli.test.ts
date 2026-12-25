@@ -381,6 +381,42 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("says where nothing answered, without the address's login", () =>
+    Effect.gen(function* () {
+      const last = Effect.map(stderrLines, (lines) => Array.last(lines))
+      const failing = (config: Readonly<Record<string, string>>) =>
+        Effect.andThen(
+          Effect.flip(offline(["get-queue"])).pipe(withConfig(config)),
+          Effect.map(last, (line) => Option.getOrUndefined(line))
+        )
+      const answered = "Start it there, or set COMFYUI_URL to the address it runs at."
+      assert.strictEqual(yield* failing({}), `No answer from ComfyUI at http://127.0.0.1:8188/. ${answered}`)
+      assert.strictEqual(
+        yield* failing({ COMFYUI_URL: "http://ann:secret@gpu.test:8188/comfy?token=secret" }),
+        `No answer from ComfyUI at http://gpu.test:8188/comfy. ${answered}`
+      )
+      assert.strictEqual(
+        yield* failing({ COMFY_HOST_URL: "ws://ann:secret@host.test/rpc" }),
+        "No answer from the comfy serve host at ws://host.test/rpc, or from the ComfyUI behind it. COMFY_HOST_URL names the host."
+      )
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("run says whom it waits for, when ComfyUI does not answer", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const file = `${yield* fs.makeTempDirectoryScoped()}/fox.json`
+      yield* fs.writeFileString(file, yield* toJson(workflow("KSampler")))
+      const passing = Effect.forever(Effect.andThen(TestClock.adjust("100 millis"), Effect.yieldNow))
+      yield* Effect.raceFirst(Effect.flip(offline(["run", file])), passing)
+      const [waiting, error, where, ...more] = yield* stderrLines
+      assert.strictEqual(waiting, "waiting for ComfyUI at http://127.0.0.1:8188/")
+      assert.include(error, '"message": "ComfyUI could not be reached"')
+      assert.include(where, "No answer from ComfyUI at http://127.0.0.1:8188/.")
+      assert.deepStrictEqual(more, [])
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("run prints a failed prompt's error to stderr and fails", () =>
     Effect.gen(function* () {
       const { file } = yield* workflowFile("Fails")

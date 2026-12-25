@@ -886,7 +886,11 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   connects nowhere. `headers` runs before every call. `RpcCli.subcommands` gives
   the same commands without a root, to sit beside hand-written ones. An error from the server's
   middleware, such as `Unauthorized`, is printed like a declared error (in the CLI and in MCP), and
-  so, in the CLI, is the client's `RpcClientError` when the server cannot be reached.
+  so, in the CLI, is the client's `RpcClientError` when the server cannot be reached. The JSON has the
+  error's `message` too, `ProcedureFailed` has the error as its `cause`, and `RpcCli.printFailure` does
+  the same for a hand-written command. `comfy` adds a line for a ComfyUI that did not answer: the
+  address it asked, and the variable that names it. A field of `--json` that the payload does not have
+  is an `InvalidInput`, not left out: a misspelled one would have the call do something else.
   `InvalidInput` and `ConfirmationRequired` carry a `CliError.userMessage`, so the
   Effect CLI shows each as a message, not as an error with its stack; flag parsing uses
   `Flag.withSchema` and fails natively as `CliError.InvalidValue`.
@@ -897,7 +901,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   lacks, or a payload that is not an object (MCP takes a tool's arguments as one) fail the layer
   with a `DefinitionError`. A payload that is a union of objects is taken as one object with the fields
   of them all, since a tool's input schema must be an object and some model providers refuse `anyOf`
-  at its root; the payload's own schema then refuses fields that do not go together. A success that isn't an object comes back as `{ value }` (a procedure
+  at its root; the payload's own schema then refuses fields that do not go together. An argument the tool does not
+  have is refused by its name (`Tool.Strict`), here and in `TemplateTools`. A success that isn't an object comes back as `{ value }` (a procedure
   without one returns no content), a unary `Uint8Array` procedure such as `GetImage` maps image
   bytes directly to an MCP `ImageContent` block, and a
   declared error comes back as an `isError` result carrying the encoded error

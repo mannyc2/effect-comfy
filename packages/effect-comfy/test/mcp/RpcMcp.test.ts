@@ -370,6 +370,19 @@ layer(Env, { buildPerTest: true })("the Interrupt tool", (it) => {
   )
 })
 
+layer(Env, { buildPerTest: true })("an argument a tool does not have", (it) => {
+  it.effect("is refused by its name", () =>
+    Effect.gen(function* () {
+      const session = yield* McpTest.makeClient(RpcMcp.layer(ComfyRpcs.ComfyRpcs, { client, expose: ["GetHistory"] }), {
+        protocols: [McpProtocol.v2025_11_25]
+      })
+      const misspelled = yield* session.callTool({ name: "GetHistory", arguments: { promptID: promptId } })
+      assert.isTrue(misspelled.isError)
+      assert.include(yield* textOf(misspelled), "promptID")
+    }).pipe(Effect.scoped)
+  )
+})
+
 layer(CountHandlers)("streaming procedures", (it) => {
   it.effect("send MCP progress and return the count and last element", () =>
     Effect.gen(function* () {

@@ -244,8 +244,13 @@ It fails when there is not exactly one, rather than judge a preview by mistake.
 
 - `_meta` is left out, and every `filename_prefix` is `eval/render`, both in the key and in what is
   sent. They don't change the picture.
-- Model files count only as names, because ComfyUI reports no hash. After replacing a model under the
-  same name, or updating a custom node, change `ComfyEval.Revision`.
+- Model files count only as names, because ComfyUI reports no hash. **Give each training of a model a
+  file name of its own.** ComfyUI's cache of earlier results goes by the name too, so after a model is
+  replaced under its name, a ComfyUI that stayed up answers with the old model's pictures, and the eval
+  would keep them as the new one's. If you did replace one, restart ComfyUI (in a pool, each one that
+  ran the old model), then change `ComfyEval.Revision`. `FreeMemory` is no sure way out: ComfyUI acts on
+  it only once its queue is empty.
+- After updating a custom node, which restarts ComfyUI anyway, change `ComfyEval.Revision`.
 - ComfyUI's version is recorded with each picture but is not in the key, and nor is the GPU. Asking
   for the version needs a running server, so scoring again would too, and a pool of several servers
   refuses the question. A comparison between pictures from different versions says so.

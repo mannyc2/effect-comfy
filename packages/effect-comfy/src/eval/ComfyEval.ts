@@ -24,10 +24,16 @@ import { NotOneImage, StoreError } from "./EvalError.ts"
 import * as Step from "./Step.ts"
 
 /**
- * Stands for what a picture depends on that its workflow does not say. A model
- * counts only by its file name, because ComfyUI reports no hash of it. So
- * after replacing a model under the same name, or updating a custom node,
- * provide another value here, and everything renders again.
+ * Stands for what a picture depends on that its workflow does not say, such as
+ * the version of a custom node. With another value here, every workflow is sent
+ * to ComfyUI again.
+ *
+ * A model counts only by its file name, here and in ComfyUI, which keeps the
+ * results of earlier runs and does not look whether a model file changed. So
+ * give each training of a model a file name of its own. When one was replaced
+ * under its name, restart ComfyUI (in a pool, each one that ran the old model)
+ * and provide another value here: with the value alone, ComfyUI can answer
+ * with the old model's pictures, and they are kept as the new one's.
  *
  * @since 0.0.5
  * @category references

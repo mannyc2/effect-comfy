@@ -22,7 +22,8 @@
  *   alone. Each flag parses through `Flag.withSchema` (failing with
  *   `CliError.InvalidValue` on bad syntax), and the merged payload is decoded
  *   with the procedure's own payload schema before anything is sent, so the
- *   CLI rejects what the server would reject.
+ *   CLI rejects what the server would reject, and a field of `--json` that the
+ *   payload does not have.
  * - A procedure that can change or delete data (`Tool.Destructive`, which
  *   defaults to true, on a procedure that is not `Tool.Readonly`, the same
  *   reading MCP clients give those hints) runs only with `--yes`. Without it
@@ -102,7 +103,15 @@ export {
  */
 export class ProcedureFailed extends Schema.TaggedError<ProcedureFailed, { readonly brand: unique symbol }>()(
   "ProcedureFailed",
-  { tag: Schema.String }
+  {
+    tag: Schema.String,
+    /**
+     * The error that was printed, for a program that has more to say about it.
+     *
+     * @since 0.0.11
+     */
+    cause: Schema.optional(Schema.Defect())
+  }
 ) {
   override readonly [Runtime.errorReported] = false
 }
@@ -246,7 +255,31 @@ const jsonEncoder = (
 // What every Effect RPC client fails with when the server cannot be reached
 // or its answer read, whatever the procedure declares.
 const isClientError = Schema.is(RpcClientError.RpcClientError)
-const encodeClientError = jsonEncoder(RpcClientError.RpcClientError, 2)
+
+const hasMessage = Schema.is(Schema.Struct({ message: Schema.NonEmptyString }))
+const encodePrinted = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown, { space: 2 }))
+
+/**
+ * Prints `error` to stderr as JSON and fails with `ProcedureFailed`, as a
+ * derived command does with an error its procedure declares: for a command
+ * written by hand beside the derived ones. The JSON has the error's `message`
+ * too, which for many errors is computed and not among the fields `schema`
+ * encodes.
+ *
+ * @since 0.0.11
+ * @category constructors
+ */
+export const printFailure = Effect.fnUntraced(function* <E>(options: {
+  readonly tag: string
+  readonly schema: Schema.Codec<E, unknown>
+  readonly error: E
+}): Effect.fn.Return<never, ProcedureFailed | Schema.SchemaError> {
+  const { error, schema, tag } = options
+  const encoded: unknown = yield* Schema.encodeEffect(Schema.toCodecJson(schema))(error)
+  const printed = Predicate.isObject(encoded) && hasMessage(error) ? { message: error.message, ...encoded } : encoded
+  yield* Console.error(yield* encodePrinted(printed))
+  return yield* new ProcedureFailed({ tag, cause: error })
+})
 
 // The fields of an object payload, each of which can be a flag.
 const fieldsOf = (procedure: Procedure): ReadonlyArray<Field> =>
@@ -376,14 +409,10 @@ const procedureCommand = <E, EC, RC, EH, RH>(
       }
     : {}
   const name = commandName(procedure)
-  const decodePayload = Schema.decodeUnknownEffect(Schema.toCodecJson(procedure.payload))
+  // A field no one knows is a misspelled one: left out, the call would do something else.
+  const decodePayload = Schema.decodeUnknownEffect(Schema.toCodecJson(procedure.payload), { onExcessProperty: "error" })
   const encodeSuccess = jsonEncoder(procedure.success, procedure.stream ? undefined : 2)
-  const encodeError = jsonEncoder(procedure.error, 2)
   const isDeclaredError = Schema.is(procedure.error)
-  const printFailure = Effect.fnUntraced(function* (json: Effect.Effect<string, Schema.SchemaError>) {
-    yield* Console.error(yield* json)
-    return yield* new ProcedureFailed({ tag: procedure.tag })
-  })
 
   // The `--json` object, with each flag given replacing its field.
   const readObject = (
@@ -426,9 +455,9 @@ const procedureCommand = <E, EC, RC, EH, RH>(
         Stream.runForEach((value) => Effect.flatMap(encodeSuccess(value), (json) => Console.log(json))),
         Effect.catch((error) =>
           isDeclaredError(error)
-            ? printFailure(encodeError(error))
+            ? printFailure({ tag: procedure.tag, schema: procedure.error, error })
             : isClientError(error)
-              ? printFailure(encodeClientError(error))
+              ? printFailure({ tag: procedure.tag, schema: RpcClientError.RpcClientError, error })
               : Effect.die(error)
         )
       )

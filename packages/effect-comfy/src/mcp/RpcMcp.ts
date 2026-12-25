@@ -147,6 +147,10 @@ const parametersOf = ({ input, payload }: Procedure): Codec =>
       ).pipe(Schema.decodeTo(payload))
     : payload
 
+//
+// `Strict` refuses an argument the procedure does not have, by its name. Left
+// out in silence, a misspelled one would have the call do something else and
+// report a success.
 const toTool = (procedure: Procedure) =>
   Tool.make(toolName(procedure.tag), {
     ...(procedure.description === undefined ? {} : { description: procedure.description }),
@@ -162,7 +166,9 @@ const toTool = (procedure: Procedure) =>
     // errors, the node that raised, the status and body of a refused request.
     failureMode: "return",
     dependencies: [McpSchema.McpRequestContext]
-  }).annotateMerge(procedure.annotations)
+  })
+    .annotate(Tool.Strict, true)
+    .annotateMerge(procedure.annotations)
 
 // The handler's error is what the client's call can fail with: the
 // procedure's errors, checked by the toolkit against the tool's failure

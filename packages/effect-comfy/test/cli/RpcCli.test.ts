@@ -7,7 +7,7 @@ import { Base64 } from "effect/encoding"
 import { FetchHttpClient, HttpClientError } from "effect/http"
 import { Rpc, RpcClient, RpcClientError, RpcGroup, RpcSerialization, RpcTest } from "effect/rpc"
 import { TestConsole } from "effect/testing"
-import { ComfyRpcs } from "../../src/index.ts"
+import { ComfyError, ComfyRpcs } from "../../src/index.ts"
 import { RpcCli } from "../../src/cli/index.ts"
 import { FakeComfy } from "../../src/testing/index.ts"
 import {
@@ -39,6 +39,10 @@ const both = ["GetSystemStats", "QueuePrompt"] as const
 // The body of each request to interrupt that ComfyUI got.
 const interrupts = Effect.flatMap(FakeComfy.Fake, (fake) => fake.posted("/interrupt"))
 
+const parseError = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ _tag: Schema.String, message: Schema.String }))
+)
+
 const stderr = Effect.map(TestConsole.errorLines, (lines) =>
   Array.join(
     Array.filter(lines, (line) => Predicate.isString(line)),
@@ -68,6 +72,16 @@ layer(Env, { buildPerTest: true })("RpcCli", (it) => {
     })
   )
 
+  it.effect("refuses a field of --json the procedure does not have, and sends nothing", () =>
+    Effect.gen(function* () {
+      const json = `{"workflow":${workflowJson},"promptID":"${promptId}"}`
+      const error = yield* Effect.flip(runCli(["queue-prompt", "--json", json], both))
+      assert.instanceOf(error, RpcCli.InvalidInput)
+      assert.include(error.message, "promptID")
+      assert.deepStrictEqual(yield* sentBodies, [])
+    })
+  )
+
   it.effect("prints a declared error to stderr and fails without printing it again", () =>
     Effect.gen(function* () {
       const error = yield* runCli(["queue-prompt", "--workflow", '{"9":{"class_type":"BadNode"}}'], both).pipe(
@@ -75,8 +89,12 @@ layer(Env, { buildPerTest: true })("RpcCli", (it) => {
       )
       assert.instanceOf(error, RpcCli.ProcedureFailed)
       assert.strictEqual(error[Runtime.errorReported], false)
-      const [line] = yield* TestConsole.errorLines
-      assert.isTrue(Predicate.isString(line) && String.includes(line, "PromptValidationError"))
+      const { cause } = error
+      assert.instanceOf(cause, ComfyError.PromptValidationError)
+      assert.deepStrictEqual(yield* parseError(yield* stderr), {
+        _tag: "PromptValidationError",
+        message: cause.message
+      })
     })
   )
 
@@ -526,6 +544,9 @@ layer(Layer.mergeAll(Unreachable, NodeServices.layer, TestConsole.layer))("RpcCl
       assert.instanceOf(error, RpcCli.ProcedureFailed)
       const printed = yield* parseClientError(yield* stderr)
       assert.instanceOf(printed.reason, HttpClientError.HttpClientErrorSchema)
+      const { cause } = error
+      assert.instanceOf(cause, RpcClientError.RpcClientError)
+      assert.deepStrictEqual(yield* parseError(yield* stderr), { _tag: "RpcClientError", message: cause.message })
     })
   )
 })
