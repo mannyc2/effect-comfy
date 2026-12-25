@@ -206,11 +206,14 @@ describe("isOutOfMemory", () => {
       ["MemoryError", ""],
       ["RuntimeError", "MPS backend out of memory (MPS allocated: 18.13 GB)"],
       ["torch.AcceleratorError", "CUDA error: out of memory"],
+      // ComfyUI's memory manager, as ComfyUI 0.48.0 reports it.
+      ["RuntimeError", "VRAM grow failed: 1073741824 bytes\n"],
       [undefined, "Allocation failed.\nThis error means you ran out of memory on your GPU.\n\nTIPS: ..."]
     ] as const) {
       assert.isTrue(ComfyError.isOutOfMemory(failed(type, message)), `${type}: ${message}`)
     }
     assert.isFalse(ComfyError.isOutOfMemory(failed("ValueError", "bad value")))
+    assert.isFalse(ComfyError.isOutOfMemory(failed("RuntimeError", "VRAM destroy failed: device context unavailable")))
     assert.isFalse(ComfyError.isOutOfMemory(failed(undefined, "ComfyUI reported the prompt as failed")))
     // A job's error and a snapshot's failure read the same way.
     assert.isTrue(
