@@ -537,6 +537,10 @@ const viewing = {
   filename: Schema.String,
   subfolder: Schema.String,
   type: FolderType,
+  backend: Schema.optional(Schema.String).annotate({
+    description:
+      "The backend of a pool to read the file from: `backend` of the file in a run's outputs. Several backends can each have made a file of one name"
+  }),
   channel: Schema.optional(ImageChannel).annotate({
     description:
       'Have ComfyUI write the image anew as a PNG of its colors ("rgb") or of its alpha on black ("a"); left out, the file as stored'

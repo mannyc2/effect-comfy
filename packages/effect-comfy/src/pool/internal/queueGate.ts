@@ -18,7 +18,7 @@ export type Gate<K> = (
 /** Holds a call that queues `promptId` while another one does; see `BackendInternals.queueGate`. */
 export type QueueGate = Gate<PromptId>
 
-/** Holds a call that copies an upload to a backend while another one does; see `BackendInternals.copyGate`. */
+/** Holds a call that writes an upload to a backend while another one does; see `BackendInternals.copyGate`. */
 export type CopyGate = Gate<string>
 
 /** A gate of its own: the calls it holds are the ones that share it. */

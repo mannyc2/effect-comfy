@@ -421,21 +421,20 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool copying uploads between 
     }).pipe(Effect.scoped)
   )
 
-  it.effect("keeps a write that loads outputs on the backends holding them all", () =>
+  it.effect("keeps a write that loads outputs on the backend that made them all", () =>
     Effect.gen(function* () {
       const { directory, pool, put, sent, sentTo } = yield* poolOf({
         size: 3,
         writes: [gpu2, gpu1, gpu0]
       })
-      yield* put(gpu0, output("big_00001_.png"))
       yield* put(gpu1, output("big_00001_.png"))
       yield* put(gpu1, output("small_00001_.png"))
-      yield* directory.recordArtifact(output("big_00001_.png"), gpu0)
-      const big = yield* Effect.fromOption(yield* directory.getArtifact(output("big_00001_.png")))
-      yield* directory.recordCopy(output("big_00001_.png"), big.version, gpu1)
+      yield* put(gpu0, output("other_00001_.png"))
+      yield* directory.recordArtifact(output("big_00001_.png"), gpu1)
       yield* directory.recordArtifact(output("small_00001_.png"), gpu1)
+      yield* directory.recordArtifact(output("other_00001_.png"), gpu0)
 
-      // gpu-1 alone holds both, so the router is offered it alone.
+      // gpu-1 made both, so the router is offered it alone.
       const both = yield* pool("QueuePrompt", {
         workflow: loadingBoth("big_00001_.png [output]", "small_00001_.png [output]")
       })
@@ -443,14 +442,13 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool copying uploads between 
 
       // No backend holds both: the write is the router's to place, and
       // ComfyUI's to fail where an output is missing.
-      yield* directory.recordArtifact(output("big_00001_.png"), gpu0)
       const apart = yield* Effect.flip(
-        pool("QueuePrompt", { workflow: loadingBoth("big_00001_.png [output]", "small_00001_.png [output]") })
+        pool("QueuePrompt", { workflow: loadingBoth("other_00001_.png [output]", "small_00001_.png [output]") })
       )
       assert.instanceOf(apart, ComfyError.PromptValidationError)
       assert.deepStrictEqual(
         Array.map(ComfyError.missingInputFiles(apart), (missing) => missing.file),
-        ["big_00001_.png [output]", "small_00001_.png [output]"]
+        ["other_00001_.png [output]", "small_00001_.png [output]"]
       )
       assert.strictEqual(sentTo(gpu2, "queue"), 1)
       assert.deepStrictEqual(
@@ -526,7 +524,7 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool copying uploads between 
         writes: [gpu0],
         refuses: (sent) => sent.backend === gpu1 && isDownload(sent)
       })
-      const gone = output("gone_00001_.png")
+      const gone: ComfySchema.ImageRef = { filename: "gone.png", subfolder: "", type: "input" }
       yield* directory.recordArtifact(gone, gpu0)
       const { version } = yield* Effect.fromOption(yield* directory.getArtifact(gone))
       yield* directory.recordCopy(gone, version, gpu1)
