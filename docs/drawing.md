@@ -19,10 +19,11 @@ what they leave out on purpose.
 3. **A `Layout`** can give the nodes other places first (below). What it gives is a view as well.
 4. **A look** finds the place of each socket and widget of a node (`arrange`), and then paints the
    node (`drawNode`). `nodes2.ts` and `nodes2Widgets.ts` are Nodes 2.0, `classic.ts` and
-   `litegraph.ts` the classic look. Both share the links (`wires.ts`, `labels.ts`), the groups
-   (`bodies.ts`), the panels beside what is in a subgraph, the notes (`markup.ts` reads one,
-   `prose.ts` lays it out), result pictures, sound players and 3D views (`previews.ts`), the widgets
-   that only Nodes 2.0 has an editor for (`editors.ts`) and the icons.
+   `litegraph.ts` the classic look. `overview.ts` is a look of our own, for a large workflow: a tile for
+   each node, with the value that `gist.ts` picks. All share the links (`wires.ts`, `labels.ts`), the
+   groups (`bodies.ts`) and the panels beside what is in a subgraph. The editor's two also share the notes
+   (`markup.ts` reads one, `prose.ts` lays it out), result pictures, sound players and 3D views
+   (`previews.ts`), the widgets that only Nodes 2.0 has an editor for (`editors.ts`) and the icons.
 5. **A pen** (`pen.ts`) is what they paint with: it puts down effect-diagram marks in canvas units,
    and measures, cuts and wraps text.
 6. **`compose.ts`** paints the canvas and all that is on it, in the editor's order. A `Frame` says
@@ -97,8 +98,27 @@ variant of one was in both. The nodes were those of Nodes 2.0, without notes:
 | `square`       | 1.68          | 0.39             | 83%                         | 29%         |
 | `vertical`     | 1.72          | 0.35             | 85%                         | 21%         |
 
-The workflows are other people's, so they are not in this repo. A workflow of more than about 30 nodes
-stays too small to read at these sizes in any of the layouts.
+The workflows are other people's, so they are not in this repo.
+
+### Large workflows
+
+A workflow of more than about 30 nodes stays too small to read at these sizes in any of the layouts, since
+its widgets take up the room. `Look.overview` leaves them out. The layout knows nothing of it: it only gets
+smaller boxes. These are 73 workflows of ComfyUI's gallery with 10 nodes or more, at 1200x630 with `tidy`:
+
+| Nodes    | Workflows | Labels in Nodes 2.0, median | In the overview | Under 7 px in Nodes 2.0 | In the overview |
+| -------- | --------- | --------------------------- | --------------- | ----------------------- | --------------- |
+| 10 to 17 | 47        | 8.0 px                      | 12.9 px         | 25%                     | 0%              |
+| 18 to 30 | 17        | 6.2 px                      | 9.0 px          | 88%                     | 0%              |
+| 31 to 63 | 9         | 4.5 px                      | 7.4 px          | 100%                    | 44%             |
+
+A tile has the title of its node, as the author has it, and one value. `gist.ts` takes the first of
+these that the node has and no link feeds: a model's file, the words of a prompt or a note, steps and CFG, a
+width and height, and then the first widget that is not the same in nearly every workflow. A number or a
+switch has its label with it. A node of a class that nobody told of here gets something sensible that
+way, and nothing when there is only a seed or a file name to tell.
+
+`comfy draw` says so when the text would be smaller than 7 pixels at the size asked for.
 
 ## Where the looks come from
 

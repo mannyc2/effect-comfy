@@ -10,6 +10,9 @@
  * the editor, notes and all. The workflow kept in the image is always the
  * author's.
  *
+ * `--look overview` draws each node as a small tile, for a workflow that is too
+ * large to read with all its widgets, as the command says when it is.
+ *
  * `--only` draws some of its nodes and groups as if they were the workflow, and
  * `--subgraph` what is in one of its subgraphs. `--highlight` and `--ids` point
  * at nodes, and one that a job stopped at is marked as in the editor.
@@ -104,7 +107,7 @@ const parseBackdrop = (text: string): Option.Option<Backdrop.Backdrop> =>
 
 const sizes = Array.join(Record.keys(Frame.sizes), ", ")
 
-const looks = { nodes2: Look.nodes2, classic: Look.classic }
+const looks = { nodes2: Look.nodes2, classic: Look.classic, overview: Look.overview }
 const LookName = Schema.Literals(Struct.keys(looks))
 
 const layouts = {
@@ -166,7 +169,9 @@ const flags = {
     Flag.withDefault(false)
   ),
   look: Flag.Literals("look", LookName.literals).pipe(
-    Flag.withDescription("Nodes 2.0 (default) or the classic canvas"),
+    Flag.withDescription(
+      "How the nodes look: nodes2 (default) for Nodes 2.0, classic for the classic canvas, or overview for each as a tile with its title and the value that tells most of it, to fit a large workflow in a small picture"
+    ),
     Flag.withFallbackConfig(Config.schema(LookName, "COMFY_DRAW_LOOK")),
     Flag.withDefault("nodes2")
   ),
@@ -431,11 +436,10 @@ export const draw = <E, R, EH = never, RH = never>(
     )
     const isSvg = Option.exists(out, ({ format }) => format === "svg")
     // The clipboard takes a PNG, which can be the one that is written too.
-    const png =
-      input.copy || !isSvg ? Option.some(yield* Image.draw(shown, options, { files, format: "png" })) : Option.none()
+    const { png, svg } = yield* Image.draw(shown, options, { files, png: input.copy || !isSvg, svg: isSvg })
     if (Option.isSome(out)) {
       const { file } = out.value
-      const bytes = isSvg ? yield* Image.draw(shown, options, { files, format: "svg" }) : Option.getOrThrow(png)
+      const bytes = Option.getOrThrow(isSvg ? svg : png)
       yield* about(file)(
         Effect.andThen(fs.makeDirectory(path.dirname(file), { recursive: true }), fs.writeFile(file, bytes))
       )
