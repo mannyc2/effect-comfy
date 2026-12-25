@@ -3,18 +3,20 @@
 // `QueuePrompt` and `Run`, which the pool dispatches in code of their own.
 import { NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Cause, Context, Deferred, Effect, Exit, Fiber, Layer, MutableRef, Option, Stream } from "effect"
-import {
-  FetchHttpClient,
-  HttpClient,
-  HttpClientError,
-  type HttpClientRequest,
-  type HttpClientResponse
-} from "effect/http"
+import { Array, Cause, Context, Deferred, Effect, Exit, Fiber, Layer, MutableRef, Option, Record, Stream } from "effect"
+import { FetchHttpClient, HttpClient, HttpClientError, type HttpClientRequest, HttpClientResponse } from "effect/http"
 import { CircuitBreaker } from "effect/persistence"
 import { TestClock } from "effect/testing"
 import { ComfyConnection, ComfyError, ComfySchema } from "../../src/index.ts"
-import { ComfyBackends, ComfyPool, ComfyRouter, PoolError, PoolSchema, PromptDirectory } from "../../src/pool/index.ts"
+import {
+  ComfyBackends,
+  ComfyPool,
+  ComfyRouter,
+  PoolError,
+  PoolRouting,
+  PoolSchema,
+  PromptDirectory
+} from "../../src/pool/index.ts"
 import { FakeComfy, Samples } from "../../src/testing/index.ts"
 import { nodeHttpServer } from "../FakeComfyNode.ts"
 import { internalsOf } from "../../src/pool/internal/backendInternals.ts"
@@ -56,6 +58,9 @@ const unreachable = ({ request }: Sent): Answer =>
       reason: new HttpClientError.TransportError({ request, description: "connection reset" })
     })
   )
+
+const answered = ({ request }: Sent, response: Response): Answer =>
+  Effect.succeed(HttpClientResponse.fromWeb(request, response))
 
 const openDuration = "60 seconds"
 
@@ -163,6 +168,25 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool queueing a prompt once",
         yield* send(pool)
         assert.deepStrictEqual(yield* queuedOn, onlyOnGpu0, "the retry finds the prompt gpu-0 took")
       })
+  )
+
+  // When a class's definition fails, ComfyUI answers 500 about it, and leaves it out of the list of all classes.
+  it.effect("RunTemplate goes on to the backend where all its node classes work, and leaves the first in use", () =>
+    Effect.gen(function* () {
+      const { pool, queuedOn } = yield* poolOf((sent, answer) => {
+        if (sent.backend === gpu0 && sent.path === "/object_info/KSampler") {
+          return answered(sent, new Response("Server got itself in trouble", { status: 500 }))
+        }
+        return sent.backend === gpu0 && sent.path === "/object_info"
+          ? answered(sent, Response.json(Record.remove(Samples.objectInfo, "KSampler")))
+          : answer
+      })
+      const source = ComfySchema.TemplateSource.cases.Inline.make({ workflow: Samples.txt2img })
+      yield* Stream.runDrain(pool("RunTemplate", { source, promptId }))
+      assert.deepStrictEqual(yield* queuedOn, { "gpu-0": 0, "gpu-1": 1 })
+      // One failure would have opened its circuit, which refuses every call.
+      yield* PoolRouting.withBackend(pool("GetSystemStats"), "gpu-0")
+    })
   )
 
   // Each client is built on its own, so all they share is what the service carries.

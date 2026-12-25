@@ -3152,6 +3152,45 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect(
+    "counts a class whose definition fails as missing, which the list of all classes tells from other failures",
+    () =>
+      Effect.gen(function* () {
+        const { baseUrl } = yield* ComfyConnection.ComfyConnection
+        const http = yield* HttpClient.HttpClient
+        const lists = MutableRef.make(0)
+        // The fake lists ImageScaleBy, but has no BrokenNode.
+        const failing = HttpClient.make((request) => {
+          const path = new URL(request.url).pathname
+          if (path === "/object_info") {
+            MutableRef.update(lists, (times) => times + 1)
+          }
+          return Array.contains(["/object_info/BrokenNode", "/object_info/ImageScaleBy"], path)
+            ? Effect.succeed(
+                HttpClientResponse.fromWeb(request, new Response("Server got itself in trouble", { status: 500 }))
+              )
+            : http.execute(request)
+        })
+        const context = yield* Layer.build(
+          Layer.fresh(ComfyClient.layerFromConnection).pipe(
+            Layer.provide(
+              ComfyConnection.layer({ baseUrl }).pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, failing)))
+            )
+          )
+        )
+        const comfy = Context.get(context, ComfyClient.ComfyClient)
+        const broken = inline({ "1": { class_type: "BrokenNode", inputs: {} } })
+        const problems = problemsOf(comfy("DescribeTemplate", { source: broken }))
+        const missing = Template.Problem.cases.UnknownNodeClass.make({ nodeId: "1", classType: "BrokenNode" })
+        assert.deepStrictEqual(yield* problems, [missing])
+        assert.deepStrictEqual(yield* problems, [missing])
+        assert.strictEqual(MutableRef.get(lists), 1)
+
+        const passing = yield* Effect.flip(comfy("DescribeTemplate", { source: inline(upscale) }))
+        assert.strictEqual(expectError(ComfyError.ComfyRequestError, passing).status, 500)
+      }).pipe(Effect.scoped)
+  )
+
   it.effect("fetches a missing or updated class again when converting an editor workflow", () =>
     Effect.gen(function* () {
       const { baseUrl } = yield* ComfyConnection.ComfyConnection
