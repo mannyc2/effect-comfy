@@ -1,0 +1,4 @@
+# Has ComfyUI load this add-on from wherever it is, with --extra-model-paths-config.
+# The path is from this file to the folder that the add-on's own folder is in.
+effect_comfy:
+  custom_nodes: ../..

@@ -58,6 +58,9 @@
  * `internal/client.ts`:
  *
  * - `COMFYUI_URL` (default `http://127.0.0.1:8188`): the ComfyUI server.
+ * - `COMFY_LOCAL`: a file that says where ComfyUI is on this computer, for the
+ *   commands to start it when they need it and it does not run. `COMFYUI_URL`
+ *   and `COMFY_HOST_URL` come first. `up` starts it ahead, and `down` stops it.
  * - `COMFY_HOST_URL`: when set, every command except `serve` talks to this
  *   `comfy serve` host instead of ComfyUI, at the `ws://` or `wss://` URL
  *   `serve` prints (`ws://host:8189/rpc`).
@@ -131,6 +134,7 @@ import { codegen } from "./commands/codegen.ts"
 import { convert } from "./commands/convert.ts"
 import { draw } from "./commands/draw.ts"
 import { getImage, uploadImage, uploadMask } from "./commands/images.ts"
+import * as Local from "./commands/local.ts"
 import * as Mcp from "./commands/mcp.ts"
 import { models } from "./commands/models.ts"
 import { run as runCommand } from "./commands/run.ts"
@@ -374,6 +378,7 @@ export type Failure<E> =
   | Mcp.ReadonlyTemplates
   | Serve.MissingToken
   | InvalidHostConfig
+  | Local.Failure
   | Backends.MissingHostUrl
   | UnsafeOutputPath
   | Cause.IllegalArgumentError
@@ -468,6 +473,8 @@ export const run = <E, EC, RC, EN, RN>(options: Options<E, EC, RC, EN, RN>) => {
       ),
       Serve.serve({ server: options.server, connection: options.connection }),
       Backends.backends,
+      Local.up,
+      Local.down,
       ...(options.records === undefined ? [] : [Command.provide(trace, options.records)]),
       Command.withGlobalFlags(codegen(client, routingHeaders), clientRoutingFlags),
       Command.withGlobalFlags(models(client, routingHeaders), clientRoutingFlags),

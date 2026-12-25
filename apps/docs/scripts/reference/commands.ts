@@ -188,7 +188,8 @@ const others = [
   { title: "Workflow files", names: ["draw", "convert", "to-ts"] },
   { title: "What earlier runs did", names: ["trace"] },
   { title: "TypeScript for your ComfyUI", names: ["codegen", "models"] },
-  { title: "ComfyUI for agents and other programs", names: ["mcp", "serve"] }
+  { title: "ComfyUI for agents and other programs", names: ["mcp", "serve"] },
+  { title: "ComfyUI when it is needed", names: ["up", "down"] }
 ]
 
 /** A call of each of those, by its words. */

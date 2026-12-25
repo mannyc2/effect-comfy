@@ -3,29 +3,35 @@
  * `comfy serve` host. Nothing connects until a call.
  */
 import { type Config, Effect, Layer, Option, type Redacted } from "effect"
+import type { Command } from "effect/cli"
 import type { HttpClient } from "effect/http"
 import type { Socket } from "effect/socket"
 import { ComfyClient, ComfyConnection } from "effect-comfy"
 import { ClusterClient } from "effect-comfy/host"
-import { clientToken, comfyEndpoint, hostToken, hostUrl } from "./config.ts"
+import { LocalComfy } from "effect-comfy/local"
+import { clientToken, comfyUser, hostToken, hostUrl } from "./config.ts"
+import { comfyTarget, type InvalidLocalFile } from "./local.ts"
+
+type Unreadable = Config.ConfigError | InvalidLocalFile
+type Reaching = Command.Environment | HttpClient.HttpClient | Socket.WebSocketConstructor
 
 /**
- * ComfyUI at `COMFYUI_URL`, as `COMFYUI_USER`: what single-backend `serve`
- * serves, and what the client calls when `COMFY_HOST_URL` is unset.
+ * ComfyUI at `COMFYUI_URL`, or else the one `COMFY_LOCAL` tells of, as
+ * `COMFYUI_USER`: what single-backend `serve` serves, and what the client calls
+ * when `COMFY_HOST_URL` is unset. The one of `COMFY_LOCAL` is started by the first
+ * call that finds it stopped.
  */
-export const layerConnection: Layer.Layer<
-  ComfyConnection.ComfyConnection,
-  Config.ConfigError,
-  HttpClient.HttpClient | Socket.WebSocketConstructor
-> = Layer.unwrap(
-  Effect.map(comfyEndpoint, ({ baseUrl, user }) =>
-    ComfyConnection.layer({ baseUrl, user: Option.getOrUndefined(user) })
-  )
+export const layerConnection: Layer.Layer<ComfyConnection.ComfyConnection, Unreadable, Reaching> = Layer.unwrap(
+  Effect.gen(function* () {
+    const { baseUrl, local } = yield* comfyTarget
+    const user = Option.getOrUndefined(yield* comfyUser)
+    return Option.isSome(local) ? LocalComfy.layerLazy(local.value, { user }) : ComfyConnection.layer({ baseUrl, user })
+  })
 )
 
 const clientLayer = (
   token: Effect.Effect<Option.Option<Redacted.Redacted>, Config.ConfigError>
-): Layer.Layer<ComfyClient.ComfyClient, Config.ConfigError, HttpClient.HttpClient | Socket.WebSocketConstructor> =>
+): Layer.Layer<ComfyClient.ComfyClient, Unreadable, Reaching> =>
   Layer.unwrap(
     Effect.gen(function* () {
       const host = yield* hostUrl
@@ -43,19 +49,13 @@ const clientLayer = (
  * `COMFY_HOST_TOKEN`, when set, and ComfyUI over `layerConnection` otherwise.
  * It never sends `COMFY_HOST_ADMIN_TOKEN`, which these commands do not need.
  */
-export const layerClient: Layer.Layer<
-  ComfyClient.ComfyClient,
-  Config.ConfigError,
-  HttpClient.HttpClient | Socket.WebSocketConstructor
-> = clientLayer(hostToken)
+export const layerClient: Layer.Layer<ComfyClient.ComfyClient, Unreadable, Reaching> = clientLayer(hostToken)
 
 /**
  * The client of `subscribe-logs`: `layerClient`, but with
  * `COMFY_HOST_ADMIN_TOKEN` first, since a host with an admin token serves
  * ComfyUI's log to that token alone.
  */
-export const layerLogClient: Layer.Layer<
-  ComfyClient.ComfyClient,
-  Config.ConfigError,
-  HttpClient.HttpClient | Socket.WebSocketConstructor
-> = clientLayer(clientToken({ preferAdmin: true }))
+export const layerLogClient: Layer.Layer<ComfyClient.ComfyClient, Unreadable, Reaching> = clientLayer(
+  clientToken({ preferAdmin: true })
+)

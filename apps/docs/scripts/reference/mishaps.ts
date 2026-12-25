@@ -37,6 +37,8 @@ export const mishaps: ReadonlyArray<{ readonly title: string; readonly errors: R
       "PoolLifecycle.BackendNotReady",
       "PoolLifecycle.BackendNotIdle",
       "PoolError.NoAvailableBackend",
+      "LocalError.ComfyNotStarted",
+      "LocalError.LauncherFailed",
       "SessionError.BridgeMissing",
       "SessionError.BridgeMismatch"
     ]

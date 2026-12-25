@@ -7,7 +7,8 @@ it works and why, for whoever changes it.
 There are two halves, which change together:
 
 - `packages/effect-comfy/src/session/` is the library's: `NodeSession`, its errors, and `ValueInfo`.
-- `comfyui/effect-comfy-bridge/` is a small Python add-on in ComfyUI, which holds the values.
+- `comfyui/effect-comfy-bridge/` is a small Python add-on in ComfyUI, which holds the values. A ComfyUI that
+  `effect-comfy/local` starts has it without installing it ([on-demand.md](on-demand.md)).
 
 ## A step is a prompt
 

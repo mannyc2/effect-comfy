@@ -7,6 +7,7 @@ import * as Cli from "effect-comfy/cli"
 import * as Draw from "effect-comfy/draw"
 import * as Graph from "effect-comfy/graph"
 import * as Host from "effect-comfy/host"
+import * as Local from "effect-comfy/local"
 import * as Mcp from "effect-comfy/mcp"
 import * as Pool from "effect-comfy/pool"
 import * as Records from "effect-comfy/records"
@@ -23,6 +24,7 @@ export const entryPoints: Readonly<Record<string, object>> = {
   draw: Draw,
   graph: Graph,
   host: Host,
+  local: Local,
   mcp: Mcp,
   pool: Pool,
   records: Records,

@@ -1,23 +1,25 @@
 import { assert, describe, it } from "@effect/vitest"
 import { ConfigProvider, Effect, Option, Redacted } from "effect"
-import { comfyEndpoint, hostToken, hostUrl } from "../src/internal/config.ts"
+import { comfyUrl, hostToken, hostUrl } from "../src/internal/config.ts"
 
 const provider = (config: Record<string, string>) => ConfigProvider.fromUnknown(config)
 
 describe("config", () => {
-  it.effect("falls back to the local ComfyUI only when COMFYUI_URL is unset", () =>
+  it.effect("reads COMFYUI_URL, and does not take a typo in it for its being unset", () =>
     Effect.gen(function* () {
-      const unset = yield* comfyEndpoint.parse(provider({}))
-      assert.strictEqual(unset.baseUrl.href, "http://127.0.0.1:8188/")
+      assert.isTrue(Option.isNone(yield* comfyUrl.parse(provider({}))))
       assert.isTrue(Option.isNone(yield* hostUrl.parse(provider({}))))
       assert.isTrue(Option.isNone(yield* hostToken.parse(provider({}))))
 
-      const set = yield* comfyEndpoint.parse(provider({ COMFYUI_URL: "http://gpu.lan:8188" }))
-      assert.strictEqual(set.baseUrl.href, "http://gpu.lan:8188/")
+      const set = yield* comfyUrl.parse(provider({ COMFYUI_URL: "http://gpu.lan:8188" }))
+      assert.deepStrictEqual(
+        Option.map(set, (url) => url.href),
+        Option.some("http://gpu.lan:8188/")
+      )
 
       // A typo must not quietly send work to the default server instead.
       for (const typo of ["gpu.lan:8188", "not a url"]) {
-        const error = yield* Effect.flip(comfyEndpoint.parse(provider({ COMFYUI_URL: typo })))
+        const error = yield* Effect.flip(comfyUrl.parse(provider({ COMFYUI_URL: typo })))
         assert.include(error.message, "COMFYUI_URL")
       }
     })

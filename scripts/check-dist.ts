@@ -27,6 +27,8 @@
  *   packages hold. This fails when the mapper does not start or answer, and when
  *   the packages lack the file it answers for: then its types never show up, and
  *   nothing says why.
+ * - The library holds every file that ComfyUI loads of the `effect-comfy-bridge`
+ *   add-on, which `effect-comfy/local` has it load from there.
  *
  *   node scripts/check-dist.ts
  */
@@ -392,6 +394,32 @@ const compileMapped = Effect.fnUntraced(function* (
   yield* Console.log(`Compiled a project through the content mapper of ${name}`)
 })
 
+// The add-on is copied into the library's `dist/`, and its `files` pick the copy's
+// files by their endings, so a new kind of file could be left out of either.
+const checkAddOn = Effect.fnUntraced(function* (root: string, modules: string) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const addOn = path.join(root, "comfyui/effect-comfy-bridge")
+  const packed = path.join(modules, "effect-comfy/dist/comfyui/effect-comfy-bridge")
+  const parts = yield* Effect.forEach(["bridge", "on_demand"], (part) =>
+    Effect.map(fs.readDirectory(path.join(addOn, part)), (files) => Array.map(files, (file) => path.join(part, file)))
+  )
+  const expected = [
+    "__init__.py",
+    "LICENSE",
+    ...Array.filter(Array.flatten(parts), (file) => path.basename(file) !== "__pycache__")
+  ]
+  const missing = yield* Effect.filter(expected, (file) =>
+    Effect.map(fs.exists(path.join(packed, file)), (there) => !there)
+  )
+  return yield* Array.isReadonlyArrayNonEmpty(missing)
+    ? new CheckError({
+        step: "contents of effect-comfy",
+        message: `the add-on for ComfyUI lacks ${Array.join(missing, ", ")}`
+      })
+    : Effect.void
+})
+
 const main = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
@@ -403,6 +431,7 @@ const main = Effect.gen(function* () {
   const consumer = path.join(temp, "consumer")
   const modules = path.join(consumer, "node_modules")
   yield* Effect.forEach(packages, (pkg) => install(pkg, path.join(temp, "tarballs"), modules), { discard: true })
+  yield* checkAddOn(root, modules)
   const dependencies = Array.dedupe(
     Array.flatMap(packages, ({ manifest }) =>
       Array.filter(

@@ -95,7 +95,11 @@ const BackendsEnv = Schema.String.pipe(
   })
 )
 
-const comfyUrl = Config.schema(HttpUrl, "COMFYUI_URL").pipe(Config.withDefault(new URL("http://127.0.0.1:8188")))
+/** `COMFYUI_URL`: where ComfyUI is. */
+export const comfyUrl = Config.option(Config.schema(HttpUrl, "COMFYUI_URL"))
+
+/** `COMFY_LOCAL`: the file that says which ComfyUI on this computer to start. */
+export const comfyLocal = Config.option(Config.schema(Schema.NonEmptyString, "COMFY_LOCAL"))
 
 /** `COMFY_HOST_TOKEN`: the host's token, for both sides; unset when empty. */
 export const hostToken = Config.option(Config.schema(HostToken, "COMFY_HOST_TOKEN"))
@@ -109,11 +113,8 @@ export const comfyBackend = Config.option(Config.schema(PoolSchema.BackendId, "C
 /** `COMFY_BACKENDS`: optional comma-separated `id=url` list for `comfy serve`. */
 export const comfyBackends = Config.option(Config.schema(BackendsEnv, "COMFY_BACKENDS"))
 
-/** ComfyUI, and the user whose saved workflows to use. */
-export const comfyEndpoint = Config.all({
-  baseUrl: comfyUrl,
-  user: Config.option(Config.String("COMFYUI_USER"))
-})
+/** `COMFYUI_USER`: the user whose saved workflows to use. */
+export const comfyUser = Config.option(Config.String("COMFYUI_USER"))
 
 /**
  * `COMFY_RECORD`: whether `comfy run` keeps a record of each run, which it

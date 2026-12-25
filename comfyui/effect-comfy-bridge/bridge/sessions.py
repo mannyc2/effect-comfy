@@ -153,6 +153,11 @@ class Sessions:
             held = self._forget(self._sessions.pop(key, None))
         self.leaving.add(held)
 
+    def any(self) -> bool:
+        """Whether a program has a session open, which holds values in ComfyUI."""
+        with self._lock:
+            return bool(self._sessions)
+
     def expire(self) -> float | None:
         """Closes the sessions whose lease ran out. How long until the next one does."""
         with self._lock:

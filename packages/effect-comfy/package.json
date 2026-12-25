@@ -13,6 +13,9 @@
     "dist/**/*.js.map",
     "dist/**/*.d.ts",
     "dist/**/*.d.ts.map",
+    "dist/comfyui/**/*.py",
+    "dist/comfyui/**/*.yaml",
+    "dist/comfyui/**/LICENSE",
     "fonts/*.ttf",
     "fonts/*.txt",
     "live.comfy",
@@ -49,6 +52,11 @@
       "@effect-comfy/source": "./src/host/index.ts",
       "types": "./dist/host/index.d.ts",
       "default": "./dist/host/index.js"
+    },
+    "./local": {
+      "@effect-comfy/source": "./src/local/index.ts",
+      "types": "./dist/local/index.d.ts",
+      "default": "./dist/local/index.js"
     },
     "./mcp": {
       "@effect-comfy/source": "./src/mcp/index.ts",
@@ -88,7 +96,8 @@
     "provenance": true
   },
   "scripts": {
-    "build": "rm -rf dist && tsc -b tsconfig.json"
+    "build": "rm -rf dist && tsc -b tsconfig.json && bun run build:add-on",
+    "build:add-on": "mkdir -p dist/comfyui/effect-comfy-bridge && cd ../../comfyui/effect-comfy-bridge && cp -R __init__.py LICENSE bridge on_demand ../../packages/effect-comfy/dist/comfyui/effect-comfy-bridge/"
   },
   "devDependencies": {
     "@effect-diagram/render": "3.0.0",

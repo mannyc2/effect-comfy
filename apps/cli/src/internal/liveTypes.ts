@@ -27,10 +27,12 @@ import {
   Stream,
   SubscriptionRef
 } from "effect"
+import { ComfyClient } from "effect-comfy"
 import { PoolRouting } from "effect-comfy/pool"
 import { layerClient } from "./client.ts"
-import { comfyBackend, comfyEndpoint, hostUrl, HttpUrlFromString } from "./config.ts"
+import { comfyBackend, hostUrl, HttpUrlFromString } from "./config.ts"
 import * as ContentMapper from "./contentMapper.ts"
+import { comfyTarget } from "./local.ts"
 import * as ServerTypes from "./serverTypes.ts"
 
 const Options = Schema.Struct({ url: Schema.optionalKey(HttpUrlFromString) })
@@ -44,7 +46,7 @@ const withUrl = <A, E, R>(effect: Effect.Effect<A, E, R>, url: string | undefine
 // Where the calls go, to tell the user. Only the origin, since the rest of an address can hold a password.
 const address = Effect.gen(function* () {
   const host = yield* hostUrl
-  return Option.isSome(host) ? host.value.origin : (yield* comfyEndpoint).baseUrl.origin
+  return Option.isSome(host) ? host.value.origin : (yield* comfyTarget).baseUrl.origin
   // The look that follows says which variable cannot be read.
 }).pipe(Effect.orElseSucceed(() => "ComfyUI"))
 
@@ -106,9 +108,10 @@ const follow = Effect.fnUntraced(function* (url: string | undefined) {
       : Ref.set(asked, Option.some({ contents, failures: 0, againAt: Option.none() }))
   })
   // Each look has a client of its own, since a client keeps node classes for a minute too. It is made
-  // here, so that a look also fails when an environment variable cannot be read.
+  // here, so that a look also fails when an environment variable cannot be read. An editor stays open
+  // for days, so a look neither starts a ComfyUI nor has it stay.
   const look = withUrl(Layer.build(Layer.fresh(layerClient)), url).pipe(
-    Effect.flatMap((client) => Effect.provideContext(toBackend(update), client)),
+    Effect.flatMap((client) => Effect.provideContext(ComfyClient.ifRunning(toBackend(update)), client)),
     Effect.scoped,
     Effect.catchCause((cause) =>
       Effect.flatMap(SubscriptionRef.get(declarations), (kept) =>

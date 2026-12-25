@@ -159,6 +159,18 @@ export interface Options {
    */
   readonly probeAfter?: Duration.Input | false | undefined
   /**
+   * How long the WebSocket stays open after the last stream that listens has
+   * ended. The next one opens it again. By default it stays open for as long as
+   * the layer lives.
+   *
+   * A program that runs for long and calls ComfyUI now and then sets it, so that
+   * a ComfyUI that stops when nobody is connected to it can stop
+   * (`effect-comfy/local`).
+   *
+   * @since 0.0.10
+   */
+  readonly closeAfter?: Duration.Input | undefined
+  /**
    * The user whose saved workflows to read, on a ComfyUI started with
    * `--multi-user`: an id from its user list. Sent as the `comfy-user` header
    * with every request; ComfyUI reads it only for user data, and ignores it
@@ -179,7 +191,8 @@ export interface Options {
 /**
  * The state of a connection's WebSocket.
  *
- * - `Idle`: not opened yet; the first `events` call opens it.
+ * - `Idle`: not open; the next `events` call opens it. It is so until the first
+ *   call, and again once `closeAfter` closed it.
  * - `Connecting`: trying to connect, on the `reconnect` schedule, since it
  *   was opened.
  * - `Connected`: connected; ComfyUI's events arrive.
@@ -433,6 +446,10 @@ export const layerWithoutReactivity = (
         options.probeAfter === false
           ? Option.none<Duration.Duration>()
           : Option.some(yield* positiveDuration("probeAfter", options.probeAfter ?? defaultProbeAfter, ", or false"))
+      const closeAfter =
+        options.closeAfter === undefined
+          ? Option.none<Duration.Duration>()
+          : Option.some(yield* positiveDuration("closeAfter", options.closeAfter))
       const random = yield* secureRandom
       const clientId = options.clientId ?? (yield* random.uuidV4())
       const root = yield* rootOf(options.baseUrl)
@@ -666,6 +683,35 @@ export const layerWithoutReactivity = (
       ).pipe(Effect.catch(() => setState(ConnectionState.cases.GaveUp.make({}))))
       const start = FiberHandle.run(socketFiber, keepConnected, { onlyIfMissing: true })
 
+      // Closes the socket once nobody has listened for `closeAfter`. A listener
+      // counts itself first and then ends the wait. When the wait is over already,
+      // ending it waits until the socket is closed, and `start` opens a new one.
+      const listeners = yield* Ref.make(0)
+      const closing = yield* FiberHandle.make<void, never>()
+      const closeUnused = Effect.uninterruptible(
+        Effect.flatMap(Ref.get(listeners), (count) =>
+          count > 0
+            ? Effect.void
+            : Effect.andThen(FiberHandle.clear(socketFiber), setState(ConnectionState.cases.Idle.make({})))
+        )
+      )
+      const listening = Option.match(closeAfter, {
+        onNone: () => Effect.void,
+        onSome: (time) =>
+          Effect.andThen(
+            Effect.acquireRelease(
+              Ref.update(listeners, (count) => Number.increment(count)),
+              () =>
+                Effect.flatMap(
+                  Ref.updateAndGet(listeners, (count) => Number.decrement(count)),
+                  (count) =>
+                    count > 0 ? Effect.void : FiberHandle.run(closing, Effect.andThen(Effect.sleep(time), closeUnused))
+                )
+            ),
+            FiberHandle.clear(closing)
+          )
+      })
+
       // A socket that gave up leaves nothing to wait for.
       const gaveUp = Effect.andThen(FiberHandle.awaitEmpty(socketFiber), unreachable())
       const events = Effect.uninterruptibleMask((restore) =>
@@ -674,6 +720,7 @@ export const layerWithoutReactivity = (
           // unsubscribes at once instead of leaving an orphaned unbounded
           // subscription in a long-lived scope.
           const subscriptionScope = yield* Scope.fork(yield* Scope.Scope)
+          yield* Scope.provide(listening, subscriptionScope)
           const subscription = yield* Scope.provide(PubSub.subscribe(pubsub), subscriptionScope)
           yield* restore(
             Effect.andThen(
@@ -706,8 +753,8 @@ export const layerWithoutReactivity = (
  * WebSocket opens on the first `events` call, and again when it drops, on the
  * `reconnect` schedule.
  *
- * Dies with `InvalidOption` when `connectTimeout`, `checkAfter` or
- * `unreachableAfter` is not a finite duration longer than zero, `probeAfter`
+ * Dies with `InvalidOption` when `connectTimeout`, `checkAfter`,
+ * `unreachableAfter` or `closeAfter` is not a finite duration longer than zero, `probeAfter`
  * is neither that nor `false`, or `checkAfter` is not shorter than
  * `unreachableAfter`. Runs the `ConnectionHooks` in its context, if any.
  *
