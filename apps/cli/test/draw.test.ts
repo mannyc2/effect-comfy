@@ -652,6 +652,27 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
     })
   )
 
+  it.effect("warns of a key inside a subgraph when the file has it", () =>
+    Effect.gen(function* () {
+      const ask = { id: 5, type: "AskModel", inputs: [{ name: "api_key", widget: { name: "api_key" } }] }
+      const inner = { id: "inner", name: "Inner", nodes: [{ ...ask, widgets_values: ["sk-12345"] }], links: [] }
+      const outer = { id: "outer", name: "Outer", nodes: [{ id: 3, type: "inner" }], links: [] }
+      const file = yield* writeFiles({
+        "deep.json": { nodes: [{ id: 12, type: "outer" }], definitions: { subgraphs: [outer, inner] } }
+      })
+      const warned = Effect.map(stderr, (lines) => Array.filter(lines, (line) => String.includes(line, "api_key")))
+      const told = "Node 12:3:5 has a value for api_key. Look whether it is a key before you share this."
+      yield* draw([file("deep.json"), "--out", file("a.svg"), "--no-embed"])
+      assert.deepStrictEqual(yield* warned, [])
+      yield* draw([file("deep.json"), "--out", file("a.svg")])
+      assert.deepStrictEqual(yield* warned, [told])
+      yield* draw([file("deep.json"), "--out", file("a.svg"), "--subgraph", "12:3"])
+      assert.deepStrictEqual(yield* warned, [told, told])
+      yield* draw([file("deep.json"), "--out", file("a.svg"), "--subgraph", "12:3", "--no-embed"])
+      assert.deepStrictEqual(yield* warned, [told, told, told])
+    })
+  )
+
   it.effect("draws the nodes alone, and a PNG as many times its size as asked", () =>
     Effect.gen(function* () {
       const file = yield* writeFiles({ "sampler.json": Samples.txt2imgEditor })

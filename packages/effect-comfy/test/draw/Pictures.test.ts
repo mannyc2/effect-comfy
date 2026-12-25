@@ -109,11 +109,17 @@ const box = (type: string, ...data: ReadonlyArray<Uint8Array | string>) => {
   const all = joined(...data)
   return joined(big(all.length + 8, 4), type, all)
 }
-const item = (id: number, type: string) => box("infe", Uint8Array.of(2, 0, 0, 0), big(id, 2), big(0, 2), type, "\0")
+const item = (id: number, type: string) =>
+  box("infe", Uint8Array.of(2, 0, 0, 0), big(id, 2), big(0, 2), type, `${secret}\0`)
 
-/** An AVIF with its picture and one secret in `mdat`, and one more in `idat`. */
+/**
+ * An AVIF with its picture in `mdat` and part of it in `idat`, with secrets wherever one can be: in items that are no
+ * picture, in names, in boxes nobody has heard of, and in data that nothing lists any more. One of the items has no
+ * data, which its place says as if it had all there is.
+ */
 const avif = () => {
   const inside = `${secret}, inside`
+  const kinds = ["av01", "Exif", "mime", "Exif", "grid"]
   const made = (at: number) => {
     const place = (id: number, method: number, from: number, length: number) =>
       joined(big(id, 2), big(method, 2), big(0, 2), big(1, 2), big(from, 4), big(length, 4))
@@ -122,24 +128,62 @@ const avif = () => {
       box(
         "meta",
         big(0, 4),
-        box("iinf", big(0, 4), big(3, 2), item(1, "av01"), item(2, "Exif"), item(3, "mime")),
-        box("iprp", box("ispe", big(0, 4), big(64, 4), big(48, 4))),
+        box("hdlr", big(0, 8), "pict", big(0, 12), `${secret}\0`),
+        box("uuid", secret),
+        box("iinf", big(0, 4), big(5, 2), ...Array.map([1, 2, 3, 4, 5], (id) => item(id, kinds[id - 1] ?? ""))),
+        box("iprp", box("ipco", box("ispe", big(0, 4), big(64, 4), big(48, 4)), box("udes", secret))),
         box(
           "iloc",
           Uint8Array.of(1, 0, 0, 0, 0x44, 0),
-          big(3, 2),
+          big(5, 2),
           place(1, 0, at, 11),
           place(2, 0, at + 11, secret.length),
-          place(3, 1, 4, inside.length)
+          place(3, 1, 4, inside.length),
+          place(4, 0, 0, 0),
+          place(5, 1, 0, 4)
         ),
         box("idat", "grid", inside)
       ),
       box("uuid", secret),
-      box("mdat", "the picture", secret)
+      box("mdat", "the picture", secret, secret)
     )
   }
   // The places are in it by their number, which does not change how long it is.
-  return made(made(0).length - secret.length - 11)
+  return made(made(0).length - 2 * secret.length - 11)
+}
+
+/** An AVIF that moves: three frames in two places, with a secret between these and in a track of words. */
+const moving = () => {
+  const track = (handler: string, places: ReadonlyArray<number>) =>
+    box(
+      "trak",
+      box("tkhd", big(0, 4)),
+      box("udta", secret),
+      box(
+        "mdia",
+        box("hdlr", big(0, 8), handler, big(0, 12), `${secret}\0`),
+        box(
+          "minf",
+          box(
+            "stbl",
+            box("stsz", big(0, 4), big(0, 4), big(3, 4), big(5, 4), big(4, 4), big(5, 4)),
+            // Two frames in the first place, and one in the second.
+            box("stsc", big(0, 4), big(2, 4), big(1, 4), big(2, 4), big(1, 4), big(2, 4), big(1, 4), big(1, 4)),
+            box("stco", big(0, 4), big(places.length, 4), ...Array.map(places, (place) => big(place, 4))),
+            box("cprt", secret)
+          )
+        )
+      )
+    )
+  const made = (at: number) =>
+    joined(
+      box("ftyp", "avis", big(0, 4)),
+      box("moov", box("mvhd", big(0, 4)), track("pict", [at, at + 9 + secret.length]), track("text", [at + 9, at + 9])),
+      // Where the size is read from.
+      box("ispe", big(0, 4), big(64, 4), big(48, 4)),
+      box("mdat", "first two", secret, "third", secret)
+    )
+  return made(made(0).length - joined("first two", secret, "third", secret).length)
 }
 
 const files: ReadonlyArray<readonly [name: string, file: Uint8Array, bare: Uint8Array | undefined]> = [
@@ -183,11 +227,29 @@ describe("WorkflowView.picture", () => {
     assert.notInclude(has, "SECRET")
     if (bare === undefined) {
       assert.strictEqual(has.length, file.length)
-      assert.include(has, "the picture")
-      assert.include(has, "grid")
+      assert.include(has, "mdatthe picture\0")
+      assert.include(has, "idatgrid\0")
+      assert.include(has, "ispe")
     } else {
       assert.strictEqual(has, new TextDecoder("latin1").decode(bare))
     }
+  })
+
+  it("has the frames of an AVIF that moves, and nothing between them", () => {
+    const file = moving()
+    const has = left(file)
+    assert.notInclude(has, "SECRET")
+    assert.strictEqual(has.length, file.length)
+    assert.include(has, `mdatfirst two${String.repeat("\0", secret.length)}third\0`)
+  })
+
+  it("is none for an AVIF that says in an unknown way where its picture is", () => {
+    const file = avif()
+    // The version of the box with the places.
+    const at = String.indexOf(new TextDecoder("latin1").decode(file), "iloc")
+    assert.isTrue(
+      Option.isNone(WorkflowView.picture(file.map((byte, index) => (index === Option.getOrThrow(at) + 4 ? 3 : byte))))
+    )
   })
 
   it.each(["II", "MM"] as const)("has of a photo's data only which way up it is, with its numbers as %s", (order) => {
@@ -217,7 +279,7 @@ describe("WorkflowView.picture", () => {
   })
 
   it("leaves a file that is cut short as far as it goes", () => {
-    const whole = [...Array.map(files, ([, file]) => file), jpegWith(segment(0xe1, exif("II")))]
+    const whole = [...Array.map(files, ([, file]) => file), moving(), jpegWith(segment(0xe1, exif("II")))]
     for (const file of whole) {
       for (let length = 0; length < file.length; length++) {
         const cut = WorkflowView.picture(file.subarray(0, length))

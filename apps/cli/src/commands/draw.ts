@@ -314,16 +314,34 @@ const warnOfGuesses = Effect.fnUntraced(function* ({ guessed, unfit }: WorkflowV
   }
 })
 
-// ComfyUI shows a key as any other value, and so does a drawing.
-const warnOfSecrets = (view: WorkflowView.WorkflowView) =>
-  Effect.forEach(
-    WorkflowView.secrets(view),
+// ComfyUI saves a key as any other value and shows it, and so does a drawing. With the
+// workflow in the file, so are those in its subgraphs, which the picture does not show.
+const warnOfSecrets = Effect.fnUntraced(function* (
+  view: WorkflowView.WorkflowView,
+  specs: Readonly<Record<string, NodeSpec.NodeSpec>>,
+  embed: boolean
+) {
+  // The workflow of what is in `12:5` has node 5 at its top.
+  const above = Option.match(view.inside, { onNone: () => "", onSome: ({ id }) => String.replace(id, /[^:]*$/, "") })
+  const shown = Array.map(view.nodes, ({ id, kind }) =>
+    Option.match(view.inside, {
+      onNone: () => id,
+      onSome: (inside) => (kind === "Inputs" ? inside.id : `${inside.id}:${id}`)
+    })
+  )
+  const held = Array.map(yield* WorkflowView.secrets(view.workflow, specs), ({ name, nodeId }) => ({
+    name,
+    nodeId: `${above}${nodeId}`
+  }))
+  yield* Effect.forEach(
+    Array.filter(held, ({ nodeId }) => embed || Array.contains(shown, nodeId)),
     ({ name, nodeId }) =>
       Console.error(
         `Node ${safe(nodeId)} has a value for ${safe(name)}. Look whether it is a key before you share this.`
       ),
     { discard: true }
   )
+})
 
 // The view without its notes, when it is laid out anew and nobody asked for one:
 // with `--notes`, or by a name that `--only` or `--highlight` has.
@@ -422,7 +440,7 @@ export const draw = <E, R, EH = never, RH = never>(
     const view = yield* here(viewOf(editor, specs, input))
     yield* warnOfLosses(lost)
     yield* warnOfGuesses(view)
-    yield* warnOfSecrets(view)
+    yield* warnOfSecrets(view, specs, input.embed)
     const pictures = yield* Pictures.gather({ source, view, specs, given: input.picture, comfy })
     const marked = Option.match(source.failed, {
       onNone: () => WorkflowView.withPictures(view, pictures),

@@ -21,11 +21,11 @@ import { Base64 } from "effect/encoding"
 import * as EditorWorkflow from "../workflow/EditorWorkflow.ts"
 import type * as NodeSpec from "../workflow/NodeSpec.ts"
 import * as Bare from "./internal/bare.ts"
-import * as Gist from "./internal/gist.ts"
 import * as Kinds from "./internal/kinds.ts"
 import * as Names from "./internal/names.ts"
 import * as NodeWidgets from "./internal/nodeWidgets.ts"
 import * as Saved from "./internal/saved.ts"
+import * as Secrets from "./internal/secrets.ts"
 import * as Slots from "./internal/slots.ts"
 
 // -----------------------------------------------------------------------------
@@ -197,7 +197,8 @@ export const WidgetKind: Data.TaggedEnum.Constructor<WidgetKind> = Kinds.WidgetK
  * whose own node shows it. `advanced` when Nodes 2.0 keeps it folded away, which
  * it does with no promoted one. `control` is what the editor does to its value
  * after each run, such as `randomize`, for one with a "control after generate".
- * `height` is what a layout gave it in place of a share of the node's.
+ * `height` is what a layout gave it in place of a share of the node's. `secret`
+ * when it seems to hold a key or a password (`secrets`).
  *
  * @since 0.0.5
  * @category models
@@ -210,6 +211,7 @@ export interface Widget {
   readonly advanced: boolean
   readonly control: Option.Option<string>
   readonly height?: number | undefined
+  readonly secret?: boolean | undefined
   readonly kind: WidgetKind
 }
 
@@ -546,30 +548,34 @@ export const make = Effect.fnUntraced(function* (
     ({ view: { classType } }) => (Record.has(specs, classType) ? Result.fail(classType) : Result.succeed(classType))
   )
 
-  return {
-    workflow: editor,
-    inside: Option.none(),
-    nodes: Array.map(viewed, ({ view }) => view),
-    links: [
-      // A node's input names the link that feeds it.
-      ...Array.flatMap(viewed, ({ inputs, view }) =>
-        Array.getSomes(
-          Array.map(inputs, ({ saved }, slot) =>
-            Option.flatMap(saved, ({ link: id }) =>
-              Option.map(
-                Predicate.isNotNullish(id) ? Option.fromUndefinedOr(linksById.get(id)) : Option.none(),
-                (link) => linkTo(link, { nodeId: view.id, slot })
-              )
+  const allLinks = [
+    // A node's input names the link that feeds it.
+    ...Array.flatMap(viewed, ({ inputs, view }) =>
+      Array.getSomes(
+        Array.map(inputs, ({ saved }, slot) =>
+          Option.flatMap(saved, ({ link: id }) =>
+            Option.map(Predicate.isNotNullish(id) ? Option.fromUndefinedOr(linksById.get(id)) : Option.none(), (link) =>
+              linkTo(link, { nodeId: view.id, slot })
             )
           )
         )
-      ),
-      // What feeds the outputs of a subgraph only the links say.
-      ...Array.map(
-        Array.filter(links, ({ to }) => to.nodeId === outputsId),
-        (link) => linkTo(link, link.to)
       )
-    ],
+    ),
+    // What feeds the outputs of a subgraph only the links say.
+    ...Array.map(
+      Array.filter(links, ({ to }) => to.nodeId === outputsId),
+      (link) => linkTo(link, link.to)
+    )
+  ]
+
+  return {
+    workflow: editor,
+    inside: Option.none(),
+    nodes: Secrets.marked(
+      Array.map(viewed, ({ view }) => view),
+      allLinks
+    ),
+    links: allLinks,
     groups: Saved.groupsOf(opened, scale),
     guessed: Array.dedupe(guessed),
     unfit: Array.dedupe(unfit)
@@ -748,35 +754,38 @@ export const makeInside = Effect.fnUntraced(function* (
     ...view,
     workflow: aloneAt(editor, String.split(id, ":")),
     inside: Option.some({ id, title }),
-    nodes: [
-      ...nodes,
-      ...Array.getSomes([
-        panel(
-          "Inputs",
-          subgraph["inputNode"],
-          Slots.panelSlots(
-            subgraph.inputs ?? [],
-            Slots.slotsAt(
-              inputsId,
-              Array.map(links, ({ from }) => from)
-            ),
-            widgets
+    nodes: Secrets.marked(
+      [
+        ...nodes,
+        ...Array.getSomes([
+          panel(
+            "Inputs",
+            subgraph["inputNode"],
+            Slots.panelSlots(
+              subgraph.inputs ?? [],
+              Slots.slotsAt(
+                inputsId,
+                Array.map(links, ({ from }) => from)
+              ),
+              widgets
+            )
+          ),
+          panel(
+            "Outputs",
+            subgraph["outputNode"],
+            Slots.panelSlots(
+              subgraph.outputs ?? [],
+              Slots.slotsAt(
+                outputsId,
+                Array.map(links, ({ to }) => to)
+              ),
+              []
+            )
           )
-        ),
-        panel(
-          "Outputs",
-          subgraph["outputNode"],
-          Slots.panelSlots(
-            subgraph.outputs ?? [],
-            Slots.slotsAt(
-              outputsId,
-              Array.map(links, ({ to }) => to)
-            ),
-            []
-          )
-        )
-      ])
-    ],
+        ])
+      ],
+      links
+    ),
     links
   }
 })
@@ -932,9 +941,35 @@ export const withoutNotes = (view: WorkflowView): WorkflowView => ({
 })
 
 /**
- * The widgets of a view that hold a key or a password, going by their names, such
- * as `api_key`. ComfyUI saves these as any other value and shows them, so they
- * are in a picture of the workflow, and in its file.
+ * A widget that seems to hold a key or a password, by its name and the id that
+ * ComfyUI has for its node (`12:5` for one in a subgraph).
+ *
+ * @since 0.0.8
+ * @category models
+ */
+export interface Secret {
+  readonly nodeId: string
+  readonly name: string
+}
+
+const secretsShown = ({ inside, nodes }: WorkflowView): ReadonlyArray<Secret> =>
+  Array.flatMap(nodes, (node) =>
+    Array.map(Secrets.secretsOf(node.widgets), ({ name }) => ({
+      nodeId: Option.match(inside, {
+        onNone: () => node.id,
+        // A panel shows the widgets of the subgraph's own node.
+        onSome: ({ id }) => (node.kind === "Inputs" ? id : `${id}:${node.id}`)
+      }),
+      name
+    }))
+  )
+
+/**
+ * The widgets of a workflow that seem to hold a key or a password, in its
+ * subgraphs too. ComfyUI saves these as any other value and shows them, so they
+ * are in the file of the workflow, in that of a drawing with it, and often to be
+ * seen in the picture. It goes by what a widget is called, or the input that a node
+ * gives its only text to, so it can miss one.
  *
  * **Example** (Finding a key before sharing a picture)
  *
@@ -949,14 +984,26 @@ export const withoutNotes = (view: WorkflowView): WorkflowView => ({
  *   })
  * )
  *
- * WorkflowView.secrets(Effect.runSync(WorkflowView.make(editor, {}))) // => [{ nodeId: "7", name: "api_key" }]
+ * Effect.runSync(WorkflowView.secrets(editor, {})) // => [{ nodeId: "7", name: "api_key" }]
  * ```
  *
  * @since 0.0.8
  * @category getters
  */
-export const secrets = (view: WorkflowView): ReadonlyArray<{ readonly nodeId: string; readonly name: string }> =>
-  Array.flatMap(view.nodes, (node) => Array.map(Gist.secretsOf(node), ({ name }) => ({ nodeId: node.id, name })))
+export const secrets = Effect.fnUntraced(function* (
+  editor: EditorWorkflow.EditorWorkflow,
+  specs: Readonly<Record<string, NodeSpec.NodeSpec>>
+): Effect.fn.Return<ReadonlyArray<Secret>> {
+  // What is in a subgraph is the same in each place that has it.
+  const subgraphs = Array.dedupeWith(
+    Names.instancesOf(yield* EditorWorkflow.normalize(editor, specs)),
+    (one, other) => one.subgraph.id === other.subgraph.id
+  )
+  const insides = yield* Effect.forEach(subgraphs, ({ id }) => Effect.option(makeInside(editor, specs, id)))
+  return Array.dedupe(
+    Array.flatMap([yield* make(editor, specs), ...Array.getSomes(insides)], (view) => secretsShown(view))
+  )
+})
 
 /**
  * The view with each node's id on a badge above it, as the editor shows it when

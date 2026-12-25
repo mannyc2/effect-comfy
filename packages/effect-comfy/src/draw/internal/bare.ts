@@ -234,28 +234,65 @@ const boxesIn = (bytes: Uint8Array, start: number, end: number): ReadonlyArray<B
 const boxOf = (boxes: ReadonlyArray<Box>, type: string): Option.Option<Box> =>
   Array.findFirst(boxes, (box) => box.type === type)
 
+type Place = readonly [from: number, to: number]
+
+// The boxes of an AVIF that say how to draw it, by the box they are in. A phone adds
+// the video beside a photo, and other programs what they like.
+const avifKept: Readonly<Record<string, ReadonlyArray<string>>> = {
+  file: ["ftyp", "meta", "mdat", "moov"],
+  meta: ["hdlr", "pitm", "iinf", "iref", "iprp", "iloc", "idat", "dinf", "grpl"],
+  iprp: ["ipco", "ipma"],
+  ipco: [
+    "ispe",
+    "pixi",
+    "av1C",
+    "colr",
+    "pasp",
+    "clap",
+    "irot",
+    "imir",
+    "auxC",
+    "a1op",
+    "a1lx",
+    "lsel",
+    "clli",
+    "mdcv"
+  ],
+  moov: ["mvhd", "trak"],
+  trak: ["tkhd", "tref", "edts", "mdia"],
+  mdia: ["mdhd", "hdlr", "minf"],
+  minf: ["vmhd", "dinf", "stbl"],
+  stbl: ["stsd", "stts", "ctts", "stsc", "stsz", "stco", "co64", "stss", "sdtp"]
+}
+
 // What the items of an AVIF that are a picture, or put one together, are called. Others are `Exif` and `mime`.
 const avifItems = ["av01", "grid", "iovl", "tmap", "iden"]
 
-// The ids of its items that are something else.
-const addedItems = (bytes: Uint8Array, { end, start }: Box): ReadonlyArray<number> => {
-  const entries = boxesIn(bytes, start + (uint(bytes, start, 1) === 0 ? 6 : 8), end)
-  return Array.flatMap(entries, (entry) => {
-    const size = uint(bytes, entry.start, 1) === 3 ? 4 : 2
-    return Array.contains(avifItems, textAt(bytes, entry.start + 6 + size, 4))
-      ? []
-      : [uint(bytes, entry.start + 4, size)]
-  })
+/** An item that an AVIF lists: its id, whether it is a picture, and its box up to its name, which anyone can give it. */
+const itemOf = (bytes: Uint8Array, entry: Box) => {
+  const size = uint(bytes, entry.start, 1) === 3 ? 4 : 2
+  const named = entry.start + 10 + size
+  return {
+    id: uint(bytes, entry.start + 4, size),
+    isPicture: Array.contains(avifItems, textAt(bytes, named - 4, 4)),
+    unnamed: [entry.at, named] as const
+  }
 }
 
-// Where the data of these items is, by its box with the places of all items.
+const itemsIn = (bytes: Uint8Array, { end, start }: Box): ReadonlyArray<Box> =>
+  boxesIn(bytes, start + (uint(bytes, start, 1) === 0 ? 6 : 8), end)
+
+// Where the data of these items is, by the box with the places of all. None when it says so in another way.
 const placesOf = (
   bytes: Uint8Array,
   { start }: Box,
-  data: number,
+  data: Option.Option<Box>,
   items: ReadonlyArray<number>
-): ReadonlyArray<readonly [from: number, to: number]> => {
+): Option.Option<ReadonlyArray<Place>> => {
   const version = uint(bytes, start, 1)
+  if (version > 2) {
+    return Option.none()
+  }
   const sizes = uint(bytes, start + 4, 2)
   const [offsetSize, lengthSize, baseSize] = [sizes >> 12, (sizes >> 8) & 15, (sizes >> 4) & 15]
   const indexSize = version === 0 ? 0 : sizes & 15
@@ -265,66 +302,149 @@ const placesOf = (
     at += size
     return uint(bytes, at - size, size)
   }
-  const places: Array<readonly [from: number, to: number]> = []
+  const places: Array<Place> = []
   for (let left = next(idSize); left > 0 && at < bytes.length; left--) {
-    const id = next(idSize)
-    // Its places count from the start of the file, or from that of the box `idat`.
-    const isInside = version > 0 && (next(2) & 15) === 1
+    const isKept = Array.contains(items, next(idSize))
+    // Its places count from the start of the file, or from that of the box `idat`. A third way is from other items.
+    const method = version === 0 ? 0 : next(2) & 15
+    if (isKept && (method > 1 || (method === 1 && Option.isNone(data)))) {
+      return Option.none()
+    }
+    const [first, last] = Option.match(method === 1 ? data : Option.none(), {
+      onNone: () => [0, bytes.length] as const,
+      onSome: (box) => [box.start, box.end] as const
+    })
     next(2)
-    const base = next(baseSize) + (isInside ? data : 0)
+    const base = next(baseSize) + first
     for (let extents = next(2); extents > 0 && at < bytes.length; extents--) {
       next(indexSize)
       const from = base + next(offsetSize)
       const length = next(lengthSize)
-      if (Array.contains(items, id)) {
+      if (isKept) {
         // A length of 0 is all that comes after.
-        places.push([from, length === 0 ? bytes.length : from + length])
+        places.push([from, length === 0 ? last : Math.min(from + length, last)])
       }
     }
   }
-  return places
+  return Option.some(places)
 }
 
-// The boxes of a file that have its pictures. Other programs add their own, and a phone the video beside a photo.
-const avifKept = ["ftyp", "meta", "mdat", "moov", "moof"]
-
-// In a file that moves each of these can say something of the pictures too.
-const described = ["udta", "meta", "uuid"]
-const movieBoxes = (bytes: Uint8Array, { end, start }: Box): ReadonlyArray<Box> =>
-  Array.flatMap(boxesIn(bytes, start, end), (box) => (box.type === "trak" ? movieBoxes(bytes, box) : [box]))
-
-// The data of what is no picture among the items that `meta` lists. None when it does not say where that is.
-const addedPlaces = (
-  bytes: Uint8Array,
-  meta: Box
-): Option.Option<ReadonlyArray<readonly [from: number, to: number]>> => {
-  const parts = boxesIn(bytes, meta.start + 4, meta.end)
-  const data = Option.match(boxOf(parts, "idat"), { onNone: () => 0, onSome: ({ start }) => start })
-  return Option.map(
-    Option.all([boxOf(parts, "iinf"), Option.filter(boxOf(parts, "iloc"), ({ start }) => uint(bytes, start, 1) <= 2)]),
-    ([items, places]) => placesOf(bytes, places, data, addedItems(bytes, items))
+// Where the frames of an AVIF that moves are, by the tables of one of its tracks. None when it has them in another way.
+const framesOf = (bytes: Uint8Array, tables: ReadonlyArray<Box>): Option.Option<ReadonlyArray<Place>> =>
+  Option.map(
+    Option.all([
+      boxOf(tables, "stsz"),
+      boxOf(tables, "stsc"),
+      Option.orElse(boxOf(tables, "stco"), () => boxOf(tables, "co64"))
+    ]),
+    ([sizes, chunks, offsets]) => {
+      const each = uint(bytes, sizes.start + 4, 4)
+      const width = offsets.type === "stco" ? 4 : 8
+      const count = Math.min(uint(bytes, offsets.start + 4, 4), Math.floor((offsets.end - offsets.start - 8) / width))
+      const places: Array<Place> = []
+      let run = chunks.start + 8
+      let frame = 0
+      for (let chunk = 1; chunk <= count; chunk++) {
+        // How many frames a chunk has is told for the first of those that have as many.
+        while (run + 24 <= chunks.end && uint(bytes, run + 12, 4) <= chunk) {
+          run += 12
+        }
+        const frames = uint(bytes, run + 4, 4)
+        const from = uint(bytes, offsets.start + 8 + width * (chunk - 1), width)
+        let to = from + each * frames
+        for (let left = each === 0 ? frames : 0; left > 0 && sizes.start + 12 + 4 * frame < sizes.end; left--) {
+          to += uint(bytes, sizes.start + 12 + 4 * frame, 4)
+          frame++
+        }
+        places.push([from, to])
+      }
+      return places
+    }
   )
-}
 
-// The places in an AVIF are counted from its start, so what goes is made empty and nothing moves.
+const isPictures = (bytes: Uint8Array, track: Box): boolean =>
+  Option.exists(
+    Option.flatMap(boxOf(boxesIn(bytes, track.start, track.end), "mdia"), ({ end, start }) =>
+      boxOf(boxesIn(bytes, start, end), "hdlr")
+    ),
+    ({ start }) => Array.contains(["pict", "auxv", "vide"], textAt(bytes, start + 8, 4))
+  )
+
+// The places in an AVIF are counted from its start, so nothing moves: what stays is copied to where it was, into a
+// file that is empty but for that. None when it does not say where its pictures are in a way that is known here.
 const avif = (bytes: Uint8Array): Option.Option<Uint8Array> => {
-  const boxes = boxesIn(bytes, 0, bytes.length)
-  const others = [
-    ...Array.filter(boxes, ({ type }) => !Array.contains(avifKept, type)),
-    ...Array.filter(
-      Array.flatMap(boxes, (box) => (box.type === "moov" ? movieBoxes(bytes, box) : [])),
-      ({ type }) => Array.contains(described, type)
-    )
-  ]
-  const metas = Array.filter(boxes, ({ type }) => type === "meta")
-  return Option.map(Option.all(Array.map(metas, (meta) => addedPlaces(bytes, meta))), (places) => {
-    const emptied = bytes.slice()
-    Array.forEach(others, ({ at, end, start }) => {
-      emptied.set(utf8.encode("free"), at + 4)
-      emptied.fill(0, start, end)
-    })
-    Array.forEach(Array.flatten(places), ([from, to]) => emptied.fill(0, from, to))
-    return emptied
+  const bare = new Uint8Array(bytes.length)
+  const keep = ([from, to]: Place) => bare.set(bytes.subarray(from, to), Math.min(from, bytes.length))
+  const pictures: Array<Option.Option<ReadonlyArray<Place>>> = []
+  const holders: Array<Box> = []
+
+  const copy = (boxes: ReadonlyArray<Box>, inside: string): void => {
+    const [items, places] = [boxOf(boxes, "iinf"), boxOf(boxes, "iloc")]
+    if (inside === "meta") {
+      pictures.push(
+        Option.flatMap(Option.all([items, places]), ([listed, located]) =>
+          placesOf(
+            bytes,
+            located,
+            boxOf(boxes, "idat"),
+            Array.map(
+              Array.filter(
+                Array.map(itemsIn(bytes, listed), (entry) => itemOf(bytes, entry)),
+                ({ isPicture }) => isPicture
+              ),
+              ({ id }) => id
+            )
+          )
+        )
+      )
+    }
+    if (inside === "stbl") {
+      pictures.push(framesOf(bytes, boxes))
+    }
+    for (const box of boxes) {
+      const { at, end, start, type } = box
+      keep([at, start])
+      if (
+        !Array.contains(
+          Option.getOrElse(Record.get(avifKept, inside), () => []),
+          type
+        ) ||
+        (type === "trak" && !isPictures(bytes, box))
+      ) {
+        bare.set(utf8.encode("free"), at + 4)
+      } else if (type === "mdat" || type === "idat") {
+        holders.push(box)
+      } else if (type === "hdlr") {
+        // After what it is for comes a name.
+        keep([start, Math.min(start + 24, end)])
+      } else if (type === "iinf") {
+        const entries = itemsIn(bytes, box)
+        keep([start, Option.match(Array.head(entries), { onNone: () => end, onSome: (entry) => entry.at })])
+        Array.forEach(entries, (entry) => {
+          const [from, to] = itemOf(bytes, entry).unnamed
+          keep([from, Math.min(to, entry.end)])
+        })
+      } else if (Record.has(avifKept, type)) {
+        // `meta` starts with its version.
+        const first = type === "meta" ? start + 4 : start
+        keep([start, first])
+        copy(boxesIn(bytes, first, end), type)
+      } else {
+        keep([start, end])
+      }
+    }
+  }
+
+  copy(boxesIn(bytes, 0, bytes.length), "file")
+  return Option.map(Option.all(pictures), (places) => {
+    for (const [from, to] of Array.flatten(places)) {
+      Array.forEach(holders, ({ end, start }) => {
+        if (from < end && to > start) {
+          keep([Math.max(from, start), Math.min(to, end)])
+        }
+      })
+    }
+    return bare
   })
 }
 
