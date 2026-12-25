@@ -81,6 +81,7 @@ import {
   findHashHolders,
   findImage,
   findModelMetadata,
+  findSuggestions,
   hasAssetHash,
   leaseForCall,
   locateHistory,
@@ -935,6 +936,17 @@ export const makeHandlers = (
         byNodeSummaryName
       )
       return { total: merged.length, nodes: Array.take(merged, limit) }
+    }),
+
+    // As `GetModelMetadata` below: the first backend that has the class answers.
+    SuggestNodes: Effect.fnUntraced(function* (asked: Rpc.Payload<typeof ComfyRpcs.SuggestNodes>) {
+      const direct = yield* pinnedOrSole(yield* RoutingContext)
+      if (Option.isSome(direct)) {
+        return yield* withGuardedBackend(backends, breaker, direct.value, (handle) =>
+          handle.procedures.SuggestNodes(asked)
+        )
+      }
+      return yield* findSuggestions(backends, asked, breaker)
     }),
 
     GetNodeReplacements: () =>

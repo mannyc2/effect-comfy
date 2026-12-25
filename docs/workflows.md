@@ -1219,6 +1219,63 @@ names for each task, the tasks read from a template's nodes, and other weights w
 no more. `test/recorded/TemplateSearch.test.ts` holds 18 usual requests to the tags ComfyUI gives its
 templates, for each recorded gallery.
 
+### What to link to a node
+
+`SuggestNodes` answers what the editor's menu answers when a link is dropped on the canvas: which of the
+server's classes take an output of a node, or give what one of its inputs takes, and which input or output
+of theirs to link. Hundreds of classes take an `IMAGE`, so the order is what matters.
+`NodeSuggestions.forOutput` and `forInput` (`effect-comfy/workflow`) answer it from node specs you already
+have, without a server.
+
+- **How it ranks:** first come the classes that other workflows link to this very output or input, by how
+  many do (`seen`). Then, for a custom node, the classes of its own pack that take or give this very type,
+  and after them the classes that are linked the most, to whatever class.
+  `src/workflow/internal/nodeRanking.ts` has the details.
+- **What it counts:** `src/workflow/internal/nodeLinks.ts` says how many of ComfyUI 0.48's 747 templates and
+  of 398 much used custom node packs link one class's output to another's input. A pack counts once,
+  however many examples it has, and a link that only one template or pack has is left out. The links are
+  those of the prompt that `toApi` makes of a workflow, so they go past reroutes and through subgraphs. The
+  copies of a list that grows count as its first (`images.image3` as `images.image0`). The file holds class
+  names, output numbers, input names and counts, and nothing else of the workflows.
+  `bun run node-links:update` makes it again, from the newest recording and from the commits in
+  `scripts/node-links/packs.json`, and says which workflows it could not read.
+- **What it leaves out:** deprecated classes, and, unless the call names them, inputs with a widget, which
+  have a value already, and those whose class says that they are no socket (`socketless`). `apiNode` marks
+  ComfyUI's partner nodes, which cost money, and `localOnly` leaves them out.
+- **In a pool,** the first backend that has the class, and the input or output asked for, answers from its
+  own classes alone, since a prompt runs on one backend.
+- **What it weighs:** 121 KB of JavaScript, 27 KB compressed, in every bundle with `ComfyClient`, also one
+  that only calls a host. One with the contract alone (`ComfyRpcs`) has none of the counts.
+
+It was tried on the links of real workflows: given the node at one end, does it find the class at the other?
+The counts were made anew for every workflow, without the template or pack it comes from and without any
+other that has a variant of it. The table says how often the right class came first, or among the first five
+or twenty. In brackets is the same for the classes of that very type in the server's order, of which the
+editor's menu offers the first few:
+
+| Workflows                             | Looked for           | Links | First     | In 5      | In 20     |
+| ------------------------------------- | -------------------- | ----- | --------- | --------- | --------- |
+| 589 of ComfyUI's templates            | what takes an output | 5,836 | 42% (16%) | 69% (31%) | 83% (46%) |
+|                                       | what gives an input  | 5,809 | 48% (20%) | 77% (45%) | 87% (62%) |
+| 421 of the packs' examples            | what takes an output | 6,684 | 25% (11%) | 45% (22%) | 59% (28%) |
+|                                       | what gives an input  | 6,671 | 31% (20%) | 51% (39%) | 64% (49%) |
+| 309 that people shared, never counted | what takes an output | 5,632 | 36% (16%) | 58% (30%) | 72% (37%) |
+|                                       | what gives an input  | 5,627 | 41% (26%) | 66% (43%) | 78% (55%) |
+
+When it has the right class, it also names the right input or output of it, in 93 to 99% of the cases.
+
+**It hardly makes a model choose better.** For 120 of these links, Claude Haiku 5.5 and Claude Sonnet 5.6
+were shown the workflow so far and asked for the class. With the suggestions the first they named was right
+for 38% and 43%, without them for 33% and 42%, and chance alone can make 9 points of difference. (They may
+also know these public workflows by heart, and the suggestions were those of an earlier version, about a
+point behind.) What the suggestions do for a model is keep it to classes that the server has and that take
+the link: 98 to 99% of all that it named, against 83 to 84% without them.
+
+Tried too, and left out: counting the templates of the server that is asked (found less), weights fitted to
+the counts (no better), what else is on the canvas (at most 2 points), putting classes of the same ComfyUI
+module first (worse), and preferring inputs that their class requires (no better).
+`test/recorded/NodeSuggestions.test.ts` holds the usual links of each recorded ComfyUI.
+
 ### Writing values back into a saved workflow
 
 `EditorWorkflow.withValues(editor, workflow, specs)` is the other way for values alone: `workflow` is

@@ -3849,7 +3849,7 @@ layer(Env, { buildPerTest: true })(
       }).pipe(Effect.scoped)
     )
 
-    it.effect("queries ListJobs, GetJob and SearchNodes", () =>
+    it.effect("queries ListJobs, GetJob, SearchNodes and SuggestNodes", () =>
       Effect.gen(function* () {
         const comfy = yield* client
         const okId = yield* ComfySchema.randomPromptId
@@ -3945,6 +3945,32 @@ layer(Env, { buildPerTest: true })(
         const limited = yield* comfy("SearchNodes", { limit: 2 })
         assert.strictEqual(limited.nodes.length, 2)
         assert.isTrue(limited.total >= 2)
+
+        // SuggestNodes: from the server's classes, or why not
+        const { inputs, outputs: given } = yield* comfy("SuggestNodes", { nodeClass: "KSampler", output: "LATENT" })
+        assert.deepStrictEqual(inputs, [])
+        assert.strictEqual(given[0]?.to[0]?.classType, "VAEDecode")
+        assert.strictEqual(given[0]?.to[0]?.input, "samples")
+        assert.deepStrictEqual(
+          yield* Effect.flip(comfy("SuggestNodes", { nodeClass: "KSampler", input: "latent" })),
+          new ComfyError.NodeSlotNotFound({
+            nodeClass: "KSampler",
+            missing: "input",
+            slot: "latent",
+            choices: [
+              "model",
+              "seed",
+              "steps",
+              "cfg",
+              "sampler_name",
+              "scheduler",
+              "positive",
+              "negative",
+              "latent_image",
+              "denoise"
+            ]
+          })
+        )
       }).pipe(Effect.scoped)
     )
   }

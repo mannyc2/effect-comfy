@@ -1894,8 +1894,9 @@ const imageUpload = unsent(always("image"))
 const audioUpload = unsent(always(""))
 
 // The widgets the editor draws for types of its own (ComfyUI_frontend
-// 1.59.6), by type. The value types' widgets are `valueWidget`'s.
-const editorWidgets: Readonly<Record<string, Drawn>> = {
+// 1.59.6), by type: `EditorInputs.widgetTypes`, which `NodeSuggestions` reads
+// for the same reason. The value types' widgets are `valueWidget`'s.
+const typeWidgets: Readonly<Record<(typeof EditorInputs.widgetTypes)[number], Drawn>> = {
   COLOR: held(),
   COLORS: held(),
   BOUNDING_BOXES: held(),
@@ -1936,6 +1937,8 @@ const editorWidgets: Readonly<Record<string, Drawn>> = {
   // runs.
   AUDIO_RECORD: fixed("", always(""), always(""))
 }
+
+const editorWidgets: Readonly<Record<string, Drawn>> = typeWidgets
 
 const valueOf = (widgets: ReadonlyArray<Widget>, name: string): Option.Option<unknown> =>
   Option.map(
