@@ -109,6 +109,13 @@ const nextLook = Effect.andThen(lookEnds, TestClock.adjust("10 seconds"))
 const nextLooks = (times: number) =>
   Effect.andThen(Effect.replicateEffect(nextLook, times, { discard: true }), lookEnds)
 
+// How often `requests`, taken since the last time, asked for all node classes.
+const timesAsked = (requests: Queue.Queue<string>) =>
+  Effect.map(
+    Queue.clear(requests),
+    (asked) => Array.filter(asked, (each) => String.endsWith(each, "/object_info")).length
+  )
+
 const Opened = Schema.Struct({
   configIdentity: Schema.String,
   watchedFiles: Schema.Array(Schema.String),
@@ -358,21 +365,17 @@ layer(Env)("LiveTypes", (it) => {
       const { bootId, comfyui, open, requests } = yield* typescript()
       yield* Ref.set(bootId, Option.some("first"))
       yield* Ref.set(comfyui, "lists no nodes")
-      const timesAsked = Effect.map(
-        Queue.clear(requests),
-        (asked) => Array.filter(asked, (each) => String.endsWith(each, "/object_info")).length
-      )
       yield* open({ url: yield* url })
       // At 0, 10, 30, 70, 150 and 310 seconds.
       yield* nextLooks(31)
-      assert.strictEqual(yield* timesAsked, 6)
+      assert.strictEqual(yield* timesAsked(requests), 6)
       // Every five minutes from then on.
       yield* nextLooks(60)
-      assert.strictEqual(yield* timesAsked, 2)
+      assert.strictEqual(yield* timesAsked(requests), 2)
 
       yield* Ref.set(bootId, Option.some("second"))
       yield* nextLooks(1)
-      assert.strictEqual(yield* timesAsked, 1)
+      assert.strictEqual(yield* timesAsked(requests), 1)
     })
   )
 
@@ -406,6 +409,30 @@ layer(Env)("LiveTypes", (it) => {
         Effect.forever(slowAnswers)
       ])
       assert.strictEqual(ending, "has the types")
+    })
+  )
+
+  it.effect("does not ask sooner when a ComfyUI that failed to list its node classes misses a look too", () =>
+    Effect.gen(function* () {
+      const { comfyui, open, requests } = yield* typescript()
+      yield* Ref.set(comfyui, "lists no nodes")
+      yield* open({ url: yield* url })
+      yield* nextLooks(1)
+      assert.strictEqual(yield* timesAsked(requests), 2)
+
+      // The next time is 20 seconds later, not at once.
+      yield* Ref.set(comfyui, "refuses")
+      yield* nextLooks(1)
+      yield* Ref.set(comfyui, "lists no nodes")
+      yield* nextLooks(1)
+      assert.strictEqual(yield* timesAsked(requests), 1)
+      yield* Ref.set(comfyui, "refuses")
+      yield* nextLooks(1)
+      yield* Ref.set(comfyui, "lists no nodes")
+      yield* nextLooks(2)
+      assert.strictEqual(yield* timesAsked(requests), 0)
+      yield* nextLooks(1)
+      assert.strictEqual(yield* timesAsked(requests), 1)
     })
   )
 
