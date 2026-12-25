@@ -381,7 +381,8 @@ yield * comfy("QueuePrompt", { workflow })
 `ComfyClient.layerRemote({ url, token })` (WebSocket) and `ComfyClient.layerRemoteHttp({ url, token })`
 (HTTP) give the same client against a `ComfyHost` (`comfy serve`), with the same error types, so the
 code above does not change when ComfyUI moves behind a host. A host that cannot be reached is
-`ComfyUnreachable`, and a refused token an `ErrorStatus` 401 (over the WebSocket, when an
+`ComfyUnreachable`, as is one that says nothing over the WebSocket for 30 seconds, or needs longer
+to send one answer over a slow network, and a refused token an `ErrorStatus` 401 (over the WebSocket, when an
 `HttpClient` is provided too: the host refuses the upgrade, which a WebSocket does not report, so
 the client asks it over HTTP). A browser logs in at the host's
 `sessionPath`, which sets an `HttpOnly`, `SameSite=Strict` session cookie for `/images` and

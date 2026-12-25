@@ -476,7 +476,9 @@ The contract decides the operations; the client keeps its plain service API.
     a host that cannot be reached `ComfyUnreachable`. A protocol defect stays a defect. The host
     refuses the upgrade itself with 401, which no `WebSocket` reports, so with an `HttpClient`
     provided the client asks the host once over HTTP after the socket fails to open; without one, a
-    refused token reads as `ComfyUnreachable`.
+    refused token reads as `ComfyUnreachable`. The client gives a host up that has said nothing for 30 s,
+    where Effect's allows 5: the answer to a ping waits behind the message before it, so that is also how
+    long a large answer, such as all node classes, may take over a slow network.
 - `ComfyHost`: `RpcServer.layerHttp` at `/rpc` over WebSocket, serving `HostRpcs` (the contract
   behind `RpcGuards.BearerToken` and `RpcGuards.HideDefects`). A `Run` whose caller's connection
   drops keeps its prompt when the caller can find it again (above).

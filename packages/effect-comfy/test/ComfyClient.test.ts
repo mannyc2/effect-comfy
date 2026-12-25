@@ -2669,6 +2669,43 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("leaves the prompt of a run whose host goes silent, for a run with its id to follow", () =>
+    Effect.gen(function* () {
+      const { release } = yield* FakeComfy.Fake
+      const promptId = promptIdOf("5a0c7e9e-2d41-4f8b-9c3e-7b1d2f6a8e03")
+      const network = yield* cuttableSockets
+      const opened = yield* Queue.unbounded<string>()
+      const { comfy } = yield* Effect.provideService(
+        remoteToCut(yield* FakeComfy.hostUrl, {
+          onConnect: Queue.offer(opened, "opened"),
+          onDisconnect: Effect.void
+        }),
+        Socket.WebSocketConstructor,
+        network.constructor
+      )
+      yield* Queue.take(opened)
+      const events = yield* inBackground(comfy("Run", { workflow: workflow("Busy"), promptId }))
+      yield* Effect.repeat(Queue.take(events), { until: (event) => ComfySchema.RunEvent.guards.Started(event) })
+      yield* network.cutOff
+      const lost = yield* Effect.forkChild(Effect.flip(Queue.collect(events)))
+      yield* TestClock.adjust("35 seconds")
+      assert.deepStrictEqual(
+        yield* Fiber.join(lost),
+        new ComfyError.ComfyRequestError({ reason: new ComfyError.ComfyUnreachable({}) })
+      )
+      // The client opens another socket by itself.
+      yield* TestClock.adjust("1 second")
+      yield* Queue.take(opened)
+      const retry = yield* inBackground(comfy("Run", { workflow: workflow("Busy"), promptId }))
+      const following = yield* Queue.take(retry)
+      yield* release
+      const rest = yield* Queue.collect(retry)
+      assert.deepStrictEqual(tags([following, ...rest]).at(-1), "Succeeded")
+      assert.deepStrictEqual(yield* postedIds, [promptId])
+      assert.deepStrictEqual(yield* posted("/interrupt"), [])
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("cancels the prompt of a run its caller stops, though the caller has its id", () =>
     Effect.gen(function* () {
       const promptId = promptIdOf("5a0c7e9e-2d41-4f8b-9c3e-7b1d2f6a8e02")
