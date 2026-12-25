@@ -268,7 +268,7 @@ const promptOptions = {
   }),
   extraData: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)).annotate({
     description:
-      "Extra data passed as ComfyUI's extra_data (for example extra_pnginfo to embed editor workflows, or api_key_comfy_org for partner API nodes)"
+      "Extra data passed as ComfyUI's extra_data (for example api_key_comfy_org for partner API nodes, or extra_pnginfo for what ComfyUI writes into the files it saves: RunTemplate gives it the workflow, unless extra_pnginfo is given)"
   }),
   workflowMetadata: Schema.optional(Schema.Record(Schema.String, Schema.String)).annotate({
     description:
@@ -1029,6 +1029,12 @@ export const DescribeTemplate = Rpc.make("DescribeTemplate", {
  * it. The files are uploaded only when the workflow is queued: a retry whose
  * `promptId` ComfyUI already has uploads nothing again, unless that prompt
  * was interrupted and is queued again.
+ *
+ * The files that ComfyUI saves open in its editor as they were made: a workflow
+ * in the editor's format goes along with the prompt, its notes and groups
+ * included, with the values that run (`EditorWorkflow.withValues`). Give
+ * `extraData.extra_pnginfo` to choose what goes into the files instead, `{}` for
+ * nothing beside the prompt. A workflow that cannot hold the values is left out.
  *
  * With `withWorkflow`, the `Queued` event carries the workflow as it was
  * queued: converted, with the values set, the seeds drawn and the names

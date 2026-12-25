@@ -3,7 +3,7 @@
  * `gallery:<name>`.
  */
 import { Effect, FileSystem, Option, Path, Schema, String } from "effect"
-import { Argument } from "effect/cli"
+import { Argument, Flag } from "effect/cli"
 import { ComfySchema } from "effect-comfy"
 import { type ApiWorkflow, EditorWorkflow, PngMetadata, Template } from "effect-comfy/workflow"
 
@@ -19,6 +19,17 @@ export const stripPrefix =
   (prefix: string) =>
   (text: string): Option.Option<string> =>
     String.startsWith(text, prefix) ? Option.some(String.slice(text, prefix.length)) : Option.none()
+
+/** Whether the files that ComfyUI saves hold the workflow, as those of its editor do. */
+export const embedFlag = Flag.Boolean("embed").pipe(
+  Flag.withDescription(
+    "Keep a workflow in the editor's format in the files that ComfyUI saves, notes and all, so that its editor opens it from them (default; --no-embed leaves just the prompt)"
+  ),
+  Flag.withDefault(true)
+)
+
+/** The `extraData` of a run whose files are to hold the prompt alone. */
+export const withoutWorkflow = { extra_pnginfo: {} }
 
 // `gallery:<name>`, or `gallery:<custom node>/<name>` split at the first `/`.
 const galleryParts = (rest: string): { readonly module: string | undefined; readonly name: string } =>

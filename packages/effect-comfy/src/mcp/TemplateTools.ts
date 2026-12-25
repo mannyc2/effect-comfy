@@ -59,7 +59,9 @@ import {
 } from "./internal/mcpTools.ts"
 
 /**
- * A template to expose, and the name of its tool.
+ * A template to expose, and the name of its tool. `extraData` goes along with
+ * each run, as `RunTemplate` takes it: `{ extra_pnginfo: {} }` keeps the workflow
+ * out of the files that ComfyUI saves.
  *
  * @since 0.0.0
  * @category models
@@ -68,6 +70,8 @@ export interface TemplateTool {
   readonly name: string
   readonly source: ComfySchema.TemplateSource
   readonly settings?: Template.Settings | undefined
+  /** @since 0.0.7 */
+  readonly extraData?: Readonly<Record<string, unknown>> | undefined
 }
 
 /**
@@ -127,7 +131,8 @@ const makeRunHandler = (
         settings: template.settings,
         params,
         ...(Record.isEmptyRecord(uploads) ? {} : { uploads }),
-        randomizeSeeds: true
+        randomizeSeeds: true,
+        extraData: template.extraData
       }),
       sent
     )

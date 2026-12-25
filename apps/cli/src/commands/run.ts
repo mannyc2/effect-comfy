@@ -28,7 +28,7 @@ import { comfyEndpoint, comfyRecord, hostUrl } from "../internal/config.ts"
 import { saveFiles, type UnsafeOutputPath } from "../internal/outputs.ts"
 import { isDeclared, printDeclared } from "../internal/printError.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
-import { readTemplate, workflowArgument } from "../internal/workflows.ts"
+import { embedFlag, readTemplate, withoutWorkflow, workflowArgument } from "../internal/workflows.ts"
 
 const RunEventJson = Schema.fromJsonString(Schema.toCodecJson(ComfySchema.RunEvent))
 const DescriptionJson = Schema.fromJsonString(Schema.toCodecJson(Template.Description), { space: 2 })
@@ -128,7 +128,8 @@ export const run: Subcommand<
         "Keep a record of the run on this computer: its settings, model names and times, with the prompt's text hidden. --no-record keeps none, and COMFY_RECORD=false turns it off for good"
       ),
       Flag.withFallbackConfig(comfyRecord)
-    )
+    ),
+    embed: embedFlag
   },
   Effect.fnUntraced(function* (input) {
     const comfy = yield* ComfyClient.ComfyClient
@@ -190,7 +191,8 @@ export const run: Subcommand<
           randomizeSeeds: input.randomizeSeeds,
           outputs: Array.isReadonlyArrayNonEmpty(input.only) ? input.only : undefined,
           front: input.front,
-          withWorkflow: Option.isSome(records)
+          withWorkflow: Option.isSome(records),
+          extraData: input.embed ? undefined : withoutWorkflow
         })
       })
     )

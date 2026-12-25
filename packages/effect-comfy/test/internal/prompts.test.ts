@@ -250,7 +250,7 @@ describe("Prompts.run", () => {
   it.effect("ends with the failure its events report, though the check they also ask for fails", () =>
     Effect.gen(function* () {
       const comfy = yield* unreadableHistory
-      const events = yield* Stream.toQueue(comfy.prompts.run({ workflow: Effect.succeed({}) }), {
+      const events = yield* Stream.toQueue(comfy.prompts.run({ prompt: Effect.succeed({ workflow: {} }) }), {
         capacity: "unbounded"
       })
       const first = yield* Queue.take(events)
@@ -272,7 +272,7 @@ describe("Prompts.run", () => {
   it.effect("emits steps in a batch before checking after an earlier Executing(node: null)", () =>
     Effect.gen(function* () {
       const comfy = yield* unreadableHistory
-      const events = yield* Stream.toQueue(comfy.prompts.run({ workflow: Effect.succeed({}) }), {
+      const events = yield* Stream.toQueue(comfy.prompts.run({ prompt: Effect.succeed({ workflow: {} }) }), {
         capacity: "unbounded"
       })
       const first = yield* Queue.take(events)
@@ -319,7 +319,7 @@ describe("Prompts.run", () => {
           return yield* Effect.die(`no ${request.method} ${path}`)
         })
       )
-      const events = yield* Stream.toQueue(comfy.prompts.run({ workflow: Effect.succeed({}) }), {
+      const events = yield* Stream.toQueue(comfy.prompts.run({ prompt: Effect.succeed({ workflow: {} }) }), {
         capacity: "unbounded"
       })
       const first = yield* Queue.take(events)
@@ -399,7 +399,7 @@ describe("A workflow ComfyUI queues without some of its outputs", () => {
       const whole = yield* comfy.prompts.queuePrompt({ workflow: {} })
       assert.deepStrictEqual(whole, { promptId: whole.promptId, queueNumber: 1 })
 
-      const events = yield* Stream.toQueue(comfy.prompts.run({ workflow: Effect.succeed(workflow) }), {
+      const events = yield* Stream.toQueue(comfy.prompts.run({ prompt: Effect.succeed({ workflow }) }), {
         capacity: "unbounded"
       })
       const first = yield* Queue.take(events)
