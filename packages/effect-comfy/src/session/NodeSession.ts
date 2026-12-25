@@ -66,7 +66,7 @@ import {
   type Scope,
   Stream
 } from "effect"
-import { ComfyClient, layerFromConnection } from "../ComfyClient.ts"
+import { ComfyClient, ifRunning, layerFromConnection } from "../ComfyClient.ts"
 import { ComfyConnection, InvalidOption } from "../ComfyConnection.ts"
 import {
   ComfyRequestError,
@@ -565,14 +565,17 @@ export const make = Effect.fnUntraced(function* (
       }
     )
 
-  // Queues a step and waits for its end, for what its nodes report.
+  // Queues a step and waits for its end, for what its nodes report. Only the
+  // ComfyUI that the session was opened in has its values.
   const queue = (assembled: Assembled, step: PromptId): Effect.Effect<Reported, StepError> => {
-    const events = comfy("Run", {
-      workflow: assembled.workflow,
-      outputs: assembled.outputs,
-      promptId: step,
-      extraData: { ...options.extraData, effect_comfy: { key: Redacted.value(key), step } }
-    })
+    const events = ifRunning(
+      comfy("Run", {
+        workflow: assembled.workflow,
+        outputs: assembled.outputs,
+        promptId: step,
+        extraData: { ...options.extraData, effect_comfy: { key: Redacted.value(key), step } }
+      })
+    )
     // ComfyUI queues the nodes that passed its check without the others. As
     // this stops following the prompt, the client cancels it.
     const whole = Stream.tap(events, (event) =>
@@ -620,7 +623,7 @@ export const make = Effect.fnUntraced(function* (
     if (outputNodes.has(classType)) {
       return true
     }
-    const info = yield* comfy("GetObjectInfo", { nodeClass: classType })
+    const info = yield* ifRunning(comfy("GetObjectInfo", { nodeClass: classType }))
     const runs = Option.match(Record.get(info, classType), {
       onNone: () => true,
       onSome: (definition) => NodeSpec.fromDefinition(classType, definition).outputNode

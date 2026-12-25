@@ -4,6 +4,8 @@
  */
 import {
   Array,
+  DateTime,
+  Duration,
   Effect,
   FileSystem,
   Option,
@@ -58,14 +60,19 @@ interface Said {
   readonly text: string
 }
 
+interface Answered extends Said {
+  /** What it printed as its answer, also when it failed after that. */
+  readonly answer: string
+}
+
 const textOf = <E>(output: Stream.Stream<Uint8Array, E>) =>
   Effect.map(Stream.mkString(Stream.decodeText(output)), (text) => String.trim(text))
 
-const use = (
+const use = <A>(
   command: string,
   args: ReadonlyArray<string>,
   env: Env,
-  read: (running: ChildProcessSpawner.ChildProcessHandle) => Effect.Effect<Said, PlatformError.PlatformError>
+  read: (running: ChildProcessSpawner.ChildProcessHandle) => Effect.Effect<A, PlatformError.PlatformError>
 ) =>
   ChildProcessSpawner.ChildProcessSpawner.pipe(
     Effect.flatMap((spawner) =>
@@ -92,7 +99,7 @@ const ask = (command: string, ...args: ReadonlyArray<string>) =>
   use(command, args, {}, ({ exitCode, stderr, stdout }) =>
     Effect.map(
       Effect.all([textOf(stdout), textOf(stderr), exitCode], { concurrency: "unbounded" }),
-      ([answer, wrong, code]) => ({ code, text: code === 0 ? answer : wrong })
+      ([answer, wrong, code]): Answered => ({ code, answer, text: code === 0 ? answer : wrong })
     )
   )
 
@@ -110,6 +117,11 @@ const label = "effect-comfy.on-demand"
 
 // An image's own command, which can be `null`.
 const decodeCommand = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.String)))
+
+const decodeTime = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.DateTimeUtcFromString))
+
+// Longer than Docker takes from making a container to starting it.
+const startsWithin = Duration.minutes(1)
 
 const shells: ReadonlySet<string> = new Set(["sh", "/bin/sh", "bash", "/bin/bash"])
 
@@ -134,24 +146,24 @@ const remove = (id: string) => run("container", "rm", "--volumes", id)
 /** ComfyUI in a container that is named after its port, which Docker gives to one. */
 export const docker = ({ args, image, options }: Docker, port: number): Engine => {
   const name = `effect-comfy-${port}`
-  // "created" is one that somebody is starting now, or that could not start.
-  const container = Effect.map(
-    ask(
-      "docker",
-      "container",
-      "inspect",
-      "--format",
-      `{{.Id}} {{.State.Status}} {{if index .Config.Labels "${label}"}}ours{{end}}`,
-      name
-    ),
-    ({ code, text }) => {
-      const [id, status = "", mark] = String.split(text, " ")
-      return code === 0 ? Option.some({ id, status, isOurs: mark === "ours" }) : Option.none()
+  const container = Effect.gen(function* () {
+    const format = `{{.Id}} {{.State.Status}} {{if index .Config.Labels "${label}"}}ours{{end}} {{json .Created}}`
+    const { code, text } = yield* ask("docker", "container", "inspect", "--format", format, name)
+    if (code !== 0) {
+      return Option.none()
     }
-  )
+    const [id, status = "", mark, created] = String.split(text, " ")
+    const now = yield* DateTime.now
+    // An older one is left of a program that was ended as it started it.
+    const isNew = Option.match(decodeTime(created), {
+      onNone: () => true,
+      onSome: (at) => Duration.isLessThan(DateTime.distance(at, now), startsWithin)
+    })
+    return Option.some({ id, status, isOurs: mark === "ours", isStarting: status === "created" && isNew })
+  })
   const settled = Effect.repeat(container, {
-    while: (found) => Option.exists(found, ({ status }) => status === "created"),
-    schedule: Schedule.max([Schedule.spaced("250 millis"), Schedule.during("1 minute")])
+    while: (found) => Option.exists(found, ({ isStarting }) => isStarting),
+    schedule: Schedule.max([Schedule.spaced("250 millis"), Schedule.during(startsWithin)])
   })
 
   const start = Effect.fnUntraced(function* (env: Env) {
@@ -172,12 +184,12 @@ export const docker = ({ args, image, options }: Docker, port: number): Engine =
     // Docker's own small one.
     const common = ["run", "--detach", "--init", "--stop-signal", "SIGINT", "--name", name, "--label", `${label}=true`]
     const reached = ["--publish", `127.0.0.1:${port}:8188`, "--volume", mount]
-    return yield* run(...common, ...reached, ...variables, ...options, image, ...after)
+    return yield* ask("docker", ...common, ...reached, ...variables, ...options, image, ...after)
   })
 
-  const wait = Effect.fnUntraced(function* (started: boolean) {
-    yield* run("wait", name)
-    const { text: log } = yield* run("logs", "--tail", logLines, name)
+  const wait = Effect.fnUntraced(function* (which: string, started: boolean) {
+    yield* run("wait", which)
+    const { text: log } = yield* run("logs", "--tail", logLines, which)
     return { started, log }
   })
 
@@ -193,22 +205,22 @@ export const docker = ({ args, image, options }: Docker, port: number): Engine =
           })
         }
         if (found.value.status === "running") {
-          return yield* wait(false)
+          return yield* wait(found.value.id, false)
         }
         // Kept until now for its log.
         yield* remove(found.value.id)
       }
-      const { code, text } = yield* start(env)
+      const { answer: id, code, text } = yield* start(env)
       if (code === 0) {
-        return yield* wait(true)
+        return yield* wait(id, true)
       }
-      if (String.includes(text, "is already in use by container")) {
-        return yield* wait(false)
+      // Docker and podman go on differently after this.
+      if (String.includes(text, "is already in use by")) {
+        return yield* wait(name, false)
       }
-      // What is left of one that could not start, such as for a port in use.
-      const left = Option.filter(yield* container, ({ isOurs, status }) => isOurs && status === "created")
-      if (Option.isSome(left)) {
-        yield* remove(left.value.id)
+      // It was made and could not start, such as for a port in use.
+      if (String.isNonEmpty(id)) {
+        yield* remove(id)
       }
       return yield* new LauncherFailed({ command: "docker", log: text })
     }),

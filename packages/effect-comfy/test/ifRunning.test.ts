@@ -73,6 +73,23 @@ layer(FakeComfyNode)("what starts a ComfyUI on demand, and what does not", (it) 
     }).pipe(Effect.scoped)
   )
 
+  it.effect("starts none to follow a prompt that was queued before, nor to stop listening to the log", () =>
+    Effect.gen(function* () {
+      const { asked, connection } = yield* watched()
+      const comfy = yield* clientOver(connection)
+      const { promptId } = yield* comfy("QueuePrompt", { workflow })
+      yield* SubscriptionRef.set(asked, [])
+      yield* Stream.runDrain(comfy("WatchPrompt", { promptId }))
+      const following = yield* SubscriptionRef.get(asked)
+      assert.isAbove(following.length, 1)
+      assert.isTrue(Array.every(following, (each) => String.endsWith(each, " if running")))
+
+      yield* Stream.runHead(comfy("SubscribeLogs", { backlog: true }))
+      const log = Array.filter(yield* SubscriptionRef.get(asked), (each) => String.startsWith(each, "PATCH"))
+      assert.deepStrictEqual(log, ["PATCH internal", "PATCH internal if running"])
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("starts none for a call marked with ComfyClient.ifRunning, here and through a host", () =>
     Effect.gen(function* () {
       const { asked, connection } = yield* watched()

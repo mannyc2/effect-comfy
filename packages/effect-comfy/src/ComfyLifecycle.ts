@@ -23,7 +23,7 @@
  * @since 0.0.4
  */
 import { Duration, Effect, Layer, Option, Record, Ref, Schema, Stream } from "effect"
-import { ComfyClient } from "./ComfyClient.ts"
+import { ComfyClient, ifRunning } from "./ComfyClient.ts"
 import {
   ComfyRequestError,
   type PromptNotFound,
@@ -242,7 +242,7 @@ export const drainWhenIdle = Effect.fnUntraced(function* (
   const timeout = yield* drainTimeout(options)
   const comfy = yield* ComfyClient
   const seen = yield* Ref.make(Option.none<Queue>())
-  return yield* untilEmpty(comfy("QueueStatus"), seen).pipe(
+  return yield* untilEmpty(ifRunning(comfy("QueueStatus")), seen).pipe(
     Effect.timeoutOrElse({
       duration: timeout,
       orElse: () =>

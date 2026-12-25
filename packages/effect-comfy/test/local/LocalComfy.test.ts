@@ -240,6 +240,32 @@ describe("LocalComfy.start", () => {
     )
   )
 
+  it.effect("waits for a container that another program has just made, and removes one that nobody starts", () =>
+    on({}, (machine) =>
+      Effect.gen(function* () {
+        yield* machine.created("50 seconds")
+        const fiber = yield* Effect.forkChild(LocalComfy.start(image))
+        yield* TestClock.adjust("5 seconds")
+        assert.deepStrictEqual(yield* machine.commands, [])
+        yield* TestClock.adjust("10 seconds")
+        assert.isTrue(yield* Fiber.join(fiber))
+        assert.deepStrictEqual(programs(yield* machine.commands), ["docker container", "docker run"])
+      })
+    )
+  )
+
+  it.live("removes the container it made when that cannot start", () =>
+    on({}, (machine) =>
+      Effect.gen(function* () {
+        yield* machine.portInUse
+        const error = yield* Effect.flip(LocalComfy.start(image))
+        assert.include(error.message, "port is already allocated")
+        const [, removal = []] = yield* machine.commands
+        assert.deepStrictEqual(removal, ["docker", "container", "rm", "--volumes", "c1"])
+      })
+    )
+  )
+
   it.live("fails with what Docker says of an image that is not there", () =>
     on({}, () =>
       Effect.gen(function* () {

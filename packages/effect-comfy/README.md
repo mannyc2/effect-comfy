@@ -624,8 +624,8 @@ A workflow you save in ComfyUI, or a model you add, shows up within about ten se
    }
    ```
 
-3. Call `tsc` with `--runExternalCode`, without which it runs no package's program and refuses the project. In VS Code
-   there is nothing to set, as long as it uses TypeScript 7.1.
+3. Call `tsc` with `--runExternalCode`, without which it runs no package's program and refuses the project. An editor
+   needs no such setting, as long as it uses TypeScript 7.1's language server.
 
 Good to know:
 
@@ -658,7 +658,7 @@ Good to know:
 
 `effect-comfy/local` starts a ComfyUI that is on your computer, in a folder or as a Docker image, when a
 program needs it. Programs that run at once share it. It takes its models out of the GPU's memory 5 minutes
-after the last prompt, and stops after 30 minutes without use (`unloadAfter`, `stopAfter`).
+after the last prompt or call, and stops after 30 minutes without use (`unloadAfter`, `stopAfter`).
 
 ```ts
 import { NodeRuntime, NodeServices, NodeSocket } from "@effect/platform-node"
@@ -688,10 +688,11 @@ Effect.gen(function* () {
 - `layer` fails with `ComfyNotStarted` and the end of ComfyUI's log when it cannot start. `layerLazy` starts it
   at the first call, for a server that may not need it. Both start it again for a call after it has stopped.
 - `LocalComfy.stop` stops it at once.
-- Following a prompt or the queue never starts it, and neither do calls you mark with `ComfyClient.ifRunning`, for a
-  display that asks again and again.
+- Once you follow a prompt or the queue, the checks on it never start it again, and neither do calls you mark with
+  `ComfyClient.ifRunning`, for a display that asks again and again.
 - Single nodes work in it without installing the add-on, which this package brings.
-- It needs Linux or a Mac, and installs neither ComfyUI nor Python.
+- It needs Linux or a Mac and ComfyUI 0.46 or newer, and installs neither ComfyUI nor Python.
+- A copy of `effect-comfy-bridge` in ComfyUI's `custom_nodes` has to be of 0.0.8 or newer too, or gone.
 
 How it works, and what counts as use, is in
 [docs/on-demand.md](https://github.com/mannyc2/effect-comfy/blob/main/docs/on-demand.md).

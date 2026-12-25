@@ -20,6 +20,7 @@ import type { ComfyRequestError } from "../ComfyError.ts"
 import { ServerEvent } from "../ComfyEvents.ts"
 import type { LogEntry } from "../ComfySchema.ts"
 import { ComfyHttp } from "./http.ts"
+import { ifRunning } from "./ifRunning.ts"
 import { RawLogEntries } from "./logEntries.ts"
 
 /** ComfyUI's console log. */
@@ -113,7 +114,8 @@ export const layer: Layer.Layer<Logs, never, ComfyConnection | ComfyHttp> = Laye
           .pipe(
             Effect.interruptible,
             Effect.timeout(answerTimeout),
-            Effect.ignore({ log: "Debug", message: "ComfyUI's log could not be unsubscribed from" })
+            Effect.ignore({ log: "Debug", message: "ComfyUI's log could not be unsubscribed from" }),
+            ifRunning
           )
         // Interrupted, the request may have reached ComfyUI all the same.
         yield* Effect.acquireRelease(
@@ -125,10 +127,10 @@ export const layer: Layer.Layer<Logs, never, ComfyConnection | ComfyHttp> = Laye
           Stream.runForEach(
             Stream.filter(Stream.fromSubscription(events), (event) => ServerEvent.guards.Connected(event)),
             () =>
-              Effect.ignore(Effect.timeout(subscribeAlone, answerTimeout), {
-                log: "Warn",
-                message: "ComfyUI's log could not be subscribed to again"
-              })
+              ifRunning(subscribeAlone).pipe(
+                Effect.timeout(answerTimeout),
+                Effect.ignore({ log: "Warn", message: "ComfyUI's log could not be subscribed to again" })
+              )
           )
         )
       })

@@ -70,10 +70,12 @@ export const greet = Effect.fnUntraced(function* (baseUrl: string) {
       return Option.some<Answer>({ comfyUI: true, ...greeting.value })
     }
   }
-  // A ComfyUI without the add-on, or with one from before this route, answers
-  // this. What a ComfyUI is made of is for `ComfyConnection` to check.
+  // Without the add-on, or with one from before this route, there is no such
+  // address, which ComfyUI's own files at `/` make a 405. Any other answer is of
+  // an add-on in trouble. What a ComfyUI is made of is for `ComfyConnection` to check.
+  const onDemand = answered.success.status !== 404 && answered.success.status !== 405
   const stats = yield* Effect.option(http.get(`${baseUrl}/system_stats`))
   return Option.map(stats, (response): Answer =>
-    isOk(response) ? { comfyUI: true, onDemand: false, stays: true } : { comfyUI: false }
+    isOk(response) ? { comfyUI: true, onDemand, stays: true } : { comfyUI: false }
   )
 }, Effect.scoped)
