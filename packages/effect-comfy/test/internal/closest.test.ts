@@ -59,7 +59,7 @@ describe("closest", () => {
   it("does not suggest a short name that shares nothing with what was given", () => {
     assert.deepStrictEqual(near("x", ["a", "b", "y"]), [])
     assert.deepStrictEqual(near("9", ["1", "4", "19", "12"]), [])
-    assert.deepStrictEqual(near("12", ["4", "13", "9", "21"]), ["13"])
+    assert.deepStrictEqual(near("12", ["4", "13", "9", "34"]), ["13"])
     assert.deepStrictEqual(near("steps", ["stepz", "seeds"]), ["stepz"])
   })
 
@@ -90,6 +90,9 @@ describe("closest", () => {
     assert.deepStrictEqual(near("abcdefghi", ["bcdefgh"]), ["bcdefgh"])
     assert.deepStrictEqual(near("abcdefghi", ["abcXdefghiYZ"]), ["abcXdefghiYZ"])
     assert.deepStrictEqual(near("abcdefghi", ["axcxexgxi", "abcde", ""]), [])
+    // One edit for five characters: a swap of two side by side is one.
+    assert.deepStrictEqual(near("widht", ["width", "height"]), ["width"])
+    assert.deepStrictEqual(near("widht", ["whidt"]), [])
   })
 })
 

@@ -322,17 +322,22 @@ either the template or **one** error listing **every** problem, so a broken temp
 one pass:
 
 - a node whose `class_type` the server doesn't have (custom node not installed);
-- an input name the class doesn't declare (the silent-drop case), except the inputs the editor
-  gives some classes itself and sends: the 3D view of `Preview3D` and `SaveGLB`, and a
+- an input name that reads as a misspelling (the silent-drop case): one the class doesn't declare
+  that is close to one the node leaves out, or under a dynamic input that does not expand into it.
+  A template carries any other undeclared input as it is, since a definition tells neither that a
+  class takes any name (a list of LoRAs in `lora_1`, `lora_2`) nor which widgets a script adds to a
+  node in the editor, and ComfyUI ignores what a class does not take. So it does with the inputs
+  the editor gives some classes itself: the 3D view of `Preview3D` and `SaveGLB`, and a
   CustomCombo's `index` and `option1`, `option2`, ... (`internal/editorInputs.ts`, which the
-  converter reads too). A template carries them as they are. A CustomCombo's `choice` is not
-  settable either: the editor works its `index` out from it when it queues;
+  converter reads too). None of these can be set. A CustomCombo's `choice` is not settable
+  either: the editor works its `index` out from it when it queues;
 - no output node (ComfyUI's `prompt_no_outputs`), once every entry is a node of a known class:
   until then, the one that isn't may be the output node;
 - a settings entry that names no input, an ambiguous title, or a linked input, or a default that
   fails its input's checks;
 - a current value that is out of range or not in a combo's list (a model file that isn't on this
-  server), or a DynamicCombo key that none of its options has (ComfyUI would then check none of
+  server; an image that the server can still have, in a folder under the input folder or marked
+  `[output]`, passes, as in `ComfyPreflight`), or a DynamicCombo key that none of its options has (ComfyUI would then check none of
   the option's inputs, and the node would fail when it runs);
 - on a node that a checked output node reads from, a list that is no link (ComfyUI reads every
   list among a node's inputs as `[node id, output]`), a link to a node the workflow doesn't have or
@@ -1132,6 +1137,10 @@ It needs `NodeSpec`s for every class in the file, and:
    index and options. Like the editor, the converter skips saved values past the widgets of one of
    ComfyUI's classes, such as those of widgets an older editor drew; for a custom node's class it
    skips only `null`s, since its script can add widgets that hold values before others.
+   A value that such a script's widget saved by name is sent under that name, as the editor sends
+   it, though the class does not declare it: the rows of a LoRA list (`lora_1`), the settings of a
+   video format (`crf`). Which of them the class reads, only ComfyUI knows, and it ignores the
+   others. What a script sends instead of the value it saved is in no file.
    A node that saved `widgets_values_named` is read by name instead, and a widget it does not name
    starts at its default; a subgraph instance's values go by its inputs' names, and a
    PrimitiveNode's by `value`. This is the editor's setting `Comfy.Workflow.NamedValuesRestore`, on

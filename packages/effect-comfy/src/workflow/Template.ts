@@ -7,8 +7,7 @@
  * declared. Optional `Settings` add names, descriptions and defaults on top.
  * `apply` sets values and returns a workflow ready to queue. Both report
  * every problem at once in one `TemplateInvalid`, before anything reaches
- * ComfyUI, which would silently ignore an input name its node does not
- * declare.
+ * ComfyUI, which would silently ignore a misspelled input.
  *
  * A parameter answers to its address, `<nodeId>.<input>` (`"6.text"`), to
  * `<title>.<input>` (`"Positive.text"`) when one node has that title, and to
@@ -25,6 +24,7 @@ import { Array, Brand, Effect, HashSet, Option, Order, Predicate, Random, Record
 import { ApiNode, type ApiWorkflow } from "./ApiWorkflow.ts"
 import * as ApiGraph from "../internal/apiGraph.ts"
 import * as Closest from "../internal/closest.ts"
+import * as FileList from "../internal/fileList.ts"
 import * as DecimalText from "./internal/decimalText.ts"
 import * as EditorInputs from "./internal/editorInputs.ts"
 import * as Format from "./internal/format.ts"
@@ -256,9 +256,13 @@ const MAX_LISTED_CHOICES = 10
  * - `MalformedNode`: a top-level entry is not a node.
  * - `UnknownNodeClass`: the server has no such class (a missing custom node),
  *   or its definition fails there.
- * - `UnknownInput`: the node sets an input its class does not declare, other
- *   than one the editor gives the class itself and sends (SaveGLB's 3D view,
- *   CustomCombo's index and options), which a template carries as it is.
+ * - `UnknownInput`: the node sets an input its class does not declare, whose
+ *   name is close to one that the node leaves out (`closest`), or which one of
+ *   the class's dynamic inputs does not expand into. A template carries any
+ *   other as it is: a custom node can add widgets in the editor that its class
+ *   does not declare, and a class can take inputs of any name, as one that
+ *   loads a list of LoRAs does (`lora_1`, `lora_2`). ComfyUI ignores those that
+ *   a class does not take.
  * - `NoOutputNode`: no node saves or shows a result, so ComfyUI would run
  *   nothing and refuses the workflow. It is not reported while an entry is
  *   not a node or a node's class is unknown, since that one may be an
@@ -310,7 +314,12 @@ export const Problem = Schema.TaggedUnion({
   BadSettings: { message: Schema.String },
   MalformedNode: { nodeId: Schema.String, message: Schema.String },
   UnknownNodeClass: { nodeId: Schema.String, classType: Schema.String },
-  UnknownInput: { nodeId: Schema.String, classType: Schema.String, input: Schema.String },
+  UnknownInput: {
+    nodeId: Schema.String,
+    classType: Schema.String,
+    input: Schema.String,
+    closest: Schema.optional(Schema.Array(Schema.String))
+  },
   NoOutputNode: {},
   MalformedLink: { nodeId: Schema.String, input: Schema.String },
   MissingSource: { nodeId: Schema.String, input: Schema.String, source: Schema.String },
@@ -434,8 +443,8 @@ export const describeProblem: (problem: Problem) => string = Problem.match({
   MalformedNode: ({ message, nodeId }) =>
     `Node ${nodeId} is not a ComfyUI node: ${message}. Export the workflow from ComfyUI again.`,
   UnknownNodeClass: ({ classType, nodeId }) => Format.unknownNodeClass(nodeId, classType),
-  UnknownInput: ({ classType, input, nodeId }) =>
-    `Node ${nodeId} sets "${input}", which ${classType} does not have. Remove it, or update the node to the version that has it.`,
+  UnknownInput: ({ classType, closest, input, nodeId }) =>
+    `Node ${nodeId} sets "${input}", which ${classType} does not have. ${suggest(closest ?? [], "Remove it, or update the node to the version that has it.")}`,
   NoOutputNode: () =>
     "The workflow has no output node, one that saves or shows a result (such as SaveImage or PreviewImage), so ComfyUI would run nothing and refuses it. Add one, linked to the result to keep.",
   MalformedLink: ({ input, nodeId }) => Format.malformedLink(nodeId, input),
@@ -537,6 +546,35 @@ const isUndeclared = (spec: NodeSpec.NodeSpec, input: string): boolean =>
   !EditorInputs.givenByEditor(spec.classType, input) &&
   !Array.some(spec.inputs, (slot) => expandsInto(slot, input))
 
+// The problem with an input the class does not declare, if it is a mistake. The
+// definition does not say whether a class takes inputs of any name, nor what
+// widgets its script adds in the editor, so only a name that reads as a
+// misspelling of an input the node leaves out is one, or a name under a dynamic
+// input that does not expand into it.
+const misnamed = (
+  nodeId: string,
+  { class_type: classType, inputs }: ApiNode,
+  spec: NodeSpec.NodeSpec,
+  input: string
+) => {
+  if (!isUndeclared(spec, input)) {
+    return Result.failVoid
+  }
+  const problem = { nodeId, classType, input }
+  if (Array.some(spec.inputs, ({ name }) => String.startsWith(input, `${name}.`))) {
+    return Result.succeed(Problem.cases.UnknownInput.make(problem))
+  }
+  const names = [...Array.map(spec.inputs, ({ name }) => name), ...EditorInputs.givenTo(classType)]
+  const closest = Closest.closest(
+    input,
+    Array.filter(names, (name) => !Record.has(inputs, name)),
+    (name) => [name]
+  )
+  return Array.isReadonlyArrayNonEmpty(closest)
+    ? Result.succeed(Problem.cases.UnknownInput.make({ ...problem, closest }))
+    : Result.failVoid
+}
+
 const isChoice = Schema.is(NodeSpec.Choice)
 
 // The choices to offer for `value`: the nearest, or else all of them or how many.
@@ -556,10 +594,7 @@ const isNumberInput = NodeSpec.InputSpec.isAnyOf(["Int", "Float"])
 
 // An input a value is checked against: a parameter, or a DynamicCombo, whose
 // value `make` checks although a template cannot set it.
-interface Checked {
-  readonly address: string
-  readonly spec: NodeSpec.InputSpec
-}
+type Checked = Pick<Parameter, "address" | "classType" | "input" | "spec">
 
 // The message for a value that fails its input. Text given for a number, as
 // `valuesFromText` leaves text that reads as no number, says why it does not
@@ -603,13 +638,23 @@ const badValue = (input: Checked, name: string, value: unknown, message: string)
     : Problem.cases.BadValue.make({ name, address: input.address, message: messageFor(input, value, message) })
 }
 
-const decodeValue = (input: Checked, name: string, value: unknown): Result.Result<unknown, Problem> =>
-  Option.match(NodeSpec.valueSchema(input.spec), {
+const decodeValue = (input: Checked, name: string, value: unknown): Result.Result<unknown, Problem> => {
+  if (
+    FileList.isInputFile(input.classType, { name: input.input, spec: input.spec }) &&
+    FileList.mayExist(
+      value,
+      Option.getOrElse(choiceListOf(input.spec), () => [])
+    )
+  ) {
+    return Result.succeed(value)
+  }
+  return Option.match(NodeSpec.valueSchema(input.spec), {
     onNone: () =>
       Result.fail(Problem.cases.NotSettable.make({ name, address: input.address, reason: "it takes no value" })),
     onSome: (schema) =>
       Result.mapError(Schema.decodeUnknownResult(schema)(value), (error) => badValue(input, name, value, error.message))
   })
+}
 
 // Whether the input is a DynamicCombo: the node also has the inputs of the
 // option it holds, named under it (`format` and `format.codec`).
@@ -739,7 +784,7 @@ const resolve = (
                     onNone: () =>
                       EditorInputs.givenByEditor(classType, target.input)
                         ? "the editor gives the node this input and its value itself"
-                        : "it takes a connection, not a value"
+                        : "the server does not say what values it takes"
                   })
           })
         )
@@ -819,11 +864,7 @@ const parametersOf = (
   const slots = slotsOf(spec.inputs, apiNode.inputs)
   return {
     problems: [
-      ...Array.filterMap(Record.keys(apiNode.inputs), (input) =>
-        isUndeclared(spec, input)
-          ? Result.succeed(Problem.cases.UnknownInput.make({ nodeId: node, classType: apiNode.class_type, input }))
-          : Result.failVoid
-      ),
+      ...Array.filterMap(Record.keys(apiNode.inputs), (input) => misnamed(node, apiNode, spec, input)),
       // A DynamicCombo that holds none of its options' keys: ComfyUI then
       // checks none of the option's inputs, and the node fails when it runs.
       ...Array.filterMap(slots, (slot) => {
@@ -832,7 +873,13 @@ const parametersOf = (
           onNone: () => Result.failVoid,
           onSome: (value) =>
             isDynamicCombo(slot) && !Array.isArray(value)
-              ? Result.flip(decodeValue({ address, spec: slot.spec }, address, value))
+              ? Result.flip(
+                  decodeValue(
+                    { address, classType: apiNode.class_type, input: slot.name, spec: slot.spec },
+                    address,
+                    value
+                  )
+                )
               : Result.failVoid
         })
       })
