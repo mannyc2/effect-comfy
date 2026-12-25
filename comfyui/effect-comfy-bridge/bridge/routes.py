@@ -18,7 +18,7 @@ from typing import Any
 from aiohttp import web
 
 from . import describe, pictures
-from .sessions import Sessions, TooManySessions, UnknownSession, UnknownValue
+from .sessions import MAX_NAME, Sessions, TooManySessions, UnknownSession, UnknownValue
 from .version import PROTOCOL, VERSION
 
 PREFIX = "/effect_comfy"
@@ -27,6 +27,10 @@ COUNT = "X-Effect-Comfy-Count"
 
 # A step that gives more values than this for one output is looked at in part.
 MAX_ITEMS = 1000
+
+# How many steps one call gives up. The library gives up one: a name that never
+# comes with a prompt is kept too, so that the prompt is turned away when it does.
+MAX_STEPS = 100
 
 Handler = Callable[[web.Request], Awaitable[web.Response]]
 
@@ -96,6 +100,13 @@ def _texts(body: dict, name: str) -> list[str]:
     return value
 
 
+def _steps(body: dict) -> list[str]:
+    names = _texts(body, "steps")
+    if len(names) > MAX_STEPS or not all(0 < len(name) <= MAX_NAME for name in names):
+        raise Refused(400, "bad_request", f"`steps` takes {MAX_STEPS} names, of 1 to {MAX_NAME} characters each.")
+    return names
+
+
 def _key(request: web.Request) -> str:
     return request.headers.get(KEY, "")
 
@@ -123,7 +134,7 @@ class Sweeper:
         self._running = asyncio.get_running_loop().create_task(self._sweep())
 
     async def _sweep(self) -> None:
-        while (wait := await _aside(self._sessions.expire)) is not None:
+        while (wait := self._sessions.expire()) is not None:
             await asyncio.sleep(max(wait, 1.0))
 
 
@@ -161,7 +172,7 @@ def add_routes(routes: web.RouteTableDef, sessions: Sessions) -> None:
 
     @post("sessions/close")
     async def close(request: web.Request) -> web.Response:
-        await _aside(sessions.close, _key(request))
+        sessions.close(_key(request))
         return _answer({})
 
     @post("steps/collect")
@@ -170,21 +181,21 @@ def add_routes(routes: web.RouteTableDef, sessions: Sessions) -> None:
         if found is None:
             return _answer({"arrived": False, "finished": False, "closed": False, "values": {}})
 
-        def look() -> dict:
-            return {slot: _some(values, describe.summarize) for slot, values in found.values.items()}
+        def look(kept: dict[str, list[Any]]) -> dict:
+            return {slot: _some(values, describe.summarize) for slot, values in kept.items()}
 
         state = {"arrived": True, "finished": found.finished, "closed": found.closed}
-        return _answer({**state, "values": await _aside(look)})
+        return _answer({**state, "values": await _aside(sessions.leaving.after, look, found.values)})
 
     @post("values/describe")
     async def describe_value(request: web.Request) -> web.Response:
-        values = sessions.value(_key(request), _text(await _body(request), "value"))
-        return _answer(await _aside(_some, values, describe.describe))
+        held = [sessions.value(_key(request), _text(await _body(request), "value"))]
+        return _answer(await _aside(sessions.leaving.after, lambda held: _some(held[0], describe.describe), held))
 
     @post("values/release")
     async def release(request: web.Request) -> web.Response:
         body = await _body(request)
-        await _aside(sessions.release, _key(request), _texts(body, "values"), _texts(body, "steps"))
+        sessions.release(_key(request), _texts(body, "values"), _steps(body))
         return _answer({})
 
     @post("pictures/read")
@@ -193,8 +204,8 @@ def add_routes(routes: web.RouteTableDef, sessions: Sessions) -> None:
         index = body.get("index")
         if isinstance(index, bool) or not isinstance(index, int):
             raise _bad("index")
-        values = sessions.value(_key(request), _text(body, "value"))
-        png, count = await _aside(pictures.read, values, index)
+        held = [sessions.value(_key(request), _text(body, "value"))]
+        png, count = await _aside(sessions.leaving.after, lambda held: pictures.read(held[0], index), held)
         headers = {"Cache-Control": "no-store", COUNT: str(count)}
         return web.Response(body=png, content_type="image/png", headers=headers)
 

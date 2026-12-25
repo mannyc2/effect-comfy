@@ -1,7 +1,7 @@
 /**
  * What a value ComfyUI holds is, as `NodeSession`'s `inspect` tells it.
  *
- * @since 0.0.6
+ * @since 0.0.7
  */
 import { Array, Record, Schema } from "effect"
 
@@ -36,7 +36,7 @@ const Leaf = Schema.TaggedUnion(leaves)
  * `hasNaN` and `hasInfinity` are `undefined` for the few kinds the add-on
  * does not look into, such as complex numbers.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export type Tensor = typeof Leaf.cases.Tensor.Type
@@ -46,7 +46,7 @@ export type Tensor = typeof Leaf.cases.Tensor.Type
  * them; for another object, such as a `MODEL`, only the tensors and networks
  * it holds. `more` counts the parts left out of a large or deep one.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export interface Parts {
@@ -60,7 +60,7 @@ export interface Parts {
  * A Python list or tuple, such as a `CONDITIONING`. `more` counts the items
  * left out of a long or deep one.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export interface Items {
@@ -74,7 +74,7 @@ export interface Items {
  * More than one value for one output, or none, as from a node that gives a
  * list. A node that reads it runs once for each.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export interface Several {
@@ -95,7 +95,7 @@ const Inner = Schema.suspend((): Schema.Codec<ValueInfo> => ValueInfo)
  *   which `dtypes`.
  * - `Object`, `List`, `Several`: see `Parts`, `Items` and `Several`.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export const ValueInfo = Schema.TaggedUnion({
@@ -106,7 +106,7 @@ export const ValueInfo = Schema.TaggedUnion({
 })
 
 /**
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export type ValueInfo = Items | Parts | Several | typeof Leaf.Type
@@ -134,7 +134,7 @@ export type ValueInfo = Items | Parts | Several | typeof Leaf.Type
  * ValueInfo.hasNaN(latent) // => false
  * ```
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category getters
  */
 export const tensors = (info: ValueInfo): ReadonlyArray<Tensor> => {
@@ -154,7 +154,7 @@ export const tensors = (info: ValueInfo): ReadonlyArray<Tensor> => {
  * out black often is. Only the tensors that `tensors` gives count: not what
  * `more` left out, and not a network's own weights.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category predicates
  */
 export const hasNaN = (info: ValueInfo): boolean => Array.some(tensors(info), (tensor) => tensor.hasNaN === true)

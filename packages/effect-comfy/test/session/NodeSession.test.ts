@@ -20,7 +20,7 @@ import {
 import { HttpClientRequest, HttpClientResponse } from "effect/http"
 import { ComfySchema } from "../../src/index.ts"
 import { Graph } from "../../src/graph/index.ts"
-import { NodeSession, ValueInfo } from "../../src/session/index.ts"
+import { NodeSession, SessionError, ValueInfo } from "../../src/session/index.ts"
 import { FakeComfy } from "../../src/testing/index.ts"
 import type { ApiWorkflow } from "../../src/workflow/index.ts"
 import * as Fake from "./FakeBridge.ts"
@@ -36,6 +36,8 @@ const opened = Effect.fnUntraced(function* (options?: NodeSession.Options) {
 // Answers ComfyUI gives once it has the request, in place of its own.
 const answering = (path: string, body: unknown) =>
   Effect.succeed(HttpClientResponse.fromWeb(HttpClientRequest.get(path), Response.json(body)))
+
+const reasonOf = (error: unknown) => (Schema.is(SessionError.ValueNotHeld)(error) ? error.reason : error)
 
 const Json = Schema.Record(Schema.String, Schema.Unknown)
 
@@ -129,8 +131,33 @@ describe("what run gives", () => {
       yield* eventually(() => fake.held()[0]?.length === 1)
       // Reading it would save the picture again.
       const error = yield* Effect.flip(session.run(Describe({ image: saveOn })))
-      assert.strictEqual(error.name, "ValueNotHeld")
+      assert.strictEqual(reasonOf(error), "NotAsked")
       assert.deepStrictEqual([fake.runs("SaveOn"), fake.runs("Save")], [1, 1])
+    })
+  )
+
+  it.live("still has what was held of a node that is then run for its report", () =>
+    Effect.gen(function* () {
+      const { session } = yield* opened()
+      const saveOn = SaveOn({ image: Paint({ width: 64 }) })
+      yield* session.run(saveOn)
+      yield* session.report({ saveOn })
+      assert.isTrue(NodeSession.isHeld(yield* session.run(SaveOn({ image: saveOn }))))
+    })
+  )
+
+  it.live("says so when ComfyUI would not run a node that is to report", () =>
+    Effect.gen(function* () {
+      const { fake, session } = yield* opened()
+      const image = yield* session.run(Paint({ width: 64 }))
+      const unread = Graph.unchecked("Paint", { width: 8 })
+      const error = yield* Effect.flip(session.report({ saved: Save({ image }), unread }))
+      assert.deepStrictEqual(error, new SessionError.NotAnOutputNode({ classType: "Paint" }))
+      // Nothing was run, not even the node that would have been.
+      assert.deepStrictEqual([fake.runs("Paint"), fake.runs("Save"), fake.workflows.length], [1, 0, 1])
+      const saved = yield* session.report({ saved: Graph.unchecked("Save", { image }) })
+      assert.deepStrictEqual(saved, { saved: { images: [FakeComfy.outputImage] } })
+      assert.isTrue(NodeSession.isHeld(yield* session.run(unread.output(0))))
     })
   )
 })
@@ -164,6 +191,25 @@ describe("running a node once per call", () => {
       // The node itself, not what `run` gave for it.
       assert.strictEqual(yield* session.run(Add({ a: count, b: 1 })), 2)
       assert.strictEqual(fake.runs("read"), 1)
+    })
+  )
+
+  it.live("does not run a node again for an output that was not asked for", () =>
+    Effect.gen(function* () {
+      const { fake, session } = yield* opened()
+      const loader = Loader({ name: "a.safetensors" })
+      const clip = yield* session.run(loader.CLIP)
+      const read = Effect.flip(session.run(Sample({ model: loader.MODEL })))
+      const error = yield* read
+      assert.strictEqual(reasonOf(error), "NotAsked")
+      assert.include(error.message, "Ask for the node itself")
+      yield* session.release(clip)
+      assert.strictEqual(reasonOf(yield* read), "NotAsked")
+      assert.strictEqual(fake.runs("Loader"), 1)
+      // Asked for in the step, the node is run, and the output is there to read.
+      yield* session.run({ model: loader.MODEL, latent: Sample({ model: loader.MODEL }) })
+      yield* session.run(Sample({ model: loader.MODEL }))
+      assert.strictEqual(fake.runs("Loader"), 2)
     })
   )
 

@@ -15,8 +15,9 @@ from PIL import Image, ImageOps
 # other programs.
 FORMATS = ("PNG", "JPEG", "WEBP")
 
-# A small file can hold a picture that fills the memory.
-MAX_PIXELS = 16384 * 16384 // 2
+# A small file can hold a picture that fills the memory: ComfyUI keeps 12 bytes for
+# each pixel of an IMAGE, so one of this size takes 805 MB.
+MAX_PIXELS = 8192 * 8192
 
 MODES = {1: "L", 3: "RGB", 4: "RGBA"}
 
@@ -64,7 +65,7 @@ def give(kind: str, file: bytes) -> torch.Tensor:
         picture = Image.open(BytesIO(file), formats=FORMATS)
         width, height = picture.size
         if width * height > MAX_PIXELS:
-            raise NotAPicture(f"A picture of {width}x{height} is too large.")
+            raise NotAPicture(f"A picture of {width}x{height} is too large: at most {MAX_PIXELS} pixels.")
         levels = _levels(ImageOps.exif_transpose(picture), kind == "MASK")
     except NotAPicture:
         raise

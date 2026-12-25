@@ -3,8 +3,11 @@
 import collections
 import time
 
+import comfy.model_management
+import comfy.model_patcher
 import torch
 from aiohttp import web
+from comfy.patcher_extension import CallbacksMP
 from comfy_execution.graph_utils import ExecutionBlocker
 from server import PromptServer
 
@@ -43,10 +46,39 @@ def fail(label, **given):
 def sleep(label, seconds):
     for _ in range(int(seconds * 20)):
         time.sleep(0.05)
-        import comfy.model_management
-
         comfy.model_management.throw_exception_if_processing_interrupted()
     return (label,)
+
+
+class Network(torch.nn.Module):
+    def __init__(self, label):
+        super().__init__()
+        self.label = label
+        self.device = torch.device("cpu")
+        self.weight = torch.nn.Parameter(torch.zeros(8), requires_grad=False)
+
+    def __del__(self):
+        RUNS[f"{self.label} freed"] += 1
+
+
+def load_model(label, unloading):
+    """A model ComfyUI has loaded, which takes `unloading` seconds to unload, as a large one does."""
+
+    def on_detach(patcher, unpatch_all):
+        if unpatch_all:
+            RUNS[f"{label} unloading"] += 1
+            time.sleep(unloading)
+
+    cpu = torch.device("cpu")
+    model = comfy.model_patcher.ModelPatcher(Network(label), cpu, cpu)
+    model.add_callback(CallbacksMP.ON_DETACH, on_detach)
+    comfy.model_management.load_models_gpu([model])
+    return (model,)
+
+
+def make_room(label, model):
+    """Unloads every model, as ComfyUI does before it loads a large one on a GPU, and does not do on the CPU."""
+    return (len(comfy.model_management.free_memory(1e30, torch.device("cpu"))),)
 
 
 NODE_CLASS_MAPPINGS = {
@@ -58,5 +90,7 @@ NODE_CLASS_MAPPINGS = {
     "ProbeBlocked": node(("INT", "INT"), lambda label: (ExecutionBlocker(None), 5)),
     "ProbeFail": node(("INT",), fail, optional={"after": ("*", {})}),
     "ProbeSleep": node(("STRING",), sleep, {"seconds": ("FLOAT", {})}),
+    "ProbeModel": node(("MODEL",), load_model, {"unloading": ("FLOAT", {})}),
+    "ProbeRoom": node(("INT",), make_room, {"model": ("MODEL", {})}, output_node=True),
     "ProbeEnd": node((), lambda label, value: {"ui": {"seen": [str(value)]}}, {"value": ("*", {})}, output_node=True),
 }

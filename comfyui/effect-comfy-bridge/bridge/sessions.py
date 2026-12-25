@@ -4,6 +4,9 @@ Nothing here knows ComfyUI, torch or HTTP. Two threads use it: ComfyUI's worker,
 which runs the nodes, and the server's event loop, which answers the routes and
 sees each prompt as it is posted.
 
+A value a session lets go of can be reached by nobody from then on, but it stays
+in the memory until ComfyUI's worker is between two prompts: see `leaving`.
+
 Three rules keep one program out of another's values:
 
 - A session is reached only by its key, which the add-on draws at random and
@@ -11,17 +14,22 @@ Three rules keep one program out of another's values:
   prompt it came with.
 - Everybody can read a prompt in ComfyUI's queue, so the step and value names in
   it open nothing. `admit` lets a prompt with this add-on's nodes in only when it
-  comes with the session's key, and the nodes work only inside such a prompt.
+  comes with the session's key, and writes in it which one it is. The nodes work
+  only inside that prompt, so not in one that a stranger queued under the same
+  name for a session that is over.
 - A step's name gets in once. A second prompt with it is turned away, so a client
   that lost the answer to its POST can send it again and it runs once.
 """
 
+import itertools
 import secrets
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
+
+from .leaving import Leaving
 
 # Where a prompt's extra_data carries the session's key and the step's name.
 EXTRA = "effect_comfy"
@@ -30,6 +38,10 @@ VALUE = "EffectComfyValue"
 KEEP = "EffectComfyKeep"
 STEP = "EffectComfyStep"
 CLASSES = frozenset((VALUE, KEEP, STEP))
+
+# The input of a step's end in which `admit` writes which prompt it let in. ComfyUI
+# passes a node only the inputs its class has, so the node does not see it.
+ADMITTED = "admitted"
 
 MAX_SESSIONS = 100
 MIN_LEASE = 10.0
@@ -55,8 +67,13 @@ class StepRefused(Exception):
 
 @dataclass
 class Step:
-    """A step that got in. `closed` once the program gave it up."""
+    """A step that got in. `closed` once the program gave it up.
 
+    `admitted` tells its prompt from any other, and is 0 for a step that was given
+    up before its prompt came.
+    """
+
+    admitted: int = 0
     kept: list[str] = field(default_factory=list)
     finished: bool = False
     closed: bool = False
@@ -107,7 +124,9 @@ def _step_of(node: dict) -> object:
 
 class Sessions:
     def __init__(self, now: Callable[[], float] = time.monotonic):
+        self.leaving = Leaving()
         self._now = now
+        self._admissions = itertools.count(1)
         self._lock = threading.Lock()
         self._sessions: dict[str, Session] = {}
         # Which session a step belongs to.
@@ -131,21 +150,18 @@ class Sessions:
     def close(self, key: str) -> None:
         """Lets go of everything the session held. Closing twice does nothing."""
         with self._lock:
-            session = self._sessions.pop(key, None)
-            held = self._forget(session)
-        # Freed here, outside the lock: a model can take a while to go.
-        del session, held
+            held = self._forget(self._sessions.pop(key, None))
+        self.leaving.add(held)
 
     def expire(self) -> float | None:
         """Closes the sessions whose lease ran out. How long until the next one does."""
         with self._lock:
             now = self._now()
             over = [session for session in self._sessions.values() if session.deadline <= now]
-            for session in over:
-                del self._sessions[session.key]
-            held = [self._forget(session) for session in over]
+            held = [self._forget(self._sessions.pop(session.key)) for session in over]
             left = [session.deadline - now for session in self._sessions.values()]
-        del over, held
+        if held:
+            self.leaving.add(held)
         return min(left, default=None)
 
     def _forget(self, session: Session | None) -> dict[str, list[Any]]:
@@ -175,8 +191,6 @@ class Sessions:
         """
         extra = data.get("extra_data") if isinstance(data, dict) else None
         ticket = extra.pop(EXTRA, None) if isinstance(extra, dict) else None
-        if ticket is None and not self._sessions:
-            return data
         try:
             ours = _nodes_of_ours(data.get("prompt"))
             if ticket is None:
@@ -198,9 +212,12 @@ class Sessions:
                 return False
             if name in self._owners:
                 return False
-            session.steps[name] = Step()
+            step = session.steps[name] = Step(admitted=next(self._admissions))
             self._owners[name] = session
-            return True
+        for node in ours:
+            if node["class_type"] == STEP:
+                node["inputs"][ADMITTED] = step.admitted
+        return True
 
     # -- the nodes -----------------------------------------------------------
 
@@ -208,11 +225,18 @@ class Sessions:
         # The prompt a node runs in is the one that was posted, whatever nodes
         # added others to it since, so one that `admit` let in names its step
         # in a node of its own.
-        if not any(node["class_type"] == STEP and _step_of(node) == name for node in _nodes_of_ours(prompt)):
+        ends = [node for node in _nodes_of_ours(prompt) if node["class_type"] == STEP and _step_of(node) == name]
+        if not ends:
             raise StepRefused("This node works only in a prompt the effect-comfy library queued.")
         session = self._owners.get(name)
         step = None if session is None else session.steps.get(name)
-        if session is None or step is None or step.closed:
+        if (
+            session is None
+            or step is None
+            or step.closed
+            # The name is of a later session than the prompt.
+            or any(node["inputs"].get(ADMITTED) != step.admitted for node in ends)
+        ):
             raise StepRefused("The program that queued this step has ended, or has given it up.")
         return session, step
 
@@ -279,4 +303,4 @@ class Sessions:
                 step.closed = True
                 held += [session.values.pop(value_name(name, slot), None) for slot in step.kept]
                 step.kept.clear()
-        del held
+        self.leaving.add(held)

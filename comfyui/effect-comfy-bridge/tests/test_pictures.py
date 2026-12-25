@@ -71,6 +71,9 @@ def test_files_that_are_refused(monkeypatch):
         give("IMAGE", b"not a picture")
     with pytest.raises(NotAPicture):
         give("IMAGE", file(Image.new("RGB", (2, 2)), "BMP"))
+    # Only the start of a file, so that reading more of it would fail otherwise.
+    with pytest.raises(NotAPicture, match="8193x8192 is too large"):
+        give("IMAGE", file(Image.new("1", (8193, 8192)))[:60])
     monkeypatch.setattr(pictures, "MAX_PIXELS", 3)
     with pytest.raises(NotAPicture, match="too large"):
         give("IMAGE", file(Image.new("RGB", (2, 2))))

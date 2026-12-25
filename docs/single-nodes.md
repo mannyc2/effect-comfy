@@ -22,7 +22,9 @@ small prompt, and `POST /prompt` queues it:
 | `EffectComfyStep`  | Ends the step. The keepers are chained to it, so ComfyUI checks them as one: a wrong input stops the whole step before any of it runs |
 
 A prompt that uses these nodes needs the session's key in `extra_data`. The add-on takes the key out
-before ComfyUI stores the prompt, since `/queue` and `/history` show `extra_data` to everyone.
+before ComfyUI stores the prompt, since `/queue` and `/history` show `extra_data` to everyone. It also
+writes in `EffectComfyStep` which prompt it let in. A program can use a step's name again in a later
+session, and a prompt that a stranger queued under that name before must not read the new values.
 
 ## Once, and not twice
 
@@ -36,10 +38,29 @@ before ComfyUI stores the prompt, since `/queue` and `/history` show `extra_data
   turned away, and the library follows the first.
 - **A node that was run is not run again when it is read.** Its values are held, so a later step that
   reads the node itself uses those. Once they are released that fails with `ValueNotHeld`: running a
-  node again could cost money, or give another picture, and nothing in the program says to.
+  node again could cost money, or give another picture, and nothing in the program says to. For the
+  same reason it fails for an output that was not asked for when its node ran: after
+  `run(loader.CLIP)`, reading `loader.MODEL`. Ask for the node itself, which holds every output, or
+  for both outputs in one step. `report` holds none.
+- **ComfyUI leaves out a node that nothing reads**, without an error, unless its class is an output
+  node. The library asks ComfyUI about the class of such a node, once, and fails with
+  `NotAnOutputNode` before anything runs.
 - **`promptId` makes two calls one.** A program that may ask again, after a lost connection or from
   another try of its own, gives one. A step that was interrupted or refused is over, and its id fails
   with `PromptIdUsed`.
+
+## When a value leaves the memory
+
+A value that is released, or whose session ends, can be reached by nobody from then on. It leaves the
+memory a little later, on ComfyUI's worker thread, before the worker takes its next prompt
+(`bridge/leaving.py`). ComfyUI goes through its list of loaded models by position, and a model that is
+freed takes itself off that list. When that happens on another thread while a prompt loads or unloads
+models, the prompt fails with an `IndexError`, and it can be anybody's.
+
+ComfyUI offers custom nodes nothing for that moment, so the add-on stands in front of the prompt
+queue's `get`, which the worker calls after every prompt, and wakes a worker that waits by setting a
+flag, as `POST /free` does. It holds no lock of ComfyUI's while a value goes. A route that looks at a
+value hands its reference over in the same way, since the session can end meanwhile.
 
 ## What a program gets
 
@@ -61,6 +82,7 @@ needs a `ComfyConnection`, which neither gives, and using one is a type error. G
 
 - A session tells ComfyUI every third of its `lease` that it is there. When the program is killed,
   the add-on lets go of its values when the lease ends.
+- A value that is released while a prompt runs stays in the memory until that prompt is over.
 - ComfyUI's own cache keeps the outputs of the last prompt it ran, so the memory of a released value
   can stay in use until one more prompt has run or ComfyUI was told to free its memory.
 - ComfyUI checks a node with no outputs by itself, not with the rest of the step. When ComfyUI queues a

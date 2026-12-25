@@ -53,10 +53,17 @@ def got_in(body):
 
 def held(sessions, key, step="s1", value=7):
     """Runs a step that keeps one value, the way ComfyUI does."""
-    assert got_in(sessions.admit(posted(key, step)))
-    sessions.keep(step, "a.0", [value], graph(step))
-    sessions.finish(step, graph(step))
+    prompt = let_in(sessions, key, step)
+    sessions.keep(step, "a.0", [value], prompt)
+    sessions.finish(step, prompt)
     return f"{step}.a.0"
+
+
+def let_in(sessions, key, step):
+    """The prompt of a step, as ComfyUI runs it."""
+    body = sessions.admit(posted(key, step))
+    assert got_in(body)
+    return body["prompt"]
 
 
 class TestAdmit:
@@ -85,6 +92,11 @@ class TestAdmit:
         assert not got_in(sessions.admit({"prompt": theft}))
         assert not got_in(sessions.admit({"prompt": graph("s1")}))
 
+    def test_they_are_refused_too_while_no_session_is_open(self, sessions):
+        # It would wait in the queue for a program that uses this step's name.
+        theft = {"1": {"class_type": VALUE, "inputs": {"step": "s1", "value": "s1.a.0"}}, **graph("s1")}
+        assert not got_in(sessions.admit({"prompt": theft}))
+
     @pytest.mark.parametrize(
         "ticket",
         [None, 1, [], {}, {"key": "x"}, {"step": "s1"}, {"key": "guess", "step": "s1"}, {"key": [], "step": "s1"}],
@@ -112,39 +124,48 @@ class TestNodes:
         key = sessions.open(60).key
         value = object()
         ref = held(sessions, key, "s1", value)
-        sessions.admit(posted(key, "s2"))
-        assert sessions.load("s2", ref, graph("s2")) == [value]
+        assert sessions.load("s2", ref, let_in(sessions, key, "s2")) == [value]
 
     def test_one_session_cannot_load_what_another_holds(self, sessions):
         ref = held(sessions, sessions.open(60).key, "theirs")
-        sessions.admit(posted(sessions.open(60).key, "mine"))
+        prompt = let_in(sessions, sessions.open(60).key, "mine")
         with pytest.raises(StepRefused):
-            sessions.load("mine", ref, graph("mine"))
+            sessions.load("mine", ref, prompt)
 
     def test_they_work_only_in_a_prompt_that_was_let_in(self, sessions):
         key = sessions.open(60).key
         ref = held(sessions, key)
-        # Queued while no session was open, or made by a node that adds nodes.
-        for prompt in (None, {}, {"1": {"class_type": VALUE, "inputs": {"step": "s1", "value": ref}}}):
+        # Made by a node that adds nodes, or put in the queue by another add-on.
+        for prompt in (None, {}, {"1": {"class_type": VALUE, "inputs": {"step": "s1", "value": ref}}}, graph("s1")):
             with pytest.raises(StepRefused):
                 sessions.load("s1", ref, prompt)
 
+    def test_a_prompt_of_a_closed_session_reads_nothing_of_a_later_one(self, sessions):
+        # A stranger who knows the name a program will use queues it first.
+        stranger = sessions.open(60).key
+        waiting = let_in(sessions, stranger, "s1")
+        sessions.close(stranger)
+        ref = held(sessions, sessions.open(60).key, "s1")
+        for use in (lambda: sessions.load("s1", ref, waiting), lambda: sessions.keep("s1", "a.0", [0], waiting)):
+            with pytest.raises(StepRefused):
+                use()
+
     def test_a_step_whose_session_closed_keeps_nothing(self, sessions):
         key = sessions.open(60).key
-        sessions.admit(posted(key, "s1"))
+        prompt = let_in(sessions, key, "s1")
         sessions.close(key)
         with pytest.raises(StepRefused):
-            sessions.keep("s1", "a.0", [1], graph("s1"))
+            sessions.keep("s1", "a.0", [1], prompt)
 
 
 class TestCollect:
     def test_it_tells_what_was_kept_and_whether_the_step_is_done(self, sessions):
         key = sessions.open(60).key
         assert sessions.collect(key, "s1") is None
-        sessions.admit(posted(key, "s1"))
-        sessions.keep("s1", "a.0", [7], graph("s1"))
+        prompt = let_in(sessions, key, "s1")
+        sessions.keep("s1", "a.0", [7], prompt)
         assert (sessions.collect(key, "s1").finished, sessions.collect(key, "s1").values) == (False, {"a.0": [7]})
-        sessions.finish("s1", graph("s1"))
+        sessions.finish("s1", prompt)
         assert sessions.collect(key, "s1").finished
 
     def test_another_session_sees_no_such_step(self, sessions):
@@ -154,6 +175,12 @@ class TestCollect:
 
 class Model:
     """Something to hold a weak reference to."""
+
+
+def worker_passes(sessions):
+    """What ComfyUI's worker does between two prompts."""
+    sessions.leaving.empty()
+    gc.collect()
 
 
 class TestLettingGo:
@@ -166,7 +193,7 @@ class TestLettingGo:
         key = sessions.open(60).key
         (first, one), (second, two) = self.hold(sessions, key, "s1"), self.hold(sessions, key, "s2")
         sessions.release(key, [first, "never there"], [])
-        gc.collect()
+        worker_passes(sessions)
         assert one() is None and two() is not None
         assert sessions.value(key, second) == [two()]
         with pytest.raises(UnknownValue):
@@ -176,14 +203,14 @@ class TestLettingGo:
         theirs = sessions.open(60).key
         ref, model = self.hold(sessions, theirs)
         sessions.release(sessions.open(60).key, [ref], ["s1"])
-        gc.collect()
+        worker_passes(sessions)
         assert sessions.value(theirs, ref) == [model()]
 
     def test_a_step_given_up_is_freed_and_turned_away(self, sessions):
         key = sessions.open(60).key
         _, model = self.hold(sessions, key)
         sessions.release(key, [], ["s1", "late"])
-        gc.collect()
+        worker_passes(sessions)
         assert model() is None
         assert not got_in(sessions.admit(posted(key, "late")))
 
@@ -192,7 +219,7 @@ class TestLettingGo:
         _, model = self.hold(sessions, key)
         sessions.close(key)
         sessions.close(key)
-        gc.collect()
+        worker_passes(sessions)
         assert model() is None
         for use in (sessions.renew, lambda key: sessions.collect(key, "s1")):
             with pytest.raises(UnknownSession):
@@ -207,11 +234,38 @@ class TestLettingGo:
         assert sessions.expire() == 20
         clock.now += 20
         assert sessions.expire() == 40
-        gc.collect()
+        worker_passes(sessions)
         assert model() is None
         sessions.renew(used)
         clock.now += 61
         assert sessions.expire() is None
+
+    @pytest.mark.parametrize("way", ["release", "give up", "close", "run out"])
+    def test_a_value_is_gone_at_once_and_freed_by_the_worker_only(self, sessions, clock, way):
+        key = sessions.open(60).key
+        ref, model = self.hold(sessions, key)
+        waiting = let_in(sessions, key, "s2")
+        woken = []
+        sessions.leaving.wake = lambda: woken.append(sessions._lock.locked())
+        if way == "release":
+            sessions.release(key, [ref], [])
+        elif way == "give up":
+            sessions.release(key, [], ["s1"])
+        elif way == "close":
+            sessions.close(key)
+        else:
+            clock.now += 61
+            sessions.expire()
+        with pytest.raises((UnknownSession, UnknownValue)):
+            sessions.value(key, ref)
+        with pytest.raises(StepRefused):
+            sessions.load("s2", ref, waiting)
+        gc.collect()
+        assert model() is not None
+        # The worker is told, and not while the lock is held, which it can want too.
+        assert woken == [False]
+        worker_passes(sessions)
+        assert model() is None
 
     def test_only_so_many_are_open_at_once(self, sessions, clock):
         for _ in range(MAX_SESSIONS):

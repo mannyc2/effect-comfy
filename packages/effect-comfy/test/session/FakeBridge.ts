@@ -76,6 +76,17 @@ export const SaveOn = Graph.node("SaveOn", {
   outputs: [["IMAGE", "IMAGE"]]
 })
 
+// ComfyUI runs a node that nothing reads only when its class is one of these,
+// and leaves any other out without a word.
+const outputNodes = ["Save", "SaveOn", "EffectComfyStep"]
+// What `GET /object_info/{class}` says of two of the classes.
+const objectInfo = Record.fromEntries(
+  Array.map(["Paint", "Save"], (name) => [
+    name,
+    { name, output_node: Array.contains(outputNodes, name), input: {}, output: name === "Paint" ? ["IMAGE"] : [] }
+  ])
+)
+
 /** A value of a node, as the add-on describes it. */
 type Value = Readonly<Record<string, unknown>> & { readonly kind: string }
 
@@ -318,7 +329,9 @@ const makeFake = () => {
           return result
         })
       for (const id of outputs) {
-        yield* visit(id)
+        if (Array.contains(outputNodes, workflow[id]?.class_type)) {
+          yield* visit(id)
+        }
       }
       return reports
     })
@@ -493,6 +506,7 @@ export const layer: Layer.Layer<ComfyConnection.ComfyConnection | FakeBridge> = 
   Effect.sync(() => {
     const { behind, fake, play } = makeFake()
     const Comfy = FakeComfy.layerClientWith({
+      objectInfo,
       onPrompt: ({ outputs, workflow }) =>
         Effect.match(play(Record.getSomes(Record.map(workflow, (node) => decodeNode(node))), outputs ?? []), {
           onFailure: ({ exceptionType, message, nodeId }) => Failed.make({ nodeId, exceptionType, message }),

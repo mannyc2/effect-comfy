@@ -549,7 +549,8 @@ program.pipe(Effect.provide(Session), NodeRuntime.runMain)
   ComfyUI a picture. `report` runs a node for what it saves, such as `SaveImage`.
 - **Each call runs its nodes once**, also when ComfyUI's cache has the answer or the connection drops as
   the step is queued. Calling `run` again runs them again, `Effect.retry` too, unless both calls have
-  the same `promptId`. Reading a node that was run uses the values it gave.
+  the same `promptId`. Reading a node that was run uses the values it gave. Asking for one output holds
+  only that one, and reading another of the same node then fails rather than run the node again.
 - **A step that fails leaves the earlier values as they were.** Give a paid node a step of its own, so
   that another node's failure does not lose its result.
 - **Values are released** when the layer's scope closes: when the program ends, fails or is interrupted.

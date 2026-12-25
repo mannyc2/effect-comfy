@@ -24,9 +24,10 @@
  * **A node runs once for each `run` it is in**, also when ComfyUI's cache
  * could have answered, and when the connection drops as the step is queued.
  * What a session has run is not run again to be read: give a node's result to
- * the next one, or the node itself, and the value held is used. A node that
- * was only a part of a step, and not asked for, runs again in each step that
- * reads it.
+ * the next one, or the node itself, and the value held is used. Asking for a
+ * node holds all its outputs, and asking for one output holds that one: reading
+ * another then fails with `ValueNotHeld`. A node that was only a part of a
+ * step, and not asked for, runs again in each step that reads it.
  *
  * **Values are held** until they are released, or the session's scope closes,
  * because the program ended, failed or was interrupted. A program that is
@@ -45,7 +46,7 @@
  * inputs they had, so what comes out is an ordinary workflow, for a ComfyUI
  * without the add-on too.
  *
- * @since 0.0.6
+ * @since 0.0.7
  */
 import {
   Array,
@@ -95,6 +96,7 @@ import {
 } from "../graph/Graph.ts"
 import { byNameAndPosition } from "../internal/nodeOutputs.ts"
 import { secureRandom } from "../internal/random.ts"
+import * as NodeSpec from "../workflow/NodeSpec.ts"
 import { assemble, type Assembled, slotName, Source, type Target, valueName } from "./internal/assemble.ts"
 import * as Bridge from "./internal/bridge.ts"
 import { isPlain, readPlain } from "./internal/plain.ts"
@@ -102,6 +104,7 @@ import type { Collected } from "./internal/wire.ts"
 import {
   type BridgeMismatch,
   type BridgeMissing,
+  NotAnOutputNode,
   type NotAPicture,
   PromptIdUsed,
   type SessionEnded,
@@ -115,13 +118,13 @@ import type { ValueInfo } from "./ValueInfo.ts"
 // -----------------------------------------------------------------------------
 
 /**
- * @since 0.0.6
+ * @since 0.0.7
  * @category type ids
  */
 export const HeldTypeId: unique symbol = Symbol.for("effect-comfy/NodeSession/Held")
 
 /**
- * @since 0.0.6
+ * @since 0.0.7
  * @category type ids
  */
 export type HeldTypeId = typeof HeldTypeId
@@ -131,7 +134,7 @@ export type HeldTypeId = typeof HeldTypeId
  * output of the node that gave it, so any input of its type takes it: in the
  * session as the value, and in `Graph.compile` as that node.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export interface Held<out T extends string = string> extends Output<T> {
@@ -146,7 +149,7 @@ export interface Held<out T extends string = string> extends Output<T> {
 /**
  * Whether a value is a reference to one that ComfyUI holds.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category guards
  */
 export const isHeld = (value: unknown): value is Held<never> =>
@@ -160,7 +163,7 @@ export const isHeld = (value: unknown): value is Held<never> =>
  * What a step can be asked for: a node made by calling its class, for all its
  * outputs, or one output of a node.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export type Askable = Called<Outputs> | Output
@@ -217,7 +220,7 @@ type ResultsOf<N, M extends Mode> = N extends Askable ? ResultOf<N, M> : { reado
  * An `INT` or `FLOAT` is a `number`, a `STRING` a `string` and a `BOOLEAN` a
  * `boolean`. Every other value is a `Held`.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export type Results<N> = ResultsOf<N, "plain">
@@ -225,7 +228,7 @@ export type Results<N> = ResultsOf<N, "plain">
 /**
  * What `hold` gives for `N`: as `Results`, with every value a `Held`.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export type HeldResults<N> = ResultsOf<N, "held">
@@ -235,7 +238,7 @@ export type HeldResults<N> = ResultsOf<N, "held">
 // -----------------------------------------------------------------------------
 
 /**
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export interface Options {
@@ -255,7 +258,7 @@ export interface Options {
 }
 
 /**
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export interface StepOptions {
@@ -275,7 +278,7 @@ export interface StepOptions {
  * How a session's calls can fail for reasons that are not the step's: the
  * session is over, or ComfyUI could not be asked.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category errors
  */
 export type AskError = BridgeMissing | ComfyRequestError | SessionEnded
@@ -285,11 +288,12 @@ export type AskError = BridgeMissing | ComfyRequestError | SessionEnded
  * nothing of the step behind, and every failure leaves the values from earlier
  * steps as they were, but for `SessionEnded`.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category errors
  */
 export type StepError =
   | AskError
+  | NotAnOutputNode
   | PromptIdUsed
   | PromptNotFound
   | PromptValidationError
@@ -301,7 +305,7 @@ export type StepError =
  * A session with one ComfyUI. `layer` opens one for as long as the layer
  * lives, and `make` for as long as a scope does.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category services
  */
 export class NodeSession extends Context.Service<
@@ -336,7 +340,8 @@ export class NodeSession extends Context.Service<
      * Runs nodes as one step for what they report rather than what they
      * output, such as the files `SaveImage` saved. Gives each node's report by
      * the name it was given under, which `ComfySchema.imagesOf` and `filesOf`
-     * read the files of. A node that reports nothing gives `{}`.
+     * read the files of. A node that reports nothing gives `{}`. It holds no
+     * output, so a node to be read as well belongs in `run`.
      */
     readonly report: <const N extends Readonly<Record<string, Called>>>(
       nodes: N,
@@ -354,7 +359,8 @@ export class NodeSession extends Context.Service<
     /**
      * Gives ComfyUI a picture to hold, from a PNG, JPEG or WebP file: as an
      * `IMAGE`, without its transparency, or as a `MASK`, which is 1 where the
-     * picture is white. ComfyUI writes no file.
+     * picture is white. It can have as many pixels as one of 8192x8192. ComfyUI
+     * writes no file.
      *
      * To `Graph.compile` it is a `LoadImage`, or a `LoadImageMask`, of the
      * input file `name`, so upload the picture under that name before running
@@ -411,6 +417,9 @@ interface Done {
   readonly reports: ReadonlyArray<NodeOutput>
 }
 
+// What a step runs its nodes for: what they give, or what they report.
+type Purpose = "hold" | "report"
+
 const isCalled = (value: unknown): value is Called => Predicate.hasProperty(value, CallTypeId)
 const isAskable = (value: unknown): value is Askable => isCalled(value) || isOutput(value)
 
@@ -424,7 +433,7 @@ const slotsOf = (call: Call): ReadonlyArray<number> => Array.map(outputsOfCall(c
  * Opens a session that lasts as long as the scope: when it closes, ComfyUI
  * lets go of everything the session held. `layer` makes it a service.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category constructors
  */
 export const make = Effect.fnUntraced(function* (
@@ -467,8 +476,10 @@ export const make = Effect.fnUntraced(function* (
       live.delete(name)
     }
   }
-  // What the nodes that were run gave, by slot.
+  // What the nodes that were run gave, by slot: only what was asked for.
   const given = new WeakMap<Call, ReadonlyMap<number, string>>()
+  // The classes that ComfyUI runs a node of though nothing reads it.
+  const outputNodes = new Set<string>()
 
   const heldOf = (origin: Call | string, slot: number, name: string): Held<never> => ({
     [OutputTypeId]: { node: origin, slot },
@@ -484,7 +495,8 @@ export const make = Effect.fnUntraced(function* (
   }
 
   // Where an output that a node reads comes from. A node that was run, and is
-  // not asked for again in this step, is not run again.
+  // not asked for again in this step, is not run again: not for an output that
+  // was not asked for then, either.
   const sourceIn =
     (asked: ReadonlySet<Call>) =>
     (output: Output): Source => {
@@ -498,11 +510,15 @@ export const make = Effect.fnUntraced(function* (
       if (Predicate.isString(node)) {
         return refused("OtherWorkflow")
       }
-      const name = asked.has(node) ? undefined : given.get(node)?.get(slot)
-      return name === undefined ? Source.Run({ call: node }) : heldSource(name)
+      const names = asked.has(node) ? undefined : given.get(node)
+      if (names === undefined) {
+        return Source.Run({ call: node })
+      }
+      const name = names.get(slot)
+      return name === undefined ? refused("NotAsked") : heldSource(name)
     }
 
-  const askedOf = (nodes: ReadonlyArray<Askable | Called>, most: number) => {
+  const askedOf = (nodes: ReadonlyArray<Askable | Called>, purpose: Purpose) => {
     const calls = new Set<Call>(
       Array.flatMap(nodes, (node): ReadonlyArray<Call> => {
         if (isCalled(node)) {
@@ -518,7 +534,12 @@ export const make = Effect.fnUntraced(function* (
         const call = node[CallTypeId]
         return {
           origin: call,
-          target: { source: Source.Run({ call }), slots: Array.take(slotsOf(call), most) },
+          // One output is held to report a node that has any, since ComfyUI runs
+          // a node only to save something or for another node to read.
+          target: {
+            source: Source.Run({ call }),
+            slots: purpose === "hold" ? slotsOf(call) : Array.take(slotsOf(call), 1)
+          },
           only: Option.none()
         }
       }
@@ -593,10 +614,29 @@ export const make = Effect.fnUntraced(function* (
     )
   }
 
+  // Whether ComfyUI runs a node of a class though nothing reads it. Any other it
+  // leaves out without a word. A class it does not have it refuses by itself.
+  const runsAlone = Effect.fnUntraced(function* (classType: string): Effect.fn.Return<boolean, ComfyRequestError> {
+    if (outputNodes.has(classType)) {
+      return true
+    }
+    const info = yield* comfy("GetObjectInfo", { nodeClass: classType })
+    const runs = Option.match(Record.get(info, classType), {
+      onNone: () => true,
+      onSome: (definition) => NodeSpec.fromDefinition(classType, definition).outputNode
+    })
+    if (runs) {
+      outputNodes.add(classType)
+    }
+    return runs
+  })
+
   // Remembers what a step gave, for the steps that read it.
-  const remember = ({ asked, collected, promptId }: Done): void => {
+  const remember = ({ asked, collected, promptId }: Done, purpose: Purpose): void => {
     for (const [index, { origin, target }] of asked.entries()) {
-      const names = Array.map(target.slots, (slot) => [slot, valueName(promptId, index, slot)] as const)
+      // A report holds nothing, and leaves what an earlier step holds of the node.
+      const slots = purpose === "hold" ? target.slots : []
+      const names = Array.map(slots, (slot) => [slot, valueName(promptId, index, slot)] as const)
       for (const [slot, name] of names) {
         if (Record.has(collected.values, slotName(index, slot))) {
           live.add(name)
@@ -610,13 +650,18 @@ export const make = Effect.fnUntraced(function* (
 
   const runStep = Effect.fnUntraced(function* (
     nodes: ReadonlyArray<Askable | Called>,
-    most: number,
+    purpose: Purpose,
     promptId: PromptId | undefined
   ): Effect.fn.Return<Done, StepError> {
     const step = promptId ?? (yield* randomPromptId)
-    const { asked, sourceOf } = askedOf(nodes, most)
+    const { asked, sourceOf } = askedOf(nodes, purpose)
     const targets = Array.map(asked, ({ target }) => target)
     const assembled = yield* Effect.fromResult(assemble(step, targets, sourceOf))
+    for (const { slots, source } of targets) {
+      if (slots.length === 0 && Source.$is("Run")(source) && !(yield* runsAlone(source.call.classType))) {
+        return yield* new NotAnOutputNode({ classType: source.call.classType })
+      }
+    }
     return yield* Effect.gen(function* () {
       const reported = yield* queue(assembled, step)
       const collected = yield* routes.collect(step)
@@ -625,7 +670,7 @@ export const make = Effect.fnUntraced(function* (
       }
       const reports = Array.map(assembled.ids, (node) => Option.getOrElse(Record.get(reported, node), () => ({})))
       const done: Done = { promptId: step, asked, collected, reports }
-      remember(done)
+      remember(done, purpose)
       return done
     }).pipe(
       Effect.onExit((exit) => {
@@ -671,7 +716,7 @@ export const make = Effect.fnUntraced(function* (
     nodes: ReadonlyArray<Askable>,
     promptId: PromptId | undefined
   ): Effect.fn.Return<ReadonlyArray<unknown>, StepError | UnexpectedValue> {
-    const done = yield* runStep(nodes, Number.POSITIVE_INFINITY, promptId)
+    const done = yield* runStep(nodes, "hold", promptId)
     return yield* Effect.fromResult(
       Result.all(Array.map(done.asked, (asked, index) => resultAt(mode, done, index, asked)))
     )
@@ -692,11 +737,8 @@ export const make = Effect.fnUntraced(function* (
     nodes: Readonly<Record<string, Called>>,
     stepOptions?: StepOptions
   ): Effect.fn.Return<Readonly<Record<string, NodeOutput>>, StepError> {
-    // One output is held, for a node that has any, since ComfyUI runs a node
-    // only to save something or for another node to read.
-    const { collected, promptId, reports } = yield* runStep(Record.values(nodes), 1, stepOptions?.promptId)
+    const { collected, promptId, reports } = yield* runStep(Record.values(nodes), "report", stepOptions?.promptId)
     const names = Array.map(Record.keys(collected.values), (name) => `${promptId}.${name}`)
-    forget(names)
     yield* Effect.forkIn(Effect.ignore(routes.release({ values: names })), scope)
     return Record.fromEntries(Array.zip(Record.keys(nodes), reports))
   })
@@ -769,7 +811,7 @@ const loadImageMask = (image: string): Call => ({
  * given, which `ComfyClient.layerFromConnection` can share. It fails to build
  * when ComfyUI does not answer, or has no add-on that fits.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category layers
  */
 export const layer = (

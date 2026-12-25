@@ -27,8 +27,11 @@ def docker(*arguments):
 
 
 class ComfyUI:
-    def __init__(self, base):
+    def __init__(self, base, cache):
         self.base = base
+        # The only cache that keeps more than the last prompt had, so that what a
+        # session let go of stays in the memory.
+        self.keeps_old = cache == "lru"
 
     def ask(self, path, body=None, headers=None):
         data = None if body is None else json.dumps(body).encode()
@@ -47,6 +50,13 @@ class ComfyUI:
 
     def runs(self, label):
         return self.ask("/probe/runs")[1].get(label, 0)
+
+    def until(self, done):
+        for _ in range(600):
+            if done():
+                return
+            time.sleep(0.02)
+        raise TimeoutError
 
     def wait(self, prompt):
         for _ in range(600):
@@ -132,7 +142,7 @@ def comfyui(request):
         *(IMAGE, "sh", "-c", f"{command} {CACHES[request.param]}"),
     )
     try:
-        running = ComfyUI(f"http://{docker('port', name, '8188').splitlines()[0]}")
+        running = ComfyUI(f"http://{docker('port', name, '8188').splitlines()[0]}", request.param)
         for _ in range(240):
             try:
                 if running.ask("/system_stats")[0] == 200:
@@ -251,6 +261,71 @@ def test_a_closed_session_ends_its_queued_steps(comfyui, program, label):
     for body in (slow, after):
         assert comfyui.wait(body["prompt_id"])["status"]["status_str"] == "error"
     assert comfyui.runs(f"{label}+") == 0
+
+
+def test_a_session_that_ends_leaves_a_running_prompt_alone(comfyui, program, label):
+    held = [f"{label} {n}" for n in range(2)]
+    for name in held:
+        program.call("ProbeModel", label=name, unloading=1.0)
+    # Somebody's plain prompt needs the memory that the program's models take.
+    workflow = {
+        "1": {"class_type": "ProbeModel", "inputs": {"label": label, "unloading": 0.0}},
+        "2": {"class_type": "ProbeRoom", "inputs": {"label": label, "model": ["1", 0]}},
+    }
+    prompt = comfyui.ask("/prompt", {"prompt": workflow})[1]["prompt_id"]
+    comfyui.until(lambda: any(comfyui.runs(f"{name} unloading") for name in held))
+    program.ask("sessions/close")
+    # It did not wait for the prompt.
+    assert comfyui.ask(f"/history/{prompt}")[1] == {}
+    history = comfyui.wait(prompt)
+    assert history["status"]["status_str"] == "success", history["status"]["messages"]
+    # And the memory is free once the prompt is over, though no other follows.
+    if not comfyui.keeps_old:
+        comfyui.until(lambda: all(comfyui.runs(f"{name} freed") == 1 for name in held))
+
+
+def test_a_busy_server_lets_go_between_two_prompts(comfyui, program, label):
+    if comfyui.keeps_old:
+        pytest.skip("this cache keeps the model")
+    program.call("ProbeModel", label=label, unloading=0.0)
+    prompts = []
+    for n in range(3):
+        workflow = {
+            "1": {"class_type": "ProbeSleep", "inputs": {"label": f"{label} {n}", "seconds": 0.0}},
+            "2": {"class_type": "ProbeSleep", "inputs": {"label": ["1", 0], "seconds": 1.0}},
+            "3": {"class_type": "PreviewAny", "inputs": {"source": ["2", 0]}},
+        }
+        prompts.append(comfyui.ask("/prompt", {"prompt": workflow})[1]["prompt_id"])
+    # In the second node ComfyUI's cache has dropped the model, and only the session has it.
+    comfyui.until(lambda: comfyui.runs(f"{label} 0") == 2)
+    program.ask("sessions/close")
+    assert comfyui.runs(f"{label} freed") == 0
+    comfyui.until(lambda: comfyui.runs(f"{label} freed") == 1)
+    assert comfyui.ask(f"/history/{prompts[-1]}")[1] == {}
+    comfyui.wait(prompts[-1])
+
+
+def test_a_prompt_queued_before_the_session_reads_nothing_of_it(comfyui, program, label):
+    """A stranger knows the step's name beforehand, and has their prompt wait until the step has run."""
+    step = str(uuid.uuid4())
+    slow = program.body({"n": ("ProbeSleep", {"label": f"{label} slow", "seconds": 1.0})}, [("n", 0)])
+    assert comfyui.ask("/prompt", slow)[0] == 200
+    stranger = Program(comfyui)
+    theft = {
+        "v": {"class_type": "EffectComfyValue", "inputs": {"step": step, "value": f"{step}.n.0"}},
+        "p": {"class_type": "PreviewAny", "inputs": {"source": ["v", 0]}},
+        "s": {"class_type": "EffectComfyStep", "inputs": {"step": step}},
+    }
+    assert comfyui.ask("/prompt", {"prompt": theft, "number": 1e9})[0] == 400
+    ticket = {"effect_comfy": {"key": stranger.key, "step": step}}
+    status, queued = comfyui.ask("/prompt", {"prompt": theft, "number": 1e9, "extra_data": ticket})
+    assert status == 200
+    stranger.ask("sessions/close")
+    body = program.body({"n": ("ProbeCount", {"label": label})}, [("n", 0)], step)
+    assert comfyui.ask("/prompt", body)[0] == 200
+    history = comfyui.wait(queued["prompt_id"])
+    assert program.ask("steps/collect", step=step)["finished"]
+    assert (history["status"]["status_str"], history["outputs"]) == ("error", {})
 
 
 def test_other_prompts_run_as_before(comfyui, program, label):

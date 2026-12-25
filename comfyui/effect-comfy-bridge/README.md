@@ -17,16 +17,20 @@ needs nothing from outside the folder, and no other Python package. It is tested
 - **A look at each prompt as it is posted.** A prompt that uses these nodes gets in only with the key of
   an open session, and only once per step, so a client that lost ComfyUI's answer can send it again. All
   other prompts pass unchanged.
+- **A step before ComfyUI's worker takes a prompt**, in which it lets go of what programs released.
 - **Routes under `/effect_comfy`**, to open and close a session, to ask what a value is, and to read and
   give pictures.
 
-While no program uses it, it does nothing but that look at each prompt.
+While no program uses it, it does nothing but that look, and finds nothing to let go of.
 
 ## When values are released
 
 A program's values go when it releases them, when it closes its session, and when it has not been heard
 of for as long as its lease says (10 seconds to 24 hours, which the program picks). They are in memory
 only, so restarting ComfyUI releases everything.
+
+From then on nobody can reach them. While ComfyUI runs a prompt, anybody's, they stay in the memory
+until it is over: freeing a model beside a running prompt can make that prompt fail.
 
 ComfyUI's own cache also keeps the outputs of the last prompt it ran, as it does for every prompt. So the
 memory of the last step is free once ComfyUI has run one more prompt, or was told to free its memory.
@@ -41,7 +45,8 @@ the add-on makes sure of:
 - It answers no web page, not even one that ComfyUI's `--enable-cors-header` lets in: it refuses every
   request that carries the headers a browser adds.
 - A caller can name only what its own session holds. No route takes a path, a class name or code, and
-  none writes a file. Pictures are read as PNG, JPEG or WEBP and nothing else.
+  none writes a file. Pictures are read as PNG, JPEG or WEBP and nothing else, and one with more pixels
+  than 8192x8192 is refused before it is decoded.
 - At most 100 sessions are open at once.
 
 A step's plain inputs (a prompt's text, a seed) and a failed node's error are in ComfyUI's queue and
@@ -66,6 +71,7 @@ The caches are `default]`, `classic]`, `lru]` and `none]`, and each run can go b
 | `bridge/sessions.py` | What programs hold, and which prompts get in                    |
 | `bridge/nodes.py`    | The three nodes                                                 |
 | `bridge/routes.py`   | The HTTP routes                                                 |
+| `bridge/leaving.py`  | How values leave the memory, between two prompts                |
 | `bridge/describe.py` | What a value is: shape, range, NaN                              |
 | `bridge/pictures.py` | PNG out of a tensor, and a file into one                        |
 | `bridge/install.py`  | Adds all this to ComfyUI: the only file that imports ComfyUI's own |
