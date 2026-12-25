@@ -28,6 +28,7 @@ import { ClusterClient } from "effect-comfy/host"
 import { PoolSchema } from "effect-comfy/pool"
 import { FakeComfy } from "effect-comfy/testing"
 import * as Cli from "../src/Cli.ts"
+import * as Client from "../src/internal/client.ts"
 import { MissingHostUrl } from "../src/commands/backends.ts"
 import { ReadonlyTemplates } from "../src/commands/mcp.ts"
 import { InvalidHostConfig } from "../src/internal/hostConfig.ts"
@@ -47,9 +48,9 @@ const server = ({ host, maxPayload }: Cli.Address) => nodeServer({ host, maxPayl
 const configured = Cli.run({
   version: "0.0.0",
   server,
-  client: Cli.layerClient,
-  logClient: Cli.layerLogClient,
-  connection: Cli.layerConnection
+  client: Client.layerClient,
+  logClient: Client.layerLogClient,
+  connection: Client.layerConnection
 })
 
 const withConfig = (config: Record<string, string>) =>

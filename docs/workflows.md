@@ -464,6 +464,9 @@ It also sends what the editor sends beside a prompt: the workflow itself, as
 - It is made only when the prompt is queued, after the uploads, so a retry that finds its prompt
   does neither again.
 
+For a saved workflow, `SavedWorkflow.make(path, params)` gives the `source` and the `params`, which TypeScript
+checks when it knows the server ("Live types" below).
+
 ### Node definitions, cached
 
 The handlers need specs for the classes a template uses. They fetch `/object_info/{class}` per
@@ -780,6 +783,35 @@ With this file in the project, an editor suggests the server's files where a loa
   folders whose name starts with a dot, so `.comfy/models.d.ts` would have to be listed.
 - **When it is out of date,** the suggestions are, and nothing else: run the command again after adding
   a model.
+
+### Live types: a content mapper
+
+TypeScript 7.1 runs a program that a package names, a _content mapper_, to get code for a file it cannot read
+itself. `effect-comfy-cli` has one for files that end in `.comfy`, which answers with what the running ComfyUI has.
+So there is no file to write, to keep out of git or to bring up to date. The package README says
+[how to set it up](../packages/effect-comfy/README.md#types-from-your-comfyui). `comfy models` stays, for
+older versions of TypeScript.
+
+- **What it answers.** The model names, as `comfy models` writes them, and the inputs of each saved workflow. Those
+  go into a second empty interface of the library, `SavedWorkflowInputs`, where `SavedWorkflow.make` looks up the
+  path it is given. They are what `DescribeTemplate` says, so a workflow in either format has the names and types that
+  `RunTemplate` takes. For a workflow that ComfyUI cannot run, the documentation of its path says why, and it takes
+  any inputs.
+- **One file of the library stands for the server.** A mapper is asked about files only, and never about `.json`, which
+  TypeScript keeps to itself. So the modules of the two interfaces have TypeScript load `live.comfy`, and a project
+  needs no file of its own. Its text is not read. Without a mapper, TypeScript reads `live.d.comfy.ts` in its place,
+  which adds nothing. A copy of each workflow in the project would have to be kept in step with ComfyUI, which is what
+  this is there to avoid.
+- **What is an error.** A wrong name or type for an input of a workflow that TypeScript knows. A path it does not know, an
+  address (`6.text`) and a model's name are not: they may be right on the server that runs them.
+- **How TypeScript hears of a change.** It asks again when a file that the mapper named changes. So the mapper looks
+  at ComfyUI every ten seconds: what is in each model folder, and when each workflow was saved. When that is not what
+  it was, it asks for everything anew, and writes to `~/.cache/effect-comfy/changed`, the file it named.
+- **How long TypeScript waits.** An editor stands still while the mapper opens a project, so that takes five seconds at
+  most. What a slower ComfyUI has comes later, as a change. The mapper has five seconds to start, too, a limit of
+  TypeScript's own, which is why its program loads as little as it can.
+- **What a build gets.** Nothing, when it writes declaration files: TypeScript spells out the types it infers there, so
+  whatever a program exports could name the files on somebody's server.
 
 ### Versioning
 

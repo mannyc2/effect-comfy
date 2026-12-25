@@ -54,8 +54,8 @@
  * Client commands accept `--backend <id>` (or `COMFY_BACKEND`), `--tags <a,b>`,
  * and `--affinity <key>` to route calls on a multi-backend host.
  *
- * Where the calls go is configuration, read by `layerClient` and
- * `layerConnection`:
+ * Where the calls go is configuration, read by the layers in
+ * `internal/client.ts`:
  *
  * - `COMFYUI_URL` (default `http://127.0.0.1:8188`): the ComfyUI server.
  * - `COMFY_HOST_URL`: when set, every command except `serve` talks to this
@@ -98,7 +98,6 @@ import {
   Option,
   type Path,
   type PlatformError,
-  type Redacted,
   Schema,
   SchemaGetter,
   SchemaIssue,
@@ -108,9 +107,8 @@ import { type CliError, Command, Flag, GlobalFlag } from "effect/cli"
 import { Headers, type HttpClient, type HttpServer } from "effect/http"
 import { RpcClient, type RpcGroup } from "effect/rpc"
 import type { Socket } from "effect/socket"
-import { ComfyClient, ComfyConnection, type ComfyError, ComfyRpcs } from "effect-comfy"
+import { ComfyClient, type ComfyConnection, type ComfyError, ComfyRpcs } from "effect-comfy"
 import { RpcCli } from "effect-comfy/cli"
-import { ClusterClient } from "effect-comfy/host"
 import { PoolRouting, PoolSchema } from "effect-comfy/pool"
 import type { RunRecords } from "effect-comfy/records"
 import type { EditorWorkflow, PngMetadata, Template } from "effect-comfy/workflow"
@@ -127,7 +125,7 @@ import * as Serve from "./commands/serve.ts"
 import { toTs } from "./commands/toTs.ts"
 import { trace, type TraceUnavailable } from "./commands/trace.ts"
 import type { NotCopied } from "./internal/clipboard.ts"
-import { clientToken, comfyBackend, comfyEndpoint, hostToken, hostUrl } from "./internal/config.ts"
+import { comfyBackend } from "./internal/config.ts"
 import type { NotDrawn } from "./internal/drawImage.ts"
 import type { InvalidHostConfig } from "./internal/hostConfig.ts"
 import type { UnsafeOutputPath } from "./internal/outputs.ts"
@@ -256,67 +254,6 @@ export const tools = [
  * @category models
  */
 export type Address = Serve.Address
-
-/**
- * ComfyUI at `COMFYUI_URL`, as `COMFYUI_USER`: what single-backend `serve`
- * serves, and what the client calls when `COMFY_HOST_URL` is unset. Nothing
- * connects until a call.
- *
- * @since 0.0.2
- * @category layers
- */
-export const layerConnection: Layer.Layer<
-  ComfyConnection.ComfyConnection,
-  Config.ConfigError,
-  HttpClient.HttpClient | Socket.WebSocketConstructor
-> = Layer.unwrap(
-  Effect.map(comfyEndpoint, ({ baseUrl, user }) =>
-    ComfyConnection.layer({ baseUrl, user: Option.getOrUndefined(user) })
-  )
-)
-
-const clientLayer = (
-  token: Effect.Effect<Option.Option<Redacted.Redacted>, Config.ConfigError>
-): Layer.Layer<ComfyClient.ComfyClient, Config.ConfigError, HttpClient.HttpClient | Socket.WebSocketConstructor> =>
-  Layer.unwrap(
-    Effect.gen(function* () {
-      const host = yield* hostUrl
-      if (Option.isNone(host)) {
-        return ComfyClient.layerFromConnection.pipe(Layer.provide(layerConnection))
-      }
-      return ClusterClient.layerComfyClient({ url: host.value.href, token: Option.getOrUndefined(yield* token) })
-    })
-  )
-
-/**
- * The client of every command but `serve`, `backends` and `subscribe-logs`:
- * the host at `COMFY_HOST_URL` (supporting both single-backend `ComfyHost` and
- * multi-backend `MultiHost` via `ClusterClient.layerComfyClient`), with
- * `COMFY_HOST_TOKEN`, when set, and ComfyUI over `layerConnection` otherwise.
- * It never sends `COMFY_HOST_ADMIN_TOKEN`, which these commands do not need.
- *
- * @since 0.0.2
- * @category layers
- */
-export const layerClient: Layer.Layer<
-  ComfyClient.ComfyClient,
-  Config.ConfigError,
-  HttpClient.HttpClient | Socket.WebSocketConstructor
-> = clientLayer(hostToken)
-
-/**
- * The client of `subscribe-logs`: `layerClient`, but with
- * `COMFY_HOST_ADMIN_TOKEN` first, since a host with an admin token serves
- * ComfyUI's log to that token alone.
- *
- * @since 0.0.4
- * @category layers
- */
-export const layerLogClient: Layer.Layer<
-  ComfyClient.ComfyClient,
-  Config.ConfigError,
-  HttpClient.HttpClient | Socket.WebSocketConstructor
-> = clientLayer(clientToken({ preferAdmin: true }))
 
 const decodeBackendTag = Schema.decodeUnknownOption(PoolSchema.BackendTag)
 
@@ -453,13 +390,13 @@ export interface Options<E, EC, RC, EN, RN> {
   /** The HTTP server for `comfy serve`, from the platform. */
   readonly server: (address: Address) => Layer.Layer<HttpServer.HttpServer, E>
   /**
-   * The client a command calls ComfyUI through (`layerClient`), built by the
-   * command when it runs and only when it calls ComfyUI.
+   * The client a command calls ComfyUI through (`Client.layerClient`), built by
+   * the command when it runs and only when it calls ComfyUI.
    */
   readonly client: Layer.Layer<ComfyClient.ComfyClient, EC, RC>
-  /** The client of `subscribe-logs` (`layerLogClient`), built only by it. */
+  /** The client of `subscribe-logs` (`Client.layerLogClient`), built only by it. */
   readonly logClient: Layer.Layer<ComfyClient.ComfyClient, EC, RC>
-  /** What single-backend `serve` serves (`layerConnection`), built only by `serve`. */
+  /** What single-backend `serve` serves (`Client.layerConnection`), built only by `serve`. */
   readonly connection: Layer.Layer<ComfyConnection.ComfyConnection, EN, RN>
   /**
    * Where `run` keeps its records and `trace` reads them, which for the

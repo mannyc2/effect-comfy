@@ -17,7 +17,8 @@
  */
 import { Array, Codegen, Option, Predicate, Record, Tuple } from "effect"
 import { InputSpec, type InputSlot, type NodeSpec } from "../workflow/NodeSpec.ts"
-import { type ComboSpec, fieldSlots, isFileList, literal, nodeSlots, propertyKey } from "./internal/nodeModule.ts"
+import { block, declarationFile, member } from "./internal/declarationFile.ts"
+import { type ComboSpec, fieldSlots, isFileList, literal, nodeSlots } from "./internal/nodeModule.ts"
 
 /**
  * A declaration file, and the node classes it has names for.
@@ -30,22 +31,9 @@ export interface Generated {
   readonly classTypes: ReadonlyArray<string>
 }
 
-const { code, docComment, indent, join } = Codegen
+const { code } = Codegen
 
 type Fragment = Codegen.Fragment
-
-const property = (name: string, type: Fragment): Fragment => code`${propertyKey(name)}:${type}`
-
-// ` { ... }` with a member per line, or nothing when there is none.
-const block = (members: ReadonlyArray<Fragment>): Option.Option<Fragment> =>
-  Array.isReadonlyArrayNonEmpty(members)
-    ? Option.some(
-        code` {\n  ${join(
-          Array.map(members, (member) => indent(member)),
-          "\n  "
-        )}\n}`
-      )
-    : Option.none()
 
 // The names of a loader's files, as a union with a name per line.
 const fileNames = (combo: ComboSpec): Option.Option<Fragment> => {
@@ -61,22 +49,22 @@ const fileNames = (combo: ComboSpec): Option.Option<Fragment> => {
 }
 
 // The inputs that list files, by name, with the fields of a DynamicGroup's rows
-// under it.
-const inputNames = (slots: ReadonlyArray<InputSlot>): Option.Option<Fragment> =>
-  block(
-    Array.getSomes(
-      Array.map(slots, ({ name, spec }) =>
-        Option.map(
-          InputSpec.guards.Combo(spec)
-            ? fileNames(spec)
-            : InputSpec.guards.DynamicGroup(spec)
-              ? inputNames(fieldSlots(spec))
-              : Option.none(),
-          (names) => property(name, names)
-        )
+// under it, or none when there are no such inputs.
+const inputNames = (slots: ReadonlyArray<InputSlot>): Option.Option<Fragment> => {
+  const inputs = Array.getSomes(
+    Array.map(slots, ({ name, spec }) =>
+      Option.map(
+        InputSpec.guards.Combo(spec)
+          ? fileNames(spec)
+          : InputSpec.guards.DynamicGroup(spec)
+            ? inputNames(fieldSlots(spec))
+            : Option.none(),
+        (names) => member(name, names)
       )
     )
   )
+  return Array.isReadonlyArrayNonEmpty(inputs) ? Option.some(block(inputs)) : Option.none()
+}
 
 /**
  * Writes the model names in `specs`, the node classes of a server
@@ -105,20 +93,20 @@ const inputNames = (slots: ReadonlyArray<InputSlot>): Option.Option<Fragment> =>
 export const generate = (specs: Readonly<Record<string, NodeSpec>>): Generated => {
   const classes = Array.getSomes(
     Array.map(Record.values(specs), (spec) =>
-      Option.map(inputNames(nodeSlots(spec)), (names) => Tuple.make(spec.classType, property(spec.classType, names)))
+      Option.map(inputNames(nodeSlots(spec)), (names) => Tuple.make(spec.classType, member(spec.classType, names)))
     )
   )
-  const module = new Codegen.Module()
-  module.add(
-    code`declare module "effect-comfy/graph" {\n  interface ModelNames${indent(
-      Option.getOrElse(block(Array.map(classes, ([, names]) => names)), () => code` {}`)
-    )}\n}`
-  )
-  module.add(code`export {}`)
-  const header = docComment([
-    "The model names of a ComfyUI server, written by `comfy models` for the editor",
-    "to suggest. Everything compiles the same without this file. Do not commit it:",
-    "the names are those of the files on that server."
-  ])
-  return { source: `${header}\n${module.print()}`, classTypes: Array.map(classes, ([classType]) => classType) }
+  return {
+    source: declarationFile({
+      header: [
+        "The model names of a ComfyUI server, written by `comfy models` for the editor",
+        "to suggest. Everything compiles the same without this file. Do not commit it:",
+        "the names are those of the files on that server."
+      ],
+      module: "effect-comfy/graph",
+      name: "ModelNames",
+      members: Array.map(classes, ([, names]) => names)
+    }),
+    classTypes: Array.map(classes, ([classType]) => classType)
+  }
 }

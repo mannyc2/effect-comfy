@@ -23,3 +23,10 @@ exports one as a timeline for [Perfetto](https://ui.perfetto.dev). `--no-record`
 `COMFYUI_URL` (default `http://127.0.0.1:8188`) picks the ComfyUI server. Every command and
 setting is described in the
 [repository's README](https://github.com/mannyc2/effect-comfy#the-comfy-command).
+
+## Types for a program
+
+When you write a program with [effect-comfy](https://www.npmjs.com/package/effect-comfy), this package also lets
+TypeScript 7.1 ask your running ComfyUI for its saved workflows, their inputs and its models, for your
+editor to suggest and check. Install it with `npm install --save-dev effect-comfy-cli`, and see
+[Types from your ComfyUI](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/README.md#types-from-your-comfyui).

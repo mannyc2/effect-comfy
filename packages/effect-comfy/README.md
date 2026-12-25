@@ -244,16 +244,20 @@ const useAsset = Effect.gen(function* () {
 saved in ComfyUI, one from its template gallery, or one you send, in either of ComfyUI's formats:
 
 ```ts
-const portrait = ComfySchema.TemplateSource.cases.Saved.make({
-  path: ComfySchema.WorkflowPath.make("portraits/fox.json")
-})
+comfy("RunTemplate", SavedWorkflow.make("portraits/fox.json", { "Positive.text": "a fox in the snow" }))
 
-comfy("RunTemplate", { source: portrait, params: { "Positive.text": "a fox in the snow" } })
+comfy("RunTemplate", {
+  source: ComfySchema.TemplateSource.cases.Inline.make({ workflow }),
+  params: { "Positive.text": "a fox in the snow" }
+})
 ```
 
 Drop an image it saved into ComfyUI and the workflow opens as you laid it out, with the values that
 image was made with. As with an image made in ComfyUI, whoever has the file can read the workflow, its
 notes and muted nodes included; `extraData: { extra_pnginfo: {} }` leaves it out, and the prompt stays.
+
+TypeScript can check a saved workflow's inputs against your ComfyUI while you write them: see
+[Types from your ComfyUI](#types-from-your-comfyui).
 
 `ListWorkflows` and `ListTemplates` list what there is. The gallery has hundreds of templates, and
 `SearchTemplates` finds those for a task, the best fit first:
@@ -307,6 +311,8 @@ same function is an MCP tool through `RpcMcp` or a command through `RpcCli`
 `comfy models --out src/models.d.ts` writes the names of the server's model files, for your editor to
 suggest where a loader takes one (`ckpt_name: "`), those of custom nodes too. Any other string still
 compiles, and so does everything without the file. The names may be private, so the command has git ignore it.
+TypeScript 7.1 can also ask the server itself, with no file to write: see
+[Types from your ComfyUI](#types-from-your-comfyui).
 
 To change a workflow that exists, such as one saved in the editor, use `Graph.build` with `onto`. It
 adds nodes one at a time, and the workflow's own keep their ids. `Graph.findSingle` gives one of them with typed outputs, and
@@ -595,6 +601,49 @@ program.pipe(Effect.provide(Session), NodeRuntime.runMain)
 How it works, and what to know of ComfyUI's memory, is in
 [docs/single-nodes.md](https://github.com/mannyc2/effect-comfy/blob/main/docs/single-nodes.md).
 
+## Types from your ComfyUI
+
+TypeScript 7.1 or later can ask your running ComfyUI which workflows are saved in it, what their inputs are,
+and which models it has. Your editor then suggests all of these, and a wrong input is an error as you write it:
+
+```ts
+SavedWorkflow.make("portraits/fox.json", { "Positive.txt": "a fox in the snow" }) // an error: it has no such input
+SavedWorkflow.make("portraits/fox.json", { "KSampler.steps": "30" }) // an error: this one takes a number
+```
+
+A workflow you save in ComfyUI, or a model you add, shows up within about ten seconds. To set it up:
+
+1. Run `npm install --save-dev effect-comfy-cli`. It holds the program that TypeScript asks through, which
+   needs Node 22.19 or newer.
+2. Name the package in `tsconfig.json`, with the address of your ComfyUI:
+
+   ```json
+   {
+     "contentMappers": [{ "package": "effect-comfy-cli", "options": { "url": "http://127.0.0.1:8188" } }]
+   }
+   ```
+
+3. Call `tsc` with `--runExternalCode`, without which it runs no package's program and refuses the project. In VS Code
+   there is nothing to set, as long as it uses TypeScript 7.1.
+
+Good to know:
+
+- **Your code compiles without a ComfyUI too**, in CI or on another computer. A workflow that TypeScript knows
+  nothing of takes any inputs, and `RunTemplate` checks them when it runs, as it always does.
+- **A model name is only suggested.** Any other string compiles.
+- **Your file names stay out of what you publish.** TypeScript would write these types into a build's
+  declaration files, so a project with `declaration` or `composite` gets none of them, unless it has `noEmit` too.
+  Leave those two to the config you build with.
+- **Environment variables win over `url`:** `COMFYUI_URL`, `COMFYUI_USER`, `COMFY_HOST_URL` and
+  `COMFY_HOST_TOKEN`, as for the `comfy` command.
+- **Delete the file `comfy models` wrote,** if you have one: TypeScript refuses the same names twice. Older versions
+  of TypeScript ignore the setting, and that command is for them.
+- **When types are missing,** `TS_CONTENT_MAPPER_DEBUG=1 tsc --runExternalCode` shows why. It prints the names
+  of your workflows and models too, so look before you share it. A ComfyUI that takes more than five seconds adds
+  nothing to a run of `tsc`, and its types get to an editor when it is done.
+- **Error TS18069** can mean that the program did not start within the five seconds TypeScript gives it, as on a very
+  busy computer. Run `tsc` again, or restart the editor's TypeScript server.
+
 ## Drawing a workflow
 
 `effect-comfy/draw` makes a picture of a workflow to share, as ComfyUI's editor shows it but without a
@@ -692,19 +741,19 @@ What is not in the picture:
 
 ## Entry points
 
-| Import                  | What it holds                                                                                                                                                                                                     |
-| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `effect-comfy`          | The client: `ComfyClient`, `ComfyConnection`, `ComfyRpcs`, `ComfyError`, `ComfyHost`, `ComfyUploads`, `RunSse`, `ComfyLifecycle`, ...                                                                             |
-| `effect-comfy/pool`     | In-process multi-backend pooling: `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PromptDirectory`, `PoolRouting`, `PoolAffinity`, `PoolLifecycle`                                                                  |
-| `effect-comfy/host`     | Multi-backend fleet host & control plane: `MultiHost`, `ClusterClient`, `ClusterRpcs`, `HostObservability`                                                                                                        |
-| `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                                                                                                     |
-| `effect-comfy/draw`     | A workflow as a picture: `WorkflowView`, `WorkflowImage`, `WorkflowGeometry`, `Layout`, `Look`, `Theme`, `Frame`, `Backdrop` and `Fonts`, with the packages named under [Drawing a workflow](#drawing-a-workflow) |
-| `effect-comfy/graph`    | `Graph` (the typed builder), `NodeCodegen` (what `comfy codegen` writes), `ModelCodegen` (what `comfy models` writes) and `GraphCodegen` (what `comfy to-ts` writes)                                              |
-| `effect-comfy/records`  | A file for each run that says how it went: `RunRecorder` writes them, `RunRecords` keeps and finds them, `RunRecord` is the format, `RunDiff` compares two, and `RunTimeline` exports one                         |
-| `effect-comfy/session`  | `NodeSession` (runs single nodes, with the `effect-comfy-bridge` add-on in ComfyUI), `ValueInfo` (what a value is) and `SessionError`                                                                             |
-| `effect-comfy/cli`      | `RpcCli`: any `RpcGroup` as command-line subcommands                                                                                                                                                              |
-| `effect-comfy/mcp`      | `RpcMcp` and `TemplateTools`: any `RpcGroup`, and workflows, as MCP tools                                                                                                                                         |
-| `effect-comfy/testing`  | `FakeComfy`, a fake ComfyUI to test against, on your server or in memory, `Samples`, the data it serves, `DryRun`, your code run without a GPU, and `Cassette`, a ComfyUI's answers recorded and replayed         |
+| Import                  | What it holds                                                                                                                                                                                                                    |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `effect-comfy`          | The client: `ComfyClient`, `ComfyConnection`, `ComfyRpcs`, `ComfyError`, `ComfyHost`, `ComfyUploads`, `SavedWorkflow`, `RunSse`, `ComfyLifecycle`, ...                                                                           |
+| `effect-comfy/pool`     | In-process multi-backend pooling: `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PromptDirectory`, `PoolRouting`, `PoolAffinity`, `PoolLifecycle`                                                                                 |
+| `effect-comfy/host`     | Multi-backend fleet host & control plane: `MultiHost`, `ClusterClient`, `ClusterRpcs`, `HostObservability`                                                                                                                       |
+| `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                                                                                                                    |
+| `effect-comfy/draw`     | A workflow as a picture: `WorkflowView`, `WorkflowImage`, `WorkflowGeometry`, `Layout`, `Look`, `Theme`, `Frame`, `Backdrop` and `Fonts`, with the packages named under [Drawing a workflow](#drawing-a-workflow)                |
+| `effect-comfy/graph`    | `Graph` (the typed builder), `NodeCodegen` (what `comfy codegen` writes), `ModelCodegen` (what `comfy models` writes), `SavedWorkflowCodegen` (the types of your saved workflows) and `GraphCodegen` (what `comfy to-ts` writes) |
+| `effect-comfy/records`  | A file for each run that says how it went: `RunRecorder` writes them, `RunRecords` keeps and finds them, `RunRecord` is the format, `RunDiff` compares two, and `RunTimeline` exports one                                        |
+| `effect-comfy/session`  | `NodeSession` (runs single nodes, with the `effect-comfy-bridge` add-on in ComfyUI), `ValueInfo` (what a value is) and `SessionError`                                                                                            |
+| `effect-comfy/cli`      | `RpcCli`: any `RpcGroup` as command-line subcommands                                                                                                                                                                             |
+| `effect-comfy/mcp`      | `RpcMcp` and `TemplateTools`: any `RpcGroup`, and workflows, as MCP tools                                                                                                                                                        |
+| `effect-comfy/testing`  | `FakeComfy`, a fake ComfyUI to test against, on your server or in memory, `Samples`, the data it serves, `DryRun`, your code run without a GPU, and `Cassette`, a ComfyUI's answers recorded and replayed                        |
 
 `effect-comfy/workflow` and `effect-comfy/graph` need no HTTP client or socket, so they suit a
 browser bundle or a build script.
@@ -737,6 +786,7 @@ Each promise a caller relies on, and the tests that check it. A row without a te
 | A replayed cassette gives back the values, errors, stream elements and bytes it recorded, and holds no API key or token                               | [Cassette.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/testing/Cassette.test.ts)                                                                                                                                          |
 | A picture of a workflow, PNG or SVG, holds that workflow as its file has it, and none with `embed: false`                                             | [WorkflowImage.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/draw/WorkflowImage.test.ts)                                                                                                                                   |
 | An SVG of a workflow is sound XML that loads no other file, whatever the workflow has for text                                                        | [WorkflowImage.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/draw/WorkflowImage.test.ts)                                                                                                                                   |
+| Types from a running ComfyUI stay out of the declaration files a build writes, and code compiles without a ComfyUI                                    | [liveTypesInTypeScript.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/apps/cli/test/liveTypesInTypeScript.test.ts)                                                                                                                                     |
 | Every prompt a recorded ComfyUI ran passes `Graph.validate` and `ComfyPreflight`, and each one it refused fails with what ComfyUI refused             | [Graph.validate.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/graph/Graph.validate.test.ts), [ComfyPreflight.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyPreflight.test.ts) |
 | No text someone wrote is in a run's record, wherever it came from: a prompt, a title, a file's name, an error, a custom node's input                  | [Privacy.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/records/Privacy.test.ts)                                                                                                                                            |
 | Recording a run never fails it, changes what it emits or holds it up by more than about a second                                                      | [RunRecorder.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/records/RunRecorder.test.ts)                                                                                                                                    |

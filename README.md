@@ -69,6 +69,10 @@ ComfyUI. That list also names every model on the server and every image in its i
 a server you use to a public repo. A node list read from a file does not say which ComfyUI it came from, so `codegen`
 records no version then.
 
+`effect-comfy-cli` also holds the program through which TypeScript 7.1 asks a running ComfyUI for its
+saved workflows, their inputs and its models. That is for writing a program with `effect-comfy`, not for the
+terminal: see [Types from your ComfyUI](./packages/effect-comfy/README.md#types-from-your-comfyui).
+
 ### Run records
 
 `comfy run` keeps a small record of each run on your computer, one JSON file each in

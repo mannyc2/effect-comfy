@@ -57,6 +57,8 @@ describe("ModelCodegen", () => {
  * the names are those of the files on that server.
  */
 
+import type {} from "effect-comfy/graph"
+
 declare module "effect-comfy/graph" {
   interface ModelNames {
     UNETLoader: {
@@ -77,8 +79,6 @@ declare module "effect-comfy/graph" {
     }
   }
 }
-
-export {}
 `
       )
     })

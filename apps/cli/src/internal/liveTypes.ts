@@ -1,0 +1,130 @@
+/**
+ * Live types: a content mapper through which TypeScript asks a running ComfyUI
+ * what it has, and hears when that changes.
+ *
+ * The file TypeScript asks about is effect-comfy's `live.comfy`, whose text is
+ * not read. The answer is `ServerTypes.declarations`, which only tell TypeScript
+ * more: a program compiles all the same without them, as when no ComfyUI is
+ * running.
+ */
+import {
+  Config,
+  ConfigProvider,
+  DateTime,
+  Effect,
+  FileSystem,
+  Latch,
+  Layer,
+  Option,
+  Path,
+  RcMap,
+  Record,
+  Ref,
+  Schedule,
+  Schema,
+  Stream,
+  SubscriptionRef
+} from "effect"
+import { layerClient } from "./client.ts"
+import { HttpUrlFromString } from "./config.ts"
+import * as ContentMapper from "./contentMapper.ts"
+import * as ServerTypes from "./serverTypes.ts"
+
+const Options = Schema.Struct({ url: Schema.optionalKey(HttpUrlFromString) })
+
+// The ComfyUI the environment variables name, as for every command, or else the one at `url`.
+const clientOf = (url: string | undefined) =>
+  Layer.provide(layerClient, ConfigProvider.layerAdd(ConfigProvider.fromUnknown({ COMFYUI_URL: url })))
+
+// The declarations of a ComfyUI, kept current for as long as the scope is open.
+const follow = Effect.fnUntraced(function* (url: string | undefined) {
+  const declarations = yield* SubscriptionRef.make(ContentMapper.emptyModule)
+  const writtenFrom = yield* Ref.make(Option.none<ServerTypes.Contents>())
+
+  const update = Effect.gen(function* () {
+    const contents = yield* ServerTypes.contents
+    if (!Option.contains(yield* Ref.get(writtenFrom), contents)) {
+      yield* SubscriptionRef.set(declarations, yield* ServerTypes.declarations)
+      yield* Ref.set(writtenFrom, Option.some(contents))
+    }
+  })
+  // Each look has a client of its own, since a client remembers a node class for a minute.
+  const look = Layer.build(Layer.fresh(clientOf(url))).pipe(
+    Effect.flatMap((client) => Effect.provideContext(update, client)),
+    Effect.scoped,
+    Effect.timeout("1 minute"),
+    // The declarations stay, but are written anew once ComfyUI answers again:
+    // it may have started with other node classes.
+    Effect.catchCause((cause) =>
+      Effect.andThen(
+        Ref.set(writtenFrom, Option.none()),
+        Effect.logWarning("ComfyUI did not say what it has, so its types stay as they were", cause)
+      )
+    )
+  )
+
+  const looked = yield* Latch.make()
+  yield* look.pipe(Effect.andThen(looked.open), Effect.repeat(Schedule.spaced("10 seconds")), Effect.forkScoped)
+  // An editor stands still while a project opens, so what a slow ComfyUI has comes later.
+  yield* Effect.timeoutOption(looked.await, "5 seconds")
+  return declarations
+})
+
+// Whether a build of the project writes declaration files. TypeScript spells out
+// the types it infers there, which would publish the names on somebody's server.
+const writesDeclarations = (compilerOptions: Readonly<Record<string, unknown>>): boolean => {
+  const isOn = (option: string) => Option.contains(Record.get(compilerOptions, option), true)
+  return (isOn("declaration") || isOn("composite")) && !isOn("noEmit")
+}
+
+/** Serves TypeScript over `Stdio`. */
+export const layer = Layer.unwrap(
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    // Projects share a server. It outlives them for a while, because TypeScript
+    // closes a project and opens it again to ask for its latest types.
+    const servers = yield* RcMap.make({
+      lookup: (url: string | undefined) => follow(url),
+      idleTimeToLive: "1 minute"
+    })
+
+    // TypeScript asks again when a file it watches changes. This one stands for
+    // the servers. All of a user's projects share it, and it is never removed,
+    // because TypeScript kills a mapper it is done with.
+    const home = yield* Config.String("HOME").pipe(
+      // On Windows.
+      Config.orElse(() => Config.String("USERPROFILE")),
+      Config.withDefault(".")
+    )
+    const stampFile = path.resolve(home, ".cache", "effect-comfy", "changed")
+    const stamp = Effect.gen(function* () {
+      yield* fs.makeDirectory(path.dirname(stampFile), { recursive: true })
+      yield* fs.writeFileString(stampFile, DateTime.formatIso(yield* DateTime.now))
+    }).pipe(Effect.ignore({ log: "Warn" }))
+    if (!(yield* Effect.orElseSucceed(fs.exists(stampFile), () => false))) {
+      yield* stamp
+    }
+
+    return ContentMapper.layer({
+      diagnosticSource: "comfy",
+      options: Options,
+      openProject: Effect.fnUntraced(function* ({ compilerOptions, options }) {
+        if (writesDeclarations(compilerOptions)) {
+          return ContentMapper.nothing
+        }
+        const latest = yield* RcMap.get(servers, options.url?.href)
+        const declarations = yield* SubscriptionRef.get(latest)
+        const changed = Stream.runHead(Stream.filter(SubscriptionRef.changes(latest), (now) => now !== declarations))
+        // Until TypeScript closes the project, to open it again: it can miss a
+        // change that comes before it has started to watch.
+        yield* changed.pipe(Effect.andThen(Effect.repeat(stamp, Schedule.spaced("5 seconds"))), Effect.forkScoped)
+        return {
+          identity: declarations,
+          watchedFiles: [stampFile],
+          transform: () => Effect.succeed(declarations)
+        }
+      })
+    })
+  })
+)
