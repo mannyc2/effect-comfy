@@ -903,6 +903,10 @@ export const { workflow, ids } = Graph.compile({ saveImage })
   the key alone, a DynamicGroup's rows as a list of objects.
 - **Nothing is left out.** `Graph.compile` is given every node that saves or previews something, and
   every node that nothing reads.
+- **Where each node is.** `Generated.nodes` has, for each node, where its statement, the names it
+  declares and each of its inputs stand in the source, by the workflow's own ids and keys
+  (`loras.0.strength`), so that a program can link the code to the graph. `width` lays the code out
+  for other than 120 columns.
 - **The same workflow.** The module makes the workflow it was written from, up to the ids,
   which `Graph.compile` numbers from 1: the same classes, inputs and titles. A
   title the class would give is left out. `GraphCodegen.test.ts` checks this against every
