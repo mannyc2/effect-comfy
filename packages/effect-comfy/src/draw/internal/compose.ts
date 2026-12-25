@@ -14,7 +14,7 @@ import { boxOf, drawLabel, type Label, labelsOf } from "./labels.ts"
 import { isPanel } from "./names.ts"
 import * as Panels from "./panels.ts"
 import type { Pen } from "./pen.ts"
-import { boxesOf, colorOf, drawRoutes, type Routes, routesOf, type Wire } from "./wires.ts"
+import { boxesOf, drawRoutes, linkColor, type Routes, routesOf, type Wire } from "./wires.ts"
 
 export interface Arranged {
   readonly view: WorkflowView
@@ -101,14 +101,13 @@ export const drawWorkflow = (
   theme: Theme,
   { labels, nodes, routes, view }: Arranged
 ): void => {
-  const linkColor = (type: string) => Option.getOrElse(colorOf(theme, type), () => theme.link)
   const drawLayer = (isFaded: boolean) => {
     for (const group of Array.filter(view.groups, ({ faded }) => faded === isFaded)) {
       pen.part(`group-${group.index}`, "group", group.title, () => drawGroup(pen, group))
     }
-    drawRoutes(pen, routes, isFaded, (type) => linkColor(type))
+    drawRoutes(pen, routes, isFaded, (type) => linkColor(theme, type))
     for (const label of Array.filter(labels, ({ faded }) => faded === isFaded)) {
-      drawLabel(pen, label, linkColor(label.link.type))
+      drawLabel(pen, label, linkColor(theme, label.link.type))
     }
     for (const placed of Array.filter(nodes, ({ node }) => node.faded === isFaded)) {
       const { node } = placed

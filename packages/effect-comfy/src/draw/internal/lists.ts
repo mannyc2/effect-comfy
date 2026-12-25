@@ -8,6 +8,10 @@ import { Array, Option } from "effect"
 export const largest = <A>(all: ReadonlyArray<A>, least: number, of: (each: A) => number): number =>
   Array.reduce(all, least, (most, each) => Math.max(most, of(each)))
 
+/** What is at a place in a list, and nothing past its ends. */
+export const at = <A>(all: ReadonlyArray<A>, index: number): A | undefined =>
+  Option.getOrUndefined(Array.get(all, index))
+
 /** Finds what goes with a key, by the first pair that has it, without going over the list each time. */
 export const lookup = <K, V>(pairs: ReadonlyArray<readonly [key: K, value: V]>): ((key: K) => Option.Option<V>) => {
   // The last pair of a key is the one that a `Map` keeps.

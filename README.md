@@ -31,6 +31,7 @@ bun run comfy move-workflow --from fox.json --to portraits/fox.json --yes  # --y
 bun run comfy run workflow.json --set Positive.text="a cat" --set 3.steps=30
 bun run comfy run output.png --randomize-seeds   # rerun an image ComfyUI saved
 bun run comfy run workflow.json --params         # what --set can change
+bun run comfy run workflow.json --no-embed       # images without the workflow in them (the prompt stays)
 bun run comfy upload-image ./cat.png             # upload a local image to ComfyUI's input folder
 bun run comfy get-image ComfyUI_00001_.png --out ./cat-out.png  # download a stored file from ComfyUI
 bun run comfy codegen --out src/nodes.ts         # the server's node classes, as functions to call
@@ -61,17 +62,42 @@ session cookie, and `--cookie-auth` lets that cookie open `/rpc`. A page on the 
 another origin of the same site needs `--allowed-origin https://app.example.com` (repeatable). A
 `--config` file takes `sessionPath`, `cookieAuth` and `allowedOrigins`, which the flags override.
 
-`codegen`, `models`, `convert`, `to-ts` and `draw` need only the server's node list. Given `--object-info` and a
-list saved with `comfy get-object-info > object_info.json`, they call no server, so they run in CI or a
-build step with no ComfyUI. A node list read from a file does not say which ComfyUI it came from, so `codegen`
+`codegen`, `models`, `convert`, `to-ts` and `draw` need only the server's node list. Given `--object-info` and a list
+saved with `comfy get-object-info > object_info.json`, they call no server, so they run in CI or a build step with no
+ComfyUI. That list also names every model on the server and every image in its input folder, so don't commit one from
+a server you use to a public repo. A node list read from a file does not say which ComfyUI it came from, so `codegen`
 records no version then.
+
+### Run records
+
+`comfy run` keeps a small record of each run on your computer, one JSON file each in
+`~/.local/state/effect-comfy/runs`: the settings and models it ran with and on which ComfyUI, how long it
+waited, how long each node took, what came from the cache, and how it ended. A run that hangs or is killed
+leaves one too, up to where it got. Prompts are hidden, and so is every other text that may not be a
+setting. The newest 500 are kept.
+
+`comfy run --no-record` leaves none, and `COMFY_RECORD=false` turns them off for good. `COMFY_RECORD_DIR`
+names another folder. `comfy trace` reads them, without asking ComfyUI anything:
+
+```sh
+bun run comfy trace list                         # the runs, the newest first
+bun run comfy trace show                         # the last run: what ran where, each node's time, why it failed
+bun run comfy trace show 5f0c1a                  # another one, by its id in the list
+bun run comfy trace diff                         # the last two: what changed, where the time went, what ran again
+bun run comfy trace now                          # what each run in progress is doing
+bun run comfy trace export --out run.json        # a timeline to open at https://ui.perfetto.dev
+```
+
+All but `export`, which writes JSON anyway, take `--json`. [docs/run-records.md](./docs/run-records.md) says
+what a record shows and what it hides.
 
 ### Drawing a workflow
 
-`comfy draw` makes a picture of a workflow to share, the way ComfyUI's editor shows it, without a
-browser. The picture holds the workflow, so ComfyUI opens it when it is dropped on the editor.
+`comfy draw` makes a picture of a workflow to share, with the nodes as ComfyUI's editor shows them,
+without a browser. It lays the workflow out anew so that it can be read in a picture. The picture holds
+the workflow as you saved it, so ComfyUI opens that when it is dropped on the editor.
 
-![A text-to-image workflow in the Nodes 2.0 look, in a window on a colored backdrop, with the image it made on its Save Image node](./docs/images/draw.png)
+![A text-to-image workflow in the Nodes 2.0 look, in a window, with the image it made on its Save Image node and blurred behind the window](./docs/images/draw.png)
 
 ```sh
 comfy draw workflow.json                            # writes workflow.workflow.png in this folder
@@ -81,6 +107,7 @@ comfy draw job:last --size og --copy                # the last run with its imag
 comfy draw workflow.json --only Sampling --ids      # one group, with the nodes' ids
 comfy draw workflow.json --highlight KSampler       # all else faded
 comfy draw workflow.json --subgraph Upscale         # what is in a subgraph
+comfy draw workflow.json --layout saved             # with the nodes where you put them
 comfy draw workflow.json --theme nord.json --caption "28 steps" --no-embed
 ```
 
@@ -88,10 +115,19 @@ comfy draw workflow.json --theme nord.json --caption "28 steps" --no-embed
   `job:<id>` for one ComfyUI ran, with the images it made and a mark on the node it failed at.
   `--picture 7=cat.png` puts a picture on a node. `--only`, `--highlight` and `--subgraph` take ids or
   titles.
+- **Where the nodes go:** `--layout tidy` is the easiest to read in the size you ask for, `steps` has a
+  column for each step, `rows` goes on in rows below, `cards` puts the nodes close together with labels
+  in place of the links, and `saved` leaves them where they are in the editor. All but `saved` leave out
+  the workflow's notes, unless you pass `--notes`.
 - **How it looks:** `--look nodes2` or `classic`; `--theme dark`, `light` or a file exported from
   Settings > Appearance; `--size og`, `square`, `landscape`, `vertical`, `slide` or `1200x630`, at
-  `--scale` 2; `--title`, `--caption` and `--backdrop "#b39ddb,#64b5f6"` for the window around it, or
-  `--bare` for the canvas alone and `--transparent` for the nodes alone.
+  `--scale` 2; `--title` and `--caption` for the window around it, or `--bare` for the canvas alone and
+  `--transparent` for the nodes alone.
+- **What the window stands on:** `--backdrop picture` is the image that the workflow made, blurred, so
+  each drawing has the colors of its own result. Then there are `aurora` (soft lights), `gradient`,
+  `dots`, `blueprint` and `none`, or your own colors: `"#b39ddb,#64b5f6"` for a gradient and
+  `"aurora:#b39ddb,#64b5f6"` for lights. `--padding` says how much of it is around the window. Without
+  the flag it is `picture`, or `gradient` for a drawing that shows no image.
 - **Where it goes:** `--out` ending in `.png` or `.svg`, or `--copy` for the clipboard, on a Mac or, with
   `wl-copy` or `xclip`, on Linux.
 
@@ -100,8 +136,8 @@ comfy draw workflow.json --theme nord.json --caption "28 steps" --no-embed
 ComfyUI or `--object-info`, and without either the picture shows the values alone. Chinese, Japanese and
 Korean text takes a typeface of your system, or `--font`.
 
-`COMFY_DRAW_LOOK`, `COMFY_DRAW_THEME`, `COMFY_DRAW_SIZE`, `COMFY_DRAW_CAPTION`, `COMFY_DRAW_BACKDROP` and
-`COMFY_DRAW_FONT` set those flags when you leave them out. The library's
+`COMFY_DRAW_LAYOUT`, `COMFY_DRAW_LOOK`, `COMFY_DRAW_THEME`, `COMFY_DRAW_SIZE`, `COMFY_DRAW_CAPTION`,
+`COMFY_DRAW_BACKDROP`, `COMFY_DRAW_PADDING` and `COMFY_DRAW_FONT` set those flags when you leave them out. The library's
 [README](./packages/effect-comfy/README.md#drawing-a-workflow) says what is not in the picture and how
 to draw from your own code.
 

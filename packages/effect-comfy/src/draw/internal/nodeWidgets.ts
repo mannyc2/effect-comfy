@@ -195,7 +195,15 @@ const ownWidgets = (
           label: name,
           kind: (held: unknown) => guessedKind("*", held)
         }))
-        return { name, label: added.label, linked, promoted, advanced: false, control, kind: added.kind(holds) }
+        return {
+          name,
+          label: added.label,
+          linked,
+          promoted,
+          advanced: false,
+          control,
+          kind: added.kind(holds)
+        }
       },
       onSome: (slot) => {
         const isShared = Array.contains(shared, name)

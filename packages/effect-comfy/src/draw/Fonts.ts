@@ -70,30 +70,72 @@ interface Cuts<A> {
 const ofWeight = <A>(cuts: Cuts<A>, weight = 400): A =>
   weight <= 400 ? cuts.regular : weight <= 500 ? cuts.medium : cuts.bold
 
+/**
+ * A file of a typeface that this package brings, by its name in the package's
+ * `fonts` folder.
+ *
+ * @since 0.0.7
+ * @category models
+ */
+export type BundledFile =
+  | "inter-400.ttf"
+  | "inter-500.ttf"
+  | "inter-700.ttf"
+  | "inter-400-italic.ttf"
+  | "inter-700-italic.ttf"
+  | "dejavu-sans-mono.ttf"
+  | "noto-emoji.ttf"
+
 // Each is a file of its own, which effect-diagram reads as a family.
-const upright: Cuts<string> = { regular: "inter-400", medium: "inter-500", bold: "inter-700" }
-const italic: Cuts<string> = {
-  regular: "inter-400-italic",
-  medium: "inter-400-italic",
-  bold: "inter-700-italic"
+const upright: Cuts<BundledFile> = { regular: "inter-400.ttf", medium: "inter-500.ttf", bold: "inter-700.ttf" }
+const italic: Cuts<BundledFile> = {
+  regular: "inter-400-italic.ttf",
+  medium: "inter-400-italic.ttf",
+  bold: "inter-700-italic.ttf"
 }
 
-// A typeface this package brings, found from `src/draw/` as from `dist/draw/`.
-const bundled = (name: string): Effect.Effect<string, Text.FontError, Path.Path> =>
-  Effect.gen(function* () {
-    const path = yield* Path.Path
-    return yield* path.fromFileUrl(new URL(`../../fonts/${name}.ttf`, import.meta.url))
-  }).pipe(Effect.mapError((error) => new Text.FontError({ family: name, reason: error.message })))
+const faceFiles: ReadonlyArray<readonly [family: string, file: BundledFile]> = [
+  ...Array.map(
+    Array.dedupe(Array.flatMap([upright, italic], (cuts) => Record.values(cuts))),
+    (file) => [file, file] as const
+  ),
+  [mono, "dejavu-sans-mono.ttf"],
+  [emoji, "noto-emoji.ttf"]
+]
 
-const files: Effect.Effect<Readonly<Record<string, string>>, Text.FontError, Path.Path> = Effect.gen(function* () {
-  const names = Array.dedupe(Array.flatMap([upright, italic], (cuts) => Record.values(cuts)))
-  const inter = yield* Effect.forEach(names, (name) => Effect.map(bundled(name), (path) => [name, path] as const))
-  return {
-    ...Record.fromEntries(inter),
-    [mono]: yield* bundled("dejavu-sans-mono"),
-    [emoji]: yield* bundled("noto-emoji")
-  }
-})
+// The tables and data URLs of those families, with the bytes of each file from
+// `read`.
+const facesFrom = <E, R>(
+  read: (file: BundledFile) => Effect.Effect<Uint8Array, E, R>
+): Layer.Layer<Text.Fonts, E | Text.FontError, R> =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const held = new Map<string, Uint8Array>(
+        yield* Effect.forEach(faceFiles, ([, file]) => Effect.map(read(file), (bytes) => [file, bytes] as const), {
+          concurrency: 7
+        })
+      )
+      // effect-diagram reads fonts from a file system alone, so they are in one.
+      const holding = FileSystem.layerNoop({
+        readFile: (file) =>
+          Option.match(Option.fromUndefinedOr(held.get(file)), {
+            onNone: () => Effect.die(new Error(`${file} is not a file of this package`)),
+            onSome: (bytes) => Effect.succeed(bytes)
+          })
+      })
+      return Layer.provide(FontFiles.layer(Record.fromEntries(faceFiles)), holding)
+    })
+  )
+
+// A file of this package, found from `src/draw/` as from `dist/draw/`.
+const fromPackage = Effect.fnUntraced(
+  function* (file: BundledFile) {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    return yield* fs.readFile(yield* path.fromFileUrl(new URL(`../../fonts/${file}`, import.meta.url)))
+  },
+  (read, file) => Effect.mapError(read, (error) => new Text.FontError({ family: file, reason: error.message }))
+)
 
 /**
  * TrueType or OpenType files, collections too, for the text that this package
@@ -142,6 +184,50 @@ const inFamily = (font: Text.Font, family: string, src: string | undefined): Tex
   src
 })
 
+// The font service: Inter with its weights, the other families as `faces` has
+// them, and for Chinese, Japanese and Korean text the file that `sourceOf` gives.
+const serviceOf = Effect.fnUntraced(function* (
+  sourceOf: (family: string) => Effect.Effect<string | undefined, Text.FontError>
+) {
+  const faces = yield* Text.Fonts
+  const inter = Effect.fnUntraced(function* (cuts: Cuts<string>) {
+    const tables: Cuts<Text.Table> = yield* Effect.all({
+      regular: faces.table({ family: cuts.regular, size: 1 }),
+      medium: faces.table({ family: cuts.medium, size: 1 }),
+      bold: faces.table({ family: cuts.bold, size: 1 })
+    })
+    const table: Text.Table = {
+      ...tables.regular,
+      advance: (codePoint, weight) => ofWeight(tables, weight).advance(codePoint, weight)
+    }
+    return table
+  })
+  const uprights = yield* inter(upright)
+  const italics = yield* inter(italic)
+  const large = new Map([
+    [wide, even(1000)],
+    [korean, even(900)]
+  ])
+  return Text.Fonts.of({
+    table: (font) =>
+      font.family === sans
+        ? Effect.succeed(font.style === "italic" ? italics : uprights)
+        : Option.match(Option.fromUndefinedOr(large.get(font.family)), {
+            onNone: () => faces.table(font),
+            onSome: (table) => Effect.succeed(table)
+          }),
+    inline: (font) =>
+      font.family === sans
+        ? Effect.map(
+            faces.inline(inFamily(font, ofWeight(font.style === "italic" ? italic : upright, font.weight), undefined)),
+            (face) => inFamily(font, sans, face.src)
+          )
+        : large.has(font.family)
+          ? Effect.map(sourceOf(font.family), (src) => inFamily(font, font.family, src))
+          : faces.inline(font)
+  })
+})
+
 /**
  * The typefaces as effect-diagram's font service, read from this package's
  * files, and from the ones given for Chinese, Japanese and Korean text.
@@ -154,31 +240,11 @@ export const layerWith = (given: Files): Layer.Layer<Text.Fonts, Text.FontError,
     Text.Fonts,
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
-      const faces = yield* Text.Fonts
-      const inter = Effect.fnUntraced(function* (cuts: Cuts<string>) {
-        const tables: Cuts<Text.Table> = yield* Effect.all({
-          regular: faces.table({ family: cuts.regular, size: 1 }),
-          medium: faces.table({ family: cuts.medium, size: 1 }),
-          bold: faces.table({ family: cuts.bold, size: 1 })
-        })
-        const table: Text.Table = {
-          ...tables.regular,
-          advance: (codePoint, weight) => ofWeight(tables, weight).advance(codePoint, weight)
-        }
-        return table
-      })
-      const uprights = yield* inter(upright)
-      const italics = yield* inter(italic)
-      const large = new Map([
-        [wide, { table: even(1000), file: given.wide }],
-        [korean, { table: even(900), file: given.korean }]
-      ])
-      const ofFile = (family: string) => Option.fromUndefinedOr(large.get(family))
       // Read when a drawing first has such text, and once for all drawings.
       const sources = yield* Cache.make({
-        capacity: large.size,
+        capacity: 2,
         lookup: Effect.fnUntraced(function* (family: string) {
-          const file = Option.flatMap(ofFile(family), (face) => face.file)
+          const file = family === korean ? given.korean : given.wide
           if (Option.isNone(file)) {
             return undefined
           }
@@ -191,28 +257,50 @@ export const layerWith = (given: Files): Layer.Layer<Text.Fonts, Text.FontError,
             : yield* new Text.FontError({ family, reason: `${file.value} is not a TrueType or OpenType font` })
         })
       })
-      return Text.Fonts.of({
-        table: (font) =>
-          font.family === sans
-            ? Effect.succeed(font.style === "italic" ? italics : uprights)
-            : Option.match(ofFile(font.family), {
-                onNone: () => faces.table(font),
-                onSome: ({ table }) => Effect.succeed(table)
-              }),
-        inline: (font) =>
-          font.family === sans
-            ? Effect.map(
-                faces.inline(
-                  inFamily(font, ofWeight(font.style === "italic" ? italic : upright, font.weight), undefined)
-                ),
-                (face) => inFamily(font, sans, face.src)
-              )
-            : large.has(font.family)
-              ? Effect.map(Cache.get(sources, font.family), (src) => inFamily(font, font.family, src))
-              : faces.inline(font)
-      })
+      return yield* serviceOf((family) => Cache.get(sources, family))
     })
-  ).pipe(Layer.provide(Layer.unwrap(Effect.map(files, (paths) => FontFiles.layer(paths)))))
+  ).pipe(Layer.provide(facesFrom((file) => fromPackage(file))))
+
+/**
+ * The typefaces this package brings, with the bytes of each file from `read`.
+ * It is for a host without a file system, such as a web page, which fetches them:
+ * they are in this package as `effect-comfy/fonts/inter-400.ttf` and so on, 1.6 MB
+ * in all. It needs all of them, and asks for each once.
+ *
+ * Chinese, Japanese and Korean text is in no typeface of this layer, so an SVG
+ * shows it in one that the viewer has.
+ *
+ * **Example** (Drawing with fonts that are read some other way)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, String } from "effect"
+ * import { readFile } from "node:fs/promises"
+ * import { Fonts, WorkflowImage, WorkflowView } from "effect-comfy/draw"
+ * import { Samples } from "effect-comfy/testing"
+ * import { EditorWorkflow } from "effect-comfy/workflow"
+ *
+ * const fonts = Fonts.layerFrom((file) =>
+ *   Effect.promise(() => readFile(new URL(import.meta.resolve(`effect-comfy/fonts/${file}`))))
+ * )
+ * const drawn = Effect.gen(function* () {
+ *   const view = yield* WorkflowView.make(yield* EditorWorkflow.decode(Samples.txt2imgEditor), {})
+ *   return yield* WorkflowImage.svg(view)
+ * })
+ * const svg = await Effect.runPromise(Effect.provide(drawn, fonts))
+ *
+ * String.includes(svg, "KSampler") // => true
+ * ```
+ *
+ * @since 0.0.7
+ * @category layers
+ */
+export const layerFrom = <E, R>(
+  read: (file: BundledFile) => Effect.Effect<Uint8Array, E, R>
+): Layer.Layer<Text.Fonts, E | Text.FontError, R> =>
+  Layer.effect(
+    Text.Fonts,
+    serviceOf(() => Effect.undefined)
+  ).pipe(Layer.provide(facesFrom((file) => read(file))))
 
 /**
  * The typefaces this package brings, as effect-diagram's font service.
@@ -220,7 +308,9 @@ export const layerWith = (given: Files): Layer.Layer<Text.Fonts, Text.FontError,
  * @since 0.0.5
  * @category layers
  */
-export const layer: Layer.Layer<Text.Fonts, Text.FontError, FileSystem.FileSystem | Path.Path> = layerWith(noFiles)
+export const layer: Layer.Layer<Text.Fonts, Text.FontError, FileSystem.FileSystem | Path.Path> =
+  // Pure, so that a bundler leaves these files out of a page that brings its own.
+  /* @__PURE__ */ layerWith(noFiles)
 
 // Where Linux distributions keep the faces that have all three.
 const linuxFiles = [

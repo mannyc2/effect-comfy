@@ -13,6 +13,9 @@ const isCalled = (title: string, name: string): boolean =>
   String.toLowerCase(String.trim(title)) === String.toLowerCase(String.trim(name))
 
 // What the editor calls its own nodes, where that is not their type.
+/** Whether a node of this class is a note, which has a text and no sockets. */
+export const isNote = (classType: string): boolean => classType === "Note" || classType === "MarkdownNote"
+
 const editorTitles: Readonly<Record<string, string>> = { MarkdownNote: "Markdown Note", PrimitiveNode: "Primitive" }
 
 /** What the editor calls a node: the title it was given, or else what its subgraph or its class is called. */
@@ -29,19 +32,23 @@ export const closest = (name: string, names: ReadonlyArray<string>): ReadonlyArr
 /** Whether a node is one of the two panels beside what is in a subgraph, and no node of the workflow's. */
 export const isPanel = ({ kind }: Node): boolean => kind === "Inputs" || kind === "Outputs"
 
-// The middle of a node, title bar included, which is what the editor counts it
-// to a group by. It takes a collapsed node for 80 wide.
-const middleOf = ({ collapsed, kind, position, size }: Node): Point => {
+/**
+ * The middle of a node, title bar included, which is what the editor counts it
+ * to a group by. It takes a collapsed node for 80 wide.
+ */
+export const middleOf = ({ collapsed, kind, position, size }: Node): Point => {
   const { x, y } = collapsed ? { x: 80, y: 0 } : Option.getOrElse(size, () => ({ x: 140, y: 60 }))
   return { x: position.x + x / 2, y: position.y + (y - (kind === "Reroute" ? 0 : titleHeight)) / 2 }
 }
 
-const holds = (box: Box, at: Point): boolean => {
+/** Whether a place is in a box. */
+export const holds = (box: Box, at: Point): boolean => {
   const { height, width, x, y } = upright(box)
   return at.x >= x && at.x < x + width && at.y >= y && at.y < y + height
 }
 
-const contains = (outer: Box, inner: Box): boolean => {
+/** Whether a box is all in another. */
+export const contains = (outer: Box, inner: Box): boolean => {
   const [a, b] = [upright(outer), upright(inner)]
   return a.x <= b.x && a.y <= b.y && a.x + a.width >= b.x + b.width && a.y + a.height >= b.y + b.height
 }

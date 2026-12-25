@@ -283,8 +283,8 @@ const at = (y: number): End => ({ y, below: 0 })
 
 const isParagraph = (block: Markdown.Block): boolean => Predicate.isTagged(block, "Paragraph")
 
-/** Draws Markdown in a box, cut off where the box ends. */
-export const draw = (pen: Pen, source: string, box: Box, sheet: Sheet): void => {
+/** Draws Markdown in a box, cut off where the box ends, and says where it ends itself, or that it goes on below the box. */
+export const draw = (pen: Pen, source: string, box: Box, sheet: Sheet): number => {
   const document = Markup.read(source, sheet.dialect)
   const floor = box.y + box.height
   const headingOf = (level: number) =>
@@ -495,7 +495,9 @@ export const draw = (pen: Pen, source: string, box: Box, sheet: Sheet): void => 
   }
 
   const type: Type = { size: sheet.size, color: sheet.color }
+  let end = box.y
   pen.group({ clip: box }, () => {
-    stack(document.blocks, { x: box.x, width: box.width, lists: 0, depth: 0, type, bare: false }, box.y)
+    end = stack(document.blocks, { x: box.x, width: box.width, lists: 0, depth: 0, type, bare: false }, box.y).y
   })
+  return end
 }

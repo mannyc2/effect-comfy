@@ -7,12 +7,16 @@ import * as Geometry from "@effect-diagram/scene/Geometry"
 import * as Scene from "@effect-diagram/scene/Scene"
 import { Array, Number, Option, Record, String } from "effect"
 import type { Theme } from "../Theme.ts"
-import type { Box, Link, Point, Reroute } from "../WorkflowView.ts"
+import type { Bend, Box, Link, Point, Reroute } from "../WorkflowView.ts"
 import type { Pen } from "./pen.ts"
 
 /** The color of a socket or a link of this type; a list of types has that of its first. */
 export const colorOf = (theme: Theme, type: string): Option.Option<string> =>
   Option.flatMap(Array.head(String.split(type, ",")), (first) => Record.get(theme.slots, first))
+
+/** The color of a link of this type. */
+export const linkColor = (theme: Theme, type: string): string =>
+  Option.getOrElse(colorOf(theme, type), () => theme.link)
 
 /** A link whose sockets are both drawn, and where they are. */
 export interface Wire {
@@ -31,6 +35,9 @@ interface Knot {
 
 // How far a dot pulls a curve at most, by ComfyUI's "Reroute spline offset".
 const reach = 20
+
+// How far a place that a layout leads a link through pulls it at most.
+const bendReach = 45
 
 const angleOf = (a: Point, b: Point): number => Math.atan2(b.y - a.y, b.x - a.x)
 
@@ -80,16 +87,33 @@ const curveBetween = (a: Knot, b: Knot): ReadonlyArray<number> => {
   ]
 }
 
+// The cubics from the first of these knots to the last, end to end.
+const curveAlong = (knots: ReadonlyArray<Knot>): ReadonlyArray<number> =>
+  Array.flatMap(Array.zip(knots, Array.drop(knots, 1)), ([a, b], index) =>
+    Array.drop(curveBetween(a, b), index === 0 ? 0 : 2)
+  )
+
+const knotsAt = (bends: ReadonlyArray<Bend>): ReadonlyArray<Knot> =>
+  Array.map(bends, (at): Knot => ({ at, angle: at.angle, most: bendReach }))
+
+/** The cubics of a link between two sockets by way of some bends, end to end. */
+export const curveThrough = (from: Point, to: Point, bends: ReadonlyArray<Bend>): ReadonlyArray<number> =>
+  curveAlong([socket(from), ...knotsAt(bends), socket(to)])
+
 /** A piece of a link: from a socket or a dot to the next. */
 interface Curve {
   readonly points: ReadonlyArray<number>
   readonly faded: boolean
 }
 
-/** A link and the curves it is drawn as. Links that share a dot share the way to it, which the first of them has. */
+/**
+ * A link and the curves it is drawn as. Links that share a dot share the way to
+ * it, which the first of them has. `whole` is all of its way, end to end.
+ */
 interface Route {
   readonly link: Link
   readonly curves: ReadonlyArray<Curve>
+  readonly whole: ReadonlyArray<number>
 }
 
 /** A dot, and the first link that runs through it. */
@@ -117,9 +141,16 @@ export const routesOf = (wires: ReadonlyArray<Wire>): Routes => {
   const dots = new Map<string, Dot>()
   const links = Array.map(shown, ({ from, link, to }): Route => {
     const curves: Array<Curve> = []
-    let before = socket(from)
-    for (const at of link.through) {
-      const knot = { at, angle: Option.getOrElse(Record.get(angles, at.id), () => 0), most: reach }
+    const start = socket(from)
+    const passed = Array.map(link.through, (at) => ({
+      at,
+      angle: Option.getOrElse(Record.get(angles, at.id), () => 0),
+      most: reach
+    }))
+    const last = [...knotsAt(link.bends ?? []), socket(to)]
+    let before = start
+    for (const knot of passed) {
+      const { at } = knot
       if (!dots.has(at.id)) {
         const faded = !strong.has(at.id)
         dots.set(at.id, { at, link, faded })
@@ -127,7 +158,12 @@ export const routesOf = (wires: ReadonlyArray<Wire>): Routes => {
       }
       before = knot
     }
-    return { link, curves: [...curves, { points: curveBetween(before, socket(to)), faded: link.faded }] }
+    const points = curveAlong([before, ...last])
+    return {
+      link,
+      curves: [...curves, { points, faded: link.faded }],
+      whole: curveAlong([start, ...passed, ...last])
+    }
   })
   return { links, dots: Array.fromIterable(dots.values()) }
 }
@@ -144,7 +180,9 @@ const drawCurve = (pen: Pen, points: ReadonlyArray<number>, color: string): void
   const outline = Scene.cubicOutline([{ points, closed: false }])
   pen.outline(outline, { stroke: "rgba(0,0,0,0.5)", strokeWidth: 7 })
   pen.outline(outline, { stroke: color, strokeWidth: 3 })
-  pen.circle(Geometry.evalAt(points, 0, 0.5), 5, { fill: color })
+  // Of the cubics in it, which are eight numbers and then six more for each.
+  const middle = Math.floor((points.length - 2) / 12)
+  pen.circle(Geometry.evalAt(points, middle, 0.5), 5, { fill: color })
 }
 
 /** Draws what is faded of the links, or all else, and over it the dots they run through. */

@@ -7,10 +7,9 @@ import { loraStack, measure, nodeOf, specs, specsOf, stackOf, viewOf } from "./s
 
 const Env = Fonts.layer.pipe(Layer.provide(NodeServices.layer))
 
-// A node of a workflow in its place in a look, with every position from the
-// top left of the node, its title bar included, as the editor measures them.
-const placedIn = Effect.fnUntraced(function* (look: Look.Look, file: unknown, id: string, classes = specs) {
-  const node = yield* nodeOf(yield* viewOf(file, classes), id)
+// A node in its place in a look, with every position from the top left of the
+// node, its title bar included, as the editor measures them.
+const placed = Effect.fnUntraced(function* (look: Look.Look, node: WorkflowView.Node) {
   const { box, inputs, outputs, widgets } = look.painter.arrange(node, yield* measure)
   // The sockets that are drawn, by name.
   const within = (
@@ -33,6 +32,10 @@ const placedIn = Effect.fnUntraced(function* (look: Look.Look, file: unknown, id
   }
 })
 
+const placedIn = Effect.fnUntraced(function* (look: Look.Look, file: unknown, id: string, classes = specs) {
+  return yield* placed(look, yield* nodeOf(yield* viewOf(file, classes), id))
+})
+
 // How wide Nodes 2.0 makes a collapsed KSampler.
 const collapsedWidth = (more: object) =>
   Effect.map(
@@ -47,12 +50,18 @@ layer(Env)("the looks", (it) => {
     Effect.gen(function* () {
       const { box, inputs, outputs, widgets } = yield* placedIn(Look.classic, Samples.txt2imgEditor, "3")
       assert.deepStrictEqual(box, { x: 863, y: 156, width: 315, height: 292 })
-      // An input with a widget has its dot beside it.
       assert.deepStrictEqual(inputs, {
         model: [10, 44],
         positive: [10, 64],
         negative: [10, 84],
-        latent_image: [10, 104],
+        latent_image: [10, 104]
+      })
+      // An input with a widget has its dot beside it, once a link feeds it.
+      const node = yield* nodeOf(yield* viewOf(Samples.txt2imgEditor), "3")
+      const linked = Array.map(node.inputs, (slot) => ({ ...slot, linked: true }))
+      const fed = yield* placed(Look.classic, { ...node, inputs: linked })
+      assert.deepStrictEqual(fed.inputs, {
+        ...inputs,
         seed: [10, 126],
         steps: [10, 174],
         cfg: [10, 198],

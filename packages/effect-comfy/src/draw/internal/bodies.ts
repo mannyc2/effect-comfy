@@ -68,11 +68,12 @@ export const groupBounds = (group: Group, measure: Measure): Box => {
   )
 }
 
-const defaultGroup = "#333355"
+/** The color of a group, which its box is tinted with. */
+export const groupColor = ({ color }: Pick<Group, "color">): string => Option.getOrElse(color, () => "#333355")
 
 /** A group: a tinted box with a darker strip for its title. */
 export const drawGroup = (pen: Pen, group: Group): void => {
-  const own = Option.getOrElse(group.color, () => defaultGroup)
+  const own = groupColor(group)
   const { height, width, x, y } = group.box
   const strip = upright({ x: x + 0.5, y: y + 0.5, width, height: 30 })
   const all = upright({ x: x + 0.5, y: y + 0.5, width, height })

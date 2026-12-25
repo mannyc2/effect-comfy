@@ -1,37 +1,19 @@
-import { NodeHttpServer, NodeSocket } from "@effect/platform-node"
+import { NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Bytes, Effect, Layer, Redacted, String } from "effect"
-import { Cookies, HttpClient, HttpClientRequest, HttpRouter } from "effect/http"
-import { ComfyClient, ComfyConnection, ComfyHost } from "effect-comfy"
+import { Bytes, Effect, Layer, Redacted } from "effect"
+import { Cookies, HttpClientRequest } from "effect/http"
+import { ComfyClient, ComfyHost } from "effect-comfy"
 import { FakeComfy } from "effect-comfy/testing"
-import { layerServer } from "../src/index.ts"
-
-const FakeBackend = FakeComfy.layer.pipe(
-  Layer.provideMerge(Layer.mergeAll(NodeHttpServer.layerTest, NodeSocket.layerWebSocketConstructor))
-)
+import { FakeBackend, serveConsole } from "./consoleServer.ts"
 
 layer(FakeBackend, { buildPerTest: true })("layerServer: SSR pages + ComfyHost on one HttpRouter", (it) => {
-  it.effect("serves SSR HTML at / and /system, auth-gated /images, and /rpc WebSocket from one server", () =>
+  it.effect("serves SSR HTML at / and /system, /images, and /rpc WebSocket from one server", () =>
     Effect.gen(function* () {
-      const connection = yield* ComfyConnection.ComfyConnection
-
-      // `Layer.fresh` starts a dedicated test server distinct from FakeComfy's
-      // own memoized `NodeHttpServer.layerTest`.
-      const served = yield* Layer.build(
-        HttpRouter.serve(layerServer({ token: FakeComfy.token, cookieAuth: true, sessionPath: "/session" }), {
-          disableListenLog: true,
-          disableLogger: true
-        }).pipe(
-          Layer.provide(Layer.succeed(ComfyConnection.ComfyConnection, connection)),
-          Layer.provideMerge(Layer.fresh(NodeHttpServer.layerTest))
-        )
-      )
-
-      const hostUrl = yield* FakeComfy.hostUrl.pipe(Effect.provide(served))
-      const http = yield* Effect.service(HttpClient.HttpClient).pipe(Effect.provide(served))
+      const { http, origin: httpOrigin, rpcUrl: hostUrl } = yield* serveConsole
+      const loggedIn = { cookie: `${ComfyHost.defaultCookieName}=${Redacted.value(FakeComfy.token)}` }
 
       // 1. SSR HTML at /
-      const home = yield* http.get("/")
+      const home = yield* http.get("/", { headers: loggedIn })
       assert.strictEqual(home.status, 200)
       const homeHtml = yield* home.text
       assert.include(homeHtml, "effect-comfy console")
@@ -39,24 +21,20 @@ layer(FakeBackend, { buildPerTest: true })("layerServer: SSR pages + ComfyHost o
       assert.include(homeHtml, '<script type="application/json" id="state">')
 
       // 2. SSR HTML at /system
-      const system = yield* http.get("/system")
+      const system = yield* http.get("/system", { headers: loggedIn })
       assert.strictEqual(system.status, 200)
       const systemHtml = yield* system.text
       assert.include(systemHtml, "OS: posix")
 
       // 3. Unknown page -> 404
-      const missing = yield* http.get("/does-not-exist")
+      const missing = yield* http.get("/does-not-exist", { headers: loggedIn })
       assert.strictEqual(missing.status, 404)
 
       // 4. Auth-gated /images proxy on the exact same router
       const unauthImage = yield* http.get(`/images/${FakeComfy.outputImage.filename}`)
       assert.strictEqual(unauthImage.status, 401)
 
-      const authImage = yield* http.execute(
-        HttpClientRequest.get(`/images/${FakeComfy.outputImage.filename}`).pipe(
-          HttpClientRequest.setHeader("cookie", `${ComfyHost.defaultCookieName}=${Redacted.value(FakeComfy.token)}`)
-        )
-      )
+      const authImage = yield* http.get(`/images/${FakeComfy.outputImage.filename}`, { headers: loggedIn })
       assert.strictEqual(authImage.status, 200)
       assert.isTrue(Bytes.Equivalence(new Uint8Array(yield* authImage.arrayBuffer), FakeComfy.imageBytes))
 
@@ -73,7 +51,6 @@ layer(FakeBackend, { buildPerTest: true })("layerServer: SSR pages + ComfyHost o
 
       // 6. Browser-style cookie-authenticated /rpc WebSocket (same-origin allowed, cross-origin rejected with 403),
       // with the session cookie that POST /session sets
-      const httpOrigin = new URL(String.replace(hostUrl, /^ws/, "http")).origin
       const login = yield* http.execute(
         HttpClientRequest.post("/session").pipe(
           HttpClientRequest.setHeader("origin", httpOrigin),

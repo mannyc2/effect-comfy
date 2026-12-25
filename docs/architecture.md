@@ -281,7 +281,8 @@ How the handlers do it:
   ComfyUI accepts, and a lost answer to that post is looked up ignoring the earlier run's history
   entry, told apart by its queue number. One that failed is reported as it failed; running it
   again takes a new id. The workflow is made, and a template's files uploaded, only when it is
-  queued, so a retry of a `RunTemplate` that finds its prompt uploads nothing again.
+  queued, so a retry of a `RunTemplate` that finds its prompt uploads nothing again. The workflow it
+  sends for the files ComfyUI saves is made there too, since it names the uploaded files.
 - Events are read in batches, through a `Queue` (`Stream.toQueue`): a take that times out
   consumes nothing, where one from the `PubSub` subscription would lose what it had taken.
   `executing` with no node (the end of a prompt), a reconnect, and, for prompts another client
@@ -713,6 +714,12 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `PromptState` (`internal/runningNodes.ts`), so a node's spans add up to its `nodeMs`: one for each
   turn of a loop, and one over the whole loop for the node that starts it. A failure or interruption
   ends the open spans with it. It wraps any stream of `RunEvent` (`ComfyClient`, a pool, a remote host).
+- `src/records/` (`effect-comfy/records`): a file for each run, that says how it went. `RunRecorder.record` is
+  an opt-in stream combinator like `ComfyTrace.run`. It reads events the same way (`internal/runningNodes.ts`,
+  `internal/steps.ts`) and hands each one to a detached fiber that folds and writes, so a slow disk never holds
+  up the run. What may be written is decided in one file, `internal/hiding.ts`. `RunRecords` keeps the files:
+  each is written whole and renamed, so runs at the same time need no lock. `docs/run-records.md` says what is
+  shown, where the files are and how to change the format.
 - `src/ComfyClient.ts`, `src/ComfyHost.ts`: the client's layers (`layer`, `layerFromConnection`,
   `layerReplacing`, `layerRemote`, and `layerRemoteHttp`) and the host. Both `ComfyHost.layer` and remote clients
   accept an optional `serialization` layer (default `RpcSerialization.layerJson` for WebSocket,
@@ -725,7 +732,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   and does not upgrade it. Over HTTP it reads the token before the body, which it caps at
   `maxBodySize` (100 MiB by default), and at 64 KiB (or `maxBodySize`, if smaller) for a request
   without the token in its headers, whose calls the RPC middleware checks one by one. The cap
-  covers the request body alone: the handlers read ComfyUI's answers without it. It optionally mounts a `sessionPath` login/logout route, and serves
+  covers the request body alone: the handlers read ComfyUI's answers without it. It optionally mounts a `sessionPath` login/logout route
+  (`ComfyHost.layerRequireLogin` puts an app's own routes, such as its pages, behind the same check), and serves
   auth-gated `GET /images/:filename` (proxying `/view` with `channel`) and
   `GET /previews/:promptId` (serving the latest cached preview per prompt), which take the
   bearer token or the session cookie. With `healthEndpoints: true`, `/readyz` reports whether
@@ -768,7 +776,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   one: `findNodes`, `findSingle`, `followLink`, `prune`, `patch`, and `diff`, which pairs two
   workflows' nodes by what they are rather than by id, as "Reading and editing an API workflow" in
   [workflows.md](workflows.md) describes), `EditorWorkflow` (the editor's format and its
-  conversion to the API format and back, `toApi` and `fromApi`), `NodeSpec` (`/object_info` as
+  conversion to the API format and back, `toApi` and `fromApi`, and `withValues`, which writes a
+  prompt's values into the workflow it came from), `NodeSpec` (`/object_info` as
   specs), `PngMetadata` and `Template`.
 - `src/graph/Graph.ts`, `src/graph/NodeCodegen.ts`: writing a workflow by calling node classes
   (`Graph.compile`) and changing one with the typed builder (`Graph.build`), with `Graph.validate`, the

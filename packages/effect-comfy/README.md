@@ -158,6 +158,26 @@ export them:
 const traced = comfy("Run", { workflow }).pipe(ComfyTrace.run({ workflow }))
 ```
 
+`RunRecorder.record` (from `effect-comfy/records`) writes how a run went to a file as it goes, in the
+folder where `comfy run` keeps its own: settings and model names, timings, what was cached, and how it
+ended. Prompts and any other text that may not be a setting are hidden
+([what is shown](https://github.com/mannyc2/effect-comfy/blob/main/docs/run-records.md)). Nothing is
+recorded without it, and a record that cannot be written changes nothing about the run. `RunRecords` reads
+the records, `RunDiff.compare` compares two, and `RunTimeline.trace` makes one into a timeline that
+[Perfetto](https://ui.perfetto.dev) opens, as `comfy trace` does:
+
+```ts
+import { RunRecord, RunRecorder, RunRecords } from "effect-comfy/records"
+
+const recorded = comfy("Run", { workflow }).pipe(RunRecorder.record({ workflow, comfy }))
+
+const stepsPerSecond = Effect.gen(function* () {
+  const records = yield* RunRecords.RunRecords
+  const last = yield* records.find("last")
+  return Record.map(last.nodes, (node) => RunRecord.stepsPerSecond(node))
+}).pipe(Effect.provide(RunRecords.layer))
+```
+
 Every procedure fails with `ComfyRequestError` when ComfyUI cannot be reached or answers badly.
 Its `reason` says which (`ComfyUnreachable`, `ErrorStatus` or `InvalidAnswer`), and no message
 names ComfyUI's address. Recover from one with `Effect.catchReason`:
@@ -231,6 +251,10 @@ const portrait = ComfySchema.TemplateSource.cases.Saved.make({
 comfy("RunTemplate", { source: portrait, params: { "Positive.text": "a fox in the snow" } })
 ```
 
+Drop an image it saved into ComfyUI and the workflow opens as you laid it out, with the values that
+image was made with. As with an image made in ComfyUI, whoever has the file can read the workflow, its
+notes and muted nodes included; `extraData: { extra_pnginfo: {} }` leaves it out, and the prompt stays.
+
 `ListWorkflows` and `ListTemplates` list what there is, and `DescribeTemplate` lists a workflow's
 inputs and output nodes; `Template.outputNodes` finds one of those by its title in that answer, for
 `ComfySchema.imagesOf` to read the images of. `GetWorkflow`, `SaveWorkflow`, `MoveWorkflow` and `DeleteWorkflow` manage saved workflows,
@@ -238,6 +262,7 @@ never replacing one unless asked to. `EditorWorkflow.toApi` (from `effect-comfy/
 converts the editor's format to the API format in your own code, given the classes' `NodeSpec`s,
 and `EditorWorkflow.fromApi` converts back, laying the nodes out, so that a workflow written with
 `Graph` or taken from a prompt can be opened in the editor or saved with `SaveWorkflow`.
+`EditorWorkflow.withValues` writes the values of a prompt into the saved workflow it came from.
 
 To write a new workflow in TypeScript, call the node classes that `comfy codegen` generates from
 your server: all of them, or just those you name or your workflows use (`--classes`,
@@ -347,7 +372,8 @@ code above does not change when ComfyUI moves behind a host. A host that cannot 
 `HttpClient` is provided too: the host refuses the upgrade, which a WebSocket does not report, so
 the client asks it over HTTP). A browser logs in at the host's
 `sessionPath`, which sets an `HttpOnly`, `SameSite=Strict` session cookie for `/images` and
-`/previews`; `/rpc` takes it only from a host built with `cookieAuth: true`. The host answers no CORS
+`/previews`; `/rpc` takes it only from a host built with `cookieAuth: true`. `ComfyHost.layerRequireLogin`
+puts your app's own pages behind the same login. The host answers no CORS
 preflight, so a page calls it from the host's own site (its own origin, or over the WebSocket another
 origin that `allowedOrigins` lists); a page on another site needs a reverse proxy that puts both
 under one site. `ComfyConnection` accepts custom `headers` for reverse proxies or cloud ComfyUI
@@ -567,7 +593,7 @@ How it works, and what to know of ComfyUI's memory, is in
 `effect-comfy/draw` makes a picture of a workflow to share, as ComfyUI's editor shows it but without a
 browser: in the Nodes 2.0 look or the classic one, as a PNG or an SVG.
 
-![A text-to-image workflow in the Nodes 2.0 look, in a window on a colored backdrop, with the image it made on its Save Image node](https://raw.githubusercontent.com/mannyc2/effect-comfy/main/docs/images/draw.png)
+![A text-to-image workflow in the Nodes 2.0 look, in a window, with the image it made on its Save Image node and blurred behind the window](https://raw.githubusercontent.com/mannyc2/effect-comfy/main/docs/images/draw.png)
 
 ![The same workflow in the classic look](https://raw.githubusercontent.com/mannyc2/effect-comfy/main/docs/images/draw-classic.png)
 
@@ -582,15 +608,16 @@ npm install @effect-diagram/render @effect-diagram/scene @effect-diagram/text @r
 [from the command line](https://github.com/mannyc2/effect-comfy#drawing-a-workflow). In your own code:
 
 ```ts
-import { Frame, Look, WorkflowImage, WorkflowView } from "effect-comfy/draw"
+import { Backdrop, Frame, Layout, Look, WorkflowImage, WorkflowView } from "effect-comfy/draw"
 import { EditorWorkflow, type NodeSpec } from "effect-comfy/workflow"
 
 const draw = Effect.fnUntraced(function* (json: unknown, specs: Record<string, NodeSpec.NodeSpec>) {
   const view = yield* WorkflowView.make(yield* EditorWorkflow.decode(json), specs)
   return yield* WorkflowImage.png(view, {
+    layout: Layout.tidy, // Layout.saved unless given
     look: Look.classic, // Look.nodes2 unless given
     size: Frame.sizes.og, // what the workflow needs unless given
-    frame: Frame.window({ title: "Galaxy in a bottle" })
+    frame: Frame.window({ title: "Galaxy in a bottle", backdrop: Backdrop.picture() })
   })
 })
 // Needs WorkflowImage.layer, and the FileSystem and Path of your platform.
@@ -603,7 +630,16 @@ their names, and the view lists it in `guessed`. A workflow in the API format ha
 outputs and errors have for them, and with `unplaceable: "drop"` a value that the editor has no place
 for is left out, rather than refused.
 
-**The image holds the workflow**, prompts and file names included, so that ComfyUI opens it when the
+`Layout.saved` has the nodes where the workflow's author put them. The others lay it out anew, for a
+picture of the size you ask for: `tidy` is the easiest to read, `steps` has a column for each step,
+`rows` goes on in rows below, and `cards` puts the nodes close together with labels in place of the
+links. `WorkflowView.withoutNotes` leaves out the author's notes, as `comfy draw` does with these.
+
+`Backdrop.picture` puts the image that the workflow made behind the window, blurred, when the view shows
+one (`WorkflowView.withPictures`). The others are `aurora`, `gradient`, `dots`, `blueprint` and `none`,
+and without one it is a gradient in the colors of the theme.
+
+**The image holds the workflow** as its author saved it, prompts and file names included, so that ComfyUI opens it when the
 image is dropped on the editor. `embed: false` leaves it out. Many sites strip it from what is
 uploaded to them.
 
@@ -614,6 +650,24 @@ the node a run failed at (`withFailure`), and point at nodes (`withHighlight`, `
 drawing as an [effect-diagram](https://github.com/mannyc2/effect-diagram) scene, whose marks say which
 part of the workflow they are (`node-3`, `link-7`, `reroute-2`, `group-0`), for a diagram or a film of
 your own.
+
+`WorkflowGeometry.make` says where everything is in that picture, as data: each node with its sockets and
+widgets, the way of each link, and the groups. With it a page can point at a part of the picture.
+
+A web page can draw too, without a server that sees the workflow. It gives `Fonts.layerFrom` the typefaces,
+which are in this package's `fonts` folder (`effect-comfy/fonts/inter-400.ttf` and so on), and
+`WorkflowImage.svg` needs nothing else. A canvas can make a PNG of that, so such a page never loads resvg.
+Bun's bundler and esbuild still look for it: install `@resvg/resvg-wasm`, or mark `@resvg/*` as external. A
+large workflow can take seconds to lay out, so draw in a worker to keep the page responsive.
+
+```ts
+const fonts = Fonts.layerFrom((file) =>
+  Effect.tryPromise(async () => new Uint8Array(await (await fetch(`/fonts/${file}`)).arrayBuffer()))
+)
+```
+
+An SVG holds its typefaces, some 180 KB at the least. A page that shows many can load them in its own CSS and
+draw with `typefaces: false`, which leaves them out.
 
 What is not in the picture:
 
@@ -631,18 +685,19 @@ What is not in the picture:
 
 ## Entry points
 
-| Import                  | What it holds                                                                                                                                                                                             |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `effect-comfy`          | The client: `ComfyClient`, `ComfyConnection`, `ComfyRpcs`, `ComfyError`, `ComfyHost`, `ComfyUploads`, `RunSse`, `ComfyLifecycle`, ...                                                                     |
-| `effect-comfy/pool`     | In-process multi-backend pooling: `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PromptDirectory`, `PoolRouting`, `PoolAffinity`, `PoolLifecycle`                                                          |
-| `effect-comfy/host`     | Multi-backend fleet host & control plane: `MultiHost`, `ClusterClient`, `ClusterRpcs`, `HostObservability`                                                                                                |
-| `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                                                                                             |
-| `effect-comfy/draw`     | A workflow as a picture: `WorkflowView`, `WorkflowImage`, `Look`, `Theme`, `Frame` and `Fonts`, with the packages named under [Drawing a workflow](#drawing-a-workflow)                                   |
-| `effect-comfy/graph`    | `Graph` (the typed builder), `NodeCodegen` (what `comfy codegen` writes), `ModelCodegen` (what `comfy models` writes) and `GraphCodegen` (what `comfy to-ts` writes)                                      |
-| `effect-comfy/session`  | `NodeSession` (runs single nodes, with the `effect-comfy-bridge` add-on in ComfyUI), `ValueInfo` (what a value is) and `SessionError`                                                                     |
-| `effect-comfy/cli`      | `RpcCli`: any `RpcGroup` as command-line subcommands                                                                                                                                                      |
-| `effect-comfy/mcp`      | `RpcMcp` and `TemplateTools`: any `RpcGroup`, and workflows, as MCP tools                                                                                                                                 |
-| `effect-comfy/testing`  | `FakeComfy`, a fake ComfyUI to test against, on your server or in memory, `Samples`, the data it serves, `DryRun`, your code run without a GPU, and `Cassette`, a ComfyUI's answers recorded and replayed |
+| Import                  | What it holds                                                                                                                                                                                                     |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `effect-comfy`          | The client: `ComfyClient`, `ComfyConnection`, `ComfyRpcs`, `ComfyError`, `ComfyHost`, `ComfyUploads`, `RunSse`, `ComfyLifecycle`, ...                                                                             |
+| `effect-comfy/pool`     | In-process multi-backend pooling: `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PromptDirectory`, `PoolRouting`, `PoolAffinity`, `PoolLifecycle`                                                                  |
+| `effect-comfy/host`     | Multi-backend fleet host & control plane: `MultiHost`, `ClusterClient`, `ClusterRpcs`, `HostObservability`                                                                                                        |
+| `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                                                                                                     |
+| `effect-comfy/draw`     | A workflow as a picture: `WorkflowView`, `WorkflowImage`, `WorkflowGeometry`, `Layout`, `Look`, `Theme`, `Frame`, `Backdrop` and `Fonts`, with the packages named under [Drawing a workflow](#drawing-a-workflow) |
+| `effect-comfy/graph`    | `Graph` (the typed builder), `NodeCodegen` (what `comfy codegen` writes), `ModelCodegen` (what `comfy models` writes) and `GraphCodegen` (what `comfy to-ts` writes)                                              |
+| `effect-comfy/records`  | A file for each run that says how it went: `RunRecorder` writes them, `RunRecords` keeps and finds them, `RunRecord` is the format, `RunDiff` compares two, and `RunTimeline` exports one                         |
+| `effect-comfy/session`  | `NodeSession` (runs single nodes, with the `effect-comfy-bridge` add-on in ComfyUI), `ValueInfo` (what a value is) and `SessionError`                                                                             |
+| `effect-comfy/cli`      | `RpcCli`: any `RpcGroup` as command-line subcommands                                                                                                                                                              |
+| `effect-comfy/mcp`      | `RpcMcp` and `TemplateTools`: any `RpcGroup`, and workflows, as MCP tools                                                                                                                                         |
+| `effect-comfy/testing`  | `FakeComfy`, a fake ComfyUI to test against, on your server or in memory, `Samples`, the data it serves, `DryRun`, your code run without a GPU, and `Cassette`, a ComfyUI's answers recorded and replayed         |
 
 `effect-comfy/workflow` and `effect-comfy/graph` need no HTTP client or socket, so they suit a
 browser bundle or a build script.
@@ -676,6 +731,9 @@ Each promise a caller relies on, and the tests that check it. A row without a te
 | A picture of a workflow, PNG or SVG, holds that workflow as its file has it, and none with `embed: false`                                             | [WorkflowImage.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/draw/WorkflowImage.test.ts)                                                                                                                                   |
 | An SVG of a workflow is sound XML that loads no other file, whatever the workflow has for text                                                        | [WorkflowImage.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/draw/WorkflowImage.test.ts)                                                                                                                                   |
 | Every prompt a recorded ComfyUI ran passes `Graph.validate` and `ComfyPreflight`, and each one it refused fails with what ComfyUI refused             | [Graph.validate.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/graph/Graph.validate.test.ts), [ComfyPreflight.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyPreflight.test.ts) |
+| No text someone wrote is in a run's record, wherever it came from: a prompt, a title, a file's name, an error, a custom node's input                  | [Privacy.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/records/Privacy.test.ts)                                                                                                                                            |
+| Recording a run never fails it, changes what it emits or holds it up by more than about a second                                                      | [RunRecorder.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/records/RunRecorder.test.ts)                                                                                                                                    |
+| A run whose program is killed leaves a record of how far it got, and runs at the same time damage no record                                           | [RunRecorder.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/records/RunRecorder.test.ts), [RunRecords.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/records/RunRecords.test.ts)     |
 
 ## Examples
 

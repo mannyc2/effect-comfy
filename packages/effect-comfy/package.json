@@ -1,6 +1,6 @@
 {
   "name": "effect-comfy",
-  "version": "0.0.5",
+  "version": "0.0.6",
   "description": "A ComfyUI client built on Effect",
   "license": "MIT",
   "repository": {
@@ -58,6 +58,11 @@
       "types": "./dist/pool/index.d.ts",
       "default": "./dist/pool/index.js"
     },
+    "./records": {
+      "@effect-comfy/source": "./src/records/index.ts",
+      "types": "./dist/records/index.d.ts",
+      "default": "./dist/records/index.js"
+    },
     "./session": {
       "@effect-comfy/source": "./src/session/index.ts",
       "types": "./dist/session/index.d.ts",
@@ -73,6 +78,7 @@
       "types": "./dist/workflow/index.d.ts",
       "default": "./dist/workflow/index.js"
     },
+    "./fonts/*": "./fonts/*",
     "./package.json": "./package.json"
   },
   "publishConfig": {

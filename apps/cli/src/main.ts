@@ -10,6 +10,7 @@ import { NodeHttpServer, NodeRuntime, NodeServices, NodeSocket } from "@effect/p
 import { Effect, Layer, Logger, Stdio } from "effect"
 import { SecureRandom } from "effect/crypto"
 import { FetchHttpClient } from "effect/http"
+import { RunRecords } from "effect-comfy/records"
 import * as Cli from "./Cli.ts"
 import { version } from "./internal/version.ts"
 
@@ -27,7 +28,8 @@ const comfy = Cli.run({
   server: ({ port, host, maxPayload }) => NodeHttpServer.layer(createServer, { port, host, websocket: { maxPayload } }),
   client: Cli.layerClient,
   logClient: Cli.layerLogClient,
-  connection: Cli.layerConnection
+  connection: Cli.layerConnection,
+  records: RunRecords.layer
 })
 
 Effect.gen(function* () {

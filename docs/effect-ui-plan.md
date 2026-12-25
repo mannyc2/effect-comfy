@@ -67,8 +67,10 @@ Vitest across Node 22/24.
 2. **Host (`apps/console/src/server.ts`).** One server process that serves the console's pages
    (server-rendered, then hydrated) and `ComfyHost` (`/rpc` WebSocket, `/images/:filename`,
    `/previews/:promptId`) behind one shared bearer/cookie token. Both `HtmlServerHttp.layerHttp`
-   and `ComfyHost.layer` add routes to the same `HttpRouter`, so the host is one
-   `Layer.mergeAll(ComfyHost.layer(options), layerPages)` sharing one `ComfyConnection`.
+   and `ComfyHost.layer` add routes to the same `HttpRouter` and share one `ComfyConnection`.
+   `ComfyHost` checks only its own routes, so the pages, which hold what ComfyUI answered in their
+   HTML and hydration state, take the same check from `ComfyHost.layerRequireLogin`. `layerServer`
+   puts the two together. No layer serves the pages alone, since that would show them to anyone.
 3. **Terminal app (OpenTUI, `apps/tui`).** Live queue, progress bars, system stats, interrupt and
    cancel via keyboard shortcuts (`1`/`2`, `i`, `x`, `c`, `q`), talking to ComfyUI directly or to
    a `ComfyHost`. Shares `ConsoleMonitorLogic` from `packages/console-data`. It does not replace
@@ -236,8 +238,10 @@ export class SystemStats extends RpcQuery.query<SystemStats>()(ComfyRpcs.GetSyst
 - **One `HttpRouter` for SSR + `ComfyHost`:** Verified in `apps/console/test/server.test.ts` —
   `layerServer` mounts `ComfyHost.layer(options)` and the SSR pages on one `HttpRouter` sharing one
   `ComfyConnection` and one `Reactivity.layer`, serving SSR HTML at `/` and `/system`, 404 on
-  unknown routes, auth-gated `/images/:filename` (Bearer or cookie), and `/rpc` WebSocket from one
-  server.
+  unknown routes, `/images/:filename`, and `/rpc` WebSocket from one server, all behind the host's
+  login (Bearer or cookie). `apps/console/test/login.test.ts` checks that every page answers anyone
+  else with the same login page and a 401, without asking ComfyUI, and that logging in there shows
+  the page asked for.
 - **Lint overrides & Node 22 compatibility:** Zero `.oxlintrc.json` relaxations and zero new
   suppressions were needed (browser hydration exports `layerHydrate` as a `Layer` without touching
   `document`/`JSON.parse` at module load). Keeping `apps/native/src/main.ts` (`NativeApp.register`)
@@ -310,8 +314,11 @@ frontend too.
   megabytes) and images must stay out of SSR; the plan above keeps them out.
 - **Lint friction.** Our `effect-native` rules flag browser and terminal entry code; needs a scoped
   override (above).
-- **Security.** The host exposes ComfyUI, which has no auth, and adds image routes. Auth goes in
-  as `RpcMiddleware` plus an `HttpRouter` middleware before anything listens beyond localhost.
+- **Security.** The host exposes ComfyUI, which has no auth, and adds image routes. Auth is
+  `RpcMiddleware` for `/rpc`, and for images, previews and pages a check of the request's headers. A
+  page needs it as much as the rest: rendering it on the server reads ComfyUI for whoever asks. The
+  session cookie is `SameSite=Strict`, so someone who is logged in and follows a link from another
+  site gets the login page once more.
 
 ## Milestones
 
