@@ -7,7 +7,7 @@ import { Icon } from "../ui/Icon.ts"
 import { ask, type Asked, type Bench } from "./Workbench.ts"
 
 export const Actions = (h: Html.H<Asked>, bench: Bench) => {
-  const { again, changes, doc, isChanged, mode, page } = bench
+  const { again, changes, doc, isChanged, mode, page, result } = bench
   const { models, opened, recipe, template } = page
   return h.div.class("lead-actions").children(
     Button(h, { onPress: ask.run(mode) }).children(
@@ -24,6 +24,7 @@ export const Actions = (h: Html.H<Asked>, bench: Bench) => {
         changes,
         arrangement: doc.arrangement,
         source: doc.code.typescript.source,
+        picture: result,
         ...(opened !== undefined && {
           own: { file: opened.file, isStrange: opened.packs.length + opened.strays.length > 0 }
         })

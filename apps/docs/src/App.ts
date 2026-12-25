@@ -14,7 +14,7 @@ import { Guide, Guides } from "./pages/Guides.ts"
 import { Home } from "./pages/Home.ts"
 import { Recipe } from "./pages/Recipe.ts"
 import { Commands, Errors, Layers, Module, NamePeek, Reference } from "./pages/Reference.ts"
-import { ToolNode, ToolNodes } from "./pages/Tools.ts"
+import { Compare, Picture, ToolNode, ToolNodes, Tools } from "./pages/Tools.ts"
 import { Workflows } from "./pages/Workflows.ts"
 import { Yours } from "./pages/Yours.ts"
 import { DocsRoute } from "./routes.ts"
@@ -39,8 +39,11 @@ const sectionOf = DocsRoute.match({
   Errors: () => "reference",
   Commands: () => "reference",
   Layers: () => "reference",
+  Tools: () => "tools",
   ToolNodes: () => "tools",
   ToolNode: () => "tools",
+  Compare: () => "tools",
+  Picture: () => "tools",
   Design: () => "",
   NotFound: () => ""
 })
@@ -56,7 +59,7 @@ const subjectOf = (route: DocsRoute): string =>
 
 const sections = [
   { name: "workflows", title: "Workflows", href: () => DocsRoute.Workflows.href() },
-  { name: "tools", title: "Tools", href: () => DocsRoute.ToolNodes.href() },
+  { name: "tools", title: "Tools", href: () => DocsRoute.Tools.href() },
   { name: "guides", title: "Guides", href: () => DocsRoute.Guides.href() },
   { name: "reference", title: "Reference", href: () => DocsRoute.Reference.href() }
 ]
@@ -167,6 +170,7 @@ export const App = Html.component({
                 props: params,
                 fallback: loading(h, DocsRoute.print(route))
               }),
+            Tools: () => Tools(h, { key: DocsRoute.printPath(route), fallback: loading(h, DocsRoute.print(route)) }),
             ToolNodes: (asked) =>
               ToolNodes(h, {
                 key: DocsRoute.printPath(route),
@@ -176,6 +180,18 @@ export const App = Html.component({
             ToolNode: (asked) =>
               ToolNode(h, {
                 key: subjectOf(route),
+                props: { route: asked },
+                fallback: loading(h, DocsRoute.print(route))
+              }),
+            Compare: (asked) =>
+              Compare(h, {
+                key: DocsRoute.printPath(route),
+                props: { route: asked },
+                fallback: loading(h, DocsRoute.print(route))
+              }),
+            Picture: (asked) =>
+              Picture(h, {
+                key: DocsRoute.printPath(route),
                 props: { route: asked },
                 fallback: loading(h, DocsRoute.print(route))
               }),

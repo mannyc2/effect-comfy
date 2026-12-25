@@ -14,6 +14,7 @@ import { GetLacking } from "./comfy/Lacking.ts"
 import * as Reach from "./comfy/Reach.ts"
 import { Collection } from "./data/Collection.ts"
 import { PageMissing, Pages, reader } from "./data/Pages.ts"
+import { nodeSpecsLayer } from "./data/nodes.ts"
 import { engineLayer } from "./engine/Engine.ts"
 import { OpenExample } from "./open/examples.ts"
 import * as Inbox from "./open/Inbox.ts"
@@ -49,6 +50,7 @@ export default layerHttp(App, { routes: DocsRoute, document, budget: "10 seconds
       engineLayer,
       runnerLayer,
       GetLacking.layer,
+      nodeSpecsLayer,
       programsLayer,
       Layer.provideMerge(OpenExample.layer, Inbox.layer),
       Layer.provideMerge(Prepare.layer, Opener.layerNone)
