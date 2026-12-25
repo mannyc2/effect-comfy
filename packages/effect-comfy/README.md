@@ -42,7 +42,9 @@ program.pipe(Effect.provide(Comfy), NodeRuntime.runMain)
 `Run` streams a run's events and ends when the prompt does. Stopping the stream early, by
 interrupting it or taking fewer events, takes the prompt it queued off ComfyUI's queue or interrupts
 it; a prompt it found under the caller's `promptId` is left alone. `WatchPrompt` follows a prompt
-without owning it. To get the images:
+without owning it. A server that may stop before its runs end gives each one a `promptId` and
+`leaveOnStop: true`: its prompt then stays on ComfyUI, and `WatchPrompt` follows it again by that id.
+To get the images:
 
 ```ts
 const saveImages = Effect.gen(function* () {
@@ -162,7 +164,8 @@ const traced = comfy("Run", { workflow }).pipe(ComfyTrace.run({ workflow }))
 folder where `comfy run` keeps its own: settings and model names, timings, what was cached, and how it
 ended. Prompts and any other text that may not be a setting are hidden
 ([what is shown](https://github.com/mannyc2/effect-comfy/blob/main/docs/run-records.md)). Nothing is
-recorded without it, and a record that cannot be written changes nothing about the run. `RunRecords` reads
+recorded without it, and a record that cannot be written changes nothing about the run. To know a
+record's id before its run starts, make one with `RunRecorder.newId` and pass it as `id`. `RunRecords` reads
 the records, `RunDiff.compare` compares two, and `RunTimeline.trace` makes one into a timeline that
 [Perfetto](https://ui.perfetto.dev) opens, as `comfy trace` does:
 
@@ -832,6 +835,7 @@ Each promise a caller relies on, and the tests that check it. A row without a te
 | A workflow renumbered, or built with other ids, diffs as unchanged, and one value changed in it as that one change                                    | [ApiWorkflow.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/workflow/ApiWorkflow.test.ts)                                                                                                                                   |
 | An API workflow converts to the editor's format and back to itself, gallery templates included, or every problem is reported with how to fix it       | [FromApi.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/workflow/FromApi.test.ts), [RoundTrip.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/recorded/RoundTrip.test.ts)             |
 | A run reports the end of its prompt, and stopping it early interrupts or dequeues a prompt it queued, never one it found under its id                 | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts), [Properties.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/Properties.test.ts)                     |
+| With `leaveOnStop`, a run that stops leaves its prompt on ComfyUI, queued or running, and a pool sends it to no other backend                         | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts), [QueueOnce.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/pool/QueueOnce.test.ts)                  |
 | A validation report is read whatever a custom node puts in it, and a host drops every Python traceback from it                                        | [prompts.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/internal/prompts.test.ts), [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                  |
 | MCP tools return a declared failure as an error result (`isError`) carrying the whole error, not only its message                                     | [RpcMcp.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/mcp/RpcMcp.test.ts)                                                                                                                                                  |
 | A run still ends when its socket drops while the prompt finishes, and when the socket stays down                                                      | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                                                                                                                                            |

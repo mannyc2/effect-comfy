@@ -152,6 +152,9 @@ export interface Marker {
  * - `marker`: marks texts with the folder's key, which is made when there is
  *   none. When it cannot be kept, a key that is used once takes its place, and
  *   the marks can be compared with no other record's.
+ * - `claim`: takes an id for a record to be saved, and says whether it could:
+ *   not when there is a record with it, or someone took it before. Of several
+ *   that claim an id at once, one gets it.
  * - `save`: writes a record, over the one with the same id.
  * - `prune`: removes the oldest records beyond what the folder keeps.
  * - `recent`: the newest records, newest first.
@@ -167,6 +170,7 @@ export class RunRecords extends Context.Service<
   {
     readonly directory: Option.Option<string>
     readonly marker: Effect.Effect<Marker>
+    readonly claim: (id: RunRecord.RunId) => Effect.Effect<boolean, RecordsUnavailable>
     readonly save: (record: RunRecord.RunRecord) => Effect.Effect<void, RecordsUnavailable>
     readonly prune: Effect.Effect<void, RecordsUnavailable>
     readonly recent: (limit: number) => Effect.Effect<ReadonlyArray<Listed>, RecordsUnavailable>
@@ -324,10 +328,23 @@ const make = Effect.fnUntraced(function* (options: { readonly directory: Option.
 
   const fileOf = (at: string, id: RunRecord.RunId): string => path.join(at, `${id}${extension}`)
 
-  // None for a file that was pruned after it was listed. One that cannot be
-  // opened, as `sudo comfy run` can leave one, keeps nobody from the others.
+  // `wx` makes the file only when there is none, in one step. It is empty until
+  // the record is saved over it.
+  const claim = (at: string, id: RunRecord.RunId) =>
+    Effect.andThen(
+      makeFolder(at),
+      fs.writeFileString(fileOf(at, id), "", { flag: "wx", mode: 0o600 }).pipe(
+        Effect.as(true),
+        Effect.catchReason("PlatformError", "AlreadyExists", () => Effect.succeed(false))
+      )
+    )
+
+  // None for a file that was pruned after it was listed, or that only claims
+  // its id. One that cannot be opened, as `sudo comfy run` can leave one, keeps
+  // nobody from the others.
   const read = Effect.fnUntraced(function* (at: string, id: RunRecord.RunId) {
-    const text = yield* Effect.asSome(fs.readFileString(fileOf(at, id))).pipe(
+    const text = yield* fs.readFileString(fileOf(at, id)).pipe(
+      Effect.map((content) => Option.liftPredicate(content, (written) => String.isNonEmpty(written))),
       Effect.catchReason("PlatformError", "NotFound", () => Effect.succeedNone),
       Effect.result
     )
@@ -444,6 +461,7 @@ const make = Effect.fnUntraced(function* (options: { readonly directory: Option.
   return RunRecords.of({
     directory,
     marker: Effect.flatMap(key, (bytes) => markerOf(mac, bytes)),
+    claim: (id) => inFolder((at) => onDisk(claim(at, id))),
     save: (record) =>
       inFolder((at) =>
         Effect.flatMap(Effect.orDie(RunRecord.encode(record)), (text) =>

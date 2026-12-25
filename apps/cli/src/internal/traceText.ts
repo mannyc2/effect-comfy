@@ -216,7 +216,9 @@ const why = (record: Run, now: DateTime.DateTime): Lines => {
     Interrupted: ({ node }) => [
       node === undefined ? "Someone interrupted it." : `Someone interrupted it while ${nodeOf(record, node)} ran.`
     ],
-    Stopped: () => ["Its comfy was stopped, as Ctrl-C does, and took the prompt off ComfyUI."],
+    Stopped: () => [
+      "Whoever followed it stopped, as Ctrl-C does. That takes the prompt off ComfyUI, unless the run had leaveOnStop."
+    ],
     Refused: ({ error, problems }) => [
       ...Array.map(problems, (problem) => problemOf(problem)),
       ...(Array.isReadonlyArrayNonEmpty(problems) ? [] : [error])

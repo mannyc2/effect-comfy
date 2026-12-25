@@ -58,10 +58,10 @@
  * `promptId`, or got `Queued`), for a `Run` with that id to follow to its
  * end, and cancelled otherwise. Over the WebSocket, a call the client
  * interrupts (the stream taken from, or interrupted) cancels its prompt, as
- * in process. Over HTTP the host cannot tell a client's own stop from a
- * dropped connection or a proxy's timeout, so a call the client interrupts
- * leaves its prompt by the same rule; stop such a prompt with `Interrupt` or
- * `CancelQueued`.
+ * in process, unless it has `leaveOnStop`. Over HTTP the host cannot tell a
+ * client's own stop from a dropped connection or a proxy's timeout, so a call
+ * the client interrupts leaves its prompt by the same rule; stop such a prompt
+ * with `Interrupt` or `CancelQueued`.
  *
  * ```ts
  * const Host = ComfyHost.layer({ token }).pipe(

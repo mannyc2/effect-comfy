@@ -26,7 +26,17 @@ import { FakeComfy, Samples } from "../../src/testing/index.ts"
 import { Template } from "../../src/workflow/index.ts"
 import { FakeComfyNode } from "../FakeComfyNode.ts"
 import { promptId, reported, turn } from "../reported.ts"
-import { asTimePasses, directory, endOf, environment, Folder, provideNew, recordOf, recordWhen } from "./recording.ts"
+import {
+  asTimePasses,
+  directory,
+  endOf,
+  environment,
+  Folder,
+  provideNew,
+  recordOf,
+  recordWhen,
+  texts
+} from "./recording.ts"
 
 const { RunEvent } = ComfySchema
 
@@ -178,6 +188,21 @@ layer(Folder, { buildPerTest: true })("record", (it) => {
       assert.isUndefined(record.promptId)
       assert.isUndefined(record.queued)
       yield* Fiber.interrupt(running)
+    })
+  )
+
+  it.effect("writes under the id it is given, but not over the record of another run", () =>
+    Effect.gen(function* () {
+      const id = yield* RunRecorder.newId
+      const first = yield* recordOf(Stream.make(queued, started), { id })
+      assert.strictEqual(first.id, id)
+      const before = yield* texts
+      assert.lengthOf(before, 1)
+
+      const events = [queued, started, succeeded]
+      const seen = yield* Stream.runCollect(RunRecorder.record(Stream.fromIterable(events), { id }))
+      assert.deepStrictEqual(seen, events)
+      assert.deepStrictEqual(yield* texts, before)
     })
   )
 

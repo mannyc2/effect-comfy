@@ -22,7 +22,8 @@
  * away, the server interrupts that fiber (Node's `NodeHttpServer` does, when
  * the connection closes before the response ends), and a `Run` stream
  * stopped early takes its prompt off ComfyUI's queue or interrupts it. So a
- * browser that closes the page stops the run it started.
+ * browser that closes the page stops the run it started, unless the run has
+ * `leaveOnStop`.
  *
  * A browser's `EventSource` opens the URL again when a response ends, which
  * for a route that starts a run starts another: close it on `Succeeded`, on
@@ -219,8 +220,9 @@ const respond = <A, R>(
  * stream: one event per `RunEvent`, named by its tag, ending with
  * `Succeeded` or, when the stream fails, with an `error` event. The stream
  * runs once the server writes the response, with the context of the
- * effect, and the client going away interrupts it, which cancels the run.
- * Dies with `ComfyConnection.InvalidOption` for a `keepAlive` it cannot take.
+ * effect, and the client going away interrupts it, which cancels a run
+ * without `leaveOnStop`. Dies with `ComfyConnection.InvalidOption` for a
+ * `keepAlive` it cannot take.
  *
  * **Example** (The events a run sends)
  *
@@ -258,8 +260,8 @@ export const fromEvents = <R>(
  * each an event named `state`. `PromptState.fold` folds a run's
  * `RunFailed` and `RunInterrupted` into its last snapshot, so a run ends
  * with a `state` whose `status` is `succeeded`, `failed` or `interrupted`;
- * any other failure sends an `error` event. As with `fromEvents`, the
- * client going away cancels the run.
+ * any other failure sends an `error` event. The client going away does what
+ * it does with `fromEvents`.
  *
  * **Example** (A run's snapshots, the way a page shows them)
  *

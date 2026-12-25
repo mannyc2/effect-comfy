@@ -37,7 +37,8 @@
  * - A stream that failed because ComfyUI stopped answering, or stopped
  *   because its caller went away (`CallerGone`), leaves its prompt on the
  *   server when the caller can find it again: by the caller's own id, or the
- *   id `Queued` reported. A `run` with that id follows it to its end.
+ *   id `Queued` reported. A `run` with that id follows it to its end. With
+ *   `leaveOnStop`, so does a stream that stopped for any other reason.
  * - Otherwise the prompt is cancelled, so none is left that nobody can find.
  *
  * A prompt `watch` follows is left alone.
@@ -118,6 +119,7 @@ export interface Queueing {
 /**
  * A workflow to queue and follow; `previews` asks for live preview images, and
  * `withWorkflow` for the workflow in the `Queued` event, when this run queues it.
+ * `leaveOnStop` leaves a prompt the caller can find on ComfyUI when the stream stops.
  * `prompt` runs only when the workflow is to be queued, not when ComfyUI
  * already has the caller's prompt id, so a retry uploads no file again.
  */
@@ -125,6 +127,7 @@ export interface Running<E> extends Omit<Queueing, "workflow" | "extraData"> {
   readonly prompt: Effect.Effect<Pick<Queueing, "workflow" | "extraData">, E>
   readonly previews?: boolean | undefined
   readonly withWorkflow?: boolean | undefined
+  readonly leaveOnStop?: boolean | undefined
 }
 
 /** How following a prompt can fail. */
@@ -580,8 +583,8 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
             }
           })
           const stop = Effect.fnUntraced(function* (exit: Exit.Exit<unknown, unknown>) {
-            const gone = Exit.isFailure(exit) && callerGone(exit.cause)
-            if ((yield* Ref.get(cancels)) && !(gone && (yield* Ref.get(findable)))) {
+            const leaves = running.leaveOnStop === true || (Exit.isFailure(exit) && callerGone(exit.cause))
+            if ((yield* Ref.get(cancels)) && !(leaves && (yield* Ref.get(findable)))) {
               yield* cancel(promptId)
             }
           })

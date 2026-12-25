@@ -43,6 +43,10 @@ import { RunRecords } from "./RunRecords.ts"
  *   backend of the host that the run is pinned to.
  * - `comfy`: the client that runs it, to ask ComfyUI for its version and
  *   devices while the run goes on.
+ * - `id`: the id of the record, from `newId`, to know it before the run starts.
+ *   When there is a record with that id already, it stays as it is, this run
+ *   leaves none, and Effect's log warns of it. So each run needs an id of its
+ *   own, also one that is started again or followed on with `WatchPrompt`.
  *
  * @since 0.0.7
  * @category models
@@ -53,6 +57,7 @@ export interface Options {
   readonly url?: string | undefined
   readonly backend?: string | undefined
   readonly comfy?: ComfyClient["Service"] | undefined
+  readonly id?: RunRecord.RunId | undefined
 }
 
 // What a write of the record is made from.
@@ -91,12 +96,22 @@ const describeServer = Effect.fnUntraced(function* (
   yield* Effect.all([Effect.ignore(stats), Effect.ignore(boot)], { concurrency: 2, discard: true })
 })
 
-const newId = Effect.fnUntraced(function* (startedAt: DateTime.Utc) {
+const idAt = Effect.fnUntraced(function* (startedAt: DateTime.Utc) {
   const random = yield* secureRandom
   const digits = Hex.encode(yield* random.randomBytes(3))
   const [day, time = ""] = String.split(DateTime.formatIso(startedAt), "T")
   return RunRecord.RunId.make(`${String.replace(day, /\D/g, "")}-${String.replace(time, /\D/g, "")}-${digits}`)
 })
+
+/**
+ * A new id for a record, as `record` makes one for a run that is given none:
+ * the time now and random digits. Records are listed by the time in their ids,
+ * so make it right before the run it is for.
+ *
+ * @since 0.0.8
+ * @category recording
+ */
+export const newId: Effect.Effect<RunRecord.RunId> = Effect.flatMap(DateTime.now, (now) => idAt(now))
 
 const secondMs = 1_000
 
@@ -111,7 +126,7 @@ const keepWriting = Effect.fnUntraced(function* (
   { now, state }: Pick<Recording, "now" | "state">
 ) {
   const records = yield* RunRecords
-  const id = yield* newId(startedAt)
+  const id = options.id ?? (yield* idAt(startedAt))
   const { id: key, mark } = yield* records.marker
   const { backend, source, url } = options
   const address = url === undefined ? undefined : Hiding.address(url)
@@ -155,6 +170,11 @@ const keepWriting = Effect.fnUntraced(function* (
       times: RunRecord.heartbeatMs / secondMs - 1
     })
 
+  // An id made here is new, but one it was given may be another record's.
+  if (options.id !== undefined && !(yield* records.claim(id))) {
+    yield* Effect.logWarning(`A run is not recorded: another record has its id, ${id}`)
+    return
+  }
   let current = yield* Ref.get(state)
   yield* write(current)
   const pruning = yield* Effect.forkChild(

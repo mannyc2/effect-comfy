@@ -3,7 +3,21 @@
 // `QueuePrompt` and `Run`, which the pool dispatches in code of their own.
 import { NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Cause, Context, Deferred, Effect, Exit, Fiber, Layer, MutableRef, Option, Record, Stream } from "effect"
+import {
+  Array,
+  Cause,
+  Context,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  MutableRef,
+  Option,
+  Queue,
+  Record,
+  Stream
+} from "effect"
 import { FetchHttpClient, HttpClient, HttpClientError, type HttpClientRequest, HttpClientResponse } from "effect/http"
 import { CircuitBreaker } from "effect/persistence"
 import { TestClock } from "effect/testing"
@@ -110,6 +124,7 @@ const poolOf = (network: (sent: Sent, answer: Answer) => Answer) =>
     return {
       pool: Context.get(context, ComfyPool.PoolClient),
       backends,
+      fakes: [first.fake, second.fake],
       /** How many prompts each backend was sent. */
       queuedOn: Effect.all({ "gpu-0": timesQueued(first.fake), "gpu-1": timesQueued(second.fake) }),
       /** How many of the pool's writes hold a slot on each backend. */
@@ -168,6 +183,48 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool queueing a prompt once",
         yield* send(pool)
         assert.deepStrictEqual(yield* queuedOn, onlyOnGpu0, "the retry finds the prompt gpu-0 took")
       })
+  )
+
+  it.effect.each([
+    { place: "queued", classType: "Waits", seen: 1 },
+    { place: "running", classType: "Busy", seen: 2 }
+  ])("Run with leaveOnStop leaves a $place prompt on its backend, where a watch finds it", ({ classType, seen }) =>
+    Effect.gen(function* () {
+      const { fakes, pool, queuedOn } = yield* poolOf((_, answer) => answer)
+      const run = pool("Run", {
+        workflow: { "1": { class_type: classType, inputs: {} } },
+        promptId,
+        leaveOnStop: true
+      })
+      yield* Stream.runDrain(Stream.take(run, seen))
+      const watch = yield* Stream.toQueue(pool("WatchPrompt", { promptId }), { capacity: "unbounded" })
+      yield* Queue.take(watch)
+      yield* Effect.forEach(fakes, (fake) => fake.release, { discard: true })
+      const last = Array.last(yield* Queue.collect(watch))
+      assert.isTrue(Option.exists(last, (event) => ComfySchema.RunEvent.guards.Succeeded(event)))
+      assert.deepStrictEqual(yield* queuedOn, { "gpu-0": 1, "gpu-1": 0 })
+      for (const path of ["/queue", "/interrupt"]) {
+        assert.deepStrictEqual(yield* Effect.forEach(fakes, (fake) => fake.posted(path)), [[], []])
+      }
+    })
+  )
+
+  it.effect("Run with leaveOnStop that stops as it posts its prompt sends it to no other backend", () =>
+    Effect.gen(function* () {
+      const taken = yield* Deferred.make<void>()
+      const { pool, queuedOn } = yield* poolOf((sent, answer) =>
+        isQueue(sent)
+          ? Effect.andThen(answer, Effect.andThen(Deferred.succeed(taken, undefined), Effect.never))
+          : answer
+      )
+      const run = pool("Run", { workflow: Samples.txt2img, promptId, leaveOnStop: true })
+      const running = yield* Effect.forkChild(Stream.runDrain(run))
+      yield* Deferred.await(taken)
+      yield* Fiber.interrupt(running)
+      yield* Stream.runDrain(pool("WatchPrompt", { promptId }))
+      yield* Stream.runDrain(run)
+      assert.deepStrictEqual(yield* queuedOn, { "gpu-0": 1, "gpu-1": 0 })
+    })
   )
 
   // When a class's definition fails, ComfyUI answers 500 about it, and leaves it out of the list of all classes.

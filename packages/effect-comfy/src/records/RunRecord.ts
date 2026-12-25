@@ -162,7 +162,7 @@ export type Problem = typeof Problem.Type
  *   multiplied (77x768 and 1024x320)`), and hidden when there is none.
  * - `Interrupted`: someone interrupted the prompt.
  * - `Stopped`: whoever followed the run stopped, as Ctrl-C does, which takes
- *   the prompt off ComfyUI too.
+ *   the prompt off ComfyUI too, unless the run had `leaveOnStop`.
  * - `Refused`: it was never queued, for its `problems`.
  * - `Broken`: contact with ComfyUI was lost, or something else than the
  *   workflow went wrong. How the prompt ended is not known when it had been

@@ -1127,6 +1127,20 @@ const cuttable = Effect.gen(function* () {
   }
 })
 
+// A client of the fake that the test closes, over a network that does with each
+// request what `http` says. Closing it waits for the calls it still has, and so
+// for whatever a call that was stopped cancels.
+const closable = Effect.fnUntraced(function* (http: Network["http"] = "passes") {
+  const { baseUrl } = yield* ComfyConnection.ComfyConnection
+  const gated = gate(yield* HttpClient.HttpClient, () => http, MutableRef.make<ReadonlyArray<string>>([]))
+  const scope = yield* Scope.fork(yield* Effect.scope)
+  const context = yield* Layer.buildWithScope(
+    ComfyClient.layer({ baseUrl }).pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, gated))),
+    scope
+  )
+  return { comfy: Context.get(context, ComfyClient.ComfyClient), close: Scope.close(scope, Exit.void) }
+})
+
 // Waits for an event the subscription has, or will have, that matches.
 const waitFor = (
   subscription: PubSub.Subscription<ComfyEvents.ServerEvent>,
@@ -1141,6 +1155,26 @@ const postedIds = Effect.flatMap(posted("/prompt"), (bodies) =>
     Effect.map(Effect.orDie(Schema.decodeUnknownEffect(PostedId)(body)), (decoded) => decoded.prompt_id)
   )
 )
+
+// Checks that ComfyUI still has the prompt of a run that stopped, that `comfy`
+// can follow it to its end, and that nothing cancelled it or posted it again.
+const followsToItsEnd = Effect.fnUntraced(function* (
+  comfy: ComfyClient.ComfyClient["Service"],
+  promptId: ComfySchema.PromptId
+) {
+  const { release } = yield* FakeComfy.Fake
+  const watch = yield* inBackground(comfy("WatchPrompt", { promptId }))
+  const found = yield* Queue.take(watch)
+  yield* release
+  const rest = yield* Queue.collect(watch)
+  assert.strictEqual(tags([found, ...rest]).at(-1), "Succeeded")
+  assert.lengthOf(
+    Array.filter(yield* postedIds, (id) => id === promptId),
+    1
+  )
+  assert.deepStrictEqual(yield* posted("/queue"), [])
+  assert.deepStrictEqual(yield* posted("/interrupt"), [])
+})
 
 describeDecode()
 
@@ -1573,6 +1607,86 @@ layer(Env, { buildPerTest: true })("Run", (it) => {
       yield* Stream.runDrain(comfy("Run", { workflow: workflow("KSampler") }))
       assert.deepStrictEqual(yield* comfy("GetHistory", { promptId }), [])
       assert.deepStrictEqual(yield* posted("/interrupt"), [])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect.each([
+    { place: "queued", classType: "Waits", seen: ["Queued"], stopped: "reader" },
+    { place: "running", classType: "Busy", seen: ["Queued", "Started"], stopped: "reader" },
+    { place: "queued", classType: "Waits", seen: ["Queued"], stopped: "client" },
+    { place: "running", classType: "Busy", seen: ["Queued", "Started"], stopped: "client" }
+  ])(
+    "leaves its $place prompt with leaveOnStop when its $stopped stops, for a watch to follow",
+    ({ classType, seen, stopped }) =>
+      Effect.gen(function* () {
+        const { close, comfy } = yield* closable()
+        const promptId = yield* ComfySchema.randomPromptId
+        const reader = yield* Scope.fork(yield* Effect.scope)
+        const run = comfy("Run", { workflow: workflow(classType), promptId, leaveOnStop: true })
+        const events = yield* Scope.provide(inBackground(run), reader)
+        assert.deepStrictEqual(tags(yield* Queue.takeN(events, seen.length)), seen)
+        if (stopped === "reader") {
+          yield* Scope.close(reader, Exit.void)
+        }
+        yield* close
+        yield* followsToItsEnd(yield* client, promptId)
+      }).pipe(Effect.scoped)
+  )
+
+  it.effect("cancels its prompt when it stops with leaveOnStop false", () =>
+    Effect.gen(function* () {
+      const { close, comfy } = yield* closable()
+      const promptId = yield* ComfySchema.randomPromptId
+      const run = comfy("Run", { workflow: workflow("Waits"), promptId, leaveOnStop: false })
+      yield* Stream.runDrain(Stream.take(run, 1))
+      yield* close
+      assert.deepStrictEqual(yield* posted("/queue"), [{ delete: [promptId] }])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect.each([
+    { moment: "looks its id up", method: "GET", path: "/queue" },
+    { moment: "posts it", method: "POST", path: "/prompt" }
+  ])("posts nothing later when it stops with leaveOnStop as it $moment", ({ method, path }) =>
+    Effect.gen(function* () {
+      const reached = yield* Deferred.make<void>()
+      const { close, comfy } = yield* closable((request) =>
+        request.method === method && request.path === path
+          ? { passesAfter: Effect.andThen(Deferred.succeed(reached, undefined), Effect.never) }
+          : "passes"
+      )
+      const promptId = yield* ComfySchema.randomPromptId
+      const run = comfy("Run", { workflow: workflow("KSampler"), promptId, leaveOnStop: true })
+      const running = yield* Effect.forkScoped(Stream.runDrain(run))
+      yield* Deferred.await(reached)
+      yield* Fiber.interrupt(running)
+      yield* close
+      assert.deepStrictEqual(yield* postedIds, [])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect.each([
+    { what: "leaves a prompt whose id the caller gave", given: true },
+    { what: "cancels a prompt whose id nobody has", given: false }
+  ])("$what when it stops with leaveOnStop before the answer to its post", ({ given }) =>
+    Effect.gen(function* () {
+      const reached = yield* Deferred.make<void>()
+      const { close, comfy } = yield* closable(({ method, path }) =>
+        method === "POST" && path === "/prompt"
+          ? { answersAfter: Effect.andThen(Deferred.succeed(reached, undefined), Effect.never) }
+          : "passes"
+      )
+      const promptId = given ? yield* ComfySchema.randomPromptId : undefined
+      const run = comfy("Run", { workflow: workflow("Waits"), promptId, leaveOnStop: true })
+      const running = yield* Effect.forkScoped(Stream.runDrain(run))
+      yield* Deferred.await(reached)
+      yield* Fiber.interrupt(running)
+      yield* close
+      if (promptId === undefined) {
+        assert.deepStrictEqual(yield* posted("/queue"), [{ delete: yield* postedIds }])
+      } else {
+        yield* followsToItsEnd(yield* client, promptId)
+      }
     }).pipe(Effect.scoped)
   )
 
@@ -2707,6 +2821,21 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect.each([
+    { place: "queued", classType: "Waits", seen: ["Queued"] },
+    { place: "running", classType: "Busy", seen: ["Queued", "Started"] }
+  ])("leaves the $place prompt of a run with leaveOnStop that its caller stops", ({ classType, seen }) =>
+    Effect.gen(function* () {
+      const comfy = yield* remote(FakeComfy.token)
+      const promptId = yield* ComfySchema.randomPromptId
+      const run = comfy("Run", { workflow: workflow(classType), promptId, leaveOnStop: true })
+      assert.deepStrictEqual(tags(yield* Stream.runCollect(Stream.take(run, seen.length))), seen)
+      // It goes through the socket after the stop, so the host has stopped the run once it answers.
+      yield* comfy("GetSystemStats")
+      yield* followsToItsEnd(yield* directClient, promptId)
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("keeps a call that dies from ending the caller's other calls", () =>
     Effect.gen(function* () {
       const { baseUrl } = yield* ComfyConnection.ComfyConnection
@@ -3299,6 +3428,20 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
       const updated = yield* comfy("DescribeTemplate", { source: inline(editorWithAddedNode(["hi", 3])) })
       assert.isTrue(Array.some(updated.parameters, (parameter) => parameter.address === "1.count"))
       assert.deepStrictEqual(MutableRef.get(fetched), ["AddedNode"])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("leaves its prompt on ComfyUI when it stops with leaveOnStop, as Run does", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      // What is queued after this prompt waits with it.
+      yield* comfy("QueuePrompt", { workflow: workflow("Waits") })
+      const caller = yield* closable()
+      const promptId = yield* ComfySchema.randomPromptId
+      const run = caller.comfy("RunTemplate", { source: inline(txt2img), promptId, leaveOnStop: true })
+      yield* Stream.runDrain(Stream.take(run, 1))
+      yield* caller.close
+      yield* followsToItsEnd(comfy, promptId)
     }).pipe(Effect.scoped)
   )
 

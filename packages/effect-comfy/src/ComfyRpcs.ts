@@ -943,6 +943,10 @@ const queueing = {
       "A lowercase UUID to run the workflow under; one is generated when it is left out. When ComfyUI already has a prompt with this id, as on a retry, that prompt is followed instead of queued again: a queued or running one to its end, a finished one to how it ended. One that was interrupted is queued again under this id; one that failed fails again, so run it again with a new id"
   }),
   previews: Schema.optional(Schema.Boolean).annotate({ description: "Also send live preview images" }),
+  leaveOnStop: Schema.optional(Schema.Boolean).annotate({
+    description:
+      "When this call stops before the prompt ends, leave the prompt on ComfyUI, queued or running, for WatchPrompt to follow by its id. Give a promptId with it: a prompt whose id was not reported yet is cancelled all the same"
+  }),
   ...promptOptions
 }
 
@@ -968,6 +972,15 @@ const queueing = {
  * (another client took it off, or ComfyUI restarted) fails the stream with
  * `PromptNotFound`.
  *
+ * With `leaveOnStop` a stream that stops, for whatever reason, leaves its
+ * prompt on ComfyUI, queued or running, and `WatchPrompt` follows it from
+ * there by its id. Give such a call a `promptId`: until `Queued` has reported
+ * the id, a prompt without one is cancelled, since nobody could find it. A
+ * stream that stops before it posts the prompt posts nothing later. When it
+ * stops as it posts it, ComfyUI may have the prompt or not, and `WatchPrompt`
+ * fails with `PromptNotFound` when it does not. Through a `ComfyHost`, the
+ * prompt may still be posted until the stop has reached the host.
+ *
  * @since 0.0.0
  * @category rpcs
  */
@@ -985,7 +998,7 @@ export const Run = Rpc.make("Run", {
 })
   .annotate(
     OpenRpc.Description,
-    "Queue a workflow and follow it to the end: its progress, then every node's output. Pass the same promptId when retrying, so the workflow is queued at most once. Stopping early cancels a prompt this call queued, never one it found under its promptId."
+    "Queue a workflow and follow it to the end: its progress, then every node's output. Pass the same promptId when retrying, so the workflow is queued at most once. Stopping early cancels a prompt this call queued, unless leaveOnStop is true, and never one it found under its promptId."
   )
   .annotate(Tool.Destructive, false)
 

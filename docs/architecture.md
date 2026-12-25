@@ -262,15 +262,17 @@ How the handlers do it:
   the caller's id (another client's, or an earlier `Run`'s) is never cancelled, nor is anything
   while it is still looking the id up. A stream that failed because ComfyUI stopped answering
   leaves its prompt on the server only when the caller can find it again, by the caller's own id
-  or the id `Queued` reported: a `Run` with that id follows it to its end. Otherwise the prompt is
-  cancelled, so none is left that nobody can find. `WatchPrompt` leaves the prompt alone.
+  or the id `Queued` reported: a `Run` with that id follows it to its end. With `leaveOnStop` the same
+  holds for a stream that stops for any other reason, so a server can stop while the prompts it
+  follows go on. Otherwise the prompt is cancelled, so none is left that nobody can find.
+  `WatchPrompt` leaves the prompt alone.
 - Served by a `ComfyHost`, a `Run` whose caller's connection drops, or that the host stops as it
   shuts down, is treated as one whose ComfyUI stopped answering: its prompt is left when the
   caller can find it again, and cancelled otherwise. `RpcServer` interrupts the request fiber in
   each case, and marks only an interrupt the client sent (the caller stopped its stream) with
   `RpcSchema.ClientAbort`, which cancels as in process. The host provides that test to the
   handlers as a reference (`CallerGone`); in process nothing tells the two apart, so every
-  interrupt cancels.
+  interrupt cancels without `leaveOnStop`.
 - ComfyUI sends a prompt's events only to the socket whose client id queued it, so `Run` sends the
   connection's client id with `POST /prompt`. It subscribes and drops stale events _before_ the
   POST, so no event of the new prompt is lost and none of an older one is mistaken for it.
@@ -752,9 +754,9 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   frames. A `: keepalive` comment goes out every 15 seconds (`keepAlive`), and `x-accel-buffering: no`
   asks nginx not to buffer. The stream runs in the request's fiber with the handler's context (its
   services and span), so a client that goes away, which makes `NodeHttpServer` interrupt that fiber,
-  stops the run: its prompt is taken off the queue or interrupted. As a `ComfyHost` does, the events
-  carry no ComfyUI error body and no Python traceback. `test/RunSse.test.ts` serves it on Node's server
-  over `FakeComfy` and reads it with the HTTP client.
+  stops the run: without `leaveOnStop`, its prompt is taken off the queue or interrupted. As a
+  `ComfyHost` does, the events carry no ComfyUI error body and no Python traceback.
+  `test/RunSse.test.ts` serves it on Node's server over `FakeComfy` and reads it with the HTTP client.
 - `src/ComfyLifecycle.ts`: a ComfyUI that starts and stops with its machine. `waitUntilReady` asks for
   `GET /object_info` at once, then every `interval`, until ComfyUI answers with the node classes given,
   for at most `timeout` (then `NotReady`, with the last check's error or the classes the answer

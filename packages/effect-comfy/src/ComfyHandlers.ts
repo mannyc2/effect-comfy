@@ -18,7 +18,8 @@
  * a `ComfyRequestError` once ComfyUI has not answered for the connection's
  * `unreachableAfter`; a `Run` then leaves its prompt on the server when the
  * caller can find it again, as it does when served by a `ComfyHost` whose
- * caller's connection drops. A `Run` cancels only a prompt it queued.
+ * caller's connection drops, and whenever it stops with `leaveOnStop`. A `Run`
+ * cancels only a prompt it queued.
  *
  * Effect's `RpcServer` opens a span for each call, named after the procedure
  * (`Run`), and the handlers add to it what a trace reader needs and nothing

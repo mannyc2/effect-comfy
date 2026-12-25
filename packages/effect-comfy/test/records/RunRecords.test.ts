@@ -125,6 +125,22 @@ layer(Folder, { buildPerTest: true })("the records of a folder", (it) => {
     })
   )
 
+  it.effect("gives an id to one of those that claim it at once, and to nobody when it has a record", () =>
+    Effect.gen(function* () {
+      const { claim, save } = yield* RunRecords.RunRecords
+      const claims = yield* Effect.forEach(Array.range(1, 10), () => claim(idAt(1)), { concurrency: 10 })
+      assert.deepStrictEqual(
+        Array.filter(claims, (got) => got),
+        [true]
+      )
+      // There is nothing to read until its record is saved.
+      assert.deepStrictEqual(yield* ids, [])
+      yield* save(recordAt(idAt(1)))
+      assert.deepStrictEqual(yield* ids, [idAt(1)])
+      assert.isFalse(yield* claim(idAt(1)))
+    })
+  )
+
   it.effect("uses the key that another run makes at the same time", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem

@@ -83,6 +83,10 @@ seconds while nothing does, and at the end. So a run that hangs, or whose `comfy
 record that says how far it got. When a record without an outcome was last written more than 20 seconds
 ago, the run counts as `lost`: nobody follows it any more, and what became of the prompt is unknown.
 
+A program that has to know a record's id before the run starts makes one with `RunRecorder.newId` and gives
+it to `record` as `id`. A record that has the id already is never written over: the run then leaves none,
+and Effect's log says so as a warning.
+
 Recording can't fail a run, change what it prints or change its exit code. A record that can't be written is
 skipped, and Effect's log says why at the debug level. The end of a run waits at most a quarter of a second
 for ComfyUI to say what it is, and at most a second for the last write. One case is left: when the folder is
