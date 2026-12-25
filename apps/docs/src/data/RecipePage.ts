@@ -9,8 +9,6 @@ import { Opened } from "./Opened.ts"
 export const Take = Schema.Struct({
   node: Schema.String,
   seconds: Schema.Finite,
-  /** Seconds more to read its files, when they are not in memory. */
-  load: Schema.optionalKey(Schema.Finite),
   steps: Schema.optionalKey(Schema.Int)
 })
 export type Take = typeof Take.Type
@@ -21,7 +19,11 @@ export const ModelFile = Schema.Struct({
   /** The folder of ComfyUI's `models` that it goes in. */
   folder: Schema.String,
   /** Where the workflow says to get it. */
-  url: Schema.optionalKey(Schema.String)
+  url: Schema.optionalKey(Schema.String),
+  /** How large it is, if the place that it is downloaded from says so. */
+  bytes: Schema.optionalKey(Schema.Int),
+  /** `bytes` is only a guess, from another file of its family. */
+  isGuess: Schema.optionalKey(Schema.Literal(true))
 })
 export type ModelFile = typeof ModelFile.Type
 

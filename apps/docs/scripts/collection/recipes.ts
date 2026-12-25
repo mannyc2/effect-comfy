@@ -1,6 +1,7 @@
 /** The collection: a recipe for each workflow, what is like it, and what its settings are set to elsewhere. */
 import { Array, Effect, Option, Record, Schema } from "effect"
 import type { Neighbor, Recipe } from "../../src/data/Collection.ts"
+import type { ModelFile } from "../../src/data/RecipePage.ts"
 import { costsOf } from "./costs.ts"
 import { places } from "./places.ts"
 import { changesBetween } from "../../src/describe/differences.ts"
@@ -10,7 +11,7 @@ import { modelsOf } from "../../src/describe/models.ts"
 import { partsOf } from "../../src/describe/parts.ts"
 import { settingsOf } from "../../src/estimate/settings.ts"
 import { picturesOf } from "./pictures.ts"
-import { sizeOf } from "./sizes.ts"
+import { allOf, sized, sizesOf } from "./sizes.ts"
 import type { Source } from "./sources.ts"
 import { usageIn } from "./usage.ts"
 
@@ -23,21 +24,25 @@ class SizeUnknown extends Schema.TaggedError<SizeUnknown, { readonly brand: uniq
 export interface Entry {
   readonly source: Source
   readonly recipe: Recipe
+  readonly models: ReadonlyArray<ModelFile>
   /** The files that show it, `/collection/<id>.webp` and those beside it. */
   readonly pictures: Effect.Success<ReturnType<typeof picturesOf>>
   readonly near: ReadonlyArray<Neighbor>
 }
 
 export const recipes = Effect.fnUntraced(function* (sources: ReadonlyArray<Source>) {
-  const sizes = Record.fromEntries(Array.flatMap(sources, (source) => Record.toEntries(source.sizes)))
+  const sizes = yield* sizesOf(Array.flatMap(sources, ({ editor, workflow }) => modelsOf(workflow, editor)))
   const described = yield* Effect.forEach(
     sources,
     Effect.fnUntraced(function* ({ bytes, editor, family, id, task, workflow }) {
-      const models = modelsOf(workflow, editor)
+      const read = sized(modelsOf(workflow, editor), sizes)
+      // Where nothing says how large a file is, `bytes` does, if it is the only one.
+      const models =
+        read.length === 1 ? Array.map(read, (file) => ({ ...Record.getSomes({ bytes }), ...file })) : read
       return {
         models,
         bytes: yield* Effect.mapError(
-          Effect.fromOption(Option.orElse(sizeOf(models, sizes), () => bytes)),
+          Effect.fromOption(Option.orElse(allOf(models), () => bytes)),
           () => new SizeUnknown({ id, files: Array.map(models, ({ file }) => file) })
         ),
         parts: partsOf(workflow),
@@ -104,7 +109,7 @@ export const recipes = Effect.fnUntraced(function* (sources: ReadonlyArray<Sourc
             )
         )
       )
-      const entry: Entry = { source, recipe, pictures, near: others }
+      const entry: Entry = { source, recipe, models: about.models, pictures, near: others }
       return entry
     }),
     { concurrency: 8 }

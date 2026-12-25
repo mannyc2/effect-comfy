@@ -83,7 +83,7 @@ const Answer = <M>(h: Html.H<M>, { fit, recipe }: Timed) =>
         ButtonLink(h, { href: recipeHref(recipe.id) }).children("Open"),
         h.p.children(
           `Done in ${spoken(fit.seconds)}, with ${Math.round(recipe.cost.memory)} GB of memory. `,
-          fit.squeezed ? "A part of the model has no room on your card, which slows it down. " : "",
+          fit.how === "slow" ? "A part of the model has no room on your card, which slows it down. " : "",
           `Preferred ${Math.round(recipe.cost.preferred * 10)} times in 10.`
         )
       )
@@ -124,7 +124,7 @@ const Own = <M>(h: Html.H<M>, { card, fit }: Pin, than: Timed) => {
         h.span.children(
           "Yours, ",
           h.strong(card.recipe.title),
-          fit.fits
+          fit.how !== "no"
             ? `, is ${apart < 0.5 ? "as quick" : `${spoken(apart)} ${fit.seconds < than.fit.seconds ? "quicker" : "slower"}`}.`
             : ", has no room on this card."
         )
@@ -144,7 +144,7 @@ const against = (votes: number, title: string): string =>
 const bestOfEach = lastOf((field: Field, seconds: number) =>
   Array.map(tasks, (task) => ({
     task,
-    best: answerOf(frontOf(Array.filter(field.spots, ({ fit, recipe }) => fit.fits && recipe.task === task)), seconds)
+    best: answerOf(frontOf(Array.filter(field.spots, ({ fit, recipe }) => fit.how !== "no" && recipe.task === task)), seconds)
   }))
 )
 

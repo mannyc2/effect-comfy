@@ -6,7 +6,7 @@ import type { Doc } from "../data/Doc.ts"
 import { lastOf } from "../data/lastOf.ts"
 import type { RecipePage, Take } from "../data/RecipePage.ts"
 import { type Changes, changed } from "../engine/changes.ts"
-import { costWith } from "../estimate/cost.ts"
+import { costOf as costFor } from "../estimate/cost.ts"
 import { settingsOf } from "../estimate/settings.ts"
 import { takesOf } from "../estimate/takes.ts"
 
@@ -24,14 +24,14 @@ export const workflowOf = lastOf(({ code }: Doc): ApiWorkflow.Nodes =>
   Option.getOrElse(fromJson(code.json.source), () => ({}))
 )
 
-const priced = ({ doc, recipe }: RecipePage, changes: Changes) => {
+const priced = ({ doc, models, recipe }: RecipePage, changes: Changes) => {
   const own = workflowOf(doc)
   const workflow = changed(own, changes)
-  const settings = settingsOf(workflow)
+  const { cost, family, task } = recipe
   return {
     workflow,
-    settings,
-    cost: workflow === own ? recipe.cost : costWith(recipe.cost, recipe.task, settingsOf(own), settings)
+    settings: settingsOf(workflow),
+    cost: workflow === own ? cost : costFor({ workflow, models, family, task, preferred: cost.preferred, like: cost })
   }
 }
 

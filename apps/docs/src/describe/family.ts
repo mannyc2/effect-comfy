@@ -100,7 +100,8 @@ export const completed = (models: ReadonlyArray<ModelFile>, known: KnownFiles): 
   Array.map(models, (model) =>
     Option.match(Record.get(known, baseOf(model.file)), {
       onNone: () => model,
-      onSome: ({ folder, url }) => ({
+      onSome: ({ bytes, folder, url }) => ({
+        ...(bytes !== undefined && { bytes }),
         ...model,
         folder: model.folder === "" ? folder : model.folder,
         ...((model.url ?? url) !== undefined && { url: model.url ?? url })

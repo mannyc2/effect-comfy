@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { Array } from "effect"
 import type { Card } from "../../src/data/Opened.ts"
 import { readable } from "../../src/open/Shelf.ts"
+import { cost } from "../estimate/costs.ts"
 
 const card: Card = {
   id: "0a1b2c3d4e5f",
@@ -18,7 +19,7 @@ const card: Card = {
     nodes: 7,
     parts: [],
     settings: {},
-    cost: { load: 1, once: 1, step: 0.1, steps: 1, memory: 2, preferred: 0.5 },
+    cost,
     picture: { width: 1024, height: 1024 },
     place: { x: 0.5, y: 0.5 },
     kin: []

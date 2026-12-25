@@ -2,6 +2,7 @@
 import { Array, Number, Option, Predicate, Record, String } from "effect"
 import type { ApiWorkflow } from "effect-comfy/workflow"
 import type { Settings } from "../data/Collection.ts"
+import { worked } from "./arithmetic.ts"
 
 export type Api = Readonly<Record<string, ApiWorkflow.ApiNode>>
 
@@ -10,13 +11,16 @@ interface Linked {
   readonly slot: number
 }
 
-const linkIn = (value: unknown): Option.Option<Linked> =>
+export const linkIn = (value: unknown): Option.Option<Linked> =>
   Array.isArray(value) && value.length === 2 && Predicate.isString(value[0]) && Predicate.isNumber(value[1])
     ? Option.some({ nodeId: value[0], slot: value[1] })
     : Option.none()
 
-const inputOf = (api: Api, nodeId: string, key: string): Option.Option<unknown> =>
-  Option.flatMap(Record.get(api, nodeId), ({ inputs }) => Record.get(inputs, key))
+export const inputsOf = (api: Api, nodeId: string): Readonly<Record<string, unknown>> =>
+  Option.match(Record.get(api, nodeId), { onNone: () => ({}), onSome: ({ inputs }) => inputs })
+
+export const inputOf = (api: Api, nodeId: string, key: string): Option.Option<unknown> =>
+  Record.get(inputsOf(api, nodeId), key)
 
 const holders = ["PrimitiveInt", "PrimitiveFloat", "PrimitiveBoolean", "PrimitiveString", "PrimitiveStringMultiline"]
 
@@ -31,8 +35,31 @@ const given = (api: Api, { nodeId, slot }: Linked, depth: number): Option.Option
         valueOf(api, nodeId, on === true ? "on_true" : "on_false", depth)
       )
     }
+    if (classType === "ComfyMathExpression") {
+      return Option.map(sumOf(api, nodeId, depth), (value) => (slot === 1 ? Math.trunc(value) : value))
+    }
     return classType === "ResolutionSelector" ? resolution(api, nodeId, slot, depth) : Option.none()
   })
+
+/** What a `ComfyMathExpression` comes to. Its slot 0 is a float, and 1 is an integer. */
+const sumOf = (api: Api, nodeId: string, depth: number): Option.Option<number> =>
+  Option.flatMap(
+    Option.filter(valueOf(api, nodeId, "expression", depth), (each) => Predicate.isString(each)),
+    (expression) =>
+      worked(
+        expression,
+        Record.fromEntries(
+          Array.flatMap(Record.keys(inputsOf(api, nodeId)), (key) =>
+            Array.map(
+              Option.toArray(
+                Option.filter(valueOf(api, nodeId, key, depth), (each) => Predicate.isNumber(each))
+              ),
+              (value) => [String.replace(key, "values.", ""), value] as const
+            )
+          )
+        )
+      )
+  )
 
 /** The width (slot 0) or height (slot 1) that a `ResolutionSelector` works out. */
 const resolution = (api: Api, nodeId: string, slot: number, depth: number): Option.Option<number> =>
@@ -62,9 +89,9 @@ export const valueOf = (api: Api, nodeId: string, key: string, depth = 0): Optio
         })
       )
 
-const numberAt = (api: Api, nodeId: string, key: string) =>
+export const numberAt = (api: Api, nodeId: string, key: string) =>
   Option.filter(valueOf(api, nodeId, key), (each) => Predicate.isNumber(each))
-const textAt = (api: Api, nodeId: string, key: string) =>
+export const textAt = (api: Api, nodeId: string, key: string) =>
   Option.filter(valueOf(api, nodeId, key), (each) => Predicate.isString(each))
 
 /** The node an input is linked to, past the ones that only hand things on. */

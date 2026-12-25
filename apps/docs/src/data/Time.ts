@@ -1,5 +1,5 @@
 /** Seconds in words. */
-import { Array, Option } from "effect"
+import { Array, Option, String } from "effect"
 
 const whole = (value: number, one: string, many: string): string => (value === 1 ? one : `${value} ${many}`)
 
@@ -29,6 +29,49 @@ export const spoken = (seconds: number): string => {
     ? whole(rounded(seconds / 60), "a minute", "minutes")
     : whole(Math.round(seconds / 3600), "an hour", "hours")
 }
+
+const said: ReadonlyArray<number> = [1, 1.5, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 16, 18, 20, 25, 30, 35, 40, 45, 50]
+
+const units: Array.NonEmptyReadonlyArray<readonly [seconds: number, many: string, short: string]> = [
+  [3600, "hours", "h"],
+  [60, "minutes", "min"],
+  [1, "seconds", "s"]
+]
+
+/** The nearest number that one would say for a guess, and its unit. */
+const about = (seconds: number) => {
+  const unit = Option.getOrElse(
+    // 55 seconds are nearer to a minute than to 50 seconds.
+    Array.findFirst(units, ([each]) => seconds >= each * 0.91),
+    () => units[2]
+  )
+  const value = seconds / unit[0]
+  const count =
+    value > 55
+      ? rounded(value)
+      : Array.reduce(said, 1, (best: number, each) =>
+          Math.abs(Math.log(each / value)) < Math.abs(Math.log(best / value)) ? each : best
+        )
+  return { count, unit }
+}
+
+const between = (low: number, high: number, look: "spoken" | "short"): string => {
+  const [from, to] = [about(low), about(high)]
+  const nameOf = ({ count, unit: [, many, brief] }: typeof from): string =>
+    look === "short" ? `${apart}${brief}` : ` ${count === 1 ? String.slice(many, 0, -1) : many}`
+  return from.unit === to.unit && from.count === to.count
+    ? `about ${from.count}${nameOf(from)}`
+    : from.unit === to.unit
+      ? `${from.count} to ${to.count}${nameOf(to)}`
+      : `${from.count}${nameOf(from)} to ${to.count}${nameOf(to)}`
+}
+
+/** Between two times, in a sentence: `6 to 20 seconds`, `40 seconds to 2 minutes`. */
+export const spokenRange = (low: number, high: number): string =>
+  high < 0.95 ? "less than a second" : between(low, high, "spoken")
+
+/** Beside a picture: `6 to 20 s`. */
+export const shortRange = (low: number, high: number): string => between(low, high, "short")
 
 /** Beside a picture: `8 s`, `4 min`. The number and its unit stay on one line. */
 export const short = (seconds: number): string =>

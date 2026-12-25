@@ -17,7 +17,8 @@ import { partsOf } from "../describe/parts.ts"
 import { summaryOf } from "../describe/summary.ts"
 import { tellingOf } from "../describe/telling.ts"
 import { taskOf } from "../describe/task.ts"
-import { costWith } from "../estimate/cost.ts"
+import { costOf } from "../estimate/cost.ts"
+import { sizedLike } from "../estimate/unsized.ts"
 import { type Api, settingsOf, subjectOf } from "../estimate/settings.ts"
 import { takesOf } from "../estimate/takes.ts"
 import { inputsOf, packsOf } from "./needs.ts"
@@ -80,7 +81,20 @@ const alikeIn = (close: ReadonlyArray<Close>, family: string | undefined, task: 
   )
 }
 
-const nothing: Cost = { load: 1, once: 1, step: 0.1, steps: 1, memory: 2, preferred: 0.5 }
+const nothing: Cost = {
+  files: 2,
+  once: 1,
+  step: 0.1,
+  steps: 1,
+  looks: 1,
+  words: 1,
+  model: 1,
+  room: 1,
+  decoding: 1,
+  memory: 2,
+  isRough: true,
+  preferred: 0.5
+}
 
 export const describe = (options: {
   readonly id: string
@@ -101,18 +115,23 @@ export const describe = (options: {
   readonly others: Others
 }): RecipePage => {
   const { at, doc, editor, file, id, isOnDisk, isResult, others, size, unknown, workflow } = options
-  const models = completed(modelsOf(workflow, editor), others.files)
+  const named = completed(modelsOf(workflow, editor), others.files)
   const task = taskOf(workflow)
-  const family = familyOf(models, others.files)
+  const family = familyOf(named, others.files)
+  const models = sizedLike(named, Option.getOrUndefined(family), others.files)
   const parts = partsOf(workflow)
   const settings = settingsOf(workflow)
   const telling = tellingOf(doc)
   const known = [`task ${task}`, ...Option.toArray(Option.map(family, (name) => `family ${name}`))]
   const close = others.closeTo(featuresOf(workflow, known))
   const like = alikeIn(close, Option.getOrUndefined(family), task)
-  const cost = Option.match(like, {
-    onNone: () => nothing,
-    onSome: (other) => costWith(other.cost, other.task, other.settings, settings)
+  const cost = costOf({
+    workflow,
+    models,
+    task,
+    family: Option.getOrUndefined(family),
+    preferred: 0.5,
+    like: Option.match(like, { onNone: () => nothing, onSome: (other) => other.cost })
   })
   const near = Array.take(
     Array.filter(close, ({ likeness }) => likeness >= least),

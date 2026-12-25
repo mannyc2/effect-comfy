@@ -5,7 +5,6 @@ import type { Settings, Usage } from "../../src/data/Collection.ts"
 import type { Original } from "../../src/data/Original.ts"
 import type { RecipePage } from "../../src/data/RecipePage.ts"
 import type { Specs } from "../../src/engine/code.ts"
-import { modelsOf } from "../../src/describe/models.ts"
 import { normsOf } from "../../src/describe/norms.ts"
 import { showing } from "../../src/describe/showing.ts"
 import { open } from "../../src/engine/open.ts"
@@ -29,7 +28,7 @@ export const pageOf = Effect.fnUntraced(function* (options: {
   readonly others: Readonly<Record<string, Entry>>
 }) {
   const { definitions, entry, others, specs, usage } = options
-  const { near, pictures, recipe, source } = entry
+  const { models, near, pictures, recipe, source } = entry
   const { editor, workflow } = source
   const layouts = yield* Layouts
   const shown = Option.toArray(
@@ -53,7 +52,7 @@ export const pageOf = Effect.fnUntraced(function* (options: {
         gallery: { href: hrefOf(template), ...Record.getSomes({ by: source.by }) }
       })
     }),
-    models: modelsOf(workflow, editor),
+    models,
     doc,
     takes: takesOf(
       workflow,

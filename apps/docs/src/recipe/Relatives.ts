@@ -39,7 +39,7 @@ const differenceOf = ({ adds, differences, drops }: Near): string => {
 
 const timeOf = (recipe: Recipe, than: Recipe, gpu: Gpu): string => {
   const [mine, other] = [fitOf(than.cost, gpu), fitOf(recipe.cost, gpu)]
-  if (!other.fits) {
+  if (other.how === "no") {
     return `Too large for ${gpu.called}`
   }
   const share = other.seconds / mine.seconds

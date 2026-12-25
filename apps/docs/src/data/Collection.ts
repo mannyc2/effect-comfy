@@ -43,15 +43,29 @@ export type Settings = typeof Settings.Type
  * yet, so `scripts/collection/costs.ts` makes them up.
  */
 export const Cost = Schema.Struct({
-  /** Seconds to read the model files, when they are not in memory. */
-  load: Schema.Finite,
+  /** The model that it is built around. A run of one tells something about the others of its family. */
+  family: Schema.optionalKey(Schema.String),
+  /** All that it reads from the disk the first time, in GB. */
+  files: Schema.Finite,
   /** Seconds for all that runs once: reading the prompt, turning the result into a picture. */
   once: Schema.Finite,
   /** Seconds for one step, at the size the recipe has. */
   step: Schema.Finite,
   steps: Schema.Int,
-  /** The most memory in use, in GB. */
+  /** How often a step goes through the model. */
+  looks: Schema.Finite,
+  /** The memory for reading the prompt, in GB of 2^30 bytes, as a card's memory is counted. */
+  words: Schema.Finite,
+  /** And for making it: the model itself, */
+  model: Schema.Finite,
+  /** and the room that a step works in. */
+  room: Schema.Finite,
+  /** And for turning what the model makes into pictures at once. Without that much, it is done in tiles. */
+  decoding: Schema.Finite,
+  /** The most that it needs at a time, so the more of the first two. */
   memory: Schema.Finite,
+  /** Something in it isn't known, such as its model or its size, and was guessed from others. */
+  isRough: Schema.optionalKey(Schema.Literal(true)),
   /** The share of the comparisons with others of its task that it wins, from 0 to 1. */
   preferred: Schema.Finite
 })

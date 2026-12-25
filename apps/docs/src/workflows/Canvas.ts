@@ -54,7 +54,7 @@ const Pictures = <M>(
             "data-arriving": recipe.id === from ? "" : undefined,
             "data-dim": isFound ? undefined : "",
             inert: isFound ? undefined : "",
-            "data-unfit": fit.fits ? undefined : "",
+            "data-unfit": fit.how === "no" ? "" : undefined,
             "data-own": card === undefined ? undefined : ""
           })
           .style({
@@ -168,7 +168,7 @@ const Pins = <M>(
               h.li
                 .key(pin.card.id)
                 .class("pin")
-                .attr("data-unfit", pin.fit.fits ? undefined : "")
+                .attr("data-unfit", pin.fit.how === "no" ? "" : undefined)
                 .style({ "--x": `${pin.x}` })
                 .children(
                   h.a

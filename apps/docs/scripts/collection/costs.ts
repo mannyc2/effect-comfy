@@ -1,14 +1,14 @@
 /**
  * What a run of each recipe costs, and how often people prefer what it makes.
  *
- * **None of this is measured.** It is worked out from the size of the models,
- * the steps and the pixels, and the preference mostly from how new a recipe is,
- * so that the pages have numbers of the right size to be designed with. A
- * benchmark replaces this file.
+ * The cost is a guess from its files and its settings (`src/estimate/cost.ts`).
+ * **The preference is made up**, mostly from how new a recipe is.
  */
 import { Array, DateTime, Number, Option, String } from "effect"
 import type { Cost, Recipe } from "../../src/data/Collection.ts"
-import { decodingOf, loadOf, roomOf, workOf } from "../../src/estimate/cost.ts"
+import type { ModelFile } from "../../src/data/RecipePage.ts"
+import { costOf } from "../../src/estimate/cost.ts"
+import type { Api } from "../../src/estimate/settings.ts"
 
 /** A number from 0 to 1 that is always the same for the same text. */
 const chance = (text: string): number => {
@@ -24,7 +24,11 @@ const day = (date: string): number =>
 
 const round = (value: number, digits: number): number => Number.round(value, digits)
 
-type Known = Pick<Recipe, "id" | "title" | "task" | "date" | "bytes" | "settings">
+interface Known extends Pick<Recipe, "id" | "title" | "task" | "date"> {
+  readonly family: string | undefined
+  readonly workflow: Api
+  readonly models: ReadonlyArray<ModelFile>
+}
 
 /** A cost for each recipe, with the preferences spread over the recipes of each task. */
 export const costsOf = (recipes: ReadonlyArray<Known>): ReadonlyArray<Cost> => {
@@ -39,22 +43,14 @@ export const costsOf = (recipes: ReadonlyArray<Known>): ReadonlyArray<Cost> => {
     return recent * 0.62 + chance(same) * 0.38 - quick - small
   })
   return Array.map(recipes, (recipe, index) => {
-    const load = loadOf(recipe.task, recipe.settings)
-    const gigabytes = Math.max(0.4, recipe.bytes / 1e9)
-    // The rest are text encoders and the like, which run once.
-    const model = Math.min(gigabytes * 0.6, 30)
     const own = liked[index] ?? 0
     const others = Array.filter(recipes, ({ id, task }) => task === recipe.task && id !== recipe.id)
     const beaten = Array.filter(others, (other) => (liked[recipes.indexOf(other)] ?? 0) < own)
     const rank = others.length === 0 ? 0.5 : beaten.length / others.length
-    return {
-      load: round(gigabytes / 2.6, 1),
-      once: round(0.5 + gigabytes * 0.02 + decodingOf(load), 2),
-      step: round(0.024 * model * workOf(load), 3),
-      steps: load.steps,
-      memory: round(1.4 + model * 1.05 + roomOf(load), 1),
+    return costOf({
+      ...recipe,
       // Nobody wins or loses all of their comparisons.
       preferred: round(0.14 + rank * 0.72 + (chance(`${recipe.id} liked`) - 0.5) * 0.07, 3)
-    }
+    })
   })
 }

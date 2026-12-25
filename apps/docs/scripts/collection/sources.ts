@@ -9,7 +9,6 @@ import { Task } from "../../src/data/Collection.ts"
 import type { Specs } from "../../src/engine/code.ts"
 import * as Gallery from "../gallery.ts"
 import { taskOf } from "../../src/describe/task.ts"
-import { type Sizes, sizesIn } from "./sizes.ts"
 import { familyOf, taskOf as taskSaid } from "./tasks.ts"
 
 export interface Source {
@@ -25,8 +24,6 @@ export interface Source {
   readonly opened: number
   /** The size of its model files as the gallery has it, which counts some that nothing loads. */
   readonly bytes: Option.Option<number>
-  /** What its notes say of the size of single files. */
-  readonly sizes: Sizes
   readonly picture: Uint8Array
   readonly editor: EditorWorkflow.EditorWorkflow
   /** What runs. */
@@ -91,8 +88,7 @@ const opened = Effect.fnUntraced(function* (text: string, specs: Specs) {
   const editor = yield* EditorWorkflow.decode(yield* decodeJson(text))
   return Option.map(yield* Effect.option(EditorWorkflow.toApi(editor, specs)), (workflow) => ({
     editor,
-    workflow,
-    sizes: sizesIn(text)
+    workflow
   }))
 })
 

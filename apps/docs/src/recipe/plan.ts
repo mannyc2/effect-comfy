@@ -44,7 +44,7 @@ const failureOf = ({ cost }: Setup, recording: Recording, gpu: Gpu): Plan["fails
       Order.mapInput(Order.flip(Order.Number), ({ from, to }: Recording["spans"][number]) => to - from)
     )
   )
-  return fitOf(cost, gpu).fits
+  return fitOf(cost, gpu).how !== "no"
     ? null
     : Option.getOrNull(
         Option.map(longest, ({ node }) => ({

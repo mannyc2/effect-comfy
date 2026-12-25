@@ -5,10 +5,10 @@ import { ApiWorkflow } from "effect-comfy/workflow"
 import { gpuOf, usual } from "../../src/data/Gpus.ts"
 import { Changes } from "../../src/engine/changes.ts"
 import { planOf } from "../../src/recipe/plan.ts"
+import { cost } from "../estimate/costs.ts"
 
 const paints = Effect.fnUntraced(function* (options: { readonly changes: unknown; readonly picture: string }) {
   const workflow = yield* Schema.decodeUnknownEffect(ApiWorkflow.Nodes)(Samples.txt2img)
-  const cost = { load: 1, once: 1, step: 1, steps: 4, memory: 1, preferred: 0.5 }
   const { paint } = planOf({
     page: { recipe: { task: "image" } },
     setup: { workflow, settings: {}, cost, takes: [] },

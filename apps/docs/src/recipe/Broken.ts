@@ -23,7 +23,7 @@ const afterRequest = ({ isLost, type }: Broke, yours: Server | undefined): strin
 /** Something like it that has enough memory. */
 const Smaller = <M>(h: Html.H<M>, { gpu, near, recipe }: Pick<RecipePage, "near" | "recipe"> & { readonly gpu: Gpu }) =>
   Option.match(
-    Array.findFirst(near, ({ recipe: { cost, task } }) => task === recipe.task && fitOf(cost, gpu).fits),
+    Array.findFirst(near, ({ recipe: { cost, task } }) => task === recipe.task && fitOf(cost, gpu).how !== "no"),
     {
       onNone: () => ["Nothing like it fits on this card either."],
       onSome: ({ recipe: { cost, id, title } }) => [

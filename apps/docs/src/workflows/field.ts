@@ -277,8 +277,8 @@ export const fieldOf = (options: {
   ]
   const scale = scaleOf(shown)
   const isLanes = make === "anything" && by === "time"
-  const fitting = by === "time" && !isLanes ? Array.filter(timed, ({ fit }) => fit.fits) : timed
-  const out = by === "time" && !isLanes ? Array.filter(timed, ({ fit }) => !fit.fits) : []
+  const fitting = by === "time" && !isLanes ? Array.filter(timed, ({ fit }) => fit.how !== "no") : timed
+  const out = by === "time" && !isLanes ? Array.filter(timed, ({ fit }) => fit.how === "no") : []
   const days = Array.map(shown, ({ date }) => day(date))
   const [first, last] = [Math.min(...days) - 20, Math.max(...days) + 20]
   // One task is a part of the map, and it gets all of the canvas.
