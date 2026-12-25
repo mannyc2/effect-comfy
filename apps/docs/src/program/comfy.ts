@@ -259,6 +259,8 @@ export const layerAt = (baseUrl: URL) =>
             const shown = pictureOf(textIn(workflow))
             const plays = playsOf(workflow, yield* Effect.forEach(shown.previews, (address) => bytes(address)))
             const pixels = pixelsIn(workflow)
+            const picture = yield* bytes(shown.href)
+            // Nothing below waits: of prompts that come at once, each finds what the one before it made.
             const { posted } = yield* FakeComfy.Fake
             const freed = yield* posted("/free")
             // What a run that was stopped had made isn't told apart from what it hadn't.
@@ -290,7 +292,6 @@ export const layerAt = (baseUrl: URL) =>
                 message: "Allocation on device 0 would exceed allowed memory. (out of memory)"
               })
             }
-            const picture = yield* bytes(shown.href)
             const now = yield* Effect.forEach(nodes, ({ id, known, node, signature }) =>
               Effect.gen(function* () {
                 if (Option.isSome(known)) {
