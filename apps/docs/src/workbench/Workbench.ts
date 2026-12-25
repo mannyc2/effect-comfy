@@ -197,6 +197,8 @@ export interface Bench {
   readonly made: Made | undefined
   /** How long all of it took on this ComfyUI, if that is known. */
   readonly took: number | undefined
+  /** What the workflow makes as it is set, on the node that shows it, if that is known. */
+  readonly result: { readonly node: string; readonly href: string } | null
 }
 
 /** What a page does with it. */
@@ -478,6 +480,8 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
       const latest = madeWith(made, changes)
       const picture = Option.getOrUndefined(Option.flatMap(latest, ({ href }) => Option.fromNullOr(href)))
       const isStale = !Record.isEmptyRecord(changes) && picture === undefined
+      const result = Option.getOrNull(worldOf(doc).result)
+      const madeHref = picture ?? result?.href ?? ""
       const bench: Bench = {
         page: h.props,
         changes,
@@ -499,7 +503,9 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
           Option.flatMap(latest, ({ kept, took }) =>
             yours === undefined || kept > 0 ? Option.none() : Option.fromNullOr(took)
           )
-        )
+        ),
+        // A picture of a run that had other values isn't this workflow's.
+        result: result === null || isStale || madeHref === "" ? null : { node: result.node, href: madeHref }
       }
       const trouble =
         undrawn !== null &&

@@ -154,6 +154,7 @@ const make = Effect.gen(function* () {
         env: {
           PATH: `${folder}/bin:${tools}`,
           COMFYUI_URL: `http://${host}`,
+          COMFY_HOST_TOKEN: "a-long-secret",
           SITE: path.resolve("."),
           NO_COLOR: "1"
         },

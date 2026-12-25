@@ -12,6 +12,11 @@ The list should only shrink.
 - `apps/docs/samples/cut/plain.ts`, `oxlint-disable effect/noRuntimeTypeof, effecttsgo/async-function, effecttsgo/crypto-random-uuid, effecttsgo/global-json, effecttsgo/new-promise, effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-record, typescript/no-explicit-any`: this is what one writes without Effect, for the page to show what goes wrong with it
 - `apps/docs/samples/programs/guides/share-one-comfyui/host.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: NodeHttpServer.layer takes Node's createServer
 - `apps/docs/samples/programs/guides/share-one-comfyui/limited.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: NodeHttpServer.layer takes Node's createServer
+- `apps/docs/samples/programs/guides/test-without-a-gpu/again.test.ts`, `oxlint-disable effecttsgo/strict-effect-provide`: each test has a ComfyUI of its own
+- `apps/docs/samples/programs/guides/test-without-a-gpu/breaks.test.ts`, `oxlint-disable effecttsgo/strict-effect-provide`: each test has a ComfyUI of its own
+- `apps/docs/samples/programs/guides/test-without-a-gpu/first.test.ts`, `oxlint-disable effecttsgo/strict-effect-provide`: each test has a ComfyUI of its own
+- `apps/docs/samples/programs/guides/test-without-a-gpu/slow.test.ts`, `oxlint-disable effecttsgo/strict-effect-provide`: each test has a ComfyUI of its own
+- `apps/docs/samples/programs/guides/test-without-a-gpu/workflows.ts`, `oxlint-disable effecttsgo/strict-effect-provide`: each test has a ComfyUI of its own
 - `apps/docs/samples/programs/guides/write-a-workflow/compile.ts`, `oxlint-disable effecttsgo/global-json`: it was compiled a line before, and is to be read as anyone writes JSON
 - `apps/docs/scripts/guides/sessions.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: NodeHttpServer.layer takes Node's createServer
 - `apps/docs/scripts/programs/record.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: Bun wants the text of a module at once
@@ -25,6 +30,7 @@ The list should only shrink.
 - `apps/docs/src/program/play.ts`, `oxlint-disable-next-line effecttsgo/any-unknown-in-error-context`: it is up to a program what it fails with
 - `apps/docs/src/program/play.ts`, `oxlint-disable-next-line typescript/no-misused-spread`: a console's calls are its own, and none needs `this`
 - `apps/docs/src/program/play.ts`, `oxlint-disable-next-line effecttsgo/strict-effect-provide`: each run has a network, servers and files of its own
+- `apps/docs/src/program/tests.ts`, `oxlint-disable-next-line effecttsgo/strict-effect-provide, effecttsgo/any-unknown-in-error-context`: each test has a clock of its own, and it is up to it what it fails with
 - `apps/docs/src/program/tests.ts`, `oxlint-disable-next-line effecttsgo/any-unknown-in-error-context`: it is up to a test what it fails with
 - `apps/docs/src/program/tests.ts`, `oxlint-disable-next-line effect/noThrowStatement, effect/noNewError`: an assertion throws, as vitest's do
 - `apps/docs/src/reference/layers/inPage.ts`, `oxlint-disable-next-line effecttsgo/strict-effect-provide`: this file loads by itself, long after the app has built its layers

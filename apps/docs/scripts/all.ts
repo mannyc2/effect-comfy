@@ -1,7 +1,6 @@
 /** Writes all that the pages show. Each part has a process of its own, and `DOCS_JOBS` says how many of them run at a time. */
 import { Array, Config, Console, Effect, FileSystem, Path, Schema } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
-import { availableParallelism } from "node:os"
 import { folder } from "./files.ts"
 
 class PartFailed extends Schema.TaggedError<PartFailed, { readonly brand: unique symbol }>()("PartFailed", {
@@ -34,7 +33,10 @@ const bun = Effect.fnUntraced(function* (args: ReadonlyArray<string>, env: Reado
 const script = (name: string, env?: Readonly<Record<string, string>>) =>
   bun(["--conditions=@effect-comfy/source", `scripts/${name}.ts`], env)
 
-const jobs = Config.Int("DOCS_JOBS").pipe(Config.withDefault(Math.max(1, availableParallelism() - 2)))
+// A process for each core fills the memory of a machine with many.
+const jobs = Config.Int("DOCS_JOBS").pipe(Config.withDefault(3))
+// A process needs more memory the more it writes, so each writes a small part and ends.
+const parts = 12
 
 export const all = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
@@ -48,7 +50,7 @@ export const all = Effect.gen(function* () {
       [
         script("reference/main"),
         script("figures/main"),
-        ...Array.makeBy(concurrency, (index) => script("main", { DOCS_PART: `${index}/${concurrency}` }))
+        ...Array.makeBy(parts, (index) => script("main", { DOCS_PART: `${index}/${parts}` }))
       ],
       { concurrency, discard: true }
     )

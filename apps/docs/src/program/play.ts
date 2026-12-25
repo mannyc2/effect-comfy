@@ -234,6 +234,23 @@ export const play = ({ away = [], beside, caller, env, files, hasTalk = false, m
       const given = yield* Effect.forEach(files, ([path, address]) =>
         Effect.map(shelf.bytes(address), (each) => [path, each] as const)
       )
+      const diskOf = (who: "program" | "caller") =>
+        Disk.of({
+          given: HashMap.fromIterable(given),
+          onWrite: ({ bytes: written, line, path }) =>
+            Effect.sync(() => {
+              const picture = HashMap.findFirst(served, (each, href) => endsWithPicture(href) && isSame(each, written))
+              tell(
+                Output.cases.Saved.make({
+                  at: now(),
+                  path,
+                  ...(who === "program" && line !== undefined && { line }),
+                  ...(Option.isSome(picture) && { href: picture.value[0] }),
+                  ...(!endsWithPicture(path) && { text: decoder.decode(written) })
+                })
+              )
+            })
+        })
       const machine = Layer.mergeAll(
         layerComfys.pipe(
           Layer.provideMerge(Net.layer()),
@@ -247,29 +264,7 @@ export const play = ({ away = [], beside, caller, env, files, hasTalk = false, m
             })
           ])
         ),
-        Layer.succeed(
-          Disk,
-          Disk.of({
-            given: HashMap.fromIterable(given),
-            onWrite: (file) =>
-              Effect.sync(() => {
-                const { line, path } = file
-                const picture = HashMap.findFirst(
-                  served,
-                  (each, href) => endsWithPicture(href) && isSame(each, file.bytes)
-                )
-                tell(
-                  Output.cases.Saved.make({
-                    at: now(),
-                    path,
-                    ...(line !== undefined && { line }),
-                    ...(Option.isSome(picture) && { href: picture.value[0] }),
-                    ...(!endsWithPicture(path) && { text: decoder.decode(file.bytes) })
-                  })
-                )
-              })
-          })
-        ),
+        Layer.succeed(Disk, diskOf("program")),
         Layer.succeed(
           Stdio.Stdio,
           Stdio.make({
@@ -364,7 +359,8 @@ export const play = ({ away = [], beside, caller, env, files, hasTalk = false, m
           (end) => Exit.isFailure(end),
           () => Effect.never
         )
-        return yield* Effect.raceFirst(failed, running(caller, consoleOf("caller")))
+        const calling = Effect.provideService(running(caller, consoleOf("caller")), Disk, diskOf("caller"))
+        return yield* Effect.raceFirst(failed, calling)
       })
       // oxlint-disable-next-line effecttsgo/strict-effect-provide -- each run has a network, servers and files of its own
       const exit = yield* Effect.raceFirst(isolated(Effect.provide(all, machine)), Deferred.await(lacking))

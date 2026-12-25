@@ -124,6 +124,8 @@
 }
 .terminal-word {
   display: inline-block;
+  /* A word too long for the line breaks, and then the prompt belongs to its first line. */
+  vertical-align: top;
   max-width: 100%;
   text-indent: 0;
 }

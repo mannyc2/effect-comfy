@@ -79,6 +79,10 @@ const picturesIn = (outputs: ReadonlyArray<Output>) =>
     }
   )
 
+/** What someone types to run a file: vitest runs one with tests. */
+const commandOf = (file: string): string =>
+  String.endsWith(file, ".test.ts") ? `npx vitest run ${file}` : `node ${file}`
+
 /** What a run of a program leaves behind, as someone finds it who ran it from a terminal. */
 const resultOf = ({ file, outputs }: Program): Exhibit => {
   const saved = picturesIn(outputs)
@@ -90,7 +94,7 @@ const resultOf = ({ file, outputs }: Program): Exhibit => {
     )
   )
   return Exhibit.cases.Result.make({
-    command: Array.flatten(shellLines(`node ${file}`)),
+    command: Array.flatten(shellLines(commandOf(file))),
     printed: Array.map(
       Array.filter(outputs, (each) => Output.guards.Printed(each)),
       ({ isError = false, text }) => ({ text, isError })
