@@ -34,9 +34,12 @@ export interface Layers {
 /**
  * A frame. `arrange` makes room for `content`, the size of the workflow in
  * canvas units, in a picture of the size asked for, or of the size it needs.
- * `draw` puts the frame around the workflow's layers.
+ * `draw` puts the frame around the workflow's layers. One that shows more than the
+ * workflow has `pictures` of its own, and a `description` for who cannot see it.
  */
 export interface Framing {
+  readonly pictures?: ReadonlyArray<Picture>
+  readonly description?: string
   readonly arrange: (content: Size, size: Option.Option<Size>) => Stage
   readonly draw: (pen: Pen, theme: Theme, stage: Stage, workflow: Layers) => void
 }

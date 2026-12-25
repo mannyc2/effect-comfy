@@ -707,6 +707,27 @@ a new layout too, since with `Layout.saved` the tiles are as far apart as the wh
 one (`WorkflowView.withPictures`). The others are `aurora`, `gradient`, `dots`, `blueprint` and `none`,
 and without one it is a gradient in the colors of the theme.
 
+`Card.frame` is for the result rather than the workflow: the picture, large, with what made it, which
+`Recipe.make` of `effect-comfy/workflow` reads from the prompt that ComfyUI ran:
+
+```ts
+import { Card, Layout, Look, WorkflowImage, type WorkflowView } from "effect-comfy/draw"
+import { type ApiWorkflow, type NodeSpec, Recipe } from "effect-comfy/workflow"
+
+const card = (
+  view: WorkflowView.WorkflowView,
+  picture: WorkflowView.Picture,
+  ran: ApiWorkflow.Nodes,
+  specs: Record<string, NodeSpec.NodeSpec>
+) =>
+  WorkflowImage.png(Card.outline(view), {
+    layout: Layout.tidy,
+    look: Look.overview,
+    frame: Card.frame({ pictures: [picture], recipe: Recipe.make(ran, specs) }),
+    embed: false // or the file has the whole workflow
+  })
+```
+
 **The image holds the workflow** as its author saved it, prompts and file names included, so that ComfyUI opens it when the
 image is dropped on the editor. `embed: false` leaves it out. Many sites strip it from what is
 uploaded to them. A view of a part (`makePart`, `makeInside`) has only that part to give, and `WorkflowView.picture` takes
@@ -760,8 +781,8 @@ What is not in the picture:
 | `effect-comfy`          | The client: `ComfyClient`, `ComfyConnection`, `ComfyRpcs`, `ComfyError`, `ComfyHost`, `ComfyUploads`, `SavedWorkflow`, `RunSse`, `ComfyLifecycle`, ...                                                                           |
 | `effect-comfy/pool`     | In-process multi-backend pooling: `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PromptDirectory`, `PoolRouting`, `PoolAffinity`, `PoolLifecycle`                                                                                 |
 | `effect-comfy/host`     | Multi-backend fleet host & control plane: `MultiHost`, `ClusterClient`, `ClusterRpcs`, `HostObservability`                                                                                                                       |
-| `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                                                                                                                    |
-| `effect-comfy/draw`     | A workflow as a picture: `WorkflowView`, `WorkflowImage`, `WorkflowGeometry`, `Layout`, `Look`, `Theme`, `Frame`, `Backdrop` and `Fonts`, with the packages named under [Drawing a workflow](#drawing-a-workflow)                |
+| `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Recipe`, `Template`                                                                                                          |
+| `effect-comfy/draw`     | A workflow as a picture: `WorkflowView`, `WorkflowImage`, `WorkflowGeometry`, `Layout`, `Look`, `Theme`, `Frame`, `Card`, `Backdrop` and `Fonts`, with the packages named under [Drawing a workflow](#drawing-a-workflow)        |
 | `effect-comfy/graph`    | `Graph` (the typed builder), `NodeCodegen` (what `comfy codegen` writes), `ModelCodegen` (what `comfy models` writes), `SavedWorkflowCodegen` (the types of your saved workflows) and `GraphCodegen` (what `comfy to-ts` writes) |
 | `effect-comfy/records`  | A file for each run that says how it went: `RunRecorder` writes them, `RunRecords` keeps and finds them, `RunRecord` is the format, `RunDiff` compares two, and `RunTimeline` exports one                                        |
 | `effect-comfy/session`  | `NodeSession` (runs single nodes, with the `effect-comfy-bridge` add-on in ComfyUI), `ValueInfo` (what a value is) and `SessionError`                                                                                            |

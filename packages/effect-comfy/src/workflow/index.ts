@@ -35,6 +35,13 @@ export * as NodeSpec from "./NodeSpec.ts"
 export * as PngMetadata from "./PngMetadata.ts"
 
 /**
+ * What made a picture: its prompt, models and settings.
+ *
+ * @since 0.0.8
+ */
+export * as Recipe from "./Recipe.ts"
+
+/**
  * API-format workflows whose inputs can be named and set.
  *
  * @since 0.0.0

@@ -115,6 +115,7 @@ comfy draw workflow.json --highlight KSampler       # all else faded
 comfy draw workflow.json --subgraph Upscale         # what is in a subgraph
 comfy draw workflow.json --layout saved             # with the nodes where you put them
 comfy draw workflow.json --theme nord.json --caption "28 steps" --no-embed
+comfy draw ComfyUI_00001_.png --card --size og      # the image, large, with what made it: ComfyUI_00001_.card.png
 ```
 
 - **What to draw:** a file in either format, a PNG ComfyUI saved, `-` for stdin, `saved:<path>`, or
@@ -140,7 +141,16 @@ comfy draw workflow.json --theme nord.json --caption "28 steps" --no-embed
 - **Where it goes:** `--out` ending in `.png` or `.svg`, or `--copy` for the clipboard, on a Mac or, with
   `wl-copy` or `xclip`, on Linux.
 
-**The picture gives the workflow away**, prompts, notes and file names included, unless you pass
+**A card for a result:** `--card` shows the image itself, large, with the prompt, the model, the LoRAs, the
+settings and the seed that made it, and where there is room a small sketch of the workflow without its words.
+It takes these from what ComfyUI ran, which a PNG it saved and a `job:<id>` have. Of the workflow's many texts
+and numbers it shows those that lead to the image, and none that it is not certain of. With another workflow,
+give the image with `--picture cat.png`, up to four times. Then it shows what the workflow says now, without
+the seed, or what each PNG says that ComfyUI saved, as far as they agree. `--hide prompt`, `models`, `loras`,
+`settings`, `seed` or `workflow` (the sketch) leaves that out, and `--title` puts a
+line of yours above it all. The file of a card does not have the workflow in it, unless you pass `--embed`.
+
+**Any other picture gives the workflow away**, prompts, notes and file names included, unless you pass
 `--no-embed`, and then what its nodes show can still be read. With `--only` or `--subgraph` the file has just that part. What
 other programs wrote in the pictures it shows, such as the workflow in a PNG that ComfyUI saved, is left out. The names of a node's values come from
 ComfyUI or `--object-info`, and without either the picture shows the values alone. Chinese, Japanese and

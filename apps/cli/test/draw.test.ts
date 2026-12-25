@@ -18,6 +18,7 @@ import {
   String
 } from "effect"
 import { CliError } from "effect/cli"
+import { Base64 } from "effect/encoding"
 import { FetchHttpClient, Headers } from "effect/http"
 import { ChildProcessSpawner } from "effect/process"
 import { RpcClient } from "effect/rpc"
@@ -1106,6 +1107,214 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
         assert.include(message, "\\u202E")
       }
       assert.include(titleErr, "\\u000A")
+    })
+  )
+})
+
+// What ComfyUI runs for the sample, with other words and another seed.
+const saying = (text: string, seed: number): ApiWorkflow.ApiWorkflow => ({
+  "3": {
+    class_type: "KSampler",
+    inputs: {
+      seed,
+      steps: 20,
+      cfg: 8,
+      sampler_name: "euler",
+      scheduler: "normal",
+      denoise: 1,
+      model: ["4", 0],
+      positive: ["6", 0],
+      negative: ["7", 0],
+      latent_image: ["5", 0]
+    }
+  },
+  "4": { class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: "v1-5-pruned-emaonly.safetensors" } },
+  "5": { class_type: "EmptyLatentImage", inputs: { width: 512, height: 512, batch_size: 1 } },
+  "6": { class_type: "CLIPTextEncode", inputs: { clip: ["4", 1], text } },
+  "7": { class_type: "CLIPTextEncode", inputs: { clip: ["4", 1], text: "blurry" } },
+  "8": { class_type: "VAEDecode", inputs: { samples: ["3", 0], vae: ["4", 2] } },
+  "9": { class_type: "SaveImage", inputs: { images: ["8", 0], filename_prefix: "ComfyUI" } }
+})
+
+layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw --card", (it) => {
+  it.effect("tells what made a picture that ComfyUI saved, from what it ran, and holds no workflow", () =>
+    Effect.gen(function* () {
+      const file = yield* writeFiles({
+        "fox.png": yield* savedBy(Samples.txt2imgEditor, saying("a red fox", 7))
+      })
+      yield* draw([file("fox.png"), "--card", "--out", file("a.svg")])
+      const svg = yield* readText(file("a.svg"))
+      for (const each of [">a red fox<", ">v1-5-pruned-emaonly<", ">euler \u{b7} normal<", ">7<", ">64 \u{d7} 48<"]) {
+        assert.include(svg, each)
+      }
+      assert.notInclude(svg, "a cat in a hat")
+      assert.notMatch(svg, /CDATA|class_type|widgets_values/)
+      for (const [, data = ""] of String.matchAll(svg, /base64,([^"]+)"/g)) {
+        assert.notInclude(yield* Effect.fromResult(Base64.decodeString(data)), "class_type")
+      }
+      assert.deepStrictEqual(yield* stderr, [
+        "The card shows the prompt, the model, the settings and the seed. --hide leaves out any of these."
+      ])
+    })
+  )
+
+  it.effect("holds the workflow when that is asked for, and is written beside the drawing of it", () =>
+    Effect.gen(function* () {
+      const file = yield* writeFiles({ "fox.png": yield* savedBy(Samples.txt2imgEditor, Samples.txt2img) })
+      yield* draw([file("fox.png"), "--card", "--out", file("a.png"), "--scale", "0.5"])
+      assert.isEmpty(Array.filter(yield* stderr, (line) => String.includes(line, "whole workflow")))
+      yield* draw([file("fox.png"), "--card", "--embed", "--out", file("b.png"), "--scale", "0.5"])
+      assert.deepStrictEqual(Array.takeRight(yield* stderr, 2), [
+        "The card shows the prompt, the model, the settings and the seed.",
+        "The file has the whole workflow in it too, with its prompts, notes and file names."
+      ])
+      assert.deepStrictEqual(yield* PngMetadata.textChunks(yield* readBytes(file("a.png"))), {})
+      const kept = Option.getOrThrow(yield* PngMetadata.text(yield* readBytes(file("b.png")), "workflow"))
+      assert.deepStrictEqual(yield* parseJson(kept), Samples.txt2imgEditor)
+    })
+  )
+
+  it.effect("leaves off what --hide names", () =>
+    Effect.gen(function* () {
+      const file = yield* writeFiles({ "fox.png": yield* savedBy(Samples.txt2imgEditor, saying("a red fox", 7)) })
+      const hidden = Array.flatMap(["prompt", "seed", "workflow"], (each) => ["--hide", each])
+      yield* draw([file("fox.png"), "--card", "--out", file("a.svg"), ...hidden])
+      const svg = yield* readText(file("a.svg"))
+      assert.notMatch(svg, /red fox|>7<|>Seed</)
+      assert.include(svg, ">v1-5-pruned-emaonly<")
+      const all = Array.flatMap(["prompt", "models", "loras", "settings", "seed", "workflow"], (each) => [
+        "--hide",
+        each
+      ])
+      yield* draw([file("fox.png"), "--card", "--out", file("b.svg"), ...all])
+      assert.notMatch(yield* readText(file("b.svg")), /<text/)
+      assert.deepStrictEqual(yield* stderr, [
+        "The card shows the model and the settings. --hide leaves out any of these."
+      ])
+    })
+  )
+
+  it.effect("leaves the LoRAs in a prompt off too", () =>
+    Effect.gen(function* () {
+      const file = yield* writeFiles({
+        "fox.png": yield* savedBy(Samples.txt2imgEditor, saying("a red fox <lora:acme:0.8>", 7))
+      })
+      yield* draw([file("fox.png"), "--card", "--out", file("a.svg"), "--hide", "loras"])
+      const svg = yield* readText(file("a.svg"))
+      assert.include(svg, ">a red fox<")
+      assert.notInclude(svg, "acme")
+    })
+  )
+
+  it.effect("tells what made this picture, of a workflow that saves others too", () =>
+    Effect.gen(function* () {
+      const prompt = {
+        ...saying("a red fox", 7),
+        "20": { class_type: "LoadImage", inputs: { image: "photo.png" } },
+        "21": { class_type: "SaveImage", inputs: { images: ["20", 0], filename_prefix: "in/photo" } },
+        "22": { class_type: "PreviewImage", inputs: { images: ["20", 0] } }
+      }
+      const saved = yield* savedBy(Samples.txt2imgEditor, prompt)
+      const names = ["ComfyUI_00001_.png", "photo_00001_.png", "ComfyUI_temp_abcde_00001_.png", "renamed.png"]
+      const file = yield* writeFiles(Record.fromIterableWith(names, (name) => [name, saved]))
+      const shown = yield* Effect.forEach(names, (name) =>
+        Effect.andThen(
+          draw([file(name), "--card", "--out", file("a.svg")]),
+          Effect.map(readText(file("a.svg")), (svg) => String.includes(svg, ">a red fox<"))
+        )
+      )
+      assert.deepStrictEqual(shown, [true, false, false, false])
+    })
+  )
+
+  it.effect("shows no sketch of a workflow that did not make the picture", () =>
+    Effect.gen(function* () {
+      const nodes = Array.makeBy(6, (index) => ({ id: index + 100, type: "Reroute", pos: [index * 300, 0] }))
+      const file = yield* writeFiles({
+        "other.json": { nodes, links: [] },
+        "sampler.json": Samples.txt2imgEditor,
+        "fox.png": yield* savedBy(Samples.txt2imgEditor, saying("a red fox", 7))
+      })
+      const card = ["--card", "--picture", file("fox.png"), "--out", file("a.svg"), "--size", "square"]
+      const saysSo = Effect.map(stderr, (lines) => Array.some(lines, (line) => String.includes(line, "no sketch of")))
+      yield* draw([file("sampler.json"), ...card])
+      assert.isFalse(yield* saysSo)
+      yield* draw([file("other.json"), ...card])
+      assert.isTrue(yield* saysSo)
+      assert.notInclude(yield* readText(file("a.svg")), "node-100")
+    })
+  )
+
+  it.effect("does not say of another picture that a job or an image's workflow made it", () =>
+    Effect.gen(function* () {
+      const file = yield* writeFiles({
+        "fox.png": yield* savedBy(Samples.txt2imgEditor, saying("a red fox", 7)),
+        "other.png": picture
+      })
+      yield* draw([file("fox.png"), "--card", "--picture", file("other.png"), "--out", file("a.svg")])
+      assert.include(Array.join(yield* stderr, "\n"), "which may not be what made the picture")
+      assert.notInclude(yield* readText(file("a.svg")), ">Seed<")
+    })
+  )
+
+  it.effect("shows the picture of a job with what it ran", () =>
+    Effect.gen(function* () {
+      const client = yield* ComfyClient.ComfyClient
+      yield* Stream.runDrain(client("Run", { workflow: saying("a red fox", 7) }))
+      const file = yield* writeFiles({})
+      yield* draw(["job:last", "--card", "--out", file("a.svg")])
+      const svg = yield* readText(file("a.svg"))
+      assert.include(svg, ">a red fox<")
+      assert.include(svg, ">2 \u{d7} 2<")
+    })
+  )
+
+  it.effect("tells of several pictures only what made all of them", () =>
+    Effect.gen(function* () {
+      const file = yield* writeFiles({
+        "fox.png": yield* savedBy(Samples.txt2imgEditor, saying("a red fox", 4101)),
+        "again.png": yield* savedBy(Samples.txt2imgEditor, saying("a red fox", 4102)),
+        "sampler.json": Samples.txt2imgEditor
+      })
+      const both = ["--picture", file("fox.png"), "--picture", file("again.png")]
+      yield* draw([file("sampler.json"), "--card", "--out", file("a.svg"), ...both])
+      const svg = yield* readText(file("a.svg"))
+      assert.include(svg, ">a red fox<")
+      assert.notInclude(svg, ">Seed<")
+    })
+  )
+
+  it.effect("tells of a picture without what ran only what the workflow says, and not its seed", () =>
+    Effect.gen(function* () {
+      const file = yield* writeFiles({ "sampler.json": Samples.txt2imgEditor, "fox.png": picture })
+      const args = [file("sampler.json"), "--card", "--picture", file("fox.png"), "--out", file("a.svg")]
+      yield* draw(args)
+      const svg = yield* readText(file("a.svg"))
+      assert.include(svg, ">a cat in a hat<")
+      assert.notInclude(svg, ">Seed<")
+      assert.include(Array.join(yield* stderr, "\n"), "so the seed is left out")
+      yield* offline(args)
+      assert.match(
+        Option.getOrThrow(Array.last(yield* stderr)),
+        /^The card cannot say what made the picture, for lack of the definition of .*KSampler.* pass --object-info/
+      )
+      assert.notInclude(yield* readText(file("a.svg")), "a cat in a hat")
+    })
+  )
+
+  it.effect("says what it lacks, and what does not go together", () =>
+    Effect.gen(function* () {
+      const file = yield* writeFiles({ "sampler.json": Samples.txt2imgEditor })
+      const tried = (...args: ReadonlyArray<string>) =>
+        refusal(draw([file("sampler.json"), "--out", file("a.svg"), ...args]))
+      assert.match(yield* tried("--card"), /There is no picture for the card\. Give one with --picture/)
+      assert.match(yield* tried("--card", "--bare"), /^comfy draw: --bare: /)
+      assert.match(yield* tried("--card", "--transparent"), /^comfy draw: --transparent: /)
+      assert.match(yield* tried("--card", "--only", "3"), /^comfy draw: --only: /)
+      assert.match(yield* tried("--card", "--subgraph", "3"), /^comfy draw: --subgraph: /)
+      assert.match(yield* tried("--hide", "seed"), /^comfy draw: --hide: .*--card/)
+      assert.match(yield* tried("--card", "--hide", "seed", "--embed"), /^comfy draw: --embed: /)
+      assert.match(yield* tried("--card", "--picture", file("sampler.json")), /This is not a PNG, JPEG/)
     })
   )
 })
