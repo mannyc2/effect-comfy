@@ -35,6 +35,7 @@ import {
 } from "../../ComfySchema.ts"
 import { withCallDetails } from "../../internal/callDetails.ts"
 import { isNotFound } from "../../internal/http.ts"
+import { searchTemplates } from "../../internal/templateSearch.ts"
 import * as Wire from "../../internal/wire.ts"
 import type { ApiWorkflow } from "../../workflow/ApiWorkflow.ts"
 import type { ObjectInfo } from "../../workflow/NodeSpec.ts"
@@ -270,6 +271,11 @@ export const makeHandlers = (
       }
       return merge(yield* fanOutRead(backends, (handle) => run(handle), breaker))
     })
+
+  const listTemplates = fanOutMerged(
+    (handle) => handle.procedures.ListTemplates(undefined),
+    (all) => dedupeGallery(Array.flatMap(all, (item) => item.value))
+  )
 
   const dispatchByPromptIds = (
     promptIds: ReadonlyArray<PromptId>,
@@ -967,11 +973,11 @@ export const makeHandlers = (
         (all) => Array.sort(Array.dedupe(Array.flatMap(all, (item) => item.value)), String.Order)
       ),
 
-    ListTemplates: () =>
-      fanOutMerged(
-        (handle) => handle.procedures.ListTemplates(undefined),
-        (all) => dedupeGallery(Array.flatMap(all, (item) => item.value))
-      ),
+    ListTemplates: () => listTemplates,
+
+    // Over the merged gallery: how well a workflow fits depends on the others.
+    SearchTemplates: (asked: Rpc.Payload<typeof ComfyRpcs.SearchTemplates>) =>
+      Effect.map(listTemplates, (gallery) => searchTemplates(gallery, asked)),
 
     // --- Queue & execution ---
 

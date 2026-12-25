@@ -1183,7 +1183,40 @@ export const ListTemplates = Rpc.make("ListTemplates", {
 })
   .annotate(
     OpenRpc.Description,
-    "List the workflows in ComfyUI's template gallery: its own, and the examples custom nodes ship."
+    "List the workflows in ComfyUI's template gallery: its own, and the examples custom nodes ship. There are hundreds, so to find one for a task use SearchTemplates."
+  )
+  .annotate(Tool.Readonly, true)
+
+/**
+ * The workflows of ComfyUI's template gallery that fit a few words, the best
+ * fit first. The words are looked for in what ComfyUI says of each template
+ * (its title, description, name, tags and models), and in the names of an
+ * example that a custom node ships and of that node. `ListTemplates` lists
+ * them all.
+ *
+ * @since 0.0.8
+ * @category rpcs
+ */
+export const SearchTemplates = Rpc.make("SearchTemplates", {
+  payload: {
+    query: Schema.String.annotate({
+      description:
+        'What the workflow should do, in a few words such as "image to video", "remove background" or "lip sync", and a model\'s name if one is wanted'
+    }),
+    localOnly: Schema.optional(Schema.Boolean).annotate({
+      description:
+        "Leave out templates that use ComfyUI's partner nodes, which run a company's paid API in place of the server"
+    }),
+    limit: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))).annotate({
+      description: "Maximum number of workflows to return (defaults to 10)"
+    })
+  },
+  success: Schema.Array(GalleryEntry),
+  error: ComfyRequestError
+})
+  .annotate(
+    OpenRpc.Description,
+    'Find a ready-made workflow for a task in ComfyUI\'s template gallery, the best fit first: its own templates, and the examples custom nodes ship. apiNodes marks one that uses paid partner nodes, and size is what its model files take, in bytes. For a change to a picture or video that has no template of its own, search "image edit" or "video edit", whose templates take the change as a prompt. Follow up with DescribeTemplate and RunTemplate, with { _tag: "Gallery", name, module } as the source.'
   )
   .annotate(Tool.Readonly, true)
 
@@ -1368,6 +1401,7 @@ export class ComfyRpcs extends RpcGroup.make(
   MoveWorkflow,
   DeleteWorkflow,
   ListTemplates,
+  SearchTemplates,
   ListAssets,
   GetAsset,
   GetAssetContent,

@@ -3426,10 +3426,27 @@ layer(Env, { buildPerTest: true })("Saved workflows and the template gallery", (
           group: "Basics",
           title: "Image Generation",
           description: "Make a picture",
-          mediaType: "image"
+          mediaType: "image",
+          tags: ["Text to Image", "Image"],
+          models: ["SD1.5"],
+          size: 4_265_146_304,
+          usage: 120
         },
         { _tag: "Custom", name: galleryName("scale-photo"), module: galleryName("comfyui-scaler") }
       ])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("finds a template by what it does, and a custom node's by its name", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const gallery = yield* comfy("ListTemplates")
+      assert.deepStrictEqual(yield* comfy("SearchTemplates", { query: "txt2img" }), Array.take(gallery, 1))
+      assert.deepStrictEqual(
+        yield* comfy("SearchTemplates", { query: "scale my photo", localOnly: true }),
+        Array.drop(gallery, 1)
+      )
+      assert.deepStrictEqual(yield* comfy("SearchTemplates", { query: "lip sync" }), [])
     }).pipe(Effect.scoped)
   )
 

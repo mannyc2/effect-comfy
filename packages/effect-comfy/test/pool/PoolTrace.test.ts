@@ -171,6 +171,7 @@ const callEverything = Effect.fnUntraced(function* (comfy: Comfy) {
   yield* comfy("GetModelMetadata", { folder: "checkpoints", filename: checkpoint })
   yield* comfy("ListEmbeddings")
   yield* comfy("ListTemplates")
+  yield* comfy("SearchTemplates", { query: `${secret} photo`, localOnly: true, limit: 5 })
 
   const workflow = {
     ...txt2img,

@@ -214,6 +214,13 @@ export const withCallDetails = <E, R>(procedures: Procedures<E, R>): Procedures<
   MoveWorkflow: (payload) => call({ "comfy.overwrite": payload.overwrite }, procedures.MoveWorkflow(payload)),
   ListTemplates: (payload) =>
     call({}, procedures.ListTemplates(payload), (templates) => ({ "comfy.template_count": templates.length })),
+  // The query is what a user typed.
+  SearchTemplates: (payload) =>
+    call(
+      { "comfy.limit": payload.limit, "comfy.local_only": payload.localOnly },
+      procedures.SearchTemplates(payload),
+      (templates) => ({ "comfy.result_count": templates.length })
+    ),
   // Of an asset, its id and counts, but not its content hash, name, tags or
   // metadata, nor the name or tags looked for, nor a cursor, which can hold a name.
   ListAssets: (payload) =>

@@ -648,11 +648,27 @@ export const RawGalleryIndex = Schema.Array(
         name: Schema.String,
         title: Schema.optional(Schema.String),
         description: Schema.optional(Schema.String),
-        mediaType: Schema.optional(Schema.String)
+        mediaType: Schema.optional(Schema.String),
+        tags: typedField(Schema.Array(Schema.String)),
+        models: typedField(Schema.Array(Schema.String)),
+        size: typedField(Schema.Finite),
+        usage: typedField(Schema.Finite),
+        openSource: typedField(Schema.Boolean),
+        OpenSource: typedField(Schema.Boolean)
       })
     )
   })
 )
+
+type RawTemplate = (typeof RawGalleryIndex.Type)[number]["templates"][number]
+
+// ComfyUI says it with `openSource`, which it first wrote `OpenSource`. Of a
+// template without either, as all were until ComfyUI 0.3.59, the name says it.
+const usesApiNodes = ({ name, OpenSource, openSource = OpenSource }: RawTemplate): boolean =>
+  openSource === undefined ? String.startsWith(name, "api_") : !openSource
+
+// ComfyUI 0.3.55 to 0.3.66 gave GB, of 1024³ bytes. No model file is under 1 KB.
+const inBytes = (size: number): number => (size < 1024 ? Math.round(size * 1024 ** 3) : size)
 
 /** `GET /api/workflow_templates`: custom node folder to workflow names. */
 export const RawCustomTemplates = Schema.Record(Schema.String, Schema.Array(Schema.String))
@@ -667,7 +683,13 @@ export const toGalleryEntries = (
   Array.filterMap(
     [
       ...Array.flatMap(index, (group) =>
-        Array.map(group.templates, (template) => ({ _tag: "Builtin", ...template, group: group.title }))
+        Array.map(group.templates, (template) => ({
+          _tag: "Builtin",
+          ...template,
+          group: group.title,
+          ...(template.size === undefined ? {} : { size: inBytes(template.size) }),
+          ...(usesApiNodes(template) ? { apiNodes: true } : {})
+        }))
       ),
       ...Array.flatMap(Record.toEntries(custom), ([module, names]) =>
         Array.map(names, (name) => ({ _tag: "Custom", name, module }))
