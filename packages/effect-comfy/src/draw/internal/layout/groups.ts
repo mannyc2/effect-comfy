@@ -5,10 +5,10 @@
  */
 import { Array, Number } from "effect"
 import type { Bend, Box, Point } from "../../WorkflowView.ts"
-import { largest } from "../lists.ts"
+import { at, largest } from "../lists.ts"
 import { flow, type Shape } from "./flow.ts"
 import { cornerOf, lane, movedBy, type Part, type Plan, placeOf, right, shifted, type Wire } from "./graph.ts"
-import { inLots } from "./lots.ts"
+import { type Arrangements, inLots, type Known } from "./lots.ts"
 
 /** The space inside the edge of a group, and that for its title at the top. */
 const padding = 14
@@ -32,7 +32,12 @@ export interface Drawing {
   readonly ways: ReadonlyMap<string, ReadonlyArray<Bend>>
   readonly rows: number
   readonly stacks: number
+  /** How each group is arranged, and what is in none, by its index. */
+  readonly arrangements: ReadonlyMap<number, Arrangements>
 }
+
+/** The shape or the arrangement of each group, and of what is in none, by its index. */
+export type Forms = ReadonlyMap<number, Shape | Arrangements>
 
 // A group that is laid out, as one part. Its ways are from its top left corner.
 // A wire that leaves is known by its output, since those of one leave together,
@@ -40,6 +45,7 @@ export interface Drawing {
 interface Inner extends Drawing {
   readonly index: number
   readonly part: Part
+  readonly inner: ReadonlyArray<Inner>
   readonly exits: ReadonlyMap<string, { readonly y: number; readonly way: ReadonlyArray<Bend> }>
   readonly entries: ReadonlyMap<string, number>
   readonly arrivals: ReadonlyMap<string, ReadonlyArray<Bend>>
@@ -47,7 +53,8 @@ interface Inner extends Drawing {
 
 type Places = Pick<Plan, "places">
 
-const nodesIn = ({ groups, nodes }: Scope): ReadonlyArray<Part> => [
+/** The nodes in a scope and in the groups there. */
+export const nodesIn = ({ groups, nodes }: Scope): ReadonlyArray<Part> => [
   ...nodes,
   ...Array.flatMap(groups, (group) => nodesIn(group))
 ]
@@ -59,39 +66,61 @@ const onePerOutput = (links: ReadonlyArray<Wire>): ReadonlyArray<Wire> => [
   ...new Map(Array.map(links, (link) => [link.source, link] as const)).values()
 ]
 
-// What a scope is made of, as parts, with the links that stay in it and the wire
-// between two of the parts for each.
-const contentOf = (scope: Scope, layGroup: (group: Scope) => Inner, links: ReadonlyArray<Wire>) => {
-  const inner = Array.map(scope.groups, (group) => layGroup(group))
+// What a scope is made of, whatever shape that has: the group here that each node
+// is in, if any, and the links that stay, leave and arrive.
+interface Joints {
+  readonly scope: Scope
+  readonly inner: ReadonlyArray<Joints>
+  readonly holders: ReadonlyMap<Part, number>
+  readonly staying: ReadonlyArray<Wire>
+  readonly leaving: ReadonlyArray<Wire>
+  readonly arriving: ReadonlyArray<Wire>
+}
+
+const jointsOf = (scope: Scope, links: ReadonlyArray<Wire>): Joints => {
   const holders = new Map(
-    Array.flatMap(Array.zip(scope.groups, inner), ([group, own]) =>
-      Array.map(nodesIn(group), (node) => [node, own] as const)
-    )
+    Array.flatMap(scope.groups, (group, index) => Array.map(nodesIn(group), (node) => [node, index] as const))
   )
   const own = new Set([...scope.nodes, ...holders.keys()])
+  const isBetween = ({ from, to }: Wire): boolean => {
+    const [start, end] = [holders.get(from), holders.get(to)]
+    return start === undefined || end === undefined ? from !== to : start !== end
+  }
+  return {
+    scope,
+    inner: Array.map(scope.groups, (group) => jointsOf(group, links)),
+    holders,
+    staying: Array.filter(links, (link) => own.has(link.from) && own.has(link.to) && isBetween(link)),
+    leaving: onePerOutput(Array.filter(links, ({ from, to }) => own.has(from) && !own.has(to))),
+    arriving: Array.filter(links, ({ from, to }) => !own.has(from) && own.has(to))
+  }
+}
+
+// The parts of a scope whose groups are laid out, and the wire between two of them for each link.
+const contentOf = ({ holders, scope }: Joints, inner: ReadonlyArray<Inner>) => {
+  const holderOf = (node: Part): Inner | undefined => at(inner, holders.get(node) ?? -1)
   const outOf = (link: Wire): Pick<Wire, "from" | "out"> => {
-    const holder = holders.get(link.from)
+    const holder = holderOf(link.from)
     return holder === undefined
       ? { from: link.from, out: link.out }
       : { from: holder.part, out: holder.exits.get(link.source)?.y ?? 0 }
   }
   const intoOf = (link: Wire): Pick<Wire, "to" | "into"> => {
-    const holder = holders.get(link.to)
+    const holder = holderOf(link.to)
     return holder === undefined
       ? { to: link.to, into: link.into }
       : { to: holder.part, into: holder.entries.get(link.source) ?? 0 }
   }
-  const isBetween = (link: Wire): boolean => outOf(link).from !== intoOf(link).to
   // The way from the node a link comes from to the edge of the group here that it is in.
   const wayOut = (link: Wire, plan: Places): ReadonlyArray<Bend> => {
-    const holder = holders.get(link.from)
+    const holder = holderOf(link.from)
     const exit = holder?.exits.get(link.source)
     return holder === undefined || exit === undefined
       ? []
       : movedWay([...exit.way, { x: holder.part.width, y: exit.y, angle: right }], placeOf(plan, holder.part))
   }
   const wayIn = (link: Wire, plan: Places): ReadonlyArray<Bend> => {
-    const holder = holders.get(link.to)
+    const holder = holderOf(link.to)
     return holder === undefined
       ? []
       : movedWay(
@@ -101,16 +130,13 @@ const contentOf = (scope: Scope, layGroup: (group: Scope) => Inner, links: Reado
   }
   return {
     parts: [...scope.nodes, ...Array.map(inner, ({ part }) => part)],
-    staying: Array.filter(links, (link) => own.has(link.from) && own.has(link.to) && isBetween(link)),
     wireOf: (link: Wire): Wire => ({ ...link, ...outOf(link), ...intoOf(link) }),
-    leaving: onePerOutput(Array.filter(links, ({ from, to }) => own.has(from) && !own.has(to))),
-    arriving: Array.filter(links, ({ from, to }) => !own.has(from) && own.has(to)),
     outOf,
     intoOf,
     wayOut,
     wayIn,
     // Everything in the groups here, once those have their places.
-    spread: (plan: Places): Omit<Drawing, "rows" | "stacks"> => ({
+    spread: (plan: Places): Pick<Drawing, "places" | "boxes" | "ways"> => ({
       places: new Map([
         ...Array.map(scope.nodes, (node) => [node, placeOf(plan, node)] as const),
         ...Array.flatMap(inner, ({ part, places }) =>
@@ -142,15 +168,11 @@ const portsFor = (pinned: "First" | "Last", links: ReadonlyArray<Wire>): Readonl
 
 const exitName = ({ source }: Wire): string => `> ${source}`
 
-const laidGroup = (
-  scope: Scope,
-  layGroup: (group: Scope) => Inner,
-  links: ReadonlyArray<Wire>,
-  shape: Shape
-): Inner => {
-  const content = contentOf(scope, (each) => layGroup(each), links)
-  const { arriving, leaving, staying } = content
-  const [first, last] = [portsFor("First", shape.labels ? [] : arriving), portsFor("Last", shape.labels ? [] : leaving)]
+const laidGroup = (joints: Joints, inner: ReadonlyArray<Inner>, form: Shape | Arrangements): Inner => {
+  const content = contentOf(joints, inner)
+  const { arriving, leaving, scope, staying } = joints
+  const isLinked = !("labels" in form && form.labels)
+  const [first, last] = [portsFor("First", isLinked ? arriving : []), portsFor("Last", isLinked ? leaving : [])]
   const middle = lane.height / 2
   const wires = [
     ...Array.map(staying, (link) => content.wireOf(link)),
@@ -163,10 +185,13 @@ const laidGroup = (
       return from === undefined ? [] : [{ ...link, ...content.intoOf(link), from, out: middle }]
     })
   ]
-  const { rows, stacks, ...own } = flow([...content.parts, ...first.values(), ...last.values()], wires, {
-    ...shape,
-    height: largest(content.parts, shape.height, ({ height }) => height)
-  })
+  const { arrangement, rows, stacks, ...own } = flow(
+    [...content.parts, ...first.values(), ...last.values()],
+    wires,
+    "height" in form
+      ? { ...form, height: largest(content.parts, form.height, ({ height }) => height) }
+      : (form[0] ?? [])
+  )
   // The ports are at the edges, however far from the nodes the plan has them.
   const x = Array.reduce(content.parts, Infinity, (least, part) => Math.min(least, placeOf(own, part).x))
   const end = Array.reduce(content.parts, 0, (most, part) => Math.max(most, placeOf(own, part).x + part.width))
@@ -186,6 +211,12 @@ const laidGroup = (
       pinned: "No",
       was: cornerOf(content.parts)
     },
+    inner,
+    arrangements: new Map([
+      ...Array.flatMap(inner, ({ arrangements }) => Array.fromIterable(arrangements)),
+      // The same list when it is given one, since what is known of a group is by that.
+      [scope.index, "height" in form ? [arrangement] : form] as const
+    ]),
     ways: new Map([
       ...inside.ways,
       ...Array.map(
@@ -210,66 +241,54 @@ const laidGroup = (
   }
 }
 
-// For a group that has no shape of its own.
-const anyShape: Shape = { height: Infinity, pull: "Right", rows: 1, stacks: 0, labels: false, nudges: new Map() }
-
-const nameOf = ({ height, nudges, pull, rows, stacks }: Shape): string =>
-  Array.join(
-    [
-      `${height} ${pull} ${rows} ${stacks}`,
-      ...Array.map(Array.fromIterable(nudges), ([id, { joins = "", right: by, up }]) => `${id} ${by} ${up} ${joins}`)
-    ],
-    " "
-  )
+// For a group that has no form of its own.
+const anyShape: Shape = { height: Infinity, pull: "Right", rows: 1, stacks: 0, labels: false }
 
 /**
- * What lays out the groups of a workflow, each in the shape it has by its index,
- * and gives what lays out all of it, with what is in no group, in another. What
- * is in the same shapes again is not laid out again.
+ * What lays out a workflow with each group in the form that is given for it. A
+ * group whose form and those of the groups in it are the same objects again is not
+ * laid out again.
  */
-export const drawingsOf = (
-  scope: Scope,
-  links: ReadonlyArray<Wire>,
-  picture: number
-): ((shapes: ReadonlyMap<number, Shape>) => (outer: Shape) => Drawing) => {
-  const known = new Map<string, Inner>()
-  let last: { readonly shapes: ReadonlyMap<number, Shape>; readonly draw: (outer: Shape) => Drawing } | undefined
-  return (shapes) => {
-    if (last?.shapes === shapes) {
-      return last.draw
+export const drawingsOf = (scope: Scope, links: ReadonlyArray<Wire>, picture: number): ((forms: Forms) => Drawing) => {
+  const all = jointsOf(scope, links)
+  const known = new Map<Joints, WeakMap<Shape | Arrangements, Inner>>()
+  const lots: Known = new WeakMap()
+  const layGroup = (joints: Joints, forms: Forms): Inner => {
+    const form = forms.get(joints.scope.index) ?? anyShape
+    const inner = Array.map(joints.inner, (each) => layGroup(each, forms))
+    const own = known.get(joints) ?? new WeakMap<Shape | Arrangements, Inner>()
+    known.set(joints, own)
+    const before = own.get(form)
+    if (before !== undefined && Array.every(inner, (each, index) => each === before.inner[index])) {
+      return before
     }
-    const nameIn = (group: Scope): string => {
-      const shape = shapes.get(group.index)
-      const own = shape === undefined ? "" : nameOf(shape)
-      return `${group.index}: ${own} (${Array.join(
-        Array.map(group.groups, (each) => nameIn(each)),
-        ", "
-      )})`
+    const now = laidGroup(joints, inner, form)
+    own.set(form, now)
+    return now
+  }
+  return (forms) => {
+    const inner = Array.map(all.inner, (each) => layGroup(each, forms))
+    const content = contentOf(all, inner)
+    const plan = inLots(
+      content.parts,
+      Array.map(all.staying, (link) => content.wireOf(link)),
+      forms.get(scope.index) ?? anyShape,
+      { known: lots, picture }
+    )
+    const inside = content.spread(plan)
+    const ways = Array.map(all.staying, (link) => {
+      const way = [...content.wayOut(link, plan), ...(plan.ways.get(link.name) ?? []), ...content.wayIn(link, plan)]
+      return [link.name, way] as const
+    })
+    return {
+      ...inside,
+      ways: new Map(Array.filter([...inside.ways, ...ways], ([, way]) => Array.isReadonlyArrayNonEmpty(way))),
+      rows: plan.rows,
+      stacks: plan.stacks,
+      arrangements: new Map([
+        ...Array.flatMap(inner, ({ arrangements }) => Array.fromIterable(arrangements)),
+        [scope.index, plan.arrangements] as const
+      ])
     }
-    const layGroup = (group: Scope): Inner => {
-      const name = nameIn(group)
-      const own =
-        known.get(name) ?? laidGroup(group, (each) => layGroup(each), links, shapes.get(group.index) ?? anyShape)
-      known.set(name, own)
-      return own
-    }
-    const content = contentOf(scope, (each) => layGroup(each), links)
-    const wires = Array.map(content.staying, (link) => content.wireOf(link))
-    const draw = (outer: Shape): Drawing => {
-      const plan = inLots(content.parts, wires, outer, picture)
-      const inside = content.spread(plan)
-      const ways = Array.map(content.staying, (link) => {
-        const way = [...content.wayOut(link, plan), ...(plan.ways.get(link.name) ?? []), ...content.wayIn(link, plan)]
-        return [link.name, way] as const
-      })
-      return {
-        ...inside,
-        ways: new Map(Array.filter([...inside.ways, ...ways], ([, way]) => Array.isReadonlyArrayNonEmpty(way))),
-        rows: plan.rows,
-        stacks: plan.stacks
-      }
-    }
-    last = { shapes, draw }
-    return draw
   }
 }

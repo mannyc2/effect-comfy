@@ -88,10 +88,18 @@ const curveBetween = (a: Knot, b: Knot): ReadonlyArray<number> => {
 }
 
 // The cubics from the first of these knots to the last, end to end.
-const curveAlong = (knots: ReadonlyArray<Knot>): ReadonlyArray<number> =>
-  Array.flatMap(Array.zip(knots, Array.drop(knots, 1)), ([a, b], index) =>
-    Array.drop(curveBetween(a, b), index === 0 ? 0 : 2)
-  )
+const curveAlong = (knots: ReadonlyArray<Knot>): ReadonlyArray<number> => {
+  const points: Array<number> = []
+  let before: Knot | undefined
+  for (const knot of knots) {
+    if (before !== undefined) {
+      const curve = curveBetween(before, knot)
+      points.push(...(points.length === 0 ? curve : curve.slice(2)))
+    }
+    before = knot
+  }
+  return points
+}
 
 const knotsAt = (bends: ReadonlyArray<Bend>): ReadonlyArray<Knot> =>
   Array.map(bends, (at): Knot => ({ at, angle: at.angle, most: bendReach }))

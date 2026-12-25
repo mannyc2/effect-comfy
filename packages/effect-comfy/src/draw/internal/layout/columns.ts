@@ -6,6 +6,16 @@
 import { Array } from "effect"
 import { type Part, spacing, type Wire } from "./graph.ts"
 
+/** The same wire, laid out the other way round. */
+export const turnedRound = (wire: Wire): Wire => ({
+  ...wire,
+  from: wire.to,
+  out: wire.into,
+  to: wire.from,
+  into: wire.out,
+  turned: !wire.turned
+})
+
 /** The wires with those that would close a loop turned round, found by a walk along them, depth first. */
 export const withoutLoops = (parts: ReadonlyArray<Part>, wires: ReadonlyArray<Wire>): ReadonlyArray<Wire> => {
   const leaving = new Map(Array.map(parts, (part) => [part, Array.empty<Wire>()] as const))
@@ -37,11 +47,7 @@ export const withoutLoops = (parts: ReadonlyArray<Part>, wires: ReadonlyArray<Wi
       }
     }
   }
-  return Array.map(wires, (wire) =>
-    turned.has(wire)
-      ? { ...wire, from: wire.to, out: wire.into, to: wire.from, into: wire.out, turned: !wire.turned }
-      : wire
-  )
+  return Array.map(wires, (wire) => (turned.has(wire) ? turnedRound(wire) : wire))
 }
 
 // A part while it waits for its column. Columns count from the side that parts

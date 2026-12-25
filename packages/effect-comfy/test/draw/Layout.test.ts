@@ -223,12 +223,13 @@ layer(Env)("Layout", (it) => {
     })
   )
 
-  it.effect("tidy has nodes of one class that feed the same node above each other, or side by side", () =>
+  it.effect("tidy has nodes of one class with a node in common above each other, or side by side", () =>
     Effect.gen(function* () {
-      // Nodes 1 and 2 feed 5. In the second workflow 1 and 5 feed 7, and are in
-      // line only once a node has been moved.
-      const first = graph(5, [[2, 3], [2, 5], [1, 5]]) // prettier-ignore
-      const second = graph(7, [[1, 2], [1, 3], [2, 4], [3, 4], [2, 5], [5, 7], [1, 7]]) // prettier-ignore
+      // Nodes 2 and 4 feed 5. In the second workflow 4 and 5 feed 6, one of
+      // them a column later than the other. In the third 3 feeds 4 and 5.
+      const first = graph(5, [[1, 2], [1, 3], [1, 4], [2, 5], [4, 5]]) // prettier-ignore
+      const second = graph(6, [[1, 2], [1, 3], [2, 4], [1, 5], [4, 6], [5, 6]]) // prettier-ignore
+      const third = graph(6, [[1, 2], [1, 3], [3, 4], [3, 5], [1, 6]]) // prettier-ignore
       const areInLine = Effect.fnUntraced(function* (
         file: unknown,
         ids: readonly [string, string],
@@ -239,13 +240,33 @@ layer(Env)("Layout", (it) => {
         return Math.abs(one.x - other.x) < 1 || Math.abs(one.y - other.y) < 1
       })
       const { style } = Layout.tidy
-      assert.isTrue(yield* areInLine(first, ["1", "2"], Layout.tidy))
-      assert.isTrue(yield* areInLine(second, ["1", "5"], Layout.tidy))
+      assert.isTrue(yield* areInLine(first, ["2", "4"], Layout.tidy))
+      assert.isTrue(yield* areInLine(second, ["4", "5"], Layout.tidy))
+      assert.isTrue(yield* areInLine(third, ["4", "5"], Layout.tidy))
       if (style !== "Saved") {
         const careless: Layout.Layout = { style: { ...style, weights: { ...style.weights, twins: 0 } } }
-        assert.isFalse(yield* areInLine(first, ["1", "2"], careless))
-        assert.isFalse(yield* areInLine(second, ["1", "5"], { style: { ...style, climbs: false } }))
+        assert.isFalse(yield* areInLine(first, ["2", "4"], careless))
+        assert.isFalse(yield* areInLine(second, ["4", "5"], careless))
+        assert.isFalse(yield* areInLine(third, ["4", "5"], careless))
       }
+    })
+  )
+
+  it.effect("tidy keeps chains that run beside each other apart and level", () =>
+    Effect.gen(function* () {
+      // Node 1 feeds three chains of three steps, which all end at node 11.
+      const chains = Array.map(Array.range(2, 4), (first) => [first, first + 3, first + 6])
+      const edges = Array.flatMap(chains, (ids): ReadonlyArray<Edge> => {
+        const all = [1, ...ids, 11]
+        return Array.zip(all, Array.drop(all, 1))
+      })
+      const { boxOf } = yield* placed(graph(11, edges), { layout: Layout.tidy, size: Frame.sizes.og })
+      const levels = Array.map(chains, (ids) => Array.dedupe(Array.map(ids, (id) => Math.round(boxOf(`${id}`).y))))
+      assert.deepStrictEqual(
+        Array.map(levels, (own) => own.length),
+        [1, 1, 1]
+      )
+      assert.strictEqual(new Set(Array.flatten(levels)).size, 3)
     })
   )
 

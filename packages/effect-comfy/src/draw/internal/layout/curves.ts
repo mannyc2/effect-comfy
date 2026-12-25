@@ -30,13 +30,16 @@ const around = (points: ReadonlyArray<Point>): Box => {
   return { x, y, width: right - x, height: bottom - y }
 }
 
-const aroundBoxes = (boxes: ReadonlyArray<Box>): Box =>
-  around(
-    Array.flatMap(boxes, ({ height, width, x, y }) => [
-      { x, y },
-      { x: x + width, y: y + height }
-    ])
-  )
+const aroundBoxes = (boxes: ReadonlyArray<Box>): Box => {
+  let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity]
+  for (const { height, width, x, y } of boxes) {
+    left = Math.min(left, x)
+    top = Math.min(top, y)
+    right = Math.max(right, x + width)
+    bottom = Math.max(bottom, y + height)
+  }
+  return { x: left, y: top, width: right - left, height: bottom - top }
+}
 
 export const touches = (a: Box, b: Box): boolean =>
   a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
@@ -47,8 +50,6 @@ export const shrunk = ({ height, width, x, y }: Box, by: number): Box => ({
   width: width - 2 * by,
   height: height - 2 * by
 })
-
-const pairs = (points: ReadonlyArray<Point>) => Array.zip(points, Array.drop(points, 1))
 
 // How many points there are on each piece of a curve, one that bends having more pieces.
 const [few, many] = [6, 14]
@@ -103,14 +104,22 @@ const isWithin = (from: Point, to: Point, { height, width, x, y }: Box): boolean
   return start < end
 }
 
+// Whether some of the line through these points is in a box.
+const isThrough = (points: ReadonlyArray<Point>, box: Box): boolean => {
+  let from: Point | undefined
+  for (const to of points) {
+    if (from !== undefined && isWithin(from, to, box)) {
+      return true
+    }
+    from = to
+  }
+  return false
+}
+
 /** Whether a path goes through a box. */
 export const runsOver = ({ box, stretches }: Path, over: Box): boolean =>
   touches(box, over) &&
-  Array.some(
-    stretches,
-    (stretch) =>
-      touches(stretch.box, over) && Array.some(pairs(stretch.points), ([from, to]) => isWithin(from, to, over))
-  )
+  Array.some(stretches, (stretch) => touches(stretch.box, over) && isThrough(stretch.points, over))
 
 /** How far a link can be over the edge of the node it ends at, and has to be from any other. */
 const own = 14

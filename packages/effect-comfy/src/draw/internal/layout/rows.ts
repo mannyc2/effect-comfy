@@ -2,23 +2,11 @@
  * Cuts the columns of a long workflow into rows below each other, as text is cut
  * into lines, and leads the wires from one row to the next between them.
  */
-import { Array, Order } from "effect"
+import { Array, Order as Ordering } from "effect"
 import type { Bend } from "../../WorkflowView.ts"
 import { at, largest } from "../lists.ts"
-import {
-  down,
-  lane,
-  type Nudges,
-  type Part,
-  type Plan,
-  placeOf,
-  shifted,
-  spacing,
-  widest,
-  type Wire,
-  wiresAmong
-} from "./graph.ts"
-import { type Columns, place } from "./place.ts"
+import { down, lane, type Part, type Plan, placeOf, shifted, spacing, widest, type Wire, wiresAmong } from "./graph.ts"
+import { type Order, place, type Placed } from "./place.ts"
 import { besideColumns, level, type Run, spaces, untangled } from "./turns.ts"
 
 // A way to end some rows before a column: what it costs, and the columns that
@@ -60,36 +48,43 @@ const cutsOf = (
 
 interface Row {
   readonly start: number
-  readonly plan: Columns
+  readonly plan: Placed
   readonly top: number
   readonly bottom: number
 }
 
-/** Whether there are enough columns for so many rows. */
-export const canCut = (columns: ReadonlyArray<ReadonlyArray<Part>>, count: number): boolean =>
-  count === 1 || columns.length >= 2 * count
+/** The parts of a row in their columns, each from the top down. */
+export type Columns = ReadonlyArray<ReadonlyArray<Part>>
 
-/** Places the parts of these columns in so many rows, or in one when there are too few for more. */
-export const placeRows = (
-  columns: ReadonlyArray<ReadonlyArray<Part>>,
-  wires: ReadonlyArray<Wire>,
-  { count, nudges }: { readonly count: number; readonly nudges: Nudges }
-): Plan => {
-  if (count === 1 || !canCut(columns, count)) {
-    return place(columns, wires, { nudges, beside: [] })
+const indexed = (columns: Columns): ReadonlyMap<Part, number> =>
+  new Map(Array.flatMap(columns, (column, index) => Array.map(column, (part) => [part, index] as const)))
+
+/** These columns in so many rows, or in one when there are too few for more. */
+export const inRows = (columns: Columns, wires: ReadonlyArray<Wire>, count: number): ReadonlyArray<Columns> => {
+  if (count === 1 || columns.length < 2 * count) {
+    return [columns]
   }
-  const columnOf = new Map(
-    Array.flatMap(columns, (column, index) => Array.map(column, (part) => [part, index] as const))
+  const starts = cutsOf(columns, wires, indexed(columns), count)
+  return Array.map(starts, (start, index) => columns.slice(start, at(starts, index + 1)))
+}
+
+/** Places the parts of these rows, in this order in each column or in the one that wires cross least in. */
+export const placeRows = (given: ReadonlyArray<Columns>, wires: ReadonlyArray<Wire>, order: Order): Plan => {
+  const columns = Array.flatten(given)
+  if (given.length === 1) {
+    return place(columns, wires, order)([])
+  }
+  const columnOf = indexed(columns)
+  const starts = Array.dropRight(
+    Array.scan(given, 0, (start, row) => start + row.length),
+    1
   )
-  const starts = cutsOf(columns, wires, columnOf, count)
   const rowOf = (part: Part): number => Array.filter(starts, (start) => start <= (columnOf.get(part) ?? 0)).length - 1
   const across = Array.filter(wires, ({ from, to }) => rowOf(from) !== rowOf(to))
   const columnIn = (part: Part): number => columnOf.get(part) ?? 0
+  const placing = Array.map(given, (row) => place(row, wiresAmong(Array.flatten(row), wires), order))
   const plansWith = (space: ReadonlyArray<number>) =>
-    Array.map(starts, (start, index) => {
-      const own = columns.slice(start, at(starts, index + 1))
-      return place(own, wiresAmong(Array.flatten(own), wires), { nudges, beside: space.slice(start) })
-    })
+    Array.map(Array.zip(starts, placing), ([start, placeWith]) => placeWith(space.slice(start)))
   // The order in a column does not change with the space beside it.
   const drafts = plansWith([])
   const yOf = (part: Part): number => {
@@ -101,12 +96,12 @@ export const placeRows = (
   const leaving = besideColumns(
     columns.length,
     Array.map(across, ({ from, out, source }) => [columnIn(from), source, yOf(from) + out] as const),
-    Order.flip(Order.Number)
+    Ordering.flip(Ordering.Number)
   )
   const arriving = besideColumns(
     columns.length,
     Array.map(across, ({ into, source, to }) => [columnIn(to), source, yOf(to) + into] as const),
-    Order.Number
+    Ordering.Number
   )
   const plans = plansWith(
     Array.map(leaving, (own, index) => (own.length + (at(arriving, index + 1)?.length ?? 0)) * spaces.step)
@@ -138,9 +133,9 @@ export const placeRows = (
       }
     }
     // What goes on below the next row, the highest the furthest out.
-    const order = untangled(Array.fromIterable(runs.values()))
-    lanes.push(Array.map(order, ({ source }) => source))
-    const on = Array.reverse(Array.filter(order, ({ below }) => below.has(-Infinity)))
+    const below = untangled(Array.fromIterable(runs.values()))
+    lanes.push(Array.map(below, ({ source }) => source))
+    const on = Array.reverse(Array.filter(below, (run) => run.below.has(-Infinity)))
     const near = spaces.first + (at(arriving, at(starts, row) ?? 0)?.length ?? 0) * spaces.step
     for (const [index, { source }] of on.entries()) {
       at(skips, row)?.set(source, -near - index * lane.height)
