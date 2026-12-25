@@ -10,6 +10,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -128,21 +129,23 @@ class Program:
         return f"{step}.n.0", found["values"]["n.0"]["items"][0]
 
 
-@pytest.fixture(scope="module", params=CACHES)
-def comfyui(request):
+@contextmanager
+def started(cache="default", options=(), arguments=""):
+    """A ComfyUI with the add-on in its custom_nodes folder, and its container's name."""
     command = docker("image", "inspect", IMAGE, "--format", "{{index .Config.Cmd 2}}")
     name = f"effect-comfy-bridge-test-{uuid.uuid4().hex[:8]}"
     docker(
-        *("run", "--detach", "--rm", "--name", name, "--publish", "127.0.0.1::8188"),
+        *("run", "--detach", "--init", "--name", name, "--publish", "127.0.0.1::8188"),
         # As the image's own compose file has it: nothing ComfyUI writes stays.
         *("--tmpfs", "/run/comfyui:mode=1777", "--tmpfs", "/tmp:mode=1777"),
         *(("--volume", f"{SOURCE}:/comfyui") if SOURCE else ()),
         *("--volume", f"{HERE.parent}:/comfyui/custom_nodes/effect-comfy-bridge:ro"),
         *("--volume", f"{HERE / 'probe_nodes'}:/comfyui/custom_nodes/probe_nodes:ro"),
-        *(IMAGE, "sh", "-c", f"{command} {CACHES[request.param]}"),
+        *options,
+        *(IMAGE, "sh", "-c", f"{command} {CACHES[cache]} {arguments}"),
     )
     try:
-        running = ComfyUI(f"http://{docker('port', name, '8188').splitlines()[0]}", request.param)
+        running = ComfyUI(f"http://{docker('port', name, '8188').splitlines()[0]}", cache)
         for _ in range(240):
             try:
                 if running.ask("/system_stats")[0] == 200:
@@ -151,9 +154,15 @@ def comfyui(request):
                 time.sleep(0.5)
         else:
             raise TimeoutError(docker("logs", "--tail", "50", name))
-        yield running
+        yield running, name
     finally:
-        subprocess.run(["docker", "rm", "--force", name], check=False, capture_output=True)
+        subprocess.run(["docker", "rm", "--force", "--volumes", name], check=False, capture_output=True)
+
+
+@pytest.fixture(scope="module", params=CACHES)
+def comfyui(request):
+    with started(request.param) as (running, _):
+        yield running
 
 
 @pytest.fixture
@@ -344,3 +353,26 @@ def test_the_nodes_are_known_and_marked_for_developers(comfyui):
     for name in ("EffectComfyValue", "EffectComfyKeep", "EffectComfyStep"):
         found = comfyui.ask(f"/object_info/{name}")[1][name]
         assert found["dev_only"] is True
+
+
+def test_on_demand_it_unloads_and_ends_once_nobody_uses_it():
+    copy = "/effect-comfy/effect-comfy-bridge"
+    options = (
+        *("--env", "EFFECT_COMFY_UNLOAD_AFTER=1", "--env", "EFFECT_COMFY_STOP_AFTER=3"),
+        # Beside the copy in custom_nodes: only one of the two is to be used.
+        *("--volume", f"{HERE.parent}:{copy}:ro"),
+    )
+    with started(options=options, arguments=f"--extra-model-paths-config {copy}/on_demand/paths.yaml") as (it, name):
+        greeting = it.ask("/effect_comfy/greet", {})[1]
+        assert (greeting["onDemand"], greeting["stays"]) == (True, True)
+        # An open session keeps it, also with nothing to run.
+        program = Program(it)
+        program.call("ProbeCount", label="a")
+        time.sleep(5)
+        assert it.ask("/effect_comfy/greet", {})[1]["stays"]
+        program.ask("sessions/close")
+        ended = subprocess.run(["docker", "wait", name], capture_output=True, text=True, timeout=30, check=True)
+        assert ended.stdout.strip() == "0"
+        log = subprocess.run(["docker", "logs", name], capture_output=True, text=True, check=True)
+        for said in ("is here twice", "the models leave the memory", "nobody has used this ComfyUI", "Stopped server"):
+            assert said in log.stdout + log.stderr

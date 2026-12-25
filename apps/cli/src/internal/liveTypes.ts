@@ -26,7 +26,7 @@ import {
   SubscriptionRef
 } from "effect"
 import { PoolRouting } from "effect-comfy/pool"
-import { layerClient } from "./client.ts"
+import { layerClientOfRunning } from "./client.ts"
 import { comfyBackend, HttpUrlFromString } from "./config.ts"
 import * as ContentMapper from "./contentMapper.ts"
 import * as ServerTypes from "./serverTypes.ts"
@@ -35,7 +35,7 @@ const Options = Schema.Struct({ url: Schema.optionalKey(HttpUrlFromString) })
 
 // The ComfyUI the environment variables name, as for every command, or else the one at `url`.
 const clientOf = (url: string | undefined) =>
-  Layer.provide(layerClient, ConfigProvider.layerAdd(ConfigProvider.fromUnknown({ COMFYUI_URL: url })))
+  Layer.provide(layerClientOfRunning, ConfigProvider.layerAdd(ConfigProvider.fromUnknown({ COMFYUI_URL: url })))
 
 // Sends the calls of `effect` to the one of a host's ComfyUIs that `COMFY_BACKEND` names, when it is set.
 const toBackend = <A, E, R>(effect: Effect.Effect<A, E, R>) =>

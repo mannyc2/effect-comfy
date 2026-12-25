@@ -73,6 +73,21 @@ records no version then.
 saved workflows, their inputs and its models. That is for writing a program with `effect-comfy`, not for the
 terminal: see [Types from your ComfyUI](./packages/effect-comfy/README.md#types-from-your-comfyui).
 
+### ComfyUI on demand
+
+With `COMFY_LOCAL` naming a file that says where ComfyUI is on your computer, a folder or a Docker image, the
+commands start it when they need it. It gives the GPU's memory back 5 minutes after the last prompt and stops
+after 30 minutes without use, and commands and programs that run at once share it.
+
+```sh
+echo '{"folder": {"path": "/home/me/ComfyUI"}}' > ~/comfy.json
+export COMFY_LOCAL=~/comfy.json
+bun run comfy run workflow.json                  # starts ComfyUI if it does not run
+bun run comfy down                               # stops it now; `up` starts it ahead
+```
+
+[docs/on-demand.md](./docs/on-demand.md) has the settings, for Docker too, and how it works.
+
 ### Run records
 
 `comfy run` keeps a small record of each run on your computer, one JSON file each in

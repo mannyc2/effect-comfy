@@ -442,7 +442,8 @@ client observes its own socket to the host with Effect's `RpcClient.ConnectionHo
 socket has no heartbeat, so once it has been silent for `probeAfter` (30 seconds by default) the
 connection asks ComfyUI for its queue over HTTP, and opens a new socket when ComfyUI does not answer
 or the socket missed a change of the queue: a socket a tunnel or NAT dropped without closing it does
-not stay `Connected`. `probeAfter: false` turns this off.
+not stay `Connected`. `probeAfter: false` turns this off. The socket stays open for as long as
+the layer lives; `closeAfter` closes it once nobody has listened for that long.
 
 Writes invalidate `ComfyRpcs.ReactivityKeys` in Effect's `Reactivity`, so an `AtomRpc` or Effect UI
 query with those `reactivityKeys` reads again: `UploadAsset` refreshes the queries on `assets`, a `Run`
@@ -543,7 +544,7 @@ stay in ComfyUI: the program holds references to them, and the next call takes t
 
 It needs a small add-on in ComfyUI: copy the folder
 [`comfyui/effect-comfy-bridge`](https://github.com/mannyc2/effect-comfy/tree/main/comfyui/effect-comfy-bridge)
-into ComfyUI's `custom_nodes` and restart it. Without it, `NodeSession.layer` fails with
+into ComfyUI's `custom_nodes` and restart it. A ComfyUI that `effect-comfy/local` starts has it already. Without it, `NodeSession.layer` fails with
 `BridgeMissing`, and with a version that does not fit with `BridgeMismatch`.
 
 ```ts
@@ -637,6 +638,8 @@ Good to know:
   types.
 - **Environment variables win over `url`:** `COMFYUI_URL`, `COMFYUI_USER`, `COMFY_HOST_URL`,
   `COMFY_HOST_TOKEN` and `COMFY_BACKEND`, as for the `comfy` command.
+- **An editor starts no ComfyUI.** With `COMFY_LOCAL` and no `url`, the types come from that ComfyUI while it runs, and
+  it still stops when it is idle.
 - **Delete the file `comfy models` wrote,** if you have one: TypeScript refuses the same names twice. Older versions
   of TypeScript ignore the setting, and that command is for them.
 - **When types are missing,** or a workflow takes any inputs, `TS_CONTENT_MAPPER_DEBUG=1 tsc --runExternalCode` shows
@@ -650,6 +653,46 @@ Good to know:
   has restarted, or has got a model that another one had.
 - **When types look out of date,** restart the editor's TypeScript server. The program notices new custom nodes by
   ComfyUI's restart, and a ComfyUI older than 0.47 does not say that it has restarted.
+
+## Starting ComfyUI on demand
+
+`effect-comfy/local` starts a ComfyUI that is on your computer, in a folder or as a Docker image, when a
+program needs it. Programs that run at once share it. It takes its models out of the GPU's memory 5 minutes
+after the last prompt, and stops after 30 minutes without use (`unloadAfter`, `stopAfter`).
+
+```ts
+import { NodeRuntime, NodeServices, NodeSocket } from "@effect/platform-node"
+import { Console, Effect, Layer } from "effect"
+import { FetchHttpClient } from "effect/http"
+import { ComfyClient } from "effect-comfy"
+import { LocalComfy } from "effect-comfy/local"
+
+const local = LocalComfy.docker({
+  image: "my-comfyui",
+  // Mount what should stay: the container is removed once it has stopped.
+  options: ["--gpus", "all", "--volume", "/home/me/models:/comfyui/models"]
+})
+// or LocalComfy.folder({ path: "/home/me/ComfyUI" })
+
+const Comfy = ComfyClient.layerFromConnection.pipe(
+  Layer.provide(LocalComfy.layer(local)),
+  Layer.provide([NodeServices.layer, NodeSocket.layerWebSocketConstructor, FetchHttpClient.layer])
+)
+
+Effect.gen(function* () {
+  const comfy = yield* ComfyClient.ComfyClient
+  yield* Console.log(yield* comfy("GetSystemStats"))
+}).pipe(Effect.provide(Comfy), NodeRuntime.runMain)
+```
+
+- `layer` fails with `ComfyNotStarted` and the end of ComfyUI's log when it cannot start. `layerLazy` starts it
+  at the first call, for a server that may not need it. Both start it again for a call after it has stopped.
+- `LocalComfy.stop` stops it at once.
+- Single nodes work in it without installing the add-on, which this package brings.
+- It needs Linux or a Mac, and installs neither ComfyUI nor Python.
+
+How it works, and what counts as use, is in
+[docs/on-demand.md](https://github.com/mannyc2/effect-comfy/blob/main/docs/on-demand.md).
 
 ## Drawing a workflow
 
@@ -763,6 +806,7 @@ What is not in the picture:
 | `effect-comfy/graph`    | `Graph` (the typed builder), `NodeCodegen` (what `comfy codegen` writes), `ModelCodegen` (what `comfy models` writes), `SavedWorkflowCodegen` (the types of your saved workflows) and `GraphCodegen` (what `comfy to-ts` writes) |
 | `effect-comfy/records`  | A file for each run that says how it went: `RunRecorder` writes them, `RunRecords` keeps and finds them, `RunRecord` is the format, `RunDiff` compares two, and `RunTimeline` exports one                                        |
 | `effect-comfy/session`  | `NodeSession` (runs single nodes, with the `effect-comfy-bridge` add-on in ComfyUI), `ValueInfo` (what a value is) and `SessionError`                                                                                            |
+| `effect-comfy/local`    | `LocalComfy` (a ComfyUI on this computer that starts on demand and stops when idle) and `LocalError`                                                                                                                             |
 | `effect-comfy/cli`      | `RpcCli`: any `RpcGroup` as command-line subcommands                                                                                                                                                                             |
 | `effect-comfy/mcp`      | `RpcMcp` and `TemplateTools`: any `RpcGroup`, and workflows, as MCP tools                                                                                                                                                        |
 | `effect-comfy/testing`  | `FakeComfy`, a fake ComfyUI to test against, on your server or in memory, `Samples`, the data it serves, `DryRun`, your code run without a GPU, and `Cassette`, a ComfyUI's answers recorded and replayed                        |

@@ -18,6 +18,7 @@ from typing import Any
 from aiohttp import web
 
 from . import describe, pictures
+from .idle import Idle
 from .sessions import MAX_NAME, Sessions, TooManySessions, UnknownSession, UnknownValue
 from .version import PROTOCOL, VERSION
 
@@ -138,7 +139,7 @@ class Sweeper:
             await asyncio.sleep(max(wait, 1.0))
 
 
-def add_routes(routes: web.RouteTableDef, sessions: Sessions) -> None:
+def add_routes(routes: web.RouteTableDef, sessions: Sessions, idle: Idle | None = None) -> None:
     sweeper = Sweeper(sessions)
 
     def post(path: str) -> Callable[[Handler], Handler]:
@@ -146,6 +147,12 @@ def add_routes(routes: web.RouteTableDef, sessions: Sessions) -> None:
             return routes.post(f"{PREFIX}/{path}")(_guarded(handler))
 
         return add
+
+    @post("greet")
+    async def greet(_request: web.Request) -> web.Response:
+        """Says that a program is about to use this ComfyUI, and asks whether it stays."""
+        stays = idle is None or idle.greet()
+        return _answer({"version": VERSION, "protocol": PROTOCOL, "onDemand": idle is not None, "stays": stays})
 
     @post("sessions/open")
     async def open_session(request: web.Request) -> web.Response:

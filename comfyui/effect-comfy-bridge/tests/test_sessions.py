@@ -272,3 +272,15 @@ class TestLettingGo:
             sessions.open(60)
         with pytest.raises(TooManySessions):
             sessions.open(60)
+
+
+def test_whether_a_session_is_open():
+    now = [0.0]
+    sessions = Sessions(lambda: now[0])
+    assert not sessions.any()
+    session = sessions.open(60)
+    assert sessions.any()
+    now[0] = 61.0
+    sessions.expire()
+    assert not sessions.any()
+    assert session.key

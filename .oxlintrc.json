@@ -173,6 +173,7 @@
                 "group": [
                   "**/graph/**",
                   "**/session/**",
+                  "**/local/**",
                   "**/pool/**",
                   "**/host/**",
                   "**/cli/**",
@@ -180,7 +181,7 @@
                   "**/eval/**",
                   "**/records/**"
                 ],
-                "message": "The client does not depend on effect-comfy/graph, /session, /pool, /host, /cli, /mcp, /eval or /records."
+                "message": "The client does not depend on effect-comfy/graph, /session, /local, /pool, /host, /cli, /mcp, /eval or /records."
               },
               {
                 "group": ["**/draw/**", "@effect-diagram/*", "@resvg/*"],
@@ -216,6 +217,7 @@
                   "**/host/**",
                   "**/mcp/**",
                   "**/session/**",
+                  "**/local/**",
                   "**/records/**",
                   "**/internal/erasedRpc.ts",
                   "**/internal/files.ts",
@@ -270,6 +272,7 @@
                   "**/host/**",
                   "**/mcp/**",
                   "**/session/**",
+                  "**/local/**",
                   "**/records/**",
                   "**/internal/erasedRpc.ts",
                   "**/internal/files.ts",
@@ -328,6 +331,7 @@
                   "**/host/**",
                   "**/mcp/**",
                   "**/session/**",
+                  "**/local/**",
                   "**/records/**",
                   "**/eval/**",
                   "**/internal/erasedRpc.ts",
@@ -372,6 +376,7 @@
               {
                 "group": [
                   "**/records/**",
+                  "**/local/**",
                   "**/pool/**",
                   "**/host/**",
                   "**/ComfyHost.ts",
@@ -382,6 +387,47 @@
                   "@effect/platform-*"
                 ],
                 "message": "effect-comfy/session talks to one ComfyUI, which holds its values: it uses the client and graph, no records, host or pool, no platform."
+              },
+              {
+                "group": ["**/draw/**", "@effect-diagram/*", "@resvg/*"],
+                "message": "Only effect-comfy/draw draws: what it draws with is an optional peer dependency, which nobody else must need."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/effect-comfy/src/local/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/apps/**"],
+                "message": "Packages are libraries; apps depend on packages, never the other way round."
+              },
+              {
+                "group": ["**/testing/**"],
+                "message": "effect-comfy/testing is for tests; the library does not depend on it."
+              },
+              {
+                "group": [
+                  "**/workflow/**",
+                  "**/graph/**",
+                  "**/session/**",
+                  "**/records/**",
+                  "**/pool/**",
+                  "**/host/**",
+                  "**/ComfyHost.ts",
+                  "**/internal/host.ts",
+                  "**/cli/**",
+                  "**/mcp/**",
+                  "**/eval/**",
+                  "@effect/platform-*"
+                ],
+                "message": "effect-comfy/local gives a ComfyConnection to a ComfyUI it starts: it uses the client only, and the platform's processes and files through Effect's services."
               },
               {
                 "group": ["**/draw/**", "@effect-diagram/*", "@resvg/*"],
@@ -411,6 +457,7 @@
                 "group": [
                   "**/graph/**",
                   "**/session/**",
+                  "**/local/**",
                   "**/pool/**",
                   "**/host/**",
                   "**/cli/**",
@@ -474,6 +521,7 @@
                   "**/internal/host.ts",
                   "**/graph/**",
                   "**/session/**",
+                  "**/local/**",
                   "**/cli/**",
                   "**/mcp/**",
                   "**/eval/**",
@@ -527,7 +575,15 @@
                 "message": "A record is kept only where the one who runs a workflow asks for it: what serves others writes down nothing they run."
               },
               {
-                "group": ["**/graph/**", "**/session/**", "**/cli/**", "**/mcp/**", "**/eval/**", "@effect/platform-*"],
+                "group": [
+                  "**/graph/**",
+                  "**/session/**",
+                  "**/local/**",
+                  "**/cli/**",
+                  "**/mcp/**",
+                  "**/eval/**",
+                  "@effect/platform-*"
+                ],
                 "message": "effect-comfy/host sits above the client, pool, and workflow, and stays platform-independent."
               },
               {
@@ -559,8 +615,8 @@
                 "message": "A record is kept only where the one who runs a workflow asks for it: what serves others writes down nothing they run."
               },
               {
-                "group": ["**/session/**", "**/pool/**", "**/host/**", "**/eval/**"],
-                "message": "effect-comfy/cli and effect-comfy/mcp do not depend on effect-comfy/session, /pool, /host or /eval."
+                "group": ["**/session/**", "**/local/**", "**/pool/**", "**/host/**", "**/eval/**"],
+                "message": "effect-comfy/cli and effect-comfy/mcp do not depend on effect-comfy/session, /local, /pool, /host or /eval."
               },
               {
                 "group": ["**/draw/**", "@effect-diagram/*", "@resvg/*"],
@@ -590,6 +646,7 @@
                 "group": [
                   "**/graph/**",
                   "**/session/**",
+                  "**/local/**",
                   "**/pool/**",
                   "**/host/**",
                   "**/cli/**",
@@ -633,6 +690,7 @@
                 "group": [
                   "**/graph/**",
                   "**/session/**",
+                  "**/local/**",
                   "**/pool/**",
                   "**/host/**",
                   "**/cli/**",
@@ -676,6 +734,7 @@
                 "group": [
                   "**/graph/**",
                   "**/session/**",
+                  "**/local/**",
                   "**/pool/**",
                   "**/host/**",
                   "**/cli/**",

@@ -202,6 +202,8 @@ How the handlers do it:
   `QueueStatus`, check on ComfyUI (below). The layer dies with `InvalidOption` when any of the
   three durations is not a finite duration longer than zero, or `checkAfter` is not shorter than
   `unreachableAfter`.
+  With `closeAfter` the socket closes once no stream has listened for that long, and the next one opens it
+  again, so that a ComfyUI that stops when nobody is connected can stop.
   ComfyUI's socket has no heartbeat and sends nothing while its queue is still, so a socket a
   tunnel, proxy or NAT dropped without closing would stay `Connected`. Once the socket has said
   nothing for `probeAfter` (30 s; `false` turns it off), the connection reads `GET /prompt`, which
@@ -801,6 +803,10 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   shares the names of the classes and their outputs with `NodeCodegen` through
   `src/graph/internal/nodeModule.ts`. `test/recorded/GalleryCode.test.ts` writes every template in
   the recorded galleries as code, type-checks and formats it, and builds each back to its workflow.
+- `src/local/` (`effect-comfy/local`): a ComfyUI on this computer that starts when it is needed and stops
+  when it is idle. `internal/engine.ts` has the two ways to run one, `internal/addOn.ts` what the add-on is
+  given and asked, and `LocalComfy.ts` what follows from its answers. [on-demand.md](on-demand.md) says how.
+  `test/local/FakeMachine.ts` is the fake Docker, starter and ComfyUI its tests run against.
 - `src/session/` (`effect-comfy/session`): one node at a time, or a few as one step, whose values stay in
   one ComfyUI. The `effect-comfy-bridge` add-on in `comfyui/` holds them. [single-nodes.md](single-nodes.md)
   says how. `test/session/FakeBridge.ts` is the fake add-on its tests run against.

@@ -20,7 +20,11 @@ not its prompts. `comfy trace` lists them, sums one up, compares two, shows what
 exports one as a timeline for [Perfetto](https://ui.perfetto.dev). `--no-record` leaves none, and `COMFY_RECORD=false` turns them off for good
 ([what is in one](https://github.com/mannyc2/effect-comfy/blob/main/docs/run-records.md)).
 
-`COMFYUI_URL` (default `http://127.0.0.1:8188`) picks the ComfyUI server. Every command and
+`COMFYUI_URL` (default `http://127.0.0.1:8188`) picks the ComfyUI server. Or let the commands start the one on
+your computer when they need it: put `{"folder": {"path": "/home/me/ComfyUI"}}` or
+`{"docker": {"image": "my-comfyui", "options": ["--gpus", "all"]}}` in a file and name it in `COMFY_LOCAL`. It gives
+the GPU's memory back when it is idle, and stops after half an hour without use
+([its settings](https://github.com/mannyc2/effect-comfy/blob/main/docs/on-demand.md)). Every command and
 setting is described in the
 [repository's README](https://github.com/mannyc2/effect-comfy#the-comfy-command).
 

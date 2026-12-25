@@ -37,6 +37,7 @@ import { FakeComfy, Samples } from "effect-comfy/testing"
 import { GraphCodegen, NodeCodegen } from "effect-comfy/graph"
 import { ApiWorkflow, EditorWorkflow, NodeSpec, Template } from "effect-comfy/workflow"
 import * as Cli from "../src/Cli.ts"
+import { MissingLocalFile } from "../src/commands/local.ts"
 import * as Client from "../src/internal/client.ts"
 import { ReadonlyTemplates, readonlyTemplates } from "../src/commands/mcp.ts"
 import { exposed, MissingToken, missingToken } from "../src/commands/serve.ts"
@@ -1480,6 +1481,29 @@ layer(Layer.mergeAll(Fake, FetchHttpClient.layer, NodeServices.layer, TestConsol
     Effect.gen(function* () {
       const { baseUrl } = yield* ComfyConnection.ComfyConnection
       assert.include(yield* statsThrough({ COMFYUI_URL: baseUrl.href }), "RTX 4090")
+    })
+  )
+
+  it.effect("calls the ComfyUI that COMFY_LOCAL tells of, which up finds running", () =>
+    Effect.gen(function* () {
+      const { baseUrl } = yield* ComfyConnection.ComfyConnection
+      const { file } = yield* writeFiles({
+        "comfy.json": yield* toJson({ docker: { image: "not-started" }, port: Number(baseUrl.port) })
+      })
+      const config = { COMFY_LOCAL: file("comfy.json") }
+      assert.include(yield* statsThrough(config), "RTX 4090")
+      yield* configured(["up"]).pipe(withConfig(config))
+      assert.strictEqual((yield* stdoutLines).at(-1), `ComfyUI already runs at http://127.0.0.1:${baseUrl.port}`)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("up and down say what to set when COMFY_LOCAL is unset", () =>
+    Effect.gen(function* () {
+      for (const command of ["up", "down"]) {
+        const error = yield* Effect.flip(configured([command]).pipe(withConfig({})))
+        assert.instanceOf(error, MissingLocalFile)
+      }
+      assert.isTrue(Array.some(yield* stderrLines, (line) => String.includes(line, "Set COMFY_LOCAL to a file")))
     })
   )
 

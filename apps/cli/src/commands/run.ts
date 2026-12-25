@@ -24,7 +24,8 @@ import type { RpcCli } from "effect-comfy/cli"
 import { PoolRouting } from "effect-comfy/pool"
 import { type RunRecord, RunRecorder, RunRecords } from "effect-comfy/records"
 import { type PngMetadata, Template } from "effect-comfy/workflow"
-import { comfyEndpoint, comfyRecord, hostUrl } from "../internal/config.ts"
+import { comfyRecord, hostUrl } from "../internal/config.ts"
+import { comfyTarget } from "../internal/local.ts"
 import { saveFiles, type UnsafeOutputPath } from "../internal/outputs.ts"
 import { isDeclared, printDeclared } from "../internal/printError.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
@@ -60,7 +61,7 @@ const destination = Effect.gen(function* () {
   const headers = yield* RpcClient.CurrentHeaders
   return Option.isSome(host)
     ? { url: host.value.href, backend: Option.getOrUndefined(Headers.get(headers, PoolRouting.backendHeader)) }
-    : { url: (yield* comfyEndpoint).baseUrl.href }
+    : { url: (yield* comfyTarget).baseUrl.href }
 })
 
 /**
@@ -71,7 +72,7 @@ const destination = Effect.gen(function* () {
 export const run: Subcommand<
   "run",
   PngMetadata.InvalidPng | Schema.SchemaError | PlatformError.PlatformError | RpcCli.ProcedureFailed | UnsafeOutputPath,
-  ComfyClient.ComfyClient | FileSystem.FileSystem | Path.Path
+  ComfyClient.ComfyClient | Command.Environment
 > = Command.make(
   "run",
   {

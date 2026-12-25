@@ -12,15 +12,16 @@ from aiohttp.test_utils import TestClient, TestServer
 from PIL import Image
 
 from bridge import describe, pictures
+from bridge.idle import Idle
 from bridge.routes import COUNT, KEY, MAX_STEPS, add_routes
 from bridge.sessions import MAX_NAME, Sessions
 from bridge.version import PROTOCOL, VERSION
 
 
 @asynccontextmanager
-async def serving(sessions):
+async def serving(sessions, idle=None):
     routes = web.RouteTableDef()
-    add_routes(routes, sessions)
+    add_routes(routes, sessions, idle)
     app = web.Application()
     app.add_routes(routes)
     async with TestClient(TestServer(app)) as client:
@@ -45,6 +46,22 @@ def run(test):
             await test(client, sessions, opened["key"])
 
     asyncio.run(main())
+
+
+def test_greeting():
+    async def greetings(idle):
+        async with serving(Sessions(), idle) as client:
+            first = await ask(client, "greet")
+            if idle is not None:
+                idle.stopping = True
+            return first, await ask(client, "greet")
+
+    said = {"version": VERSION, "protocol": PROTOCOL}
+    # One that a person started goes on whatever happens.
+    always = {**said, "onDemand": False, "stays": True}
+    assert asyncio.run(greetings(None)) == (always, always)
+    on_demand = {**said, "onDemand": True, "stays": True}
+    assert asyncio.run(greetings(Idle(60, 600))) == (on_demand, {**on_demand, "stays": False})
 
 
 def test_opening():

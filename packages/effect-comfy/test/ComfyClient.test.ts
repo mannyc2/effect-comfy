@@ -986,6 +986,30 @@ layer(Layer.empty)("ComfyConnection probes", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("closes a socket nobody has listened to for closeAfter, and opens one for the next listener", () =>
+    Effect.gen(function* () {
+      const comfy = yield* scriptedComfy({ closeAfter: "10 seconds", probeAfter: false })
+      const states = yield* Stream.toQueue(comfy.connection.state, { capacity: "unbounded" })
+      const { cases } = ComfyConnection.ConnectionState
+      const opening = [cases.Connecting.make({}), cases.Connected.make({})]
+      assert.deepStrictEqual(yield* Queue.take(states), cases.Idle.make({}))
+      // Two at once, and another within the time: the socket stays.
+      yield* Effect.scoped(Effect.all([comfy.greeted, comfy.connection.events]))
+      assert.deepStrictEqual(yield* Queue.takeN(states, 2), opening)
+      yield* TestClock.adjust("9 seconds")
+      yield* Effect.scoped(Effect.andThen(comfy.connection.events, TestClock.adjust("1 minute")))
+      yield* TestClock.adjust("9 seconds")
+      assert.strictEqual(yield* comfy.opened, 1)
+      assert.strictEqual(yield* Queue.size(states), 0)
+
+      yield* TestClock.adjust("1 second")
+      assert.deepStrictEqual(yield* Queue.take(states), cases.Idle.make({}))
+      yield* Effect.scoped(comfy.greeted)
+      assert.deepStrictEqual(yield* Queue.takeN(states, 2), opening)
+      assert.strictEqual(yield* comfy.opened, 2)
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("never probes with probeAfter false", () =>
     Effect.gen(function* () {
       const comfy = yield* scriptedComfy({ probeAfter: false })
