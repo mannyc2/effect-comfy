@@ -1,0 +1,289 @@
+/* A pane onto a workflow's canvas. The frame that it shows whole is in --x, --y (its middle), --w and --h. */
+@property --pane-w {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+@property --pane-h {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+@property --zoom {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 1;
+}
+
+.stage {
+  position: relative;
+  container-type: size;
+  overflow: hidden;
+  height: 100%;
+  cursor: grab;
+  /* A finger that goes up or down scrolls the page. Sideways, and two fingers, move the camera. */
+  touch-action: pan-y;
+  user-select: none;
+  font-family: Inter, sans-serif;
+}
+.stage[data-held] {
+  cursor: grabbing;
+}
+.stage[data-held] .world {
+  pointer-events: none;
+}
+@media (hover: hover) {
+  .stage[data-resting] .spot-node {
+    pointer-events: none;
+  }
+}
+.stage:focus-visible {
+  outline-offset: -3px;
+}
+.world {
+  --pane-w: 100cqw;
+  --pane-h: 100cqh;
+  --zoom: min(
+    var(--most),
+    tan(atan2(var(--pane-w), calc(var(--w) * 1px))),
+    tan(atan2(var(--pane-h), calc(var(--h) * 1px)))
+  );
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+  transform: translate(
+      calc(var(--pane-w) / 2 - var(--x) * var(--zoom) * 1px),
+      calc(var(--pane-h) / 2 - var(--y) * var(--zoom) * 1px)
+    )
+    scale(var(--zoom));
+}
+.level {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+  transform: translate(calc(var(--left) * 1px), calc(var(--top) * 1px)) scale(var(--scale));
+}
+.drawing {
+  position: absolute;
+  pointer-events: none;
+}
+.drawing svg {
+  display: block;
+  overflow: visible;
+}
+
+/* What is in a subgraph is a canvas of its own. Once the camera is in it, there is nothing else. */
+.window {
+  position: absolute;
+  border-radius: 40px;
+  background: var(--canvas);
+  box-shadow: 0 0 0 0 var(--canvas);
+  pointer-events: none;
+}
+.is-inner.is-around > .window {
+  box-shadow: 0 0 0 9000px var(--canvas);
+}
+
+/* What you don't look at steps back. Each canvas has a veil of its own, so a node that is lit has its small graph in full. */
+.veil {
+  position: absolute;
+  border-radius: 40px;
+  background: var(--canvas);
+  opacity: var(--veiled, 0);
+  pointer-events: none;
+}
+.stage[data-lit="pointed"] {
+  --veiled: 0.5;
+}
+.stage[data-lit="chosen"] {
+  --veiled: 0.66;
+}
+.stage[data-lit="run"] {
+  --veiled: 0.74;
+}
+.veil.is-clear {
+  opacity: 0;
+}
+
+.wires {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+}
+.wires path {
+  fill: none;
+  stroke-linecap: round;
+}
+.wire {
+  stroke-width: 3.5;
+}
+.wire-casing {
+  stroke: var(--canvas);
+  stroke-width: 8;
+}
+
+/* What a run hands on goes along the wire that it goes along in the graph. */
+.ran .wire {
+  stroke-width: 3;
+}
+.ran .wire-casing {
+  stroke-width: 6;
+}
+.working {
+  position: absolute;
+  overflow: hidden;
+  border-radius: 12px;
+  box-shadow: 0 0 0 3px var(--wire);
+  pointer-events: none;
+}
+.working.is-inside {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--wire) 60%, transparent);
+}
+.working-fill {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--wire) 26%, transparent);
+  transform: scaleX(var(--share));
+  transform-origin: 0 0;
+}
+
+.made,
+.developing {
+  position: absolute;
+}
+.made {
+  display: block;
+  object-fit: contain;
+  pointer-events: none;
+}
+.developing {
+  display: grid;
+  place-items: center;
+  background: #000;
+  pointer-events: none;
+}
+.develop {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.spot-node {
+  position: absolute;
+}
+.spot-node button {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  cursor: pointer;
+}
+.spot-node.is-chosen > button:first-child {
+  box-shadow: 0 0 0 2.5px #fff;
+}
+.spot-node.is-pointed > button:first-child {
+  box-shadow: 0 0 0 2px rgb(255 255 255 / 0.55);
+}
+.spot-node .spot-row {
+  inset: auto;
+  border-radius: 7px;
+}
+.spot-node .spot-row[data-number] {
+  cursor: ew-resize;
+  touch-action: none;
+}
+.spot-node .spot-row:hover {
+  background: rgb(255 255 255 / 0.08);
+}
+.spot-node .spot-row.is-chosen {
+  box-shadow: 0 0 0 2.5px #fff;
+}
+.cable-end {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .veil {
+    transition: opacity 0.22s;
+  }
+  .window {
+    transition: box-shadow 0.3s;
+  }
+  .ran .wire {
+    stroke-dasharray: 1;
+    animation: wire-comes 0.45s var(--ease);
+  }
+}
+@keyframes wire-comes {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+
+/* The workflow makes something else by now. */
+.made-picture .made {
+  transition: filter 0.25s;
+}
+.made-picture.is-stale .made {
+  filter: grayscale(0.85) brightness(0.42);
+}
+.stale {
+  position: absolute;
+  display: grid;
+  place-items: center;
+}
+.stale button {
+  display: flex;
+  align-items: center;
+  gap: 0.35em;
+  padding: 0.55em 0.9em 0.55em 0.65em;
+  border: 0;
+  border-radius: 0.5em;
+  background: var(--canvas-ink);
+  color: var(--canvas);
+  font:
+    650 calc(var(--across) * 0.052) / 1.2 Inter,
+    sans-serif;
+  cursor: pointer;
+}
+.stale button:hover {
+  background: #fff;
+}
+.stale .icon {
+  width: 1.3em;
+  height: 1.3em;
+  fill: currentColor;
+}
+.developing > div {
+  grid-area: 1 / 1;
+  display: grid;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+.working.is-broken {
+  box-shadow:
+    0 0 0 4px #ff5b4f,
+    0 0 0 14px rgb(255 91 79 / 0.25);
+}
+.working.is-broken .working-fill {
+  display: none;
+}

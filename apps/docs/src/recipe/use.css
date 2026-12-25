@@ -1,0 +1,54 @@
+/* Where to use it, beside how. Each side scrolls on its own. */
+.use {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  min-height: 0;
+}
+.use > .tabs {
+  display: grid;
+  min-height: 0;
+}
+.use > .tabs-column {
+  grid-template-columns: 13.5rem minmax(0, 1fr);
+  gap: 0;
+}
+.use > .tabs-bar {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.use .tabs-head {
+  padding: 0.25rem 1rem 1.25rem;
+}
+.use .tabs-body {
+  min-height: 0;
+  padding: 0;
+  overflow: auto;
+}
+.use-words {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 0.9rem;
+  min-width: 0;
+  padding: 0.65rem 2.25rem 2.25rem 1.5rem;
+}
+.use-words > p {
+  max-width: 40rem;
+  text-wrap: pretty;
+}
+.use-words > p:not(:first-child, :has(+ :is(.button, .copy))) {
+  margin-top: 0.85rem;
+}
+.use-words > :is(.sample, .filelist) {
+  width: 100%;
+}
+.use-problem {
+  color: var(--wrong);
+}
+@media (max-width: 56rem) {
+  .use .tabs-head {
+    padding: 0 1.25rem 0.25rem;
+  }
+  .use-words {
+    padding: 0.75rem 1.25rem 2rem;
+  }
+}

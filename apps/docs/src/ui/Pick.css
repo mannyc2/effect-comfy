@@ -1,0 +1,85 @@
+.pick-popup {
+  display: flex;
+  flex-direction: column;
+  width: min(24rem, calc(100vw - 2rem));
+  overflow: hidden;
+  white-space: normal;
+}
+.pick-popup.is-wide {
+  width: min(32rem, calc(100vw - 2rem));
+  max-width: none;
+}
+/* It lies in the edge of the popup, with its text over the names under it. */
+.pick-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.45rem;
+  margin: -0.35rem -0.35rem 0.35rem;
+  padding-inline: 0.8rem;
+  border-bottom: 1px solid var(--edge);
+}
+.pick-head > .icon {
+  width: 1rem;
+  height: 1rem;
+  color: var(--soft);
+  stroke-width: 2;
+}
+.pick-field {
+  flex: 1;
+  min-width: 0;
+  min-height: 2.75rem;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+.pick-field::placeholder {
+  color: var(--soft);
+  opacity: 1;
+}
+.pick-list {
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.pick-none {
+  color: var(--soft);
+}
+.pick-none:not(:empty) {
+  padding: 0.42rem 0.8rem;
+}
+.pick-found {
+  border-radius: 0.15em;
+  background: color-mix(in srgb, var(--ink) 16%, transparent);
+  color: inherit;
+}
+.pick-says {
+  grid-column: 2 / -1;
+  color: var(--soft);
+  font-size: var(--small);
+  font-weight: 400;
+}
+/* All of what it lies on is the button, and what is under it has the words. */
+.pick-cover,
+.pick-cover .choice-trigger {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.pick-cover .choice-trigger {
+  justify-content: flex-end;
+  padding: 0 0.5rem;
+  color: var(--soft);
+}
+.pick-cover .choice-icon > .icon {
+  width: 0.85rem;
+  height: 0.85rem;
+  stroke-width: 2.6;
+}
+.pick-cover .choice-trigger:is(:hover, [data-popup-open]) {
+  box-shadow: 0 0 0 1.5px var(--ink);
+  color: var(--ink);
+}

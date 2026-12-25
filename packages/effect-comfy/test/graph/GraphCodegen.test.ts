@@ -475,6 +475,12 @@ describe("GraphCodegen classes it cannot check", () => {
         Array.map(Record.values(workflow), (node) => node.inputs)
       )
 
+      const seen = yield* rebuild(workflow, yield* samples, {
+        keepDefault: (nodeId, input) => nodeId === "1" && input !== "batch_size"
+      })
+      assert.include(seen.source, "Nodes.EmptyLatentImage({ width: 512, height: 768 })\n")
+      assert.include(seen.source, "Nodes.EmptyLatentImage()\n")
+
       const built = yield* rebuild(yield* sampleUpscale, yield* samples, { omitDefaults: true })
       assert.deepStrictEqual(built.unchecked, [])
       assert.include(built.source, "const upscale = Nodes.ImageScaleBy({ image: photo, ")
@@ -782,6 +788,143 @@ describe("GraphCodegen fixtures", () => {
       yield* Effect.promise(() =>
         expect(written.source).toMatchFileSnapshot("../fixtures/decompiled/dynamic/workflow.ts")
       )
+    })
+  )
+})
+
+// The code at a span, and the nodes with the code of each of their spans.
+const codeAt = (source: string, { end, start }: GraphCodegen.Span) => String.slice(source, start, end)
+const spansOf = ({ nodes, source }: GraphCodegen.Generated) =>
+  Array.map(nodes, ({ inputs, names, nodeId }) => ({
+    nodeId,
+    names: Array.map(names, (name) => [codeAt(source, name), name.output]),
+    inputs: Array.map(inputs, (input) => [input.key, codeAt(source, input), codeAt(source, input.value)])
+  }))
+
+// The same without the line endings and spaces in the inputs' code.
+const compact = (generated: GraphCodegen.Generated) =>
+  Array.map(spansOf(generated), (node) => ({
+    ...node,
+    inputs: Array.map(node.inputs, (code) => Array.map(code, (each) => String.replaceAll(each ?? "", /\s+/gu, "")))
+  }))
+
+describe("GraphCodegen spans", () => {
+  it.effect("say where each node, name and input stands", () =>
+    Effect.gen(function* () {
+      const generated = yield* GraphCodegen.generate(yield* sampleTxt2img, yield* samples)
+      const spans = spansOf(generated)
+      assert.deepStrictEqual(Option.getOrThrow(Array.head(spans)), {
+        nodeId: "4",
+        names: [
+          ["model", Option.some(0)],
+          ["clip", Option.some(1)],
+          ["vae", Option.some(2)]
+        ],
+        inputs: [["ckpt_name", 'ckpt_name: "v1-5-pruned-emaonly.safetensors"', '"v1-5-pruned-emaonly.safetensors"']]
+      })
+      assert.deepStrictEqual(Option.getOrThrow(Array.findFirst(spans, ({ nodeId }) => nodeId === "3")), {
+        nodeId: "3",
+        names: [["kSampler", Option.none()]],
+        // The rest of its inputs hold their defaults, which are left out.
+        inputs: [
+          ["model", "model", "model"],
+          ["seed", "seed: 156680208700286", "156680208700286"],
+          ["positive", "positive", "positive"],
+          ["negative", "negative", "negative"],
+          ["latent_image", "latent_image: emptyLatentImage", "emptyLatentImage"]
+        ]
+      })
+      assert.deepStrictEqual(
+        Array.map(generated.nodes, (node) => codeAt(generated.source, node)),
+        Array.filter(String.split(generated.source, "\n"), (line) => String.startsWith(line, "const "))
+      )
+    })
+  )
+
+  it.effect("find the inputs of dynamic ones inside them, by the workflow's keys", () =>
+    Effect.gen(function* () {
+      const specs = yield* specsOf(dynamicClasses)
+      const generated = yield* GraphCodegen.generate(dynamicWorkflow, specs)
+      const written = Record.fromEntries(
+        Array.flatMap(spansOf(generated), ({ inputs, nodeId }) =>
+          Array.map(inputs, ([key, ...code]) => [`${nodeId} ${key}`, code] as const)
+        )
+      )
+      const [stack, batch, png] = Array.map(["LoraStack", "BatchImages", "SaveImageAdvanced"], (name) =>
+        Option.getOrThrow(
+          Array.findFirst(Record.keys(dynamicWorkflow), (id) =>
+            Option.exists(Record.get(dynamicWorkflow, id), ({ class_type }) => class_type === name)
+          )
+        )
+      )
+      assert.deepStrictEqual(Record.get(written, `${stack} loras.1.strength`), Option.some(["strength: 0.4", "0.4"]))
+      // A copy is an item of the list, so it has no name in the code.
+      assert.deepStrictEqual(Record.get(written, `${batch} images.image0`), Option.some(["cat", "cat"]))
+      assert.deepStrictEqual(
+        Record.get(written, `${png} format`),
+        Option.some(['format: { png: { bit_depth: "16-bit" } }', '{ png: { bit_depth: "16-bit" } }'])
+      )
+      assert.deepStrictEqual(
+        Record.get(written, `${png} format.bit_depth`),
+        Option.some(['bit_depth: "16-bit"', '"16-bit"'])
+      )
+      // The comment on a node that is not checked is not part of it.
+      const unchecked = Option.getOrThrow(Array.last(generated.nodes))
+      assert.isTrue(String.startsWith(codeAt(generated.source, unchecked), "const upscaleCustom = Graph.unchecked("))
+    })
+  )
+
+  it.effect("are of the same nodes and inputs when lines have fewer columns", () =>
+    Effect.gen(function* () {
+      const specs = yield* specsOf(dynamicClasses)
+      const wide = yield* GraphCodegen.generate(dynamicWorkflow, specs)
+      const narrow = yield* GraphCodegen.generate(dynamicWorkflow, specs, { width: 48 })
+      assert.isTrue(Array.some(String.split(wide.source, "\n"), (line) => line.length > 80))
+      assert.deepStrictEqual(compact(narrow), compact(wide))
+      assert.include(
+        narrow.source,
+        `const curves = Nodes.Curves({
+  image: blend,
+  preset: "contrast",
+  strength: 1.5
+})`
+      )
+      // A call with no room after the name of its node goes below it.
+      const tight = yield* GraphCodegen.generate(dynamicWorkflow, specs, { width: 36 })
+      assert.include(tight.source, "const batchImages =\n  Nodes.BatchImages({\n")
+    })
+  )
+
+  it.effect("name a node rather than its outputs when a line has no room for their names", () =>
+    Effect.gen(function* () {
+      const narrow = yield* GraphCodegen.generate(yield* sampleTxt2img, yield* samples, { width: 60 })
+      assert.deepStrictEqual(
+        Option.map(Array.head(spansOf(narrow)), ({ names }) => names),
+        Option.some([["checkpointLoaderSimple", Option.none()]])
+      )
+      assert.include(narrow.source, "vae: checkpointLoaderSimple.VAE")
+    })
+  )
+
+  it.effect("break a class's name in brackets off when it has no room, as the formatter does", () =>
+    Effect.gen(function* () {
+      const classType = "Image Save|a class of a pack with a long name"
+      const specs = yield* specsOf({
+        [classType]: { name: classType, input: { required: { quality: ["INT", {}] } }, output: [], output_node: true },
+        [`${classType}, bare`]: { name: `${classType}, bare`, input: {}, output: [], output_node: true }
+      })
+      const generated = yield* GraphCodegen.generate(
+        {
+          "1": { class_type: classType, inputs: { quality: 90 }, _meta: { title: "Save" } },
+          "2": { class_type: `${classType}, bare`, inputs: {}, _meta: { title: `${classType}, bare` } }
+        },
+        specs,
+        { width: 66 }
+      )
+      const [save, bare] = Array.map(generated.nodes, (node) => codeAt(generated.source, node))
+      assert.strictEqual(save, `const save = Nodes[\n  "${classType}"\n]({ quality: 90 }, "Save")`)
+      // A call that is given nothing goes below the name of its node.
+      assert.strictEqual(bare, `const imageSaveAClassOfAPackWithALongNameBare =\n  Nodes["${classType}, bare"]()`)
     })
   )
 })

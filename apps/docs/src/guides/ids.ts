@@ -1,0 +1,11 @@
+/** The guides, in the order of the site. Each has its words in `guides/<id>.md`. */
+export const ids = [
+  "get-started",
+  "run-a-saved-workflow",
+  "write-a-workflow",
+  "change-a-workflow",
+  "follow-a-run",
+  "images-and-files",
+  "when-a-run-fails",
+  "stop-and-retry"
+] as const

@@ -20,15 +20,16 @@
  * The module makes the same workflow, up to the nodes' ids, which
  * `Graph.compile` numbers from 1, each node after those it reads: the same
  * classes, inputs and titles. A value equal to its input's default is left out,
- * as the class sends the default. A node is written as a call of its class only
- * when the class takes and sends exactly what the node holds. Otherwise it is
- * written with `Graph.unchecked("Class", { ... })`, which checks nothing, under
- * a comment saying why (`Generated.unchecked` lists them): a class the specs
- * lack, an input the class does not declare, a value or link its type does not
- * take, a required input left out, and, since the class would send the default,
- * an input with a default the node itself leaves out, unless `omitDefaults` is
- * set. A node's other keys (`_meta` besides its title) are not kept, and a
- * node without a title gets its class's.
+ * as the class sends the default, unless `keepDefault` asks for it. A node is
+ * written as a call of its class only when the class takes and sends exactly
+ * what the node holds. Otherwise it is written with
+ * `Graph.unchecked("Class", { ... })`, which checks nothing, under a comment
+ * saying why (`Generated.unchecked` lists them): a class the specs lack, an
+ * input the class does not declare, a value or link its type does not take, a
+ * required input left out, and, since the class would send the default, an input
+ * with a default the node itself leaves out, unless `omitDefaults` is set. A
+ * node's other keys (`_meta` besides its title) are not kept, and a node without
+ * a title gets its class's.
  *
  * The module exports what `Graph.compile` returns: the workflow, and the ids of
  * the nodes it was given by name (`ids`), to find a run's results. Those are
@@ -40,6 +41,10 @@
  * read by the name the node module exports it under
  * (`Nodes["Image Save|pysssss"]`). The code is laid out the way oxfmt, with the
  * repo's settings, would lay it out.
+ *
+ * With the module comes where each node, name and input stands in it
+ * (`Generated.nodes`), so that a program can show the code and the workflow
+ * side by side, or change one from the other.
  *
  * A link to a node or an output the workflow lacks, a list that is not a
  * link (ComfyUI reads every list as one), and nodes that read from each other
@@ -106,6 +111,18 @@ export interface Options {
    * is the one given.
    */
   readonly omitDefaults?: boolean | undefined
+  /**
+   * Which inputs to write although they hold their default, by the node's id
+   * and the input's key. Without it none is, as the class sends its defaults.
+   */
+  readonly keepDefault?: ((nodeId: string, input: string) => boolean) | undefined
+  /**
+   * How many columns a line has before the formatter breaks it. Defaults to
+   * 120. Fewer can change names too: a node whose outputs have no room for a
+   * name each (`const [model, clip, vae] = ...`) gets one name, and its outputs
+   * are read from that (`loader.VAE`).
+   */
+  readonly width?: number | undefined
 }
 
 /**
@@ -122,7 +139,64 @@ export interface Unchecked {
 }
 
 /**
- * A generated module, and the nodes it writes without checking their inputs.
+ * A part of a module's source, from `start` up to `end`, as `String.slice`
+ * takes them.
+ *
+ * @since 0.0.8
+ * @category models
+ */
+export interface Span {
+  readonly start: number
+  readonly end: number
+}
+
+/**
+ * Where a statement declares a name. The name is the node's, or, in
+ * `const [model, clip] = ...`, that of its output at `output`.
+ *
+ * @since 0.0.8
+ * @category models
+ */
+export interface NameSpan extends Span {
+  readonly name: string
+  readonly output: Option.Option<number>
+}
+
+/**
+ * Where the code has one of a node's inputs. `key` is what the workflow calls
+ * it, such as `steps` or `loras.0.strength`. The span is the whole property,
+ * `steps: 20`, and `value` its value, which is the same span for a property
+ * written as its name alone and for an item of a list. The inputs that a
+ * DynamicCombo's option adds stand inside the DynamicCombo's own span. The list
+ * of an Autogrow's copies, or of a DynamicGroup's rows, is no input of the
+ * workflow, so only what is in it has spans.
+ *
+ * @since 0.0.8
+ * @category models
+ */
+export interface InputSpan extends Span {
+  readonly key: string
+  readonly value: Span
+}
+
+/**
+ * Where the code has a node: its statement, without the comment on one that is
+ * not checked, the names the statement declares, and the inputs it gives, in
+ * the order they are written. An input left out, since the class sends its
+ * default, is not among them.
+ *
+ * @since 0.0.8
+ * @category models
+ */
+export interface NodeSpan extends Span {
+  readonly nodeId: string
+  readonly names: ReadonlyArray<NameSpan>
+  readonly inputs: ReadonlyArray<InputSpan>
+}
+
+/**
+ * A generated module, the nodes it writes without checking their inputs, and
+ * where in it each node is, in the order they are written.
  *
  * @since 0.0.4
  * @category models
@@ -130,6 +204,7 @@ export interface Unchecked {
 export interface Generated {
   readonly source: string
   readonly unchecked: ReadonlyArray<Unchecked>
+  readonly nodes: ReadonlyArray<NodeSpan>
 }
 
 // -----------------------------------------------------------------------------
@@ -318,21 +393,27 @@ const freeName = (base: string, taken: ReadonlySet<string>): string => {
 // several objects, or of several lists, of more than one item each, broken
 // whether it fits or not.
 
+// What a layout is the value of: the workflow's key of one of the node's
+// inputs, if it is one.
+interface Valued {
+  readonly input?: string
+}
+
 // A piece of code the formatter does not break: a string, a number, a name.
 // A boolean, and a number that is not negative, stays after its key on a line
 // too long.
-interface Atom {
+interface Atom extends Valued {
   readonly _tag: "Atom"
   readonly text: string
   readonly kind: "number" | "boolean" | "other"
 }
 
-interface List {
+interface List extends Valued {
   readonly _tag: "List"
   readonly items: ReadonlyArray<Layout>
 }
 
-interface Entries {
+interface Entries extends Valued {
   readonly _tag: "Entries"
   readonly entries: ReadonlyArray<Entry>
 }
@@ -351,6 +432,60 @@ const atom = (text: string, kind: Atom["kind"] = "other"): Atom => Layout.Atom({
 const list = (items: ReadonlyArray<Layout>): List => Layout.List({ items })
 const entries = (properties: ReadonlyArray<Entry>): Entries => Layout.Entries({ entries: properties })
 const entry = (name: string, value: Layout): Entry => ({ name, value })
+
+// A layout as the value of the input that the workflow calls `key`.
+const valueOf = (key: string, layout: Layout): Layout => ({ ...layout, input: key })
+
+// Some of the module's code, and the inputs that stand in it.
+interface Piece {
+  readonly text: string
+  readonly inputs: ReadonlyArray<InputSpan>
+}
+
+const plain = (text: string): Piece => ({ text, inputs: [] })
+
+const movedSpan = <S extends Span>(span: S, by: number): S => ({ ...span, start: span.start + by, end: span.end + by })
+
+const movedInput = (input: InputSpan, by: number): InputSpan => ({
+  ...movedSpan(input, by),
+  value: movedSpan(input.value, by)
+})
+
+const movedNode = (node: NodeSpan, by: number): NodeSpan => ({
+  ...movedSpan(node, by),
+  names: Array.map(node.names, (name) => movedSpan(name, by)),
+  inputs: Array.map(node.inputs, (input) => movedInput(input, by))
+})
+
+const concat = (pieces: ReadonlyArray<Piece>): Piece => {
+  const inputs: Array<InputSpan> = []
+  let text = ""
+  for (const piece of pieces) {
+    for (const input of piece.inputs) {
+      inputs.push(movedInput(input, text.length))
+    }
+    text += piece.text
+  }
+  return { text, inputs }
+}
+
+const joined = (pieces: ReadonlyArray<Piece>, separator: string): Piece =>
+  concat(Array.intersperse(pieces, plain(separator)))
+
+// The code of a layout, which is all the value of its input, if it is one's.
+const marked = ({ input: key }: Layout, piece: Piece): Piece => {
+  const all: Span = { start: 0, end: piece.text.length }
+  return key === undefined ? piece : { ...piece, inputs: [{ ...all, key, value: all }, ...piece.inputs] }
+}
+
+// A property: its name in front of its value, whose input it then is.
+const property = (name: string, value: Layout, piece: Piece): Piece => {
+  const { inputs, text } = concat([plain(name), piece])
+  return {
+    text,
+    inputs: Array.map(inputs, (each) => (each.key === value.input ? { ...each, start: 0 } : each))
+  }
+}
 
 // A string as the formatter quotes it: in double quotes, unless it holds more
 // double quotes than single ones. In the JSON `literal` writes, every `\"` is
@@ -398,29 +533,40 @@ const textWidth = (text: string): number =>
     combining.test(char) ? sum : sum + (wide.test(char) ? 2 : 1)
   )
 
-const width = 120
-
 const spaces = (count: number): string => String.repeat(" ", count)
 
-const flat = (layout: Layout): string =>
-  Layout.$match(layout, {
-    Atom: ({ text }) => text,
-    List: ({ items }) =>
-      `[${Array.join(
-        Array.map(items, (item) => flat(item)),
-        ", "
-      )}]`,
-    Entries: ({ entries: properties }) =>
-      Array.isReadonlyArrayNonEmpty(properties)
-        ? `{ ${Array.join(
-            Array.map(properties, (each) => flatEntry(each)),
+const flat = (layout: Layout): Piece =>
+  marked(
+    layout,
+    Layout.$match(layout, {
+      Atom: ({ text }) => plain(text),
+      List: ({ items }) =>
+        concat([
+          plain("["),
+          joined(
+            Array.map(items, (item) => flat(item)),
             ", "
-          )} }`
-        : "{}"
-  })
+          ),
+          plain("]")
+        ]),
+      Entries: ({ entries: properties }) =>
+        Array.isReadonlyArrayNonEmpty(properties)
+          ? concat([
+              plain("{ "),
+              joined(
+                Array.map(properties, (each) => flatEntry(each)),
+                ", "
+              ),
+              plain(" }")
+            ])
+          : plain("{}")
+    })
+  )
 
-const flatEntry = (each: Entry): string =>
-  isShorthand(each) ? keyCode(each.name) : `${keyCode(each.name)}: ${flat(each.value)}`
+const flatEntry = (each: Entry): Piece =>
+  isShorthand(each)
+    ? marked(each.value, plain(keyCode(each.name)))
+    : property(`${keyCode(each.name)}: `, each.value, flat(each.value))
 
 // What the formatter cannot break: an atom, an empty list or object.
 const isUnbreakable = (layout: Layout): boolean =>
@@ -450,60 +596,75 @@ const alwaysBreaks = (layout: Layout): boolean =>
 const isNumbers = (items: ReadonlyArray<Layout>): boolean =>
   items.length > 1 && Array.every(items, (item) => Layout.$is("Atom")(item) && item.kind === "number")
 
-// A layout starting at `column`, on a line indented by `indent`, followed on
-// its last line by `after` columns (a comma, a parenthesis).
-const render = (layout: Layout, column: number, indent: number, after: number): string => {
+// Where a layout stands on lines of `width` columns: it starts at `column`, on
+// a line indented by `indent`, and `after` columns follow on its last line (a
+// comma, a parenthesis).
+interface Standing {
+  readonly width: number
+  readonly column: number
+  readonly indent: number
+  readonly after: number
+}
+
+const render = (layout: Layout, { after, column, indent, width }: Standing): Piece => {
   const line = flat(layout)
   return Layout.$is("Atom")(layout) ||
     isUnbreakable(layout) ||
-    (!alwaysBreaks(layout) && column + textWidth(line) + after <= width)
+    (!alwaysBreaks(layout) && column + textWidth(line.text) + after <= width)
     ? line
-    : broken(layout, indent)
+    : broken(layout, indent, width)
 }
 
 // A list or an object an item a line, indented by `indent`.
-const broken = (layout: List | Entries, indent: number): string => {
+const broken = (layout: List | Entries, indent: number, width: number): Piece => {
   const inner = indent + 2
+  const standing = (index: number, count: number): Standing => ({
+    width,
+    column: inner,
+    indent: inner,
+    after: index < count - 1 ? 1 : 0
+  })
   const lines = isEntries(layout)
-    ? Array.map(
-        layout.entries,
-        (each, index) => `${spaces(inner)}${renderEntry(each, inner, index < layout.entries.length - 1 ? 1 : 0)}`
-      )
+    ? Array.map(layout.entries, (each, index) => renderEntry(each, standing(index, layout.entries.length)))
     : isNumbers(layout.items)
-      ? [`${spaces(inner)}${filled(layout.items, inner)}`]
-      : Array.map(
-          layout.items,
-          (item, index) => `${spaces(inner)}${render(item, inner, inner, index < layout.items.length - 1 ? 1 : 0)}`
-        )
+      ? [filled(layout.items, inner, width)]
+      : Array.map(layout.items, (item, index) => render(item, standing(index, layout.items.length)))
   const [open, close] = isEntries(layout) ? ["{", "}"] : ["[", "]"]
-  return `${open}\n${Array.join(lines, ",\n")}\n${spaces(indent)}${close}`
+  return marked(
+    layout,
+    concat([
+      plain(`${open}\n${spaces(inner)}`),
+      joined(lines, `,\n${spaces(inner)}`),
+      plain(`\n${spaces(indent)}${close}`)
+    ])
+  )
 }
 
 // Numbers as many to a line as fit, each but the last followed by a comma.
-const filled = (items: ReadonlyArray<Layout>, indent: number): string => {
-  const texts = Array.map(items, (item, index) => `${flat(item)}${index < items.length - 1 ? "," : ""}`)
+const filled = (items: ReadonlyArray<Layout>, indent: number, width: number): Piece => {
+  const texts = Array.map(items, (item, index) => concat([flat(item), plain(index < items.length - 1 ? "," : "")]))
+  const pieces: Array<Piece> = []
   let column = indent
-  let text = ""
   for (const [index, each] of texts.entries()) {
     if (index > 0) {
-      const previous = texts[index - 1] ?? ""
-      const fits = column + textWidth(previous) + 1 + textWidth(each) <= width
-      text += fits ? " " : `\n${spaces(indent)}`
+      const previous = texts[index - 1]?.text ?? ""
+      const fits = column + textWidth(previous) + 1 + textWidth(each.text) <= width
+      pieces.push(plain(fits ? " " : `\n${spaces(indent)}`))
       column = fits ? column + textWidth(previous) + 1 : indent
     }
-    text += each
+    pieces.push(each)
   }
-  return text
+  return concat(pieces)
 }
 
 // A property on a line indented by `indent`. A value the formatter cannot
 // break goes on a line of its own when it does not fit after its key, unless
 // the key is shorter than 5 columns or the value a boolean or a number that
 // is not negative; a list or an object starts after its key.
-const renderEntry = (each: Entry, indent: number, after: number): string => {
+const renderEntry = (each: Entry, { after, indent, width }: Standing): Piece => {
   const key = keyCode(each.name)
   if (isShorthand(each)) {
-    return key
+    return flatEntry(each)
   }
   const { value } = each
   const head = `${key}: `
@@ -512,12 +673,13 @@ const renderEntry = (each: Entry, indent: number, after: number): string => {
     const line = flat(value)
     const stays =
       Layout.$is("Atom")(value) &&
-      (value.kind === "boolean" || (value.kind === "number" && !String.startsWith(line, "-")))
-    return start + textWidth(line) + after <= width || textWidth(key) < 5 || stays
-      ? `${head}${line}`
-      : `${key}:\n${spaces(indent + 2)}${render(value, indent + 2, indent + 2, after)}`
+      (value.kind === "boolean" || (value.kind === "number" && !String.startsWith(line.text, "-")))
+    const next = indent + 2
+    return start + textWidth(line.text) + after <= width || textWidth(key) < 5 || stays
+      ? property(head, value, line)
+      : property(`${key}:\n${spaces(next)}`, value, render(value, { width, column: next, indent: next, after }))
   }
-  return `${head}${render(value, start, indent, after)}`
+  return property(head, value, render(value, { width, column: start, indent, after }))
 }
 
 // -----------------------------------------------------------------------------
@@ -557,7 +719,7 @@ const valueLayout = (value: unknown): Layout =>
 
 // A value as a reason shows it, cut short.
 const shown = (value: unknown): string => {
-  const text = flat(valueLayout(value))
+  const { text } = flat(valueLayout(value))
   return text.length > 40 ? `${String.slice(text, 0, 37)}...` : text
 }
 
@@ -572,19 +734,23 @@ interface Source {
   readonly type: Option.Option<string>
 }
 
-// What an input holds as code: a link as its source's output, a value as a
-// literal.
-const inputLayout = (value: unknown, source: (link: Link) => Source): Layout =>
-  Option.match(ApiGraph.asLink(value), {
-    onNone: () => valueLayout(value),
-    onSome: (link) => atom(source(link).code)
-  })
+// What the input `key` holds as code: a link as its source's output, a value as
+// a literal.
+const inputLayout = (key: string, value: unknown, source: (link: Link) => Source): Layout =>
+  valueOf(
+    key,
+    Option.match(ApiGraph.asLink(value), {
+      onNone: () => valueLayout(value),
+      onSome: (link) => atom(source(link).code)
+    })
+  )
 
 interface Reading {
   readonly classType: string
   readonly inputs: Readonly<Record<string, unknown>>
   readonly source: (link: Link) => Source
   readonly omitDefaults: boolean
+  readonly keepDefault: (input: string) => boolean
 }
 
 // The properties written for some inputs, and the workflow's keys they read.
@@ -653,7 +819,7 @@ const given = (spec: InputSpec, key: string, value: unknown, reading: Reading): 
     onSome: (link) => {
       const source = reading.source(link)
       return takesLink(spec, source)
-        ? Result.succeed(atom(source.code))
+        ? Result.succeed(valueOf(key, atom(source.code)))
         : Result.fail(
             Option.match(source.type, {
               onNone: () => `${quoted(key)} takes no link`,
@@ -663,7 +829,7 @@ const given = (spec: InputSpec, key: string, value: unknown, reading: Reading): 
     },
     onNone: () =>
       takesValue(spec, value)
-        ? Result.succeed(valueLayout(value))
+        ? Result.succeed(valueOf(key, valueLayout(value)))
         : Result.fail(`${reading.classType} does not take ${shown(value)} for ${quoted(key)}`)
   })
 
@@ -683,13 +849,13 @@ const leftOut = (slot: InputSlot, key: string, reading: Reading): Result.Result<
     : Result.fail(`the workflow leaves out ${quoted(key)}, which ${reading.classType} needs`)
 }
 
-// A value the class sends when it is left out is.
+// A value the class sends when it is left out is, unless someone wants to see it.
 const readValue = (slot: InputSlot, key: string, reading: Reading): Result.Result<Read, string> =>
   Option.match(Record.get(reading.inputs, key), {
     onNone: () => leftOut(slot, key, reading),
     onSome: (value) =>
       Result.map(given(slot.spec, key, value, reading), (layout): Read => ({
-        properties: value === sentDefault(slot) ? [] : [entry(slot.name, layout)],
+        properties: value === sentDefault(slot) && !reading.keepDefault(key) ? [] : [entry(slot.name, layout)],
         used: [key]
       }))
   })
@@ -719,9 +885,12 @@ const readOption = (
                   properties: [
                     entry(
                       slot.name,
-                      Array.isReadonlyArrayNonEmpty(branch.properties)
-                        ? entries([entry(option.key, entries(branch.properties))])
-                        : stringAtom(option.key)
+                      valueOf(
+                        key,
+                        Array.isReadonlyArrayNonEmpty(branch.properties)
+                          ? entries([entry(option.key, entries(branch.properties))])
+                          : stringAtom(option.key)
+                      )
                     )
                   ],
                   used: [key, ...branch.used]
@@ -817,7 +986,7 @@ const readDotted = (slot: InputSlot, key: string, reading: Reading): Read => {
         Option.map(Record.get(reading.inputs, input), (value) =>
           entry(
             `${slot.name}${String.slice(input, key.length)}`,
-            inputLayout(value, (link) => reading.source(link))
+            inputLayout(input, value, (link) => reading.source(link))
           )
         )
       )
@@ -874,31 +1043,119 @@ const readNode = (spec: NodeSpec, reading: Reading): Result.Result<ReadonlyArray
 
 const { code, docComment } = Codegen
 
-// One node's statement. `binding` is what it declares, a name or a list of
-// them, `call` the function it calls, and `classType` the class's name when it
-// is called with it, as `Graph.unchecked` is.
+// One node's statement. `binding` is what it declares: the node's name, or
+// those of its outputs. It calls `member` of `object` (`.VAEDecode` of `Nodes`),
+// and `classType` is the class's name when it is called with it, as
+// `Graph.unchecked` is.
 interface Statement {
+  readonly nodeId: string
   readonly comment: Option.Option<string>
-  readonly binding: string
-  readonly call: Codegen.Fragment
+  readonly binding: Binding
+  readonly object: Codegen.Fragment
+  readonly member: string
   readonly classType: Option.Option<string>
   readonly properties: ReadonlyArray<Entry>
   readonly title: Option.Option<string>
 }
 
-// The lines of a statement as the formatter lays out a call: on one line when
-// it fits; else, when the inputs are the last argument, those broken after what
+type Binding = Data.TaggedEnum<{
+  Whole: { readonly name: string }
+  Outputs: { readonly names: ReadonlyArray<string> }
+}>
+
+const Binding = Data.taggedEnum<Binding>()
+
+const bindingCode = (binding: Binding): string =>
+  Binding.$match(binding, {
+    Whole: ({ name }) => name,
+    Outputs: ({ names }) => `[${Array.join(names, ", ")}]`
+  })
+
+// Where the names of a binding are, when it starts at `start`.
+const nameSpans = (binding: Binding, start: number): ReadonlyArray<NameSpan> =>
+  Binding.$match(binding, {
+    Whole: ({ name }) => [{ name, output: Option.none(), start, end: start + name.length }],
+    Outputs: ({ names }) =>
+      Array.map(names, (name, output) => {
+        const before = Array.reduce(Array.take(names, output), start + 1, (sum, each) => sum + each.length + 2)
+        return { name, output: Option.some(output), start: before, end: before + name.length }
+      })
+  })
+
+const declares = "const "
+
+// What a statement has before its arguments, `const image = Nodes.VAEDecode`.
+// `column` is where its last line ends, and `indent` how far that is indented.
+interface Head {
+  readonly text: string
+  readonly column: number
+  readonly indent: number
+}
+
+// When it and the parenthesis have no room on a line, the formatter breaks a call
+// with arguments inside the brackets around its class's name, if it has those,
+// and any other call after the `=`.
+const statementHead = ({ binding, member }: Statement, object: string, hasArguments: boolean, width: number): Head => {
+  const declared = `${declares}${bindingCode(binding)} =`
+  const line = `${declared} ${object}${member}`
+  if (textWidth(line) + (hasArguments ? 1 : 2) <= width) {
+    return { text: line, column: textWidth(line), indent: 0 }
+  }
+  if (hasArguments && String.startsWith(member, "[")) {
+    return { text: `${declared} ${object}[\n  ${String.slice(member, 1, -1)}\n]`, column: 1, indent: 0 }
+  }
+  const moved = `  ${object}${member}`
+  return { text: `${declared}\n${moved}`, column: textWidth(moved), indent: 2 }
+}
+
+// A statement as the formatter lays out a call: its arguments on one line when
+// they fit; else, when the inputs are the last argument, those broken after what
 // comes before them; else an argument a line, since the formatter breaks an
 // object that is not the last argument only with the others.
-const statementCode = (statement: Statement): Codegen.Fragment =>
+const statementPiece = (statement: Statement, object: string, width: number): Piece => {
+  const inputs = entries(statement.properties)
+  const leading = Option.toArray(Option.map(statement.classType, (classType) => stringAtom(classType)))
+  const title = Option.toArray(Option.map(statement.title, (text) => stringAtom(text)))
+  // `{}` only holds the place before a title.
+  const hasInputs = Array.isReadonlyArrayNonEmpty(statement.properties) || Array.isReadonlyArrayNonEmpty(title)
+  const args: ReadonlyArray<Layout> = [...leading, ...(hasInputs ? [inputs] : []), ...title]
+  const line = concat([
+    plain("("),
+    joined(
+      Array.map(args, (arg) => flat(arg)),
+      ", "
+    ),
+    plain(")")
+  ])
+  const hasArguments = Array.isReadonlyArrayNonEmpty(args)
+  const { column, indent, text } = statementHead(statement, object, hasArguments, width)
+  const canBeFlat = !Array.some(args, (arg) => alwaysBreaks(arg))
+  if (!hasArguments || (canBeFlat && column + textWidth(line.text) <= width)) {
+    return concat([plain(text), line])
+  }
+  const before = `(${Array.join(
+    Array.map(leading, (arg) => `${arg.text}, `),
+    ""
+  )}`
+  const endsInInputs = !Array.isReadonlyArrayNonEmpty(title) && !isUnbreakable(inputs)
+  if (endsInInputs && column + textWidth(before) + 1 <= width) {
+    return concat([plain(`${text}${before}`), broken(inputs, indent, width), plain(")")])
+  }
+  const inner = indent + 2
+  const lines = Array.map(args, (arg, index) =>
+    render(arg, { width, column: inner, indent: inner, after: index < args.length - 1 ? 1 : 0 })
+  )
+  return concat([
+    plain(`${text}(\n${spaces(inner)}`),
+    joined(lines, `,\n${spaces(inner)}`),
+    plain(`\n${spaces(indent)})`)
+  ])
+}
+
+// The code of a statement under its comment. As the module is printed, `wrote`
+// hears where in that code the node is.
+const statementCode = (statement: Statement, width: number, wrote: (node: NodeSpan) => void): Codegen.Fragment =>
   Codegen.deferred((renderFragment) => {
-    const start = `const ${statement.binding} = ${renderFragment(statement.call)}(`
-    const inputs = entries(statement.properties)
-    const leading = Option.toArray(Option.map(statement.classType, (classType) => stringAtom(classType)))
-    const title = Option.toArray(Option.map(statement.title, (text) => stringAtom(text)))
-    // `{}` only holds the place before a title.
-    const hasInputs = Array.isReadonlyArrayNonEmpty(statement.properties) || Array.isReadonlyArrayNonEmpty(title)
-    const args: ReadonlyArray<Layout> = [...leading, ...(hasInputs ? [inputs] : []), ...title]
     const comment = Option.match(statement.comment, {
       onNone: () => "",
       onSome: (text) =>
@@ -907,23 +1164,29 @@ const statementCode = (statement: Statement): Codegen.Fragment =>
           ""
         )
     })
-    const oneLine = `${start}${Array.join(
-      Array.map(args, (arg) => flat(arg)),
-      ", "
-    )})`
-    if (!Array.some(args, (arg) => alwaysBreaks(arg)) && textWidth(oneLine) <= width) {
-      return `${comment}${oneLine}`
-    }
-    const before = `${start}${Array.join(
-      Array.map(leading, (arg) => `${flat(arg)}, `),
-      ""
-    )}`
-    if (!Array.isReadonlyArrayNonEmpty(title) && !isUnbreakable(inputs) && textWidth(before) + 1 <= width) {
-      return `${comment}${before}${broken(inputs, 0)})`
-    }
-    const lines = Array.map(args, (arg, index) => `  ${render(arg, 2, 2, index < args.length - 1 ? 1 : 0)}`)
-    return `${comment}${start}\n${Array.join(lines, ",\n")}\n)`
+    const { inputs, text } = statementPiece(statement, renderFragment(statement.object), width)
+    wrote(
+      movedNode(
+        {
+          nodeId: statement.nodeId,
+          start: 0,
+          end: text.length,
+          names: nameSpans(statement.binding, declares.length),
+          inputs
+        },
+        comment.length
+      )
+    )
+    return `${comment}${text}`
   })
+
+// The nodes where the module has them: their statements follow the imports and
+// a blank line, each on a line after the one before.
+const placed = (source: string, statements: ReadonlyArray<NodeSpan>): ReadonlyArray<NodeSpan> => {
+  const first = Option.match(String.indexOf(source, "\n\n"), { onNone: () => 0, onSome: (at) => at + 2 })
+  const [, nodes] = Array.mapAccum(statements, first, (at, node) => [at + node.end + 1, movedNode(node, at)] as const)
+  return nodes
+}
 
 // How the module reaches a class: by its name when it keeps it or is also
 // exported under it (`Nodes.KSampler`, `Nodes["Image Save|pysssss"]`), and by
@@ -953,7 +1216,7 @@ const givenAsIs = (node: ApiNode, source: (link: Link) => Source): ReadonlyArray
   Array.map(Record.toEntries(node.inputs), ([key, value]) =>
     entry(
       key,
-      inputLayout(value, (link) => source(link))
+      inputLayout(key, value, (link) => source(link))
     )
   )
 
@@ -987,6 +1250,7 @@ const write = (
   links: ReadonlyArray<ApiGraph.Link>,
   options: Options
 ): Generated => {
+  const { width = 120 } = options
   const module = new Codegen.Module()
   // Registered, so that they are printed in this order and not as they are used.
   const graphImport = module.addImport({
@@ -1042,6 +1306,11 @@ const write = (
   const unchecked: Array<Unchecked> = []
   const statements: Array<Codegen.Fragment> = []
   const compiled: Array<string> = []
+  // The nodes as the module is printed, each from where its statement's comment starts.
+  const written: Array<NodeSpan> = []
+  const add = (statement: Statement) => {
+    statements.push(statementCode(statement, width, (node) => written.push(node)))
+  }
   for (const { id, node, spec } of nodes) {
     const slots = readFrom.get(id) ?? new Set<number>()
     const own = ownName(
@@ -1062,7 +1331,8 @@ const write = (
             classType: node.class_type,
             inputs: node.inputs,
             source: (link) => source(link),
-            omitDefaults: options.omitDefaults === true
+            omitDefaults: options.omitDefaults === true,
+            keepDefault: (input) => options.keepDefault?.(id, input) === true
           }),
           (properties) => ({ spec: known, properties })
         )
@@ -1074,16 +1344,16 @@ const write = (
         compiled.push(name)
       }
       unchecked.push({ nodeId: id, classType: node.class_type, reason: read.failure })
-      statements.push(
-        statementCode({
-          comment: Option.some(read.failure),
-          binding: name,
-          call: code`${graphImport}.unchecked`,
-          classType: Option.some(node.class_type),
-          properties: givenAsIs(node, (link) => source(link)),
-          title: Option.filter(title, (text) => text !== node.class_type)
-        })
-      )
+      add({
+        nodeId: id,
+        comment: Option.some(read.failure),
+        binding: Binding.Whole({ name }),
+        object: graphImport,
+        member: ".unchecked",
+        classType: Option.some(node.class_type),
+        properties: givenAsIs(node, (link) => source(link)),
+        title: Option.filter(title, (text) => text !== node.class_type)
+      })
       continue
     }
     const { properties, spec: known } = read.success
@@ -1111,16 +1381,16 @@ const write = (
     if (isCompiled) {
       compiled.push(whole)
     }
-    statements.push(
-      statementCode({
-        comment: Option.none(),
-        binding: Option.isSome(bases) ? `[${whole}]` : whole,
-        call: code`${nodesImport}${reach}`,
-        classType: Option.none(),
-        properties,
-        title: Option.filter(title, (text) => text !== known.displayName)
-      })
-    )
+    add({
+      nodeId: id,
+      comment: Option.none(),
+      binding: Option.isSome(bases) ? Binding.Outputs({ names }) : Binding.Whole({ name: whole }),
+      object: nodesImport,
+      member: reach,
+      classType: Option.none(),
+      properties,
+      title: Option.filter(title, (text) => text !== known.displayName)
+    })
   }
 
   if (Array.isReadonlyArrayNonEmpty(statements)) {
@@ -1133,9 +1403,10 @@ const write = (
       `Written by \`comfy to-ts\` from a ComfyUI workflow. \`${workflowName.name}\` is the workflow`,
       `these nodes make, in ComfyUI's API format, and \`${idsName.name}\` the ids that the nodes`,
       "given have there, to find their results in a run's outputs."
-    ])}export const ${binding} = ${graphImport}.compile(${render(record, textWidth(`export const ${binding} = Graph.compile(`), 0, 1)})`
+    ])}export const ${binding} = ${graphImport}.compile(${render(record, { width, column: textWidth(`export const ${binding} = Graph.compile(`), indent: 0, after: 1 }).text})`
   )
-  return { source: module.print(), unchecked }
+  const printed = module.print()
+  return { source: printed, unchecked, nodes: placed(printed, written) }
 }
 
 /**

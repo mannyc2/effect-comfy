@@ -1,0 +1,44 @@
+/* The box that someone types in, for a word, a number, a search or a few lines. Its edge says how it is. */
+.field-box {
+  min-height: var(--control);
+  border: 1.5px solid var(--strong-edge);
+  border-radius: var(--radius-small);
+  background: var(--raised);
+  color: var(--ink);
+}
+.field-box:hover {
+  border-color: color-mix(in srgb, var(--ink) 55%, var(--strong-edge));
+}
+.field-box:is(:focus-within, :focus-visible) {
+  border-color: var(--ink);
+  outline: 1px solid var(--ink);
+  outline-offset: 0;
+}
+.field-box[data-invalid] {
+  border-color: var(--wrong);
+}
+.field-box[data-invalid]:is(:focus-within, :focus-visible) {
+  outline-color: var(--wrong);
+}
+.field-box:is(:disabled, [data-disabled]) {
+  border-color: var(--edge);
+  background: none;
+  color: var(--soft);
+}
+.field-box::placeholder,
+.field-box > input::placeholder {
+  color: var(--soft);
+  opacity: 1;
+}
+/* A phone zooms in on a field with smaller text. */
+@media (pointer: coarse) {
+  .field-box,
+  .field-box > input {
+    font-size: max(1rem, 1em);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .field-box {
+    transition: border-color var(--quick);
+  }
+}

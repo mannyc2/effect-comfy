@@ -1,0 +1,22 @@
+/** The drawing of each guide, by the guide's id. */
+import type { Record } from "effect"
+import type { Idea } from "./idea.ts"
+import { changeAWorkflow } from "./change-a-workflow.ts"
+import { followARun } from "./follow-a-run.ts"
+import { getStarted } from "./get-started.ts"
+import { imagesAndFiles } from "./images-and-files.ts"
+import { runASavedWorkflow } from "./run-a-saved-workflow.ts"
+import { stopAndRetry } from "./stop-and-retry.ts"
+import { whenARunFails } from "./when-a-run-fails.ts"
+import { writeAWorkflow } from "./write-a-workflow.ts"
+
+export const ideas: Record.ReadonlyRecord<string, Idea> = {
+  "get-started": getStarted,
+  "run-a-saved-workflow": runASavedWorkflow,
+  "write-a-workflow": writeAWorkflow,
+  "change-a-workflow": changeAWorkflow,
+  "follow-a-run": followARun,
+  "images-and-files": imagesAndFiles,
+  "when-a-run-fails": whenARunFails,
+  "stop-and-retry": stopAndRetry
+}

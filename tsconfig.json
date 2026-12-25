@@ -7,6 +7,7 @@
     { "path": "apps/console" },
     { "path": "apps/tui" },
     { "path": "apps/native" },
+    { "path": "apps/docs" },
     { "path": "examples" },
     { "path": "tsconfig.tests.json" }
   ]

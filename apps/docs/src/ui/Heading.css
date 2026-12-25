@@ -1,0 +1,37 @@
+.heading {
+  overflow-wrap: anywhere;
+}
+.heading-link {
+  text-decoration: none;
+}
+/* It takes no room, so that the words don't wrap because of it. */
+.heading-sign {
+  display: inline-block;
+  width: 0;
+  color: var(--soft);
+  white-space: nowrap;
+}
+.heading-sign > .icon {
+  width: 0.72em;
+  height: 0.72em;
+  margin-left: 0.35em;
+}
+/* A finger has no use for it: the words are the link. */
+@media (hover: none) {
+  .heading-sign {
+    display: none;
+  }
+}
+@media (hover: hover) {
+  .heading-sign {
+    opacity: 0;
+  }
+  .heading-link:is(:hover, :focus-visible) > .heading-sign {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .heading-sign {
+    transition: opacity var(--quick);
+  }
+}

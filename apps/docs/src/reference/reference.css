@@ -1,0 +1,716 @@
+@import "./layers/layers.css";
+@import "./peek/peek.css";
+
+/*
+ * The reference: words on the left, and beside them the code they are about.
+ * On a narrow window a declaration comes right under what it declares.
+ */
+.manual {
+  display: grid;
+  grid-template-columns: minmax(0, 40rem);
+  justify-content: center;
+  padding: 1.5rem var(--gutter) 5rem;
+  font-size: 1rem;
+  line-height: 1.55;
+}
+.contents {
+  display: none;
+}
+.manual .prose {
+  gap: 0.75rem;
+}
+.manual .prose :is(ul, ol) {
+  gap: 0.4rem;
+}
+
+.manual-head {
+  display: grid;
+  gap: 1.25rem;
+}
+.manual-words {
+  display: grid;
+  gap: 0.9rem;
+}
+.page-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 2rem;
+}
+.manual .page-title {
+  grid-column: 1 / -1;
+}
+.page-title h1 {
+  font-size: clamp(1.9rem, 1.4rem + 1.8vw, 2.75rem);
+  overflow-wrap: anywhere;
+}
+.page-lead {
+  max-width: var(--measure);
+  margin-top: 0.75rem;
+  color: var(--soft);
+}
+.manual-words > .sample {
+  justify-self: start;
+  max-width: 100%;
+}
+.manual-head:not(:has(.manual-code)) > .manual-words {
+  max-width: 44rem;
+  grid-column: 1 / -1;
+}
+.manual-code,
+.entry-uses {
+  display: grid;
+  gap: 1.1rem;
+}
+.manual .sample .code {
+  font-size: 0.8125rem;
+  line-height: 1.3rem;
+}
+
+.manual-group > h2 {
+  margin-top: 4rem;
+  font-size: 1.5rem;
+}
+.entry {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  margin-top: 1.5rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--edge);
+}
+.entry-words,
+.entry-code {
+  display: contents;
+}
+.entry-head {
+  order: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.15rem 1rem;
+}
+/* What it is, before the code that uses it: no box, and a little larger. */
+.entry-shape {
+  order: 2;
+}
+.entry-shape > .sample {
+  background: none;
+}
+.manual .entry-shape .code {
+  padding: 0.1rem 2.5rem 0.1rem 0;
+  font-size: 0.875rem;
+  line-height: 1.4rem;
+}
+.manual .entry-shape .code .name {
+  text-decoration: underline 1px var(--edge);
+  text-underline-offset: 0.28em;
+}
+.manual .entry-shape .code .name:is(:hover, :focus-visible) {
+  text-decoration-color: currentColor;
+}
+.entry-shape .sample-copy {
+  top: -0.3rem;
+  right: 0;
+}
+@media (hover: hover) {
+  .entry-shape .sample-copy {
+    opacity: 0;
+  }
+  .entry:hover .entry-shape .sample-copy,
+  .entry-shape .sample-copy:focus-visible {
+    opacity: 1;
+  }
+}
+.entry-facts {
+  order: 3;
+}
+.entry-uses {
+  order: 4;
+}
+.entry-head > .prose {
+  flex: 0 0 100%;
+  margin-top: 0.4rem;
+}
+.entry h3 {
+  font-size: 1.25rem;
+  font-weight: 750;
+  font-variation-settings:
+    "MONO" 1,
+    "CASL" 0;
+  overflow-wrap: anywhere;
+}
+.entry h3 {
+  border-radius: 0.05rem;
+}
+.entry-meta {
+  display: flex;
+  gap: 1rem;
+  color: var(--soft);
+  font-size: var(--small);
+}
+.entry-meta a {
+  text-decoration-color: var(--edge);
+}
+
+.entry-facts {
+  font-size: var(--note);
+  line-height: 1.5;
+}
+.facts {
+  display: grid;
+  gap: 0.8rem;
+}
+.fact {
+  display: grid;
+  gap: 0.1rem 1rem;
+}
+.fact > dt {
+  color: var(--soft);
+}
+.fact > dd {
+  min-width: 0;
+  margin: 0;
+}
+.fact ul,
+.entry-list ul {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.45rem;
+  padding: 0;
+  list-style: none;
+}
+.fact-says,
+.need-from {
+  color: var(--soft);
+  overflow-wrap: anywhere;
+}
+.need-from {
+  margin-top: 0.1rem;
+}
+.failure > code .name {
+  color: var(--wrong);
+}
+.manual :not(pre) > code .name,
+.manual .code .name {
+  text-decoration-line: none;
+}
+.manual :not(pre) > code .name {
+  font-weight: 550;
+}
+.manual .name:is(:hover, :focus-visible) {
+  text-decoration-line: underline;
+}
+.type-line {
+  color: var(--soft);
+  overflow-wrap: anywhere;
+}
+.type-line .name {
+  color: var(--ink);
+}
+/* Beside a member's name its type is second. */
+.manual :is(.member, .members-of) .type-line .name {
+  font-weight: 400;
+}
+.manual .e.name {
+  color: var(--wrong);
+}
+
+.members + .members {
+  margin-top: 0.9rem;
+}
+.members > dl {
+  display: grid;
+  gap: 0.6rem;
+}
+.members-of + dl {
+  margin-top: 0.6rem;
+  padding-left: 0.9rem;
+  border-left: 1.5px solid var(--edge);
+}
+.member > dd {
+  margin: 0;
+}
+.member-name {
+  font-weight: 600;
+}
+.member-checks {
+  color: var(--soft);
+}
+
+.name-list > summary {
+  cursor: pointer;
+  list-style: none;
+}
+.name-list > summary::-webkit-details-marker {
+  display: none;
+}
+.name-list u,
+.name-rest > summary {
+  text-decoration: underline;
+  text-decoration-color: var(--strong-edge);
+  text-underline-offset: 0.2em;
+}
+.name-list[open] .name-list-more {
+  display: none;
+}
+.fact ul.name-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.1rem 1.1rem;
+  overflow-wrap: anywhere;
+}
+.name-rest > summary {
+  width: fit-content;
+  color: var(--soft);
+  cursor: pointer;
+  list-style: none;
+}
+.name-rest > summary::-webkit-details-marker,
+.name-rest[open] > summary {
+  display: none;
+}
+
+.entry h4 {
+  margin: 0;
+  color: var(--soft);
+  font-size: 1rem;
+  font-weight: 400;
+}
+.entry-list + .entry-list,
+.facts + .entry-list {
+  margin-top: 1.25rem;
+}
+.entry-list h4 {
+  margin-bottom: 0.4rem;
+}
+.call,
+.call-result,
+.example {
+  display: grid;
+  gap: 0.45rem;
+}
+.call-result {
+  margin-top: 0.45rem;
+}
+.call-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 2.1rem;
+}
+.example > figcaption {
+  color: var(--soft);
+}
+.drawn {
+  display: grid;
+  gap: 0.45rem;
+}
+.drawn figcaption {
+  color: var(--soft);
+  font-size: var(--small);
+}
+.drawn img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: var(--radius);
+}
+.entry-uses > .call-result + :is(.sample, .drawn) {
+  margin-top: -0.2rem;
+}
+.example-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 1rem;
+}
+.fact-more {
+  margin-top: 0.45rem;
+}
+
+/* Where there is no room beside the page: what is read now, at the end of the window, and behind it the list. */
+.contents-open {
+  position: sticky;
+  bottom: max(0.75rem, env(safe-area-inset-bottom));
+  z-index: 3;
+  justify-self: end;
+  max-width: 100%;
+  margin-top: 2rem;
+}
+.contents-open .button {
+  max-width: 100%;
+  border: 1.5px solid var(--strong-edge);
+  background: var(--raised);
+  color: var(--ink);
+  font-size: var(--small);
+  box-shadow: var(--lift);
+}
+.contents-sheet {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 1rem;
+  padding: 0 1.25rem;
+}
+.contents-list > div {
+  display: grid;
+  gap: 1.1rem;
+}
+.contents-sheet .contents-list {
+  padding-bottom: 2rem;
+  overflow-y: auto;
+}
+.contents-sheet a {
+  padding: 0.45rem 0;
+  font-size: 1rem;
+}
+@media (min-width: 44rem) {
+  .contents-sheet .contents-list > div {
+    display: block;
+    columns: 13rem;
+    column-gap: 2rem;
+  }
+  .contents-sheet section {
+    margin-bottom: 1.25rem;
+  }
+  .contents-sheet h2 {
+    break-after: avoid;
+  }
+}
+.contents-list h2 {
+  margin: 0 0 0.2rem;
+  font-size: var(--note);
+  font-weight: 700;
+  letter-spacing: 0;
+}
+.contents-list ul {
+  padding: 0;
+  list-style: none;
+}
+.contents-list a {
+  display: block;
+  padding: 0.22rem 0;
+  color: var(--soft);
+  font-size: var(--small);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+.contents-list a:is(:hover, .is-read) {
+  color: var(--ink);
+}
+.contents-list a.is-read {
+  font-weight: 650;
+}
+
+@media (min-width: 62rem) {
+  .manual {
+    grid-template-columns: minmax(0, 72rem);
+  }
+  .manual-head,
+  .entry {
+    display: grid;
+    grid-template-columns: minmax(0, 27rem) minmax(0, 1fr);
+    gap: 1.25rem clamp(2rem, 3.5vw, 3rem);
+    align-items: start;
+  }
+  .entry-words,
+  .entry-code {
+    display: grid;
+    gap: 1.1rem;
+  }
+  .entry-code {
+    position: sticky;
+    top: calc(var(--top) + 1rem);
+  }
+  .fact {
+    grid-template-columns: 6.6rem minmax(0, 1fr);
+  }
+}
+@media (min-width: 80rem) {
+  .manual {
+    grid-template-columns: 13rem minmax(0, 68rem);
+    column-gap: clamp(2rem, 3.5vw, 3.25rem);
+  }
+  .contents-open {
+    display: none;
+  }
+  .contents {
+    position: sticky;
+    top: calc(var(--top) + 0.5rem);
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+    align-self: start;
+    max-height: calc(100dvh - var(--top) - 1rem);
+  }
+  .contents-list {
+    min-height: 0;
+    padding-bottom: 2rem;
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+}
+.module-choice {
+  display: grid;
+  gap: 0.6rem;
+}
+.module-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  width: fit-content;
+  color: var(--soft);
+  font-size: var(--small);
+  text-decoration: none;
+}
+.module-back:hover {
+  color: var(--ink);
+}
+.module-back .icon {
+  width: 1rem;
+  height: 1rem;
+  margin-left: -0.2rem;
+}
+.module-choice .choice,
+.module-choice .choice-trigger {
+  width: 100%;
+  min-width: 0;
+}
+.module-choice .choice-trigger {
+  font-size: var(--small);
+  font-weight: 650;
+}
+.neighbors {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 5rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--edge);
+}
+.neighbors a {
+  display: grid;
+  gap: 0.1rem;
+  padding: 0.7rem 0.8rem;
+  margin: 0 -0.8rem;
+  border-radius: var(--radius);
+  text-decoration: none;
+}
+.neighbors a:hover {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.neighbors strong {
+  font-weight: 700;
+}
+.neighbors span {
+  color: var(--soft);
+  font-size: var(--small);
+}
+.neighbor-after {
+  margin-left: auto;
+  text-align: right;
+}
+.contents-none {
+  color: var(--soft);
+  font-size: var(--small);
+}
+
+/* As wide as a page with its list, so that nothing moves from one to the other. */
+.reference,
+.layers {
+  max-width: calc(84.25rem + 2 * var(--gutter));
+  margin-inline: auto;
+  padding: 1.5rem var(--gutter) 5rem;
+}
+.finder {
+  display: grid;
+  gap: 1.1rem;
+  max-width: 56rem;
+  margin-top: 1.5rem;
+}
+.asked {
+  font-size: clamp(1.1875rem, 1.05rem + 0.5vw, 1.375rem);
+  line-height: 1.7;
+  text-wrap: pretty;
+}
+.asked-part {
+  white-space: nowrap;
+}
+.usual {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1.5rem;
+  padding: 0;
+  color: var(--soft);
+  font-size: var(--note);
+  list-style: none;
+}
+
+.answers {
+  margin-top: 2.5rem;
+}
+.answers-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-bottom: 0.35rem;
+  border-bottom: 1px solid var(--strong-edge);
+  font-weight: 650;
+}
+.answers ul {
+  padding: 0;
+  list-style: none;
+}
+.answers > .button {
+  margin-top: 1.5rem;
+}
+.found {
+  display: grid;
+  gap: 0.4rem 2.5rem;
+  padding: 0.95rem 0;
+  border-bottom: 1px solid var(--edge);
+}
+.found-name {
+  font-weight: 650;
+  font-variation-settings:
+    "MONO" 1,
+    "CASL" 0;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+.found-name:hover {
+  text-decoration: underline;
+}
+.found-words > p {
+  color: var(--soft);
+  font-size: var(--note);
+  line-height: 1.45;
+}
+.found-type {
+  display: grid;
+  gap: 0.2rem;
+  align-content: start;
+  color: var(--soft);
+  font-size: var(--small);
+  line-height: 1.5;
+}
+.found-type .name {
+  text-decoration: none;
+}
+.found-type .name:hover {
+  text-decoration: underline;
+}
+.found-type mark {
+  padding: 0.05em 0.15em;
+  margin: 0 -0.15em;
+  border-radius: 0.2em;
+  background: color-mix(in srgb, var(--ink) 13%, transparent);
+  color: inherit;
+}
+.found-type mark .name {
+  color: var(--ink);
+  font-weight: 600;
+}
+@media (min-width: 62rem) {
+  .found {
+    grid-template-columns: minmax(0, 26rem) minmax(0, 1fr);
+  }
+}
+
+.about-all {
+  display: grid;
+  gap: 0.75rem;
+  margin-top: 3rem;
+  padding: 0;
+  list-style: none;
+}
+.about-all a {
+  display: grid;
+  gap: 0.2rem;
+  height: 100%;
+  padding: 1rem 1.15rem 1.1rem;
+  align-content: start;
+  border: 1.5px solid var(--edge);
+  border-radius: var(--radius);
+  background: var(--raised);
+  text-decoration: none;
+}
+.about-all a:hover {
+  border-color: var(--strong-edge);
+}
+.about-all strong {
+  font-size: 1.125rem;
+  font-weight: 700;
+}
+.about-all span {
+  color: var(--soft);
+  font-size: var(--note);
+  line-height: 1.45;
+}
+@media (min-width: 48rem) {
+  .about-all {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 1rem;
+  }
+}
+
+.entry-point {
+  display: grid;
+  gap: 1rem 3rem;
+  margin-top: 3.5rem;
+}
+.entry-point-head p {
+  margin-top: 0.4rem;
+  color: var(--soft);
+}
+.entry-point ul {
+  display: grid;
+  gap: 1.1rem 2.5rem;
+  padding: 0;
+  list-style: none;
+}
+.entry-point li > a {
+  font-weight: 650;
+}
+.entry-point li > p {
+  color: var(--soft);
+  font-size: var(--note);
+  line-height: 1.45;
+}
+@media (min-width: 62rem) {
+  .entry-point {
+    grid-template-columns: 17rem minmax(0, 1fr);
+  }
+  .entry-point ul {
+    grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));
+  }
+}
+
+.manual-lead {
+  font-size: var(--lead);
+}
+.flags {
+  display: grid;
+  gap: 0.7rem;
+}
+.flags > .member > dd {
+  color: var(--soft);
+}
+.flag-takes,
+.flag-or {
+  color: var(--soft);
+}
+.flag-required {
+  margin-left: 0.6rem;
+  color: var(--soft);
+}
+.flags-alone {
+  max-width: 44rem;
+  margin-top: 1.25rem;
+  font-size: var(--note);
+  line-height: 1.5;
+}

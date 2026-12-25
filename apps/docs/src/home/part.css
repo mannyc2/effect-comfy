@@ -1,0 +1,41 @@
+.part {
+  display: grid;
+  gap: 1.75rem;
+  max-width: 84rem;
+  margin-inline: auto;
+  padding: 5.5rem var(--gutter) 0;
+}
+/* As wide as the page, with what is in it where that of the other parts is. */
+.part.is-on-canvas {
+  --side: max(var(--gutter), calc((100vw - 84rem) / 2 + var(--gutter)));
+  max-width: none;
+  margin-top: 6rem;
+  padding: 4.5rem var(--side) 4rem;
+}
+.part-words {
+  display: grid;
+  gap: 0.75rem;
+}
+.part-words p {
+  max-width: var(--measure);
+  color: var(--soft);
+  font-size: var(--lead);
+}
+.part-words,
+.part-figure {
+  min-width: 0;
+}
+.part-words .sample {
+  margin-top: 0.75rem;
+}
+@media (min-width: 72rem) {
+  .part.is-beside {
+    grid-template-columns: minmax(0, 29rem) minmax(0, 1fr);
+    column-gap: 3rem;
+    align-items: start;
+  }
+  .part.is-beside .part-words {
+    position: sticky;
+    top: 7rem;
+  }
+}

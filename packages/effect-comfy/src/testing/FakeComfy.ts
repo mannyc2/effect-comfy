@@ -170,6 +170,7 @@ import {
   Bytes,
   Clock,
   Context,
+  type Duration,
   Effect,
   FiberSet,
   HashSet,
@@ -482,10 +483,11 @@ export const StoredFile = Schema.Struct({ file: ComfySchema.ImageRef, bytes: Sch
 export type StoredFile = typeof StoredFile.Type
 
 // One update of a node's progress bar: `value` of `max`, and the live preview
-// ComfyUI sends with it, if any.
+// ComfyUI sends with it, if any, once it has worked on that step for `takes`.
 const Step = Schema.Struct({
   value: Schema.Finite,
   max: Schema.Finite,
+  takes: Schema.optional(Schema.Duration),
   preview: Schema.optional(Schema.Struct({ format: Schema.Literals(["jpeg", "png"]), image: Schema.Uint8Array }))
 })
 
@@ -493,6 +495,8 @@ const Step = Schema.Struct({
 const runFields = {
   outputs: Schema.optional(ComfySchema.Outputs),
   progress: Schema.optional(Schema.Record(Schema.String, Schema.Array(Step))),
+  takes: Schema.optional(Schema.Record(Schema.String, Schema.Duration)),
+  cached: Schema.optional(Schema.Array(Schema.String)),
   files: Schema.optional(Schema.Array(StoredFile))
 }
 
@@ -518,10 +522,18 @@ const runFields = {
  * its inputs link to: its output nodes (those the request names, when it
  * names some, but none whose loader lacks its file) and what they read from,
  * or every node when it has no output node. A node the outcome names runs
- * too, whether the workflow has it or not. ComfyUI caches none of them. While a node runs, its
- * `progress` steps play (each with its preview, if any); when it finishes,
- * the client hears its `outputs`, if any. The history keeps the outputs of the
- * nodes that finished. As the prompt starts, the fake writes `files`; as a
+ * too, whether the workflow has it or not. Those that `cached` names, which
+ * ComfyUI keeps from an earlier prompt, do not run, save the one the prompt
+ * stops at. The client hears their ids at the start, and then that each output
+ * node among them, or one with `outputs`, is finished, with its `outputs` or
+ * `null`. While a node runs, its `progress` steps play (each with its preview,
+ * if any); when it finishes, the client hears its `outputs`, if any. It all
+ * happens at once, unless `takes` says how long a node works before its first
+ * step, or a step's own `takes` how long that step does. An interrupt does not
+ * cut that short: the node stops when the time is over, before the client hears
+ * of the step. The times that ComfyUI's messages and history give are one fixed
+ * moment, whatever `takes` says. The history keeps the outputs of the nodes that
+ * finished. As the prompt starts, the fake writes `files`; as a
  * node finishes, `imageBytes` for each file its outputs name that the fake
  * holds no file for, so `GET /view` serves every one.
  *
@@ -648,7 +660,7 @@ export interface Options {
    * every body, and before it queues the prompt, so a `Reject` is the
    * answer to that request. Any other outcome plays when the prompt runs,
    * in its turn, and `POST /interrupt` stops it as ComfyUI would: as the next
-   * node starts, or after the step that is running. Left out, or for a body
+   * node starts, or as the step that is running ends. Left out, or for a body
    * whose `prompt` is not an object, every prompt is `Default`.
    */
   readonly onPrompt?: ((prompt: Prompt) => Effect.Effect<Outcome, never, Fake>) | undefined
@@ -664,6 +676,10 @@ const statusFrame = (queueRemaining: number, sid?: string) =>
   })
 
 type Preview = NonNullable<typeof Step.Type.preview>
+
+// The time that a node or a step takes. One that takes none does not wait for a clock.
+const works = (takes: Duration.Duration | undefined): Effect.Effect<void> =>
+  takes === undefined ? Effect.void : Effect.sleep(takes)
 
 const u32 = (value: number): Uint8Array => {
   const bytes = new Uint8Array(4)
@@ -1401,8 +1417,8 @@ const fakeLayer = (options: Options) =>
 
         // A prompt `onPrompt` gave an outcome: its nodes run one at a time, as
         // ComfyUI's `execute_async` runs them, until one fails or the prompt is
-        // interrupted. ComfyUI checks for an interrupt as a node starts and at
-        // each step of its progress.
+        // interrupted. ComfyUI checks for an interrupt as a node starts, and as
+        // each step of its progress ends, before it tells anyone of the step.
         const play = Effect.fnUntraced(function* (outcome: Played) {
           const workflow = Option.getOrElse(decodeObject(job.prompt), () => ({}))
           const outputs = outcome.outputs ?? {}
@@ -1417,9 +1433,15 @@ const fakeLayer = (options: Options) =>
               : Record.keys(workflow)),
             ...named
           ])
-          const nodes = Array.filter(
-            Array.dedupe([...Array.filter(runOrder(workflow), (node) => HashSet.has(needed, node)), ...named]),
-            (node) => !Array.contains(job.failedOutputs, node)
+          const [cached, nodes] = Array.partition(
+            Array.filter(
+              Array.dedupe([...Array.filter(runOrder(workflow), (node) => HashSet.has(needed, node)), ...named]),
+              (node) => !Array.contains(job.failedOutputs, node)
+            ),
+            (node) =>
+              Array.contains(outcome.cached ?? [], node) && !Option.contains(stopsAt, node)
+                ? Result.succeed(node)
+                : Result.fail(node)
           )
           const ran = yield* Ref.make<ReadonlyArray<string>>([])
           const shown = yield* Ref.make<Readonly<Record<string, ComfySchema.NodeOutput>>>({})
@@ -1455,9 +1477,28 @@ const fakeLayer = (options: Options) =>
               yield* end(failedStatus)
             })
 
+          // Tells the client what a node put out, if anything, and keeps it for the history.
+          const showOutput = Effect.fnUntraced(function* (node: string) {
+            const written = Record.get(outputs, node)
+            if (Option.isSome(written)) {
+              yield* writeOutput(state, node, written.value)
+              const output = yield* AssetRoutes.registerOutput(state.assets, written.value, promptId)
+              yield* Ref.update(shown, (all) => Record.set(all, node, output))
+              yield* send("executed", { node, display_node: node, output, prompt_id: promptId })
+            }
+          })
+
           yield* writeFiles(state, outcome.files ?? [])
           yield* record("execution_start", { prompt_id: promptId, timestamp })
-          yield* record("execution_cached", { nodes: [], prompt_id: promptId, timestamp })
+          yield* record("execution_cached", { nodes: cached, prompt_id: promptId, timestamp })
+          // ComfyUI finishes the output nodes it has cached first, and looks at no other cached node.
+          const isTold = (node: string) => Record.has(outputs, node) || Array.contains(job.outputsToExecute, node)
+          for (const node of Array.filter(cached, (each) => isTold(each))) {
+            yield* Record.has(outputs, node)
+              ? showOutput(node)
+              : send("executed", { node, display_node: node, output: null, prompt_id: promptId })
+            yield* showProgress(node, 1, 1, "finished")
+          }
           for (const node of nodes) {
             yield* showProgress(node, 0, 1, "running")
             yield* executing(node)
@@ -1465,17 +1506,19 @@ const fakeLayer = (options: Options) =>
               yield* interrupt(node)
               return
             }
+            yield* works(Option.getOrUndefined(Record.get(outcome.takes ?? {}, node)))
             const steps = Option.getOrElse(Record.get(progress, node), () => [])
             for (const step of steps) {
+              yield* works(step.takes)
+              if (yield* interrupted) {
+                yield* interrupt(node)
+                return
+              }
               yield* showProgress(node, step.value, step.max, "running")
               if (step.preview !== undefined) {
                 yield* sendTo(state, job.clientId, previewFrame(promptId, node, job.workflow, step.preview))
               }
               yield* sendOrBroadcast("progress", { value: step.value, max: step.max, prompt_id: promptId, node })
-              if (yield* interrupted) {
-                yield* interrupt(node)
-                return
-              }
             }
             if (Outcome.guards.Interrupt(outcome) && outcome.nodeId === node) {
               yield* interrupt(node)
@@ -1497,13 +1540,7 @@ const fakeLayer = (options: Options) =>
               yield* end(failedStatus)
               return
             }
-            const written = Record.get(outputs, node)
-            if (Option.isSome(written)) {
-              yield* writeOutput(state, node, written.value)
-              const output = yield* AssetRoutes.registerOutput(state.assets, written.value, promptId)
-              yield* Ref.update(shown, (all) => Record.set(all, node, output))
-              yield* send("executed", { node, display_node: node, output, prompt_id: promptId })
-            }
+            yield* showOutput(node)
             // ComfyUI finishes a node's progress at its `max`.
             const max = Option.match(Array.last(steps), { onNone: () => 1, onSome: (step) => step.max })
             yield* showProgress(node, max, max, "finished")

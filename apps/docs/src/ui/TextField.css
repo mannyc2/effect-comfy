@@ -1,0 +1,33 @@
+.textfield {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+.textfield-label {
+  justify-self: start;
+  font-weight: 650;
+}
+.textfield-input {
+  width: 100%;
+  min-width: 0;
+  padding: 0 0.7rem;
+  font: inherit;
+}
+.textfield-input.is-code {
+  font-size: 0.94em;
+  font-variation-settings:
+    "MONO" 1,
+    "CASL" 0;
+}
+.textfield-note,
+.textfield-problem {
+  color: var(--soft);
+  font-size: var(--small);
+  line-height: 1.5;
+}
+.textfield-problem {
+  color: var(--wrong);
+}
+.textfield[data-disabled] .textfield-label {
+  color: var(--soft);
+}

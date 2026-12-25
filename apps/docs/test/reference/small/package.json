@@ -1,0 +1,13 @@
+{
+  "name": "small",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "@effect-comfy/source": "./src/index.ts",
+      "types": "./dist/index.d.ts"
+    },
+    "./package.json": "./package.json"
+  }
+}

@@ -425,8 +425,12 @@ export const Interrupt = Rpc.make("Interrupt", {
  */
 export const FreeMemory = Rpc.make("FreeMemory", {
   payload: {
-    unloadModels: Schema.optional(Schema.Boolean),
-    freeMemory: Schema.optional(Schema.Boolean)
+    unloadModels: Schema.optional(Schema.Boolean).annotate({
+      description: "Take the models out of memory (true by default)"
+    }),
+    freeMemory: Schema.optional(Schema.Boolean).annotate({
+      description: "Drop the outputs of nodes that ComfyUI keeps to use again (true by default)"
+    })
   },
   error: ComfyRequestError
 })
@@ -441,7 +445,7 @@ export const FreeMemory = Rpc.make("FreeMemory", {
  */
 export const GetHistory = Rpc.make("GetHistory", {
   payload: {
-    promptId: Schema.optional(PromptId),
+    promptId: Schema.optional(PromptId).annotate({ description: "Return only this prompt" }),
     maxItems: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))).annotate({
       description: "Return only this many of the newest prompts"
     })
@@ -1280,8 +1284,8 @@ export const SearchTemplates = Rpc.make("SearchTemplates", {
  */
 export const WatchPrompt = Rpc.make("WatchPrompt", {
   payload: {
-    promptId: PromptId,
-    previews: Schema.optional(Schema.Boolean)
+    promptId: PromptId.annotate({ description: "The prompt to follow, by the id that it was queued with" }),
+    previews: Schema.optional(Schema.Boolean).annotate({ description: "Also send live preview images" })
   },
   success: RunEvent,
   error: WatchErrors,

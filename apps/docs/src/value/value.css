@@ -1,0 +1,56 @@
+/* Under the line of the value that you chose. It is a part of the statement, and presses in it are its own. */
+.statement-card {
+  margin: 0.45rem 2rem 0.7rem calc(2ch - 0.05rem);
+  cursor: auto;
+  white-space: normal;
+}
+.card {
+  display: grid;
+  gap: 0.85rem;
+  padding: 0.9rem 1rem 1rem;
+  border-radius: var(--radius);
+  background: var(--paper);
+  font-family: Recursive, sans-serif;
+  font-size: var(--note);
+  font-variation-settings:
+    "MONO" 0,
+    "CASL" 0;
+  line-height: 1.45;
+}
+.card-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.8rem;
+}
+.card-row > .textbox {
+  flex: 1 1 100%;
+}
+.card-effect {
+  font-weight: 600;
+}
+.card-usage {
+  display: grid;
+  gap: 0.5rem;
+}
+.card-usage figcaption {
+  color: var(--soft);
+  font-size: var(--small);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .card {
+    animation: card-opens 0.22s var(--ease);
+  }
+}
+@keyframes card-opens {
+  from {
+    opacity: 0;
+    transform: translateY(-0.35rem);
+  }
+}
+@media (max-width: 40rem) {
+  .statement-card {
+    margin-right: 1.2rem;
+    margin-left: 0;
+  }
+}

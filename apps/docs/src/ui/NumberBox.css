@@ -1,0 +1,62 @@
+.number {
+  display: inline-block;
+  max-width: 100%;
+}
+.number-group {
+  display: inline-flex;
+  align-items: stretch;
+  max-width: 100%;
+}
+/* As wide as its number, and in a narrow place the number scrolls. */
+.number-input {
+  width: auto;
+  min-width: min(3.4rem, 100%);
+  padding: 0 0.3rem;
+  border: 0;
+  outline: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  field-sizing: content;
+}
+.number-step {
+  display: grid;
+  place-items: center;
+  width: calc(var(--control) - 1.5px);
+  padding: 0;
+  border: 0;
+  border-radius: calc(var(--radius-small) - 1.5px) 0 0 calc(var(--radius-small) - 1.5px);
+  background: none;
+  color: var(--soft);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.number-step:last-child {
+  border-radius: 0 calc(var(--radius-small) - 1.5px) calc(var(--radius-small) - 1.5px) 0;
+}
+.number-step:hover:not([data-disabled]) {
+  background: var(--hover);
+  color: var(--ink);
+}
+.number-step:active:not([data-disabled]) {
+  background: var(--pressed);
+}
+.number-step[data-disabled] {
+  opacity: 0.4;
+  cursor: default;
+}
+.number-step .icon {
+  width: 1rem;
+  height: 1rem;
+  stroke-width: 2;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .number-step {
+    transition:
+      background var(--quick),
+      color var(--quick);
+  }
+}

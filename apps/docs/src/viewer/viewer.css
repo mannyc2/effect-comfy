@@ -1,0 +1,142 @@
+/* Code on paper, and its graph on the canvas, up to the edge of the window. */
+.viewer {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 44rem) minmax(0, 1fr);
+}
+.sheet {
+  display: flex;
+  flex-direction: column;
+  padding: 1.75rem 0 3rem var(--gutter);
+}
+.table {
+  position: sticky;
+  top: var(--top);
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  height: calc(100vh - var(--top));
+  height: calc(100dvh - var(--top));
+}
+.source {
+  margin-top: 1.75rem;
+}
+.source-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-right: 1.25rem;
+}
+.source-actions {
+  display: flex;
+  gap: 0.25rem;
+}
+.linked {
+  margin-top: 0.9rem;
+}
+
+.trail {
+  position: absolute;
+  left: 1rem;
+  top: 1rem;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  max-width: calc(100% - 2rem);
+  font-family: Inter, sans-serif;
+  font-size: 0.8125rem;
+}
+.trail button {
+  display: flex;
+  align-items: center;
+  padding: 0.35rem 0.55rem;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: var(--canvas);
+  color: var(--canvas-soft);
+  cursor: pointer;
+}
+.trail button + button::before {
+  content: "/";
+  margin-right: 0.6rem;
+  color: #6b6d76;
+}
+.trail button:hover,
+.trail button[aria-current] {
+  color: #fff;
+}
+
+/* Where the nodes are: tidy, or as the file has them. */
+.places {
+  position: absolute;
+  left: 0.9rem;
+  top: 0.9rem;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  font-family: Inter, sans-serif;
+  font-size: 0.8125rem;
+  color: var(--canvas-soft);
+}
+.places .segments {
+  background: var(--canvas-raised);
+}
+.places p {
+  margin: 0;
+}
+.places-save {
+  background: var(--canvas-raised);
+}
+
+.lens {
+  position: absolute;
+  right: 0.9rem;
+  top: 0.9rem;
+  z-index: 2;
+  display: grid;
+  overflow: hidden;
+  border-radius: var(--radius-small);
+  background: var(--canvas-raised);
+}
+/* It would lie over the graph, so it is there once a pointer or the keyboard is. */
+@media (hover: hover) {
+  .table:not(:hover, :focus-within) > :is(.lens, .places:not(.is-busy)) {
+    opacity: 0;
+  }
+}
+@media (hover: none) {
+  .lens {
+    display: none;
+  }
+}
+.lens > .icon-button {
+  border-radius: 0;
+}
+.lens > .icon-button:focus-visible {
+  outline-offset: -3px;
+}
+
+@media (max-width: 62rem) {
+  .viewer {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* The canvas is above the code, and a cable would cross the words between them. */
+  .viewer > .cable {
+    display: none;
+  }
+  .table {
+    order: -1;
+    z-index: 4;
+    height: 46vh;
+    height: 46svh;
+  }
+  .sheet {
+    padding-right: var(--gutter);
+  }
+  .statement {
+    scroll-margin-top: calc(var(--top) + 46svh + 1rem);
+  }
+  .statement .line {
+    padding-right: 1.4rem;
+  }
+}

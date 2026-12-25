@@ -1,0 +1,30 @@
+.tip {
+  position: fixed;
+  inset: calc(var(--over) - 0.4rem) auto auto 0;
+  margin: 0;
+  max-width: min(20rem, 100vw - 1.5rem);
+  padding: 0.3rem 0.6rem;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  pointer-events: none;
+  /* Over its middle, but never past the edge of the window. */
+  translate: clamp(0.75rem, var(--middle) - 50%, 100vw - 100% - 0.75rem) -100%;
+}
+.tip.is-under {
+  inset-block-start: calc(var(--under) + 0.4rem);
+  translate: clamp(0.75rem, var(--middle) - 50%, 100vw - 100% - 0.75rem) 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tip {
+    transition: opacity var(--quick);
+  }
+  @starting-style {
+    .tip {
+      opacity: 0;
+    }
+  }
+}

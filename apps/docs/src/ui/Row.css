@@ -1,0 +1,127 @@
+/* What a pointer lights up goes past the words on both sides, so that these stay in line with the page. */
+.rows {
+  --past: 0.75rem;
+  container: rows / inline-size;
+  display: grid;
+  margin-inline: calc(var(--past) * -1);
+  padding: 0;
+  list-style: none;
+}
+.row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+  border-radius: var(--radius);
+}
+.row + .row::before {
+  content: "";
+  position: absolute;
+  inset: 0 var(--past) auto;
+  height: 1px;
+  background: var(--edge);
+}
+.row-link {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 1rem;
+  min-width: 0;
+  padding: 0.75rem var(--past);
+  border-radius: inherit;
+  color: inherit;
+  text-decoration: none;
+}
+.row-link:hover {
+  background: var(--hover);
+}
+.row-link:active {
+  background: var(--pressed);
+}
+.row-link:focus-visible {
+  outline-offset: -2px;
+}
+/* Square, since pictures are as often high as wide. */
+.row-picture {
+  flex: none;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  width: 5rem;
+  height: 5rem;
+  overflow: clip;
+  border-radius: var(--radius-small);
+  background: var(--ground);
+}
+.row-picture > * {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.row-words {
+  display: grid;
+  flex: 1;
+  gap: 0.1rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.row-name {
+  font-weight: 650;
+  line-height: 1.35;
+}
+.row-says {
+  color: var(--soft);
+  font-size: var(--note);
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+.row-end {
+  flex: none;
+  max-width: 40%;
+  color: var(--soft);
+  font-size: var(--note);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+.row > .icon-button {
+  margin-inline-end: calc(var(--past) - 0.5rem);
+}
+@container rows (max-width: 32rem) {
+  .row-link {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0.15rem 0.9rem;
+  }
+  .row-picture {
+    grid-row: 1 / span 2;
+    width: 4.5rem;
+    height: 4.5rem;
+  }
+  .row-words {
+    grid-column: 1 / -1;
+  }
+  .row-picture ~ .row-words {
+    grid-column: 2;
+  }
+  .row-words:last-child {
+    grid-row: 1 / span 2;
+  }
+  /* Under the words, in line with them. */
+  .row-end {
+    grid-column: 1 / -1;
+    max-width: none;
+    text-align: start;
+  }
+  .row-picture ~ .row-end {
+    grid-column: 2;
+    align-self: start;
+  }
+  .row-picture ~ .row-words:not(:last-child) {
+    align-self: end;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .row-link {
+    transition: background var(--quick);
+  }
+}

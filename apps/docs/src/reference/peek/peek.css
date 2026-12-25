@@ -1,0 +1,38 @@
+.name-card {
+  display: grid;
+  gap: 0.55rem;
+  width: max-content;
+  max-width: min(31rem, calc(100vw - 1.5rem));
+  padding: 0.8rem 1rem 0.9rem;
+  font-size: var(--note);
+  line-height: 1.45;
+}
+.name-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 1.5rem;
+}
+.name-card-head strong {
+  font-weight: 700;
+  font-variation-settings: "MONO" 1;
+  overflow-wrap: anywhere;
+}
+.name-card-head span,
+.name-card-list {
+  color: var(--soft);
+  font-size: var(--small);
+}
+.name-card .code {
+  padding: 0;
+  font-size: 0.8125rem;
+  line-height: 1.3rem;
+}
+.name-card .name {
+  color: var(--ink);
+  text-decoration-color: var(--edge);
+}
+.name-card .e.name {
+  color: var(--wrong);
+}

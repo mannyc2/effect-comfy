@@ -134,6 +134,8 @@ apps/                     composition roots: wire layers to a platform and run
   console/                private: Effect UI web console (SSR + hydration + ComfyHost on one HttpRouter)
   tui/                    private: Effect UI OpenTUI terminal monitor sharing ConsoleMonitorLogic
   native/                 private: Effect UI native Fabric monitor (macOS / iOS / Android) sharing ConsoleMonitorLogic
+  docs/                   private: the documentation site, an Effect UI app written to static files; its
+                          stack is alchemy.docs.ts
 
 comfyui/                  what runs inside ComfyUI, in Python
   effect-comfy-bridge/    the add-on ./session needs: a ComfyUI custom node, installed by copying the folder
@@ -195,7 +197,7 @@ Why this shape:
   pre-commit hook runs its typecheck, lint and test, leaving the build and `check:dist` to CI.
   CI's `node-22` job runs the tests and `check:dist` on Node 22.19, the oldest the packages
   support; `alchemy.repo.ts` makes `main` require it too, once the owner applies it
-  (`repo:deploy`). The Effect UI apps (`apps/console`, `apps/tui`, `apps/native`) are type-checked
+  (`repo:deploy`). The Effect UI apps (`apps/console`, `apps/tui`, `apps/native`, `apps/docs`) are type-checked
   and tested in the same jobs: they use `effect/ui` and the `@effect/ui-*` hosts, all on npm, and
   are private, so a release never publishes them.
 - **No Turborepo.** ratstack uses it; at two packages Bun's `--filter` and root scripts are enough.
@@ -489,6 +491,12 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   All four are private and nothing in `packages/effect-comfy` or `apps/cli` imports them. Delete
   those four folders, remove their project references from `tsconfig.json` and
   `tsconfig.tests.json`, and drop the `packages/console-data/src/**` override from `.oxlintrc.json`.
+
+- **The documentation site (`apps/docs`).** Nothing imports it. Delete the folder and `alchemy.docs.ts`,
+  remove its project reference from `tsconfig.json`, its line in `tsconfig.tests.json` and in `.gitignore`,
+  and `@alchemy.run/cloudflare` and `@alchemy.run/frontend-frameworks` from the root `package.json`, and drop its
+  mentions in `docs/effect-audit.md`. `GraphCodegen`'s `keepDefault`, `width` and `Generated.nodes`, and
+  `FakeComfy`'s `takes` and `cached`, came with it and are public API now.
 
 ## Trade-offs
 

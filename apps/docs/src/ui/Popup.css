@@ -1,0 +1,43 @@
+/* What opens over a page. The kit places `.popup-place`, a popover, whose own border and background go. */
+.popup-place {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  overflow: visible;
+  color: inherit;
+}
+/* It takes nothing from the text its button is in. */
+.popup {
+  text-indent: 0;
+  color-scheme: inherit;
+  max-width: min(26rem, calc(100vw - 2rem));
+  max-height: min(31rem, var(--available-height, 31rem));
+  overflow: auto;
+  padding: 0.35rem;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius);
+  background: var(--raised);
+  color: var(--ink);
+  box-shadow: var(--lift);
+  font:
+    400 1rem/1.4 Recursive,
+    sans-serif;
+  letter-spacing: 0;
+  transform-origin: var(--transform-origin);
+  scrollbar-width: thin;
+}
+.popup:focus-visible {
+  outline: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .popup {
+    transition:
+      opacity var(--quick),
+      transform var(--quick) var(--ease);
+  }
+  .popup:is([data-starting-style], [data-ending-style]) {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}

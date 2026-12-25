@@ -1,0 +1,88 @@
+/* The page ends on a canvas, with room for a workflow. */
+.start {
+  gap: 3.5rem;
+  background:
+    radial-gradient(circle, #303032 1px, transparent 1.4px) 0 0 / 22px 22px,
+    var(--canvas);
+}
+.start-yours {
+  display: grid;
+  gap: 2rem 3rem;
+}
+.start-choose {
+  margin-top: 0.5rem;
+}
+.start .place {
+  grid-row: auto;
+  padding: 0;
+  background: none;
+}
+.start-or {
+  max-width: none;
+  margin: 0 0 -2.25rem;
+  color: var(--soft);
+  font-size: var(--lead);
+}
+.start-or a {
+  color: var(--ink);
+}
+.kinds {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 1.5rem 1.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.kind {
+  display: grid;
+  color: var(--soft);
+  font-size: var(--note);
+  line-height: 1.4;
+  text-decoration: none;
+}
+.kind img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  margin-bottom: 0.7rem;
+  border-radius: 10px;
+  object-fit: cover;
+}
+.kind strong {
+  color: var(--ink);
+}
+.kind:hover strong {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.kind-others {
+  color: var(--soft);
+  font-size: var(--note);
+}
+.kind-others:hover {
+  color: var(--ink);
+}
+@media (min-width: 72rem) {
+  .start-yours {
+    grid-template-columns: minmax(0, 29rem) minmax(0, 1fr);
+    align-items: center;
+  }
+  .start .place {
+    justify-content: end;
+  }
+  .start .place-example {
+    width: 9.75rem;
+  }
+}
+@media (max-width: 62rem) {
+  .kinds {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 40rem) {
+  .kinds {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
