@@ -8,7 +8,7 @@ import { Array, Effect, FileSystem, Layer, Option, Schema, String } from "effect
 import { Digest } from "effect/crypto"
 import { Fonts } from "effect-comfy/draw"
 import { linesOf } from "../src/engine/tokens.ts"
-import { settingsIn, setupOf, withoutNotes } from "../src/program/forPage.ts"
+import { fileOf, settingsIn, setupOf, withoutNotes } from "../src/program/forPage.ts"
 import { Beside, Output, Program } from "../src/program/Output.ts"
 import { contents } from "./comfy.ts"
 import { publishData } from "./files.ts"
@@ -35,8 +35,7 @@ const engine = [
 
 const Kept = Schema.fromJsonString(Program)
 const isPicture = (name: string): boolean => /\.(?:png|jpe?g|webp)$/.test(name)
-const nameOf = ({ id, text }: Sources.Source): string =>
-  Option.getOrElse(setupOf(text).name, () => `${String.replace(id, /^.*\//, "")}.ts`)
+const nameOf = ({ id, text }: Sources.Source): string => fileOf(id, setupOf(text))
 
 const program = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem

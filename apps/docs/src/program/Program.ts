@@ -231,11 +231,15 @@ export const Program = Html.component({
       ? { printed: Array.filter(recorded, isPrinted), saved: Array.filter(recorded, isSaved) }
       : { printed: [], saved: [] }
     const pictures = Array.filter(lastOf(saved), ({ href }) => href !== undefined)
+    const unplaced = (all: ReadonlyArray<Saved>) =>
+      Array.filter(lastOf(all), ({ href, line }) => href !== undefined && line === undefined)
     const shell = {
       file,
       args: args ?? h.props.args,
       caller: h.props.caller,
       printed: Array.filter(printed, ({ line }) => line === undefined),
+      pictures: unplaced(saved),
+      isAwaited: unplaced(before.saved).length > unplaced(saved).length,
       onType: (typed: string) => Message.TypedArgs({ args: typed }),
       onRun: Message.ClickedRun()
     }

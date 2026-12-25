@@ -4,6 +4,7 @@ import { ComfyClient, ComfySchema } from "effect-comfy"
 import { Samples } from "effect-comfy/testing"
 import { ApiWorkflow, NodeSpec } from "effect-comfy/workflow"
 import { FetchHttpClient, HttpClient, HttpRouter, HttpServerResponse } from "effect/http"
+import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { TestClock } from "effect/testing"
 
 import { Contents, contentsAt, Shelf } from "../../src/program/comfy.ts"
@@ -114,6 +115,29 @@ const caller = program(
     const response = yield* client.get("http://127.0.0.1:8300/hello")
     yield* Console.log(at(9), yield* response.text, Option.isSome(token))
   })
+)
+
+/** One that answers what it hears on its standard input, until that ends. */
+const echo = Effect.gen(function* () {
+  const { stdin, stdout } = yield* Stdio.Stdio
+  yield* stdin.pipe(
+    Stream.decodeText(),
+    Stream.map((text) => `you said ${text}`),
+    Stream.run(stdout())
+  )
+})
+const asks = program(
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+      const { exitCode, stdin, stdout } = yield* spawner.spawn(ChildProcess.make("node", ["echo.ts"]))
+      yield* Stream.run(Stream.make(bytesOf("hello")), stdin)
+      const heard = yield* Stream.mkString(Stream.decodeText(stdout))
+      yield* Console.log(at(5), heard, yield* exitCode)
+      yield* fs.writeFileString("@line 6 heard.txt", heard)
+    })
+  )
 )
 
 layer(layerShelf)("play", (it) => {
@@ -267,6 +291,25 @@ layer(layerShelf)("play", (it) => {
     Effect.gen(function* () {
       const outputs = yield* recorded(part(caller), { beside: [part(server, { TOKEN: "me" })] })
       assert.deepStrictEqual(wordsOf(outputs), ["began", "9: hello me false", "ended"])
+    })
+  )
+
+  it.effect("lets one program start another by its file, and talk to it over standard input and output", () =>
+    Effect.gen(function* () {
+      const server = { ...part(echo), file: "echo.ts" }
+      assert.deepStrictEqual(wordsOf(yield* recorded(part(asks), { beside: [server] })), [
+        "began",
+        "5: you said hello 0",
+        "6 saved heard.txt: you said hello",
+        "ended"
+      ])
+      // The lines of the one that calls are in a file that isn't shown.
+      assert.deepStrictEqual(wordsOf(yield* recorded(server, { caller: part(asks) })), [
+        "began",
+        "caller: you said hello 0",
+        "undefined saved heard.txt: you said hello",
+        "ended"
+      ])
     })
   )
 })

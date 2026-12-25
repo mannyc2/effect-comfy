@@ -72,6 +72,7 @@ const StepView = (h: Html.H<Message>, step: Step, code: Blocks, isRead: boolean)
     .children(
       Heading(h, step),
       Prose(h, step.words, {
+        key: `${step.id}-`,
         code,
         views: {
           InlineCode: (_, inline) =>
@@ -110,7 +111,7 @@ const RestView = (h: Html.H<Message>, step: Step, code: Blocks) =>
       h.div
         .class("rest-words")
         .children(
-          step.words.blocks.length > 0 && Prose(h, step.words, { code }),
+          step.words.blocks.length > 0 && Prose(h, step.words, { key: `${step.id}-`, code }),
           step.troubles !== undefined && Troubles(h, step.troubles, code)
         )
     )

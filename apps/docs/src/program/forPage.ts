@@ -83,6 +83,10 @@ export const setupOf = (source: string): Setup => {
   }
 }
 
+/** What to call the file of a program: by its own name, or by what it says. */
+export const fileOf = (id: string, { name }: Setup): string =>
+  Option.getOrElse(name, () => `${String.replace(id, /^.*\//, "")}.ts`)
+
 /** The file without what it says of how to run it, for the compiler and the reader. */
 export const withoutNotes = (source: string): string => {
   const lines = String.split(source, "\n")

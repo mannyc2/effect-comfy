@@ -2,7 +2,7 @@
 import { Array, Effect, Layer, Option, Record, Schema, Stream } from "effect"
 import { FetchHttpClient, HttpClient } from "effect/http"
 import { Shelf } from "./comfy.ts"
-import { setupOf, wordsOf } from "./forPage.ts"
+import { fileOf as nameOf, setupOf, wordsOf } from "./forPage.ts"
 import { Module, partOf, play } from "./play.ts"
 
 const modules = import.meta.glob("/samples/programs/**/*.ts")
@@ -37,7 +37,8 @@ const load = Effect.fnUntraced(function* (id: string) {
   const module = yield* fileOf(modules, id)
   const program = yield* Schema.decodeUnknownEffect(Module)(yield* Effect.promise(module))
   const source = yield* fileOf(sources, id)
-  return { program, setup: setupOf(yield* Effect.promise(source)) }
+  const setup = setupOf(yield* Effect.promise(source))
+  return { program, setup, file: nameOf(id, setup) }
 })
 
 /** What someone put in the place of values in the code, by `keyOf`, and typed after a program's name. */
@@ -49,13 +50,14 @@ export interface Changes {
 export const run = (id: string, { args, values }: Changes) =>
   Stream.unwrap(
     Effect.gen(function* () {
-      const { program, setup } = yield* load(id)
+      const { file, program, setup } = yield* load(id)
       const beside = yield* Effect.forEach(setup.beside, (other) => load(other))
       const caller = yield* Effect.transposeOption(Option.map(setup.caller, (other) => load(other)))
       return play({
         ...partOf(program, setup.env, (key, value) => Option.getOrElse(Record.get(values, key), () => value)),
+        file,
         args: wordsOf(args ?? Option.getOrElse(setup.args, () => "")),
-        beside: Array.map(beside, (each) => partOf(each.program, each.setup.env)),
+        beside: Array.map(beside, (each) => ({ ...partOf(each.program, each.setup.env), file: each.file })),
         caller: Option.getOrUndefined(Option.map(caller, (each) => partOf(each.program, each.setup.env))),
         files: setup.files,
         away: setup.away,

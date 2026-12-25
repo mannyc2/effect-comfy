@@ -2,7 +2,7 @@
 title: Stop, retry, and never run twice
 summary: What happens to a prompt when your program stops, the network breaks, or you try again.
 section: Runs you can rely on
-next: images-and-files, write-a-workflow
+next: images-and-files, write-a-workflow, give-an-agent-a-workflow
 ---
 
 ::Result{file="again"}

@@ -5,6 +5,8 @@ import type { Code } from "../data/Doc.ts"
 import { Sample } from "./Sample.ts"
 
 interface Options<M, R> {
+  /** Put before the keys of its code blocks, where one view has several texts. */
+  readonly key?: string
   /** The code blocks as code to show, each by its text. */
   readonly code?: Readonly<Record<string, Code>>
   readonly views?: Partial<Markdown.Views<M, R>>
@@ -58,7 +60,7 @@ export const Prose = <M, R = never>(h: Html.H<M>, document: Markdown.Document, o
             .children(...inside),
         CodeBlock: (_, { value }, index) =>
           Sample(h, {
-            key: `code-${index}`,
+            key: `${options.key ?? ""}code-${index}`,
             props: {
               code: Option.getOrElse(
                 Option.flatMap(Option.fromUndefinedOr(options.code), (all) => Record.get(all, value)),
