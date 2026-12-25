@@ -25,7 +25,7 @@ export interface Spot extends Timed {
   readonly y: number
   /** The longer side, in pixels on a canvas of the usual size. */
   readonly size: number
-  /** Nothing is both quicker and preferred more often. */
+  /** Nothing is both quicker and used more often. */
   readonly best: boolean
 }
 
@@ -52,9 +52,11 @@ export interface Field {
   readonly spots: ReadonlyArray<Spot>
   /** Those that this GPU has no room for. */
   readonly out: ReadonlyArray<Timed>
-  /** Your own, under the ruler: they have a time, and nobody has voted on them. */
+  /** Your own, under the ruler: they have a time, and nobody else has used them. */
   readonly pins: ReadonlyArray<Pin>
   readonly marks: ReadonlyArray<Mark>
+  /** How often those at a height were used, from the bottom to the top. */
+  readonly uses: ReadonlyArray<Mark>
   readonly lanes: ReadonlyArray<Lane>
   /** A line through the recipes that nothing beats, in the canvas's shares. */
   readonly front: ReadonlyArray<readonly [x: number, y: number]>
@@ -102,13 +104,11 @@ export const frontOf = (all: ReadonlyArray<Timed>): ReadonlyArray<Timed> => {
     all,
     Order.combine(
       Order.mapInput(Order.Number, ({ fit }: Timed) => fit.seconds),
-      Order.mapInput(Order.Number, ({ recipe }: Timed) => -recipe.cost.preferred)
+      Order.mapInput(Order.Number, ({ recipe }: Timed) => -recipe.opened)
     )
   )
   return Array.reduce(inOrder, Array.empty<Timed>(), (front, each) =>
-    Option.exists(Array.last(front), ({ recipe }) => recipe.cost.preferred >= each.recipe.cost.preferred)
-      ? front
-      : [...front, each]
+    Option.exists(Array.last(front), ({ recipe }) => recipe.opened >= each.recipe.opened) ? front : [...front, each]
   )
 }
 
@@ -252,6 +252,9 @@ const pinsOf = (own: ReadonlyArray<Timed & { readonly card: Card }>, scale: Scal
   return Array.map(clear, (pin) => ({ ...pin, x: round(pin.x - over) }))
 }
 
+/** A few are used a hundred times as often as most, so each step up is ten times as many. */
+const heightOf = (most: number) => (opened: number) => 0.03 + 0.94 * (Math.log1p(opened) / Math.log1p(most))
+
 const onMap = (value: number, all: ReadonlyArray<number>) =>
   0.04 + 0.92 * within((value - share(all, 0.02)) / (share(all, 0.98) - share(all, 0.02) || 1))
 
@@ -293,12 +296,12 @@ export const fieldOf = (options: {
 
   const front =
     by === "date"
-      ? // How the best got better: each that was preferred more than all before it.
+      ? // Each that is used more than all that were there before it.
         Array.reduce(
           Array.sortWith(fitting, ({ recipe }) => recipe.date, Order.String),
           Array.empty<Timed>(),
           (best, each) =>
-            Option.exists(Array.last(best), ({ recipe }) => recipe.cost.preferred >= each.recipe.cost.preferred)
+            Option.exists(Array.last(best), ({ recipe }) => recipe.opened >= each.recipe.opened)
               ? best
               : [...best, each]
         )
@@ -323,6 +326,8 @@ export const fieldOf = (options: {
       () => ({ task, name: nameOf(task), y: 0.5, height: 1 })
     )
 
+  const most = Math.max(1, ...Array.map(shown, ({ opened }) => opened))
+  const heightAt = heightOf(most)
   const homeOf = ({ fit, recipe }: Timed): readonly [number, number] => {
     if (isLanes) {
       return [within(scale.place(fit.seconds)), laneOf(recipe.task).y]
@@ -331,7 +336,7 @@ export const fieldOf = (options: {
       return [onMap(recipe.place.x, across), 1 - onMap(recipe.place.y, down)]
     }
     const x = by === "date" ? (day(recipe.date) - first) / (last - first || 1) : within(scale.place(fit.seconds))
-    return [x, within((recipe.cost.preferred - 0.1) / 0.8)]
+    return [x, heightAt(recipe.opened)]
   }
   const crowd = Math.sqrt((usual.width * usual.height) / Math.max(1, fitting.length))
   const plain = isLanes ? 30 : Math.min(76, Math.max(26, crowd * 0.56))
@@ -380,19 +385,19 @@ export const fieldOf = (options: {
               ({ at }) => at > 0.02 && at < 0.985
             )
           : [],
+    uses:
+      by === "likeness" || isLanes
+        ? []
+        : Array.map(
+            Array.filter([10, 100, 1000, 10_000, 100_000], (times) => times <= most),
+            (times) => ({ at: round(heightAt(times)), label: times.toLocaleString("en") })
+          ),
     front: Array.map(line, ({ x, y }) => [x, y] as const),
     kin: by === "likeness" ? linked(spots) : [],
     names: by === "likeness" ? [...namesOf(spots), ...yoursIn(spots)] : []
   }
 }
 
-/** What to make it with: the one that is preferred most of those that are done in time. */
+/** What to make it with: the one that is used most of those that are done in time. */
 export const answerOf = (front: ReadonlyArray<Timed>, seconds: number): Option.Option<Timed> =>
   Array.findLast(front, ({ fit }) => fit.seconds <= seconds)
-
-const odds = ({ cost: { preferred } }: Recipe) => preferred / (1 - preferred)
-
-/** How many of 10 people prefer the one to the other, by how often each is preferred to all others. */
-export const prefer = (one: Recipe, other: Recipe): number => {
-  return Math.round((10 * odds(one)) / (odds(one) + odds(other)))
-}

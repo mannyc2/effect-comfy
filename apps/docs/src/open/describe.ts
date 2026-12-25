@@ -80,7 +80,7 @@ const alikeIn = (close: ReadonlyArray<Close>, family: string | undefined, task: 
   )
 }
 
-const nothing: Cost = { load: 1, once: 1, step: 0.1, steps: 1, memory: 2, preferred: 0.5 }
+const nothing: Cost = { load: 1, once: 1, step: 0.1, steps: 1, memory: 2 }
 
 export const describe = (options: {
   readonly id: string

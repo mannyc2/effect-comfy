@@ -1,0 +1,89 @@
+/* Above a figure: whether it shows what happens or the code, and what plays it. */
+.figure-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: var(--control);
+}
+.follow {
+  display: grid;
+  gap: 0.9rem;
+}
+.follow-demo {
+  display: grid;
+  grid-template-columns: 12.5rem minmax(0, 1fr);
+  gap: 1.5rem;
+  align-items: center;
+  padding: 1.25rem;
+  border-radius: var(--radius-large);
+}
+.follow-picture {
+  overflow: hidden;
+  aspect-ratio: 1;
+  border-radius: var(--radius);
+  background: #000;
+}
+.follow-picture > * {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.follow-lanes {
+  display: grid;
+  gap: 0.7rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--small);
+}
+.follow-lane {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.3rem 0.75rem;
+}
+.follow-name {
+  color: var(--soft);
+}
+.follow-says {
+  grid-area: 1 / 2;
+  overflow: hidden;
+  min-height: 1lh;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.follow-track {
+  position: relative;
+  grid-column: 1 / -1;
+  height: 0.875rem;
+  border-radius: 4px;
+  background: var(--raised);
+}
+.follow-tick,
+.follow-stretch {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--from) * 100%);
+}
+.follow-tick {
+  width: 3px;
+  margin-left: -1.5px;
+  border-radius: 1.5px;
+  background: var(--ink);
+}
+.follow-stretch {
+  width: max(2px, calc(var(--share) * 100% - 1.5px));
+  border-radius: 3px;
+  background: color-mix(in oklch, var(--wire) 82%, #1b1b1b);
+}
+@media (max-width: 40rem) {
+  .follow-demo {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .follow-picture {
+    aspect-ratio: 16 / 9;
+  }
+}

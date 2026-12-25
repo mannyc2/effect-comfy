@@ -41,6 +41,6 @@ template gallery, at the commit in `scripts/gallery.ts`.
 
 ## What isn't true yet
 
-How long a workflow takes, how much memory it needs and which one people prefer are made up
-(`scripts/collection/costs.ts` and `src/estimate/cost.ts`), and the pages say so. They are there so that
-the pages could be designed with numbers of the right size. A benchmark is to replace them.
+How long a workflow takes and how much memory it needs are made up (`scripts/collection/costs.ts` and
+`src/estimate/cost.ts`), and the pages say so. They are there so that the pages could be designed with
+numbers of the right size. A benchmark is to replace them.

@@ -79,10 +79,10 @@
   scrollbar-width: thin;
 }
 .bay {
-  --row: clamp(27px, calc((100cqh - 6.5rem) / var(--rows)), 38px);
+  --row: clamp(27px, calc((100cqh - 8rem) / var(--rows)), 38px);
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  grid-template-rows: auto auto;
+  grid-template-rows: auto auto auto;
   align-content: center;
   min-height: 100%;
   box-sizing: border-box;
@@ -340,18 +340,29 @@
   min-width: 9.5rem;
   margin: 0;
 }
-.bay-rare {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-decoration: underline;
-  text-underline-offset: 0.25em;
-  cursor: pointer;
+.bay-strip > .bay-says {
+  flex: 0 1 34rem;
+  min-width: 0;
+  line-height: 1.45;
 }
-.bay-rare:hover {
-  color: #fff;
+
+/* At the end of the types, where someone who misses one looks. */
+.bay-others {
+  grid-row: 3;
+  padding: 0.45rem 1.1rem 0 0.75rem;
+  color: var(--canvas-soft);
+  text-align: right;
+}
+.bay-others.is-want {
+  grid-column: 3;
+  padding: 0.45rem 0.75rem 0 1.1rem;
+  text-align: left;
+}
+.bay-others .choice-trigger {
+  text-decoration-color: var(--canvas-edge);
+}
+.has-both > .bay-others {
+  display: none;
 }
 
 @media (prefers-reduced-motion: no-preference) {

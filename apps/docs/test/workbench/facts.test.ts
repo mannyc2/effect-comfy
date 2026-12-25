@@ -3,7 +3,7 @@ import { gpuOf } from "../../src/data/Gpus.ts"
 import { sinceOf } from "../../src/workbench/Facts.ts"
 
 const gpu = gpuOf("rtx-4090")
-const cost = { load: 1, once: 0, step: 1, steps: 10, memory: 8, preferred: 0.5 }
+const cost = { load: 1, once: 0, step: 1, steps: 10, memory: 8 }
 
 describe("how long a run took before someone changed something", () => {
   it("is said when it is another time", () => {

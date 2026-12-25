@@ -2,7 +2,8 @@
  * A workflow as code and as a graph, side by side, and linked value by value.
  * Point at a line, and a cable swings to its node. Choose it, and the camera
  * flies there, into a subgraph if that is where it is. While a run plays, both
- * show how far it is.
+ * show how far it is, and pointing only outlines a node: the camera and what
+ * is dimmed are the run's.
  */
 import { Array, Effect, Equal, Option, Record, Schema, String } from "effect"
 import { Changes, none } from "../engine/changes.ts"
@@ -415,7 +416,15 @@ export const Viewer = Html.component({
         return on === "canvas" ? $.evolve({ pointed }) : $.evolve({ pointed }).run(stay(pointed))
       },
       Left: () => $.evolve({ pointed: null }).run(stay(null)),
-      Stayed: ({ focus }) => $.evolve({ sought: focus }),
+      Stayed: ({ focus }) => {
+        const { turn } = $.props
+        return turn === undefined
+          ? $.evolve({ sought: focus })
+          : // What a run made is seen from up close. Who reads the code then gets all of the graph, and keeps it.
+            focus !== null && turn.now === null && look.moved === null
+            ? $.emit({ _tag: "Looked", look: { ...all, level: look.level } })
+            : $.model
+      },
       Sized: ({ size }) => $.evolve({ pane: size }),
       Folded: ({ of }) => {
         const others = Array.filter($.model.unfolded, (each) => !Equal.equals(each, of))
@@ -464,7 +473,13 @@ export const Viewer = Html.component({
     const lightAt = (focus: Focus | null, canvas: string): Option.Option<Lighted> =>
       Option.flatMap(Option.fromNullOr(focus), (each) => seen(world, each, canvas))
     const held = lightAt(chosen, level)
-    const frame = frameToSee(world, frameFor(world, look, turn), sought ?? words?.focus ?? null, pane)
+    // A run has the camera for as long as it is watched, wherever someone points.
+    const frame = frameToSee(
+      world,
+      frameFor(world, look, turn),
+      turn === undefined ? (sought ?? words?.focus ?? null) : null,
+      pane
+    )
     const inside = around(world, frame)
     const from =
       travel === undefined || travel.id <= arrived || inside.level.id !== "" ? undefined : travel.from.levels[0]

@@ -7,6 +7,7 @@ import { Array, Option, Order } from "effect"
 import type { Html } from "effect/ui/html"
 import { ToggleGroup } from "effect/ui/kit"
 import { DocsRoute } from "../../routes.ts"
+import { Pick } from "../../ui/Pick.ts"
 import { Folded } from "../Folded.ts"
 import { print } from "../nodes/chain.ts"
 import type { Entry } from "../nodes/Data.ts"
@@ -30,6 +31,8 @@ export interface Handlers<M> {
 
 interface Options<M> {
   readonly rows: ReadonlyArray<string>
+  /** The types that have no row, for either side. */
+  readonly others: ReadonlyArray<string>
   readonly turns: ReadonlyArray<Turn>
   readonly picked: Picked
   /** How many nodes go with a type, together with what is picked at the other side. */
@@ -43,7 +46,7 @@ interface Options<M> {
   readonly handlers: Handlers<M>
 }
 
-/** The left side has a row more, for those who have nothing yet. Heights are in rows. */
+/** The left side has a row more, for nodes that need nothing. Heights are in rows. */
 const heightOf = (rows: ReadonlyArray<string>): number => rows.length + 1
 const middleOf = (rows: ReadonlyArray<string>, type: string): Option.Option<number> =>
   type === nothing
@@ -78,7 +81,7 @@ const Types = <M>(h: Html.H<M>, side: Side, { countOf, handlers, picked, rows }:
         .children(
           Array.map(all, (type) => {
             const count = countOf(side, type)
-            const words = type === nothing ? "Nothing yet" : type
+            const words = type === nothing ? "No input" : type
             return group
               .item({ element: h.button.class("bay-type", count === 0 && "is-empty"), value: type })
               .attrs({
@@ -260,6 +263,24 @@ const Name = <M>(h: Html.H<M>, side: Side, words: string) =>
     .class("bay-head", `is-${side}`)
     .children(h.h2.attr("id", `bay-${side}`).children(words), h.span.attr("aria-hidden", "true").children("nodes"))
 
+/** One of these gets a row of its own once it is picked. */
+const Others = <M>(h: Html.H<M>, side: Side, { handlers, others }: Options<M>) =>
+  h.div
+    .key(`others-${side}`)
+    .class("bay-others", `is-${side}`)
+    .children(
+      Pick(h, {
+        key: side,
+        props: {
+          name: side === "have" ? "Another type to start from" : "Another type to get to",
+          value: "",
+          shown: "Other types",
+          options: Array.map(others, (type) => ({ value: type, label: type }))
+        },
+        onEmit: { Picked: ({ value }) => handlers.onPick(side, value) }
+      })
+    )
+
 export const Bay = <M>(h: Html.H<M>, options: Options<M>) => {
   const { node, picked, rows, ways } = options
   const hasBoth = picked.have !== undefined && picked.want !== undefined
@@ -267,8 +288,8 @@ export const Bay = <M>(h: Html.H<M>, options: Options<M>) => {
     .class("bay", hasBoth && "has-both")
     .style({ "--rows": `${heightOf(rows)}` })
     .children(
-      Name(h, "have", "I have"),
-      Name(h, "want", "I want"),
+      Name(h, "have", "From"),
+      Name(h, "want", "To"),
       Types(h, "have", options),
       // On a small screen it is all that is between them.
       picked.have !== undefined &&
@@ -286,6 +307,8 @@ export const Bay = <M>(h: Html.H<M>, options: Options<M>) => {
           !hasBoth && Option.getOrUndefined(Option.map(node, (each) => One(h, each, rows))),
           Option.getOrUndefined(Option.map(ways, (all) => all.length > 0 && Ways(h, options, all)))
         ),
-      Types(h, "want", options)
+      Types(h, "want", options),
+      Others(h, "have", options),
+      Others(h, "want", options)
     )
 }

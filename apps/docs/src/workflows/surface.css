@@ -47,19 +47,28 @@
 }
 .answer-words {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0.35rem 1.25rem;
-  align-items: start;
+  gap: 0.35rem;
+  justify-items: start;
   margin-top: 1rem;
   padding-right: 2.25rem;
 }
-.answer-words p {
-  grid-column: 1 / -1;
+.answer-words > .button {
+  margin-top: 0.65rem;
+}
+.answer-used {
+  color: var(--soft);
+  font-size: var(--note);
+}
+.others-name {
+  margin: 1.6rem 2.25rem 0 0;
+  font-size: 1.0625rem;
+  line-height: 1.3;
+  letter-spacing: 0;
 }
 .others {
   display: grid;
   gap: 0.25rem;
-  margin: 1rem 2.25rem 0 -0.5rem;
+  margin: 0.35rem 2.25rem 0 -0.5rem;
   padding: 0;
   list-style: none;
   font-size: var(--note);
@@ -79,6 +88,7 @@
   background: var(--raised);
 }
 .other strong {
+  display: block;
   color: var(--ink);
 }
 .other :is(.shot-picture, .glance) {
@@ -117,10 +127,13 @@
   font-size: var(--lead);
 }
 .honest {
+  color: color-mix(in srgb, var(--soft) 82%, var(--paper));
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+.ask > .honest {
   margin-top: auto;
   padding: 1.35rem 2rem 0 0;
-  color: var(--soft);
-  font-size: var(--small);
 }
 
 /* ---- The canvas */
@@ -309,7 +322,7 @@
     0 0 6px var(--canvas),
     0 0 10px var(--canvas);
 }
-.votes span {
+.uses span {
   position: absolute;
   left: -2.75rem;
   top: calc((1 - var(--y)) * 100%);
@@ -426,7 +439,7 @@
   color: #54565e;
 }
 
-/* ---- Yours, at their times. Above the ruler is what people have voted on. */
+/* ---- Yours, at their times. Above the ruler is what others have used. */
 .own {
   position: absolute;
   inset: auto 0 -6.35rem;
@@ -541,6 +554,7 @@
   }
   .answer-picture,
   .others,
+  .others-name,
   .answer-words,
   .sentence {
     margin-right: 0;
@@ -576,7 +590,7 @@
     width: 2.15rem;
     height: 2.15rem;
   }
-  .votes span {
+  .uses span {
     max-width: 3.25rem;
     left: -2.5rem;
     line-height: 1.3;

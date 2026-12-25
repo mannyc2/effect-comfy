@@ -3,7 +3,6 @@ import { Array, Option, Record, String } from "effect"
 import { Motion, Scene } from "effect-diagram"
 import type { Point } from "../../data/Doc.ts"
 import type { Between } from "../../diagram/Moving.ts"
-import { bend } from "../links/drag.ts"
 import type { DrawnNode, Form } from "./Drawn.ts"
 import type { Story } from "./story.ts"
 import { type Param, params } from "./wishes.ts"
@@ -20,6 +19,20 @@ export const startOf = ({ card }: Form, param: Param): Point => ({
 const feed = "feed-"
 /** The tool and its wires are the reader's own, so they have the color of the page's paper. */
 const own = "#ecedf0"
+
+interface Spot {
+  readonly x: number
+  readonly y: number
+}
+
+/** The points that bend a wire as the editor does: it leaves its output, and comes to its input, from the side. */
+const bend = (from: Spot, to: Spot): readonly [out: Spot, into: Spot] => {
+  const pull = Math.hypot(to.x - from.x, to.y - from.y) / 4
+  return [
+    { x: from.x + pull, y: from.y },
+    { x: to.x - pull, y: to.y }
+  ]
+}
 
 const wire = (from: Point, to: Point) => {
   const [out, into] = bend(from, to)

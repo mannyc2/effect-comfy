@@ -201,6 +201,10 @@
 .spot-node.is-pointed > button:first-child {
   box-shadow: 0 0 0 2px rgb(255 255 255 / 0.55);
 }
+/* It may be one that the run hasn't come to, which is dimmed. */
+.stage[data-lit="run"] .spot-node.is-pointed > button:first-child {
+  box-shadow: 0 0 0 2.5px #fff;
+}
 .spot-node .spot-row {
   inset: auto;
   border-radius: 7px;

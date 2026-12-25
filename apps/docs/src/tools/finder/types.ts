@@ -1,5 +1,5 @@
 /** What runs through wires: the types that someone can have or want, and which of them the templates turn into which. */
-import { Array, Option, Order, Record, String } from "effect"
+import { Array, Option, Order, pipe, Record, String } from "effect"
 import { often } from "../nodes/counting.ts"
 import type { Entry, NodeIndex } from "../nodes/Data.ts"
 import { isOf, isPassing } from "./ways.ts"
@@ -99,11 +99,19 @@ export const goesWith = ({ gives, needs, takes }: Entry, { have, want }: Picked)
 export const countWith = ({ entries }: NodeIndex, picked: Picked): number =>
   Array.countBy(entries, (entry) => goesWith(entry, picked))
 
+/** What the nodes of the templates make most of one type, or most often make another one from. */
+export const mostly = ({ turns }: Types, side: keyof Picked, type: string): ReadonlyArray<string> =>
+  pipe(
+    turns,
+    Array.filter(({ from, to }) => (side === "have" ? from : to) === type),
+    Array.take(2),
+    Array.map(({ from, to }) => (side === "have" ? to : from))
+  )
+
 /** Both sides of the canvas have the same rows, and what is picked is one of them. */
-export const rowsOf = (types: Types, { have, want }: Picked, isAll: boolean): ReadonlyArray<string> =>
+export const rowsOf = (types: Types, { have, want }: Picked): ReadonlyArray<string> =>
   Array.dedupe([
     ...types.usual,
-    ...(isAll ? Array.take(types.rare, 22) : []),
     ...Array.filter(
       Array.getSomes(Array.map([have, want], (type) => Option.fromUndefinedOr(type))),
       (type) => type !== nothing

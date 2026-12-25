@@ -3,7 +3,9 @@ import { Array, Effect, Option, Record, Schema, Stream } from "effect"
 import { DiagramView } from "effect-diagram/ui"
 import { Mount, UiSchema } from "effect/ui"
 import { Html, HtmlSubscription } from "effect/ui/html"
+import { saysAll } from "../peek/Following.ts"
 import { DocsRoute } from "../routes.ts"
+import { Goes } from "../ui/Goes.ts"
 import { Entry } from "./Guide.ts"
 import { durationOf, momentOf } from "./ideas/idea.ts"
 import { ideas } from "./ideas/ideas.ts"
@@ -79,16 +81,19 @@ export const GuideLink = Html.component({
     const { guide, isFirst = false } = h.props
     const href = DocsRoute.Guide.href({ params: { id: guide.id } })
     return h.article
-      .class("guide-link", isFirst && "is-first")
+      .class("guide-link goes-from", isFirst && "is-first")
       .on("pointerenter", Message.Met())
       .on("focusin", Message.Met())
       .children(
-        h.div
-          .class("guide-link-words")
-          .children(
-            h[isFirst ? "h2" : "h3"].children(h.a.class("guide-link-to").attr("href", href).children(guide.title)),
-            h.p(guide.summary)
+        h.div.class("guide-link-words").children(
+          h[isFirst ? "h2" : "h3"].children(
+            h.a
+              .class("guide-link-to")
+              .attrs({ href, ...saysAll })
+              .children(guide.title, Goes(h))
           ),
+          h.p(guide.summary)
+        ),
         Option.match(Record.get(ideas, guide.id), {
           onNone: () => null,
           onSome: (idea) =>

@@ -2,6 +2,7 @@
 import { Array } from "effect"
 import type { Html } from "effect/ui/html"
 import { DocsRoute } from "../routes.ts"
+import { Goes } from "../ui/Goes.ts"
 import type { Index } from "./Data.ts"
 import { Says } from "./Name.ts"
 
@@ -29,7 +30,7 @@ export const Modules = <M>(h: Html.H<M>, { entries }: Index) =>
       .class("about-all")
       .children(
         Array.map(aboutAll, ({ href, says, title }) =>
-          h.li.key(title).children(h.a.attr("href", href).children(h.strong(title), h.span(says)))
+          h.li.key(title).children(h.a.attr("href", href).children(h.strong(title, Goes(h)), h.span(says)))
         )
       ),
     ...Array.map(entries, ({ from, id, modules, says }) =>

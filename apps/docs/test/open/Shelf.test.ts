@@ -18,7 +18,7 @@ const card: Card = {
     nodes: 7,
     parts: [],
     settings: {},
-    cost: { load: 1, once: 1, step: 0.1, steps: 1, memory: 2, preferred: 0.5 },
+    cost: { load: 1, once: 1, step: 0.1, steps: 1, memory: 2 },
     picture: { width: 1024, height: 1024 },
     place: { x: 0.5, y: 0.5 },
     kin: []

@@ -100,10 +100,10 @@ const Sentence = <M>(h: Html.H<M>, { asked, listing, onAsk }: Options<M>) => {
 
 /** Questions that many have, as links. */
 const usual = (version: string) => [
-  { says: "What gives a ComfyClient", search: { gives: "ComfyClient" } },
-  { says: "What takes an ApiWorkflow", search: { takes: "ApiWorkflow" } },
-  { says: "What can fail with RunFailed", search: { fails: "RunFailed" } },
-  { says: `What came with ${version}`, search: { since: version } }
+  { says: "Returns ComfyClient", search: { gives: "ComfyClient" } },
+  { says: "Takes ApiWorkflow", search: { takes: "ApiWorkflow" } },
+  { says: "Fails with RunFailed", search: { fails: "RunFailed" } },
+  { says: `New in ${version}`, search: { since: version } }
 ]
 
 export const Finder = <M>(h: Html.H<M>, options: Options<M> & { readonly version: string }) => {
@@ -119,13 +119,20 @@ export const Finder = <M>(h: Html.H<M>, options: Options<M> & { readonly version
         large: true,
         onType: (text) => onAsk("find", text)
       }),
-      Sentence(h, options),
-      h.ul
+      h.div
         .class("usual")
         .children(
-          Array.map(usual(version), ({ says, search }) =>
-            h.li.key(says).children(h.a.attr("href", DocsRoute.Reference.href({ search })).children(says))
-          )
-        )
+          h.p.class("usual-says").attr("id", "usual").children("Try searching for"),
+          h.ul
+            .attr("aria-labelledby", "usual")
+            .children(
+              Array.map(usual(version), ({ says, search }) =>
+                h.li
+                  .key(says)
+                  .children(h.a.class("usual-link").attr("href", DocsRoute.Reference.href({ search })).children(says))
+              )
+            )
+        ),
+      Sentence(h, options)
     )
 }

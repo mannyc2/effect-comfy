@@ -2,24 +2,12 @@ import { Option, Record, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Component, Head } from "effect/ui"
 import { Html, HtmlHead } from "effect/ui/html"
-import {
-  GetAgent,
-  GetCuts,
-  GetKinds,
-  GetLine,
-  GetLinks,
-  GetPool,
-  GetPoster,
-  GetProgram,
-  GetRecipe,
-  GetSamples
-} from "../data/queries.ts"
+import { GetAgent, GetCuts, GetKinds, GetPool, GetProgram, GetRecipe, GetSamples } from "../data/queries.ts"
+import { Follow } from "../home/Follow.ts"
 import { Hero } from "../home/Hero.ts"
 import { near } from "../home/near.ts"
 import { Part } from "../home/Part.ts"
 import { Start } from "../home/Start.ts"
-import { Program } from "../program/Program.ts"
-import { Sample } from "../ui/Sample.ts"
 
 const Agent = Component.lazy(
   "Agent",
@@ -29,21 +17,9 @@ const Cuts = Component.lazy(
   "Cuts",
   near("tests", () => import("../lab/cuts/Cuts.ts").then((module) => module.Cuts))
 )
-const Line = Component.lazy(
-  "Line",
-  near("lost", () => import("../lab/line/Line.ts").then((module) => module.Line))
-)
-const LinkBoard = Component.lazy(
-  "LinkBoard",
-  near("links", () => import("../lab/links/LinkBoard.ts").then((module) => module.LinkBoard))
-)
 const Pool = Component.lazy(
   "Pool",
   near("pool", () => import("../lab/pool/Pool.ts").then((module) => module.Pool))
-)
-const Poster = Component.lazy(
-  "Poster",
-  near("drawings", () => import("../lab/poster/Poster.ts").then((module) => module.Poster))
 )
 
 export const HomeNoDeps = Html.component({
@@ -53,12 +29,9 @@ export const HomeNoDeps = Html.component({
   queries: {
     page: { query: GetRecipe, args: () => ({ id: "galaxy-in-a-bottle" }) },
     follow: { query: GetProgram, args: () => ({ id: "follow" }) },
-    links: { query: GetLinks, args: () => ({}) },
-    line: { query: GetLine, args: () => ({}) },
     agent: { query: GetAgent, args: () => ({}) },
     pool: { query: GetPool, args: () => ({}) },
     cuts: { query: GetCuts, args: () => ({}) },
-    poster: { query: GetPoster, args: () => ({}) },
     samples: { query: GetSamples, args: () => ({}) },
     kinds: { query: GetKinds, args: () => ({}) }
   }
@@ -80,46 +53,6 @@ export const HomeNoDeps = Html.component({
         onFailure: () => null,
         onSuccess: ({ value }) => Hero(h, { key: "hero", props: value })
       }),
-      AsyncResult.match(h.queries.follow, {
-        onInitial: () => null,
-        onFailure: () => null,
-        onSuccess: ({ value }) =>
-          Part(h, {
-            id: "follow",
-            title: "Hear everything a run does",
-            words:
-              "A run is a stream of typed events: its number in the queue, the node that works, each step, the files it made. Match on them, and the compiler tells you which one you forgot.",
-            figure: Program(h, { key: "follow", props: value })
-          })
-      }),
-      AsyncResult.match(h.queries.links, {
-        onInitial: () => null,
-        onFailure: () => null,
-        onSuccess: ({ value }) =>
-          Part(h, {
-            id: "links",
-            title: "A wrong link doesn’t compile",
-            words:
-              "In JSON a link is two numbers, and a wrong one fails only when ComfyUI gets it. Here it is a name with a type. Drag a wire to another socket, or pick another name in the code.",
-            figure: LinkBoard(h, { key: "links", props: value })
-          })
-      }),
-      AsyncResult.match(AsyncResult.all({ line: h.queries.line, samples: h.queries.samples }), {
-        onInitial: () => null,
-        onFailure: () => null,
-        onSuccess: ({ value: { line, samples } }) =>
-          Part(h, {
-            id: "lost",
-            title: "It survives a lost connection",
-            words:
-              "Make the prompt’s id yourself, and ask again with the same one. ComfyUI goes on without you. When your program is back, it finds the prompt where it is by then.",
-            code: Option.getOrUndefined(
-              Option.map(Record.get(samples, "again"), (code) => Sample(h, { key: "again", props: { code } }))
-            ),
-            isBeside: true,
-            figure: Line(h, { key: "line", props: line })
-          })
-      }),
       AsyncResult.match(AsyncResult.all({ drawn: h.queries.agent, samples: h.queries.samples }), {
         onInitial: () => null,
         onFailure: () => null,
@@ -129,11 +62,24 @@ export const HomeNoDeps = Html.component({
             onSome: (code) =>
               Part(h, {
                 id: "agent",
-                title: "Give a workflow to an agent",
+                title: "Let an agent run your workflow",
                 words:
-                  "Serve it as an MCP tool, and pick what an agent may set. It hears of those inputs and nothing else, and the picture comes back in the answer.",
+                  "An agent can make pictures with your workflow, changing only the inputs you allow. You serve it as an MCP tool, and the picture comes back in the answer.",
                 figure: Agent(h, { key: "agent", props: { drawn, code } })
               })
+          })
+      }),
+      AsyncResult.match(h.queries.follow, {
+        onInitial: () => null,
+        onFailure: () => null,
+        onSuccess: ({ value }) =>
+          Part(h, {
+            id: "follow",
+            title: "See what a run is doing",
+            words:
+              "Show people their place in the queue, the node at work, each step and the finished files. Each update is a typed event your code can respond to.",
+            isBeside: true,
+            figure: Follow(h, { key: "follow", props: value })
           })
       }),
       AsyncResult.match(AsyncResult.all({ runs: h.queries.pool, samples: h.queries.samples }), {
@@ -145,9 +91,9 @@ export const HomeNoDeps = Html.component({
             onSome: (codes) =>
               Part(h, {
                 id: "pool",
-                title: "More servers, same code",
+                title: "Run on several servers",
                 words:
-                  "Give it all your servers in place of one, and say how to choose. One that stops answering gets no new prompts until it is back.",
+                  "Use several ComfyUI servers without rewriting your program. You choose where each prompt goes, and a server that stops answering gets no new ones until it returns.",
                 isOnCanvas: true,
                 figure: Pool(h, { key: "pool", props: { runs, codes } })
               })
@@ -159,22 +105,10 @@ export const HomeNoDeps = Html.component({
         onSuccess: ({ value }) =>
           Part(h, {
             id: "tests",
-            title: "All of this ran without ComfyUI",
+            title: "Test without a GPU",
             words:
-              "Every run on this page went to a pretend ComfyUI that comes with the library. It queues, loads, steps, saves and fails as the real one does. Your tests can have it too, with a clock that skips the wait, so one test can cut off a run at every moment of it.",
+              "Test your code with the fake ComfyUI that comes with the library, with no server or GPU. A test clock skips the waiting, so slow runs finish fast.",
             figure: Cuts(h, { key: "cuts", props: { drawn: value } })
-          })
-      }),
-      AsyncResult.match(h.queries.poster, {
-        onInitial: () => null,
-        onFailure: () => null,
-        onSuccess: ({ value }) =>
-          Part(h, {
-            id: "drawings",
-            title: "Draw any workflow",
-            words:
-              "The library drew every graph on this site, without ComfyUI or a browser. It finds a place for each node too, so that a small picture stays readable. The PNG holds its workflow: drop it on ComfyUI, and it opens there.",
-            figure: Poster(h, { key: "poster", props: value })
           })
       }),
       AsyncResult.match(h.queries.kinds, {
@@ -189,12 +123,9 @@ export const Home = HomeNoDeps.pipe(
   Component.provide([
     GetRecipe.layer,
     GetProgram.layer,
-    GetLinks.layer,
-    GetLine.layer,
     GetAgent.layer,
     GetPool.layer,
     GetCuts.layer,
-    GetPoster.layer,
     GetSamples.layer,
     GetKinds.layer
   ])

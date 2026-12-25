@@ -27,10 +27,9 @@ const painted: Readonly<Record<NonNullable<Bench["made"]>["by"], string>> = {
 /** `own` says what a run without a model gives on this page. */
 export const Told = (
   h: Html.H<Asked>,
-  { made, mode, page, setup, yours }: Bench,
+  { made, mode, setup, yours }: Bench,
   { also = "", own }: { readonly own: string; readonly also?: string }
 ) => {
-  const isOpened = page.opened !== undefined
   const took = yours !== undefined && made?.by === "model" ? made.took : null
   const picture = made === undefined || made.href === null ? "" : painted[made.by]
   return h.p
@@ -49,7 +48,7 @@ export const Told = (
           ]),
       also,
       took !== null
-        ? `Its memory${isOpened ? " is" : " and votes are"} made up.`
-        : `Times${isOpened ? " and memory" : ", memory and votes"} are made up. Nobody has measured them yet.`
+        ? "Its memory is a placeholder until we measure it."
+        : "Times and memory are placeholders until we measure them."
     )
 }

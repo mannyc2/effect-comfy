@@ -302,6 +302,8 @@ export const Stage = <M>(
   } = options
   const running = turn !== undefined && turn.now !== null ? turn : undefined
   const shown = Option.orElse(pointed, () => (turn === undefined ? chosen : Option.none()))
+  // What a run has come to is what is lit then, and a node that someone points at has a line around it.
+  const over = running === undefined ? shown : Option.none()
   const closest = 2.4 / Math.min(...Array.map(world.levels, ({ place }) => place.scale))
   const lit = Option.match(shown, { onNone: () => [], onSome: (each) => litBy(each).ids })
 
@@ -344,7 +346,7 @@ export const Stage = <M>(
         running !== undefined && runOn(placed, running, made),
         Option.getOrUndefined(
           Option.map(
-            Option.filter(shown, ({ found }) => found.level === level),
+            Option.filter(over, ({ found }) => found.level === level),
             ({ found, input }) =>
               h.div.key("lit").children(h.lazy(Lit<M>, found, input, hrefOf(level.result?.href), isStale))
           )
@@ -420,13 +422,8 @@ export const Stage = <M>(
       role: "group",
       "aria-label": `${name}. The arrow keys move the view.`,
       "data-cable-room": "",
-      "data-lit": Option.isSome(pointed)
-        ? "pointed"
-        : running !== undefined
-          ? "run"
-          : Option.isSome(shown)
-            ? "chosen"
-            : undefined
+      "data-lit":
+        running !== undefined ? "run" : Option.isSome(pointed) ? "pointed" : Option.isSome(shown) ? "chosen" : undefined
     })
     .style(frameStyle(frame))
     .on("click", onLeaveAll)

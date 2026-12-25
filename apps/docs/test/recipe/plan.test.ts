@@ -8,7 +8,7 @@ import { planOf } from "../../src/recipe/plan.ts"
 
 const paints = Effect.fnUntraced(function* (options: { readonly changes: unknown; readonly picture: string }) {
   const workflow = yield* Schema.decodeUnknownEffect(ApiWorkflow.Nodes)(Samples.txt2img)
-  const cost = { load: 1, once: 1, step: 1, steps: 4, memory: 1, preferred: 0.5 }
+  const cost = { load: 1, once: 1, step: 1, steps: 4, memory: 1 }
   const { paint } = planOf({
     page: { recipe: { task: "image" } },
     setup: { workflow, settings: {}, cost, takes: [] },

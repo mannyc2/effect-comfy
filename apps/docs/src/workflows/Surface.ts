@@ -3,7 +3,7 @@
  * that you change, the answer comes right after it, and the canvas shows what
  * it was chosen from.
  */
-import { Array, Option, Order, Schema } from "effect"
+import { Array, Option, Order, Schema, String } from "effect"
 import { Command, Router, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { type Chosen, gpuFor, Machine } from "../app/Machine.ts"
@@ -15,15 +15,17 @@ import { Card } from "../data/Opened.ts"
 import { Make, madeOf, nameOf, tasks } from "../data/Tasks.ts"
 import { near, short, spoken, waits } from "../data/Time.ts"
 import { Glance } from "../open/Glance.ts"
+import { saysAll } from "../peek/Following.ts"
 import { DocsRoute, WorkflowsRoute } from "../routes.ts"
 import { Aloud } from "../ui/Aloud.ts"
 import { ButtonLink } from "../ui/Button.ts"
 import { Cable, Socket } from "../ui/Cable.ts"
 import { Choice } from "../ui/Choice.ts"
+import { Icon } from "../ui/Icon.ts"
 import { SearchField } from "../ui/SearchField.ts"
 import { Segments } from "../ui/Segments.ts"
 import { Canvas, hrefOf, matches, type Tag } from "./Canvas.ts"
-import { answerOf, type By, type Field, fieldOf, frontOf, type Pin, prefer, scaleOf, type Timed } from "./field.ts"
+import { answerOf, type By, type Field, fieldOf, frontOf, type Pin, scaleOf, type Timed } from "./field.ts"
 import { Shot } from "./Shot.ts"
 
 const Message = UiSchema.TaggedEnum({
@@ -68,11 +70,16 @@ const wayOf = (by: string): By => (by === "likeness" || by === "date" ? by : "ti
 
 const recipeHref = (id: string): string => DocsRoute.Recipe.href({ params: { id } })
 
+const about = (seconds: number): string => (seconds < 0.95 ? spoken(seconds) : `about ${spoken(seconds)}`)
+
+const usedOf = ({ opened }: Recipe): string =>
+  opened === 1 ? "Used once" : `Used ${opened.toLocaleString("en")} times`
+
 const Answer = <M>(h: Html.H<M>, { fit, recipe }: Timed) =>
   h.div.class("answer").children(
     h.a
       .class("answer-picture")
-      .attr("href", recipeHref(recipe.id))
+      .attrs({ href: recipeHref(recipe.id), ...saysAll })
       .children(
         Shot(h, recipe, { sizes: "(max-width: 62rem) 90vw, 27rem", alt: `What ${recipe.title} makes` }),
         Socket(h, "answer").attr("data-wire", "IMAGE")
@@ -81,20 +88,25 @@ const Answer = <M>(h: Html.H<M>, { fit, recipe }: Timed) =>
       .class("answer-words")
       .children(
         h.h2(recipe.title),
-        ButtonLink(h, { href: recipeHref(recipe.id) }).children("Open"),
         h.p.children(
-          `Done in ${spoken(fit.seconds)}, with ${Math.round(recipe.cost.memory)} GB of memory. `,
-          fit.squeezed ? "A part of the model has no room on your card, which slows it down. " : "",
-          `Preferred ${Math.round(recipe.cost.preferred * 10)} times in 10.`
-        )
+          `Takes ${about(fit.seconds)} and ${Math.round(recipe.cost.memory)} GB of memory.`,
+          fit.squeezed && " A part of the model has no room on your card, which slows it down."
+        ),
+        recipe.opened > 0 && h.p.class("answer-used").children(`${usedOf(recipe)} in ComfyUI’s template gallery`),
+        ButtonLink(h, { href: recipeHref(recipe.id) }).children("Open workflow", Icon(h, "go"))
       )
   )
 
-const Other = <M>(h: Html.H<M>, { fit, recipe }: Timed, than: Timed) => {
+/** How long one takes next to the one above it. */
+const apartOf = (fit: Timed["fit"], than: Timed): string => {
   const apart = Math.abs(fit.seconds - than.fit.seconds)
-  const sooner = fit.seconds < than.fit.seconds
-  const votes = prefer(recipe, than.recipe)
-  return h.li.key(recipe.id).children(
+  return apart < 0.5
+    ? "As quick"
+    : `${String.capitalize(spoken(apart))} ${fit.seconds < than.fit.seconds ? "quicker" : "slower"}`
+}
+
+const Other = <M>(h: Html.H<M>, { fit, recipe }: Timed, than: Timed) =>
+  h.li.key(recipe.id).children(
     h.a
       .class("other")
       .attr("href", recipeHref(recipe.id))
@@ -102,44 +114,25 @@ const Other = <M>(h: Html.H<M>, { fit, recipe }: Timed, than: Timed) => {
         Shot(h, recipe, { sizes: "56px" }),
         h.span.children(
           h.strong(recipe.title),
-          ` is ${spoken(apart)} ${sooner ? "quicker" : "slower"}. `,
-          votes === 5
-            ? "People like both as much."
-            : votes < 5
-              ? `${10 - votes} of 10 people prefer the one above.`
-              : `${votes} of 10 people prefer it.`
+          `${apartOf(fit, than)}${recipe.opened > 0 ? `, ${String.uncapitalize(usedOf(recipe))}` : ""}`
         )
       )
   )
-}
 
 /** The last one that someone opened for this task. */
-const Own = <M>(h: Html.H<M>, { card, fit }: Pin, than: Timed) => {
-  const apart = Math.abs(fit.seconds - than.fit.seconds)
-  return h.li.key(card.id).children(
+const Own = <M>(h: Html.H<M>, { card, fit }: Pin, than: Timed) =>
+  h.li.key(card.id).children(
     h.a
       .class("other")
       .attr("href", hrefOf({ card, fit, recipe: card.recipe }))
       .children(
         Glance(h, card),
         h.span.children(
-          "Yours, ",
-          h.strong(card.recipe.title),
-          fit.fits
-            ? `, is ${apart < 0.5 ? "as quick" : `${spoken(apart)} ${fit.seconds < than.fit.seconds ? "quicker" : "slower"}`}.`
-            : ", has no room on this card."
+          h.strong(`${card.recipe.title}, yours`),
+          fit.fits ? apartOf(fit, than) : "Has no room on this card"
         )
       )
   )
-}
-
-/** How people like one next to the one that the page recommends. */
-const against = (votes: number, title: string): string =>
-  votes === 5
-    ? `People like it as much as ${title}`
-    : votes < 5
-      ? `${10 - votes} of 10 people prefer ${title}`
-      : `${votes} of 10 people prefer it to ${title}`
 
 /** The best of each task that is done in time. */
 const bestOfEach = lastOf((field: Field, seconds: number) =>
@@ -297,10 +290,15 @@ export const Surface = Html.component({
               onNone: () => h.p.class("no-answer").children(noAnswer),
               onSome: (found) => [
                 Answer(h, found),
-                h.ul.class("others").children(
-                  Array.map(others, (each) => Other(h, each, found)),
-                  Option.getOrUndefined(Option.map(latest, (pin) => Own(h, pin, found)))
-                )
+                (others.length > 0 || Option.isSome(latest)) &&
+                  h.h2.class("others-name").attr("id", "others").children("Quicker and slower options"),
+                h.ul
+                  .class("others")
+                  .attr("aria-labelledby", "others")
+                  .children(
+                    Array.map(others, (each) => Other(h, each, found)),
+                    Option.getOrUndefined(Option.map(latest, (pin) => Own(h, pin, found)))
+                  )
               ]
             }),
         Aloud(
@@ -312,7 +310,7 @@ export const Surface = Html.component({
                 onSome: ({ fit, recipe }) => `${recipe.title}, done in ${spoken(fit.seconds)}`
               })
         ),
-        h.p.class("honest").children("These times, memory and votes are made up. Nobody has measured them yet.")
+        h.p.class("honest").children("Times and memory are placeholders until we measure them.")
       ),
       h.section
         .class("field canvas-scope")
@@ -353,16 +351,7 @@ export const Surface = Html.component({
             memory: gpu.memory,
             pointed: Option.map(spot, (found) => ({
               spot: found,
-              note:
-                found.card === undefined
-                  ? Option.match(answer, {
-                      onNone: () => "",
-                      onSome: (best) =>
-                        best.recipe.id === found.recipe.id || make === "anything"
-                          ? ""
-                          : against(prefer(found.recipe, best.recipe), best.recipe.title)
-                    })
-                  : "Yours, so nobody has voted on it"
+              note: found.card === undefined && found.recipe.opened > 0 ? usedOf(found.recipe) : ""
             }))
           })
         ),
