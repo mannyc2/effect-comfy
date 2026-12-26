@@ -4,24 +4,17 @@
  */
 import { assert, layer } from "@effect/vitest"
 import { Array, Effect, Formatter, Layer, Record, Redacted, Ref, Stream, String } from "effect"
-import { Cookies, HttpRouter, HttpServerResponse } from "effect/http"
+import { HttpRouter, HttpServerResponse } from "effect/http"
 import { ComfyError, ComfyHost } from "../src/index.ts"
 import { FakeComfy } from "../src/testing/index.ts"
 import { FakeComfyNode } from "./FakeComfyNode.ts"
-import { adminToken, bearer, openHost } from "./hosts.ts"
+import { adminToken, bearer, logIn, openHost } from "./hosts.ts"
 
 const { token } = FakeComfy
 const cookieName = "studio"
 
 type Host = Effect.Success<ReturnType<typeof openHost>>
 type Sent = Readonly<Record<string, string>>
-
-// Logs in at the host's `/session`, and gives the cookie header a browser sends from then on.
-const logIn = Effect.fnUntraced(function* (host: Host, sent: Sent) {
-  const login = yield* host.send("POST", "/session", sent)
-  assert.strictEqual(login.status, 204)
-  return { cookie: `other=1; ${Cookies.toCookieHeader(login.cookies)}` }
-})
 
 // Each way in, by what a request then carries.
 const keys = {

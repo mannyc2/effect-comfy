@@ -1,5 +1,5 @@
 /** What the tests of runs (`runs/`) share: a client over the fake ComfyUI, workflows for it, and what reached it. */
-import { Array, Effect, Layer, PubSub, Record, Schema, Stream } from "effect"
+import { Array, Effect, Fiber, Layer, Option, PubSub, Record, Schema, Stream, SubscriptionRef } from "effect"
 import { ComfyClient, type ComfyEvents, ComfyHandlers, ComfySchema } from "../src/index.ts"
 import { FakeComfy } from "../src/testing/index.ts"
 import { FakeComfyNode, fakeComfyNodeWith } from "./FakeComfyNode.ts"
@@ -33,6 +33,25 @@ export const names = (events: ReadonlyArray<ComfySchema.RunEvent>) =>
       Succeeded: () => "Succeeded"
     })
   )
+
+/** Follows a stream in the background: all it gave so far, and a wait until it gives a value. */
+export const follow = Effect.fnUntraced(function* <A, E>(stream: Stream.Stream<A, E>) {
+  const seen = yield* SubscriptionRef.make<ReadonlyArray<A>>([])
+  const fiber = yield* Effect.forkScoped(
+    Stream.runForEach(stream, (value) => SubscriptionRef.update(seen, (all) => Array.append(all, value))),
+    { startImmediately: true }
+  )
+  return {
+    seen: SubscriptionRef.get(seen),
+    /** Waits until the last value is `value`, or the stream fails. */
+    until: (value: A) =>
+      Effect.raceFirst(
+        Stream.runHead(Stream.filter(SubscriptionRef.changes(seen), (all) => Option.contains(Array.last(all), value))),
+        Fiber.join(fiber)
+      ),
+    failure: Effect.flip(Fiber.join(fiber))
+  }
+})
 
 /** Runs a stream in the background: its events, then how it ended, come through the queue. */
 export const inBackground = <A, E>(stream: Stream.Stream<A, E>) => Stream.toQueue(stream, { capacity: "unbounded" })

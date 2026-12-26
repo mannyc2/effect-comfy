@@ -1,21 +1,35 @@
-import { NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, Exit, HashMap, HashSet, Layer, MutableRef, Option, Predicate, Record, Schedule } from "effect"
-import { FetchHttpClient } from "effect/http"
+import {
+  Array,
+  Context,
+  Effect,
+  Exit,
+  HashMap,
+  HashSet,
+  Layer,
+  MutableRef,
+  Option,
+  Predicate,
+  Record,
+  Schedule,
+  Schema,
+  Stream
+} from "effect"
 import { CircuitBreaker } from "effect/persistence"
 import { TestClock } from "effect/testing"
-import { ComfyRpcs } from "../../src/index.ts"
-import type { PoolSchema } from "../../src/pool/index.ts"
+import { ComfyError, ComfyRpcs } from "../../src/index.ts"
+import { ComfyBackends, ComfyPool, type PoolSchema } from "../../src/pool/index.ts"
 import { listen } from "../listen.ts"
-import { down, passes, proxyError, refused, type Route, signInPage, up } from "../network.ts"
-import { gpu0, nameOf, openPool, queueOf } from "../pools.ts"
-
-const Platform = Layer.merge(FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor)
+import { down, only, passes, proxyError, refused, type Route, signInPage, up } from "../network.ts"
+import { gpu0, nameOf, openPool, queueOf, Platform } from "../pools.ts"
 
 const workflow = {
   "1": { class_type: "KSampler", inputs: { seed: 1 } },
   "2": { class_type: "SaveImage", inputs: { images: ["1", 0] } }
 }
+
+const scenario = (classType: string) => ({ "1": { class_type: classType, inputs: {} } })
+const isRequestError = Schema.is(ComfyError.ComfyRequestError)
 
 const everyKeyOnce = Record.fromEntries(Array.map(ComfyRpcs.allReactivityKeys, (key) => [key, 1] as const))
 
@@ -120,6 +134,44 @@ layer(Platform)("The health of a pool's backends", (test) => {
         [500, 500, 500]
       )
       yield* pool("QueuePrompt", { workflow })
+    })
+  )
+
+  test.effect("is not hurt by workflows that it refuses, or that fail", () =>
+    Effect.gen(function* () {
+      const { backends, pool } = yield* openPool([{}], { breaker: touchy })
+      yield* backends.probe(gpu0)
+      yield* Effect.flip(pool("QueuePrompt", { workflow: scenario("BadNode") }))
+      yield* Effect.flip(Stream.runDrain(pool("Run", { workflow: scenario("Fails") })))
+      const { circuit, health } = yield* backends.snapshot(gpu0)
+      assert.deepStrictEqual([circuit, nameOf(health)], ["Closed", "Healthy"])
+    })
+  )
+
+  test.effect("is not hurt when it does not say which classes it has", () =>
+    Effect.gen(function* () {
+      const { backends, reach } = yield* openPool([{}], { breaker: touchy, probeCapabilities: true })
+      yield* reach(gpu0, { ...up, http: only("/api/object_info", refused) })
+      yield* backends.probe(gpu0)
+      yield* Effect.flip(backends.refreshCapabilities(gpu0))
+      const { circuit, health } = yield* backends.snapshot(gpu0)
+      assert.deepStrictEqual([circuit, nameOf(health)], ["Closed", "Healthy"])
+    })
+  )
+
+  test.effect("is no matter of a circuit breaker that the program has for its other calls", () =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([{}])
+      const context = yield* Layer.build(
+        ComfyPool.layerClient().pipe(
+          Layer.provide([Layer.succeedContext(opened.context), ComfyBackends.layerCircuitBreaker(touchy)])
+        )
+      )
+      const pool = Context.get(context, ComfyPool.PoolClient)
+      yield* opened.reach(gpu0, down)
+      const failures = yield* Effect.replicateEffect(Effect.flip(pool("GetHistory", {})), 2)
+      assert.isTrue(Array.every(failures, (failure) => isRequestError(failure)))
+      assert.isUndefined((yield* opened.backends.snapshot(gpu0)).circuit)
     })
   )
 
