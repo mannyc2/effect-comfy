@@ -1016,7 +1016,11 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `POST /api/prompt` writes `got prompt` first, and `Fake.log` writes any line. `Fake` lists the
   workflows it queued (`submittedWorkflows`), the files uploaded (`uploads`,
   `clearUploads`) and the client ids subscribed to the log (`logSubscribers`). `test/testing/FakeComfy.test.ts` runs each outcome over TCP and in memory and
-  checks the two hear the same events and keep the same history. `src/testing/Samples.ts` holds
+  checks the two hear the same events and keep the same history. The module itself holds only its
+  documentation and its layers; the parts are in `src/testing/internal/`: `state.ts` (what the fake
+  holds), `worker.ts` (how a prompt runs), `sockets.ts` and `log.ts`, a file for each group of routes
+  (`promptRoutes.ts`, `jobRoutes.ts`, `fileRoutes.ts`, `userData.ts`, `serverRoutes.ts`), and
+  `connection.ts` (how its own client reaches it). `src/testing/Samples.ts` holds
   what it serves and the workflows tests send.
 - `src/testing/DryRun.ts` (`effect-comfy/testing`): a `ComfyClient` that runs an app's real code
   with no GPU. `layer({ objectInfo, models?, modelMetadata?, systemStats?, features?, nodeReplacements? })` is `FakeComfy.layerClientWith` with
