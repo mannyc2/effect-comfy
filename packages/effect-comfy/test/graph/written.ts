@@ -2,20 +2,33 @@
  * What the generators write, for the tests that read it: a class as the node
  * module holds it, and a workflow as code, with the workflow that code builds.
  */
-import { Array, Effect, Predicate, Record, Result, Schema, String } from "effect"
+import { Array, Effect, Option, Predicate, Record, Result, Schema, String } from "effect"
 import { type Graph, GraphCodegen, NodeCodegen } from "../../src/graph/index.ts"
 import { ApiWorkflow, type NodeSpec } from "../../src/workflow/index.ts"
 
 type Specs = Readonly<Record<string, NodeSpec.NodeSpec>>
 
-/** Each input of a class, by its name, as the node module writes it. */
+/** The declaration of one class in a node module, which has a blank line between them. */
+export const declarationIn = (source: string, classType: string): string =>
+  Option.getOrElse(
+    Array.findFirst(String.split(source, "\n\n"), (declaration) =>
+      String.includes(declaration, `.node("${classType}"`)
+    ),
+    () => ""
+  )
+
+/** A class as the node module declares it. */
+export const classWritten = (spec: NodeSpec.NodeSpec): string =>
+  declarationIn(NodeCodegen.generate({ [spec.classType]: spec }).source, spec.classType)
+
+/** Each input of a class, by its name, as the node module writes it, on one line. */
 export const inputsWritten = (spec: NodeSpec.NodeSpec): Record<string, string> =>
   Record.fromEntries(
     Array.map(
       Array.fromIterable(
-        String.matchAll(NodeCodegen.generate({ [spec.classType]: spec }).source, /^ {4}(\S+): (Graph\..+?),?$/gmu)
+        String.matchAll(classWritten(spec), /^ {4}(\S+|"[^"]*"): (Graph\.[^]+?),?$(?=\n {2}\}|\n {4}[^ }])/gmu)
       ),
-      ([, name = "", code = ""]) => [name, code] as const
+      ([, name = "", code = ""]) => [name, String.replaceAll(code, /\n\s*/gu, " ")] as const
     )
   )
 
@@ -26,13 +39,14 @@ const dataUrl = (source: string) => `data:text/javascript,${encodeURIComponent(s
 const decodeExports = Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Unknown))
 
 /** What a generated module exports when Node runs it: one that declares a name twice fails here as it would there. */
-const run = (source: string) =>
+export const run = (source: string) =>
   Effect.promise((): Promise<unknown> => import(/* @vite-ignore */ dataUrl(source))).pipe(
     Effect.flatMap((module) => decodeExports(module)),
     Effect.orDie
   )
 
-const nodeModule = (specs: Specs) => NodeCodegen.generate(specs, { importFrom: graphModule }).source
+/** The node module of `specs`, for Node to run here. */
+export const nodeModule = (specs: Specs) => NodeCodegen.generate(specs, { importFrom: graphModule }).source
 
 const isNodeClass = Schema.is(
   Schema.declare(
@@ -51,6 +65,9 @@ export const generatedClasses = (specs: Specs) =>
 
 const decodeWorkflow = Schema.decodeUnknownEffect(Schema.Record(Schema.String, ApiWorkflow.ApiNode))
 
+/** A workflow of the API format as its nodes. */
+export const workflowOf = (workflow: unknown) => Effect.orDie(decodeWorkflow(workflow))
+
 /** A workflow as code over the node module of `specs`, with the workflow and all else that it exports when Node runs it. */
 export const asCode = Effect.fnUntraced(function* (
   workflow: Readonly<Record<string, ApiWorkflow.ApiNode>>,
@@ -63,6 +80,6 @@ export const asCode = Effect.fnUntraced(function* (
     nodesFrom: dataUrl(nodeModule(specs))
   })
   const exports = yield* run(generated.source)
-  const built = yield* Effect.orDie(decodeWorkflow(exports[options.name ?? "workflow"]))
+  const built = yield* workflowOf(exports[options.name ?? "workflow"])
   return { ...generated, exports, workflow: built }
 })

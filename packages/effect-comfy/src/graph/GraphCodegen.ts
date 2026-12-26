@@ -1108,18 +1108,27 @@ interface Head {
 
 // When it and the parenthesis have no room on a line, the formatter breaks a call
 // with arguments inside the brackets around its class's name, if it has those,
-// and any other call after the `=`.
+// and any other call after the `=`, and then inside the brackets if need be.
 const statementHead = ({ binding, member }: Statement, object: string, hasArguments: boolean, width: number): Head => {
   const declared = `${declares}${bindingCode(binding)} =`
+  const parentheses = hasArguments ? 1 : 2
   const line = `${declared} ${object}${member}`
-  if (textWidth(line) + (hasArguments ? 1 : 2) <= width) {
+  if (textWidth(line) + parentheses <= width) {
     return { text: line, column: textWidth(line), indent: 0 }
   }
-  if (hasArguments && String.startsWith(member, "[")) {
-    return { text: `${declared} ${object}[\n  ${String.slice(member, 1, -1)}\n]`, column: 1, indent: 0 }
+  const hasBrackets = String.startsWith(member, "[")
+  const inBrackets = (before: string, indent: number): Head => ({
+    text: `${before}${object}[\n${spaces(indent + 2)}${String.slice(member, 1, -1)}\n${spaces(indent)}]`,
+    column: indent + 1,
+    indent
+  })
+  if (hasArguments && hasBrackets && textWidth(`${declared} ${object}[`) <= width) {
+    return inBrackets(`${declared} `, 0)
   }
   const moved = `  ${object}${member}`
-  return { text: `${declared}\n${moved}`, column: textWidth(moved), indent: 2 }
+  return hasBrackets && textWidth(moved) + parentheses > width
+    ? inBrackets(`${declared}\n  `, 2)
+    : { text: `${declared}\n${moved}`, column: textWidth(moved), indent: 2 }
 }
 
 // A statement as the formatter lays out a call: its arguments on one line when
