@@ -30,6 +30,37 @@ your computer when they need it: put `{"folder": {"path": "/home/me/ComfyUI"}}` 
 setting is described in the
 [repository's README](https://github.com/mannyc2/effect-comfy#the-comfy-command).
 
+## Several ComfyUIs as one
+
+`comfy serve` takes the ComfyUI of each of your graphics cards or machines, under a name you choose, and serves them as one:
+
+```sh
+export COMFY_HOST_TOKEN=$(openssl rand -base64 32)
+comfy serve --backend gpu-0=http://127.0.0.1:8188 --backend gpu-1=http://192.168.1.20:8188
+```
+
+With the same token, and the address it prints in `COMFY_HOST_URL`, the other commands call it instead of a ComfyUI:
+
+```sh
+export COMFY_HOST_URL=ws://127.0.0.1:8189/rpc
+comfy run workflow.json                   # on the one with the least to do
+comfy run workflow.json --backend gpu-1   # on the one you name
+comfy backends list-backends              # how each of them is, and how much it has to do
+comfy backends drain-backend --backend-id gpu-1 --yes   # gives it no new work; undrain-backend takes it back
+```
+
+- `COMFY_BACKENDS=gpu-0=http://...,gpu-1=http://...` is another way to name them. So is a TOML, YAML or JSON file for `--config`,
+  which also gives each a `weight` and `tags`: `comfy run workflow.json --tags sdxl` runs on one that has the tag.
+- `--routing consistent-hash` sends the workflows with one model to the same card, so that it stays loaded.
+- With `COMFY_HOST_ADMIN_TOKEN` set for `comfy serve`, only that token opens `drain-backend`, `undrain-backend`,
+  `reset-circuit` and ComfyUI's log (`comfy subscribe-logs --backend gpu-0`), which holds everyone's prompts. Set it for yourself too, and give
+  others only `COMFY_HOST_TOKEN`.
+- `GET /healthz` says whether the host runs and `/readyz` whether a ComfyUI is ready, both without a token. `--metrics` adds
+  `/metrics` for Prometheus.
+
+`comfy serve --help` has the rest. To do the same in a program, see
+[example 11](https://github.com/mannyc2/effect-comfy/blob/main/examples/src/11-multi-backend-host.ts).
+
 ## Types for a program
 
 When you write a program with [effect-comfy](https://www.npmjs.com/package/effect-comfy), this package also lets

@@ -27,6 +27,7 @@ import { ComfyConnection, ComfyHost } from "effect-comfy"
 export const hostRoutes = (token: Redacted.Redacted) => HttpRouter.serve(ComfyHost.layer({ token }))
 
 export const program = Effect.gen(function* () {
+  // Fails when COMFY_HOST_TOKEN is not set, with an error that names it.
   const token = yield* Config.Redacted("COMFY_HOST_TOKEN")
   const baseUrl = yield* Config.URL("COMFYUI_URL").pipe(Config.withDefault(new URL("http://127.0.0.1:8188")))
   yield* Console.log("Serving ComfyUI at ws://127.0.0.1:8189/rpc")
@@ -39,10 +40,7 @@ export const program = Effect.gen(function* () {
       Layer.provide([FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor])
     )
   )
-}).pipe(
-  // `Config.Redacted` fails when COMFY_HOST_TOKEN is not set.
-  Effect.catchTag("ConfigError", () => Console.error("Set COMFY_HOST_TOKEN to the token callers must send."))
-)
+})
 
 if (import.meta.main) {
   NodeRuntime.runMain(program)
