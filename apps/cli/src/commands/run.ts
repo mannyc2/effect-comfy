@@ -24,13 +24,14 @@ import { ComfyClient, ComfySchema } from "effect-comfy"
 import type { RpcCli } from "effect-comfy/cli"
 import { PoolRouting } from "effect-comfy/pool"
 import { type RunRecord, RunRecorder, RunRecords } from "effect-comfy/records"
-import { type PngMetadata, Template } from "effect-comfy/workflow"
+import { Template } from "effect-comfy/workflow"
 import { comfyRecord, hostUrl } from "../internal/config.ts"
 import { comfyTarget } from "../internal/local.ts"
 import { saveFiles, type UnsafeOutputPath } from "../internal/outputs.ts"
 import { isDeclared, printDeclared } from "../internal/printError.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
 import { sayWaiting } from "../internal/unanswered.ts"
+import { about, type Unusable } from "../internal/unusable.ts"
 import { embedFlag, readTemplate, withoutWorkflow, workflowArgument } from "../internal/workflows.ts"
 
 const RunEventJson = Schema.fromJsonString(Schema.toCodecJson(ComfySchema.RunEvent))
@@ -73,7 +74,7 @@ const destination = Effect.gen(function* () {
  */
 export const run: Subcommand<
   "run",
-  PngMetadata.InvalidPng | Schema.SchemaError | PlatformError.PlatformError | RpcCli.ProcedureFailed | UnsafeOutputPath,
+  Unusable | Schema.SchemaError | PlatformError.PlatformError | RpcCli.ProcedureFailed | UnsafeOutputPath,
   ComfyClient.ComfyClient | Command.Environment
 > = Command.make(
   "run",
@@ -184,7 +185,10 @@ export const run: Subcommand<
         const uploads = yield* Effect.forEach(
           Record.toEntries(Option.getOrElse(input.upload, () => ({}))),
           ([name, file]) =>
-            Effect.map(fs.readFile(file), (bytes) => [name, { filename: path.basename(file), bytes }] as const)
+            Effect.map(
+              about(file)(fs.readFile(file)),
+              (bytes) => [name, { filename: path.basename(file), bytes }] as const
+            )
         )
         return comfy("RunTemplate", {
           source,

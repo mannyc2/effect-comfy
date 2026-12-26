@@ -9,8 +9,8 @@ import type { Headers } from "effect/http"
 import { Rpc, RpcClient, type RpcGroup } from "effect/rpc"
 import { ComfyClient, ComfyRpcs } from "effect-comfy"
 import { RpcMcp, TemplateTools } from "effect-comfy/mcp"
-import type { PngMetadata } from "effect-comfy/workflow"
 import type { Subcommand } from "../internal/subcommand.ts"
+import type { Unusable } from "../internal/unusable.ts"
 import { embedFlag, readTemplate, withoutWorkflow, workflowArgument } from "../internal/workflows.ts"
 
 type Tag = RpcGroup.Rpcs<typeof ComfyRpcs.ComfyRpcs>["_tag"]
@@ -59,7 +59,7 @@ export const mcp = <E, R, EH = never, RH = never>(options: {
   | E
   | EH
   | ReadonlyTemplates
-  | PngMetadata.InvalidPng
+  | Unusable
   | Schema.SchemaError
   | PlatformError.PlatformError
   | Cause.IllegalArgumentError

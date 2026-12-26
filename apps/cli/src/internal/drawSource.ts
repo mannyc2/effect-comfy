@@ -7,6 +7,7 @@ import { type ComfyClient, type ComfyError, ComfySchema } from "effect-comfy"
 import { WorkflowView } from "effect-comfy/draw"
 import { ApiWorkflow, EditorWorkflow, type NodeSpec, PngMetadata } from "effect-comfy/workflow"
 import { about, safe, Unusable } from "./unusable.ts"
+import { Contents, contentsOf } from "./workflowFile.ts"
 import { decodeWorkflowPath, stripPrefix } from "./workflows.ts"
 
 type Client = ComfyClient.ComfyClient["Service"]
@@ -51,6 +52,7 @@ export const placeOf = (reference: string): Place =>
     Option.map(stripPrefix("job:")(reference), (job) => Place.Job({ job }))
   ]).pipe(Option.getOrElse(() => Place.File({ file: reference })))
 
+/** Any JSON. */
 export const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))
 const decodeNodes = Schema.decodeUnknownEffect(ApiWorkflow.Nodes)
 
@@ -63,28 +65,27 @@ export const ranIn = (bytes: Uint8Array): Effect.Effect<Option.Option<ApiWorkflo
     Effect.option
   )
 
-// JSON, or a PNG with the workflow in it: the graph as it was in the editor or,
-// without that, what ComfyUI ran. An image that ComfyUI saved has both, and
-// shows what the workflow made. One with the graph alone is a drawing of it.
-const readBytes = Effect.fnUntraced(function* (bytes: Uint8Array) {
-  const picture = WorkflowView.picture(bytes)
-  if (Option.isNone(picture)) {
-    return { workflow: yield* decodeJson(new TextDecoder().decode(bytes)), picture, ran: Option.none() }
-  }
-  if (picture.value.mime !== "image/png") {
-    return yield* new PngMetadata.InvalidPng({
-      message: "This picture is not a PNG, the only kind of picture that a workflow is read from"
-    })
-  }
+// The workflow in a PNG: the graph as it was in the editor or, without that,
+// what ComfyUI ran. An image that ComfyUI saved has both, and shows what the
+// workflow made. One with the graph alone is a drawing of it.
+const readPng = Effect.fnUntraced(function* (bytes: Uint8Array) {
   return {
     workflow: yield* Option.match(yield* PngMetadata.text(bytes, "workflow"), {
       onNone: () => PngMetadata.workflow(bytes),
       onSome: (graph) => decodeJson(graph)
     }),
-    picture: Option.isSome(yield* PngMetadata.text(bytes, "prompt")) ? picture : Option.none(),
+    picture: Option.flatMap(yield* PngMetadata.text(bytes, "prompt"), () => WorkflowView.picture(bytes)),
     ran: yield* ranIn(bytes)
   }
 })
+
+const readBytes = (bytes: Uint8Array) =>
+  Effect.flatMap(contentsOf(bytes), (contents) =>
+    Contents.$match(contents, {
+      Json: ({ workflow }) => Effect.succeed({ workflow, picture: Option.none(), ran: Option.none() }),
+      Png: (png) => readPng(png.bytes)
+    })
+  )
 
 const readFile = Effect.fnUntraced(function* (file: string) {
   const fs = yield* FileSystem.FileSystem

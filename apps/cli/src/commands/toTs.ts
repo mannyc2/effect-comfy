@@ -23,11 +23,12 @@ import type { Headers } from "effect/http"
 import type { ComfyClient } from "effect-comfy"
 import { RpcCli } from "effect-comfy/cli"
 import { GraphCodegen } from "effect-comfy/graph"
-import { ApiWorkflow, EditorWorkflow, NodeSpec, type PngMetadata } from "effect-comfy/workflow"
+import { ApiWorkflow, EditorWorkflow, NodeSpec } from "effect-comfy/workflow"
 import { nodeClasses } from "../internal/nodeClasses.ts"
 import { objectInfoFlag } from "../internal/objectInfo.ts"
 import { isDeclared, printDeclared } from "../internal/printError.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
+import type { Unusable } from "../internal/unusable.ts"
 import { readWorkflowFile } from "../internal/workflows.ts"
 
 const decodeApi = Schema.decodeUnknownEffect(Schema.Record(Schema.String, ApiWorkflow.ApiNode))
@@ -76,7 +77,7 @@ export const toTs = <E, R, EH = never, RH = never>(
   headers?: Effect.Effect<Headers.Headers, EH, RH>
 ): Subcommand<
   "to-ts",
-  PngMetadata.InvalidPng | Schema.SchemaError | PlatformError.PlatformError | RpcCli.ProcedureFailed | E | EH,
+  Unusable | Schema.SchemaError | PlatformError.PlatformError | RpcCli.ProcedureFailed | E | EH,
   FileSystem.FileSystem | Path.Path | Exclude<R, Scope.Scope> | RH
 > =>
   Command.make(
