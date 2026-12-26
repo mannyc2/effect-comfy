@@ -321,6 +321,17 @@ describe("Template.make", () => {
       { "1": load("cat.png"), "2": save(["1", 0]), "3": scale({}), "4": save(["3", 0]) },
       []
     ],
+    // It misses no DynamicCombo, though: it runs the node, which fails and takes the run along.
+    [
+      "each option left out, though another output node has all of its own",
+      {
+        "1": load("cat.png"),
+        "2": save(["1", 0]),
+        "3": node("Pick", { extra: undefined }),
+        "4": node("Pick", { mode: "encode" })
+      },
+      ["MissingInput 3.mode", "MissingInput 4.mode.codec"]
+    ],
     [
       "each link left out when every output node misses one",
       { "2": save(undefined), "3": scale({}), "4": save(["3", 0]) },
@@ -368,6 +379,15 @@ describe("Template.make", () => {
       },
       []
     ],
+    [
+      "no list that ComfyUI takes for a link where it reads only an input's copies or rows",
+      {
+        "1": load("cat.png"),
+        "2": node("Batch", { "images.image0": ["1", 0], "images.image1": ["1", 0], images: likeLink }),
+        "3": node("Labels", { "items.0.label": "first", items: likeLink })
+      },
+      []
+    ],
     ["no hidden input", { "1": load("cat.png"), "2": node("SaveImage", { ...save(["1", 0]).inputs, prompt: {} }) }, []]
   ])("reports %s", ([, workflow, problems]) =>
     Effect.map(problemsOf(make(workflow)), (found) => assert.deepStrictEqual(found, problems))
@@ -400,23 +420,26 @@ describe("Template.make", () => {
     ["the output node that has its links", ["Whole"], []],
     ["the one that misses one", ["Scaled"], ["MissingInput 3.image"]],
     ["both, as ComfyUI runs the one", ["Whole", "Scaled"], []],
+    ["one that misses its option", ["Whole", "Picked"], ["MissingInput 5.mode"]],
     ["one by its id", ["2"], []],
-    ["none", [], ["NoOutputNode"]],
-    ["one that is not there", ["Whol"], ["UnknownOutput Whol, near Whole"]]
+    // Without one to go by, what any output node reads is checked.
+    ["none", [], ["MissingInput 5.mode", "NoOutputNode"]],
+    ["one that is not there", ["Whol"], ["MissingInput 5.mode", "UnknownOutput Whol, near Whole"]]
   ])("checks a run of %s, and lists every output node", ([, outputs, problems]) =>
     Effect.gen(function* () {
       const workflow = {
         "1": load("cat.png"),
         "2": save(["1", 0], "Whole"),
         "3": scale({}),
-        "4": save(["3", 0], "Scaled")
+        "4": save(["3", 0], "Scaled"),
+        "5": node("Pick", {}, "Picked")
       }
       assert.deepStrictEqual(yield* problemsOf(make(workflow, undefined, { outputs })), problems)
       if (Array.isReadonlyArrayEmpty(problems)) {
         const template = yield* make(workflow, undefined, { outputs })
         assert.deepStrictEqual(
           Array.map(template.outputs, ({ nodeId }) => nodeId),
-          ["2", "4"]
+          ["2", "4", "5"]
         )
       }
     })
@@ -935,6 +958,9 @@ describe("Template.apply", () => {
       assert.deepStrictEqual(yield* problemsOf(Template.apply(template, { "2.sharpen": true })), [
         "MissingValue 2.upscale_method"
       ])
+      assert.deepStrictEqual(yield* problemsOf(Template.apply(template, { "2.upscale_method": 7 })), [
+        "UnknownChoice 2.upscale_method (2.upscale_method): 7, of nearest-exact, bilinear, area"
+      ])
       const set = yield* Template.apply(template, { "2.sharpen": true, "2.upscale_method": "area" })
       assert.deepStrictEqual(inputsOf(set, "2"), {
         image: ["1", 0],
@@ -1028,6 +1054,14 @@ describe("an input that takes a link or a list", () => {
     })
   )
 
+  it.effect("is set to what JSON makes of a list, as it is behind a host", () =>
+    Effect.gen(function* () {
+      const values = { "1.bboxes": [{ ...boxes[0], color_palette: undefined, weight: Number.NaN }] }
+      const set = yield* Template.apply(yield* make(drawn), values)
+      assert.deepStrictEqual(inputsOf(set, "1")["bboxes"], { __value__: [{ ...boxes[0], weight: null }] })
+    })
+  )
+
   it.effect("is not set to anything else", () =>
     Effect.gen(function* () {
       const values = {
@@ -1085,6 +1119,13 @@ describe("an input that takes a link or a list", () => {
     ],
     ["none when the one that is set will do", { ...words, ...others }, undefined, { "3.array": boxes }, []],
     ["the other one that an output node needs", both, undefined, { "1.array": boxes }, ["MissingValue 2.element"]],
+    [
+      "none that is given a value it does not take",
+      words,
+      undefined,
+      { "1.array": 7 },
+      ["BadValue 1.array (1.array): Expected a list"]
+    ],
     ["only what a value can mend", { ...words, ...unlinked }, undefined, {}, ["MissingValue 1.array"]],
     [
       "the links of what runs when no value mends it",
@@ -1092,6 +1133,13 @@ describe("an input that takes a link or a list", () => {
       ["Unlinked"],
       {},
       ["MissingInput 7.images"]
+    ],
+    [
+      "none by a name that is no output node's",
+      { ...words, ...unlinked, ...picture },
+      ["Pictur"],
+      {},
+      ["UnknownOutput Pictur, near Picture"]
     ]
   ])("is asked for by the output nodes of a run: %s", ([, workflow, outputs, values, problems]) =>
     Effect.gen(function* () {

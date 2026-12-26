@@ -453,23 +453,24 @@ describe("the outputs that ComfyUI leaves out of a run", () => {
   })
 
   layer(over(gone))((test) => {
-    test.effect.each<readonly [what: string, workflow: Arguments, leftOut: Arguments]>([
+    test.effect.each<readonly [what: string, workflow: Arguments, leftOut: Arguments | undefined]>([
       [
         "are in the answer, with why, beside the last event of the others",
         { ...cat, ...dog },
         { "3": [["4"], ["image - Invalid image file: dog.png"]] }
       ],
-      ["are not mentioned when there are none", cat, {}]
+      ["are not mentioned when there are none", cat, undefined]
     ])("%s", ([_what, workflow, leftOut]) =>
       Effect.gen(function* () {
         const { structuredContent } = yield* (yield* serving(workflow)).callTool({ name: "run", arguments: {} })
         const { last, nodeErrors } = yield* Schema.decodeUnknownEffect(Answer)(structuredContent)
         assert.isTrue(ComfySchema.RunEvent.guards.Succeeded(last))
         assert.deepStrictEqual(
-          Record.map(nodeErrors ?? {}, ({ dependentOutputs, errors }) => [
-            dependentOutputs,
-            Array.map(errors, ({ details }) => details)
-          ]),
+          nodeErrors &&
+            Record.map(nodeErrors, ({ dependentOutputs, errors }) => [
+              dependentOutputs,
+              Array.map(errors, ({ details }) => details)
+            ]),
           leftOut
         )
       })
