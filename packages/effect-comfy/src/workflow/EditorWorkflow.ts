@@ -1322,7 +1322,7 @@ interface Siblings {
  *   the instance's input index, like a node's. The first are the subgraph's
  *   inputs (`normalize`), and then come those that the instance has of its own
  *   (`Owned`). One that is not linked reads the instance's widget for it,
- *   `promoted[k]`.
+ *   `promoted[k]`. `types[k]` is its type.
  * - `SubgraphOutputs`: the instance's outputs side, whose output `k` passes
  *   on what the definition links to its output `k`.
  */
@@ -1332,7 +1332,10 @@ type Vertex = Data.TaggedEnum<{
     readonly node: Node
     readonly siblings: Siblings
   }
-  SubgraphInputs: { readonly promoted: ReadonlyArray<Option.Option<Promoted>> }
+  SubgraphInputs: {
+    readonly promoted: ReadonlyArray<Option.Option<Promoted>>
+    readonly types: ReadonlyArray<string>
+  }
   SubgraphOutputs: {}
 }>
 
@@ -1532,7 +1535,8 @@ const addScope = (
             // An input that is linked reads the link.
             promoted: Array.map(node.inputs ?? [], ({ link }, slot) =>
               Predicate.isNotNullish(link) ? Option.none() : shownAt(definition, node, slot)
-            )
+            ),
+            types: Array.map(node.inputs ?? [], ({ type }) => typeName(type))
           })
         ),
         outputs: Graph.addNode(graph, Vertex.SubgraphOutputs()),
@@ -1672,22 +1676,77 @@ const fits = (a: string, b: string): boolean =>
     Array.contains(String.split(String.toLowerCase(b), ","), type)
   )
 
-// The input of a bypassed node that stands in for its output `slot`, read
-// by an input of type `type`: its index in the node's inputs.
-const bypassInput = (node: Node, slot: number, type: string): Option.Option<number> => {
-  const inputs = node.inputs ?? []
-  const same = Array.get(inputs, slot)
+// A socket of a node that is open in the editor, and its place among the inputs
+// that the file has, or none when the file leaves it out.
+interface OpenSocket {
+  readonly name: string
+  readonly type: string
+  readonly saved: Option.Option<number>
+}
+
+// The sockets of a node, in the editor's order. An export leaves out those of
+// the widgets that nothing is linked to, so the file alone does not say. The
+// editor makes a node with every socket of its class, in the class's order, and
+// lays the saved ones over them by name; a list has a socket of its own before
+// those it grows. What the class does not tell of comes last (`addInputs` and
+// `configure` in litegraphService.ts, ComfyUI_frontend 1.61.13; 1.59.6 made the
+// sockets without a widget first).
+const openSockets = (node: Node, reading: Reading): ReadonlyArray<OpenSocket> => {
+  const inFile = Array.map(node.inputs ?? [], ({ name, type }, index): OpenSocket => ({
+    name,
+    type: typeName(type),
+    saved: Option.some(index)
+  }))
+  const made = Option.match(classOf(node, reading), {
+    onNone: () => [],
+    onSome: (spec) => {
+      const drawn = drawnIn(spec)
+      const inputs = Option.match(readOn(node, reading), {
+        onNone: () => spec.inputs,
+        onSome: ({ layout }) => layout.inputs
+      })
+      return Array.flatMap(inputs, (slot): ReadonlyArray<OpenSocket> => {
+        if (hasNoSocket(drawn(slot))) {
+          return []
+        }
+        const type = NodeSpec.socketType(slot)
+        // One of several types is as narrow in the file as what is linked beside it.
+        const isOpen = isAny(type) || String.includes(type, ",")
+        const own = Option.match(
+          Array.findFirst(inFile, ({ name }) => name === slot.name),
+          {
+            onNone: () => ({ name: slot.name, type, saved: Option.none() }),
+            onSome: (saved) => (isOpen ? saved : { ...saved, type })
+          }
+        )
+        const grown = NodeSpec.InputSpec.isAnyOf(["Autogrow", "Dynamic"])(slot.spec)
+          ? Array.filter(inFile, ({ name }) => isUnder(name, slot.name))
+          : []
+        return [own, ...grown]
+      })
+    }
+  })
+  const names = new Set(Array.map(made, ({ name }) => name))
+  return [...made, ...Array.filter(inFile, ({ name }) => !names.has(name))]
+}
+
+// The socket of a bypassed node that stands in for its output `slot`, read by
+// an input of type `type` (`_getBypassSlotIndex` in ExecutableNodeDTO.ts).
+const bypassSocket = (
+  node: Node,
+  sockets: ReadonlyArray<OpenSocket>,
+  slot: number,
+  type: string
+): Option.Option<OpenSocket> => {
+  const beside = Array.get(sockets, slot)
   if (isAny(type)) {
-    return Option.orElse(Option.as(same, slot), () => Option.as(Array.head(inputs), 0))
+    return Option.orElse(beside, () => Array.head(sockets))
   }
   const output = typeName(Option.getOrUndefined(Option.map(Array.get(node.outputs ?? [], slot), (each) => each.type)))
-  const fitsBoth = (input: InputSlot) => fits(typeName(input.type), output) && fits(typeName(input.type), type)
-  return Option.as(
-    Option.filter(same, (input) => fitsBoth(input)),
-    slot
-  ).pipe(
-    Option.orElse(() => Array.findFirstIndex(inputs, (input) => typeName(input.type) === type)),
-    Option.orElse(() => Array.findFirstIndex(inputs, (input) => fitsBoth(input)))
+  const fitsBoth = (socket: OpenSocket) => fits(socket.type, output) && fits(socket.type, type)
+  return Option.filter(beside, (socket) => fitsBoth(socket)).pipe(
+    Option.orElse(() => Array.findFirst(sockets, (socket) => socket.type === type)),
+    Option.orElse(() => Array.findFirst(sockets, (socket) => fitsBoth(socket)))
   )
 }
 
@@ -1696,6 +1755,23 @@ const isFromSubgraph = ({ feeds, graph }: Conversion, vertex: Graph.NodeIndex, s
   Option.exists(
     Option.flatMap(Option.fromUndefinedOr(feeds.get(vertex)?.get(slot)), ({ source }) => Graph.getNode(graph, source)),
     (from) => Vertex.$is("SubgraphInputs")(from)
+  )
+
+// The type that input `slot` of `vertex` looks for behind its link: its `own`, or
+// what the input of the subgraph around looks for when it reads that one.
+const soughtType = (conversion: Conversion, vertex: Graph.NodeIndex, slot: number, own: string): string =>
+  Option.match(
+    Option.flatMap(Option.fromUndefinedOr(conversion.feeds.get(vertex)?.get(slot)), ({ data, source }) =>
+      Option.flatMap(Graph.getNode(conversion.graph, source), (from) =>
+        Vertex.$is("SubgraphInputs")(from)
+          ? Option.map(Array.get(from.types, data.originSlot), (type) => ({ source, at: data.originSlot, type }))
+          : Option.none()
+      )
+    ),
+    {
+      onNone: () => own,
+      onSome: ({ at, source, type }) => soughtType(conversion, source, at, type)
+    }
   )
 
 // What feeds input `slot` of `vertex`, for an input of type `type`. `seen`
@@ -1784,9 +1860,15 @@ const followingNode = (
     return noSource
   }
   if (node.mode === BYPASSED && !active) {
-    return Option.match(bypassInput(node, slot, type), {
+    // From there on the type to look for is the socket's own, not the reader's.
+    return Option.match(bypassSocket(node, openSockets(node, conversion), slot, type), {
       onNone: () => noSource,
-      onSome: (input) => feeding(conversion, vertex, input, type, seen)
+      onSome: (socket) =>
+        Option.match(socket.saved, {
+          onNone: () => noSource,
+          onSome: (input) =>
+            feeding(conversion, vertex, input, soughtType(conversion, vertex, input, socket.type), seen)
+        })
     })
   }
   // A handler comes before the server's class of the same name, as in
@@ -3790,7 +3872,7 @@ const feedingInput = (
   index: number,
   type: string
 ): Source => {
-  const source = feeding(conversion, vertex, index, type, HashSet.empty())
+  const source = feeding(conversion, vertex, index, soughtType(conversion, vertex, index, type), HashSet.empty())
   return Source.$is("Value")(source) && Option.isNone(widgetOf(input)) ? noSource : source
 }
 
@@ -4016,8 +4098,6 @@ const convertGraph = (
   return orProblems(Record.fromEntries(nodes), Array.flatten(problems))
 }
 
-const decodeGroups = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))
-
 const groupNodePrefixes = ["workflow>", "workflow/"]
 
 const isGroupNodeType = (type: string) => Array.some(groupNodePrefixes, (prefix) => String.startsWith(type, prefix))
@@ -4026,9 +4106,9 @@ const isGroupNodeType = (type: string) => Array.some(groupNodePrefixes, (prefix)
 const groupNodeTypes = (name: string): ReadonlyArray<string> =>
   Array.map(groupNodePrefixes, (prefix) => `${prefix}${name}`)
 
-const usesGroupNodes = (editor: EditorWorkflow): boolean =>
-  Option.exists(decodeGroups(editor.extra?.["groupNodes"]), (groups) => !Record.isEmptyReadonlyRecord(groups)) ||
-  Array.some(editor.nodes, (node) => isGroupNodeType(node.type))
+// The definitions stay in the file (`extra.groupNodes`) once no node is made of
+// them, so they do not say that there is a group node.
+const usesGroupNodes = ({ nodes }: EditorWorkflow): boolean => Array.some(nodes, ({ type }) => isGroupNodeType(type))
 
 // A workflow in the API format, and what it was read from.
 const convert = (editor: EditorWorkflow, reading: Reading) => {
@@ -4579,33 +4659,7 @@ const draftNode = (
     const widget = drawn(slot)
     return hasNoSocket(widget) ? [] : [socket(slot.name, NodeSpec.socketType(slot), Option.isSome(widget))]
   }
-  // The class's inputs, each with those its DynamicCombo option or
-  // DynamicGroup rows add, which follow it in the layout.
-  const own = new Set(Array.map(spec.inputs, ({ name }) => name))
-  const groups = Array.reduce(
-    layout.inputs,
-    Array.empty<readonly [input: NodeSpec.InputSlot, added: ReadonlyArray<NodeSpec.InputSlot>]>(),
-    (found, slot) =>
-      Option.match(Array.last(found), {
-        onSome: ([input, added]) =>
-          own.has(slot.name) ? [...found, [slot, []]] : [...Array.dropRight(found, 1), [input, [...added, slot]]],
-        onNone: () => [[slot, []]]
-      })
-  )
-  const widgetless = (slot: NodeSpec.InputSlot): boolean =>
-    NodeSpec.InputSpec.guards.Autogrow(slot.spec) ||
-    NodeSpec.InputSpec.guards.Dynamic(slot.spec) ||
-    Option.isNone(drawn(slot))
-  // As the editor adds them when it makes the node
-  // (`litegraphService.addInputs`): the sockets of the class's inputs without
-  // a widget, in order, then each widget's, followed by those of the inputs
-  // its option or rows add, which it inserts there (`dynamicWidgets.ts`).
-  const sockets = [
-    ...Array.flatMap(groups, ([input]) => (widgetless(input) ? socketsOf(input) : [])),
-    ...Array.flatMap(groups, ([input, added]) =>
-      widgetless(input) ? [] : [...socketsOf(input), ...Array.flatMap(added, (slot) => socketsOf(slot))]
-    )
-  ]
+  const sockets = Array.flatMap(layout.inputs, (slot) => socketsOf(slot))
   const socketNames = new Set(Array.map(sockets, ({ name }) => name))
 
   // What a widget starts at when the workflow gives it nothing to hold: its
