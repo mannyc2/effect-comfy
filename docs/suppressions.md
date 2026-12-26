@@ -55,7 +55,7 @@ The list should only shrink.
 - `packages/effect-comfy/src/internal/erasedRpc.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: each handler is the caller's own for its procedure, or calls that procedure on a client of the same group
 - `packages/effect-comfy/src/internal/http.ts`, `oxlint-disable-next-line no-restricted-globals`: the one place that encodes, after the lone surrogates are gone
 - `packages/effect-comfy/src/local/LocalComfy.ts`, `oxlint-disable-next-line effect/noInterruptibleMemo`: a start that is given up leaves ComfyUI starting, and the next one waits for that ComfyUI
-- `packages/effect-comfy/src/session/NodeSession.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: `resultAt` gives what Results says for each node, which TypeScript cannot follow through a mapped tuple
+- `packages/effect-comfy/src/session/NodeSession.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: `resultsOf` gives what Results says for each node, which TypeScript cannot follow through a mapped tuple
 - `packages/effect-comfy/src/session/NodeSession.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: as for `run`, and a held value is never unexpected
 - `packages/effect-comfy/src/session/NodeSession.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: a report for each node given, by its name
 - `packages/effect-comfy/src/session/ValueInfo.ts`, `oxlint-disable-next-line effecttsgo/schema-number`: a node can give NaN or an infinity, which is worth knowing

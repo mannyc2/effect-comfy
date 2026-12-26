@@ -23,6 +23,14 @@ import { dependencyOrder } from "../../internal/dependencyOrder.ts"
 import type { ApiNode } from "../../workflow/ApiWorkflow.ts"
 import type { ValueNotHeld } from "../SessionError.ts"
 
+/** The add-on's node that gives a value which is held. */
+export const valueClass = "EffectComfyValue"
+const keepClass = "EffectComfyKeep"
+const stepClass = "EffectComfyStep"
+
+/** The classes of the add-on's nodes. */
+export const addOnClasses = [valueClass, keepClass, stepClass]
+
 /** Where an output comes from: a node to run, a value the add-on holds, or nowhere this session can reach. */
 export type Source = Data.TaggedEnum<{
   Run: { readonly call: Call }
@@ -48,8 +56,6 @@ export interface Assembled {
   readonly outputs: ReadonlyArray<string>
   /** The id of each target's node, in order. */
   readonly ids: ReadonlyArray<string>
-  /** Whether a node is one of the add-on's. */
-  readonly isOurs: (id: string) => boolean
 }
 
 /** The name `EffectComfyKeep` holds an output of the step's `target`-th target under. */
@@ -79,7 +85,6 @@ export const assemble = (
   const nodes = new Map<string, ApiNode>()
   const placed = new Map<Call, string>()
   const givers = new Map<string, string>()
-  const ours = new Set<string>()
   // A node as ComfyUI compares it with the others in the workflow.
   const equals = new Set<string>()
   const refused: Array<ValueNotHeld> = []
@@ -89,10 +94,8 @@ export const assemble = (
     nodes.set(id, { class_type: classType, inputs: Record.fromEntries(inputs), _meta: { title } })
     return id
   }
-  const addOurs = (id: string, classType: string, inputs: ReadonlyArray<Input>, title: string): string => {
-    ours.add(id)
-    return add(id, classType, [["step", step], ...inputs], title)
-  }
+  const addOurs = (id: string, classType: string, inputs: ReadonlyArray<Input>, title: string): string =>
+    add(id, classType, [["step", step], ...inputs], title)
 
   const callsReadBy = (call: Call): ReadonlyArray<Call> =>
     Array.flatMap(call.inputs, ([, value]) => {
@@ -105,7 +108,7 @@ export const assemble = (
       name,
       isOutput(value) ? linkTo(sourceOf(value), value[OutputTypeId].slot) : value
     ])
-    const equal = Formatter.format([call.classType, Array.sort(inputs, byName)], { ignoreToString: true })
+    const equal = Formatter.format([call.classType, Array.sort(inputs, byName)])
     const alone = !Array.some(call.inputs, ([, value]) => isOutput(value))
     const marked = alone || equals.has(equal) ? Array.append(inputs, markOf(id)) : inputs
     equals.add(equal)
@@ -132,7 +135,7 @@ export const assemble = (
     if (known !== undefined) {
       return known
     }
-    const id = addOurs(`value-${givers.size + 1}`, "EffectComfyValue", [["value", value]], "Held value")
+    const id = addOurs(`value-${givers.size + 1}`, valueClass, [["value", value]], "Held value")
     givers.set(value, id)
     return id
   }
@@ -154,9 +157,9 @@ export const assemble = (
   // add-on), so that a node that gives nothing for one output stops no other.
   const last = Array.reduce(wanted, Option.none<Link>(), (before, { name, value }, index) => {
     const inputs: ReadonlyArray<Input> = [["slot", name], ["value", value], ...inputOf("before", before)]
-    return Option.some<Link>([addOurs(`keep-${index + 1}`, "EffectComfyKeep", inputs, "Hold value"), 0])
+    return Option.some<Link>([addOurs(`keep-${index + 1}`, keepClass, inputs, "Hold value"), 0])
   })
-  const end = addOurs("step", "EffectComfyStep", inputOf("kept", last), "End of step")
+  const end = addOurs("step", stepClass, inputOf("kept", last), "End of step")
   const alone = Array.filter(ids, (_, target) =>
     Option.exists(Array.get(targets, target), ({ slots }) => slots.length === 0)
   )
@@ -164,8 +167,7 @@ export const assemble = (
     ? Result.succeed({
         workflow: Record.fromEntries(nodes),
         outputs: [end, ...alone],
-        ids,
-        isOurs: (id) => ours.has(id)
+        ids
       })
     : Result.fail(refused[0])
 }

@@ -51,7 +51,10 @@ session, and a prompt that a stranger queued under that name before must not rea
   does the second (`PromptValidationError`, `missing_node_type`).
 - **`promptId` makes two calls one.** A program that may ask again, after a lost connection or from
   another try of its own, gives one. A step that was interrupted or refused is over, and its id fails
-  with `PromptIdUsed`.
+  with `PromptIdUsed`. What the add-on holds of a step that ended is given at once, also when ComfyUI's
+  history no longer has the prompt. What nodes report, and how a node without outputs ended, is only in
+  the history, so those then fail with `PromptNotFound`. A call that fails lets go of the step only when
+  no other call has its values or still waits for it.
 
 ## When a value leaves the memory
 
@@ -92,6 +95,10 @@ needs a `ComfyConnection`, which neither gives, and using one is a type error. G
 - ComfyUI checks a node with no outputs by itself, not with the rest of the step. When ComfyUI queues a
   step without such a node, the library cancels it, but what is in front in the queue can already have
   started. A paid node belongs in a step of its own.
+- A session that is used after its scope closed fails with `SessionEnded`, as one that ComfyUI let go of
+  does. What the scope itself does as it closes can still use it.
+- A picture given as a `MASK` is its red channel, as `LoadImageMask` reads the file with `channel: "red"`,
+  which is what `Graph.compile` writes for it.
 - Pictures go over in 8 bits a channel. A value that needs all its bits stays in ComfyUI, as a `Held`.
 - A picture that a node saves during a session has the step's prompt in its metadata, not the workflow
   that `Graph.compile` gives.
@@ -100,8 +107,8 @@ needs a `ComfyConnection`, which neither gives, and using one is a type error. G
 
 ## Tests
 
-`test/session/` runs the library against `FakeBridge`, a fake of the add-on with ComfyUI's cache in
-front of its nodes. The add-on has tests of its own, with and without a real ComfyUI, which its README
+`test/session/` runs the library against `FakeBridge`, a fake of the add-on, with ComfyUI's cache
+(`cachingRunner.ts`) in front of its nodes (`nodes.ts`). The add-on has tests of its own, with and without a real ComfyUI, which its README
 says how to run. `test/session/wire.test.ts` reads answers recorded from the real add-on. Nothing in
 the repo runs the two halves together, so when you change `internal/wire.ts`, `internal/assemble.ts`
 or `bridge/routes.py`, try the library against a ComfyUI that has the add-on.

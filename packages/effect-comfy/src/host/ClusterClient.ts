@@ -26,6 +26,7 @@ import type { Socket } from "effect/socket"
 import * as ComfyClient from "../ComfyClient.ts"
 import type { ComfyRpcs } from "../ComfyRpcs.ts"
 import { type CallError, type Client, erase, flatClient } from "../internal/erasedRpc.ts"
+import { whileOpen } from "../internal/clientClosed.ts"
 import * as InProcess from "../internal/inProcess.ts"
 import {
   httpProtocolLayer,
@@ -106,7 +107,7 @@ const makeClusterLayer = <R>(
 ): Layer.Layer<ClusterClient, never, R> =>
   Layer.effect(
     ClusterClient,
-    Effect.map(RpcClient.make(MultiHostRpcs, { flatten: true }), (client) =>
+    Effect.map(whileOpen(RpcClient.make(MultiHostRpcs, { flatten: true })), (client) =>
       mapFlatClientErrors<
         RpcGroup.Rpcs<typeof MultiHostRpcs>,
         RpcClientError.RpcClientError,
@@ -137,7 +138,7 @@ const makeControlLayer = <R>(
 ): Layer.Layer<ClusterControl, never, R> =>
   Layer.effect(
     ClusterControl,
-    Effect.map(RpcClient.make(HostAllClusterRpcs, { flatten: true }), (client) => {
+    Effect.map(whileOpen(RpcClient.make(HostAllClusterRpcs, { flatten: true })), (client) => {
       const call = erase(client)
       return flatClient<RpcGroup.Rpcs<typeof HostAllClusterRpcs>, RpcClientError.RpcClientError>(
         (tag, payload, options) => {
