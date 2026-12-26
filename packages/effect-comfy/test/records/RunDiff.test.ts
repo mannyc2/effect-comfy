@@ -1,162 +1,225 @@
-/** What `RunDiff.compare` and `RunRecord.timesOf` make of hand-made records. */
-import { assert, layer } from "@effect/vitest"
-import { Array, DateTime, Effect, Layer } from "effect"
-import { RunDiff, RunRecord } from "../../src/records/index.ts"
-import { allRan, at, runOf, workflow } from "./runs.ts"
+/** What `RunDiff.compare` finds in two hand-made records. */
+import { assert, describe, it } from "@effect/vitest"
+import { Array } from "effect"
+import { RunDiff, type RunRecord } from "../../src/records/index.ts"
+import { allRan, at, failed, runOf, workflow } from "./runs.ts"
 
 const compare = (before: RunRecord.RunRecord, after: RunRecord.RunRecord) => RunDiff.compare(before, after, at)
+const first = (more?: Partial<RunRecord.RunRecord>) => runOf(10, allRan, more)
+const second = (more?: Partial<RunRecord.RunRecord>) => runOf(20, allRan, more)
 
-const on = (url: string, bootId?: string) => ({ server: { url, bootId } })
+const guessesOf = ({ ranAgain }: RunDiff.RunDiff) =>
+  Array.map(ranAgain, ({ from, guess, node }) => [node, guess, ...(from ?? [])])
 
-const guessesOf = (before: RunRecord.RunRecord, after: RunRecord.RunRecord) =>
-  Array.map(compare(before, after).ranAgain, ({ from, guess, node }) => [node, guess, ...(from ?? [])])
-
-layer(Layer.empty)("comparing two runs", (it) => {
-  it.effect("says what changed, where the time went, and what probably ran again because of it", () =>
-    Effect.sync(() => {
-      const before = runOf(10, allRan)
-      const after = runOf(
-        20,
-        { "6": 500, "3": 13_000, "8": 400 },
-        { cached: ["4", "1"], workflow: workflow({ steps: 30, text: "~77aa01b2c3d4" }) }
-      )
-      const diff = compare(before, after)
-      assert.deepStrictEqual(diff.workflow?.changed, [
-        { before: "3", after: "3", classType: "KSampler", inputs: [{ input: "steps", before: 20, after: 30 }] },
-        {
-          before: "6",
-          after: "6",
-          classType: "CLIPTextEncode",
-          inputs: [{ input: "text", before: "~3f2a9c01b2c3", after: "~77aa01b2c3d4" }]
-        }
-      ])
-      assert.deepStrictEqual(
-        Array.map(diff.nodes, ({ after: is, before: was, difference }) => [is?.node, was?.did, is?.did, difference]),
-        [
-          ["3", "ran", "ran", 4_000],
-          ["4", "ran", "cached", -4_000],
-          ["1", "ran", "cached", -100],
-          ["6", "ran", "ran", 0],
-          ["8", "ran", "ran", 0]
-        ]
-      )
-      assert.deepStrictEqual(guessesOf(before, after), [
-        ["3", "changed"],
-        ["6", "changed"],
-        ["8", "upstream", "3", "6"]
-      ])
-    })
+describe("two runs of a workflow that was changed", () => {
+  const diff = compare(
+    first(),
+    runOf(
+      20,
+      { "6": 500, "3": 13_000, "8": 400 },
+      {
+        cached: ["4", "1"],
+        workflow: workflow({ steps: 30, text: "~77aa01b2c3d4" })
+      }
+    )
   )
 
-  it.effect("guesses at a lost cache only when the records tell of one", () =>
-    Effect.sync(() => {
-      const before = runOf(10, allRan, on("http://a", "1"))
-      const guessed = (after: RunRecord.RunRecord) =>
-        Array.dedupe(Array.map(guessesOf(before, after), ([, why]) => why))
-      assert.deepStrictEqual(guessed(runOf(20, allRan, on("http://a", "2"))), ["restarted"])
-      assert.deepStrictEqual(guessed(runOf(20, allRan, on("http://b", "2"))), ["otherServer"])
-      assert.deepStrictEqual(guessed(runOf(20, allRan, on("http://a", "1"))), ["unknown"])
-      // A ComfyUI that does not report its boots may have been restarted, or not.
-      assert.deepStrictEqual(guessed(runOf(20, allRan, on("http://a"))), ["unknown"])
-    })
-  )
+  it("tells which inputs changed", () => {
+    assert.deepStrictEqual(diff.workflow?.changed, [
+      { before: "3", after: "3", classType: "KSampler", inputs: [{ input: "steps", before: 20, after: 30 }] },
+      {
+        before: "6",
+        after: "6",
+        classType: "CLIPTextEncode",
+        inputs: [{ input: "text", before: "~3f2a9c01b2c3", after: "~77aa01b2c3d4" }]
+      }
+    ])
+    assert.deepStrictEqual(diff.notCompared, [])
+  })
 
-  it.effect("does not say that a node ran again when the earlier run had no result of it", () =>
-    Effect.sync(() => {
-      const failed = runOf(
-        10,
-        { "4": 4_000, "3": 100 },
-        { outcome: { _tag: "Failed", node: "3", outOfMemory: false, message: "~3f2a9c01b2c3" } }
-      )
-      assert.deepStrictEqual(guessesOf(failed, runOf(20, allRan)), [["4", "unknown"]])
-      // Nor of the earlier of the two, when they are given the wrong way round.
-      assert.deepStrictEqual(guessesOf(runOf(20, allRan), runOf(10, allRan)), [])
-    })
-  )
+  it("tells where the time went, what differs most first", () => {
+    assert.deepStrictEqual(
+      Array.map(diff.nodes, ({ after, before, classType, difference }) => [
+        classType,
+        before?.did,
+        before?.ms,
+        after?.did,
+        after?.ms,
+        difference
+      ]),
+      [
+        ["KSampler", "ran", 9_000, "ran", 13_000, 4_000],
+        ["CheckpointLoaderSimple", "ran", 4_000, "cached", 0, -4_000],
+        ["LoadImage", "ran", 100, "cached", 0, -100],
+        ["CLIPTextEncode", "ran", 500, "ran", 500, 0],
+        ["VAEDecode", "ran", 400, "ran", 400, 0]
+      ]
+    )
+    assert.deepStrictEqual([diff.times.before.total, diff.times.after.total], [15_000, 14_900])
+  })
 
-  it.effect("does not call a text changed whose marks were made with another key", () =>
-    Effect.sync(() => {
-      const after = runOf(20, allRan, { key: "77aa01b2", workflow: workflow({ steps: 30, text: "~77aa01b2c3d4" }) })
-      const diff = compare(runOf(10, allRan), after)
-      assert.deepStrictEqual(
-        Array.map(diff.workflow?.changed ?? [], (change) => change.after),
-        ["3"]
-      )
-      assert.deepStrictEqual(diff.notCompared, [
-        { node: "1", classType: "LoadImage", input: "image" },
-        { node: "6", classType: "CLIPTextEncode", input: "text" }
-      ])
-    })
-  )
-
-  it.effect("compares the times of runs whose workflow is not known", () =>
-    Effect.sync(() => {
-      const diff = compare(runOf(10, allRan, { workflow: undefined }), runOf(20, allRan))
-      assert.isUndefined(diff.workflow)
-      assert.deepStrictEqual([diff.nodes, diff.ranAgain], [[], []])
-      assert.strictEqual(diff.times.before.total, 15_000)
-    })
-  )
+  it("guesses that a node ran again for its own change, or for one it reads from", () => {
+    // The decoder reads from the text through the sampler.
+    assert.deepStrictEqual(guessesOf(diff), [
+      ["3", "changed"],
+      ["6", "changed"],
+      ["8", "upstream", "3", "6"]
+    ])
+  })
 })
 
-layer(Layer.empty)("where the time of a run went", (it) => {
-  it.effect("counts the time in which no node ran, with nodes that run at once counted once", () =>
-    Effect.sync(() => {
-      const record = runOf(
-        10,
-        {},
-        {
-          turns: [
-            { node: "1", start: 1_500, end: 4_000 },
-            { node: "2", start: 2_000, end: 3_000 },
-            { node: "3", start: 3_500, end: 6_000 }
-          ],
-          ended: 7_000
-        }
-      )
-      assert.deepStrictEqual(RunRecord.timesOf(record, at), {
-        total: 7_000,
-        preparing: 200,
-        waiting: 800,
-        running: 6_000,
-        outsideNodes: 1_500
-      })
-    })
-  )
+describe("the nodes of two runs", () => {
+  it("are paired by what they are, and one that only one of the workflows has stands alone", () => {
+    const { "8": decode, ...rest } = workflow()
+    const upscale = { class_type: "ImageUpscale", inputs: { image: ["1", 0] } }
+    const diff = compare(
+      first({ workflow: { ...rest, "8": decode ?? upscale } }),
+      runOf(20, { ...allRan, "8": 700 }, { workflow: { ...rest, "8": upscale } })
+    )
+    assert.deepStrictEqual(
+      Array.map(Array.take(diff.nodes, 2), ({ after, before, classType, difference }) => [
+        classType,
+        before?.node,
+        after?.node,
+        difference
+      ]),
+      [
+        ["ImageUpscale", undefined, "8", 700],
+        ["VAEDecode", "8", undefined, -400]
+      ]
+    )
+    // It is new, so it did not run again.
+    assert.notInclude(
+      Array.map(diff.ranAgain, ({ node }) => node),
+      "8"
+    )
+  })
 
-  it.effect("goes on while the run does, and stops where a lost one was last heard of", () =>
-    Effect.sync(() => {
-      const record = runOf(
-        10,
-        {},
-        {
-          ended: undefined,
-          outcome: undefined,
-          writtenAt: DateTime.add(at, { seconds: 10 }),
-          nodes: { "3": { ms: 0, turns: 1, since: 2_000 } }
-        }
-      )
-      assert.deepInclude(RunRecord.timesOf(record, DateTime.add(at, { seconds: 12 })), {
-        total: 12_000,
-        outsideNodes: 1_000
-      })
-      assert.deepInclude(RunRecord.timesOf(record, DateTime.add(at, { hours: 1 })), {
-        total: 10_000,
-        outsideNodes: 1_000
-      })
-    })
-  )
+  it("have the time to their first step and their speed, and what a run did not get to is none", () => {
+    const sampled = { ms: 9_000, turns: 1, steps: 20, firstStepMs: 5_000, timedSteps: 19, timedMs: 2_000 }
+    const { nodes } = compare(first({ nodes: { "3": sampled } }), second({ nodes: {}, outcome: failed }))
+    assert.deepStrictEqual(nodes, [
+      {
+        classType: "KSampler",
+        before: { node: "3", did: "ran", ms: 9_000, firstStepMs: 5_000, stepsPerSecond: 9.5 },
+        after: { node: "3", did: "none", ms: 0 },
+        difference: -9_000
+      }
+    ])
+  })
+})
 
-  it.effect("is all before the queue, for a run that never was in it", () =>
-    Effect.sync(() => {
-      const record = runOf(10, {}, { queued: undefined, running: undefined, ended: 300 })
-      assert.deepStrictEqual(RunRecord.timesOf(record, at), {
-        total: 300,
-        preparing: 300,
-        waiting: undefined,
-        running: undefined,
-        outsideNodes: undefined
+describe("a node that ran again though nothing changed", () => {
+  const a = "http://a"
+
+  it.each<readonly [guess: RunDiff.Guess, before: RunRecord.Server, after: RunRecord.Server]>([
+    ["restarted", { url: a, bootId: "1" }, { url: a, bootId: "2" }],
+    ["otherServer", { url: a, bootId: "1" }, { url: "http://b", bootId: "2" }],
+    ["otherServer", { url: a, backend: "gpu-1" }, { url: a, backend: "gpu-2" }],
+    ["unknown", { url: a, bootId: "1" }, { url: a, bootId: "1" }],
+    // A new version of PyTorch is no other server.
+    ["unknown", { url: a, pytorch: "2.8" }, { url: a, pytorch: "2.9" }],
+    // A ComfyUI that does not report its boots may have been restarted, or not.
+    ["unknown", { url: a, bootId: "1" }, { url: a }],
+    ["unknown", {}, {}]
+  ])("is guessed to have, for %s, from %j to %j", (guess, before, after) => {
+    const { ranAgain } = compare(first({ server: before }), second({ server: after }))
+    assert.deepStrictEqual(Array.dedupe(Array.map(ranAgain, (again) => again.guess)), [guess])
+    assert.lengthOf(ranAgain, 5)
+  })
+
+  it.each<readonly [name: string, before: RunRecord.RunRecord, again: ReadonlyArray<string>]>([
+    ["had each result", first(), ["1", "3", "4", "6", "8"]],
+    ["had them from the cache", runOf(10, {}, { cached: ["1", "4"] }), ["1", "4"]],
+    ["failed in one", runOf(10, { "4": 4_000, "3": 100 }, { outcome: failed }), ["4"]],
+    [
+      "was lost in one",
+      first({
+        ended: undefined,
+        outcome: undefined,
+        nodes: { "4": { ms: 4_000, turns: 1 }, "3": { ms: 0, turns: 1, since: 5_000 } }
+      }),
+      ["4"]
+    ]
+  ])("is one that the earlier run had a result of, when that %s", (_, before, again) => {
+    assert.deepStrictEqual(
+      Array.map(compare(before, second()).ranAgain, ({ node }) => node),
+      again
+    )
+  })
+
+  it("is not told of runs given the wrong way round", () => {
+    assert.deepStrictEqual(compare(second(), first()).ranAgain, [])
+  })
+})
+
+describe("the ComfyUIs of two runs", () => {
+  const server = {
+    url: "http://a",
+    backend: "gpu-1",
+    comfyui: "0.48.0",
+    pytorch: "2.8",
+    python: "3.13",
+    os: "linux",
+    devices: [{ name: "cuda:0", vramTotal: 24 }],
+    bootId: "1"
+  }
+
+  it("differ in what is not the same, but in no more than that", () => {
+    const { server: changes } = compare(
+      first({ server }),
+      second({
+        server: { ...server, comfyui: "0.50.0", devices: [...server.devices, { name: "cuda:1", vramTotal: 24 }] }
       })
-    })
-  )
+    )
+    assert.deepStrictEqual(changes, [
+      { what: "comfyui", before: "0.48.0", after: "0.50.0" },
+      { what: "devices", before: "cuda:0", after: "cuda:0, cuda:1" }
+    ])
+  })
+
+  it("differ in everything that only one of the records tells", () => {
+    assert.deepStrictEqual(compare(first(), second({ server })).server, [
+      { what: "url", before: undefined, after: "http://a" },
+      { what: "backend", before: undefined, after: "gpu-1" },
+      { what: "comfyui", before: undefined, after: "0.48.0" },
+      { what: "pytorch", before: undefined, after: "2.8" },
+      { what: "python", before: undefined, after: "3.13" },
+      { what: "os", before: undefined, after: "linux" },
+      { what: "devices", before: undefined, after: "cuda:0" }
+    ])
+  })
+})
+
+// The class of a group node is hidden too, and says as little as a text.
+const withGroup = (mark: string, steps: number, text: string) => ({
+  ...workflow({ steps, text }),
+  "9": { class_type: mark, inputs: { images: ["8", 0] } }
+})
+
+describe("records that do not tell all", () => {
+  it("of folders with two keys are compared but for their hidden texts, which it lists", () => {
+    const diff = compare(
+      first({ workflow: withGroup("~00000000000b", 20, "~3f2a9c01b2c3") }),
+      second({ key: "77aa01b2", workflow: withGroup("~77aa01b2c3d5", 30, "~77aa01b2c3d4") })
+    )
+    assert.deepStrictEqual(
+      Array.map(diff.workflow?.changed ?? [], ({ after, inputs }) => [after, Array.map(inputs, ({ input }) => input)]),
+      [["3", ["steps"]]]
+    )
+    assert.deepStrictEqual([diff.workflow?.added, diff.workflow?.removed], [[], []])
+    assert.deepStrictEqual(diff.notCompared, [
+      { node: "1", classType: "LoadImage", input: "image" },
+      { node: "6", classType: "CLIPTextEncode", input: "text" }
+    ])
+  })
+
+  it.each<readonly [which: string, before: RunRecord.RunRecord, after: RunRecord.RunRecord]>([
+    ["earlier", first({ workflow: undefined }), second()],
+    ["later", first(), second({ workflow: undefined })]
+  ])("have only their times compared when the %s has no workflow", (_, before, after) => {
+    const { nodes, notCompared, ranAgain, times, workflow: changes } = compare(before, after)
+    assert.deepStrictEqual([changes, nodes, notCompared, ranAgain], [undefined, [], [], []])
+    assert.deepStrictEqual([times.before.total, times.after.total], [15_000, 15_000])
+  })
 })

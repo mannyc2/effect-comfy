@@ -6,12 +6,14 @@ import type { ComfySchema } from "../../src/index.ts"
 import { RunRecord, RunRecorder, RunRecords } from "../../src/records/index.ts"
 
 /** An empty folder, and the records in it. */
-export const Folder = Layer.unwrap(
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    return RunRecords.layerWith({ directory: yield* fs.makeTempDirectoryScoped() })
-  })
-).pipe(Layer.provideMerge(NodeServices.layer))
+export const folderThatKeeps = (keep?: RunRecords.Keep) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      return RunRecords.layerWith({ directory: yield* fs.makeTempDirectoryScoped(), keep })
+    })
+  ).pipe(Layer.provideMerge(NodeServices.layer))
+export const Folder = folderThatKeeps()
 
 /** Runs `effect` in what `layer` builds anew, for a test that needs more than one of a kind. */
 export const provideNew = <A, E, R, Provided, LayerError, Needed>(
@@ -26,27 +28,55 @@ export const provideNew = <A, E, R, Provided, LayerError, Needed>(
   )
 
 /**
- * An environment of these variables alone, for `RunRecords.layer`. The test's
+ * `RunRecords.layer` in an environment of these variables alone. The test's
  * own would lead to the records of whoever runs the tests.
  */
-export const environment = (variables: Record<string, string>) => ConfigProvider.fromUnknown(variables)
+export const layerIn = (variables: Readonly<Record<string, string>>) =>
+  RunRecords.layer.pipe(
+    Layer.provide([NodeServices.layer, ConfigProvider.layer(ConfigProvider.fromUnknown(variables))])
+  )
 
 /** The folder's path. */
-export const directory = Effect.flatMap(RunRecords.RunRecords, (records) =>
-  Effect.fromOption(records.directory, () => "no folder" as const)
-).pipe(Effect.orDie)
+export const directory = Effect.flatMap(RunRecords.RunRecords, (records) => Effect.fromOption(records.directory)).pipe(
+  Effect.orDie
+)
 
-/** The text of every file in the folder but the key's. */
-export const texts = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem
-  const path = yield* Path.Path
-  const at = yield* directory
-  const files = Array.filter(yield* fs.readDirectory(at), (file) => file !== "run-records.key")
-  return yield* Effect.forEach(files, (file) => fs.readFileString(path.join(at, file)))
+/** The path of a file in the folder. */
+export const pathOf = (name: string) =>
+  Effect.gen(function* () {
+    return (yield* Path.Path).join(yield* directory, name)
+  })
+
+/** The names of the files in the folder. */
+export const files = Effect.gen(function* () {
+  return yield* (yield* FileSystem.FileSystem).readDirectory(yield* directory)
 })
+
+export const readFile = (name: string) =>
+  Effect.gen(function* () {
+    return yield* (yield* FileSystem.FileSystem).readFileString(yield* pathOf(name))
+  })
+
+export const writeFile = (name: string, text: string) =>
+  Effect.gen(function* () {
+    yield* (yield* FileSystem.FileSystem).writeFileString(yield* pathOf(name), text)
+  })
+
+export const keyFile = "run-records.key"
+
+/** The text of every record in the folder. */
+export const texts = Effect.flatMap(files, (names) =>
+  Effect.forEach(
+    Array.filter(names, (name) => name !== keyFile),
+    (name) => readFile(name)
+  )
+)
 
 /** How the run of a finished record ended. */
 export const endOf = (record: RunRecord.RunRecord): RunRecord.Status => RunRecord.statusOf(record, record.writtenAt)
+
+/** The record of the run that started last. */
+export const newest = Effect.flatMap(RunRecords.RunRecords, (records) => records.find("last"))
 
 /** Runs `events` to their end, however they end, and reads the record they left. */
 export const recordOf = <E, R>(
@@ -57,7 +87,7 @@ export const recordOf = <E, R>(
     // The order of the records is that of when they started.
     yield* TestClock.adjust("1 second")
     yield* Effect.exit(Stream.runDrain(RunRecorder.record(events, options)))
-    return yield* (yield* RunRecords.RunRecords).find("last")
+    return yield* newest
   })
 
 // The disk takes real time, whatever the test's clock says.
@@ -69,7 +99,7 @@ export const asTimePasses = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Ef
 
 /** The newest record, once it is as `isReady` says. */
 export const recordWhen = (isReady: (record: RunRecord.RunRecord) => boolean) =>
-  Effect.flatMap(RunRecords.RunRecords, (records) => records.find("last")).pipe(
+  newest.pipe(
     Effect.filterOrFail(
       (record) => isReady(record),
       () => "not yet" as const

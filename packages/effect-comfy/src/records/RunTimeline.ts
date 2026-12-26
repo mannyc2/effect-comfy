@@ -9,7 +9,7 @@
  *
  * @since 0.0.7
  */
-import { Array, DateTime, Option, Order, Record, Schema } from "effect"
+import { Array, DateTime, Option, Order, Predicate, Record, Schema } from "effect"
 import { lastedMs, type RunRecord, statusOf, stepsPerSecond, type Turn } from "./RunRecord.ts"
 
 /**
@@ -93,6 +93,20 @@ const named = (name: "process_name" | "thread_name", tid: number, value: string)
   args: { name: value }
 })
 
+// A record has the steps of all a node's turns together, so a slice of one with
+// several shows only how fast they were.
+const stepsOf = (nodes: RunRecord["nodes"], id: string) =>
+  Option.match(Record.get(nodes, id), {
+    onNone: () => ({}),
+    onSome: (run) =>
+      Record.filter({ steps: run.turns === 1 ? run.steps : undefined, stepsPerSecond: stepsPerSecond(run) }, (value) =>
+        Predicate.isNotUndefined(value)
+      )
+  })
+
+const inputsOf = (workflow: NonNullable<RunRecord["workflow"]>, id: string) =>
+  Option.match(Record.get(workflow, id), { onNone: () => ({}), onSome: ({ inputs }) => ({ inputs }) })
+
 /**
  * The timeline of a run, as far as it had got at `now`.
  *
@@ -164,14 +178,8 @@ export const trace = (record: RunRecord, now: DateTime.DateTime): Trace => {
         )
       ),
       ...Array.map(turns, ([track, { end, isFinished, node, start }]) => {
-        const run = Option.getOrUndefined(Record.get(nodes, node))
-        const rate = run === undefined ? undefined : stepsPerSecond(run)
-        return slice(`${classOf(node)}${isFinished ? "" : ", not finished"}`, runTrack + 1 + track, [start, end], {
-          node,
-          ...(run?.steps === undefined ? {} : { steps: run.steps }),
-          ...(rate === undefined ? {} : { stepsPerSecond: rate }),
-          ...Option.match(Record.get(workflow, node), { onNone: () => ({}), onSome: ({ inputs }) => ({ inputs }) })
-        })
+        const args = { node, ...stepsOf(nodes, node), ...inputsOf(workflow, node) }
+        return slice(`${classOf(node)}${isFinished ? "" : ", not finished"}`, runTrack + 1 + track, [start, end], args)
       }),
       ...(Array.isReadonlyArrayNonEmpty(cached) && running !== undefined
         ? [
