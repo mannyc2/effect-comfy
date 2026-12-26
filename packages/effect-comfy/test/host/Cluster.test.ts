@@ -6,10 +6,11 @@ import { assert, layer } from "@effect/vitest"
 import { Array, Effect, Option, Record, Stream } from "effect"
 import { CircuitBreaker } from "effect/persistence"
 import { TestClock } from "effect/testing"
-import { ComfyError, ComfySchema } from "../../src/index.ts"
-import { HostSchema } from "../../src/host/index.ts"
+import { ComfyError, ComfyEvents, ComfySchema } from "../../src/index.ts"
+import { ClusterRpcs, HostSchema } from "../../src/host/index.ts"
 import { PoolError, PoolSchema } from "../../src/pool/index.ts"
 import { openPoolHost } from "../hosts.ts"
+import { listen } from "../listen.ts"
 import { answers, down, only, up } from "../network.ts"
 import { gpu0, gpu1, nameOf, openPool, Platform } from "../pools.ts"
 import { follow, workflow } from "../runs.ts"
@@ -38,6 +39,21 @@ const prompt = (promptId: ComfySchema.PromptId, classType: string) => ({ workflo
 // The queue's entries without the numbers that ComfyUI gives them.
 const placesIn = (entries: ReadonlyArray<HostSchema.ClusterQueueEntry>) =>
   Array.map(entries, ({ backendId, promptId, state }) => `${backendId} ${state} ${promptId}`)
+
+const overviews = {
+  "the queues": ({ control }: Pool) => control("GetClusterQueue"),
+  "the histories": ({ control }: Pool) => control("GetClusterHistory", {}),
+  "one backend's history": ({ control }: Pool) => control("GetClusterHistory", { backendId: gpu1 })
+}
+
+const whatOf = (event: ComfyEvents.ServerEvent) =>
+  ComfyEvents.ServerEvent.guards.Preview(event)
+    ? "a preview"
+    : ComfyEvents.ServerEvent.guards.Status(event)
+      ? "a queue"
+      : ComfyEvents.ServerEvent.guards.ExecutionSuccess(event)
+        ? "the end"
+        : "another"
 
 /** A network through which ComfyUI's statistics are `body`. */
 const stats = (body: unknown, status?: number) => ({ ...up, http: only("/api/system_stats", answers(body, status)) })
@@ -117,6 +133,56 @@ layer(Platform)("ClusterControl", (test) => {
         Array.map(entries, ({ backendId, entry }) => `${backendId} ${entry.promptId}`)
       )
       assert.sameMembers(yield* newest, [`gpu-0 ${idOf(2)}`, `gpu-1 ${idOf(4)}`])
+      const ofGpu0 = (asked: { readonly promptId?: ComfySchema.PromptId; readonly maxItems?: number }) =>
+        Effect.map(control("GetClusterHistory", { backendId: gpu0, ...asked }), (entries) =>
+          Array.map(entries, ({ entry }) => entry.promptId)
+        )
+      assert.deepStrictEqual(yield* ofGpu0({ maxItems: 1 }), [idOf(2)])
+      assert.deepStrictEqual(yield* ofGpu0({ promptId: idOf(1) }), [idOf(1)])
+    }).pipe(Effect.scoped)
+  )
+
+  test.effect.each<readonly [name: keyof typeof overviews, promptId: ComfySchema.PromptId]>([
+    ["the queues", pending],
+    ["the histories", finished],
+    ["one backend's history", finished]
+  ])("remembers where the prompts are that %s told it of, and asks no other backend for them", ([name, promptId]) =>
+    Effect.gen(function* () {
+      const pool = yield* openPool([{}, {}])
+      const { control, on, reach } = pool
+      yield* on(gpu1, ({ Run }) => Stream.runDrain(Run(prompt(finished, "KSampler"))))
+      yield* on(gpu1, ({ QueuePrompt }) => QueuePrompt(prompt(running, "Busy")))
+      yield* on(gpu1, ({ QueuePrompt }) => QueuePrompt(prompt(pending, "KSampler")))
+      yield* overviews[name](pool)
+      yield* on(gpu1, ({ CancelQueued }) => CancelQueued({ promptIds: [pending] }))
+      yield* on(gpu1, ({ DeleteHistory }) => DeleteHistory({ promptIds: [finished] }))
+      yield* reach(gpu0, down)
+      // Of a prompt it knew nothing of, it could not say that it is gone.
+      assert.instanceOf(yield* Effect.flip(control("LocatePrompt", { promptId })), ComfyError.PromptNotFound)
+    }).pipe(Effect.scoped)
+  )
+
+  test.effect.each(["DrainBackend", "UndrainBackend", "ResetCircuit"] as const)(
+    "wakes what shows the backends after a %s",
+    (call) =>
+      Effect.gen(function* () {
+        const { backends, control } = yield* openPool([{}])
+        const { woken } = yield* listen(backends.reactivity, [ClusterRpcs.ReactivityKeys.backends])
+        yield* control(call, { backendId: gpu0 })
+        assert.deepStrictEqual(yield* woken, { [ClusterRpcs.ReactivityKeys.backends]: 1 })
+      }).pipe(Effect.scoped)
+  )
+
+  test.effect.each([true, false])("shows the previews of every backend when asked to: %s", (previews) =>
+    Effect.gen(function* () {
+      const { control, on } = yield* openPool([{}, {}])
+      const { seen, until } = yield* follow(
+        Stream.map(control("ClusterEvents", { previews }), ({ backendId, event }) => `${backendId} ${whatOf(event)}`)
+      )
+      yield* until("gpu-1 a queue")
+      yield* on(gpu1, ({ QueuePrompt }) => QueuePrompt(prompt(finished, "KSampler")))
+      yield* until("gpu-1 the end")
+      assert.strictEqual(Array.contains(yield* seen, "gpu-1 a preview"), previews)
     }).pipe(Effect.scoped)
   )
 

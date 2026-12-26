@@ -34,6 +34,7 @@ layer(Platform)("A file asked of a host of several ComfyUIs", (test) => {
     ["at the address of one that lacks it", "/backends/gpu-0/images/one.png?type=input", undefined, 404],
     ["that none of them has", "/images/none.png?type=input", undefined, 404],
     ["of a backend it doesn't have", "/images/one.png?type=input&backend=gpu-9", undefined, 404],
+    ["of a backend with a name that none can have", "/images/one.png?type=input&backend=%20", undefined, 404],
     ["at the address of a backend it doesn't have", "/backends/gpu-9/images/one.png?type=input", undefined, 404]
   ])("%s", ([, path, named, answer]) =>
     Effect.gen(function* () {
@@ -61,6 +62,21 @@ layer(Platform)("A file asked of a host of several ComfyUIs", (test) => {
       assert.strictEqual((yield* send("GET", image, login)).status, 502)
       yield* pool.until(gpu1, ({ circuit }) => circuit === "Open")
       assert.strictEqual((yield* send("GET", image, login)).status, 503)
+      // One it doesn't have is never given up: it isn't there.
+      const absent = Effect.map(send("GET", `/backends/gpu-9/images/one.png`, login), ({ status }) => status)
+      assert.deepStrictEqual(yield* Effect.all([absent, absent]), [404, 404])
+    }).pipe(Effect.scoped)
+  )
+
+  test.effect.each<readonly [backendRoutes: `/${string}` | false, own: number, usual: number]>([
+    ["/gpus", 200, 404],
+    [false, 404, 404]
+  ])("is at a backend's own address where the host puts those: %s", ([backendRoutes, own, usual]) =>
+    Effect.gen(function* () {
+      const { send } = yield* openPoolHost(yield* openPool([{}]), { backendRoutes })
+      const image = `gpu-0/images/${FakeComfy.outputImage.filename}`
+      assert.strictEqual((yield* send("GET", `/gpus/${image}`, login)).status, own)
+      assert.strictEqual((yield* send("GET", `/backends/${image}`, login)).status, usual)
     }).pipe(Effect.scoped)
   )
 

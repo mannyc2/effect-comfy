@@ -1,12 +1,23 @@
 /** What a host of several ComfyUIs tells those who run it, without a login: its probes and its metrics. */
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, Metric, String } from "effect"
+import { Array, Effect, Layer, Metric, String } from "effect"
 import { CircuitBreaker } from "effect/persistence"
 import { HostObservability } from "../../src/host/index.ts"
+import { FakeComfy } from "../../src/testing/index.ts"
 import { openPoolHost } from "../hosts.ts"
-import { down } from "../network.ts"
+import { answers, down, only, up } from "../network.ts"
 import { gpu0, gpu1, openPool, Platform } from "../pools.ts"
 import { workflow } from "../runs.ts"
+
+const processor = {
+  name: "cpu",
+  type: "cpu",
+  index: null,
+  vram_total: 64e9,
+  vram_free: 48e9,
+  torch_vram_total: 64e9,
+  torch_vram_free: 48e9
+}
 
 const isDrained = 'comfy_backend_healthy{backend="gpu-1"} 0'
 
@@ -95,6 +106,11 @@ layer(Platform)("The metrics of a host of several ComfyUIs", (test) => {
           'comfy_host_health_transitions_total{backend="gpu-1",from="Unknown",to="Healthy"} 1',
           'comfy_host_health_transitions_total{backend="gpu-1",from="Healthy",to="Draining"} 1'
         ])
+        // The program's own hooks still hear of it.
+        assert.deepStrictEqual(yield* pool.healthChanges, [
+          [gpu1, "Unknown", "Healthy"],
+          [gpu1, "Healthy", "Draining"]
+        ])
         yield* pool.dynamic.deregister(gpu1)
         const left = yield* linesOf("gpu-1", (lines) => !Array.contains(lines, isDrained))
         assert.isTrue(Array.every(left, (line) => String.startsWith(line, "comfy_host_")))
@@ -103,5 +119,21 @@ layer(Platform)("The metrics of a host of several ComfyUIs", (test) => {
       const gauges = Array.filter(yield* Metric.snapshot, ({ id }) => String.startsWith(id, "comfy_backend_"))
       assert.deepStrictEqual(gauges, [])
     }).pipe(Effect.provideService(Metric.MetricRegistry, new Map()))
+  )
+
+  test.effect("say nothing more of a graphics card's memory once a backend has none", () =>
+    Effect.gen(function* () {
+      const pool = yield* openPool([{}])
+      yield* Layer.build(HostObservability.layerBackendMetrics.pipe(Layer.provide(Layer.succeedContext(pool.context))))
+      const isTold = Effect.map(Metric.snapshot, (all) =>
+        Array.some(all, ({ id }) => id === HostObservability.metrics.backendVramFreeBytes.id)
+      )
+      yield* pool.backends.probe(gpu0)
+      assert.isTrue(yield* Effect.repeat(isTold, { until: (told) => told }))
+      const onProcessor = { ...FakeComfy.systemStats, devices: [processor] }
+      yield* pool.reach(gpu0, { ...up, http: only("/api/system_stats", answers(onProcessor)) })
+      yield* pool.backends.probe(gpu0)
+      assert.isFalse(yield* Effect.repeat(isTold, { until: (told) => !told }))
+    }).pipe(Effect.scoped, Effect.provideService(Metric.MetricRegistry, new Map()))
   )
 })

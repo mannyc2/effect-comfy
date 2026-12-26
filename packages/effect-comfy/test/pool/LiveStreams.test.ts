@@ -147,6 +147,8 @@ layer(Platform)("A pool's live streams", (test) => {
       yield* queues.until("gpu-1 running")
       yield* opened.fakes[1]!.release
       yield* queues.until("")
+      const told = yield* queues.seen
+      assert.deepStrictEqual(told, Array.dedupeAdjacent(told))
     })
   )
 })
