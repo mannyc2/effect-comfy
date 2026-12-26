@@ -2,7 +2,7 @@
  * The inputs a node of an API-format workflow has: those its class declares,
  * and those its dynamic inputs expand into for the values the node holds.
  */
-import { Array, Option, Order, Predicate, Record, String } from "effect"
+import { Array, Option, Record, String } from "effect"
 import * as GroupRow from "../../internal/groupRow.ts"
 import * as NodeSpec from "../NodeSpec.ts"
 import * as EditorInputs from "../../internal/editorInputs.ts"
@@ -11,12 +11,26 @@ type Inputs = Readonly<Record<string, unknown>>
 
 export const isDynamicCombo = (slot: NodeSpec.InputSlot): boolean => NodeSpec.InputSpec.guards.DynamicCombo(slot.spec)
 
-// How many rows a DynamicGroup has, by the names of the node's inputs: the
-// editor does not send the count. `NodeSpec` adds those up to its `min`.
-const rowCount = (group: string, inputs: Inputs): number => {
-  const rows = Array.getSomes(Array.map(Record.keys(inputs), (name) => GroupRow.read(group, name)))
-  const given = Option.filter(Record.get(inputs, group), (count) => Predicate.isNumber(count))
-  return Array.max([Option.getOrElse(given, () => 0), ...Array.map(rows, ({ row }) => row + 1)], Order.Number)
+const rowsOf = (group: string, names: ReadonlyArray<string>): ReadonlyArray<number> =>
+  Array.dedupe(Array.getSomes(Array.map(names, (name) => Option.map(GroupRow.read(group, name), ({ row }) => row))))
+
+// The inputs of the rows a DynamicGroup has: those the node gives an input of,
+// which may leave gaps (`loras.0` and `loras.2`), and the first of the others
+// while they are fewer than `min`, since ComfyUI then refuses the node.
+const groupInputs = (slot: NodeSpec.InputSlot, min: number, inputs: Inputs): ReadonlyArray<NodeSpec.InputSlot> => {
+  const given = rowsOf(slot.name, Record.keys(inputs))
+  const slots = NodeSpec.expandedInputs(slot, Math.max(0, ...given) + 1)
+  const others = Array.difference(
+    rowsOf(
+      slot.name,
+      Array.map(slots, ({ name }) => name)
+    ),
+    given
+  )
+  const rows = [...given, ...Array.take(others, min - given.length)]
+  return Array.filter(slots, ({ name }) =>
+    Option.exists(GroupRow.read(slot.name, name), ({ row }) => Array.contains(rows, row))
+  )
 }
 
 // The inputs `slot` expands into for this node. An Autogrow's copies count
@@ -24,10 +38,10 @@ const rowCount = (group: string, inputs: Inputs): number => {
 // offers the copies the workflow uses rather than all a hundred it could.
 const expanded = (slot: NodeSpec.InputSlot, inputs: Inputs): ReadonlyArray<NodeSpec.InputSlot> => {
   const { guards } = NodeSpec.InputSpec
-  const value = guards.DynamicGroup(slot.spec)
-    ? rowCount(slot.name, inputs)
-    : Option.getOrUndefined(Record.get(inputs, slot.name))
-  const slots = NodeSpec.expandedInputs(slot, value)
+  if (guards.DynamicGroup(slot.spec)) {
+    return groupInputs(slot, slot.spec.min, inputs)
+  }
+  const slots = NodeSpec.expandedInputs(slot, Option.getOrUndefined(Record.get(inputs, slot.name)))
   return guards.Autogrow(slot.spec)
     ? Array.filter(slots, (copy) => copy.required || Record.has(inputs, copy.name))
     : slots
