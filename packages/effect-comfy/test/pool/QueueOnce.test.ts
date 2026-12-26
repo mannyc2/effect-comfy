@@ -3,7 +3,7 @@
  * know what became of it: a pool never has it made twice.
  */
 import { assert, layer } from "@effect/vitest"
-import { Context, Effect, Layer, Option, Record, Stream } from "effect"
+import { Array, Context, Effect, Layer, Option, Record, Stream } from "effect"
 import { CircuitBreaker } from "effect/persistence"
 import { TestClock } from "effect/testing"
 import { ComfyConnection, ComfyError, ComfySchema } from "../../src/index.ts"
@@ -11,7 +11,7 @@ import { ComfyBackends, ComfyPool, PoolError, PoolRouting, PoolSchema, PromptDir
 import { Samples } from "../../src/testing/index.ts"
 import { defectOf } from "../defects.ts"
 import { answers, down, first, lost, only, up } from "../network.ts"
-import { gpu0, gpu1, openPool, Platform } from "../pools.ts"
+import { gpu0, gpu1, gpu2, openPool, Platform } from "../pools.ts"
 import { queuedOn } from "../uploads.ts"
 
 type Client = ComfyPool.PoolClient["Service"]
@@ -57,6 +57,22 @@ layer(Platform)("A prompt with an id of its own", (test) => {
       yield* Effect.forEach(clients, (client) => sends[call](client), { concurrency: 3 })
       yield* Effect.forEach(clients, (client) => sends[call](client))
       assert.deepStrictEqual(yield* queuedOn(opened), [0, 1])
+    })
+  )
+
+  test.effect("is queued once among many that are sent at once, and holds no place afterwards", () =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([{}, {}, {}])
+      const ids = Array.makeBy(5, (n) => ComfySchema.PromptId.make(`00000000-0000-4000-8000-00000000000${n}`))
+      yield* Effect.forEach(
+        Array.flatten(Array.replicate(ids, 4)),
+        (id) => opened.pool("QueuePrompt", { workflow: Samples.txt2img, promptId: id }),
+        { concurrency: 20 }
+      )
+      const queued = Array.flatten(yield* Effect.forEach(opened.fakes, (fake) => fake.posted("/prompt")))
+      assert.lengthOf(queued, ids.length)
+      // Until the pool has read the queue, it counts what it sent there itself.
+      yield* Effect.forEach([gpu0, gpu1, gpu2], (id) => opened.until(id, ({ inFlight }) => inFlight === 0))
     })
   )
 

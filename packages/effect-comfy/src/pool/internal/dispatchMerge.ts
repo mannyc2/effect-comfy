@@ -39,6 +39,20 @@ export const isPreQueueFailure = (error: unknown): boolean =>
   Predicate.isTagged(error, "ConversionFailed") ||
   Predicate.isTagged(error, "WorkflowNotFound")
 
+/** `items` without those that have the key of an earlier one. */
+export const dedupeByKey = <A>(items: ReadonlyArray<A>, keyOf: (item: A) => string): ReadonlyArray<A> => {
+  let seen = HashSet.empty<string>()
+  const out: Array<A> = []
+  for (const item of items) {
+    const key = keyOf(item)
+    if (!HashSet.has(seen, key)) {
+      seen = HashSet.add(seen, key)
+      out.push(item)
+    }
+  }
+  return out
+}
+
 const galleryKey = (entry: GalleryEntry): string =>
   GalleryEntry.match(entry, {
     Builtin: ({ name }) => `b\0${name}`,
@@ -47,16 +61,11 @@ const galleryKey = (entry: GalleryEntry): string =>
 
 const byGalleryKey: Order.Order<GalleryEntry> = Order.mapInput(String.Order, (entry) => galleryKey(entry))
 
-export const dedupeGallery = (entries: ReadonlyArray<GalleryEntry>): ReadonlyArray<GalleryEntry> => {
-  let seen = HashMap.empty<string, GalleryEntry>()
-  for (const entry of entries) {
-    const key = galleryKey(entry)
-    if (!HashMap.has(seen, key)) {
-      seen = HashMap.set(seen, key, entry)
-    }
-  }
-  return Array.sort(Array.fromIterable(HashMap.values(seen)), byGalleryKey)
-}
+export const dedupeGallery = (entries: ReadonlyArray<GalleryEntry>): ReadonlyArray<GalleryEntry> =>
+  Array.sort(
+    dedupeByKey(entries, (entry) => galleryKey(entry)),
+    byGalleryKey
+  )
 
 export const byNodeSummaryName: Order.Order<NodeSummary> = Order.mapInput(String.Order, (node) => node.name)
 
@@ -78,19 +87,6 @@ export const orderJobs = (sortBy: JobSortBy | undefined, sortOrder: SortOrder | 
     Order.mapInput(String.Order, (job) => job.id)
   )
   return sortOrder === "asc" ? asc : Order.flip(asc)
-}
-
-export const dedupeByKey = <A>(items: ReadonlyArray<A>, keyOf: (item: A) => string): ReadonlyArray<A> => {
-  let seen = HashSet.empty<string>()
-  const out: Array<A> = []
-  for (const item of items) {
-    const key = keyOf(item)
-    if (!HashSet.has(seen, key)) {
-      seen = HashSet.add(seen, key)
-      out.push(item)
-    }
-  }
-  return out
 }
 
 // What `GET /api/assets` sorts by. ComfyUI's SQLite puts a missing value first.
@@ -185,57 +181,27 @@ export const mergeQueueMap = (map: HashMap.HashMap<BackendId, Queue>): Queue =>
   mergeQueues(Array.map(Array.sort(Array.fromIterable(HashMap.entries(map)), byBackendIdEntry), ([, queue]) => queue))
 
 /**
- * Merges history from multiple backends without starving earlier backends when
- * `maxItems` is set: round-robins from the tail (newest) of each backend and
- * reverses back to oldest-first order.
+ * The histories of several backends, each oldest first, as one: each prompt
+ * once, and with `maxItems` the newest of each backend before the second newest
+ * of any, so that a busy one doesn't take the place of the others.
  */
 export const mergeHistoryFair = <T>(
   perBackend: ReadonlyArray<ReadonlyArray<T>>,
   promptIdOf: (item: T) => PromptId,
   maxItems?: number
 ): ReadonlyArray<T> => {
-  let seen = HashSet.empty<PromptId>()
   if (maxItems === undefined) {
-    const ordered: Array<T> = []
-    for (const entries of perBackend) {
-      for (const entry of entries) {
-        const pid = promptIdOf(entry)
-        if (!HashSet.has(seen, pid)) {
-          seen = HashSet.add(seen, pid)
-          ordered.push(entry)
-        }
-      }
-    }
-    return ordered
+    return dedupeByKey(Array.flatten(perBackend), (entry) => promptIdOf(entry))
   }
-  if (maxItems <= 0) {
-    return []
-  }
-  const buckets = Array.map(perBackend, (entries) => ({ entries, cursor: entries.length - 1 }))
-  const picked: Array<T> = []
-  let progressed = true
-  while (picked.length < maxItems && progressed) {
-    progressed = false
-    for (const bucket of buckets) {
-      while (bucket.cursor >= 0) {
-        const entry = Array.get(bucket.entries, bucket.cursor)
-        bucket.cursor -= 1
-        if (Option.isSome(entry)) {
-          const pid = promptIdOf(entry.value)
-          if (!HashSet.has(seen, pid)) {
-            seen = HashSet.add(seen, pid)
-            picked.push(entry.value)
-            progressed = true
-            break
-          }
-        }
-      }
-      if (picked.length >= maxItems) {
-        break
-      }
-    }
-  }
-  return Array.reverse(picked)
+  const byAge = Array.sort(
+    Array.flatMap(perBackend, (entries) => Array.map(Array.reverse(entries), (entry, age) => ({ entry, age }))),
+    Order.mapInput(Order.Number, ({ age }: { readonly age: number }) => age)
+  )
+  const newest = dedupeByKey(
+    Array.map(byAge, ({ entry }) => entry),
+    (entry) => promptIdOf(entry)
+  )
+  return Array.reverse(Array.take(newest, maxItems))
 }
 
 // `x-comfy-affinity` wins over `derivedAffinity`, a key the pool worked out

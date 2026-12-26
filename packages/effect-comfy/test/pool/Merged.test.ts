@@ -100,6 +100,14 @@ layer(Platform)("What a pool's backends did and have to do", (test) => {
   )
 })
 
+const replaces = (newClass: string, ...inputs: ReadonlyArray<string>) => ({
+  new_node_id: newClass,
+  input_mapping: Array.map(inputs, (input) => ({ new_id: input, old_id: input }))
+})
+
+const replaced = (all: ComfySchema.NodeReplacements) =>
+  Record.map(all, (into) => Array.map(into, ({ inputs, newClass }) => `${newClass} ${inputs.length}`))
+
 layer(Platform)("What a pool's backends have", (test) => {
   test.effect("is what any of them has, each thing once", () =>
     Effect.gen(function* () {
@@ -133,6 +141,19 @@ layer(Platform)("What a pool's backends have", (test) => {
       assert.include(names, "SaveImage")
       assert.deepStrictEqual(names, Array.dedupe(names))
       assert.strictEqual(found.total, names.length)
+    })
+  )
+
+  test.effect("is what each replaces its node classes with, every new class once", () =>
+    Effect.gen(function* () {
+      const { pool } = yield* openPool([
+        { fake: { nodeReplacements: { Batch: [replaces("BatchImages", "a", "b")], Old: [replaces("New")] } } },
+        { fake: { nodeReplacements: { Batch: [replaces("BatchImages", "a"), replaces("Fancy", "a")] } } }
+      ])
+      const replacements = pool("GetNodeReplacements")
+      assert.deepStrictEqual(replaced(yield* replacements), { Batch: ["BatchImages 2", "Fancy 1"], Old: ["New 0"] })
+      const second = PoolRouting.withBackend(replacements, gpu1)
+      assert.deepStrictEqual(replaced(yield* second), { Batch: ["BatchImages 1", "Fancy 1"] })
     })
   )
 
