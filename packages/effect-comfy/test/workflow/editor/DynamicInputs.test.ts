@@ -5,7 +5,8 @@
  */
 import { assert, describe, it } from "@effect/vitest"
 import { Array, Effect, Record, String } from "effect"
-import { classOf, type Inputs, type Node, sent, type Shown, shown, socket, widget, workflowOf } from "./graphs.ts"
+import { classOf, type Inputs } from "../../classes.ts"
+import { type Node, sent, type Shown, shown, socket, widget, workflowOf } from "./graphs.ts"
 
 const seed = ["INT", { default: 0, min: 0, max: 1000, control_after_generate: true }]
 const style = [["x", "y"], { control_after_generate: true }]

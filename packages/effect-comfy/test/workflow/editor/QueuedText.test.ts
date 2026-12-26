@@ -2,7 +2,8 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { EditorWorkflow } from "../../../src/workflow/index.ts"
-import { classOf, problemsOf, samples, sent, workflowOf } from "./graphs.ts"
+import { classOf } from "../../classes.ts"
+import { problemsOf, samples, sent, workflowOf } from "./graphs.ts"
 
 const { Problem } = EditorWorkflow
 

@@ -438,6 +438,14 @@ describe("EditorWorkflow.fromApi", () => {
     })
   )
 
+  it.effect("saves a number given as text as that number, unless it is too large to be exact", () =>
+    Effect.gen(function* () {
+      const inputs = { width: "768", height: " 512 ", batch_size: "18446744073709551615" }
+      const latent = nodeOf(yield* fromApi({ "1": { class_type: "EmptyLatentImage", inputs } }), 1)
+      assert.deepStrictEqual(latent.widgets_values, [768, 512, "18446744073709551615"])
+    })
+  )
+
   it.effect("saves a value for the control that stays of the option a DynamicCombo starts with", () =>
     Effect.gen(function* () {
       const seed = ["INT", { default: 0, min: 0, max: 1000000, control_after_generate: true }]

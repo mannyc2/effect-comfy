@@ -3,6 +3,7 @@ import { Array, Effect, Equal, Graph, HashSet, Option, Order, Predicate, Record,
 import type { ApiNode } from "../../ApiWorkflow.ts"
 import * as ApiGraph from "../../../internal/apiGraph.ts"
 import * as NodeSpec from "../../NodeSpec.ts"
+import { restoredValue } from "../restoredValue.ts"
 import { drawnIn, filled, hasNoSocket, Sends } from "./drawnWidgets.ts"
 import { orProblems } from "./flatGraph.ts"
 import { type EditorWorkflow, type InputSlot, type Link, type Node, type NodeId } from "./model.ts"
@@ -260,7 +261,7 @@ const draftNode = (
           onNone: () => null,
           onSome: (input) => {
             if (Option.isSome(value)) {
-              return heldFor(input, value.value)
+              return heldFor(input, restoredValue(input, value.value))
             }
             // Left out, it holds its default, written so that the editor sends
             // that: it rewrites some text when it queues.

@@ -3,7 +3,21 @@
  * planted bug before it was trusted; the bug is named beside it.
  */
 import { assert, describe, it, layer } from "@effect/vitest"
-import { Arbitrary, Array, Effect, Exit, Match, Option, Order, Record, Result, Schema, Stream, String } from "effect"
+import {
+  Arbitrary,
+  Array,
+  Effect,
+  Exit,
+  Match,
+  Option,
+  Order,
+  Predicate,
+  Record,
+  Result,
+  Schema,
+  Stream,
+  String
+} from "effect"
 import { ComfyEvents, ComfyRpcs, ComfySchema } from "../src/index.ts"
 import { NodeCodegen } from "../src/graph/index.ts"
 import { EditorWorkflow, NodeSpec, Template } from "../src/workflow/index.ts"
@@ -508,6 +522,7 @@ const ApiNodeList = Schema.Array(
         ]),
         Schema.Union([
           Schema.String,
+          Schema.Literals(["20", " 0.5"]),
           Schema.Finite,
           Schema.Boolean,
           Schema.Tuple([apiId, Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 3 }))])
@@ -521,6 +536,11 @@ const ApiNodeList = Schema.Array(
 const PromptText = Schema.Array(Schema.Literals(["a", " ", "{", "}", "|", "/", "*", "\\", "\n"])).check(
   Schema.isMaxLength(12)
 )
+
+// What `toApi` gives back for a value: the editor makes a number of a text in a
+// number's widget, as ComfyUI does of the text when it runs.
+const givenBack = (value: unknown, back: unknown): unknown =>
+  Predicate.isString(value) && Predicate.isNumber(back) ? Number(value) : value
 
 describe("EditorWorkflow.fromApi", () => {
   // Planted bug: a value for an input that is only a socket was dropped, so toApi sent the workflow without it.
@@ -546,8 +566,11 @@ describe("EditorWorkflow.fromApi", () => {
             id === "x" ? `${Array.reduce(kept, 0, (last, each) => Math.max(last, Number(each))) + 1}` : id
           for (const [id, node] of Record.toEntries(workflow)) {
             for (const [input, value] of Record.toEntries(node.inputs)) {
-              const sent = Record.get(api, renamed(id)).pipe(Option.flatMap((back) => Record.get(back.inputs, input)))
-              assert.deepStrictEqual(sent, Option.some(isLink(value) ? [renamed(value[0]), value[1]] : value))
+              const sent = Record.get(api, renamed(id)).pipe(
+                Option.flatMap((back) => Record.get(back.inputs, input)),
+                Option.getOrUndefined
+              )
+              assert.deepStrictEqual(sent, isLink(value) ? [renamed(value[0]), value[1]] : givenBack(value, sent))
             }
           }
           assert.deepStrictEqual(yield* EditorWorkflow.fromApi(api, specs), exit.value)

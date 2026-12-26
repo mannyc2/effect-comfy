@@ -18,7 +18,10 @@
  * - a link input takes only outputs of its types (`IMAGE,MASK` takes either,
  *   `*` takes any), and a node with one output can be passed as that output;
  * - a value input takes its type (`number`, `string`, `boolean`, or one of a
- *   fixed choice list) or an output of that type;
+ *   fixed choice list) or an output of that type, and of others when the class
+ *   says so (`links`);
+ * - an input of a type that ComfyUI's editor has a widget of its own for
+ *   (`widget`: a color, a curve) takes any JSON, or an output of that type;
  * - ComfyUI's V3 dynamic inputs take what they expand into, checked the same
  *   way: an Autogrow (`autogrow`) a list of what its template takes, a
  *   DynamicCombo (`dynamicCombo`) one of its options with the inputs that
@@ -1970,6 +1973,7 @@ const optionSchema = (branches: Branches): Schema.Top =>
  * - `string` and `boolean`: text, or `true` or `false`.
  * - `combo`: one of its choices; `file`: any text, as the server's files
  *   change. With `multiselect`, a list of them.
+ * - `widget`: any JSON, as ComfyUI does not say what its values look like.
  * - `dynamicCombo`: one of its options, as `add` takes it: the key alone
  *   when the values the option adds can all be left out, or an object of
  *   that key holding them.
@@ -2181,17 +2185,18 @@ const classOf = (nodeClass: Node): Validation.Class => ({
  *
  * What the classes leave out is not checked: a `file()` input's choices are
  * the server's, so any name passes (`ComfyPreflight` checks them against the
- * server), and whether a class is an output node or a combo takes several
- * choices is not in them, so a workflow with no output node passes, and so
- * does a list of choices for any combo. It is stricter than ComfyUI in a few
- * places: it checks every node, where ComfyUI checks the nodes its output
- * nodes read from and queues a workflow when one of those passes; it takes
- * only a value of an input's own kind, where ComfyUI converts one with
- * Python's `int`, `float`, `str` or `bool` (and so cuts `2.5` to `2`); and it
- * checks a DynamicCombo's key, which ComfyUI does not. An input
- * `comfy codegen` wrote as one of its types (`FLOAT,INT` shown as `FLOAT`)
- * takes links of that type only. Like ComfyUI, it does not check a value
- * given to an input that takes links, nor a name the class does not declare.
+ * server), and whether a class is an output node is not in them, nor, for one
+ * `comfy codegen` wrote before 0.0.12, whether a combo takes several choices,
+ * so a workflow with no output node passes, and so does a list for a combo that
+ * does not say. It is stricter than ComfyUI in a few places: it checks every
+ * node, where ComfyUI checks the nodes its output nodes read from and queues a
+ * workflow when one of those passes; it takes only a value of an input's own
+ * kind, where ComfyUI converts one with Python's `int`, `float`, `str` or
+ * `bool` (and so cuts `2.5` to `2`); it checks a DynamicCombo's key, which
+ * ComfyUI does not; and a class written before 0.0.12 does not say that an
+ * input shown as a `FLOAT` takes an `INT` link too. Like ComfyUI, it does not
+ * check a value given to an input that takes links, nor a name the class does
+ * not declare.
  *
  * **Example** (Finding a value past its maximum and a missing link)
  *

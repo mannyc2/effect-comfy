@@ -2,18 +2,8 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Array, Effect, Option, Record } from "effect"
 import { EditorWorkflow, NodeSpec } from "../../../src/workflow/index.ts"
-import {
-  classOf,
-  type Node,
-  outside,
-  samples,
-  type Shown,
-  shown,
-  socket,
-  subgraph,
-  widget,
-  workflowOf
-} from "./graphs.ts"
+import { classOf } from "../../classes.ts"
+import { type Node, outside, samples, type Shown, shown, socket, subgraph, widget, workflowOf } from "./graphs.ts"
 
 const widgetsOf = Effect.fnUntraced(function* (
   workflow: unknown,

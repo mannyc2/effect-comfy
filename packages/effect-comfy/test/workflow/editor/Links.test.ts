@@ -5,9 +5,9 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Array, Effect, Record } from "effect"
 import { EditorWorkflow } from "../../../src/workflow/index.ts"
+import { classOf } from "../../classes.ts"
 import {
   bypassed,
-  classOf,
   type From,
   muted,
   type Node,

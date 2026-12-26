@@ -872,17 +872,31 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
     }).pipe(Effect.scoped)
   )
 
-  it.effect("codegen makes --out's folder, and refuses --classes that name none", () =>
+  it.effect("codegen makes --out's folder", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const { file } = yield* writeFiles({})
       const out = file("generated/comfy/nodes.ts")
-      const error = yield* Effect.flip(comfy(["codegen", "--out", out, "--classes", " ,"]))
-      assert.instanceOf(error, RpcCli.ProcedureFailed)
-      assert.deepStrictEqual(yield* stderrLines, ["--classes and --from-workflows name no node class"])
-      assert.isFalse(yield* fs.exists(out))
       yield* comfy(["codegen", "--out", out, "--classes", "KSampler"])
       assert.isTrue(yield* fs.exists(out))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect.each<readonly [args: ReadonlyArray<string>, reason: string]>([
+    [["--classes", " ,"], "--classes and --from-workflows name no node class"],
+    [["--module", "comfy_extra"], "--module comfy_extra: none of the 9 node classes is in it"],
+    [
+      ["--module", "nodes", "--module", "node", "--module", "comfyui-kjnodes"],
+      "--module node, comfyui-kjnodes: none of the 9 node classes is in it"
+    ]
+  ])("codegen %j names no class, so it fails and leaves the file alone", ([args, reason]) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const { file } = yield* writeFiles({ "nodes.ts": "kept" })
+      const error = yield* Effect.flip(comfy(["codegen", "--out", file("nodes.ts"), ...args]))
+      assert.instanceOf(error, RpcCli.ProcedureFailed)
+      assert.deepStrictEqual(yield* stderrLines, [reason])
+      assert.strictEqual(yield* fs.readFileString(file("nodes.ts")), "kept")
     }).pipe(Effect.scoped)
   )
 

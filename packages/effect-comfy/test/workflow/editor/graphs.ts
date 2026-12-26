@@ -137,34 +137,6 @@ export const samples = Schema.decodeUnknownEffect(NodeSpec.ObjectInfo)(objectInf
   Effect.orDie
 )
 
-/** Inputs as `/object_info` declares them. */
-export type Inputs = Readonly<Record<string, unknown>>
-
-/** What else a class can declare. */
-export interface Declared {
-  readonly optional?: Inputs
-  readonly output?: ReadonlyArray<string>
-  /** Whether it saves or shows a result, which a template needs. */
-  readonly output_node?: true
-  /** `custom_nodes.*` for a node pack's: ComfyUI's own classes have their widgets from the editor alone. */
-  readonly python_module?: string
-}
-
-/** The class of a node pack. */
-export const pack: Declared = { python_module: "custom_nodes.example" }
-
-/** A class with these required inputs. */
-export const classOf = (classType: string, required: Inputs, { optional = {}, output = [], ...rest }: Declared = {}) =>
-  Schema.decodeEffect(NodeSpec.NodeDefinition)({
-    ...rest,
-    name: classType,
-    output,
-    input: { required, optional }
-  }).pipe(
-    Effect.map((definition) => NodeSpec.fromDefinition(classType, definition)),
-    Effect.orDie
-  )
-
 type Specs = Readonly<Record<string, NodeSpec.NodeSpec>>
 
 /** What each node sends, by its id, once the editor queues the workflow. */
