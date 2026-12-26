@@ -56,7 +56,7 @@ layer(Env, { buildPerTest: true })("REST procedures", (it) => {
       assert.strictEqual(nodes.KSampler?.category, "sampling")
       assert.deepStrictEqual(nodes.KSampler?.output, ["LATENT"])
       assert.deepStrictEqual(Record.keys(yield* comfy("GetObjectInfo", { nodeClass: "KSampler" })), ["KSampler"])
-      assert.deepStrictEqual(yield* comfy("ListModelFolders"), ["checkpoints", "loras", "vae"])
+      assert.deepStrictEqual(yield* comfy("ListModelFolders"), ["checkpoints", "embeddings", "loras", "vae"])
       assert.strictEqual((yield* comfy("ListModels", { folder: "checkpoints" })).length, 2)
       const missing = yield* comfy("ListModels", { folder: "nope" }).pipe(Effect.flip)
       assert.instanceOf(missing, ComfyError.ComfyRequestError)

@@ -2,6 +2,7 @@
 import { Context, type Effect, type Record, type Stream } from "effect"
 import type * as ComfySchema from "../../ComfySchema.ts"
 import type * as ApiWorkflow from "../../workflow/ApiWorkflow.ts"
+import type { gallery } from "./fixtures.ts"
 import { type Outcome, type StoredFile } from "./outcome.ts"
 
 /**
@@ -99,6 +100,22 @@ export interface Options {
    * whose `prompt` is not an object, every prompt is `Default`.
    */
   readonly onPrompt?: ((prompt: Prompt) => Effect.Effect<Outcome, never, Fake>) | undefined
+}
+
+/**
+ * What the dry run tells the fake besides, whose ComfyUI is one it knows only
+ * by what the server said of itself.
+ */
+export interface FakeOptions extends Options {
+  /** The user's saved workflows as it starts, by path, in place of `savedWorkflows`. */
+  readonly workflows?: Readonly<Record<string, unknown>> | undefined
+  /** Its templates, in place of `gallery`. */
+  readonly templates?: typeof gallery | undefined
+  /**
+   * Whether a loader's file that no `GET /object_info` lists is taken as
+   * there: one in a folder of the input folder, or in another of ComfyUI's.
+   */
+  readonly trustsUnlisted?: boolean | undefined
 }
 
 /**

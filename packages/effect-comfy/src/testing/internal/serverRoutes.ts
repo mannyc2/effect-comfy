@@ -3,7 +3,7 @@ import { Array, Effect, Layer, Option, Record, Ref, String } from "effect"
 import { HttpRouter } from "effect/http"
 import { empty, json, queryParam } from "./answers.ts"
 import { gallery, nodeReplacements, systemStats } from "./fixtures.ts"
-import { legacyFolders, metadataByFolder, models, nodeClasses } from "./nodeClasses.ts"
+import { embeddings, legacyFolders, metadataByFolder, models, nodeClasses } from "./nodeClasses.ts"
 import { FakeState, features } from "./state.ts"
 
 /** What ComfyUI has under `/api` too. */
@@ -82,27 +82,41 @@ export const ServerRoutes = Layer.mergeAll(
       return listed && Option.isSome(metadata) ? json(metadata.value) : empty(404)
     })
   ),
-  HttpRouter.add("GET", "/embeddings", json(["easynegative"]))
+  HttpRouter.add(
+    "GET",
+    "/embeddings",
+    Effect.map(embeddings, (names) => json(names))
+  )
 )
+
+const templates = Effect.map(FakeState, ({ options }) => options.templates ?? gallery)
+
+// A template's workflow, by its path in the gallery.
+const templateAt = (path: string) =>
+  Effect.map(templates, ({ workflows }) =>
+    Option.match(Record.get(workflows, path), { onNone: () => json({}, 404), onSome: (workflow) => json(workflow) })
+  )
 
 /** The template gallery: its static files, and those of custom nodes. */
 export const TemplateRoutes = Layer.mergeAll(
-  HttpRouter.add("GET", "/templates/index.json", json(gallery.index)),
+  HttpRouter.add(
+    "GET",
+    "/templates/index.json",
+    Effect.map(templates, ({ index }) => json(index))
+  ),
   HttpRouter.add(
     "GET",
     "/templates/:file",
-    Effect.map(HttpRouter.params, ({ file = "" }) => {
-      const workflow = Record.get(gallery.workflows, file)
-      return Option.match(workflow, { onNone: () => json({}, 404), onSome: (body) => json(body) })
-    })
+    Effect.flatMap(HttpRouter.params, ({ file = "" }) => templateAt(file))
   ),
-  HttpRouter.add("GET", "/api/workflow_templates", json(gallery.custom)),
+  HttpRouter.add(
+    "GET",
+    "/api/workflow_templates",
+    Effect.map(templates, ({ custom }) => json(custom))
+  ),
   HttpRouter.add(
     "GET",
     "/api/workflow_templates/:module/:file",
-    Effect.map(HttpRouter.params, ({ file = "", module = "" }) => {
-      const workflow = Record.get(gallery.workflows, `${module}/${file}`)
-      return Option.match(workflow, { onNone: () => json({}, 404), onSome: (body) => json(body) })
-    })
+    Effect.flatMap(HttpRouter.params, ({ file = "", module = "" }) => templateAt(`${module}/${file}`))
   )
 )

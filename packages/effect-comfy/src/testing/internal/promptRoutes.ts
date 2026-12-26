@@ -6,7 +6,7 @@ import * as Wire from "../../internal/wire.ts"
 import * as Python from "./python.ts"
 import { replaceNodes } from "../../internal/replaceNodes.ts"
 import { decodeJson, empty, json, queryParam, serverError } from "./answers.ts"
-import { checkFiles } from "./fileCheck.ts"
+import { checkFiles, existsAnnotated, isUnlisted } from "./fileCheck.ts"
 import { nodeReplacements } from "./fixtures.ts"
 import { statusFrame } from "./frames.ts"
 import { gotPrompt, writeLog } from "./log.ts"
@@ -127,7 +127,11 @@ export const PromptRoutes = Layer.mergeAll(
         )
       )
       const stored = yield* Ref.get(state.images)
-      const files = Option.map(workflow, (each) => checkFiles(classes, stored, each, body.partial_execution_targets))
+      const isThere = (file: string) =>
+        existsAnnotated(stored, file) || (state.options.trustsUnlisted === true && isUnlisted(file))
+      const files = Option.map(workflow, (each) =>
+        checkFiles(classes, (file) => isThere(file), each, body.partial_execution_targets)
+      )
       const outcome = yield* Option.match(
         Option.all([workflow, files, Option.fromUndefinedOr(state.options.onPrompt)]),
         {

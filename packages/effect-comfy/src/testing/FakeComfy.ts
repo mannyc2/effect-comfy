@@ -101,9 +101,10 @@
  *
  * Unless `Options` give others, its node classes are those of
  * `Samples.objectInfo`, and its model folders are `checkpoints`, which holds
- * the checkpoints `CheckpointLoaderSimple` offers, and `loras` and `vae`,
- * which are empty. `GET /view_metadata/{folder}` serves `modelMetadata` for
- * those files.
+ * the checkpoints `CheckpointLoaderSimple` offers, `embeddings`, which holds
+ * one, and `loras` and `vae`, which are empty. `GET /view_metadata/{folder}`
+ * serves `modelMetadata` for those files, and `GET /embeddings` lists the
+ * `embeddings` without their extensions.
  *
  * It also keeps the user's saved workflows (starting with `savedWorkflows`),
  * which the user data routes read and write as ComfyUI's do, keeps uploaded
@@ -179,15 +180,15 @@
  */
 import { Effect, Layer } from "effect"
 import { HttpRouter, type HttpServer } from "effect/http"
-import { Reactivity } from "effect/reactivity"
 import { Socket } from "effect/socket"
-import * as ComfyClient from "../ComfyClient.ts"
+import type * as ComfyClient from "../ComfyClient.ts"
 import type * as ComfyConnection from "../ComfyConnection.ts"
 import * as ComfyHost from "../ComfyHost.ts"
-import { Connection, MemoryConnection, baseUrl } from "./internal/connection.ts"
+import { Connection, baseUrl } from "./internal/connection.ts"
 import { type Fake, type Options } from "./internal/fake.ts"
 import { fakeLayer } from "./internal/fakeLayer.ts"
 import { token } from "./internal/fixtures.ts"
+import { apart, memoryClient } from "./internal/memoryClient.ts"
 import { Routes } from "./internal/routes.ts"
 
 export { Fake, type Options, type Post, type Prompt } from "./internal/fake.ts"
@@ -208,14 +209,6 @@ export {
 } from "./internal/fixtures.ts"
 
 export { Outcome, StoredFile } from "./internal/outcome.ts"
-
-// Effect builds a layer once in a program, however many others it is a part
-// of, so two fakes would share their routes and their connection. Each is
-// built apart from every other, and is one fake wherever it is used. Its
-// connection still refreshes the queries of the program, whose `Reactivity`
-// is Effect's own.
-const apart = <A, E, R>(fake: Layer.Layer<A, E, R>) =>
-  Layer.suspend(() => Layer.fresh(fake)).pipe(Layer.provide(Reactivity.layer))
 
 /**
  * The fake ComfyUI and the host, as `layer` serves them, answering as
@@ -346,10 +339,7 @@ export const layer: Layer.Layer<Fake | ComfyConnection.ComfyConnection, never, H
  */
 export const layerClientWith = (
   options: Options
-): Layer.Layer<Fake | ComfyConnection.ComfyConnection | ComfyClient.ComfyClient> =>
-  apart(
-    ComfyClient.layerFromConnection.pipe(Layer.provideMerge(MemoryConnection), Layer.provideMerge(fakeLayer(options)))
-  )
+): Layer.Layer<Fake | ComfyConnection.ComfyConnection | ComfyClient.ComfyClient> => memoryClient(options)
 
 /**
  * A `ComfyClient` of the fake ComfyUI as `layer` serves it, with no server:
