@@ -64,10 +64,11 @@ layer(layerWith({}), { buildPerTest: true })("comfy run", (it) => {
     })
   )
 
-  it.effect("says it no longer once ComfyUI has the prompt, however long that takes", () =>
+  it.effect("says it no longer once ComfyUI has the prompt", () =>
     Effect.gen(function* () {
       const at = yield* folderOf({ "waits.json": { "1": { class_type: "Waits", inputs: {} } } })
-      yield* until("Queued", ["run", at("waits.json")], {}, TestClock.adjust("1 minute"))
+      // Past when it would, and before the client asks ComfyUI anything whose real answer this clock would not wait for.
+      yield* until("Queued", ["run", at("waits.json")], {}, TestClock.adjust("3 seconds"))
       assert.deepStrictEqual((yield* printed).err, [])
     })
   )
