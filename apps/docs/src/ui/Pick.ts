@@ -1,6 +1,6 @@
 /**
- * One of many: as a word in a sentence, as a field of a form, or as all of what
- * it lies on, such as a box of a drawing. What opens under it has a field to
+ * One of many: as a word in a sentence, as a button in a bar, as a field of a
+ * form, or as all of what it lies on, such as a box of a drawing. What opens under it has a field to
  * find the one you mean.
  */
 import { Array, Option, Predicate, Schema, String } from "effect"
@@ -49,7 +49,7 @@ export const Pick = Html.component({
     /** How the chosen one is written, where that isn't its label. */
     shown: Schema.optionalKey(Schema.String),
     options: Schema.Array(PickOption),
-    look: Schema.optional(Schema.Literals(["word", "field", "cover"]))
+    look: Schema.optional(Schema.Literals(["word", "button", "field", "cover"]))
   }),
   model: Schema.Struct({ open: Schema.Boolean, typed: Schema.String }),
   message: Message,

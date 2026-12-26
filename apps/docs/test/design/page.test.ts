@@ -43,7 +43,10 @@ const Question = Html.component({ name: "Question", message: Asked, model: Schem
       asked: {},
       listing: Option.none(),
       version: "0.1.0",
-      onAsk: (_, value) => Asked.Asked({ value })
+      isOpen: true,
+      onOpen: () => Asked.Asked({ value: "" }),
+      onAsk: (_, value) => Asked.Asked({ value }),
+      onReset: Asked.Asked({ value: "" })
     })
 })
 

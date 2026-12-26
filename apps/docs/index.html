@@ -3,13 +3,6 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <script>
-      // What someone chose for this site, before anything is drawn. src/app/Theme.ts keeps it.
-      try {
-        const theme = localStorage.getItem("docs/theme")
-        if (theme === "light" || theme === "dark") document.documentElement.setAttribute("data-scheme", theme)
-      } catch {}
-    </script>
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="preload" href="/fonts/recursive.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="/src/ui/site.css" />

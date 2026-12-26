@@ -57,7 +57,7 @@ const Row = <M>(h: Html.H<M>, each: Listed, isAsked: (token: Token) => boolean) 
 }
 
 export const countOf = (count: number): string =>
-  count === 0 ? "Nothing is all of that." : count === 1 ? "One export" : `${count} exports`
+  count === 0 ? "Nothing matches. Remove a filter or change the text." : count === 1 ? "One export" : `${count} exports`
 
 export const Answers = <M>(
   h: Html.H<M>,
@@ -66,10 +66,9 @@ export const Answers = <M>(
     readonly asked: Asked
     readonly isLong: boolean
     readonly onAll: M
-    readonly onReset: M
   }
 ) => {
-  const { asked, isLong, listing, onAll, onReset } = options
+  const { asked, isLong, listing, onAll } = options
   const all = answersTo(listing, asked)
   const names = Array.flatMap(relations, (relation) => Option.toArray(Option.fromUndefinedOr(asked[relation])))
   const isAsked = ({ to }: Token): boolean =>
@@ -78,12 +77,7 @@ export const Answers = <M>(
     .class("answers")
     .attr("aria-label", "What was found")
     .children(
-      h.div
-        .class("answers-head")
-        .children(
-          h.p(countOf(all.length)),
-          Button(h, { look: "quiet", small: true, onPress: onReset }).children("Start over")
-        ),
+      h.p.class("answers-head").children(countOf(all.length)),
       h.ul.children(Array.map(isLong ? all : all.slice(0, most), (each) => Row(h, each, (to) => isAsked(to)))),
       !isLong &&
         all.length > most &&

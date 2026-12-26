@@ -8,9 +8,13 @@
   margin-left: -0.75rem;
   padding: 0.28rem 0 0.28rem 0.75rem;
   border-radius: var(--radius) 0 0 var(--radius);
-  scroll-margin: calc(var(--top) + 1.5rem) 0 5rem;
+  scroll-margin: calc(var(--over-code, var(--top)) + 1.5rem) 0 5rem;
   cursor: pointer;
   anchor-scope: --line-at;
+}
+/* In sight with the line of its value, which is above it. */
+.statement > .statement-card {
+  scroll-margin: calc(var(--over-code, var(--top)) + 4rem) 0 5rem;
 }
 .statement .line {
   padding-right: 2rem;

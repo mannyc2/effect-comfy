@@ -1,7 +1,7 @@
 /** What a page hears of a run, and what it asks for. */
 import { Schema } from "effect"
 import { ApiWorkflow } from "effect-comfy/workflow"
-import { Recording } from "./Recording.ts"
+import { Moment, Recording } from "./Recording.ts"
 
 /**
  * Whose picture a run gives: the one that the workflow came with, one by the
@@ -58,6 +58,8 @@ export const Plan = Schema.Struct({
   at: Schema.NullOr(Schema.String),
   /** Which nodes run, and how long each takes. */
   recording: Recording,
+  /** Where in that it goes on. What is before it takes no time. A real ComfyUI starts at the start. */
+  from: Moment,
   /** How many times as fast as that it plays. */
   rate: Schema.Finite,
   /** The node that the picture comes out of. */

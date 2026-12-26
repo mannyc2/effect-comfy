@@ -61,23 +61,46 @@
   border-radius: 4px;
   background: var(--raised);
 }
-.follow-tick,
-.follow-stretch {
+.follow-tick {
   position: absolute;
   top: 0;
   bottom: 0;
   left: calc(var(--from) * 100%);
-}
-.follow-tick {
   width: 3px;
   margin-left: -1.5px;
   border-radius: 1.5px;
   background: var(--ink);
 }
-.follow-stretch {
-  width: max(2px, calc(var(--share) * 100% - 1.5px));
+/* The nodes have their names in them, where there is room, and beside the pointer. */
+.follow-track:has(.stretches) {
+  height: 1.75rem;
+}
+.follow .stretches {
+  height: 100%;
+}
+.follow .stretch {
+  top: 0;
+  bottom: 0;
+  container-type: inline-size;
+}
+.follow .stretch::before {
+  inset-block: 0;
   border-radius: 3px;
-  background: color-mix(in oklch, var(--wire) 82%, #1b1b1b);
+}
+.follow .stretch > span {
+  position: relative;
+  overflow: hidden;
+  padding: 0 0.5rem;
+  color: #17181b;
+  font-weight: 650;
+  line-height: 1.75rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@container (min-width: 3.5rem) {
+  .follow .stretch > span {
+    display: block;
+  }
 }
 @media (max-width: 40rem) {
   .follow-demo {

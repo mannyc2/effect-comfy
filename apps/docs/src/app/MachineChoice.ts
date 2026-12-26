@@ -1,4 +1,4 @@
-/** What runs are reckoned for, as a word in a sentence or a field in the settings: a card, or your own ComfyUI. */
+/** What runs are reckoned for, as a word in a sentence or a button in a bar: a card, or your own ComfyUI. */
 import { Array, Schema } from "effect"
 import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
@@ -13,7 +13,7 @@ const yours = "yours"
 
 export const MachineChoice = Html.component({
   name: "MachineChoice",
-  props: Schema.Struct({ look: Schema.Literals(["word", "field"]) }),
+  props: Schema.Struct({ look: Schema.Literals(["word", "button"]) }),
   model: Schema.Null,
   message: Message,
   reads: { machine: Machine }
@@ -40,15 +40,17 @@ export const MachineChoice = Html.component({
       Choice(h, {
         key: "machine",
         props: {
-          name: "What it runs on",
+          name: "Graphics card",
           look,
           value: isOn ? yours : machine.gpu,
           shown: look === "word" ? gpu.called : gpu.name,
+          title: "Graphics card",
+          ...(look === "button" && { icon: "chip" as const }),
           options: [
+            ...Array.map(gpus, ({ id, memory, name }) => ({ value: id, label: name, note: `${memory} GB` })),
             server === null
-              ? { value: yours, label: "Your own ComfyUI" }
-              : { value: yours, label: `Your ${server.card}`, note: `${server.memory} GB` },
-            ...Array.map(gpus, ({ id, memory, name }) => ({ value: id, label: name, note: `${memory} GB` }))
+              ? { value: yours, label: "Connect ComfyUI\u{2026}", isApart: true }
+              : { value: yours, label: `Your ${server.card}`, note: `${server.memory} GB`, isApart: true }
           ]
         },
         onEmit: { Picked: ({ value }) => Message.Picked({ value }) }

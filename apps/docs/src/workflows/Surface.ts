@@ -24,7 +24,7 @@ import { Choice } from "../ui/Choice.ts"
 import { Icon } from "../ui/Icon.ts"
 import { SearchField } from "../ui/SearchField.ts"
 import { Segments } from "../ui/Segments.ts"
-import { Canvas, hrefOf, matches, type Tag } from "./Canvas.ts"
+import { Canvas, hrefOf, matches, type Pointed } from "./Canvas.ts"
 import { answerOf, type By, type Field, fieldOf, frontOf, type Pin, scaleOf, type Timed } from "./field.ts"
 import { Shot } from "./Shot.ts"
 
@@ -72,9 +72,6 @@ const recipeHref = (id: string): string => DocsRoute.Recipe.href({ params: { id 
 
 const about = (seconds: number): string => (seconds < 0.95 ? spoken(seconds) : `about ${spoken(seconds)}`)
 
-const usedOf = ({ opened }: Recipe): string =>
-  opened === 1 ? "Used once" : `Used ${opened.toLocaleString("en")} times`
-
 const Answer = <M>(h: Html.H<M>, { fit, recipe }: Timed) =>
   h.div.class("answer").children(
     h.a
@@ -92,7 +89,6 @@ const Answer = <M>(h: Html.H<M>, { fit, recipe }: Timed) =>
           `Takes ${about(fit.seconds)} and ${Math.round(recipe.cost.memory)} GB of memory.`,
           fit.squeezed && " A part of the model has no room on your card, which slows it down."
         ),
-        recipe.opened > 0 && h.p.class("answer-used").children(`${usedOf(recipe)} in ComfyUI’s template gallery`),
         ButtonLink(h, { href: recipeHref(recipe.id) }).children("Open workflow", Icon(h, "go"))
       )
   )
@@ -105,18 +101,30 @@ const apartOf = (fit: Timed["fit"], than: Timed): string => {
     : `${String.capitalize(spoken(apart))} ${fit.seconds < than.fit.seconds ? "quicker" : "slower"}`
 }
 
+/** What the ones below it are next to it. */
+export const othersName = (
+  others: ReadonlyArray<Pick<Timed["fit"], "seconds">>,
+  than: Pick<Timed["fit"], "seconds">
+): string => {
+  const [quicker, slower] = [
+    Array.some(others, ({ seconds }) => seconds < than.seconds),
+    Array.some(others, ({ seconds }) => seconds > than.seconds)
+  ]
+  return quicker && slower
+    ? "Quicker and slower options"
+    : quicker
+      ? "Quicker options"
+      : slower
+        ? "Slower options"
+        : "Other options"
+}
+
 const Other = <M>(h: Html.H<M>, { fit, recipe }: Timed, than: Timed) =>
   h.li.key(recipe.id).children(
     h.a
       .class("other")
       .attr("href", recipeHref(recipe.id))
-      .children(
-        Shot(h, recipe, { sizes: "56px" }),
-        h.span.children(
-          h.strong(recipe.title),
-          `${apartOf(fit, than)}${recipe.opened > 0 ? `, ${String.uncapitalize(usedOf(recipe))}` : ""}`
-        )
-      )
+      .children(Shot(h, recipe, { sizes: "56px" }), h.span.children(h.strong(recipe.title), apartOf(fit, than)))
   )
 
 /** The last one that someone opened for this task. */
@@ -233,7 +241,7 @@ export const Surface = Html.component({
       Array.findFirst(own, ({ recipe }) => recipe.task === make),
       ({ id }) => Array.findFirst(timed.pins, ({ card }) => card.id === id)
     )
-    const spot = Option.flatMap(Option.fromNullOr(pointed), (id): Option.Option<Tag["spot"]> =>
+    const spot = Option.flatMap(Option.fromNullOr(pointed), (id): Option.Option<Pointed> =>
       Option.orElse(
         Array.findFirst(field.spots, (each) => each.recipe.id === id),
         () =>
@@ -291,7 +299,15 @@ export const Surface = Html.component({
               onSome: (found) => [
                 Answer(h, found),
                 (others.length > 0 || Option.isSome(latest)) &&
-                  h.h2.class("others-name").attr("id", "others").children("Quicker and slower options"),
+                  h.h2
+                    .class("others-name")
+                    .attr("id", "others")
+                    .children(
+                      othersName(
+                        Array.map([...others, ...Option.toArray(latest)], ({ fit }) => fit),
+                        found.fit
+                      )
+                    ),
                 h.ul
                   .class("others")
                   .attr("aria-labelledby", "others")
@@ -349,10 +365,7 @@ export const Surface = Html.component({
             answer: Option.map(answer, ({ recipe }) => recipe.id),
             from: h.props.from,
             memory: gpu.memory,
-            pointed: Option.map(spot, (found) => ({
-              spot: found,
-              note: found.card === undefined && found.recipe.opened > 0 ? usedOf(found.recipe) : ""
-            }))
+            pointed: spot
           })
         ),
       Cable(h, {

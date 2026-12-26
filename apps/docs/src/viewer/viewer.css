@@ -65,62 +65,102 @@
   color: #fff;
 }
 
-/* Where the nodes are: tidy, or as the file has them. */
-.places {
-  position: absolute;
-  left: 0.9rem;
-  top: 0.9rem;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  font-family: Inter, sans-serif;
-  font-size: 0.8125rem;
-  color: var(--canvas-soft);
+/* The graph goes on under the bar, and the camera keeps what it shows above that. */
+.graph-pane {
+  --bar: 5.25rem;
+  container-type: inline-size;
+  grid-template-rows: minmax(0, 1fr);
+  overflow: hidden;
 }
-.places .segments {
-  background: var(--canvas-raised);
-}
-.places p {
-  margin: 0;
-}
-.places-save {
-  background: var(--canvas-raised);
+.graph-pane > .stage {
+  height: calc(100% - var(--bar));
+  overflow: visible;
 }
 
-.lens {
+/* What plays a run, lays the graph out and moves the camera, as on a video. */
+.controls {
   position: absolute;
-  right: 0.9rem;
-  top: 0.9rem;
-  z-index: 2;
+  inset: auto 0 0;
+  z-index: 3;
   display: grid;
-  overflow: hidden;
-  border-radius: var(--radius-small);
-  background: var(--canvas-raised);
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 0.5rem;
+  padding: 2.25rem 0.9rem 0.55rem;
+  background: linear-gradient(transparent, rgb(20 20 21 / 0.82) 2.4rem, rgb(20 20 21 / 0.96));
+  font-family: Inter, sans-serif;
+  font-size: 0.8125rem;
+  color: var(--canvas-ink);
+}
+.controls-end {
+  display: flex;
+  align-items: center;
+  gap: 0.15rem;
+}
+.controls-news {
+  margin: 0 0.5rem 0 0;
+  color: var(--canvas-soft);
+  white-space: nowrap;
+}
+.controls .choice-trigger {
+  padding: 0 0.4rem 0 0.5rem;
+  color: var(--canvas-ink);
+  font-size: inherit;
+  white-space: nowrap;
+}
+.controls .icon-button {
+  color: var(--canvas-ink);
+}
+.controls-zoom {
+  display: flex;
 }
 /* It would lie over the graph, so it is there once a pointer or the keyboard is. */
 @media (hover: hover) {
-  .table:not(:hover, :focus-within) > :is(.lens, .places:not(.is-busy)) {
-    opacity: 0;
+  .graph-pane:not(:hover, :has(.controls :focus-visible), :has(.controls [aria-expanded="true"]))
+    > .controls:not(.is-busy, :has([data-moving])) {
+    background: none;
+    & > .controls-end,
+    & > .strip > :not(.strip-line) {
+      opacity: 0;
+    }
+    & > .strip > .strip-line {
+      opacity: 1;
+    }
   }
 }
+@media (prefers-reduced-motion: no-preference) {
+  .controls > .controls-end,
+  .controls > .strip > * {
+    transition: opacity var(--quick);
+  }
+}
+/* A finger moves the camera by itself. */
 @media (hover: none) {
-  .lens {
+  .controls-zoom {
     display: none;
   }
 }
-.lens > .icon-button {
-  border-radius: 0;
+@container (max-width: 34rem) {
+  .controls .strip-node {
+    display: none;
+  }
 }
-.lens > .icon-button:focus-visible {
-  outline-offset: -3px;
+@container (max-width: 27rem) {
+  .controls {
+    padding-inline: 0.5rem;
+  }
+  .controls-end .choice-value {
+    display: none;
+  }
 }
 
 @media (max-width: 62rem) {
   .viewer {
     grid-template-columns: minmax(0, 1fr);
+    /* The canvas stays above the code, so a line that is gone to stops below it. */
+    --over-code: 46svh;
   }
-  /* The canvas is above the code, and a cable would cross the words between them. */
+  /* A cable would cross the words between them. */
   .viewer > .cable {
     display: none;
   }
@@ -132,9 +172,6 @@
   }
   .sheet {
     padding-right: var(--gutter);
-  }
-  .statement {
-    scroll-margin-top: calc(var(--top) + 46svh + 1rem);
   }
   .statement .line {
     padding-right: 1.4rem;

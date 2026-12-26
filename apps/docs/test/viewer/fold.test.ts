@@ -36,8 +36,6 @@ const written = (letters: number) =>
       `${value}`,
       {
         onPick: () => say("picked"),
-        onPoint: () => say("pointed"),
-        onLeave: say("left"),
         onStepOut: () => say("out"),
         onFold: ({ key }) => set(value === "" ? key : "")
       },

@@ -6,8 +6,6 @@ import { loading } from "./app/Loading.ts"
 import { MarkLeaving } from "./app/Leaving.ts"
 import { RecallMachine } from "./app/Machine.ts"
 import { Prepare } from "./app/Prepare.ts"
-import { Settings } from "./app/Settings.ts"
-import { RecallTheme } from "./app/Theme.ts"
 import { TypeHints } from "./app/TypeHints.ts"
 import { Connect } from "./comfy/Connect.ts"
 import { Drops } from "./open/Drops.ts"
@@ -81,10 +79,7 @@ export const App = Html.component({
   }),
   message: AppMessage
 }).make({
-  init: ($) =>
-    $.set({ route: $.props.route, next: null, from: null })
-      .run(RecallMachine.make().pipe(Command.asNoop))
-      .run(RecallTheme.make().pipe(Command.asNoop)),
+  init: ($) => $.set({ route: $.props.route, next: null, from: null }).run(RecallMachine.make().pipe(Command.asNoop)),
   update: {
     ChangedRoute: ($, { route }) =>
       subjectOf($.model.route) === subjectOf(route)
@@ -140,8 +135,7 @@ export const App = Html.component({
             .class("top-end")
             .children(
               Search(h, { key: "search" }),
-              h.a.class("top-link").attr("href", "https://github.com/mannyc2/effect-comfy").children("GitHub"),
-              Settings(h, { key: "settings" })
+              h.a.class("top-link").attr("href", "https://github.com/mannyc2/effect-comfy").children("GitHub")
             )
         ),
         h.main.attr("id", "main").children(

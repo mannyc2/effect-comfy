@@ -47,7 +47,7 @@ const lookOf = ({ looks, takes }: DrawnNode, picked: ReadonlyArray<Param>) => {
   )
 }
 
-/** What the tool can't reach stays in the background. */
+/** What the tool can't reach stays in the background, but for the node that has the picture. */
 const rest = "rest"
 
 export const sceneOf = (form: Form, picked: ReadonlyArray<Param>, { node: works, steps }: Story): Scene.Scene => {
@@ -77,7 +77,7 @@ export const sceneOf = (form: Form, picked: ReadonlyArray<Param>, { node: works,
       ...mark,
       // Each drawing numbers its marks from the start.
       id: `${node.id}/${Array.join(look.sets, "-")}/${index}`,
-      ...(!isWorking && node.takes.length === 0 && { group: rest })
+      ...(!isWorking && !node.saves && node.takes.length === 0 && { group: rest })
     }))
     const { height, width, x, y } = look.box
     const done =

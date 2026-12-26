@@ -1,8 +1,6 @@
 /** How a workflow is drawn, as someone sets it: names, that the worker turns into what the library takes. */
 import { Schema } from "effect"
-
-export const Arrangement = Schema.Literals(["tidy", "steps", "rows", "cards", "saved"])
-export type Arrangement = typeof Arrangement.Type
+import { Arrangement } from "../data/Doc.ts"
 
 export const LookName = Schema.Literals(["nodes2", "classic", "overview"])
 export type LookName = typeof LookName.Type

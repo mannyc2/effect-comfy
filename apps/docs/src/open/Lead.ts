@@ -1,7 +1,6 @@
 /** What a workflow that someone opened is, what it needs, and what is odd about it. */
 import { Array } from "effect"
 import type { Html } from "effect/ui/html"
-import { MachineChoice } from "../app/MachineChoice.ts"
 import { fitOf } from "../data/Gpus.ts"
 import type { Opened } from "../data/Opened.ts"
 import { spoken } from "../data/Time.ts"
@@ -91,8 +90,7 @@ export const OpenedLead = (h: Html.H<Asked>, bench: Bench) => {
       .class("lead-facts")
       .children(
         needs.length > 0 && ["It needs ", ...listed(needs), ". "],
-        "On ",
-        MachineChoice(h, { key: "machine", props: { look: "word" } }),
+        `On ${gpu.called}`,
         took !== undefined
           ? ` it took ${spoken(took)}. ${memoryOf(cost, gpu)}`
           : like === undefined

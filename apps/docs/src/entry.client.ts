@@ -7,7 +7,6 @@ import { BrowserRouter, HtmlHydrate } from "effect/ui/html"
 import { App } from "./App.ts"
 import * as Machine from "./app/Machine.ts"
 import * as Prepare from "./app/Prepare.ts"
-import * as Theme from "./app/Theme.ts"
 import { Comfys } from "./comfy/Comfys.ts"
 import { GetLacking } from "./comfy/Lacking.ts"
 import * as Reach from "./comfy/Reach.ts"
@@ -47,7 +46,7 @@ const Main = Layer.unwrap(
       Layer.provideMerge(OpenExample.layer, Inbox.layer),
       Layer.provideMerge(Prepare.layer, Opener.layer)
     ).pipe(Layer.provide(Comfys.layer), Layer.provideMerge(PagesHttp), Layer.provide(FetchHttpClient.layer)),
-    Layer.mergeAll(Machine.layer, Theme.layer).pipe(
+    Machine.layer.pipe(
       Layer.provide(Reach.layer),
       Layer.provide(Comfys.layer),
       Layer.provide(FetchHttpClient.layer),

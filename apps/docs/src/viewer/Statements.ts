@@ -6,8 +6,7 @@ import type { Key, Line, Statement as Lines, Token } from "../data/Doc.ts"
 import { Button } from "../ui/Button.ts"
 import { CodeToken, lineOf } from "../ui/Code.ts"
 import { numberName } from "./Scrub.ts"
-import type { Handlers } from "./Stage.ts"
-import type { Found } from "./world.ts"
+import type { Focus, Found } from "./world.ts"
 
 /** Tokens that are the same input's, with what is between them, or tokens of none. */
 interface Run {
@@ -60,7 +59,8 @@ const pressed = <M>(message: M) => [
 
 export type State = "none" | "pointed" | "chosen"
 
-export interface CodeHandlers<M> extends Handlers<M> {
+export interface CodeHandlers<M> {
+  readonly onPick: (focus: Focus) => M
   /** Someone at a value of this node wants to be done with it. */
   readonly onStepOut: (node: string) => M
   /** A long text is to be shown whole, or not any more. */
@@ -111,7 +111,7 @@ export const Statement = <M>(
   error: string | undefined,
   help: View.Outlet | undefined
 ) => {
-  const { onFold, onLeave, onPick, onPoint, onStepOut } = handlers
+  const { onFold, onPick, onStepOut } = handlers
   const lines = Array.take(Array.drop(all, statement.from), statement.to - statement.from + 1)
   const under = lineWith(lines, input)
   const at = over === undefined ? under : lineWith(lines, over)
@@ -130,8 +130,6 @@ export const Statement = <M>(
     .attrs({ "data-statement": node.id, "data-wire": node.type })
     .style({ "--line": `${at}` })
     .on("click", onPick({ node: node.id }))
-    .on("pointerenter", onPoint({ node: node.id }))
-    .on("pointerleave", onLeave)
     .children(
       Array.flatMap(lines, (line, index) => [
         lineOf(h, line)
@@ -157,14 +155,13 @@ export const Statement = <M>(
                   Array.contains(marked, key) && "is-odd"
                 )
                 .attrs({
+                  "data-input": key,
                   "data-number": isNumber(run) ? numberName({ node: node.id, key }) : undefined,
                   // Once a statement is chosen, the keyboard goes through what is in it.
                   ...(state === "chosen" && { role: "button", tabindex: "0", "aria-pressed": `${key === input}` })
                 })
                 .on("click", onPick({ node: node.id, input: key }))
                 .on("keydown", (event) => press(event), { preventDefault: true })
-                .on("pointerenter", onPoint({ node: node.id, input: key }))
-                .on("pointerleave", onPoint({ node: node.id }))
                 .children(content)
             })
           ),
@@ -184,9 +181,8 @@ export const Statement = <M>(
               h.div
                 .key("card")
                 .class("statement-card")
+                .attr("data-input", input)
                 .on("click", () => undefined)
-                .on("pointerenter", onPoint({ node: node.id, input }))
-                .on("pointerleave", onPoint({ node: node.id }))
                 .children(card)
             ]
           : [])

@@ -63,7 +63,6 @@ describe("The stylesheets", () => {
       code: ["app/hints.css", "ui/Code.css"],
       // The drawing of a workflow has one stylesheet for the graph, and one for its lines of code.
       linked: ["viewer/statements.css", "viewer/viewer.css"],
-      statement: ["viewer/statements.css", "viewer/viewer.css"],
       viewer: ["viewer/statements.css", "viewer/viewer.css"],
       // The page about a pack of nodes has the same drawing, at another size.
       sheet: ["tools/nodes/nodes.css", "viewer/viewer.css"],

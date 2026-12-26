@@ -13,7 +13,7 @@
   text-indent: 0;
   color-scheme: inherit;
   max-width: min(26rem, calc(100vw - 2rem));
-  max-height: min(31rem, var(--available-height, 31rem));
+  max-height: min(36rem, var(--available-height, 36rem));
   overflow: auto;
   padding: 0.35rem;
   border: 1px solid var(--edge);

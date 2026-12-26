@@ -3,14 +3,14 @@
  * you switch on has a wire into the workflow, and the agent's next call makes
  * use of it. Until someone asks, it shows the call that the build recorded.
  */
-import { Array, Option, Record, Schema, Predicate } from "effect"
+import { Array, Option, Predicate, Record, Schema } from "effect"
 import { Command, Component, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { Code, type Line, type Token } from "../../data/Doc.ts"
+import { Code, type Line } from "../../data/Doc.ts"
 import { Moving } from "../../diagram/Moving.ts"
 import { FigureView, Views } from "../../home/Views.ts"
+import { Aloud } from "../../ui/Aloud.ts"
 import { Button } from "../../ui/Button.ts"
-import { CodeToken, lineOf } from "../../ui/Code.ts"
 import { OnOff } from "../../ui/OnOff.ts"
 import { Sample } from "../../ui/Sample.ts"
 import { Ways } from "../../ui/Ways.ts"
@@ -18,8 +18,8 @@ import { feeds, rows, sceneOf } from "./draw.ts"
 import { Drawn } from "./Drawn.ts"
 import { RunAgent } from "./RunAgent.ts"
 import { Seen } from "./Seen.ts"
-import { isOver, type Story, storyOf } from "./story.ts"
-import { Param, params, usual, type Values, WishId, wishes, wishOf } from "./wishes.ts"
+import { type Story, storyOf } from "./story.ts"
+import { Param, params, usual, type Values, WishId, wishes } from "./wishes.ts"
 
 const Message = UiSchema.TaggedEnum({
   PickedView: { view: FigureView },
@@ -57,24 +57,13 @@ const codeWith = ({ lines }: Code, picked: ReadonlyArray<Param>): Code => {
   }
 }
 
-const mark = (text: string): Token => ({ text, kind: "p" })
-/** The call as code. */
-const callOf = (tool: string, sent: Values): ReadonlyArray<Line> => {
-  const values = Record.toEntries(sent)
-  return values.length === 0
-    ? [[{ text: tool }, mark("({})")]]
-    : [
-        [{ text: tool }, mark("({")],
-        ...Array.map(values, ([name, value], index): Line => [
-          { text: "  " },
-          { text: name },
-          mark(": "),
-          Predicate.isString(value) ? { text: `"${value}"`, kind: "s" } : { text: `${value}`, kind: "n" },
-          ...(index < values.length - 1 ? [mark(",")] : [])
-        ]),
-        [mark("})")]
-      ]
-}
+/** A value of the call, beside the switch that lets the agent set it. */
+const Sent = <M>(h: Html.H<M>, value: string | number) =>
+  h.span
+    .key("sent")
+    .class("agent-tool-value", Predicate.isString(value) && "is-words")
+    .attr("data-tip", Predicate.isString(value) ? value : undefined)
+    .children(`${value}`)
 
 const statusOf = ({ failure, picture, sent, steps }: Story): string =>
   Option.isSome(failure)
@@ -121,8 +110,6 @@ export const AgentNoDeps = Html.component({
   view: (h, { picked, seen, view, wish: asked }) => {
     const { code, drawn } = h.props
     const story = storyOf(seen)
-    const wish = wishOf(asked)
-    const isDone = isOver(story)
     const sent = Option.getOrElse(story.sent, (): Values => ({}))
     const share = Option.match(story.steps, { onNone: () => 0, onSome: ({ of, step }) => step / of })
     const shape = {
@@ -170,68 +157,24 @@ export const AgentNoDeps = Html.component({
                       // A tool that takes nothing by name would take every input there is.
                       isFixed: isOn && picked.length === 1,
                       onSet: (on) => Message.Set({ param, isOn: on })
-                    })
+                    }),
+                    Option.getOrUndefined(Option.map(Record.get(sent, param), (value) => Sent(h, value)))
                   )
               })
-            )
-        )
-    }
-
-    return h.div.class("agent").children(
-      h.div.class("agent-canvas canvas-scope").children(Array.map(forms, (name) => Board(name))),
-      h.div.class("agent-side").children(
-        Views(h, { value: view, onPick: (each) => Message.PickedView({ view: each }) }),
-        view === "code"
-          ? h.div
-              .key("code")
-              .class("agent-code")
-              .children(Sample(h, { key: "code", props: { code: codeWith(code, picked) } }))
-          : h.div
-              .key("asks")
-              .class("agent-asks")
-              .children(
-                Ways(h, {
-                  key: "wish",
-                  asks: "Ask the agent",
-                  value: asked,
-                  items: Array.map(wishes, ({ asks, id }) => ({ value: id, label: asks })),
-                  onPick: (picks) => Message.Asked({ wish: picks })
-                }),
-                Button(h, { look: "outline", small: true, onPress: Message.ClickedAgain() }).children("Ask again")
-              )
-      ),
-      h.div.class("agent-talk").children(
-        h.div.class("agent-call").children(
-          h.p.class("ways-asks").children("The agent calls your tool"),
-          h.pre
-            .class("code")
-            .children(
-              h.code.children(
-                Array.map(Option.isSome(story.sent) ? callOf("paint", sent) : [], (line) =>
-                  lineOf(h, line).children(Array.map(line, (token) => CodeToken(h, token)))
-                )
-              )
             ),
           h.div
-            .class("agent-progress")
-            .style({ "--done": `${isDone ? 1 : share}` })
-            .children(h.span.class("agent-bar").attr("aria-hidden", "true"), h.p(statusOf(story)))
-        ),
-        h.div.class("agent-answer").children(
-          h.p.class("ways-asks").children("The agent answers"),
-          h.p
-            .attr("role", "status")
-            .children(
-              Option.isSome(story.picture)
-                ? wish.says(sent)
-                : Option.getOrElse(story.failure, () => "It waits for the picture.")
-            ),
-          h.div
-            .class("agent-picture")
-            .style({ "--shape": `${shape.width} / ${shape.height}` })
+            .class("agent-made")
+            .style({
+              "--x": `${form.made.x}`,
+              "--y": `${form.made.y}`,
+              "--width": `${form.made.width}`,
+              "--height": `${form.made.height}`,
+              "--shape": `${shape.width} / ${shape.height}`
+            })
             .children(
               Option.match(story.picture, {
-                onNone: () => null,
+                onNone: () =>
+                  Option.getOrUndefined(Option.map(story.failure, (text) => h.p.class("agent-failure").children(text))),
                 onSome: ({ height, href, width }) =>
                   h.img.attrs({
                     src: href,
@@ -242,7 +185,40 @@ export const AgentNoDeps = Html.component({
               })
             )
         )
+    }
+
+    return h.div.class("agent").children(
+      h.div.class("agent-canvas canvas-scope").children(Array.map(forms, (name) => Board(name))),
+      h.div.class("agent-side").children(
+        Views(h, { value: view, onPick: (each) => Message.PickedView({ view: each }) }),
+        h.div.class("agent-views").children(
+          // The place is as high as all of the code, whatever is in it now.
+          h.div
+            .key("room")
+            .class("agent-code agent-room")
+            .attrs({ inert: "", "aria-hidden": "true" })
+            .children(Sample(h, { key: "room", props: { code: codeWith(code, params) } })),
+          view === "code"
+            ? h.div
+                .key("code")
+                .class("agent-code")
+                .children(Sample(h, { key: "code", props: { code: codeWith(code, picked) } }))
+            : h.div
+                .key("asks")
+                .class("agent-asks")
+                .children(
+                  Ways(h, {
+                    key: "wish",
+                    asks: "Ask the agent",
+                    value: asked,
+                    items: Array.map(wishes, ({ asks, id }) => ({ value: id, label: asks })),
+                    onPick: (picks) => Message.Asked({ wish: picks })
+                  }),
+                  Button(h, { look: "outline", small: true, onPress: Message.ClickedAgain() }).children("Ask again")
+                )
+        )
       ),
+      Aloud(h, statusOf(story)),
       h.p.class("honest").children("Agent lines are scripted. The tool call is real, on a fake ComfyUI.")
     )
   }

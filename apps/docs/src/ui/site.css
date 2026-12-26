@@ -11,6 +11,7 @@
 @import "./AsText.css" layer(ui);
 @import "./Field.css" layer(ui);
 @import "./Popup.css" layer(ui);
+@import "./LayoutArt.css" layer(ui);
 @import "./Choice.css" layer(ui);
 @import "./Segments.css" layer(ui);
 @import "./Cable.css" layer(ui);
@@ -37,7 +38,6 @@
 @import "./Tips.css" layer(ui);
 @import "./Aloud.css" layer(ui);
 @import "../app/app.css" layer(parts);
-@import "../app/settings.css" layer(parts);
 @import "../app/transitions.css" layer(parts);
 @import "../app/hints.css" layer(parts);
 @import "../search/search.css" layer(parts);

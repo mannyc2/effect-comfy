@@ -163,16 +163,6 @@
   place-items: center;
   height: 1.75rem;
 }
-.art-node {
-  fill: currentColor;
-  opacity: 0.62;
-}
-.art-wire {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.25;
-  opacity: 0.8;
-}
 .art-shape {
   fill: color-mix(in srgb, currentColor 20%, transparent);
   stroke: currentColor;

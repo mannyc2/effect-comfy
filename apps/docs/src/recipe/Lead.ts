@@ -1,7 +1,6 @@
 /** What a workflow is, what a run takes on your card, and what to do with it. */
 import { String } from "effect"
 import type { Html } from "effect/ui/html"
-import { MachineChoice } from "../app/MachineChoice.ts"
 import { fitOf } from "../data/Gpus.ts"
 import { spoken } from "../data/Time.ts"
 import { Peek } from "../ui/Peek.ts"
@@ -29,10 +28,9 @@ export const Lead = (h: Html.H<Asked>, bench: Bench) => {
           gallery.by === undefined ? "." : `, by ${gallery.by}.`
         ]
       ),
-    // No `h.p`: a browser ends a paragraph where a `div` begins, and what opens under a choice is one.
+    // No `h.p`: a browser ends a paragraph where a `div` begins, and what opens under a word is one.
     h.div.class("lead-facts").children(
-      "On ",
-      MachineChoice(h, { key: "machine", props: { look: "word" } }),
+      `On ${gpu.called}`,
       took !== undefined
         ? ` it took ${spoken(took)}. `
         : fits

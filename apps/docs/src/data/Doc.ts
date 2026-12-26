@@ -111,6 +111,7 @@ export const Wire = Schema.Struct({
   to: Key,
   type: Schema.String,
   color: Schema.String,
+  /** The line that it is drawn as. A layout can have words at both ends in place of one, and then this is empty. */
   path: Schema.String
 })
 export type Wire = typeof Wire.Type
@@ -177,8 +178,8 @@ export const Problem = Schema.Struct({
 })
 export type Problem = typeof Problem.Type
 
-/** Where the nodes are: where a layout puts them so that the wires are easy to follow, or where the file has them. */
-export const Arrangement = Schema.Literals(["tidy", "saved"])
+/** Where the nodes are: where one of the library's layouts puts them, or where the file has them, which is `saved`. */
+export const Arrangement = Schema.Literals(["tidy", "steps", "rows", "cards", "saved"])
 export type Arrangement = typeof Arrangement.Type
 
 export const Doc = Schema.Struct({

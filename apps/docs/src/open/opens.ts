@@ -38,7 +38,8 @@ interface Entry {
   /** The classes that this site doesn't know. */
   readonly unknown: ReadonlyArray<string>
   readonly shown: ReadonlyArray<Shown>
-  readonly tidy: Option.Option<Placements>
+  /** Where each layout that someone asked for has put everything. */
+  readonly placed: ReadonlyMap<Arrangement, Placements>
 }
 
 const groupNodes =
@@ -145,15 +146,14 @@ export const layer = Opening.toLayer(
 
     const drawn = Effect.fnUntraced(
       function* (entry: Entry, changes: Changes, arrangement: Arrangement) {
-        const { definitions, tidy, unknown, workflow, ...rest } = entry
-        const placements = arrangement === "tidy" ? Option.getOrElse(tidy, (): Placements => ({})) : {}
+        const { definitions, placed, unknown, workflow, ...rest } = entry
         const { doc, placements: found } = yield* open({
           ...rest,
           workflow,
           guessed: unknown,
           changes,
           arrangement,
-          placements
+          placements: placed.get(arrangement) ?? {}
         })
         const problems = yield* problemsOf({ workflow: changed(workflow, changes), definitions, guessed: unknown })
         return { doc: { ...doc, ...(Array.isReadonlyArrayNonEmpty(problems) && { problems }) }, found }
@@ -178,7 +178,7 @@ export const layer = Opening.toLayer(
         definitions: Record.filter({ ...definitions, ...told }, (_, each) => classes.has(each)),
         unknown: Record.keys(told),
         shown: shownIn(workflow, size),
-        tidy: Option.fromUndefinedOr(tidy)
+        placed: new Map(tidy === undefined ? [] : [["tidy", tidy]])
       }
       // The address of its page has this, which the site's server gets, so it says nothing of the file's name.
       const id = String.slice(yield* Effect.orDie(digestHex(Digest.sha256, bytes)), 0, 12)
@@ -214,11 +214,12 @@ export const layer = Opening.toLayer(
       Draw: Effect.fnUntraced(function* ({ arrangement, changes, id }) {
         const entry = yield* entryOf(id)
         const { doc, found } = yield* drawn(entry, changes, arrangement)
-        if (arrangement === "saved" || Option.isSome(entry.tidy)) {
+        if (arrangement === "saved" || entry.placed.has(arrangement)) {
           return { doc }
         }
-        entries.set(id, { ...entry, tidy: Option.some(found) })
-        return { doc, tidy: found }
+        entries.set(id, { ...entry, placed: new Map([...entry.placed, [arrangement, found]]) })
+        // The shelf keeps the one that a page opens with.
+        return { doc, ...(arrangement === "tidy" && { tidy: found }) }
       }),
       Write: Effect.fnUntraced(function* ({ arrangement, changes, id }) {
         const entry = yield* entryOf(id)

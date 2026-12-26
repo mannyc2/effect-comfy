@@ -1,25 +1,10 @@
 /** Draws workflows, for the worker. All of `effect-comfy/draw` that the site loads for this is behind it. */
 import { Array, Cache, Effect, Option, Record, Result, String } from "effect"
-import { Backdrop, Frame, Layout, Look, Theme, WorkflowImage, WorkflowView } from "effect-comfy/draw"
+import { Backdrop, Frame, Look, Theme, WorkflowImage, WorkflowView } from "effect-comfy/draw"
 import { EditorWorkflow } from "effect-comfy/workflow"
 import { CannotDraw, Drawing, type Shown, type Subject } from "./Drawing.ts"
-import {
-  type Arrangement,
-  type Colors,
-  type Ground,
-  type LookName,
-  Part,
-  type Settings,
-  type SizeName
-} from "./Settings.ts"
-
-const layouts: Readonly<Record<Arrangement, Layout.Layout>> = {
-  tidy: Layout.tidy,
-  steps: Layout.steps,
-  rows: Layout.rows,
-  cards: Layout.cards,
-  saved: Layout.saved
-}
+import { layouts } from "../engine/placing.ts"
+import { type Colors, type Ground, type LookName, Part, type Settings, type SizeName } from "./Settings.ts"
 
 const looks: Readonly<Record<LookName, Look.Look>> = {
   nodes2: Look.nodes2,
@@ -158,7 +143,7 @@ export const layer = Drawing.toLayer(
       const { colors, ...settings } = subject.settings
       return {
         view,
-        options: { ...optionsOf(settings, view, pictures), theme: themes[colors], layout: Layout.saved },
+        options: { ...optionsOf(settings, view, pictures), theme: themes[colors], layout: layouts.saved },
         hasNotes,
         unread: Array.filter(
           Array.map(subject.shown, ({ node }) => node),

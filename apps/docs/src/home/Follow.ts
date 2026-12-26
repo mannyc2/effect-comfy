@@ -7,6 +7,7 @@ import { UiSchema, type View } from "effect/ui"
 import { Html, HtmlSubscription } from "effect/ui/html"
 import { Program as ProgramOf } from "../program/Output.ts"
 import { Program } from "../program/Program.ts"
+import { Stretches } from "../run/Stretches.ts"
 import { Button } from "../ui/Button.ts"
 import { Develop } from "../viewer/Develop.ts"
 import { type Heard, heardOf, until } from "./heard.ts"
@@ -19,7 +20,7 @@ const Message = UiSchema.TaggedEnum({
   Ticked: { delta: Schema.Finite }
 })
 
-const Lane = <M>(h: Html.H<M>, name: string, says: string, marks: ReadonlyArray<View.Content<M>>) =>
+const Lane = <M>(h: Html.H<M>, name: string, says: string, marks: View.Children<M, never>) =>
   h.li
     .key(name)
     .class("follow-lane")
@@ -42,18 +43,18 @@ const Lanes = <M>(h: Html.H<M>, { file, lasts, nodes, queued, steps }: Heard) =>
       Option.match(queued, { onNone: () => "", onSome: () => "Next in line" }),
       Array.map(Option.toArray(queued), (at) => Tick(at))
     ),
-    Lane(
-      h,
-      "Node",
-      Option.match(Array.last(nodes), { onNone: () => "", onSome: ({ name }) => name }),
-      Array.map(nodes, ({ from, to, type }) =>
-        h.span
-          .key(`${from}`)
-          .class("follow-stretch")
-          .attr("data-wire", type)
-          .style({ ...place(from), "--share": `${(to - from) / lasts}` })
-      )
-    ),
+    Lane(h, "Node", Option.match(Array.last(nodes), { onNone: () => "", onSome: ({ name }) => name }), [
+      Stretches(h, {
+        lasts: lasts / 1000,
+        nodes: Array.map(nodes, ({ from, name, to, type }) => ({
+          title: name,
+          type,
+          from: from / 1000,
+          to: to / 1000,
+          steps: Array.filter(steps, ({ at }) => at > from && at <= to).length
+        }))
+      })
+    ]),
     Lane(
       h,
       "Step",

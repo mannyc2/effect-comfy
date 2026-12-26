@@ -5,7 +5,7 @@ import type { RecipePage } from "../data/RecipePage.ts"
 import type { Changes } from "../engine/changes.ts"
 import { subjectOf } from "../estimate/settings.ts"
 import type { Plan, Subject } from "../run/Heard.ts"
-import { rateOf, type Recording } from "../run/Recording.ts"
+import { type Moment, rateOf, type Recording } from "../run/Recording.ts"
 import type { Result } from "../viewer/world.ts"
 import type { Setup } from "./Setup.ts"
 
@@ -60,6 +60,7 @@ const failureOf = ({ cost }: Setup, recording: Recording, gpu: Gpu): Plan["fails
 export const planOf = ({
   at,
   changes,
+  from,
   gpu,
   page: { recipe },
   recording,
@@ -70,6 +71,7 @@ export const planOf = ({
   readonly setup: Setup
   readonly changes: Changes
   readonly recording: Recording
+  readonly from: Moment
   readonly gpu: Gpu
   /** Someone's own ComfyUI, if it runs there. */
   readonly at: string | null
@@ -78,6 +80,7 @@ export const planOf = ({
   workflow: setup.workflow,
   at,
   recording,
+  from,
   rate: rateOf(recording),
   result: Option.getOrNull(Option.map(result, ({ node }) => node)),
   picture: pictureOf(result),
