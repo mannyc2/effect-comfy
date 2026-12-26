@@ -3,7 +3,7 @@ import { Array, Predicate, Result } from "effect"
 import { Graph } from "../../src/graph/index.ts"
 import { ValueNotHeld } from "../../src/session/SessionError.ts"
 import { assemble, Source } from "../../src/session/internal/assemble.ts"
-import { Add, Loader, Sample, Save } from "./FakeBridge.ts"
+import { Add, Loader, Sample, Save } from "./nodes.ts"
 
 const run = (called: Graph.Called) => Source.Run({ call: called[Graph.CallTypeId] })
 const nothingHeld = (output: Graph.Output): Source => {

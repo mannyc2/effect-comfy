@@ -3,9 +3,10 @@
  * ends such a call as if its caller had been interrupted, which no error
  * handler sees and which says nothing.
  */
-import { Effect, MutableRef, Schema, type Scope, Stream } from "effect"
+import { Effect, Schema, type Scope, Stream } from "effect"
 import type { Rpc, RpcClient } from "effect/rpc"
 import { type CallError, erase, flatClient } from "./erasedRpc.ts"
+import { hasClosed } from "./hasClosed.ts"
 
 /**
  * A client was called after the layer or the scope that made it had closed: a
@@ -25,17 +26,16 @@ export const whileOpen = Effect.fnUntraced(function* <Rpcs extends Rpc.Any, E, R
   making: Effect.Effect<RpcClient.RpcClient.Flat<Rpcs, E>, never, R>
 ): Effect.fn.Return<RpcClient.RpcClient.Flat<Rpcs, E>, never, R | Scope.Scope> {
   const client = yield* making
-  const closed = MutableRef.make(false)
-  yield* Effect.addFinalizer(() => Effect.sync(() => MutableRef.set(closed, true)))
+  const isClosed = yield* hasClosed
   const call = erase(client)
   return flatClient<Rpcs, E>((tag, payload, options) => {
     const result = call(tag, payload, options)
     return Stream.isStream(result)
       ? Stream.suspend((): Stream.Stream<unknown, CallError<Rpcs> | E> =>
-          MutableRef.get(closed) ? Stream.die(new ClientClosed()) : result
+          isClosed() ? Stream.die(new ClientClosed()) : result
         )
       : Effect.suspend((): Effect.Effect<unknown, CallError<Rpcs> | E> =>
-          MutableRef.get(closed) ? Effect.die(new ClientClosed()) : result
+          isClosed() ? Effect.die(new ClientClosed()) : result
         )
   })
 })
