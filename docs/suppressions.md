@@ -84,52 +84,49 @@ The list should only shrink.
 - `packages/effect-comfy/test/eval/Eval.types.test.ts`, `@ts-expect-error`: no scorer gives `word`
 - `packages/effect-comfy/test/eval/Eval.types.test.ts`, `@ts-expect-error`: the step must be told which style
 - `packages/effect-comfy/test/eval/Eval.types.test.ts`, `@ts-expect-error`: the report has no arm `v7`
-- `packages/effect-comfy/test/graph/Graph.compile.test.ts`, `@ts-expect-error`: a MODEL output does not go where CLIP goes
-- `packages/effect-comfy/test/graph/Graph.compile.test.ts`, `@ts-expect-error`: a loader has no fourth output
-- `packages/effect-comfy/test/graph/Graph.compile.test.ts`, `@ts-expect-error`: `text` has no default, so it must be given
-- `packages/effect-comfy/test/graph/Graph.compile.test.ts`, `@ts-expect-error`: nor can both be left out
-- `packages/effect-comfy/test/graph/Graph.compile.test.ts`, `@ts-expect-error`: not one of the upscale methods
-- `packages/effect-comfy/test/graph/Graph.compile.test.ts`, `@ts-expect-error`: a node with two outputs is not itself an output
-- `packages/effect-comfy/test/graph/Graph.compile.test.ts`, `@ts-expect-error`: ImageScaleBy has no input called scale
-- `packages/effect-comfy/test/graph/Graph.compile.test.ts`, `@ts-expect-error`: a class is not a node until it is called
-- `packages/effect-comfy/test/graph/Graph.compile.test.ts`, `@ts-expect-error`: a node is no list of its outputs
-- `packages/effect-comfy/test/graph/Graph.compile.test.ts`, `@ts-expect-error`: the nodes are given by name
-- `packages/effect-comfy/test/graph/Graph.compile.test.ts`, `@ts-expect-error`: nor is a node with one output taken for its names
-- `packages/effect-comfy/test/graph/Graph.compile.test.ts`, `@ts-expect-error`: an output is not a node
-- `packages/effect-comfy/test/graph/Graph.compile.test.ts`, `@ts-expect-error`: a class is not a node until it is called
-- `packages/effect-comfy/test/graph/Graph.compile.test.ts`, `@ts-expect-error`: a node that was not given has no id, which is how a forgotten one shows
-- `packages/effect-comfy/test/graph/Graph.compile.test.ts`, `@ts-expect-error`: a called node has no id of its own
-- `packages/effect-comfy/test/graph/Graph.compile.test.ts`, `@ts-expect-error`: one with an output does not either
-- `packages/effect-comfy/test/graph/Graph.compile.test.ts`, `@ts-expect-error`: a MODEL output does not go where CLIP goes, called or added
-- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a MODEL output does not go where CLIP goes
-- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: `text` has no default, so it must be given
-- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: not one of the upscale methods
-- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a class with two outputs is not itself an output
-- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: ImageScaleBy has no input called scale
-- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a number does not go where text goes
-- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: seed, cfg, text, flag and method may have no default
-- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: options that may be undefined give no default, so seed must be given
-- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: "gpu" is not one of the choices
-- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: the option decides which inputs follow, so it must be given
-- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: the inputs an option adds are given with it, not by dotted name
-- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: "gif" is not one of the options
-- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: avif needs its save mode, so it cannot be given by its key alone
-- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: "8-bit" is not one of exr's bit depths
-- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: one option at a time
-- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: ComfyUI matches a link against no key, so it takes none, even one of any type
-- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: hollow needs its fill
-- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: "open" is not one of the options
-- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: the first two images are required
-- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a mask is not an image
-- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: its copies are given in a list, not by dotted name
-- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: it names three
-- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: "d" is not one of its names
-- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: at least one row
-- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a row's lora_name has no default
-- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: strength is a number
-- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a dynamic input it cannot check takes nothing under its own name
-- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a CLIP the workflow has does not go where a MODEL goes
-- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: what reads a CLIP does not read a MODEL
+- `packages/effect-comfy/test/graph/Building.test.ts`, `@ts-expect-error`: a MODEL output does not go where CLIP goes
+- `packages/effect-comfy/test/graph/Building.test.ts`, `@ts-expect-error`: a loader has no fourth output
+- `packages/effect-comfy/test/graph/Building.test.ts`, `@ts-expect-error`: `text` has no default, so it must be given
+- `packages/effect-comfy/test/graph/Building.test.ts`, `@ts-expect-error`: nor can both be left out
+- `packages/effect-comfy/test/graph/Building.test.ts`, `@ts-expect-error`: not one of the upscale methods
+- `packages/effect-comfy/test/graph/Building.test.ts`, `@ts-expect-error`: a node with two outputs is not itself an output
+- `packages/effect-comfy/test/graph/Building.test.ts`, `@ts-expect-error`: ImageScaleBy has no input called scale
+- `packages/effect-comfy/test/graph/Building.test.ts`, `@ts-expect-error`: a class is not a node until it is called
+- `packages/effect-comfy/test/graph/Building.test.ts`, `@ts-expect-error`: the nodes are given by name
+- `packages/effect-comfy/test/graph/Building.test.ts`, `@ts-expect-error`: nor is a node with one output taken for its names
+- `packages/effect-comfy/test/graph/Building.test.ts`, `@ts-expect-error`: an output is not a node
+- `packages/effect-comfy/test/graph/Building.test.ts`, `@ts-expect-error`: a class is not a node until it is called
+- `packages/effect-comfy/test/graph/Building.test.ts`, `@ts-expect-error`: a node that was not given has no id, which is how a forgotten one shows
+- `packages/effect-comfy/test/graph/Building.test.ts`, `@ts-expect-error`: a MODEL output does not go where CLIP goes, added or called
+- `packages/effect-comfy/test/graph/Building.test.ts`, `@ts-expect-error`: a MODEL output does not go where CLIP goes, called or added
+- `packages/effect-comfy/test/graph/Building.test.ts`, `@ts-expect-error`: `text` has no default, so it must be given
+- `packages/effect-comfy/test/graph/Building.test.ts`, `@ts-expect-error`: a node with several outputs is not itself an output
+- `packages/effect-comfy/test/graph/Building.test.ts`, `@ts-expect-error`: a number does not go where text goes
+- `packages/effect-comfy/test/graph/Building.test.ts`, `@ts-expect-error`: seed, cfg, text, flag and method may have no default
+- `packages/effect-comfy/test/graph/Building.test.ts`, `@ts-expect-error`: "gpu" is not one of the choices
+- `packages/effect-comfy/test/graph/Changing.test.ts`, `@ts-expect-error`: a CLIP the workflow has does not go where a MODEL goes
+- `packages/effect-comfy/test/graph/Changing.test.ts`, `@ts-expect-error`: what reads a CLIP does not read a MODEL
+- `packages/effect-comfy/test/graph/DynamicInputs.test.ts`, `@ts-expect-error`: the option decides which inputs follow, so it must be given
+- `packages/effect-comfy/test/graph/DynamicInputs.test.ts`, `@ts-expect-error`: the inputs an option adds are given with it, not by dotted name
+- `packages/effect-comfy/test/graph/DynamicInputs.test.ts`, `@ts-expect-error`: "gif" is not one of the options
+- `packages/effect-comfy/test/graph/DynamicInputs.test.ts`, `@ts-expect-error`: avif needs its save mode, so it cannot be given by its key alone
+- `packages/effect-comfy/test/graph/DynamicInputs.test.ts`, `@ts-expect-error`: "8-bit" is not one of exr's bit depths
+- `packages/effect-comfy/test/graph/DynamicInputs.test.ts`, `@ts-expect-error`: one option at a time
+- `packages/effect-comfy/test/graph/DynamicInputs.test.ts`, `@ts-expect-error`: ComfyUI matches a link against no key, so it takes none, even one of any type
+- `packages/effect-comfy/test/graph/DynamicInputs.test.ts`, `@ts-expect-error`: hollow needs its fill
+- `packages/effect-comfy/test/graph/DynamicInputs.test.ts`, `@ts-expect-error`: "open" is not one of the options
+- `packages/effect-comfy/test/graph/DynamicInputs.test.ts`, `@ts-expect-error`: the first two images are required
+- `packages/effect-comfy/test/graph/DynamicInputs.test.ts`, `@ts-expect-error`: a mask is not an image
+- `packages/effect-comfy/test/graph/DynamicInputs.test.ts`, `@ts-expect-error`: a node is no list of its outputs
+- `packages/effect-comfy/test/graph/DynamicInputs.test.ts`, `@ts-expect-error`: its copies are given in a list, not by dotted name
+- `packages/effect-comfy/test/graph/DynamicInputs.test.ts`, `@ts-expect-error`: it names three
+- `packages/effect-comfy/test/graph/DynamicInputs.test.ts`, `@ts-expect-error`: "d" is not one of its names
+- `packages/effect-comfy/test/graph/DynamicInputs.test.ts`, `@ts-expect-error`: at least one row
+- `packages/effect-comfy/test/graph/DynamicInputs.test.ts`, `@ts-expect-error`: a row's lora_name has no default
+- `packages/effect-comfy/test/graph/DynamicInputs.test.ts`, `@ts-expect-error`: strength is a number
+- `packages/effect-comfy/test/graph/DynamicInputs.test.ts`, `@ts-expect-error`: a dynamic input it cannot check takes nothing under its own name
+- `packages/effect-comfy/test/graph/Ids.test.ts`, `@ts-expect-error`: a called node has no id of its own
+- `packages/effect-comfy/test/graph/Ids.test.ts`, `@ts-expect-error`: one with an output does not either
 - `packages/effect-comfy/test/graph/LinkTypes.test.ts`, `@ts-expect-error`: text goes into no number, whatever else that takes
 - `packages/effect-comfy/test/graph/LinkTypes.test.ts`, `@ts-expect-error`: nor does text itself
 - `packages/effect-comfy/test/graph/LinkTypes.test.ts`, `@ts-expect-error`: COLOR is not in the list

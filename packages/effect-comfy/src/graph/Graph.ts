@@ -1443,6 +1443,13 @@ const isExpanding = (input: Input): input is Expanding => Predicate.hasProperty(
 // The fields of a row or of an option, or none when given something else.
 const fieldsOf = (value: unknown): Readonly<Record<string, unknown>> => (Predicate.isObject(value) ? value : {})
 
+// The option of a DynamicCombo that a value picks, with the values for its
+// inputs: a key alone, or the first key of an object that holds any.
+const chosenOption = (value: unknown): Option.Option<readonly [option: string, inputs: unknown]> =>
+  Predicate.isString(value)
+    ? Option.some([value, {}])
+    : Array.findFirst(Record.toEntries(fieldsOf(value)), ([, inputs]) => inputs !== undefined)
+
 // The name of an Autogrow's copy at `index`: from its list, which has none
 // past its end, or its prefix numbered, which ComfyUI reads none of past
 // `max`.
@@ -1471,31 +1478,18 @@ const sentFor = (name: string, input: Input, value: unknown): ReadonlyArray<Sent
           : Array.filterMap(Record.toEntries(fieldsOf(value)), ([copied, copy]) =>
               copy === undefined ? Result.failVoid : Result.succeed<Sent>([`${name}.${copied}`, toApiValue(copy)])
             ),
-      DynamicCombo: ({ branches }) => {
-        const key = Predicate.isString(value)
-          ? Option.some(value)
-          : Array.findFirst(
-              Record.keys(fieldsOf(value)),
-              (option) =>
-                Record.has(branches, option) &&
-                Option.exists(Record.get(fieldsOf(value), option), (inputs) => inputs !== undefined)
-            )
-        return Option.match(key, {
+      DynamicCombo: ({ branches }) =>
+        Option.match(chosenOption(value), {
           onNone: (): ReadonlyArray<Sent> => [],
-          onSome: (option): ReadonlyArray<Sent> => [
+          onSome: ([option, inputs]): ReadonlyArray<Sent> => [
             [name, option],
-            ...Option.match(Record.get(branches, option), {
-              onNone: () => [],
-              onSome: (branch) =>
-                sentAll(
-                  `${name}.`,
-                  branch,
-                  Predicate.isString(value) ? {} : fieldsOf(Option.getOrUndefined(Record.get(fieldsOf(value), option)))
-                )
-            })
+            ...sentAll(
+              `${name}.`,
+              Option.getOrElse(Record.get(branches, option), () => ({})),
+              fieldsOf(inputs)
+            )
           ]
-        })
-      },
+        }),
       DynamicGroup: ({ fields }) =>
         Array.isArray(value)
           ? Array.flatMap(value, (row, index) => sentAll(`${name}.${index}.`, fields, fieldsOf(row)))

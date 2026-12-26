@@ -542,7 +542,7 @@ const checkPlain = <P>(
 }
 
 // The rows of a group named `name`, read from the names under it: the
-// number of each row given, and the names under it that are not
+// number of each row given, lowest first, and the names under it that are not
 // `<row>.<field>`.
 const rowsOf = (
   name: string,
@@ -642,15 +642,17 @@ const checkInputs = <P>(
       DynamicGroup: (group) => {
         const fields = Array.map(group.fields, (each) => each.name)
         const { rows, unknown } = rowsOf(name, fields, values)
-        const past = Array.filter(rows, (row) => row >= group.max)
-        const highest = Array.reduce(past, -1, (top, row) => Math.max(top, row))
         return [
           ...Array.map(unknown, (input) =>
             OfflineProblem.cases.UnknownRowInput.make({ ...at, input, group: name, fields })
           ),
-          ...(highest >= 0
-            ? [OfflineProblem.cases.TooManyRows.make({ ...at, input: name, row: highest, max: group.max })]
-            : []),
+          ...Option.match(
+            Option.filter(Array.last(rows), (row) => row >= group.max),
+            {
+              onNone: () => [],
+              onSome: (row) => [OfflineProblem.cases.TooManyRows.make({ ...at, input: name, row, max: group.max })]
+            }
+          ),
           ...(rows.length < group.min
             ? [OfflineProblem.cases.TooFewRows.make({ ...at, input: name, rows: rows.length, min: group.min })]
             : []),

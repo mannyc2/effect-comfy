@@ -6,6 +6,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { Array, Record } from "effect"
 import { Graph } from "../../src/graph/index.ts"
 import * as Nodes from "../fixtures/nodes.ts"
+import { titleOf } from "./canonical.ts"
 
 const sentTo = (classType: string, workflow: ReturnType<typeof Graph.build>) =>
   Array.map(
@@ -40,6 +41,26 @@ describe("A node made by class name alone", () => {
     })
     assert.deepStrictEqual(sentTo("MadeUp", workflow), [{}, {}])
     assert.deepStrictEqual(sentTo("VAEDecode", workflow), [{ samples: ["1", 1], vae: ["2", 0] }])
+  })
+
+  it("has its class for a title until it is given one", () => {
+    const added = Graph.build((graph) => {
+      graph.node("MadeUp", {})
+      graph.node("MadeUp", {}, { title: "Mine" })
+    })
+    assert.deepStrictEqual(
+      Array.map(Record.values(added), (node) => titleOf(node)),
+      ["MadeUp", "Mine"]
+    )
+
+    const { workflow } = Graph.compile({
+      plain: Graph.unchecked("MadeUp"),
+      named: Graph.unchecked("MadeUp", {}, "Mine")
+    })
+    assert.deepStrictEqual(
+      Array.map(Record.values(workflow), (node) => titleOf(node)),
+      ["MadeUp", "Mine"]
+    )
   })
 })
 

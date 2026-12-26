@@ -1064,7 +1064,7 @@ definitions the fake server serves.
 **Against ComfyUI.** Checked against ComfyUI 0.46.4 (`execution.py`: `validate_inputs`,
 `validate_prompt`; `comfy_execution/validation.py`: `validate_node_input`; `comfy_api/latest/_io.py`:
 the dynamic inputs). Every prompt the recorded scenarios ran passes both checks, and each prompt
-ComfyUI refused fails with what ComfyUI said (`test/graph/Graph.validate.test.ts`,
+ComfyUI refused fails with what ComfyUI said (`test/recorded/GalleryProblems.test.ts`,
 `test/ComfyPreflight.test.ts`). The checks follow ComfyUI's rules where they can see them:
 link types match as `validate_node_input` decides without `strict` (the same type, `*` on either
 side, or two comma-separated lists sharing a type), bounds and choices as `validate_inputs` checks
@@ -1101,7 +1101,7 @@ or a value given to an input that takes links, not checked. They differ here:
 - **Either way: a custom `*`.** A custom node's type that matches others by overriding Python's
   `__ne__` (the old "any type" trick) matches only itself and `*` here.
 
-`test/graph/__snapshots__/validate-<version>.txt` records what the offline check finds in each
+`test/recorded/__snapshots__/gallery-problems-<version>.txt` records what the offline check finds in each
 gallery template, as the editor converts it, against that version's generated classes: mostly
 model files and backends a CPU-only server without models does not list, nodes no output reads from, and widget values the editor gave to the next widget
 when a template was out of step with its class.
