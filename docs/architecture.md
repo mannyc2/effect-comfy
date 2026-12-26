@@ -915,8 +915,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   the backend that runs it, failing over when a copy fails and failing with `UploadNotCopied` when no
   backend is left. `test/pool/PoolAffinity.test.ts`, `test/pool/Copies.test.ts`, `test/pool/Names.test.ts`
   (files of one name) and `test/pool/Masks.test.ts` test them over fake backends, and `test/recorded/PoolAffinity.test.ts` checks `builtinLoaders` against the node
-  classes of a clean ComfyUI 0.46.4. `test/pool/Media.test.ts` tests model metadata and streamed
-  downloads over two fake backends, the file on one, `test/pool/OneBackend.test.ts` what
+  classes of a clean ComfyUI 0.46.4. `test/pool/Finding.test.ts` tests what
+  one of two fake backends has: a model's metadata, a node class, an asset, an upload, `test/pool/OneBackend.test.ts` what
   one backend answers for all, its features and log among them, and `test/pool/Merged.test.ts` what the
   answers of all are put together from, such as node replacements. `PoolLifecycle` joins a backend once it is ready
   and warm and has it leave once idle; `test/pool/PoolLifecycle.test.ts` tests it over two fake

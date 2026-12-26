@@ -89,7 +89,7 @@ export const makeClusterHandlers = (
 ) => {
   const changesBackends = mutates(backends.reactivity, [ClusterRpcs.ReactivityKeys.backends])
 
-  const { indexHistoryEntries, indexQueue } = makeIndexer(backends, directory)
+  const { readHistory, readQueue } = makeIndexer(backends, directory)
   const prompts = makePromptLookup(backends, directory, breaker)
 
   return {
@@ -103,10 +103,7 @@ export const makeClusterHandlers = (
         if (!Array.isReadonlyArrayNonEmpty(ids)) {
           return []
         }
-        const answered = yield* orUnreachable(
-          fanOutRead(backends, (handle) => handle.procedures.GetQueue(undefined), breaker)
-        )
-        yield* Effect.forEach(answered, ({ id, value: queue }) => indexQueue(id, queue), { discard: true })
+        const answered = yield* orUnreachable(fanOutRead(backends, (handle) => readQueue(handle), breaker))
         return Array.flatMap(answered, ({ id, value: queue }) => queueToClusterEntries(id, queue))
       }),
 
@@ -121,19 +118,16 @@ export const makeClusterHandlers = (
       payload: Rpc.Payload<typeof ClusterRpcs.GetClusterHistory>
     ): Effect.Effect<ReadonlyArray<ClusterHistoryEntry>, ComfyRequestError | UnknownBackend> =>
       Effect.gen(function* () {
-        if (payload.backendId !== undefined) {
-          const id = payload.backendId
+        const { backendId: id, maxItems, promptId } = payload
+        if (id !== undefined) {
           const entries = yield* orUnreachable(
-            withGuardedBackend(backends, breaker, id, (handle) =>
-              handle.procedures.GetHistory({ promptId: payload.promptId, maxItems: payload.maxItems })
-            )
+            withGuardedBackend(backends, breaker, id, (handle) => readHistory(handle, { promptId, maxItems }))
           )
-          yield* indexHistoryEntries(id, entries)
           return Array.map(entries, (entry): ClusterHistoryEntry => ({ backendId: id, entry }))
         }
 
-        if (payload.promptId !== undefined) {
-          return Option.match(yield* orUnreachable(prompts.historyOf(payload.promptId)), {
+        if (promptId !== undefined) {
+          return Option.match(yield* orUnreachable(prompts.historyOf(promptId)), {
             onNone: () => Array.empty<ClusterHistoryEntry>(),
             onSome: ({ backendId, value }) =>
               Array.map(value.history, (entry): ClusterHistoryEntry => ({ backendId, entry }))
@@ -145,15 +139,14 @@ export const makeClusterHandlers = (
           return []
         }
         const answered = yield* orUnreachable(
-          fanOutRead(backends, (handle) => handle.procedures.GetHistory({ maxItems: payload.maxItems }), breaker)
+          fanOutRead(backends, (handle) => readHistory(handle, { maxItems }), breaker)
         )
-        yield* Effect.forEach(answered, ({ id, value: entries }) => indexHistoryEntries(id, entries), { discard: true })
         return mergeHistoryFair(
-          Array.map(answered, ({ id, value: entries }) =>
-            Array.map(entries, (entry): ClusterHistoryEntry => ({ backendId: id, entry }))
+          Array.map(answered, ({ id: backendId, value: entries }) =>
+            Array.map(entries, (entry): ClusterHistoryEntry => ({ backendId, entry }))
           ),
-          (item) => item.entry.promptId,
-          payload.maxItems
+          ({ entry }) => entry.promptId,
+          maxItems
         )
       }),
 

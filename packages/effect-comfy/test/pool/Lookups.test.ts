@@ -112,6 +112,17 @@ layer(Platform)("A pool asked for a prompt it has no record of", (test) => {
       })
   )
 
+  test.effect.each(["GetHistory", "GetJob", "WatchPrompt"] as const)(
+    "%s asks no other than the one it is told to",
+    (name) =>
+      Effect.gen(function* () {
+        const opened = yield* openPool([{}, {}])
+        yield* makeOn(opened, gpu1)
+        assert.strictEqual(yield* PoolRouting.withBackend(calls[name](opened), gpu0), "no")
+        assert.strictEqual(yield* PoolRouting.withBackend(calls[name](opened), gpu1), "yes")
+      })
+  )
+
   test.effect("fails when it has no backend to ask", () =>
     Effect.gen(function* () {
       const { dynamic, pool } = yield* openPool([{}])

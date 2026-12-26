@@ -141,6 +141,9 @@ layer(Platform)("What a pool's backends have", (test) => {
       assert.include(names, "SaveImage")
       assert.deepStrictEqual(names, Array.dedupe(names))
       assert.strictEqual(found.total, names.length)
+      // The few that are asked for are the first of them all, not of one backend.
+      const { nodes, total } = yield* pool("SearchNodes", { query: "image", limit: 2 })
+      assert.deepStrictEqual([total, Array.map(nodes, ({ name }) => name)], [names.length, Array.take(names, 2)])
     })
   )
 

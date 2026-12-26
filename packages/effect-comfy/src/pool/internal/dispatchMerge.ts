@@ -11,8 +11,10 @@ import {
   GalleryEntry,
   type JobEntry,
   type JobSortBy,
+  type JobsPage,
   type NodeReplacement,
   type NodeReplacements,
+  type NodeSearchResult,
   type NodeSummary,
   type PromptId,
   type Queue,
@@ -20,6 +22,8 @@ import {
   type TagCount,
   type TagSortBy
 } from "../../ComfySchema.ts"
+import type { Rpc } from "effect/rpc"
+import type * as ComfyRpcs from "../../ComfyRpcs.ts"
 import { byTagUse } from "../../internal/wire.ts"
 import type { ApiWorkflow } from "../../workflow/ApiWorkflow.ts"
 import type { RoutingRequest } from "../ComfyRouter.ts"
@@ -67,7 +71,23 @@ export const dedupeGallery = (entries: ReadonlyArray<GalleryEntry>): ReadonlyArr
     byGalleryKey
   )
 
-export const byNodeSummaryName: Order.Order<NodeSummary> = Order.mapInput(String.Order, (node) => node.name)
+/** Every name any backend has, once and in order. */
+export const mergeNames = <Name extends string>(all: ReadonlyArray<ReadonlyArray<Name>>): ReadonlyArray<Name> =>
+  Array.sort(Array.dedupe(Array.flatten(all)), String.Order)
+
+const byNodeName: Order.Order<NodeSummary> = Order.mapInput(String.Order, (node) => node.name)
+
+/** The node classes found on several backends, each once, from all that each of them found. */
+export const mergeNodeSummaries = (
+  all: ReadonlyArray<NodeSearchResult>,
+  { limit = 50 }: { readonly limit?: number | undefined }
+): NodeSearchResult => {
+  const found = dedupeByKey(
+    Array.flatMap(all, ({ nodes }) => nodes),
+    ({ name }) => name
+  )
+  return { total: found.length, nodes: Array.take(Array.sort(found, byNodeName), limit) }
+}
 
 // As ComfyUI sorts: a job that has not both started and ended takes 0, and
 // one with no creation time was created at 0.
@@ -76,8 +96,8 @@ const jobDuration = (job: JobEntry): number =>
     ? DateTime.toEpochMillis(job.executionEndTime) - DateTime.toEpochMillis(job.executionStartTime)
     : 0
 
-/** The order `GET /api/jobs` sorts by, with the job id breaking ties across backends. */
-export const orderJobs = (sortBy: JobSortBy | undefined, sortOrder: SortOrder | undefined): Order.Order<JobEntry> => {
+// The order `GET /api/jobs` sorts by, with the job id breaking ties across backends.
+const orderJobs = (sortBy: JobSortBy | undefined, sortOrder: SortOrder | undefined): Order.Order<JobEntry> => {
   const asc: Order.Order<JobEntry> = Order.combine(
     sortBy === "execution_duration"
       ? Order.mapInput(Order.Number, (job: JobEntry) => jobDuration(job))
@@ -87,6 +107,28 @@ export const orderJobs = (sortBy: JobSortBy | undefined, sortOrder: SortOrder | 
     Order.mapInput(String.Order, (job) => job.id)
   )
   return sortOrder === "asc" ? asc : Order.flip(asc)
+}
+
+/** The first page over several backends, from the first page of each. */
+export const mergeJobs = (
+  pages: ReadonlyArray<JobsPage>,
+  { limit, sortBy, sortOrder }: Pick<Rpc.Payload<typeof ComfyRpcs.ListJobs>, "limit" | "sortBy" | "sortOrder">
+): JobsPage => {
+  const known = dedupeByKey(
+    Array.flatMap(pages, (page) => page.jobs),
+    (job) => job.id
+  )
+  const sorted = Array.sort(known, orderJobs(sortBy, sortOrder))
+  const jobs = limit === undefined ? sorted : Array.take(sorted, limit)
+  return {
+    jobs,
+    pagination: {
+      offset: 0,
+      ...(limit === undefined ? {} : { limit }),
+      total: Array.reduce(pages, 0, (sum, { pagination }) => sum + pagination.total),
+      hasMore: jobs.length < sorted.length || Array.some(pages, ({ pagination }) => pagination.hasMore)
+    }
+  }
 }
 
 // What `GET /api/assets` sorts by. ComfyUI's SQLite puts a missing value first.
