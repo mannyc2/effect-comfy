@@ -210,6 +210,8 @@ import * as ComfyClient from "../ComfyClient.ts"
 import * as ComfyConnection from "../ComfyConnection.ts"
 import * as ComfyHost from "../ComfyHost.ts"
 import * as ComfySchema from "../ComfySchema.ts"
+import { replaceNodes } from "../internal/replaceNodes.ts"
+import * as Wire from "../internal/wire.ts"
 import * as ApiWorkflow from "../workflow/ApiWorkflow.ts"
 import {
   decodeJson,
@@ -232,7 +234,6 @@ import * as MemorySocket from "./internal/memorySocket.ts"
 import * as Optimistic from "./internal/optimistic.ts"
 import * as Png from "./internal/png.ts"
 import * as Python from "./internal/python.ts"
-import * as ReplaceNodes from "./internal/replaceNodes.ts"
 import { objectInfo, subgraphEditor, txt2imgEditor, upscale } from "./Samples.ts"
 
 /**
@@ -2818,7 +2819,9 @@ const TwiceRoutes = Layer.mergeAll(
       const classes = yield* nodeClasses
       // ComfyUI replaces the classes it renamed before it checks the prompt.
       const workflow = Option.map(sent, (each) =>
-        ReplaceNodes.replaceNodes(each, state.options.nodeReplacements ?? nodeReplacements, classes)
+        replaceNodes(each, Wire.toNodeReplacements(state.options.nodeReplacements ?? nodeReplacements), (classType) =>
+          Record.has(classes, classType)
+        )
       )
       const stored = yield* Ref.get(state.images)
       const files = Option.map(workflow, (each) => checkFiles(classes, stored, each, body.partial_execution_targets))

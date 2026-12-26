@@ -259,8 +259,9 @@ anything. The library now has twelve entry points, chosen by what each one needs
   `Recipe` and `records` know the file of a model), `graph` and the client only
   `workflow` and those helpers (`internal/validation.ts` is the check `Graph.validate` and
   `ComfyPreflight` share, `internal/linkTypes.ts` says for it and for `NodeSuggestions` which types a
-  link can join, and `internal/fileList.ts` says for them and for codegen which choices are
-  files), `draw` only `workflow` and those helpers too, `session` the client and `graph`, `local` the client, `pool` the client and
+  link can join, `internal/fileList.ts` says for them and for codegen which choices are
+  files, and `internal/replaceNodes.ts` replaces a workflow's retired classes, as ComfyUI does, for
+  `ComfyPreflight` and `testing`), `draw` only `workflow` and those helpers too, `session` the client and `graph`, `local` the client, `pool` the client and
   `workflow`, `records` too, and `host`, `cli` and `mcp` sit on top (`RpcCli` and `RpcMcp` take any `RpcGroup`;
   `TemplateTools` and `host` use the client). `eval` sits on top too: only its `ComfyEval.ts` uses the
   client and `workflow`, and the rest of it nothing outside its folder, by path or by the package's name.
@@ -475,6 +476,7 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   mentions in `Graph`'s module doc and `Graph.validate`'s. `src/internal/validation.ts` stays for
   `Graph.validate` and `DryRun`; only its live cases (`liveCases`, `Problem`) and the live texts
   of `describe` go with it (`DryRun` checks prompts with `fromSpec`, which keeps `looksLikeFile`).
+  `src/internal/replaceNodes.ts` stays for `FakeComfy`.
 - **Dry runs and cassettes (`DryRun`, `Cassette`).** Delete
   `packages/effect-comfy/src/testing/DryRun.ts`, `Cassette.ts` and `internal/validatePrompt.ts`,
   their tests in `packages/effect-comfy/test/testing/`, `examples/src/12-dry-run.ts` and its

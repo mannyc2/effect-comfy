@@ -4,8 +4,10 @@
  * string, and the checks of a workflow name its misses as files, by this one
  * rule: a name the generated code takes must not fail a check as a fixed choice.
  */
-import { Array, Option, Predicate, Record, String } from "effect"
-import type { Choice, InputSlot, InputSpec } from "../workflow/NodeSpec.ts"
+import { Array, Predicate, String } from "effect"
+import type { Choice, InputSpec } from "../workflow/NodeSpec.ts"
+
+type Combo = Extract<InputSpec, { readonly _tag: "Combo" }>
 
 /**
  * What a list of choices names: model files, files of the input folder that
@@ -24,18 +26,12 @@ export type Files = "model" | "upload" | undefined
 export const looksLikeFile = (choice: Choice): boolean =>
   Predicate.isString(choice) && /\.[A-Za-z][A-Za-z0-9]{1,11}$/.test(choice)
 
-// Loads a file of the input folder as `LoadImage` does, though its definition
-// has no upload option.
-const loadsInputFile: Readonly<Record<string, string>> = { LoadLatent: "latent" }
-
 /**
- * Whether an input of `classType` names a file of the input folder, which the
- * class looks for itself (`VALIDATE_INPUTS`) in place of ComfyUI's check that
- * the value is among the choices.
+ * Whether an input names a file of the input folder, which its class looks for
+ * itself (`VALIDATE_INPUTS`) in place of ComfyUI's check that the value is
+ * among the choices.
  */
-export const isInputFile = (classType: string, { name, spec }: Pick<InputSlot, "name" | "spec">): boolean =>
-  Predicate.isTagged(spec, "Combo") &&
-  (spec.upload !== undefined || Option.contains(Record.get(loadsInputFile, classType), name))
+export const isInputFile = (combo: Combo): boolean => combo.upload !== undefined || combo.unlisted === "inputFile"
 
 // An annotation ComfyUI reads at the end of an input file's name, naming the
 // folder it is in (`folder_paths.annotated_filepath`).
@@ -56,13 +52,13 @@ export const mayExist = (value: unknown, options: ReadonlyArray<Choice>): boolea
       : Array.some(annotations, (annotation) => String.endsWith(value, annotation))))
 
 /**
- * What a choice input lists. It is files when it has an upload option, when
+ * What a choice input lists. It is files when it is of the input folder, when
  * `NodeSpec` knows its class to list them (`files`), when it is empty, or when a
  * choice looks like a file's name. A list of folders cannot be told from a
  * fixed list, and counts as one.
  */
-export const filesOf = (combo: Extract<InputSpec, { readonly _tag: "Combo" }>): Files =>
-  combo.upload !== undefined
+export const filesOf = (combo: Combo): Files =>
+  isInputFile(combo)
     ? "upload"
     : combo.files === true ||
         !Array.isReadonlyArrayNonEmpty(combo.options) ||

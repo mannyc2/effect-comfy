@@ -133,8 +133,8 @@ const outputAt = (node: string | Call, slot: number): Output<never> => ({ [Outpu
  * - `kind`: `link` for an input that takes links only and `opaque` for one
  *   that takes anything, which `type` does not tell: a link of `STRING` is no
  *   text.
- * - `min`, `max`, `options`, `upload`, `control`: what the server said, for
- *   reading; `build` does not check them.
+ * - `min`, `max`, `options`, `multiselect`, `upload`, `control`: what the
+ *   server said, for reading; `build` does not check them.
  *
  * @since 0.0.0
  * @category models
@@ -151,6 +151,7 @@ export interface Input<out A = unknown, out Omittable extends boolean = boolean>
   readonly max?: number | undefined
   readonly control?: boolean | undefined
   readonly options?: ReadonlyArray<Choice> | undefined
+  readonly multiselect?: boolean | undefined
   readonly upload?: UploadKind | undefined
   readonly [InputType]?: { readonly takes: A; readonly omittable: Omittable }
 }
@@ -260,19 +261,28 @@ export interface DynamicGroup<F extends Inputs = Inputs, Omittable extends boole
   readonly max: number
 }
 
+// What a choice input takes: one choice, or a list of them when it takes
+// several.
+type Chosen<C, Several extends boolean> = (Several extends true ? ReadonlyArray<C> : C) | Output<"COMBO">
+
+// Whether the settings of a choice input say that it takes several choices.
+type TakesSeveral<O> = [O] extends [{ readonly multiselect: true }] ? true : false
+
 /**
  * A choice input, made by `combo`. Its `options` keep their literal types,
  * the choices `add` takes for it, so code can read the choices a generated
  * class was made with, such as `Nodes.KSampler.inputs.sampler_name.options`,
  * and decode its own input against exactly those (`Schema.Literals(options)`).
+ * `Several` is true for one that takes a list of its choices.
  *
  * @since 0.0.2
  * @category models
  */
 export interface Combo<
   out C extends ReadonlyArray<Choice> = ReadonlyArray<Choice>,
-  out Omittable extends boolean = boolean
-> extends Input<C[number] | Output<"COMBO">, Omittable> {
+  out Omittable extends boolean = boolean,
+  out Several extends boolean = boolean
+> extends Input<Chosen<C[number], Several>, Omittable> {
   readonly options: C
 }
 
@@ -408,7 +418,8 @@ export const boolean = <const O extends { readonly default?: boolean | undefined
 /**
  * One of a fixed list of choices, such as sampler names. The choices keep
  * their literal types in `options`, so a schema made from them takes exactly
- * the choices `add` takes.
+ * the choices `add` takes. With `multiselect` (ComfyUI's MultiCombo), `add`
+ * takes a list of them, which has no default.
  *
  * **Example** (Describing a sampler choice)
  *
@@ -433,16 +444,35 @@ export const boolean = <const O extends { readonly default?: boolean | undefined
  * Schema.is(SamplerName)("lanczos") // => false
  * ```
  *
+ * **Example** (Giving an input several of its choices)
+ *
+ * ```ts import.meta.vitest
+ * import { Graph } from "effect-comfy/graph"
+ *
+ * const Tagger = Graph.node("Tagger", {
+ *   inputs: { tags: Graph.combo(["cat", "dog", "fox"], { multiselect: true }) },
+ *   outputs: []
+ * })
+ * const workflow = Graph.build((graph) => {
+ *   graph.add(Tagger, { tags: ["cat", "fox"] })
+ * })
+ *
+ * workflow["1"]?.inputs // => { tags: { __value__: ["cat", "fox"] } }
+ * ```
+ *
  * @since 0.0.0
  * @category inputs
  */
 export const combo = <
   const C extends ReadonlyArray<Choice>,
-  const O extends { readonly default?: C[number] | undefined } | undefined = undefined
+  const O extends
+    | { readonly default?: C[number] | undefined; readonly multiselect?: false | undefined }
+    | { readonly default?: undefined; readonly multiselect: true }
+    | undefined = undefined
 >(
   options: C,
   ...args: readonly [] | readonly [settings: O]
-): Combo<C, HasDefault<O>> =>
+): Combo<C, HasDefault<O>, TakesSeveral<O>> =>
   // `options` last: settings passed as a variable can hold an `options` of
   // their own, which would otherwise replace the list its type promises.
   ({ type: "COMBO", required: true, ...args[0], options })
@@ -451,7 +481,7 @@ export const combo = <
  * A file on the server, such as a model or an input image: a choice whose
  * list changes with the server, so it is typed as any string, which an editor
  * suggests the names in `ModelNames` for. `upload` is the kind of file the
- * editor can upload for it.
+ * editor can upload for it. With `multiselect`, `add` takes a list of files.
  *
  * **Example** (Describing an input image the editor can upload)
  *
@@ -464,9 +494,12 @@ export const combo = <
  * @since 0.0.0
  * @category inputs
  */
-export const file = (options?: {
-  readonly upload?: UploadKind | undefined
-}): Input<string | Output<"COMBO">, false> => ({
+export const file = <
+  const O extends { readonly upload?: UploadKind | undefined; readonly multiselect?: boolean | undefined } | undefined =
+    undefined
+>(
+  options?: O
+): Input<Chosen<string, TakesSeveral<O>>, false> => ({
   type: "COMBO",
   required: true,
   ...options
@@ -1803,9 +1836,10 @@ const valueSchema = (input: Input): Option.Option<Schema.Top> => {
         Match.when("STRING", () => Option.some(Schema.String)),
         Match.when("BOOLEAN", () => Option.some(Schema.Boolean)),
         // A `file` input's choices are the server's, so any name is one.
-        Match.when("COMBO", () =>
-          Option.some(input.options === undefined ? Schema.String : Schema.Literals(input.options))
-        ),
+        Match.when("COMBO", () => {
+          const choice = input.options === undefined ? Schema.String : Schema.Literals(input.options)
+          return Option.some(input.multiselect === true ? Schema.Array(choice) : choice)
+        }),
         Match.orElse(() => Option.none())
       )
   return input.default === undefined
@@ -1850,7 +1884,7 @@ const optionSchema = (branches: Branches): Schema.Top =>
  *   whole one for an `int` (of any size, as ComfyUI's seeds go past 2^53).
  * - `string` and `boolean`: text, or `true` or `false`.
  * - `combo`: one of its choices; `file`: any text, as the server's files
- *   change.
+ *   change. With `multiselect`, a list of them.
  * - `dynamicCombo`: one of its options, as `add` takes it: the key alone
  *   when the values the option adds can all be left out, or an object of
  *   that key holding them.
@@ -2032,7 +2066,7 @@ const fieldOf = (input: Input): Validation.Field =>
         Match.when("COMBO", () =>
           Validation.Field.Combo({
             options: Option.fromUndefinedOr(input.options),
-            multiselect: undefined,
+            multiselect: input.multiselect,
             files: input.upload === undefined ? undefined : "upload",
             links: "COMBO"
           })

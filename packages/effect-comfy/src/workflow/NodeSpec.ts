@@ -21,6 +21,13 @@ import * as DecimalText from "./internal/decimalText.ts"
 // Definitions
 // -----------------------------------------------------------------------------
 
+// A field ComfyUI copies from the class unchecked, so a custom node can send
+// anything for it: `DESCRIPTION = ("text",)` arrives as a list. What is not a
+// `schema` is read as `null`, not given, so one odd class does not make the
+// whole answer unreadable.
+const copied = <S extends Schema.Top>(schema: S) =>
+  Schema.optional(Schema.NullOr(schema)).pipe(Schema.catchDecoding(() => Effect.succeedSome(null)))
+
 /**
  * One node class from `GET /api/object_info`, keeping ComfyUI's field names.
  * Each input spec is ComfyUI's `[type, options]` pair (or, for a choice list,
@@ -28,18 +35,22 @@ import * as DecimalText from "./internal/decimalText.ts"
  * Nodes written against ComfyUI's V3 API send `null` for unset fields, so
  * every optional field also accepts `null`. Keys not listed here are dropped.
  *
+ * ComfyUI sends most fields as the class has them, of whatever type. One that
+ * is not of its own type is read as `null`, and an `output` that is no list as
+ * an empty one.
+ *
  * @since 0.0.0
  * @category definitions
  */
 export const NodeDefinition = Schema.Struct({
   name: Schema.String,
-  display_name: Schema.optional(Schema.NullOr(Schema.String)),
-  description: Schema.optional(Schema.NullOr(Schema.String)),
-  category: Schema.optional(Schema.NullOr(Schema.String)),
-  python_module: Schema.optional(Schema.NullOr(Schema.String)),
-  output_node: Schema.optional(Schema.NullOr(Schema.Boolean)),
-  api_node: Schema.optional(Schema.NullOr(Schema.Boolean)),
-  deprecated: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  display_name: copied(Schema.String),
+  description: copied(Schema.String),
+  category: copied(Schema.String),
+  python_module: copied(Schema.String),
+  output_node: copied(Schema.Boolean),
+  api_node: copied(Schema.Boolean),
+  deprecated: copied(Schema.Boolean),
   input: Schema.Struct({
     required: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))),
     optional: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))),
@@ -53,16 +64,13 @@ export const NodeDefinition = Schema.Struct({
       })
     )
   ),
-  output: Schema.Array(Schema.Unknown),
-  // ComfyUI sends whatever the class has for names, and the output types of one that has none, where a
-  // list of choices can be a type. Anything but a list of names is read as none.
-  output_name: Schema.optional(
-    Schema.NullOr(Schema.Array(Schema.String)).pipe(Schema.catchDecoding(() => Effect.succeedSome(null)))
-  ),
+  output: Schema.Array(Schema.Unknown).pipe(Schema.catchDecoding(() => Effect.succeedSome([]))),
+  // The output types, for a class that names none: a list of choices among them is no name.
+  output_name: copied(Schema.Array(Schema.String)),
   // ComfyUI 0.46 sends `null` for an output whose node does not say (`[null]`).
-  output_is_list: Schema.optional(Schema.NullOr(Schema.Array(Schema.NullOr(Schema.Boolean)))),
+  output_is_list: copied(Schema.Array(Schema.NullOr(Schema.Boolean))),
   // The template of each output that has the type of what its node is given.
-  output_matchtypes: Schema.optional(Schema.NullOr(Schema.Array(Schema.NullOr(Schema.String))))
+  output_matchtypes: copied(Schema.Array(Schema.NullOr(Schema.String)))
 })
 
 /**
@@ -119,6 +127,26 @@ export const UploadKind = Schema.Literals(["image", "video", "audio", "model"])
  * @category models
  */
 export type UploadKind = typeof UploadKind.Type
+
+/**
+ * What a choice input takes besides its `options`, for a class of ComfyUI's
+ * own that checks the value itself. `any` is any value: `SelectModelDevice`
+ * takes `gpu:1` on a server with one GPU, and `CustomCombo` the choices typed
+ * into the node. `inputFile` is a file elsewhere in the server's folders than
+ * the top of the input folder: `LoadLatent` lists only those, and loads
+ * `latents/ComfyUI_00001_.latent [output]` too. A choice input with an
+ * `upload` takes such a file without this mark.
+ *
+ * @since 0.0.12
+ * @category models
+ */
+export const Unlisted = Schema.Literals(["any", "inputFile"])
+
+/**
+ * @since 0.0.12
+ * @category models
+ */
+export type Unlisted = typeof Unlisted.Type
 
 const Bound = Schema.optional(Schema.Finite)
 
@@ -211,7 +239,9 @@ export type AutogrowNames = typeof AutogrowNames.Type
  *   asks the server for them. `files` marks one whose choices are the server's
  *   files though they need not look like any: `VAELoader`'s `vae_name` lists
  *   `pixel_space` too, and nothing else on a server without VAEs, and
- *   `TrainLoraNode`'s `existing_lora` lists `[None]`.
+ *   `TrainLoraNode`'s `existing_lora` lists `[None]`. `unlisted` marks one whose
+ *   class checks the value itself, and takes some that `options` does not hold
+ *   (see `Unlisted`).
  * - `DynamicCombo` (`COMFY_DYNAMICCOMBO_V3`): one of its `options`' keys.
  *   The inputs of the option it holds follow it, named under it
  *   (`format.codec`, see `expandedInputs`).
@@ -259,7 +289,8 @@ export const InputSpec = Schema.TaggedUnion({
     control: Schema.Boolean,
     multiselect: Schema.optional(Schema.Boolean),
     remote: Schema.optional(RemoteChoices),
-    files: Schema.optional(Schema.Boolean)
+    files: Schema.optional(Schema.Boolean),
+    unlisted: Schema.optional(Unlisted)
   },
   DynamicCombo: { options: Schema.Array(DynamicOption) },
   DynamicGroup: {
@@ -446,7 +477,6 @@ const RawOptions = Schema.Struct({
   animated_image_upload: NullAsMissing(Schema.Boolean),
   audio_upload: NullAsMissing(Schema.Boolean),
   file_upload: NullAsMissing(Schema.Boolean),
-  tooltip: NullAsMissing(Schema.String),
   widgetType: NullAsMissing(Schema.String),
   socketless: NullAsMissing(Schema.Boolean),
   multiselect: NullAsMissing(Schema.Boolean),
@@ -461,6 +491,8 @@ type RawOptions = typeof RawOptions.Type
 const decodeMatchTemplate = Schema.decodeUnknownOption(
   Schema.Struct({ template_id: Schema.optional(Schema.Unknown), allowed_types: Schema.String })
 )
+
+type Combo = Extract<InputSpec, { readonly _tag: "Combo" }>
 
 const RawHead = Schema.Union([Schema.String, Schema.Array(Choice)])
 
@@ -481,8 +513,7 @@ const decodeRawDynamicCombo = Schema.decodeUnknownOption(
             key: Schema.String,
             inputs: NullAsMissing(Schema.Struct({ required: RawGroup, optional: RawGroup }))
           })
-        ),
-        tooltip: NullAsMissing(Schema.String)
+        )
       })
     ]),
     [Schema.Unknown]
@@ -498,8 +529,7 @@ const decodeRawDynamicGroup = Schema.decodeUnknownOption(
       Schema.Struct({
         template: Schema.Struct({ required: RawGroup, optional: RawGroup }),
         min: NullAsMissing(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
-        max: NullAsMissing(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
-        tooltip: NullAsMissing(Schema.String)
+        max: NullAsMissing(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)))
       })
     ]),
     [Schema.Unknown]
@@ -525,8 +555,7 @@ const decodeRawAutogrow = Schema.decodeUnknownOption(
           names: NullAsMissing(Schema.Array(Schema.String)),
           prefix: NullAsMissing(Schema.String),
           max: NullAsMissing(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)))
-        }),
-        tooltip: NullAsMissing(Schema.String)
+        })
       })
     ]),
     [Schema.Unknown]
@@ -732,13 +761,23 @@ const comboOf = (options: ReadonlyArray<Choice>, raw: RawOptions): InputSpec =>
  * @since 0.0.0
  * @category decoding
  */
-export const inputSlot = (name: string, raw: unknown, required: boolean): InputSlot => {
-  const slot = Option.match(dynamicSpec(raw), {
-    onSome: ({ spec, tooltip }): InputSlot => ({ name, required, forceInput: false, tooltip, spec }),
+export const inputSlot = (name: string, raw: unknown, required: boolean): InputSlot => ({
+  ...Option.match(dynamicSpec(raw), {
+    onSome: (spec) => ({ name, required, forceInput: false, spec }),
     onNone: () => plainInputSlot(name, raw, required)
-  })
-  return Option.match(displayOf(raw), { onNone: () => slot, onSome: (display) => ({ ...slot, display }) })
-}
+  }),
+  tooltip: Option.getOrUndefined(tooltipOf(raw)),
+  ...Record.getSomes({ display: displayOf(raw) })
+})
+
+// The tooltip and the display are read apart from the rest of the options, so
+// that an odd one does not make the input unreadable.
+const decodeRawTooltip = Schema.decodeUnknownOption(
+  Schema.TupleWithRest(Schema.Tuple([Schema.Unknown, Schema.Struct({ tooltip: Schema.String })]), [Schema.Unknown])
+)
+
+const tooltipOf = (raw: unknown): Option.Option<string> =>
+  Option.map(decodeRawTooltip(raw), ([, { tooltip }]) => tooltip)
 
 const decodeRawDisplay = Schema.decodeUnknownOption(
   Schema.TupleWithRest(
@@ -761,8 +800,7 @@ const decodeRawDisplay = Schema.decodeUnknownOption(
 )
 
 // How the class asks for the input's widget to be shown, none when it does
-// not say. Read apart from the rest of the options, so that an odd one here
-// does not make the input unreadable.
+// not say.
 const displayOf = (raw: unknown): Option.Option<InputDisplay> =>
   Option.filter(
     Option.map(decodeRawDisplay(raw), ([, options]): InputDisplay => ({
@@ -779,37 +817,32 @@ const displayOf = (raw: unknown): Option.Option<InputDisplay> =>
     (display) => Array.isReadonlyArrayNonEmpty(Struct.keys(display))
   )
 
-type Read = { readonly spec: InputSpec; readonly tooltip: string | undefined }
-
 // A DynamicCombo with its options, a DynamicGroup with its fields, or an
 // Autogrow with its template.
-const dynamicSpec = (raw: unknown): Option.Option<Read> =>
-  Option.firstSomeOf<Read>([
-    Option.map(decodeRawDynamicCombo(raw), ([, { options, tooltip }]) => ({
-      tooltip,
-      spec: InputSpec.cases.DynamicCombo.make({
+const dynamicSpec = (raw: unknown): Option.Option<InputSpec> =>
+  Option.firstSomeOf<InputSpec>([
+    Option.map(decodeRawDynamicCombo(raw), ([, { options }]) =>
+      InputSpec.cases.DynamicCombo.make({
         options: Array.map(options, (option) => ({
           key: option.key,
           required: option.inputs?.required ?? {},
           optional: option.inputs?.optional ?? {}
         }))
       })
-    })),
-    Option.map(decodeRawDynamicGroup(raw), ([, { max, min, template, tooltip }]) => ({
-      tooltip,
-      spec: InputSpec.cases.DynamicGroup.make({
+    ),
+    Option.map(decodeRawDynamicGroup(raw), ([, { max, min, template }]) =>
+      InputSpec.cases.DynamicGroup.make({
         min: min ?? 0,
         max: max ?? maxGroupRows,
         required: template.required ?? {},
         optional: template.optional ?? {}
       })
-    })),
-    Option.flatMap(decodeRawAutogrow(raw), ([, { template, tooltip }]) =>
+    ),
+    Option.flatMap(decodeRawAutogrow(raw), ([, { template }]) =>
       Option.flatMap(autogrowTemplate(template.input), ({ required, template: input }) =>
-        Option.map(autogrowNamesOf(template), (names) => ({
-          tooltip,
-          spec: InputSpec.cases.Autogrow.make({ names, min: template.min, template: input, required })
-        }))
+        Option.map(autogrowNamesOf(template), (names) =>
+          InputSpec.cases.Autogrow.make({ names, min: template.min, template: input, required })
+        )
       )
     )
   ])
@@ -983,7 +1016,6 @@ const plainInputSlot = (name: string, raw: unknown, required: boolean): InputSlo
       name,
       required,
       forceInput: options.forceInput === true || (!required && options.defaultInput === true),
-      tooltip: options.tooltip,
       ...(options.widgetType === undefined ? {} : { widgetType: options.widgetType }),
       ...(Predicate.isString(head) && isShownAs(head, options) && head !== options.widgetType
         ? { socketType: Array.join(linkTypes(head), ",") }
@@ -1000,15 +1032,28 @@ const ordered = (group: Readonly<Record<string, unknown>>, order: ReadonlyArray<
     Record.keys(group)
   )
 
-// The inputs of ComfyUI's own classes that list names of its own besides the
-// files it finds, so that without a file the list reads as a fixed one:
-// `VAELoader` always adds `pixel_space` (and `taesd` and the like when their
-// halves are there), and `TrainLoraNode` adds `[None]`.
-const listsFiles: Readonly<Record<string, string>> = { VAELoader: "vae_name", TrainLoraNode: "existing_lora" }
+// What ComfyUI's own classes do with a choice input that their definitions do
+// not say, by class and input (ComfyUI 0.50.0). `files`: the class lists names
+// of its own besides the files it finds, so that without a file the list reads
+// as a fixed one. `unlisted`: its `VALIDATE_INPUTS` takes the place of
+// ComfyUI's check that the value is in the list.
+const unsaid: Readonly<Record<string, Readonly<Record<string, Pick<Combo, "files" | "unlisted">>>>> = {
+  VAELoader: { vae_name: { files: true } },
+  TrainLoraNode: { existing_lora: { files: true } },
+  LoadLatent: { latent: { unlisted: "inputFile" } },
+  CustomCombo: { choice: { unlisted: "any" } },
+  SelectModelDevice: { device: { unlisted: "any" } },
+  SelectCLIPDevice: { device: { unlisted: "any" } },
+  SelectVAEDevice: { device: { unlisted: "any" } },
+  ModelAttentionBackend: { attention: { unlisted: "any" } }
+}
 
-const withFiles = (classType: string, slot: InputSlot): InputSlot =>
-  Option.contains(Record.get(listsFiles, classType), slot.name) && InputSpec.guards.Combo(slot.spec)
-    ? { ...slot, spec: { ...slot.spec, files: true } }
+const withUnsaid = (classType: string, slot: InputSlot): InputSlot =>
+  InputSpec.guards.Combo(slot.spec)
+    ? Option.match(
+        Option.flatMap(Record.get(unsaid, classType), (inputs) => Record.get(inputs, slot.name)),
+        { onNone: () => slot, onSome: (marks) => ({ ...slot, spec: { ...slot.spec, ...marks } }) }
+      )
     : slot
 
 type RawFields = Readonly<Record<"required" | "optional", Readonly<Record<string, unknown>>>>
@@ -1020,7 +1065,7 @@ const rawInputs = ({ optional, required }: RawFields): ReadonlyArray<unknown> =>
 const heldBy = (raw: unknown): ReadonlyArray<unknown> =>
   Option.match(dynamicSpec(raw), {
     onNone: () => [],
-    onSome: ({ spec }) =>
+    onSome: (spec) =>
       InputSpec.guards.DynamicCombo(spec)
         ? Array.flatMap(spec.options, (option) => rawInputs(option))
         : InputSpec.guards.DynamicGroup(spec)
@@ -1072,7 +1117,7 @@ export const fromDefinition = (classType: string, definition: NodeDefinition): N
   const required = definition.input.required ?? {}
   const optional = definition.input.optional ?? {}
   const slot = (name: string, raw: unknown, isRequired: boolean) =>
-    withFiles(classType, inputSlot(name, raw, isRequired))
+    withUnsaid(classType, inputSlot(name, raw, isRequired))
   return {
     classType,
     displayName: definition.display_name ?? definition.name,
@@ -1132,21 +1177,25 @@ export const fromObjectInfo = (objectInfo: ObjectInfo): Record<string, NodeSpec>
 // Values
 // -----------------------------------------------------------------------------
 
-// A MultiCombo's value: one choice, or a list of them, which a prompt holds as
-// `{ "__value__": [...] }`, as the editor sends it: a bare list reads as a link.
-const someChoices = (options: ReadonlyArray<Choice>): Schema.Codec<unknown, unknown> => {
-  const choice = Schema.Literals(options)
+// A MultiCombo's value: a list of choices, or one, which its class gets as a
+// list of one. A prompt holds the list as `{ "__value__": [...] }`, as the
+// editor sends it: a bare list reads as a link.
+const listOf = (choice: Schema.Codec<Choice>): Schema.Codec<unknown, unknown> => {
   const sent = Schema.Struct({ __value__: Schema.Array(choice) })
   return Schema.Union([
-    choice,
     sent,
-    Schema.Array(choice).pipe(
+    Schema.Union([choice, Schema.Array(choice)]).pipe(
       Schema.decodeTo(sent, {
-        decode: SchemaGetter.transform((list) => ({ __value__: list })),
+        decode: SchemaGetter.transform((given) => ({ __value__: Array.ensure(given) })),
         encode: SchemaGetter.transform(({ __value__: list }) => list)
       })
     )
   ])
+}
+
+const comboValue = ({ multiselect, options, unlisted }: Combo): Schema.Codec<unknown, unknown> => {
+  const choice = unlisted === "any" ? Choice : Schema.Literals(options)
+  return multiselect === true ? listOf(choice) : choice
 }
 
 /**
@@ -1156,9 +1205,10 @@ const someChoices = (options: ReadonlyArray<Choice>): Schema.Codec<unknown, unkn
  * option keys too). `None` when the input takes no value (a link, another
  * dynamic input or an unreadable input).
  *
- * A `multiselect` choice list also takes a list of its choices, and decoding
- * one gives it as a prompt holds it, `{ "__value__": [...] }`, which it takes
- * too.
+ * A `multiselect` choice list takes a list of its choices or a single one, and
+ * decoding either gives the list as a prompt holds it, `{ "__value__": [...] }`,
+ * which it takes too. One whose class takes values that are not in its list
+ * (`unlisted: "any"`) takes any text or number.
  *
  * An integer can be past 2^53, as ComfyUI's seeds go to 2^64 - 1. JavaScript
  * holds such a number only to the nearest one it can, as in the editor, so
@@ -1190,8 +1240,7 @@ export const valueSchema = (spec: InputSpec): Option.Option<Schema.Codec<unknown
     Float: (float) => Option.some(bounded(Schema.Finite, float)),
     String: () => Option.some(Schema.String),
     Boolean: () => Option.some(Schema.Boolean),
-    Combo: (combo) =>
-      Option.some(combo.multiselect === true ? someChoices(combo.options) : Schema.Literals(combo.options)),
+    Combo: (combo) => Option.some(comboValue(combo)),
     DynamicCombo: ({ options }) => Option.some(Schema.Literals(Array.map(options, (option) => option.key))),
     DynamicGroup: () => Option.none(),
     Autogrow: () => Option.none(),

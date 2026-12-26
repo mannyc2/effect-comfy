@@ -594,7 +594,7 @@ const isNumberInput = NodeSpec.InputSpec.isAnyOf(["Int", "Float"])
 
 // An input a value is checked against: a parameter, or a DynamicCombo, whose
 // value `make` checks although a template cannot set it.
-type Checked = Pick<Parameter, "address" | "classType" | "input" | "spec">
+type Checked = Pick<Parameter, "address" | "spec">
 
 // The message for a value that fails its input. Text given for a number, as
 // `valuesFromText` leaves text that reads as no number, says why it does not
@@ -640,11 +640,9 @@ const badValue = (input: Checked, name: string, value: unknown, message: string)
 
 const decodeValue = (input: Checked, name: string, value: unknown): Result.Result<unknown, Problem> => {
   if (
-    FileList.isInputFile(input.classType, { name: input.input, spec: input.spec }) &&
-    FileList.mayExist(
-      value,
-      Option.getOrElse(choiceListOf(input.spec), () => [])
-    )
+    NodeSpec.InputSpec.guards.Combo(input.spec) &&
+    FileList.isInputFile(input.spec) &&
+    FileList.mayExist(value, input.spec.options)
   ) {
     return Result.succeed(value)
   }
@@ -873,13 +871,7 @@ const parametersOf = (
           onNone: () => Result.failVoid,
           onSome: (value) =>
             isDynamicCombo(slot) && !Array.isArray(value)
-              ? Result.flip(
-                  decodeValue(
-                    { address, classType: apiNode.class_type, input: slot.name, spec: slot.spec },
-                    address,
-                    value
-                  )
-                )
+              ? Result.flip(decodeValue({ address, spec: slot.spec }, address, value))
               : Result.failVoid
         })
       })

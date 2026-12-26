@@ -100,6 +100,8 @@ declare module "effect-comfy" {
     )
     assert.strictEqual(typeOf(models), '"xl.safetensors" | "sd15\\\\old.ckpt" | (string & {})')
     assert.strictEqual(typeOf({ ...models, options: [] }), "(string & {})")
+    // Its class takes a choice that is not in its list, such as a second GPU.
+    assert.strictEqual(typeOf({ ...choice, unlisted: "any" }), '"euler" | "ddim" | 2 | (string & {})')
     // An input that takes uploads lists the user's own files, which are left out.
     assert.strictEqual(typeOf({ ...models, options: ["me.png"], upload: "image" }), "string")
   })

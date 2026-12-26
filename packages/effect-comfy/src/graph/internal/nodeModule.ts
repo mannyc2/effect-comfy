@@ -205,9 +205,9 @@ const startingChoice = (combo: ComboSpec): Choice | undefined => {
 /**
  * The value `build` sends for an input left out: its default, as the module
  * writes it, or none. A value input shown as a socket has no widget, so the
- * editor sends no default, and neither does the module. A server file, a
- * link, an unreadable input and a dynamic one have none either, and a copy
- * of an Autogrow gets none.
+ * editor sends no default, and neither does the module. A server file, a list
+ * of choices (which the editor starts empty), a link, an unreadable input and
+ * a dynamic one have none either, and a copy of an Autogrow gets none.
  */
 export const sentDefault = (slot: InputSlot): Choice | boolean | undefined =>
   slot.forceInput
@@ -217,7 +217,7 @@ export const sentDefault = (slot: InputSlot): Choice | boolean | undefined =>
         Float: (float) => float.default,
         String: (text) => text.default,
         Boolean: (flag) => flag.default,
-        Combo: (combo) => (isFileList(combo) ? undefined : startingChoice(combo)),
+        Combo: (combo) => (isFileList(combo) || combo.multiselect === true ? undefined : startingChoice(combo)),
         Link: () => undefined,
         DynamicCombo: () => undefined,
         DynamicGroup: () => undefined,

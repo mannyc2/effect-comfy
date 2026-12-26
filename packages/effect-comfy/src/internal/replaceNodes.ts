@@ -2,11 +2,11 @@
  * ComfyUI's `NodeReplaceManager.apply_replacements`
  * (`app/node_replace_manager.py`, v0.46.4): what `POST /prompt` does to a
  * prompt before it checks it, for each node of a class the server lacks and
- * has a replacement for.
+ * has a replacement for. `ComfyPreflight` checks a workflow, and `FakeComfy`
+ * runs one, as it is after this.
  */
 import { Array, Option, Predicate, Record, Result, Schema } from "effect"
-import { InputMapping, type NodeReplacement } from "../../ComfySchema.ts"
-import * as Wire from "../../internal/wire.ts"
+import { InputMapping, type NodeReplacement, type NodeReplacements } from "../ComfySchema.ts"
 
 const decodeNode = Schema.decodeUnknownOption(
   Schema.StructWithRest(
@@ -32,27 +32,26 @@ const replaced = (node: Node, { inputs, newClass }: NodeReplacement): Node => ({
   )
 })
 
+/** The replacement ComfyUI uses for a class it lacks: the first there is. */
+export const replacementFor = (replacements: NodeReplacements, classType: string): Option.Option<NodeReplacement> =>
+  Option.flatMap(Record.get(replacements, classType), (all) => Array.head(all))
+
 /**
- * `workflow` with each node of a class not among `classes` replaced as
- * `replacements` (a `GET /node_replacements` answer) says, by its class's
- * first replacement, when the server has the new class.
+ * `workflow` with each node of a class the server does not have (`has`)
+ * replaced as `replacementFor` says, when the server has the new class.
  */
 export const replaceNodes = (
   workflow: Readonly<Record<string, unknown>>,
-  replacements: Readonly<Record<string, unknown>>,
-  classes: Readonly<Record<string, unknown>>
+  replacements: NodeReplacements,
+  has: (classType: string) => boolean
 ): Readonly<Record<string, unknown>> => {
-  const known = Wire.toNodeReplacements(replacements)
   const applied = Record.getSomes(
     Record.map(workflow, (value) =>
       Option.flatMap(decodeNode(value), (node) =>
-        Record.has(classes, node.class_type)
+        has(node.class_type)
           ? Option.none()
           : Option.map(
-              Option.filter(
-                Option.flatMap(Record.get(known, node.class_type), (all) => Array.head(all)),
-                ({ newClass }) => Record.has(classes, newClass)
-              ),
+              Option.filter(replacementFor(replacements, node.class_type), ({ newClass }) => has(newClass)),
               (replacement) => ({ node, replacement })
             )
       )

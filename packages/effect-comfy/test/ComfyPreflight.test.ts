@@ -5,11 +5,11 @@
  * of each recorded ComfyUI, what ComfyUI ran and refused.
  */
 import { NodeServices, NodeSocket } from "@effect/platform-node"
-import { assert, layer } from "@effect/vitest"
-import { Array, Context, Effect, Exit, Layer, Record, Ref, Schema, String } from "effect"
-import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http"
+import { assert, describe, it, layer } from "@effect/vitest"
+import { Array, Context, Effect, Layer, Queue, Record, Schema, String } from "effect"
+import { FetchHttpClient } from "effect/http"
 import { Graph } from "../src/graph/index.ts"
-import { ComfyClient, ComfyConnection, ComfyPreflight } from "../src/index.ts"
+import { ComfyClient, ComfyConnection, ComfyError, ComfyPreflight } from "../src/index.ts"
 import { ComfyBackends, ComfyPool, PoolRouting } from "../src/pool/index.ts"
 import { FakeComfy, Samples } from "../src/testing/index.ts"
 import { ApiWorkflow, Template } from "../src/workflow/index.ts"
@@ -18,173 +18,188 @@ import * as Nodes from "./fixtures/nodes.ts"
 import * as Recording from "./recorded/Recording.ts"
 
 const { Problem } = ComfyPreflight
+const { Closest } = Template.Choices.cases
 
-const tagsOf = (report: ComfyPreflight.Report) => Array.map(report.problems, ({ _tag: tag }) => tag)
+type Inputs = Readonly<Record<string, unknown>>
 
-const node = (classType: string, inputs: Readonly<Record<string, unknown>>) => ({ class_type: classType, inputs })
+const node = (classType: string, inputs: Inputs = {}) => ({ class_type: classType, inputs })
 
-// `Samples.txt2img` with node `id`'s inputs changed as `inputs` says.
-const changed = (
-  workflow: ApiWorkflow.ApiWorkflow,
-  id: string,
-  classType: string,
-  inputs: Readonly<Record<string, unknown>>
-): ApiWorkflow.ApiWorkflow => ({ ...workflow, [id]: node(classType, inputs) })
-
-const withCheckpoint = (ckpt_name: string) => changed(Samples.txt2img, "4", "CheckpointLoaderSimple", { ckpt_name })
-
-// A workflow with a class and a model file the server lacks.
-const lacking = (seed: number): ApiWorkflow.ApiWorkflow => ({
-  "3": node("KSamplr", { seed }),
-  "4": node("CheckpointLoaderSimple", { ckpt_name: "sd_xl_base.safetensors" })
+const withCheckpoint = (ckpt_name: string): ApiWorkflow.ApiWorkflow => ({
+  ...Samples.txt2img,
+  "4": node("CheckpointLoaderSimple", { ckpt_name })
 })
 
-const withImage = (image: string) => changed(Samples.upscale, "1", "LoadImage", { image })
+const withImage = (image: string): ApiWorkflow.ApiWorkflow => ({
+  ...Samples.upscale,
+  "1": node("LoadImage", { image })
+})
 
-const checked = (workflow: ApiWorkflow.ApiWorkflow) => ComfyPreflight.check(workflow)
+const tagsOf = ({ problems }: ComfyPreflight.Report) => Array.map(problems, ({ _tag: tag }) => tag)
 
-const decodeNodes = Schema.decodeUnknownEffect(Schema.Record(Schema.String, ApiWorkflow.ApiNode))
+const textsOf = ({ problems }: ComfyPreflight.Report) =>
+  Array.map(problems, (problem) => ComfyPreflight.describeProblem(problem))
 
-layer(FakeComfy.layerClient, { buildPerTest: true })("ComfyPreflight", (it) => {
-  it.effect("finds nothing wrong with a workflow the server can run", () =>
-    Effect.gen(function* () {
-      assert.deepStrictEqual(yield* checked(Samples.txt2img), { problems: [] })
-      assert.deepStrictEqual(yield* checked(Samples.upscale), { problems: [] })
-    })
-  )
+// Runs `effect` with the client of a fake ComfyUI of its own.
+const against =
+  (options: FakeComfy.Options) =>
+  <A, E>(effect: Effect.Effect<A, E, ComfyClient.ComfyClient>) =>
+    Effect.scoped(
+      Effect.flatMap(Layer.build(Layer.fresh(FakeComfy.layerClientWith(options))), (context) =>
+        Effect.provideContext(effect, context)
+      )
+    )
 
-  it.effect("asks for the classes the workflows use, once each", () =>
-    Effect.gen(function* () {
-      const fake = yield* FakeComfy.Fake
-      yield* ComfyPreflight.checkAll([Samples.txt2img, Samples.upscale, Samples.txt2img])
-      const asked = yield* fake.classRequests
-      assert.deepStrictEqual(Array.sort(asked, String.Order), [
-        "CLIPTextEncode",
-        "CheckpointLoaderSimple",
-        "EmptyLatentImage",
-        "ImageScaleBy",
-        "KSampler",
-        "LoadImage",
-        "SaveImage",
-        "VAEDecode"
-      ])
-    })
-  )
+// The samples' classes and one more, whose class sends `definition`.
+const withClass = (name: string, definition: Inputs): FakeComfy.Options => ({
+  objectInfo: { ...Samples.objectInfo, [name]: { name, input: {}, output: [], ...definition } }
+})
 
-  it.effect("reports a class the server lacks, with its classes nearest by name or title", () =>
-    Effect.gen(function* () {
-      const report = yield* checked({
-        ...Samples.txt2img,
-        "3": node("KSamplr", {}),
-        "10": node("LoadCheckpoint", {}),
-        "11": node("NoSuchNode", {})
-      })
-      assert.deepStrictEqual(report.problems, [
-        Problem.cases.UnknownNodeClass.make({ nodeId: "3", classType: "KSamplr", closest: ["KSampler"] }),
+// -----------------------------------------------------------------------------
+// One workflow
+// -----------------------------------------------------------------------------
+
+layer(FakeComfy.layerClient)("ComfyPreflight.check", (test) => {
+  test.effect.each<
+    readonly [
+      what: string,
+      workflow: ApiWorkflow.ApiWorkflow,
+      problems: ReadonlyArray<ComfyPreflight.Problem>,
+      texts: ReadonlyArray<string>
+    ]
+  >([
+    ["a workflow that makes an image", Samples.txt2img, [], []],
+    ["a workflow that reads one", Samples.upscale, [], []],
+    [
+      "a class it lacks, near one by name",
+      { ...Samples.txt2img, "3": node("KSamplr") },
+      [Problem.cases.UnknownNodeClass.make({ nodeId: "3", classType: "KSamplr", closest: ["KSampler"] })],
+      [`Node 3 is a KSamplr, which this server does not have. Did you mean "KSampler"?`]
+    ],
+    [
+      "a class it lacks, near one by title",
+      { ...Samples.txt2img, "10": node("LoadCheckpoint") },
+      [
         Problem.cases.UnknownNodeClass.make({
           nodeId: "10",
           classType: "LoadCheckpoint",
           closest: ["CheckpointLoaderSimple"]
-        }),
-        Problem.cases.UnknownNodeClass.make({ nodeId: "11", classType: "NoSuchNode", closest: [] })
-      ])
-      assert.deepStrictEqual(
-        Array.map(report.problems, (problem) => ComfyPreflight.describeProblem(problem)),
-        [
-          `Node 3 is a KSamplr, which this server does not have. Did you mean "KSampler"?`,
-          `Node 10 is a LoadCheckpoint, which this server does not have. Did you mean "CheckpointLoaderSimple"?`,
-          "Node 11 is a NoSuchNode, which this server does not have. Install the custom node that provides it, or remove node 11. If it is installed, ComfyUI's log says why it does not work."
-        ]
-      )
-    })
-  )
-
-  it.effect("reports a model file the server lacks, with the nearest it has and the folder it goes in", () =>
-    Effect.gen(function* () {
-      const report = yield* checked(withCheckpoint("sd_xl_base.safetensors"))
-      assert.deepStrictEqual(report.problems, [
+        })
+      ],
+      [`Node 10 is a LoadCheckpoint, which this server does not have. Did you mean "CheckpointLoaderSimple"?`]
+    ],
+    // It may be an output node, so nothing is said of having none.
+    [
+      "a class it lacks, near none",
+      { "5": Samples.txt2img["5"], "6": node("SaveAnimatedGIF") },
+      [Problem.cases.UnknownNodeClass.make({ nodeId: "6", classType: "SaveAnimatedGIF", closest: [] })],
+      [
+        "Node 6 is a SaveAnimatedGIF, which this server does not have. Install the custom node that provides it, or remove node 6. If it is installed, ComfyUI's log says why it does not work."
+      ]
+    ],
+    [
+      "a model file it lacks, near one it has",
+      withCheckpoint("sd_xl_base.safetensors"),
+      [
         Problem.cases.MissingModel.make({
           nodeId: "4",
           classType: "CheckpointLoaderSimple",
           input: "ckpt_name",
           file: "sd_xl_base.safetensors",
-          choices: Template.Choices.cases.Closest.make({ choices: ["sd_xl_base_1.0.safetensors"] }),
+          choices: Closest.make({ choices: ["sd_xl_base_1.0.safetensors"] }),
           folder: "checkpoints"
         })
-      ])
-      const far = yield* checked(withCheckpoint("zzz.ckpt"))
-      assert.deepStrictEqual(
-        Array.map(far.problems, (problem) => ComfyPreflight.describeProblem(problem)),
-        [
-          `Node 4 (CheckpointLoaderSimple)'s ckpt_name is "zzz.ckpt", a model file the server does not have in its checkpoints folder. Put the file in the server's checkpoints folder, or use one it has.`
-        ]
-      )
-    })
-  )
-
-  it.effect("reports a file the input folder lacks, and takes one in a subfolder or another folder", () =>
-    Effect.gen(function* () {
-      const comfy = yield* ComfyClient.ComfyClient
-      assert.deepStrictEqual((yield* checked(withImage("cats.png"))).problems, [
+      ],
+      [
+        `Node 4 (CheckpointLoaderSimple)'s ckpt_name is "sd_xl_base.safetensors", a model file the server does not have in its checkpoints folder. Did you mean "sd_xl_base_1.0.safetensors"?`
+      ]
+    ],
+    [
+      "a model file it lacks, near none",
+      withCheckpoint("zzz.ckpt"),
+      [
+        Problem.cases.MissingModel.make({
+          nodeId: "4",
+          classType: "CheckpointLoaderSimple",
+          input: "ckpt_name",
+          file: "zzz.ckpt",
+          choices: Template.Choices.cases.All.make({
+            choices: ["sd_xl_base_1.0.safetensors", "v1-5-pruned-emaonly.safetensors"]
+          }),
+          folder: "checkpoints"
+        })
+      ],
+      [
+        `Node 4 (CheckpointLoaderSimple)'s ckpt_name is "zzz.ckpt", a model file the server does not have in its checkpoints folder. Put the file in the server's checkpoints folder, or use one it has.`
+      ]
+    ],
+    [
+      "an image its input folder lacks",
+      withImage("cats.png"),
+      [
         Problem.cases.MissingInputFile.make({
           nodeId: "1",
           classType: "LoadImage",
           input: "image",
           file: "cats.png",
-          choices: Template.Choices.cases.Closest.make({ choices: ["cat.png"] })
+          choices: Closest.make({ choices: ["cat.png"] })
         })
-      ])
-      assert.deepStrictEqual(
-        Array.map((yield* checked(withImage("bird.png"))).problems, (problem) =>
-          ComfyPreflight.describeProblem(problem)
-        ),
-        [
-          `Node 1 (LoadImage)'s image is "bird.png", which is not in the server's input folder. Upload the file (UploadImage) before queueing the workflow.`
-        ]
-      )
-      // The list holds the input folder's own files; ComfyUI also takes these.
-      for (const image of ["pets/cat.png", "ComfyUI_00001_.png [output]", "preview.png [temp]", "cat.png [input]"]) {
-        assert.deepStrictEqual(yield* checked(withImage(image)), { problems: [] }, image)
-      }
-      assert.deepStrictEqual(tagsOf(yield* checked(withImage("bird.png [input]"))), ["MissingInputFile"])
-      yield* comfy("UploadImage", { image: new Uint8Array([1, 2, 3]), filename: "bird.png" })
-      assert.deepStrictEqual(yield* checked(withImage("bird.png")), { problems: [] })
-    })
-  )
-
-  it.effect("reports an entry that is not a node, and a workflow with no output node", () =>
+      ],
+      [
+        `Node 1 (LoadImage)'s image is "cats.png", which is not in the server's input folder. Did you mean "cat.png"? Upload the file (UploadImage) before queueing the workflow.`
+      ]
+    ],
+    [
+      "no output node",
+      { "5": Samples.txt2img["5"] },
+      [Problem.cases.NoOutputNode.make({})],
+      [
+        "The workflow has no output node, one that saves or shows a result (such as SaveImage or PreviewImage), so ComfyUI would run nothing and refuses it. Add one, linked to the result to keep."
+      ]
+    ]
+  ])("finds %s", ([, workflow, problems, texts]) =>
     Effect.gen(function* () {
-      const report = yield* checked({ ...Samples.txt2img, "10": { inputs: {} } })
-      assert.deepStrictEqual(tagsOf(report), ["MalformedNode"])
-      assert.deepStrictEqual(yield* checked({ "5": Samples.txt2img["5"] }), {
-        problems: [Problem.cases.NoOutputNode.make({})]
-      })
-      // A class the server lacks may be an output node.
-      assert.deepStrictEqual(tagsOf(yield* checked({ "5": Samples.txt2img["5"], "6": node("SaveAnimatedGIF", {}) })), [
-        "UnknownNodeClass"
-      ])
+      const report = yield* ComfyPreflight.check(workflow)
+      assert.deepStrictEqual(report, { problems })
+      assert.deepStrictEqual(textsOf(report), texts)
     })
   )
 
-  it.effect("finds what Graph.validate finds, against the server's definitions", () =>
+  test.effect("finds an entry that is not a node", () =>
+    Effect.gen(function* () {
+      const report = yield* ComfyPreflight.check({ ...Samples.txt2img, "10": { inputs: {} } })
+      assert.deepStrictEqual(tagsOf(report), ["MalformedNode"])
+      assert.match(textsOf(report)[0] ?? "", /^Node 10 is not a ComfyUI node: [^]*class_type/u)
+    })
+  )
+
+  // The list has the files at the top of the input folder; ComfyUI also takes these.
+  test.effect.each<readonly [image: string, problems: ReadonlyArray<string>]>([
+    ["pets/cat.png", []],
+    ["ComfyUI_00001_.png [output]", []],
+    ["preview.png [temp]", []],
+    ["cat.png [input]", []],
+    ["bird.png [input]", ["MissingInputFile"]]
+  ])("checks the image %s as ComfyUI does", ([image, problems]) =>
+    Effect.gen(function* () {
+      assert.deepStrictEqual(tagsOf(yield* ComfyPreflight.check(withImage(image))), problems)
+    })
+  )
+
+  test.effect("finds what Graph.validate finds, against the server's definitions", () =>
     Effect.gen(function* () {
       const workflows: ReadonlyArray<ApiWorkflow.ApiWorkflow> = [
-        changed(Samples.txt2img, "5", "EmptyLatentImage", { width: 8, height: 512.5, batch_size: "1" }),
-        changed(Samples.txt2img, "8", "VAEDecode", { samples: ["4", 1], vae: ["4", 5] }),
-        changed(Samples.txt2img, "9", "SaveImage", { images: ["99", 0], filename_prefix: "ComfyUI" }),
-        {
-          ...Samples.upscale,
-          "2": node("ImageScaleBy", { image: ["2", 0], upscale_method: "cubic", scale_by: 9 })
-        }
+        { ...Samples.txt2img, "5": node("EmptyLatentImage", { width: 8, height: 512.5, batch_size: "1" }) },
+        { ...Samples.txt2img, "8": node("VAEDecode", { samples: ["4", 1], vae: ["4", 5] }) },
+        { ...Samples.txt2img, "9": node("SaveImage", { images: ["99", 0], filename_prefix: "ComfyUI" }) },
+        { ...Samples.upscale, "2": node("ImageScaleBy", { image: ["2", 0], upscale_method: "cubic", scale_by: 9 }) }
       ]
       const reports = yield* ComfyPreflight.checkAll(workflows)
       const offline = yield* Effect.forEach(workflows, (workflow) =>
-        Effect.map(decodeNodes(workflow), (nodes) => Graph.validate(nodes, Nodes))
+        Effect.map(Schema.decodeUnknownEffect(ApiWorkflow.Nodes)(workflow), (nodes) => ({
+          problems: Graph.validate(nodes, Nodes)
+        }))
       )
-      assert.deepStrictEqual(
-        Array.map(reports, (report) => report.problems),
-        offline
-      )
+      assert.deepStrictEqual<ReadonlyArray<unknown>>(reports, offline)
       assert.deepStrictEqual(
         Array.map(reports, (report) => tagsOf(report)),
         [
@@ -196,8 +211,155 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("ComfyPreflight", (it) => {
       )
     })
   )
+})
 
-  it.effect("gives a report for each workflow, in order, as check gives it", () =>
+describe("ComfyPreflight.check of what the server gets later or lacks", () => {
+  it.effect("takes an image once it is uploaded", () =>
+    Effect.gen(function* () {
+      const comfy = yield* ComfyClient.ComfyClient
+      assert.deepStrictEqual(tagsOf(yield* ComfyPreflight.check(withImage("bird.png"))), ["MissingInputFile"])
+      yield* comfy("UploadImage", { image: Samples.png(), filename: "bird.png" })
+      assert.deepStrictEqual(yield* ComfyPreflight.check(withImage("bird.png")), { problems: [] })
+    }).pipe(against({}))
+  )
+
+  const checkpoints = ["sd_xl_base_1.0.safetensors", "v1-5-pruned-emaonly.safetensors"]
+  const unlisted = ComfyClient.layerReplacing((comfy) => ({
+    ListModels: (payload) =>
+      payload.folder === "loras"
+        ? Effect.fail(new ComfyError.ComfyRequestError({ reason: new ComfyError.ComfyUnreachable({}) }))
+        : comfy("ListModels", payload)
+  }))
+
+  it.effect("names no folder for a model file that two could hold", () =>
+    Effect.gen(function* () {
+      assert.deepStrictEqual(textsOf(yield* ComfyPreflight.check(withCheckpoint("sd_xl_base.safetensors"))), [
+        `Node 4 (CheckpointLoaderSimple)'s ckpt_name is "sd_xl_base.safetensors", a model file the server does not have. Did you mean "sd_xl_base_1.0.safetensors"?`
+      ])
+    }).pipe(against({ models: { checkpoints, unet: checkpoints, loras: [] } }))
+  )
+
+  it.effect("names no folder for a model file when one cannot be listed", () =>
+    Effect.gen(function* () {
+      const context = yield* Layer.build(unlisted)
+      const report = yield* Effect.provideContext(ComfyPreflight.check(withCheckpoint("zzz.ckpt")), context)
+      assert.deepStrictEqual(textsOf(report), [
+        `Node 4 (CheckpointLoaderSimple)'s ckpt_name is "zzz.ckpt", a model file the server does not have. Put the file in the server's model folder, or use one it has.`
+      ])
+    }).pipe(Effect.scoped, against({ models: { checkpoints, loras: [] } }))
+  )
+
+  // To name the nearest, it asks for every class the server has.
+  it.effect("names a class it lacks when another has a definition of the wrong types", () =>
+    Effect.gen(function* () {
+      const comfy = yield* ComfyClient.ComfyClient
+      assert.deepStrictEqual(textsOf(yield* ComfyPreflight.check({ ...Samples.upscale, "10": node("KSamplr") })), [
+        `Node 10 is a KSamplr, which this server does not have. Did you mean "KSampler"?`
+      ])
+      assert.deepStrictEqual(Record.keys(yield* comfy("GetObjectInfo", {})), [
+        ...Record.keys(Samples.objectInfo),
+        "Odd"
+      ])
+    }).pipe(
+      against(
+        withClass("Odd", { description: ["Fixture text"], output: "IMAGE", output_is_list: false, api_node: "yes" })
+      )
+    )
+  )
+})
+
+// -----------------------------------------------------------------------------
+// ComfyUI's own classes
+// -----------------------------------------------------------------------------
+
+describe("ComfyPreflight.check of a class of ComfyUI's own that checks a choice itself", () => {
+  const latents = ["old.latent"]
+
+  it.effect.each<
+    readonly [
+      classType: string,
+      input: string,
+      choices: ReadonlyArray<string>,
+      value: string,
+      found: ReadonlyArray<string>
+    ]
+  >([
+    // The choices of a CustomCombo are typed into the node, and its definition has none.
+    ["CustomCombo", "choice", [], "9:16", []],
+    ["SelectModelDevice", "device", ["default", "cpu"], "gpu:1", []],
+    ["SelectCLIPDevice", "device", ["default", "cpu"], "gpu:1", []],
+    ["SelectVAEDevice", "device", ["default"], "gpu:1", []],
+    ["ModelAttentionBackend", "attention", ["pytorch attention"], "xformers", []],
+    ["LoadLatent", "latent", latents, "latents/ComfyUI_00001_.latent [output]", []],
+    ["LoadLatent", "latent", latents, "new.latent", ["MissingInputFile"]],
+    ["LoadLatent", "latent", [], "new.latent", ["MissingInputFile"]],
+    ["SomeoneElsesNode", "device", ["default", "cpu"], "gpu:1", ["UnknownChoice"]]
+  ])("takes what %s takes for its %s: with %j, %s", ([classType, input, options, value, found]) =>
+    Effect.gen(function* () {
+      const report = yield* ComfyPreflight.check({ ...Samples.txt2img, "10": node(classType, { [input]: value }) })
+      assert.deepStrictEqual(tagsOf(report), found)
+    }).pipe(against(withClass(classType, { input: { required: { [input]: ["COMBO", { options }] } } })))
+  )
+})
+
+describe("ComfyPreflight.check of a class ComfyUI has replaced", () => {
+  const controlNets = { control_net_name: ["COMBO", { options: ["canny.safetensors"] }] }
+  const Now: FakeComfy.Options = {
+    models: { controlnet: ["canny.safetensors"] },
+    objectInfo: {
+      ...Samples.objectInfo,
+      ControlNetLoader: { name: "ControlNetLoader", input: { required: controlNets }, output: ["CONTROL_NET"] },
+      Load3D: { name: "Load3D", input: { required: { width: ["INT"] } }, output: ["IMAGE"] },
+      Pair: { name: "Pair", input: {}, output: ["MASK", "IMAGE"] }
+    },
+    nodeReplacements: {
+      ...FakeComfy.nodeReplacements,
+      OldLoader: [{ new_node_id: "Pair", old_node_id: "OldLoader", output_mapping: [{ new_idx: 1, old_idx: 0 }] }]
+    }
+  }
+
+  it.effect.each<readonly [what: string, nodes: ApiWorkflow.ApiWorkflow, texts: ReadonlyArray<string>]>([
+    ["runs as another", { "10": node("T2IAdapterLoader", { t2i_adapter_name: "canny.safetensors" }) }, []],
+    [
+      "has a model file the server lacks",
+      { "10": node("T2IAdapterLoader", { t2i_adapter_name: "depth.pth" }) },
+      [
+        `Node 10 (ControlNetLoader)'s control_net_name is "depth.pth", a model file the server does not have in its controlnet folder. Put the file in the server's controlnet folder, or use one it has.`
+      ]
+    ],
+    [
+      "has its outputs in another order",
+      { "10": node("OldLoader"), "11": node("SaveImage", { images: ["10", 0], filename_prefix: "a" }) },
+      []
+    ],
+    // ComfyUI gives the new node none of the old one's inputs, then refuses it.
+    [
+      "loses its inputs",
+      { "10": node("Load3DAnimation", { width: 512 }) },
+      [
+        "Node 10 (Load3D) requires width, which it neither links nor gives a value. Link it to another node's output or give it a value."
+      ]
+    ],
+    [
+      "has another in its place that the server lacks",
+      { "10": node("ImageBatch") },
+      [
+        "Node 10 is a ImageBatch, which this server does not have. Install the custom node that provides it, or remove node 10. If it is installed, ComfyUI's log says why it does not work."
+      ]
+    ]
+  ])("checks the node ComfyUI makes of it: one that %s", ([, nodes, texts]) =>
+    Effect.gen(function* () {
+      assert.deepStrictEqual(textsOf(yield* ComfyPreflight.check({ ...Samples.txt2img, ...nodes })), texts)
+    }).pipe(against(Now))
+  )
+})
+
+// -----------------------------------------------------------------------------
+// Several workflows, and failing
+// -----------------------------------------------------------------------------
+
+layer(FakeComfy.layerClient)("ComfyPreflight.checkAll", (test) => {
+  test.effect("gives a report for each workflow, in order, as check gives it", () =>
     Effect.gen(function* () {
       const workflows = [withImage("bird.png"), Samples.txt2img, withCheckpoint("sd_xl_base.safetensors")]
       const reports = yield* ComfyPreflight.checkAll(workflows)
@@ -205,43 +367,87 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("ComfyPreflight", (it) => {
         Array.map(reports, (report) => tagsOf(report)),
         [["MissingInputFile"], [], ["MissingModel"]]
       )
-      assert.deepStrictEqual(reports, yield* Effect.forEach(workflows, (workflow) => checked(workflow)))
+      assert.deepStrictEqual(reports, yield* Effect.forEach(workflows, (workflow) => ComfyPreflight.check(workflow)))
       assert.deepStrictEqual(yield* ComfyPreflight.checkAll([]), [])
     })
   )
 
-  it.effect("fails with the report of a workflow that has a problem, and passes one that has none", () =>
+  test.effect.each<
+    readonly [what: string, workflows: ReadonlyArray<ApiWorkflow.ApiWorkflow>, questions: ReadonlyArray<string>]
+  >([
+    [
+      "only for the classes, when nothing is missing",
+      [Samples.upscale, Samples.upscale],
+      ["GetObjectInfo ImageScaleBy", "GetObjectInfo LoadImage", "GetObjectInfo SaveImage"]
+    ],
+    [
+      "for what it has instead, when something is",
+      [
+        { "3": node("KSamplr"), "4": node("CheckpointLoaderSimple", { ckpt_name: "gone.safetensors" }) },
+        { "3": node("KSamplr"), "5": node("CheckpointLoaderSimple", { ckpt_name: "lost.safetensors" }) }
+      ],
+      [
+        "GetNodeReplacements",
+        "GetObjectInfo CheckpointLoaderSimple",
+        "GetObjectInfo KSamplr",
+        "ListModelFolders",
+        "ListModels checkpoints",
+        "ListModels loras",
+        "ListModels vae",
+        "SearchNodes"
+      ]
+    ]
+  ])("asks the server once, however many workflows there are, %s", ([, workflows, questions]) =>
+    Effect.gen(function* () {
+      const asked = yield* Queue.unbounded<string>()
+      const noting = ComfyClient.layerReplacing((comfy) => ({
+        GetNodeReplacements: () =>
+          Effect.andThen(Queue.offer(asked, "GetNodeReplacements"), comfy("GetNodeReplacements")),
+        GetObjectInfo: (payload) =>
+          Effect.andThen(Queue.offer(asked, `GetObjectInfo ${payload.nodeClass}`), comfy("GetObjectInfo", payload)),
+        ListModelFolders: () => Effect.andThen(Queue.offer(asked, "ListModelFolders"), comfy("ListModelFolders")),
+        ListModels: (payload) =>
+          Effect.andThen(Queue.offer(asked, `ListModels ${payload.folder}`), comfy("ListModels", payload)),
+        SearchNodes: (payload) => Effect.andThen(Queue.offer(asked, "SearchNodes"), comfy("SearchNodes", payload))
+      }))
+      yield* Effect.provideContext(ComfyPreflight.checkAll(workflows), yield* Layer.build(noting))
+      assert.deepStrictEqual(Array.sort(yield* Queue.clear(asked), String.Order), questions)
+    })
+  )
+})
+
+layer(FakeComfy.layerClient)("ComfyPreflight's checks that fail", (test) => {
+  const message = `Node 1 (LoadImage)'s image is "bird.png", which is not in the server's input folder. Upload the file (UploadImage) before queueing the workflow.`
+
+  test.effect("pass workflows with nothing wrong", () =>
     Effect.gen(function* () {
       yield* ComfyPreflight.checkOrFail(Samples.txt2img)
-      const error = yield* Effect.flip(ComfyPreflight.checkOrFail(withImage("bird.png")))
-      assert.instanceOf(error, ComfyPreflight.PreflightFailed)
-      assert.deepStrictEqual(error.reports, [yield* checked(withImage("bird.png"))])
-      assert.strictEqual(
-        error.message,
-        `Node 1 (LoadImage)'s image is "bird.png", which is not in the server's input folder. Upload the file (UploadImage) before queueing the workflow.`
-      )
+      yield* ComfyPreflight.checkAllOrFail([Samples.txt2img, Samples.upscale])
+      yield* ComfyPreflight.checkAllOrFail([])
     })
   )
 
-  it.effect("fails with every report when one of several workflows has a problem, and says which", () =>
+  test.effect("fail with the report of a workflow", () =>
     Effect.gen(function* () {
-      yield* ComfyPreflight.checkAllOrFail([Samples.txt2img, Samples.upscale])
-      yield* ComfyPreflight.checkAllOrFail([])
-      const error = yield* Effect.flip(ComfyPreflight.checkAllOrFail([Samples.txt2img, withImage("bird.png")]))
+      const error = yield* Effect.flip(ComfyPreflight.checkOrFail(withImage("bird.png")))
       assert.instanceOf(error, ComfyPreflight.PreflightFailed)
-      assert.deepStrictEqual(
-        Array.map(error.reports, (report) => tagsOf(report)),
-        [[], ["MissingInputFile"]]
-      )
-      assert.strictEqual(
-        error.message,
-        `Workflow 2: Node 1 (LoadImage)'s image is "bird.png", which is not in the server's input folder. Upload the file (UploadImage) before queueing the workflow.`
-      )
+      assert.deepStrictEqual(error.reports, [yield* ComfyPreflight.check(withImage("bird.png"))])
+      assert.strictEqual(error.message, message)
+    })
+  )
+
+  test.effect("fail with every report, and say which workflow a problem is in", () =>
+    Effect.gen(function* () {
+      const workflows = [Samples.txt2img, withImage("bird.png")]
+      const error = yield* Effect.flip(ComfyPreflight.checkAllOrFail(workflows))
+      assert.instanceOf(error, ComfyPreflight.PreflightFailed)
+      assert.deepStrictEqual<ReadonlyArray<unknown>>(error.reports, yield* ComfyPreflight.checkAll(workflows))
+      assert.strictEqual(error.message, `Workflow 2: ${message}`)
     })
   )
 
   // Both took a list before 0.0.5.
-  it.effect("does not compile with a list where one workflow goes, nor pass it when nothing checks types", () =>
+  test.effect("do not compile with a list where one workflow goes, nor pass it when nothing checks types", () =>
     Effect.gen(function* () {
       // @ts-expect-error several workflows go to `checkAll`
       const report = yield* ComfyPreflight.check([Samples.txt2img, Samples.upscale])
@@ -249,144 +455,38 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("ComfyPreflight", (it) => {
       // @ts-expect-error several workflows go to `checkAllOrFail`
       const error = yield* Effect.flip(ComfyPreflight.checkOrFail([Samples.txt2img]))
       assert.instanceOf(error, ComfyPreflight.PreflightFailed)
-      // @ts-expect-error one workflow goes to `checkOrFail`
-      const exit = yield* Effect.exit(ComfyPreflight.checkAllOrFail(withImage("bird.png")))
-      assert.isTrue(Exit.isFailure(exit))
     })
   )
 })
 
-const checkpoints = ["sd_xl_base_1.0.safetensors", "v1-5-pruned-emaonly.safetensors"]
-
-layer(FakeComfy.layerClientWith({ models: { checkpoints, unet: checkpoints, loras: [] } }))(
-  "ComfyPreflight with two model folders that hold the same files",
-  (twoFolders) => {
-    twoFolders.effect("names no folder for a model file the server lacks", () =>
-      Effect.gen(function* () {
-        const report = yield* checked(withCheckpoint("sd_xl_base.safetensors"))
-        assert.deepStrictEqual(report.problems, [
-          Problem.cases.MissingModel.make({
-            nodeId: "4",
-            classType: "CheckpointLoaderSimple",
-            input: "ckpt_name",
-            file: "sd_xl_base.safetensors",
-            choices: Template.Choices.cases.Closest.make({ choices: ["sd_xl_base_1.0.safetensors"] })
-          })
-        ])
-        assert.strictEqual(
-          ComfyPreflight.describeProblem(report.problems[0]!),
-          `Node 4 (CheckpointLoaderSimple)'s ckpt_name is "sd_xl_base.safetensors", a model file the server does not have. Did you mean "sd_xl_base_1.0.safetensors"?`
-        )
-      })
-    )
-  }
-)
-
 // -----------------------------------------------------------------------------
-// Through a pool, and with a folder that cannot be listed
+// Through a pool
 // -----------------------------------------------------------------------------
-
-const PlatformLayer = Layer.mergeAll(FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor)
 
 const backendWith = (options: FakeComfy.Options) =>
-  Effect.map(Layer.build(FakeComfy.layerWith(options).pipe(Layer.provide(nodeHttpServer))), (context) =>
-    Context.get(context, ComfyConnection.ComfyConnection)
-  )
+  Effect.map(Layer.build(FakeComfy.layerWith(options).pipe(Layer.provide(nodeHttpServer))), (context) => ({
+    connection: { baseUrl: Context.get(context, ComfyConnection.ComfyConnection).baseUrl }
+  }))
 
-layer(PlatformLayer, { buildPerTest: true })("ComfyPreflight with a model folder that cannot be listed", (it) => {
-  it.effect("still reports a missing model file, without its folder", () =>
-    Effect.gen(function* () {
-      const { baseUrl } = yield* backendWith({})
-      const failing = HttpClient.transform(yield* HttpClient.HttpClient, (own, request) =>
-        String.endsWith(new URL(request.url).pathname, "/api/models/loras")
-          ? Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 500 })))
-          : own
-      )
-      const context = yield* Layer.build(
-        ComfyClient.layer({ baseUrl }).pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, failing)))
-      )
-      const report = yield* Effect.provideContext(checked(withCheckpoint("sd_xl_base.safetensors")), context)
-      assert.deepStrictEqual(report.problems, [
-        Problem.cases.MissingModel.make({
-          nodeId: "4",
-          classType: "CheckpointLoaderSimple",
-          input: "ckpt_name",
-          file: "sd_xl_base.safetensors",
-          choices: Template.Choices.cases.Closest.make({ choices: ["sd_xl_base_1.0.safetensors"] })
-        })
-      ])
-    })
-  )
-})
+const TwoBackends = Layer.unwrap(
+  Effect.gen(function* () {
+    const backends = {
+      "gpu-0": yield* backendWith({ objectInfo: Record.remove(Samples.objectInfo, "LoadImage") }),
+      "gpu-1": yield* backendWith({})
+    }
+    return ComfyPool.layerComfyClient().pipe(
+      Layer.provide(ComfyBackends.layer(backends, { healthCheckInterval: false }))
+    )
+  })
+).pipe(Layer.provide(Layer.mergeAll(FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor)))
 
-layer(PlatformLayer, { buildPerTest: true })("ComfyPreflight with several workflows", (it) => {
-  it.effect("asks the server for each class, its list of classes and its model folders once", () =>
+layer(TwoBackends)("ComfyPreflight through a pool", (test) => {
+  test.effect("takes a class that one backend has, and checks against one when the call names it", () =>
     Effect.gen(function* () {
-      const { baseUrl } = yield* backendWith({ models: { checkpoints } })
-      const asked = yield* Ref.make<ReadonlyArray<string>>([])
-      const recording = HttpClient.transform(yield* HttpClient.HttpClient, (own, request) =>
-        Effect.andThen(
-          Ref.update(asked, (paths) => [...paths, new URL(request.url).pathname]),
-          own
-        )
-      )
-      const context = yield* Layer.build(
-        ComfyClient.layer({ baseUrl }).pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, recording)))
-      )
-      const askedOnce = Effect.fnUntraced(function* () {
-        assert.deepStrictEqual(Array.sort(yield* Ref.getAndSet(asked, []), String.Order), [
-          "/api/models",
-          "/api/models/checkpoints",
-          "/api/object_info",
-          "/api/object_info/CheckpointLoaderSimple",
-          "/api/object_info/KSamplr"
-        ])
-      })
-      const workflows = [lacking(1), lacking(2)]
-      const reports = yield* Effect.provideContext(ComfyPreflight.checkAll(workflows), context)
-      assert.deepStrictEqual(
-        Array.map(reports, (report) => tagsOf(report)),
-        [
-          ["UnknownNodeClass", "MissingModel"],
-          ["UnknownNodeClass", "MissingModel"]
-        ]
-      )
-      yield* askedOnce()
-      const error = yield* Effect.flip(Effect.provideContext(ComfyPreflight.checkAllOrFail(workflows), context))
-      assert.instanceOf(error, ComfyPreflight.PreflightFailed)
-      assert.deepStrictEqual(error.reports, reports)
-      yield* askedOnce()
-    })
-  )
-})
-
-layer(PlatformLayer, { buildPerTest: true })("ComfyPreflight through a pool", (pool) => {
-  pool.effect("takes a class one backend has, and checks against one backend when the call names it", () =>
-    Effect.gen(function* () {
-      const withoutLoadImage = yield* backendWith({ objectInfo: Record.remove(Samples.objectInfo, "LoadImage") })
-      const full = yield* backendWith({})
-      const context = yield* Layer.build(
-        ComfyPool.layerComfyClient().pipe(
-          Layer.provide(
-            ComfyBackends.layer(
-              {
-                "gpu-0": { connection: { baseUrl: withoutLoadImage.baseUrl } },
-                "gpu-1": { connection: { baseUrl: full.baseUrl } }
-              },
-              { healthCheckInterval: false }
-            )
-          )
-        )
-      )
-      const pooled = <A, E>(effect: Effect.Effect<A, E, ComfyClient.ComfyClient>) =>
-        Effect.provideService(effect, ComfyClient.ComfyClient, Context.get(context, ComfyClient.ComfyClient))
-      assert.deepStrictEqual(yield* pooled(checked(Samples.upscale)), { problems: [] })
-      assert.deepStrictEqual(tagsOf(yield* pooled(checked(Samples.upscale).pipe(PoolRouting.withBackend("gpu-0")))), [
-        "UnknownNodeClass"
-      ])
-      assert.deepStrictEqual(yield* pooled(checked(Samples.upscale).pipe(PoolRouting.withBackend("gpu-1"))), {
-        problems: []
-      })
+      const check = ComfyPreflight.check(Samples.upscale)
+      assert.deepStrictEqual(yield* check, { problems: [] })
+      assert.deepStrictEqual(tagsOf(yield* PoolRouting.withBackend(check, "gpu-0")), ["UnknownNodeClass"])
+      assert.deepStrictEqual(yield* PoolRouting.withBackend(check, "gpu-1"), { problems: [] })
     })
   )
 })
@@ -395,56 +495,57 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPreflight through a pool", (p
 // Against recorded ComfyUIs
 // -----------------------------------------------------------------------------
 
-const Rejected = Schema.Struct({ prompt: Schema.Record(Schema.String, Schema.Unknown) })
-
-const decodeObjectInfo = Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Unknown))
-
-const decodePrompt = Schema.decodeUnknownEffect(Rejected.fields.prompt)
+const Prompt = Schema.Record(Schema.String, Schema.Unknown)
 
 // A recording, and the fake ComfyUI with the recorded ComfyUI's node classes.
 const recordedLayer = (version: string) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const recording = yield* Recording.Recording
-      const objectInfo = yield* decodeObjectInfo(yield* recording.objectInfo)
+      const objectInfo = yield* Schema.decodeUnknownEffect(Prompt)(yield* recording.objectInfo)
       return FakeComfy.layerClientWith({ objectInfo })
     })
   ).pipe(Layer.provideMerge(Recording.layer(version).pipe(Layer.provideMerge(NodeServices.layer))))
 
+// The body of a request that ComfyUI refused.
+const RefusedBody = Schema.Struct({
+  request: Schema.Struct({ body: Schema.Struct({ value: Schema.Struct({ prompt: Prompt }) }) })
+})
+
 for (const version of Recording.recorded) {
-  layer(recordedLayer(version))(`ComfyPreflight against ComfyUI ${version}'s classes`, (recorded) => {
-    recorded.effect("finds nothing wrong with the prompts ComfyUI ran, and what it refused in those it refused", () =>
+  layer(recordedLayer(version))(`ComfyPreflight against ComfyUI ${version}'s classes`, (test) => {
+    test.effect("finds nothing wrong with the prompts ComfyUI ran", () =>
       Effect.gen(function* () {
         const recording = yield* Recording.Recording
         const ran = yield* Effect.forEach(recording.manifest.scenarios, (scenario) =>
-          Effect.map(recording.transcript(scenario), (transcript) => Record.values(transcript.prompts))
+          Effect.map(recording.transcript(scenario), ({ prompts }) => Record.values(prompts))
         )
-        const prompts = yield* Effect.forEach(Array.flatten(ran), (prompt) => decodePrompt(prompt))
-        assert.isTrue(Array.isReadonlyArrayNonEmpty(prompts))
+        const prompts = yield* Schema.decodeUnknownEffect(Schema.NonEmptyArray(Prompt))(Array.flatten(ran))
         const reports = yield* ComfyPreflight.checkAll(prompts)
         assert.deepStrictEqual(
-          Array.flatMap(reports, (report) => report.problems),
+          Array.flatMap(reports, ({ problems }) => problems),
           []
         )
-        const refused = Array.filter(recording.http, (exchange) => String.startsWith(exchange.name, "reject "))
-        const rejected = yield* Effect.forEach(refused, (exchange) =>
-          Schema.decodeUnknownEffect(Rejected)(
-            exchange.request.body !== undefined && Recording.Body.guards.Json(exchange.request.body)
-              ? exchange.request.body.value
-              : undefined
-          )
+      })
+    )
+
+    test.effect("finds what ComfyUI refused in those it refused", () =>
+      Effect.gen(function* () {
+        const { http } = yield* Recording.Recording
+        const refused = Array.filter(http, ({ name }) => String.startsWith(name, "reject "))
+        const found = yield* Effect.forEach(refused, (exchange) =>
+          Effect.gen(function* () {
+            const { request } = yield* Schema.decodeUnknownEffect(RefusedBody)(exchange)
+            return [exchange.name, tagsOf(yield* ComfyPreflight.check(request.body.value.prompt))] as const
+          })
         )
-        const found = yield* ComfyPreflight.checkAll(Array.map(rejected, ({ prompt }) => prompt))
-        assert.deepStrictEqual(
-          Record.fromEntries(Array.zipWith(refused, found, (exchange, report) => [exchange.name, tagsOf(report)])),
-          {
-            "reject an unknown node class": ["UnknownNodeClass"],
-            "reject no output node": ["NoOutputNode"],
-            "reject values out of range or not among the choices": ["BelowMin", "UnknownChoice", "UnknownOption"],
-            "reject a required input missing": ["MissingInput"],
-            "reject a link to a node that is not there": ["MissingSource"]
-          }
-        )
+        assert.deepStrictEqual(Record.fromEntries(found), {
+          "reject an unknown node class": ["UnknownNodeClass"],
+          "reject no output node": ["NoOutputNode"],
+          "reject values out of range or not among the choices": ["BelowMin", "UnknownChoice", "UnknownOption"],
+          "reject a required input missing": ["MissingInput"],
+          "reject a link to a node that is not there": ["MissingSource"]
+        })
       })
     )
   })

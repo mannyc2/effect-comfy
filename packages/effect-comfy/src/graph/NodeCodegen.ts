@@ -194,13 +194,23 @@ const inputCode = (graph: GraphImport, slot: InputSlot): Fragment => {
     Boolean: () => call(graph, "boolean", optionsArgument([["default", sentDefault(slot)]])),
     Combo: (combo) =>
       isFileList(combo)
-        ? call(graph, "file", optionsArgument([["upload", combo.upload]]))
+        ? call(
+            graph,
+            "file",
+            optionsArgument([
+              ["upload", combo.upload],
+              ["multiselect", combo.multiselect]
+            ])
+          )
         : call(graph, "combo", [
             `[${Array.join(
               Array.map(combo.options, (choice) => valueLiteral(choice)),
               ", "
             )}]`,
-            ...optionsArgument([["default", sentDefault(slot)]])
+            ...optionsArgument([
+              ["default", sentDefault(slot)],
+              ["multiselect", combo.multiselect]
+            ])
           ]),
     DynamicCombo: ({ options }) =>
       call(graph, "dynamicCombo", [
