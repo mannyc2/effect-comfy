@@ -420,7 +420,7 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `commands` and `tools` of `apps/cli/src/Cli.ts`; `NodeSlotNotFound` from `ComfyError.ts`;
   `findSuggestions` and `nearestSlot` in `src/pool/internal/scatter.ts` with their handler in
   `dispatch.ts`; the tests that call it in `ComfyClient.test.ts`, `pool/Media.test.ts`,
-  `pool/PoolTrace.test.ts` and `apps/cli/test/commands.test.ts`; the `node-links:update` script; and what
+  `pool/Spans.test.ts` and `apps/cli/test/commands.test.ts`; the `node-links:update` script; and what
   names it in the READMEs, `docs/workflows.md`, `docs/architecture.md`, `docs/fixtures.md` and
   `docs/effect-audit.md`. `internal/linkTypes.ts` stays for `internal/validation.ts`, `widgetTypes` in
   `internal/editorInputs.ts` for `EditorWorkflow` and `NodeCodegen`, and what `NodeSpec` reads of a class is its own.
@@ -430,7 +430,7 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   Then drop the `fixtures:update` script from the root `package.json`, the lines in
   `docs/effect-audit.md` that name the recorder, and the tests against recorded ComfyUIs in
   `test/ComfyPreflight.test.ts` and `test/testing/dryRun/refusing.test.ts`.
-  `test/pool/BackendMemory.test.ts` reads a recorded `system_stats.json` and `test/testing/png.test.ts` a
+  `test/pool/Memory.test.ts` reads a recorded `system_stats.json` and `test/testing/png.test.ts` a
   recorded picture, `test/workflow/galleryDiff.ts` compares two recorded galleries, and
   `.github/workflows/fixtures.yml` records them.
   The library, its fake and the other tests do not import any of it.
