@@ -401,7 +401,8 @@ and opt-in `healthEndpoints` on `ComfyHost`):
     class whose definition fails is a workflow error too: ComfyUI answers 500 for it each time, but it counts as
     missing (`internal/nodeClasses.ts`), so `GetObjectInfo` for that class and a run of a template go on to a
     backend that has it, and the first one stays in use. When no backend has the class and one did not
-    answer, `GetObjectInfo` fails with that one's error, since it may have it.
+    answer, or is not asked while its circuit is open, `GetObjectInfo` fails with that one's error, since it may
+    have it.
     The 500 for a model folder that ComfyUI cannot read does not count either: `ListModels` gives what the
     other backends have.
     `PoolHooks.PoolHooks` observes health transitions, route decisions, failovers, and which backend took each

@@ -7,8 +7,16 @@ import { Array, Context, Effect, Layer, MutableRef, Option, Record, Ref, Stream 
 import { FetchHttpClient, HttpClient } from "effect/http"
 import { Socket } from "effect/socket"
 import { ClusterClient, HostObservability } from "../src/host/index.ts"
-import { ComfyConnection } from "../src/index.ts"
-import { ComfyBackends, ComfyPool, ComfyRouter, PoolHooks, PoolSchema } from "../src/pool/index.ts"
+import { ComfyClient, ComfyConnection } from "../src/index.ts"
+import {
+  ComfyBackends,
+  ComfyPool,
+  ComfyRouter,
+  PoolAffinity,
+  PoolHooks,
+  PoolSchema,
+  type PromptDirectory
+} from "../src/pool/index.ts"
 import { internalsOf } from "../src/pool/internal/backendInternals.ts"
 import { FakeComfy } from "../src/testing/index.ts"
 import { nodeHttpServer } from "./FakeComfyNode.ts"
@@ -43,6 +51,10 @@ export interface PoolSetup extends ComfyBackends.PoolOptions {
   readonly metrics?: boolean
   /** With this router, unless `order` is given. */
   readonly router?: Layer.Layer<ComfyRouter.ComfyRouter, never, ComfyBackends.ComfyBackends>
+  /** Which of the models that a run loads a router goes by. */
+  readonly affinity?: PoolAffinity.Options
+  /** With this directory of prompts, rather than one of its own. */
+  readonly directory?: Layer.Layer<PromptDirectory.PromptDirectory>
 }
 
 const routerInOrder = (order: ReadonlyArray<PoolSchema.BackendId>) =>
@@ -85,7 +97,9 @@ export const queueOf = ({ queuePending, queueRunning }: PoolSchema.BackendSnapsh
 export const openPool = Effect.fnUntraced(function* (
   gpus: ReadonlyArray<Gpu>,
   {
+    affinity,
     breaker,
+    directory,
     http: client = NodeHttpClient.layerUndici,
     metrics = false,
     order,
@@ -106,12 +120,18 @@ export const openPool = Effect.fnUntraced(function* (
     connection: { ...connection, baseUrl }
   }))
   const changes = yield* Ref.make<ReadonlyArray<readonly [id: string, from: string, to: string]>>([])
+  const decisions = yield* Ref.make<ReadonlyArray<readonly [procedure: string, backend: string]>>([])
   const failovers = yield* Ref.make<ReadonlyArray<readonly [procedure: string, from: string, to: string]>>([])
 
   // Another pool of the same ComfyUIs, as when a program starts again.
   const start = Effect.gen(function* () {
     const context = yield* Layer.build(
-      Layer.merge(ComfyPool.layerClient({ storage, userdataBackend }), ClusterClient.layerControl).pipe(
+      Layer.merge(
+        Layer.provideMerge(ComfyPool.toComfyClient, ComfyPool.layerClient({ storage, userdataBackend })),
+        ClusterClient.layerControl
+      ).pipe(
+        Layer.provide(PoolAffinity.layer(affinity)),
+        Layer.provideMerge(directory ?? Layer.empty),
         Layer.provideMerge(order === undefined ? (router ?? Layer.empty) : routerInOrder(order)),
         Layer.provideMerge(
           ComfyBackends.layerDynamic(
@@ -127,6 +147,8 @@ export const openPool = Effect.fnUntraced(function* (
             PoolHooks.PoolHooks.of({
               onBackendHealthChange: ({ backendId, from, to }) =>
                 Ref.update(changes, (all) => Array.append(all, [backendId, nameOf(from), nameOf(to)] as const)),
+              onRouteDecision: ({ backendId, procedure }) =>
+                Ref.update(decisions, (all) => Array.append(all, [procedure, backendId] as const)),
               onFailover: ({ from, procedure, to }) =>
                 Ref.update(failovers, (all) => Array.append(all, [procedure, from, to] as const))
             })
@@ -158,6 +180,8 @@ export const openPool = Effect.fnUntraced(function* (
       backends,
       dynamic: Context.get(context, ComfyBackends.DynamicComfyBackends),
       pool: Context.get(context, ComfyPool.PoolClient),
+      /** `pool` for a program that knows a single ComfyUI. */
+      comfy: Context.get(context, ComfyClient.ComfyClient),
       control: Context.get(context, ClusterClient.ClusterControl),
       /** Does `effect` as a call to a backend, which its circuit counts. */
       inCircuit: <A, E>(id: PoolSchema.BackendId, effect: Effect.Effect<A, E>) =>
@@ -182,6 +206,8 @@ export const openPool = Effect.fnUntraced(function* (
     specs,
     /** How the health of the backends changed, as `PoolHooks` tells it. */
     healthChanges: Ref.get(changes),
+    /** Which backend was chosen for each call, as `PoolHooks` tells it. */
+    decisions: Ref.get(decisions),
     /** Which calls went on from one backend to the next, as `PoolHooks` tells it. */
     failovers: Ref.get(failovers),
     /** Changes the network between the pool and one backend. */

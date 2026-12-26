@@ -68,20 +68,18 @@ import {
   findMaker,
   findModelMetadata,
   findSuggestions,
-  firstScatterFailure,
   hasAssetHash,
   leaseForCall,
   locateImage,
   locateImageStream,
   nameBackends,
-  SCATTER_CONCURRENCY,
+  search,
   streamFromBackend,
   withBackend,
   withCallBackend,
-  withCircuitBackend,
   withGuardedBackend
 } from "./scatter.ts"
-import { isReadyBackend } from "./eligibility.ts"
+import { hasAllTags, isReadyBackend } from "./eligibility.ts"
 import { makeCopier } from "./replicate.ts"
 import { makePromptLookup } from "./promptLookup.ts"
 import { reportOnlyRoute } from "./routeReport.ts"
@@ -907,27 +905,25 @@ export const makeHandlers = (
       if (nodeClass === undefined || !Record.isEmptyReadonlyRecord(primary.info)) {
         return primary.info
       }
-      // On heterogeneous fleets, fall back to the remaining eligible candidates.
-      const others = Array.filter(candidates, (other) => other !== primary.id)
-      if (!Array.isReadonlyArrayNonEmpty(others)) {
+      // Backends differ in their node packs, and one out of use may have the class too.
+      const others = Array.filter(
+        yield* backends.snapshots,
+        ({ id, tags }) => id !== primary.id && hasAllTags(tags, ctx.tags)
+      )
+      const found = yield* search(
+        backends,
+        breaker,
+        Array.map(others, ({ id }) => id),
+        (handle) =>
+          Effect.map(handle.procedures.GetObjectInfo({ nodeClass }), (info) =>
+            Record.isEmptyReadonlyRecord(info) ? Result.fail(info) : Result.succeed(info)
+          )
+      )
+      if (Result.isFailure(found)) {
         return primary.info
       }
-      const results = yield* Effect.forEach(
-        others,
-        (other) =>
-          withCircuitBackend(backends, breaker, other, (handle) =>
-            Effect.map(handle.procedures.GetObjectInfo({ nodeClass }), (info) => ({ id: other, info }))
-          ).pipe(Effect.result),
-        { concurrency: SCATTER_CONCURRENCY }
-      )
-      const [answered, errors] = Array.separate(results)
-      const having = Array.findFirst(Array.getSomes(answered), ({ info }) => !Record.isEmptyReadonlyRecord(info))
-      if (Option.isSome(having)) {
-        yield* nameBackends([having.value.id])
-        return having.value.info
-      }
-      // One that did not answer may have the class.
-      return Array.isReadonlyArrayNonEmpty(errors) ? yield* firstScatterFailure(errors) : primary.info
+      yield* nameBackends([found.success.backendId])
+      return found.success.value
     }),
 
     SearchNodes: Effect.fnUntraced(function* (payload: Rpc.Payload<typeof ComfyRpcs.SearchNodes>) {

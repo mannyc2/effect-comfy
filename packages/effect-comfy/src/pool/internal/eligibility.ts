@@ -12,7 +12,8 @@ interface EligibilityFilter {
   readonly minVramFree?: number | undefined
 }
 
-const hasAllTags = (backendTags: ReadonlyArray<BackendTag>, required: ReadonlyArray<string>): boolean =>
+/** Whether a backend has every tag that a call asks for. */
+export const hasAllTags = (backendTags: ReadonlyArray<BackendTag>, required: ReadonlyArray<string>): boolean =>
   Array.every(required, (tag) => Array.some(backendTags, (present) => present === tag))
 
 /** How much a call prefers others to an eligible backend, by its health and circuit: the lower, the healthier. */
