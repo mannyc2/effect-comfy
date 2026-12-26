@@ -1,13 +1,9 @@
-import { NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Effect, Layer, MutableRef, Predicate, Schema, Stream } from "effect"
-import { FetchHttpClient } from "effect/http"
+import { Effect, MutableRef, Predicate, Schema, Stream } from "effect"
 import { ComfyError, ComfySchema } from "../../src/index.ts"
 import { PoolError, PoolRouting } from "../../src/pool/index.ts"
 import { down, lost, passes, refused } from "../network.ts"
-import { gpu0, gpu1, openPool } from "../pools.ts"
-
-const Platform = Layer.merge(FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor)
+import { gpu0, gpu1, openPool, Platform } from "../pools.ts"
 
 type Pool = Effect.Success<ReturnType<typeof openPool>>
 
@@ -137,6 +133,17 @@ layer(Platform)("A pool asked for a prompt it sent to a backend", (test) => {
       assert.strictEqual(yield* calls.DeleteHistory(opened), "yes")
       assert.strictEqual(yield* calls.GetHistory(opened), "no")
       assert.strictEqual(yield* calls.GetJob(opened), "no")
+    })
+  )
+
+  test.effect("still finds it there after another refused a prompt of the same id", () =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([{}, {}])
+      yield* Stream.runDrain(PoolRouting.withBackend(opened.pool("Run", { workflow, promptId }), gpu0))
+      const bad = { "1": { class_type: "BadNode", inputs: {} } }
+      const again = opened.pool("QueuePrompt", { workflow: bad, promptId })
+      assert.instanceOf(yield* Effect.flip(PoolRouting.withBackend(again, gpu1)), ComfyError.PromptValidationError)
+      assert.strictEqual(yield* calls.GetHistory(opened), "yes")
     })
   )
 

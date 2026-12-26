@@ -652,7 +652,8 @@ export const layerCapabilityFilter = <E = never, R = never>(
                 ? missingOnSome
                 : required
             return yield* new NoAvailableBackend({
-              reason: NoBackendReason.cases.NoMatchingCapabilities.make({ missingNodeClasses: reported })
+              reason: NoBackendReason.cases.NoMatchingCapabilities.make({ missingNodeClasses: reported }),
+              backendIds: Array.map(candidates, ({ id }) => id)
             })
           })
       })

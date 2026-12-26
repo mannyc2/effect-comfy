@@ -63,7 +63,7 @@ layer(ComfyUI)("values without a word in JSON", (it) => {
     ["a client that is recorded", clientOf(Cassette.layerRecord.pipe(Layer.provide(direct)))],
     ["a host's client over WebSocket", Effect.flatMap(openHost(), (host) => host.client())],
     ["a host's client over HTTP", Effect.flatMap(openHost({ protocol: "http" }), (host) => host.client())],
-    ["a client for hosts of several ComfyUIs", Effect.flatMap(openHost(), (host) => host.clusterClient())]
+    ["a client for hosts of several ComfyUIs", Effect.flatMap(openHost(), (host) => host.poolClient())]
   ])("are sent as JSON.stringify writes them by %s", ([, open]) =>
     Effect.gen(function* () {
       const comfy = yield* open

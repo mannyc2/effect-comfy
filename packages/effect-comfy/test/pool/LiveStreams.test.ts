@@ -1,13 +1,10 @@
-import { NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, Fiber, Layer, Option, Stream, SubscriptionRef } from "effect"
-import { FetchHttpClient } from "effect/http"
+import { Array, Effect, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { ComfyError, ComfyEvents, type ComfySchema } from "../../src/index.ts"
 import { down, passesAfter, up } from "../network.ts"
-import { gpu0, gpu1, gpu2, openPool } from "../pools.ts"
-
-const Platform = Layer.merge(FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor)
+import { gpu0, gpu1, gpu2, openPool, Platform } from "../pools.ts"
+import { follow } from "../runs.ts"
 
 type Pool = Effect.Success<ReturnType<typeof openPool>>
 
@@ -18,25 +15,6 @@ const fill = ({ on }: Pool, id: typeof gpu0, count = 1) =>
   on(id, ({ QueuePrompt }) => Effect.replicateEffect(QueuePrompt({ workflow: waiting }), count, { discard: true }))
 
 const lengthOf = ({ pending, running }: ComfySchema.Queue) => pending.length + running.length
-
-/** Follows a stream in the background: all it gave so far, and a wait until it gives a value. */
-const follow = Effect.fnUntraced(function* <A, E>(stream: Stream.Stream<A, E>) {
-  const seen = yield* SubscriptionRef.make<ReadonlyArray<A>>([])
-  const fiber = yield* Effect.forkScoped(
-    Stream.runForEach(stream, (value) => SubscriptionRef.update(seen, (all) => Array.append(all, value))),
-    { startImmediately: true }
-  )
-  return {
-    seen: SubscriptionRef.get(seen),
-    /** Waits until the last value is `value`, or the stream fails. */
-    until: (value: A) =>
-      Effect.raceFirst(
-        Stream.runHead(Stream.filter(SubscriptionRef.changes(seen), (all) => Option.contains(Array.last(all), value))),
-        Fiber.join(fiber)
-      ),
-    failure: Effect.flip(Fiber.join(fiber))
-  }
-})
 
 const lengths = ({ pool }: Pool) => follow(Stream.map(pool("QueueStatus"), (queue) => lengthOf(queue)))
 
@@ -169,6 +147,8 @@ layer(Platform)("A pool's live streams", (test) => {
       yield* queues.until("gpu-1 running")
       yield* opened.fakes[1]!.release
       yield* queues.until("")
+      const told = yield* queues.seen
+      assert.deepStrictEqual(told, Array.dedupeAdjacent(told))
     })
   )
 })

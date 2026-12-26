@@ -242,7 +242,7 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
         filename: string
       ) {
         const id = decodeBackendId(backend)
-        if (Option.isNone(id) || !(yield* backends.has(id.value))) {
+        if (Option.isNone(id)) {
           return HostCommon.textError("Not found", "NotFound")
         }
         return yield* setup.respondImage(request, filename, (ref) =>

@@ -408,6 +408,8 @@ const buildPool = Effect.fnUntraced(function* <R>(
   const capabilitiesRef = yield* TxRef.make(HashMap.empty<BackendId, HashSet.HashSet<string>>())
   const cursorRef = yield* TxRef.make(0)
   const breakerEffect = Effect.succeed(breaker)
+  // Of a backend whose calls the breaker has yet to count.
+  const newCircuit: CircuitState | undefined = Option.isSome(breaker) ? "Closed" : undefined
 
   const bumpGenerationTx = (id: BackendId): Effect.Effect<number> =>
     TxRef.modify(generationsRef, (map) => {
@@ -785,7 +787,7 @@ const buildPool = Effect.fnUntraced(function* <R>(
           ...prev,
           circuitEpoch: nextEpoch,
           probeFailures: 0,
-          circuit: Option.isSome(breaker) ? "Closed" : prev.circuit
+          circuit: newCircuit
         }
       }),
       { refreshOnRecovery: true }
@@ -897,6 +899,7 @@ const buildPool = Effect.fnUntraced(function* <R>(
     stateRef,
     capabilitiesRef,
     circuitEpochFloorRef,
+    newCircuit,
     bumpGenerationTx,
     notifyHealthChange,
     probeFibers,
@@ -1127,6 +1130,7 @@ export const layerDynamicWithoutReactivity = (
                   ...entry.record,
                   registration: number,
                   server: number,
+                  circuit: pool.newCircuit,
                   circuitEpoch: floor,
                   draining: draining ?? false
                 },
@@ -1150,6 +1154,7 @@ export const layerDynamicWithoutReactivity = (
                     ...entry.record,
                     registration,
                     server: number,
+                    circuit: pool.newCircuit,
                     circuitEpoch: nextEpoch,
                     draining: draining ?? old.draining
                   },
