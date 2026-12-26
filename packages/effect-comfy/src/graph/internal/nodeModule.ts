@@ -5,7 +5,7 @@
  * input sends and whether `Graph` lets it be left out. Both read them
  * here, so the two cannot disagree.
  */
-import { Array, Codegen, Option, Order, Predicate, Record, Result, Schema, String } from "effect"
+import { Array, Codegen, Match, Option, Order, Predicate, Record, Result, Schema, String } from "effect"
 import * as EditorInputs from "../../internal/editorInputs.ts"
 import * as FileList from "../../internal/fileList.ts"
 import { escapeInvisible, hasInvisible, invisible } from "../../internal/invisible.ts"
@@ -243,7 +243,7 @@ export const isFileList = (combo: ComboSpec): boolean => FileList.filesOf(combo)
 export const isWidget = (slot: InputSlot): boolean =>
   InputSpec.guards.Link(slot.spec) &&
   !slot.forceInput &&
-  (Predicate.isNotNullish(slot.spec.default) || EditorInputs.drawsWidget(socketType(slot), slot))
+  (slot.spec.default !== undefined || EditorInputs.drawsWidget(socketType(slot), slot))
 
 const isJson = Schema.is(Schema.Json)
 
@@ -273,7 +273,7 @@ export const sentDefault = (slot: InputSlot): Schema.Json | undefined =>
         String: (text) => text.default,
         Boolean: (flag) => flag.default,
         Combo: (combo) => (isFileList(combo) || combo.multiselect === true ? undefined : startingChoice(combo)),
-        Link: ({ default: value }) => (value !== null && isWidget(slot) && isJson(value) ? value : undefined),
+        Link: ({ default: value }) => (isWidget(slot) && isJson(value) ? value : undefined),
         DynamicCombo: () => undefined,
         DynamicGroup: () => undefined,
         Autogrow: () => undefined,
@@ -297,22 +297,15 @@ const requiredField = (slot: InputSlot): boolean =>
   ownRequirement(slot.spec) ? !InputSpec.guards.Dynamic(slot.spec) : slot.required
 
 /**
- * Whether `Graph` lets the input be left out, as the types the module
- * writes say: an optional input, one with a default, an Autogrow whose copies
- * are optional or start from 0, a DynamicGroup from 0 rows, and a dynamic
+ * Whether `Graph` lets an input without a default (`sentDefault`) be left out,
+ * as the types the module writes say: an optional input, an Autogrow whose
+ * copies are optional or start from 0, a DynamicGroup from 0 rows, and a dynamic
  * input it cannot check, which takes only dotted names.
  */
 export const isOmittable = (slot: InputSlot): boolean =>
-  InputSpec.match(slot.spec, {
-    Autogrow: (grow) => !requiredField(templateSlot(grow)) || grow.min === 0,
-    DynamicGroup: (group) => group.min === 0,
-    Dynamic: () => true,
-    Link: () => !slot.required || sentDefault(slot) !== undefined,
-    Int: () => !slot.required || sentDefault(slot) !== undefined,
-    Float: () => !slot.required || sentDefault(slot) !== undefined,
-    String: () => !slot.required || sentDefault(slot) !== undefined,
-    Boolean: () => !slot.required || sentDefault(slot) !== undefined,
-    Combo: () => !slot.required || sentDefault(slot) !== undefined,
-    DynamicCombo: () => !slot.required,
-    Opaque: () => !slot.required
-  })
+  Match.value(slot.spec).pipe(
+    Match.tag("Autogrow", (grow) => !requiredField(templateSlot(grow)) || grow.min === 0),
+    Match.tag("DynamicGroup", (group) => group.min === 0),
+    Match.tag("Dynamic", () => true),
+    Match.orElse(() => !slot.required)
+  )

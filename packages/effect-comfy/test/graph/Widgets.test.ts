@@ -84,6 +84,18 @@ describe("An input the editor has a widget of its own for", () => {
     ],
     ["a recording, none yet", "RecordAudio", ["AUDIO_RECORD", {}], 'Graph.widget("AUDIO_RECORD", { default: "" })'],
     ["a 3D view of a node pack's", "ShowModel", ["LOAD_3D", {}], 'Graph.widget("LOAD_3D", { default: "" })'],
+    [
+      "a 3D view whose class has a default of its own",
+      "ShowModel",
+      ["PREVIEW_3D", { default: "cat.glb" }],
+      'Graph.widget("PREVIEW_3D", { default: "cat.glb" })'
+    ],
+    [
+      "one whose class names another type's widget",
+      "ShowMask",
+      ["SCRIBBLE", { widgetType: "PAINTER" }],
+      'Graph.widget("SCRIBBLE")'
+    ],
     ["one whose class says the default is null", "PickColor", ["COLOR", { default: null }], 'Graph.widget("COLOR")'],
     ["one without a default", "PickColor", ["COLOR"], 'Graph.widget("COLOR")'],
     [
@@ -185,16 +197,21 @@ describe("An input the editor has a widget of its own for", () => {
     })
   )
 
-  it.effect("is written unchecked, and why, when its class would send it although the workflow leaves it out", () =>
+  it.effect.each<readonly [what: string, inputs: Inputs, reason: string]>([
+    [
+      "its class would send it, although the workflow leaves it out",
+      {},
+      'the workflow leaves out "compare_view", which ImageCompare would send as ["", ""]'
+    ],
+    [
+      "a value is given to an input that only links",
+      { compare_view: "", image_a: "cat.png" },
+      'ImageCompare does not take "cat.png" for "image_a"'
+    ]
+  ])("is written unchecked when %s", ([, inputs, reason]) =>
     Effect.gen(function* () {
-      const { unchecked } = yield* asCode({ "1": { class_type: "ImageCompare", inputs: {} } }, yield* specs)
-      assert.deepStrictEqual(unchecked, [
-        {
-          nodeId: "1",
-          classType: "ImageCompare",
-          reason: 'the workflow leaves out "compare_view", which ImageCompare would send as ["", ""]'
-        }
-      ])
+      const { unchecked } = yield* asCode({ "1": { class_type: "ImageCompare", inputs } }, yield* specs)
+      assert.deepStrictEqual(unchecked, [{ nodeId: "1", classType: "ImageCompare", reason }])
     })
   )
 

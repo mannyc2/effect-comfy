@@ -882,6 +882,19 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("codegen keeps the classes named of the modules named, and one that has none of them is no mistake", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const { file } = yield* writeFiles({})
+      const out = file("nodes.ts")
+      yield* comfy(["codegen", "--out", out, "--classes", "KSampler", "--module", "nodes", "--module", "comfy_extras"])
+      assert.deepStrictEqual(
+        Record.keys(Option.getOrThrow(NodeCodegen.recordedHashes(yield* fs.readFileString(out)))),
+        ["KSampler"]
+      )
+    }).pipe(Effect.scoped)
+  )
+
   it.effect.each<readonly [args: ReadonlyArray<string>, reason: string]>([
     [["--classes", " ,"], "--classes and --from-workflows name no node class"],
     [["--module", "comfy_extra"], "--module comfy_extra: none of the 9 node classes is in it"],
