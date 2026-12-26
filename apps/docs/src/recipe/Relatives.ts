@@ -4,7 +4,7 @@ import type { Html } from "effect/ui/html"
 import type { Difference, Recipe } from "../data/Collection.ts"
 import { fitOf, type Gpu } from "../data/Gpus.ts"
 import type { RecipePage } from "../data/RecipePage.ts"
-import { spoken } from "../data/Time.ts"
+import { lasting } from "../data/Time.ts"
 import { does, listed, spokenPart } from "../describe/summary.ts"
 import { DocsRoute } from "../routes.ts"
 import { gigabytes } from "../workbench/Facts.ts"
@@ -61,10 +61,13 @@ const timeOf = (recipe: Recipe, than: Recipe, gpu: Gpu): string => {
   if (!other.fits) {
     return `Too large for ${gpu.called}`
   }
+  if (other.isCut) {
+    return String.capitalize(lasting(other))
+  }
   const share = other.seconds / mine.seconds
   return share > 0.93 && share < 1.07
     ? "As fast"
-    : `${String.capitalize(spoken(other.seconds))}, ${
+    : `${String.capitalize(lasting(other))}, ${
         share < 1
           ? share < 0.67
             ? `${Math.round((1 / share) * 10) / 10} times as fast`

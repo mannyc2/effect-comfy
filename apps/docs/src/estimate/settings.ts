@@ -174,37 +174,43 @@ export const subjectOf = (
     })
   })
 
+const settingsFor = (api: Api, { nodeId, steps }: Sampling): Settings => {
+  const guider = sourceOf(api, nodeId, "guider")
+  const cfg = firstSome([numberAt(api, nodeId, "cfg"), Option.flatMap(guider, (id) => numberAt(api, id, "cfg"))])
+  const guidance = firstSome([
+    cfg,
+    Option.flatMap(
+      Array.findFirst(Record.toEntries(api), ([, { class_type: classType }]) => classType === "FluxGuidance"),
+      ([id]) => numberAt(api, id, "guidance")
+    )
+  ])
+  const sampler = firstSome([
+    textAt(api, nodeId, "sampler_name"),
+    Option.flatMap(sourceOf(api, nodeId, "sampler"), (id) => textAt(api, id, "sampler_name"))
+  ])
+  const scheduler = firstSome([
+    textAt(api, nodeId, "scheduler"),
+    Option.flatMap(sourceOf(api, nodeId, "sigmas"), (id) => textAt(api, id, "scheduler"))
+  ])
+  const latent = Option.match(sourceOf(api, nodeId, "latent_image"), {
+    onNone: () => ({}),
+    onSome: (id) => sizeFrom(api, id)
+  })
+  return {
+    ...Record.getSomes({ steps, guidance }),
+    ...(Option.exists(cfg, (value) => value !== 1) && { compared: true as const }),
+    ...Record.getSomes({ sampler, scheduler }),
+    ...latent
+  }
+}
+
+/** The settings of one sampler. */
+export const settingsAt = (api: Api, nodeId: string): Settings =>
+  Option.match(
+    Array.findFirst(samplingsOf(api), (each) => each.nodeId === nodeId),
+    { onNone: () => ({}), onSome: (sampling) => settingsFor(api, sampling) }
+  )
+
 /** The settings of the sampler with the most steps. */
 export const settingsOf = (api: Api): Settings =>
-  Option.match(longestOf(api), {
-    onNone: () => ({}),
-    onSome: ({ nodeId, steps }) => {
-      const guider = sourceOf(api, nodeId, "guider")
-      const cfg = firstSome([numberAt(api, nodeId, "cfg"), Option.flatMap(guider, (id) => numberAt(api, id, "cfg"))])
-      const guidance = firstSome([
-        cfg,
-        Option.flatMap(
-          Array.findFirst(Record.toEntries(api), ([, { class_type: classType }]) => classType === "FluxGuidance"),
-          ([id]) => numberAt(api, id, "guidance")
-        )
-      ])
-      const sampler = firstSome([
-        textAt(api, nodeId, "sampler_name"),
-        Option.flatMap(sourceOf(api, nodeId, "sampler"), (id) => textAt(api, id, "sampler_name"))
-      ])
-      const scheduler = firstSome([
-        textAt(api, nodeId, "scheduler"),
-        Option.flatMap(sourceOf(api, nodeId, "sigmas"), (id) => textAt(api, id, "scheduler"))
-      ])
-      const latent = Option.match(sourceOf(api, nodeId, "latent_image"), {
-        onNone: () => ({}),
-        onSome: (id) => sizeFrom(api, id)
-      })
-      return {
-        ...Record.getSomes({ steps, guidance }),
-        ...(Option.exists(cfg, (value) => value !== 1) && { compared: true as const }),
-        ...Record.getSomes({ sampler, scheduler }),
-        ...latent
-      }
-    }
-  })
+  Option.match(longestOf(api), { onNone: () => ({}), onSome: (sampling) => settingsFor(api, sampling) })

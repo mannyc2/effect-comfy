@@ -11,7 +11,9 @@ export const Take = Schema.Struct({
   seconds: Schema.Finite,
   /** Seconds more to read its files, when they are not in memory. */
   load: Schema.optionalKey(Schema.Finite),
-  steps: Schema.optionalKey(Schema.Int)
+  steps: Schema.optionalKey(Schema.Int),
+  /** Seconds of one step, where someone measured that. A sampler also takes time before the first. */
+  step: Schema.optionalKey(Schema.Finite)
 })
 export type Take = typeof Take.Type
 

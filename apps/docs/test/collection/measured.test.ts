@@ -43,7 +43,7 @@ describe("the cost of a measured run", () => {
     ]
     assert.deepStrictEqual(takesOf(run, estimated), [
       { node: "5", seconds: 0, load: 5 },
-      { node: "3", seconds: 8.5, steps: 4 },
+      { node: "3", seconds: 8.5, steps: 4, step: 2 },
       { node: "4", seconds: 1.5 }
     ])
   })

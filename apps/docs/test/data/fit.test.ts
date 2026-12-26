@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import type { Cost } from "../../src/data/Collection.ts"
+import { gpuIn, likeOf } from "../../src/comfy/Server.ts"
 import { fitOf, gpuOf } from "../../src/data/Gpus.ts"
 
 const estimated: Cost = { load: 1, once: 2, step: 1, steps: 8, memory: 20 }
@@ -16,6 +17,9 @@ const measured: Cost = {
   }
 }
 const own = { ...gpuOf("rtx-4090"), name: "mine" }
+/** The card of a ComfyUI that someone connected. */
+const connected = (card: string, memory: number) =>
+  gpuIn({ address: "", version: null, card, memory, like: likeOf(card, memory) })
 
 describe("what a measured workflow takes", () => {
   it("is what it took, on the cards that it ran on", () => {
@@ -34,6 +38,22 @@ describe("what a measured workflow takes", () => {
 
   it("is not that of a card by the same name with less memory", () => {
     assert.isFalse(fitOf(measured, { ...gpuOf("rtx-3060"), memory: 8 }).isMeasured)
+  })
+
+  it("was measured only on a card of the same name with all of its memory", () => {
+    const small: Cost = { ...measured, memory: 9 }
+    const isMeasured = (card: string, memory: number) => fitOf(small, connected(card, memory)).isMeasured
+    assert.isTrue(isMeasured("RTX 4090", 24))
+    assert.isTrue(isMeasured("RTX 3060", 12))
+    // Those go by the card that is most like them: an RTX 4090, and an RTX 3060.
+    assert.isFalse(isMeasured("RTX 4090 Laptop", 16))
+    assert.isFalse(isMeasured("RTX 3060 Laptop", 12))
+    assert.isFalse(isMeasured("RTX 4090", 16))
+  })
+
+  it("goes by the size that a card is sold with, of which its driver keeps some", () => {
+    assert.strictEqual(fitOf(measured, connected("RTX 4090", 15)).seconds, 15)
+    assert.isFalse(fitOf({ ...measured, memory: 16 }, connected("RTX 4090", 15)).squeezed)
   })
 
   it("is nothing where it ran out of memory", () => {

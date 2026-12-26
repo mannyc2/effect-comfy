@@ -8,7 +8,7 @@ import type { RecipePage, Take } from "../data/RecipePage.ts"
 import { type Changes, changed } from "../engine/changes.ts"
 import { costWith } from "../estimate/cost.ts"
 import { settingsOf } from "../estimate/settings.ts"
-import { takesOf, takesWith } from "../estimate/takes.ts"
+import { pricedWith, takesOf } from "../estimate/takes.ts"
 
 export interface Setup {
   readonly workflow: ApiWorkflow.Nodes
@@ -24,32 +24,23 @@ export const workflowOf = lastOf(({ code }: Doc): ApiWorkflow.Nodes =>
   Option.getOrElse(fromJson(code.json.source), () => ({}))
 )
 
-const priced = ({ doc, recipe }: RecipePage, changes: Changes) => {
+const setup = (page: RecipePage, changes: Changes): Setup => {
+  const { doc, recipe, takes } = page
   const own = workflowOf(doc)
   const workflow = changed(own, changes)
   const settings = settingsOf(workflow)
-  return {
-    workflow,
-    settings,
-    cost: workflow === own ? recipe.cost : costWith(recipe.cost, recipe.task, settingsOf(own), settings)
+  if (workflow === own) {
+    return { workflow, settings, cost: recipe.cost, takes }
   }
+  if (recipe.cost.measured !== undefined) {
+    return { settings, ...pricedWith({ workflow: own, cost: recipe.cost, takes }, workflow, recipe.task) }
+  }
+  const cost = costWith(recipe.cost, recipe.task, settingsOf(own), settings)
+  const order = Array.map(doc.code.typescript.statements, ({ node }) => node)
+  return { workflow, settings, cost, takes: takesOf(workflow, order, cost) }
 }
 
 /** What a run would cost with other values. */
-export const costOf = (page: RecipePage, changes: Changes): Cost => priced(page, changes).cost
+export const costOf = (page: RecipePage, changes: Changes): Cost => setup(page, changes).cost
 
-export const setupOf = lastOf((page: RecipePage, changes: Changes): Setup => {
-  const { cost, settings, workflow } = priced(page, changes)
-  const order = Array.map(page.doc.code.typescript.statements, ({ node }) => node)
-  return {
-    workflow,
-    settings,
-    cost,
-    takes:
-      cost === page.recipe.cost
-        ? page.takes
-        : cost.measured === undefined
-          ? takesOf(workflow, order, cost)
-          : takesWith(page.takes, { workflow: workflowOf(page.doc), cost: page.recipe.cost }, { workflow, cost })
-  }
-})
+export const setupOf = lastOf((page: RecipePage, changes: Changes) => setup(page, changes))

@@ -96,29 +96,35 @@ const moved = 60
 
 type Tried = Measured["smaller"][number]
 
+/** Whether a card has so much memory. A driver keeps some for itself, so one with 16 GB can say that it has 15. */
+const hasRoom = (room: number, memory: number): boolean => room + 1 >= memory
+
 /** The run with as much memory as the card has, or the next less that someone tried. */
 const triedWith = ({ smaller }: Measured, memory: number, room: number): Option.Option<Tried> =>
-  room >= Math.min(memory, reference.memory)
+  hasRoom(room, Math.min(memory, reference.memory))
     ? Option.none()
     : Option.orElse(
-        Array.findFirst(smaller, (each) => each.memory <= room),
+        Array.findFirst(smaller, (each) => hasRoom(room, each.memory)),
         () => Array.last(smaller)
       )
 
-const measuredFit = (cost: Cost, measured: Measured, { id, memory: room, speed }: Gpu): Fit => {
+const measuredFit = (cost: Cost, measured: Measured, { id, memory: room, name, speed }: Gpu): Fit => {
   const { load, memory, once, step, steps } = cost
   const alone = once + step * steps
+  const like = gpuOf(id)
   // Some cards are sold with less memory than the one that was measured.
-  const onCard = Option.filter(Record.get(measured.cards, id), () => room >= gpuOf(id).memory)
+  const isWhole = hasRoom(room, like.memory)
+  const onCard = Option.filter(Record.get(measured.cards, id), () => isWhole)
   const tried = Option.isSome(onCard) ? Option.none<Tried>() : triedWith(measured, memory, room)
   const times = Option.match(tried, { onNone: () => 1, onSome: (each) => each.times })
   return {
     seconds: Option.match(onCard, { onNone: () => (alone * (times ?? 1)) / speed, onSome: (slower) => alone * slower }),
     load,
-    squeezed: memory > room,
+    squeezed: !hasRoom(room, memory),
     fits: times !== null && memory <= room * most,
     isCut: Option.exists(tried, ({ isCut }) => isCut === true),
-    isMeasured: Option.isSome(onCard) || (id === reference.id && Option.isNone(tried))
+    // Someone's own card goes by the id of the one that is most like it.
+    isMeasured: name === like.name && isWhole && (Option.isSome(onCard) || id === reference.id)
   }
 }
 

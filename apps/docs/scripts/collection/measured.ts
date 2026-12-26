@@ -124,6 +124,9 @@ export const takesOf = ({ nodes }: Run, estimated: ReadonlyArray<Take>): Readonl
       node,
       seconds: Option.match(own, { onNone: () => 0, onSome: ({ seconds }) => seconds }),
       ...(load !== undefined && { load }),
-      ...Record.getSomes({ steps: Option.flatMapNullishOr(own, ({ steps }) => steps) })
+      ...Record.getSomes({
+        steps: Option.flatMapNullishOr(own, ({ steps }) => steps),
+        step: Option.flatMapNullishOr(own, ({ step }) => step)
+      })
     }
   })

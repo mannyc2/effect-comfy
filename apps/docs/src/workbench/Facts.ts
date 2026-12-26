@@ -2,7 +2,7 @@
 import { Array, Option } from "effect"
 import type { Cost, Measured } from "../data/Collection.ts"
 import { fitOf, type Gpu, gpuOf, reference } from "../data/Gpus.ts"
-import { spoken } from "../data/Time.ts"
+import { lasting, spoken } from "../data/Time.ts"
 
 export const gigabytes = (value: number): string => `${value < 10 ? Math.round(value * 10) / 10 : Math.round(value)} GB`
 
@@ -47,8 +47,8 @@ export const memoryOf = (cost: Cost, gpu: Gpu): string => {
 
 /** How long a run takes, as it goes on after a card or the like: `it takes 4 seconds`. */
 export const timeOf = (cost: Cost, gpu: Gpu, isSet: boolean): string => {
-  const { isCut, isMeasured, seconds } = fitOf(cost, gpu)
-  return `it ${isMeasured && !isSet ? "takes" : "should take"} ${isCut ? "more than " : ""}${spoken(seconds)}`
+  const fit = fitOf(cost, gpu)
+  return `it ${fit.isMeasured && !isSet ? "takes" : "should take"} ${lasting(fit)}`
 }
 
 /** Where the numbers of a page are from. `isSet` when someone set the workflow to something else than was measured. */

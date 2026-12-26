@@ -28,7 +28,7 @@ const painted: Readonly<Record<NonNullable<Bench["made"]>["by"], string>> = {
 /** `own` says what a run without a model gives on this page. */
 export const Told = (
   h: Html.H<Asked>,
-  { changes, cost, gpu, made, mode, page, setup, yours }: Bench,
+  { changes, cost, gpu, made, mode, setup, yours }: Bench,
   { also = "", own }: { readonly own: string; readonly also?: string }
 ) => {
   const took = yours !== undefined && made?.by === "model" ? made.took : null
@@ -49,7 +49,7 @@ export const Told = (
           ]),
       also,
       took === null
-        ? originOf(cost, gpu, page.opened !== undefined || !Record.isEmptyRecord(changes))
+        ? originOf(cost, gpu, !Record.isEmptyRecord(changes))
         : cost.measured === undefined && "How much memory it uses is an estimate."
     )
 }
