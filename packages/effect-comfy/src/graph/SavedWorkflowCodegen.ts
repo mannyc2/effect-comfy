@@ -32,12 +32,12 @@ export interface Described {
 }
 
 const choiceType = (combo: ComboSpec): string => {
-  const choices = Array.map(combo.options, (choice) => valueLiteral(choice))
-  if (!isFileList(combo)) {
-    return Array.join(choices, " | ")
-  }
   // The names of a user's own pictures are no help here.
-  return combo.upload === undefined ? Array.join([...choices, "(string & {})"], " | ") : "string"
+  if (combo.upload !== undefined) {
+    return "string"
+  }
+  const choices = Array.map(combo.options, (choice) => valueLiteral(choice))
+  return Array.join(isFileList(combo) || combo.unlisted === "any" ? [...choices, "(string & {})"] : choices, " | ")
 }
 
 // The type of the values an input takes, as `NodeSpec.valueSchema` checks them.

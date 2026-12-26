@@ -73,6 +73,7 @@ import {
   type Declared,
   exportsRealName,
   fieldSlots,
+  type ComboSpec,
   isFileList,
   isOmittable,
   literal,
@@ -792,9 +793,13 @@ const takesLink = (spec: InputSpec, source: Source): boolean => {
   )
 }
 
-// Whether an input's type takes a value, as the generated class types it: a
-// server file any string, a fixed choice list one of its choices (and so no
-// list of them).
+// Whether a choice input's type takes `value` as one of its choices: any
+// string for a server file.
+const isChoiceOf = (combo: ComboSpec, value: unknown): boolean =>
+  isFileList(combo) ? Predicate.isString(value) : Array.some(combo.options, (choice) => choice === value)
+
+// Whether an input's type takes a value, as the generated class types it: one
+// choice, or, for an input that takes several, a list of them and not one alone.
 const takesValue = (spec: InputSpec, value: unknown): boolean =>
   InputSpec.match(spec, {
     Int: () => Predicate.isNumber(value),
@@ -802,7 +807,9 @@ const takesValue = (spec: InputSpec, value: unknown): boolean =>
     String: () => Predicate.isString(value),
     Boolean: () => Predicate.isBoolean(value),
     Combo: (combo) =>
-      isFileList(combo) ? Predicate.isString(value) : Array.some(combo.options, (choice) => choice === value),
+      combo.multiselect === true
+        ? Option.exists(listIn(value), (choices) => Array.every(choices, (choice) => isChoiceOf(combo, choice)))
+        : isChoiceOf(combo, value),
     Opaque: () => true,
     Dynamic: () => true,
     Link: () => false,

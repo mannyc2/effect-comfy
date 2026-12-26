@@ -45,7 +45,8 @@ import { typesMatch } from "./linkTypes.ts"
  * - `Int`, `Float`, `String`, `Boolean`: a value of that kind, or a link.
  * - `Combo`: one of `options`, or a list of them when `multiselect`, or a
  *   link. `options` is `None` when they are not known (a `Graph.file()`
- *   input, whose files change with the server), and `multiselect` is
+ *   input, whose files change with the server) or the class takes others too
+ *   (`CustomCombo`'s choice), and `multiselect` is
  *   `undefined` when that is not known, so a list of choices is taken.
  * - `Autogrow`: copies of `template` named `names` under it; the first `min`
  *   are required when `required` is.
@@ -135,7 +136,7 @@ const fieldOf = (slot: NodeSpec.InputSlot): Field =>
     Boolean: () => Field.Boolean({ links: linksOf(slot, "BOOLEAN") }),
     Combo: (combo) =>
       Field.Combo({
-        options: Option.some(combo.options),
+        options: combo.unlisted === "any" ? Option.none() : Option.some(combo.options),
         multiselect: combo.multiselect === true,
         files: FileList.filesOf(combo),
         links: linksOf(slot, "COMBO")
@@ -163,20 +164,12 @@ const namedOf = (slot: NodeSpec.InputSlot): Named => ({
   field: fieldOf(slot)
 })
 
-// An input of the class itself, whose name tells more than its definition does.
-const inputOf = (classType: string, slot: NodeSpec.InputSlot): Named => {
-  const named = namedOf(slot)
-  return Field.$is("Combo")(named.field) && FileList.isInputFile(classType, slot)
-    ? { ...named, field: Field.Combo({ ...named.field, files: "upload" }) }
-    : named
-}
-
 /** A class as the server's definition describes it. */
 export const fromSpec = (spec: NodeSpec.NodeSpec): Class => ({
   classType: spec.classType,
   inputs: Array.map(
     Array.dedupeWith(spec.inputs, (a, b) => a.name === b.name),
-    (slot) => inputOf(spec.classType, slot)
+    (slot) => namedOf(slot)
   ),
   outputs: Array.map(spec.outputs, (output) => output.type),
   outputNode: spec.outputNode

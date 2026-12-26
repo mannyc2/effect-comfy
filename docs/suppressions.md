@@ -68,7 +68,6 @@ The list should only shrink.
 - `packages/effect-comfy/test/ComfyClient.types.test.ts`, `@ts-expect-error`: not a procedure
 - `packages/effect-comfy/test/ComfyPreflight.test.ts`, `@ts-expect-error`: several workflows go to `checkAll`
 - `packages/effect-comfy/test/ComfyPreflight.test.ts`, `@ts-expect-error`: several workflows go to `checkAllOrFail`
-- `packages/effect-comfy/test/ComfyPreflight.test.ts`, `@ts-expect-error`: one workflow goes to `checkOrFail`
 - `packages/effect-comfy/test/ComfyRpcs.test.ts`, `@ts-expect-error`: nothing says what to stop
 - `packages/effect-comfy/test/ComfyRpcs.test.ts`, `@ts-expect-error`: an id that is not there stops no prompt
 - `packages/effect-comfy/test/ComfyRpcs.test.ts`, `@ts-expect-error`: the id may be missing
@@ -131,6 +130,11 @@ The list should only shrink.
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a dynamic input it cannot check takes nothing under its own name
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a CLIP the workflow has does not go where a MODEL goes
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: what reads a CLIP does not read a MODEL
+- `packages/effect-comfy/test/graph/MultiCombo.test.ts`, `@ts-expect-error`: a list has no default
+- `packages/effect-comfy/test/graph/MultiCombo.test.ts`, `@ts-expect-error`: one choice is no list
+- `packages/effect-comfy/test/graph/MultiCombo.test.ts`, `@ts-expect-error`: it has no wolf
+- `packages/effect-comfy/test/graph/MultiCombo.test.ts`, `@ts-expect-error`: one file is no list
+- `packages/effect-comfy/test/graph/MultiCombo.test.ts`, `@ts-expect-error`: nothing is sent in its place
 - `packages/effect-comfy/test/session/NodeSession.types.test.ts`, `@ts-expect-error`: an IMAGE is no MODEL
 - `packages/effect-comfy/test/session/NodeSession.types.test.ts`, `@ts-expect-error`: a MODEL is no number
 - `packages/effect-comfy/test/session/NodeSession.types.test.ts`, `@ts-expect-error`: a text is no number

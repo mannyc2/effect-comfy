@@ -821,7 +821,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
 - `src/ComfyPreflight.ts`: `check` and `checkOrFail` for one workflow, `checkAll` and
   `checkAllOrFail` for several, against the server `ComfyClient` reaches before they are queued: the
   node classes the workflows use (asked for once each), the values their definitions refuse, and the
-  model files and input images the server lacks, each with the nearest it has. The check itself is
+  model files and input images the server lacks, each with the nearest it has. A node of a class that
+  ComfyUI replaces is checked as the one it becomes. The check itself is
   `src/internal/validation.ts`, which `Graph.validate` runs offline over generated node classes
   ("Validating a workflow" in [workflows.md](workflows.md)).
 - `src/workflow/`: what needs no server. `ApiWorkflow` (the API format, and reading and changing

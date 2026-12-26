@@ -68,8 +68,10 @@ reading of the code, not something it states.
 Each class has `input.{required, optional, hidden}`, `input_order`, `output`, `output_name`,
 `output_is_list`, `output_node`, `python_module`, `category`, `display_name`, `description` and a
 few flags. Nodes written against the V3 API send the same shape with `null` for unset fields, so
-our schema must allow `null` and missing keys alike. An unknown class gives `{}` with status 200,
-not a 404.
+our schema must allow `null` and missing keys alike. ComfyUI copies most of these from a V1 class
+without a look, so a custom node's `DESCRIPTION = ("text",)` arrives as a list. A field that is not
+of its type is read as not given, and an `output` that is no list as none: one such class must not
+make the answer for all of them unreadable. An unknown class gives `{}` with status 200, not a 404.
 
 An input spec is `[TYPE]` or `[TYPE, options]`:
 
@@ -201,6 +203,7 @@ export type InputSpec =
       readonly control: boolean
       readonly multiselect?: boolean // a MultiCombo, which takes a list of its options
       readonly files?: boolean // the server's files, though they may not look like any (`VAELoader`, `TrainLoraNode`)
+      readonly unlisted?: "any" | "inputFile" // what the class takes besides `options`
     }
   | { readonly _tag: "DynamicCombo"; readonly options: ReadonlyArray<DynamicOption> } // takes one key
   | {
@@ -244,10 +247,16 @@ export interface NodeSpec {
   one within it, so the largest seed's `max` reads as 2^64 - 2048 rather than 2^64, which ComfyUI
   refuses),
   `Float` becomes `Schema.Finite` with range checks, `Combo` becomes `Schema.Literals(options)`
-  (with `multiselect`, also a list of them, decoded as the `{ "__value__": [...] }` a prompt holds),
-  and a DynamicCombo takes one of its keys. A `Link`, a DynamicGroup, an Autogrow, another dynamic
+  (with `multiselect`, one of them or a list, decoded as the `{ "__value__": [...] }` a prompt holds;
+  with `unlisted: "any"`, any text or number), and a DynamicCombo takes one of its keys. A `Link`, a DynamicGroup, an Autogrow, another dynamic
   input and `Opaque` take no value, so it gives none.
   `Schema.toJsonSchemaDocument` then gives the JSON Schema that MCP and the CLI need.
+- `unlisted` and `files` are what ComfyUI's own classes do that their definitions do not say, from
+  one table in `NodeSpec.ts` by class and input (`unsaid`). `CustomCombo`'s `choice`, the `device` of
+  `SelectModelDevice`, `SelectCLIPDevice` and `SelectVAEDevice`, and `ModelAttentionBackend`'s
+  `attention` take any value (`VALIDATE_INPUTS` returns true), so that a workflow made for two GPUs
+  runs on one; `LoadLatent` takes a file elsewhere than the top of the input folder. Templates,
+  `ComfyPreflight` and `FakeComfy` all check by it. A generated class still takes only the listed ones.
 - It is pure, tested with a committed `/object_info` fixture that we export from a stock ComfyUI
   ourselves.
 
@@ -689,7 +698,9 @@ const { workflow, ids } = Graph.compile({
   none: the server refuses a value not in the list, so the input must be given. A value shown as a
   socket (`forceInput`) has no default.
 - **Lists.** A list value (a palette, bounding boxes, a multiselect) is sent as
-  `{ "__value__": [...] }`, as the editor sends it: ComfyUI reads a bare list as a link.
+  `{ "__value__": [...] }`, as the editor sends it: ComfyUI reads a bare list as a link. A MultiCombo
+  (`Graph.combo(options, { multiselect: true })`, or `Graph.file({ multiselect: true })`) takes a list
+  and no lone choice, which ComfyUI would hand to the node as text, and must be given: it has no default.
 - **Escape hatch.** `Graph.unchecked("Any Class", inputs, title)` makes a node without generated types
   and returns `.output(slot)`, for a class the generated file doesn't know yet. `graph.node` adds one
   in `Graph.build`.
@@ -981,7 +992,9 @@ problem at once, node by node, as a tagged union with a sentence for each (`desc
   over the server's definitions. It asks for the server's class list (`SearchNodes`) only when a
   class is missing, to suggest the nearest by name or title, and for its model folders
   (`ListModelFolders`, `ListModels`) only when a model file is missing, to name the folder it goes
-  in. `checkOrFail` and `checkAllOrFail` fail with `PreflightFailed`, which holds every report, to
+  in. When a class is missing it first reads `GetNodeReplacements`, and checks what ComfyUI makes of
+  the workflow before it checks a prompt (`internal/replaceNodes.ts`, which `FakeComfy` runs prompts
+  through too): a `T2IAdapterLoader` is checked as the `ControlNetLoader` it becomes. `checkOrFail` and `checkAllOrFail` fail with `PreflightFailed`, which holds every report, to
   `yield*` before `QueuePrompt`. Through a pool's `ComfyClient` a class counts when any backend has
   it; under `PoolRouting.withBackend` it checks one backend.
 
@@ -1049,14 +1062,15 @@ or a value given to an input that takes links, not checked. They differ here:
   widget (`FLOAT,INT` drawn as `FLOAT`) as that widget's kind, and `comfy codegen` writes it so.
   Offline, then, an `INT` link to `LTXVEmptyLatentAudio`'s `frame_rate` is refused. Live, the
   input's `socketType` keeps every type, and a link is checked against them, as ComfyUI does.
-- **Looser offline: what the classes leave out.** Whether a class is an output node, a file
-  input's choices and whether a combo takes several choices (`multiselect`) are not in the
-  generated classes, so offline a workflow with no output node, a missing file and a list given to
-  a single-choice combo pass.
+- **Looser offline: what the classes leave out.** Whether a class is an output node and a file
+  input's choices are not in the generated classes, and one generated before 0.0.12 does not say that
+  a combo takes several choices (`multiselect`), so offline a workflow with no output node, a missing
+  file and a list given to a single-choice combo pass.
 - **Either way: a class's own check.** A class whose `VALIDATE_INPUTS` (V1) or `validate_inputs`
   (V3) takes an input skips ComfyUI's checks of it, and one that takes `input_types` skips its link
   types. The server's definitions do not say which, so these check such an input as any other and
-  may refuse what the class takes. For an upload input they do as `LoadImage` does: a name in a
+  may refuse what the class takes, except for those of ComfyUI's own classes that `NodeSpec` knows
+  (`unlisted`). For an upload input, and `LoadLatent`'s, they do as `LoadImage` does: a name in a
   folder under the input folder (`pets/cat.png`) or annotated as another folder's
   (`ComfyUI_00001_.png [output]`, `[temp]`) passes, since the input folder's list holds only its
   own files.

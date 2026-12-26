@@ -30,9 +30,11 @@ import { Array, Effect, Option, Predicate, Record, Result, Schema } from "effect
 import { ComfyClient } from "./ComfyClient.ts"
 import type { ComfyRequestError } from "./ComfyError.ts"
 import * as FileList from "./internal/fileList.ts"
+import { replaceNodes, replacementFor } from "./internal/replaceNodes.ts"
 import * as Validation from "./internal/validation.ts"
 import { ApiNode, type ApiWorkflow } from "./workflow/ApiWorkflow.ts"
 import * as NodeSpec from "./workflow/NodeSpec.ts"
+import * as Template from "./workflow/Template.ts"
 
 /**
  * One thing wrong with a workflow, as `check` finds it. Besides the problems
@@ -152,17 +154,9 @@ const allClasses = 100_000
 
 const decodeNode = Schema.decodeUnknownResult(ApiNode)
 
-type MissingModel = Extract<Problem, { readonly _tag: "MissingModel" }>
+type Classes = Readonly<Record<string, Validation.Class>>
 
-// A model file the server lacks, until the server's folders are known: the
-// choices of its input, to tell which folder they are the files of.
-interface Pending {
-  readonly _tag: "Pending"
-  readonly problem: MissingModel
-  readonly options: ReadonlyArray<NodeSpec.Choice>
-}
-
-const isPending = (problem: Problem | Pending): problem is Pending => Predicate.isTagged(problem, "Pending")
+type Folders = ReadonlyArray<readonly [folder: string, files: ReadonlyArray<string>]>
 
 // A workflow's nodes, and the entries that are not nodes.
 const nodesOf = (
@@ -177,34 +171,12 @@ const nodesOf = (
   return { nodes: Record.fromEntries(nodes), malformed }
 }
 
-// A value not among its input's choices: a file of the input folder for an
-// input the editor uploads to, a model file for a list of files or a name
-// that reads as one, else a choice.
-const missed = (miss: Validation.Miss): Problem | Pending => {
-  const where = { nodeId: miss.nodeId, classType: miss.classType, input: miss.input }
-  const choices = Validation.choicesFor(miss.value, miss.options)
-  if (Predicate.isString(miss.value) && miss.files === "upload") {
-    return Problem.cases.MissingInputFile.make({ ...where, file: miss.value, choices })
-  }
-  if (Predicate.isString(miss.value) && (miss.files === "model" || FileList.looksLikeFile(miss.value))) {
-    return {
-      _tag: "Pending",
-      problem: Problem.cases.MissingModel.make({ ...where, file: miss.value, choices }),
-      options: miss.options
-    }
-  }
-  return Validation.notInList(miss)
-}
-
 // The folder whose files an input's choices are: the one, of those with
 // files, whose files all are among them and that has the most. A tie names
 // none, since either could be meant.
-const folderFor = (
-  options: ReadonlyArray<NodeSpec.Choice>,
-  listings: ReadonlyArray<readonly [folder: string, files: ReadonlyArray<string>]>
-): Option.Option<string> => {
+const folderFor = (options: ReadonlyArray<NodeSpec.Choice>, folders: Folders): Option.Option<string> => {
   const fitting = Array.filter(
-    listings,
+    folders,
     ([, files]) => Array.isReadonlyArrayNonEmpty(files) && Array.every(files, (file) => Array.contains(options, file))
   )
   const most = Array.reduce(fitting, 0, (top, [, files]) => Math.max(top, files.length))
@@ -217,17 +189,95 @@ const folderFor = (
   )
 }
 
+// A value not among its input's choices: a file of the input folder for an
+// input the editor uploads to, a model file for a list of files or a name
+// that reads as one, else a choice.
+const missed = (miss: Validation.Miss, folders: Folders): Problem => {
+  const where = { nodeId: miss.nodeId, classType: miss.classType, input: miss.input }
+  const choices = Validation.choicesFor(miss.value, miss.options)
+  if (Predicate.isString(miss.value) && miss.files === "upload") {
+    return Problem.cases.MissingInputFile.make({ ...where, file: miss.value, choices })
+  }
+  if (Predicate.isString(miss.value) && (miss.files === "model" || FileList.looksLikeFile(miss.value))) {
+    return Problem.cases.MissingModel.make({
+      ...where,
+      file: miss.value,
+      choices,
+      ...Record.getSomes({ folder: folderFor(miss.options, folders) })
+    })
+  }
+  return Validation.notInList(miss)
+}
+
 // Whether ComfyUI would refuse the workflow for having no output node: every
 // node read, every class known, and none an output node.
 const lacksOutputNode = (
   nodes: Readonly<Record<string, ApiNode>>,
   malformed: ReadonlyArray<Problem>,
-  classOf: (classType: string) => Option.Option<Validation.Class>
+  classes: Classes
 ): boolean =>
   Array.isReadonlyArrayEmpty(malformed) &&
-  Array.every(Record.values(nodes), (node) => Option.isSome(classOf(node.class_type))) &&
-  !Array.some(Record.values(nodes), (node) =>
-    Option.exists(classOf(node.class_type), (nodeClass) => nodeClass.outputNode === true)
+  Array.every(Record.values(nodes), (node) =>
+    Option.exists(Record.get(classes, node.class_type), (nodeClass) => nodeClass.outputNode !== true)
+  )
+
+const classTypesOf = (workflows: ReadonlyArray<ApiWorkflow>): ReadonlyArray<string> =>
+  Array.dedupe(Array.flatMap(workflows, (workflow) => Template.classTypes(workflow)))
+
+// Those of `classTypes` that the server has: it answers with none for the others.
+const classesNamed = (comfy: ComfyClient["Service"], classTypes: ReadonlyArray<string>) =>
+  Effect.map(
+    Effect.forEach(classTypes, (nodeClass) => comfy("GetObjectInfo", { nodeClass }), { concurrency }),
+    (answers): Classes =>
+      Record.fromEntries(
+        Array.map(
+          Array.flatMap(answers, (info) => Record.values(NodeSpec.fromObjectInfo(info))),
+          (spec) => [spec.classType, Validation.fromSpec(spec)] as const
+        )
+      )
+  )
+
+// The workflows as ComfyUI checks them, once it has put its replacements in
+// for the classes it lacks, with the classes they use. `known` is every class
+// the server has, when one is still missing, to suggest the nearest.
+const readAll = Effect.fnUntraced(function* (comfy: ComfyClient["Service"], workflows: ReadonlyArray<ApiWorkflow>) {
+  const classTypes = classTypesOf(workflows)
+  const own = yield* classesNamed(comfy, classTypes)
+  const lacking = Array.filter(classTypes, (classType) => !Record.has(own, classType))
+  if (Array.isReadonlyArrayEmpty(lacking)) {
+    return { workflows, classes: own, known: [] }
+  }
+  const replacements = yield* comfy("GetNodeReplacements")
+  const newClasses = Array.map(
+    Array.getSomes(Array.map(lacking, (classType) => replacementFor(replacements, classType))),
+    ({ newClass }) => newClass
+  )
+  const classes = { ...own, ...(yield* classesNamed(comfy, Array.difference(Array.dedupe(newClasses), classTypes))) }
+  const has = (classType: string): boolean => Record.has(classes, classType)
+  const replaced = Array.map(workflows, (workflow) =>
+    replaceNodes(workflow, replacements, (classType) => has(classType))
+  )
+  const known = Array.every(classTypesOf(replaced), (classType) => has(classType))
+    ? []
+    : Array.map((yield* comfy("SearchNodes", { limit: allClasses })).nodes, (node) => ({
+        classType: node.name,
+        title: node.displayName
+      }))
+  return { workflows: replaced, classes, known }
+})
+
+// The server's model folders and the files of each. When one cannot be listed,
+// there are none: a file could be of that one as well as of another.
+const modelFolders = (comfy: ComfyClient["Service"]): Effect.Effect<Folders> =>
+  comfy("ListModelFolders").pipe(
+    Effect.flatMap((folders) =>
+      Effect.forEach(
+        folders,
+        (folder) => Effect.map(comfy("ListModels", { folder }), (files) => [folder, files] as const),
+        { concurrency }
+      )
+    ),
+    Effect.catchTag("ComfyRequestError", () => Effect.succeed([]))
   )
 
 /**
@@ -259,70 +309,41 @@ export const checkAll = Effect.fnUntraced(function* (
   workflows: ReadonlyArray<ApiWorkflow>
 ): Effect.fn.Return<ReadonlyArray<Report>, ComfyRequestError, ComfyClient> {
   const comfy = yield* ComfyClient
-  const read = Array.map(workflows, (workflow) => nodesOf(workflow))
-  const classTypes = Array.dedupe(
-    Array.flatMap(read, ({ nodes }) => Array.map(Record.values(nodes), (node) => node.class_type))
-  )
-  // A class the server lacks comes back empty.
-  const definitions = yield* Effect.forEach(
-    classTypes,
-    (nodeClass) =>
-      Effect.map(comfy("GetObjectInfo", { nodeClass }), (info) =>
-        Option.map(Record.get(info, nodeClass), (definition) => NodeSpec.fromDefinition(nodeClass, definition))
-      ),
-    { concurrency }
-  )
-  const classes = Record.fromEntries(
-    Array.map(Array.getSomes(definitions), (spec) => [spec.classType, Validation.fromSpec(spec)] as const)
-  )
-  const classOf = (classType: string): Option.Option<Validation.Class> => Record.get(classes, classType)
-  const known = Array.some(classTypes, (classType) => !Record.has(classes, classType))
-    ? Array.map((yield* comfy("SearchNodes", { limit: allClasses })).nodes, (node) => ({
-        classType: node.name,
-        title: node.displayName
-      }))
-    : []
-  const found = Array.map(read, ({ malformed, nodes }) => [
-    ...malformed,
-    ...Validation.check(
-      nodes,
-      (classType) => classOf(classType),
-      known,
-      (miss) => missed(miss)
-    ),
-    ...(lacksOutputNode(nodes, malformed, (classType) => classOf(classType))
-      ? [Problem.cases.NoOutputNode.make({})]
-      : [])
-  ])
-  // The server's folders are asked for only to place a model file it lacks.
-  // When one cannot be listed, no folder is named: another could fit instead.
-  const listings = Array.some(found, (problems) => Array.some(problems, (problem) => isPending(problem)))
-    ? yield* Effect.flatMap(comfy("ListModelFolders"), (folders) =>
-        Effect.forEach(
-          folders,
-          (folder) => Effect.map(comfy("ListModels", { folder }), (files) => [folder, files] as const),
-          { concurrency }
-        )
-      ).pipe(Effect.catchTag("ComfyRequestError", () => Effect.succeed([])))
-    : []
-  return Array.map(found, (problems): Report => ({
-    problems: Array.map(problems, (problem) =>
-      isPending(problem)
-        ? Option.match(folderFor(problem.options, listings), {
-            onNone: () => problem.problem,
-            onSome: (folder) => Problem.cases.MissingModel.make({ ...problem.problem, folder })
-          })
-        : problem
-    )
-  }))
+  const { classes, known, workflows: sent } = yield* readAll(comfy, workflows)
+  const reportsWith = (folders: Folders): ReadonlyArray<Report> =>
+    Array.map(sent, (workflow) => {
+      const { malformed, nodes } = nodesOf(workflow)
+      return {
+        problems: [
+          ...malformed,
+          ...Validation.check(
+            nodes,
+            (classType) => Record.get(classes, classType),
+            known,
+            (miss) => missed(miss, folders)
+          ),
+          ...(lacksOutputNode(nodes, malformed, classes) ? [Problem.cases.NoOutputNode.make({})] : [])
+        ]
+      }
+    })
+  const reports = reportsWith([])
+  // The folders are asked for only to say which one a missing model file goes in.
+  return Array.some(reports, ({ problems }) => Array.some(problems, (problem) => Problem.guards.MissingModel(problem)))
+    ? reportsWith(yield* modelFolders(comfy))
+    : reports
 })
 
 /**
  * Checks a workflow against the ComfyUI the client reaches, and reports every
  * problem it finds. It asks the server for the node classes the workflow uses,
- * once each, and for its classes' names only when one is missing (to suggest
- * the nearest), and for its model folders only when a model file is missing
- * (to name the folder it goes in). For several workflows, use `checkAll`.
+ * once each, for its classes' names only when one is missing (to suggest the
+ * nearest), and for its model folders only when a model file is missing (to
+ * name the folder it goes in). For several workflows, use `checkAll`.
+ *
+ * ComfyUI puts another class in for one it renamed or retired
+ * (`GetNodeReplacements`) before it checks a prompt. So does this: a node of
+ * such a class is no problem in itself, and one with a problem is described as
+ * the class ComfyUI runs.
  *
  * Its checks are `Graph.validate`'s, over the server's definitions, so it
  * shares their limits (see `Graph.validate`), except that it knows each
