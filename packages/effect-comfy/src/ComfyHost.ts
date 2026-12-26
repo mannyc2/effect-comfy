@@ -353,7 +353,10 @@ export const layer = (
  * @category layers
  */
 export const layerRequireLogin = (
-  options: Pick<HostCommon.HostTransportOptions, "token" | "adminToken" | "cluster" | "cookieName">,
+  options: Pick<Options, "token" | "adminToken" | "cookieName"> & {
+    /** Where a `MultiHost` may have its admin token. */
+    readonly cluster?: boolean | { readonly adminToken?: Redacted.Redacted | undefined } | undefined
+  },
   refused?: HttpServerResponse.HttpServerResponse
 ): Layer.Layer<never> =>
   HttpRouter.middleware(
