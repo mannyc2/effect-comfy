@@ -150,6 +150,14 @@ export const models = Effect.gen(function* () {
   ])
 })
 
+/** ComfyUI names an embedding without its extension, as a prompt does. */
+export const embeddings = Effect.map(models, (folders) =>
+  Array.map(
+    Option.getOrElse(Record.get(folders, "embeddings"), () => []),
+    (file) => Python.splitext(file)[0]
+  )
+)
+
 export const metadataByFolder = Effect.map(FakeState, (state) => state.options.modelMetadata ?? modelMetadata)
 
 /**

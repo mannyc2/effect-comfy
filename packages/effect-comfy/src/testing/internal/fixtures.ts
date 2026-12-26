@@ -244,6 +244,7 @@ export const gallery: {
  */
 export const modelFolders: Readonly<Record<string, ReadonlyArray<string>>> = {
   checkpoints: ["sd_xl_base_1.0.safetensors", "v1-5-pruned-emaonly.safetensors"],
+  embeddings: ["easynegative.safetensors"],
   loras: [],
   vae: []
 }

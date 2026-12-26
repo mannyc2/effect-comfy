@@ -23,24 +23,36 @@ export const annotatedFilepath = (
     () => [name, Option.none()] as const
   )
 
-// ComfyUI's `folder_paths.exists_annotated_filepath`: whether a value names a
-// file or folder the fake holds, in the folder its annotation names or else
-// in the input folder. A path that climbs out of that folder names none.
-const existsAnnotated = (images: Readonly<Record<string, Uint8Array>>, name: string): boolean => {
+// Where a loader looks for the file it names: the folder its annotation names,
+// or else the input folder, and the path in it. None for a path that climbs
+// out of that folder.
+const placeOf = (name: string) => {
   const [filename, annotated] = annotatedFilepath(name)
   const folder = Option.getOrElse(annotated, () => inputFolder)
-  const parts = Python.resolve(folder, filename)
-  const inside = Python.within(folder, parts)
-  if (Option.isNone(inside)) {
-    return false
-  }
-  // The folder itself, which ComfyUI always has.
-  if (Array.isReadonlyArrayEmpty(inside.value)) {
-    return true
-  }
-  const path = pathOf(parts)
-  return Record.has(images, path) || Array.some(Record.keys(images), (stored) => String.startsWith(stored, `${path}/`))
+  return Option.map(Python.within(folder, Python.resolve(folder, filename)), (inside) => ({ folder, inside }))
 }
+
+/**
+ * ComfyUI's `folder_paths.exists_annotated_filepath`: whether a value names a
+ * file or folder the fake holds. A folder of ComfyUI's own is always there.
+ */
+export const existsAnnotated = (images: Readonly<Record<string, Uint8Array>>, name: string): boolean =>
+  Option.exists(placeOf(name), ({ folder, inside }) => {
+    const path = pathOf([...folder, ...inside])
+    return (
+      Array.isReadonlyArrayEmpty(inside) ||
+      Record.has(images, path) ||
+      Array.some(Record.keys(images), (stored) => String.startsWith(stored, `${path}/`))
+    )
+  })
+
+/**
+ * Whether a loader's choices never list the file a value names: ComfyUI lists
+ * the files in the input folder itself, not those in a folder there, such as
+ * the editor's `pasted`, nor those of its other folders (`a.png [output]`).
+ */
+export const isUnlisted = (name: string): boolean =>
+  Option.exists(placeOf(name), ({ folder, inside }) => folder !== inputFolder || inside.length > 1)
 
 // One issue of a node in ComfyUI's validation report, as it sends it.
 interface Issue {
@@ -76,14 +88,14 @@ const decodeOutputNode = Schema.decodeUnknownOption(Schema.Struct({ output_node:
 // The issues of a node's own check: a loader's whose file is not there, as
 // `validate_inputs` reports the reason its `VALIDATE_INPUTS` gives.
 const ownIssues = (
-  images: Readonly<Record<string, Uint8Array>>,
+  exists: (file: string) => boolean,
   workflow: ApiWorkflow.ApiWorkflow,
   node: string
 ): ReadonlyArray<Issue> =>
   Option.match(FileLoaders.fileOf(classTypeOf(workflow, node), inputsOf(workflow, node)), {
     onNone: () => [],
     onSome: ({ file, input, kind }) =>
-      existsAnnotated(images, file)
+      exists(file)
         ? []
         : [
             {
@@ -96,8 +108,8 @@ const ownIssues = (
   })
 
 /**
- * ComfyUI's `validate_prompt`, for the one check the fake makes of a node: a
- * loader's file. It checks each output node (each whose class the node
+ * ComfyUI's `validate_prompt`, for the one check the fake makes of a node: that
+ * a loader's file `exists`. It checks each output node (each whose class the node
  * classes call one, among `targets` when the body names them), and every node
  * it links to before it; a node fails when its own check does or a node it
  * links to fails. As in ComfyUI, an output that fails adds itself to the
@@ -108,7 +120,7 @@ const ownIssues = (
  */
 export const checkFiles = (
   classes: Readonly<Record<string, unknown>>,
-  images: Readonly<Record<string, Uint8Array>>,
+  exists: (file: string) => boolean,
   workflow: ApiWorkflow.ApiWorkflow,
   targets: ReadonlyArray<string> | undefined
 ): FileCheck => {
@@ -135,7 +147,7 @@ export const checkFiles = (
     )
     // Every link is checked, as ComfyUI checks every input, before the node's own check.
     const linked = Array.map(upstream, ([id]) => validate(id, [...visiting, node]))
-    const issues = ownIssues(images, workflow, node)
+    const issues = ownIssues(exists, workflow, node)
     const valid = Array.every(linked, (passed) => passed) && Array.isReadonlyArrayEmpty(issues)
     validated.set(node, { valid, issues })
     return valid

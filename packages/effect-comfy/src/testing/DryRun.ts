@@ -12,14 +12,19 @@
  *   same `node_errors`. Where the check differs: it refuses a workflow when
  *   any of its outputs fails, where ComfyUI queues it to run the others; it
  *   runs no node's own `VALIDATE_INPUTS` beyond the fake's check of the
- *   files ComfyUI's loaders name; and it reports a problem only the library's own check finds as
- *   the nearest issue ComfyUI raises. A workflow that passes runs at once: every node
- *   in turn, with ComfyUI's events, and each output node that saves or shows
- *   images gives one, a PNG `GetImage` serves, named as `SaveImage` or
- *   `PreviewImage` names its files.
+ *   files ComfyUI's loaders name; and it reports a problem only the library's
+ *   own check finds as the nearest issue ComfyUI raises. A workflow that
+ *   passes runs at once: every node in turn, with ComfyUI's events, and each
+ *   output node that saves or shows images gives one, a PNG `GetImage` serves,
+ *   named as `SaveImage` or `PreviewImage` names its files, but with the tokens
+ *   of a `filename_prefix` (`%year%`) left in. A prefix that leaves the output
+ *   folder fails the run at its node, as in ComfyUI.
  * - The files a server's loaders offer (`LoadImage`'s images) are there, so a
  *   workflow loading one passes as it would, and files uploaded during the
- *   run are kept (`DryRun.uploads`) for a later workflow to load.
+ *   run are kept (`DryRun.uploads`) for a later workflow to load. A file that
+ *   no loader offers, since it is in a folder (`pasted/cat.png`) or among the
+ *   outputs (`cat.png [output]`), passes too: the dry run cannot tell whether
+ *   the server has it.
  * - Every call is recorded, as a cassette records it (`DryRun.calls`), with
  *   the workflows it queued (`DryRun.queued`).
  *
@@ -28,23 +33,26 @@
  * flags and node replacements (`layerFromClient`), which nothing else then
  * calls.
  *
+ * It has none of the server's saved workflows and templates: save those your
+ * code runs with `SaveWorkflow` first.
+ *
  * Where the run is not ComfyUI's: nothing is cached, and output nodes that
  * save video, audio or other files give no outputs.
  *
  * @since 0.0.4
  */
-import { Array, Context, Effect, Layer, Option, Predicate, Random, Record, Ref, Result, Schema, String } from "effect"
+import { Array, Context, Effect, Layer, Predicate, Record, Result } from "effect"
 import { ComfyClient } from "../ComfyClient.ts"
 import type { ComfyRequestError } from "../ComfyError.ts"
 import * as ComfySchema from "../ComfySchema.ts"
 import * as ComfyHttp from "../internal/http.ts"
-import * as ApiWorkflow from "../workflow/ApiWorkflow.ts"
+import type * as ApiWorkflow from "../workflow/ApiWorkflow.ts"
 import * as NodeSpec from "../workflow/NodeSpec.ts"
 import * as Cassette from "./Cassette.ts"
 import * as FakeComfy from "./FakeComfy.ts"
 import * as FileLoaders from "./internal/fileLoaders.ts"
-import { givesImage } from "./internal/imageOutputs.ts"
-import * as ValidatePrompt from "./internal/validatePrompt.ts"
+import { isSameFile, makeOnPrompt } from "./internal/dryRunPrompt.ts"
+import { memoryClient } from "./internal/memoryClient.ts"
 
 /**
  * What a dry run's ComfyUI has.
@@ -57,7 +65,8 @@ export interface Options {
   readonly objectInfo: NodeSpec.ObjectInfo
   /**
    * Its model folders, and the files in each, as `GET /models` and
-   * `GET /models/{folder}` list them; none when left out.
+   * `GET /models/{folder}` list them; none when left out. `ListEmbeddings`
+   * answers those in `embeddings`.
    */
   readonly models?: Readonly<Record<string, ReadonlyArray<string>>> | undefined
   /**
@@ -93,16 +102,6 @@ export class DryRun extends Context.Service<
     readonly uploads: Effect.Effect<ReadonlyArray<FakeComfy.StoredFile>>
   }
 >()("effect-comfy/testing/DryRun") {}
-
-// A path as ComfyUI splits it into its folder and its name.
-const splitPath = (path: string): { readonly subfolder: string; readonly filename: string } =>
-  Option.match(String.lastIndexOf(path, "/"), {
-    onNone: () => ({ subfolder: "", filename: path }),
-    onSome: (at) => ({ subfolder: String.slice(path, 0, at), filename: String.slice(path, at + 1) })
-  })
-
-const isSameFile = (a: ComfySchema.ImageRef, b: ComfySchema.ImageRef): boolean =>
-  a.filename === b.filename && a.subfolder === b.subfolder && a.type === b.type
 
 // The files the server's loaders offer: each choice of an input the editor
 // uploads to, or whose file its class checks for, with the fake's PNG as its
@@ -141,103 +140,6 @@ const wireReplacements = (replacements: ComfySchema.NodeReplacements): Readonly<
     }))
   )
 
-// The letters `PreviewImage` picks its five from.
-const previewLetters = "abcdefghijklmnopqrstupvxyz"
-
-const randomLetters = Effect.map(
-  Effect.forEach(Array.range(1, 5), () => Random.nextIntBetween(0, previewLetters.length - 1)),
-  (indexes) =>
-    Array.join(
-      Array.map(indexes, (index) => String.slice(previewLetters, index, index + 1)),
-      ""
-    )
-)
-
-const decodeNode = Schema.decodeUnknownOption(ApiWorkflow.ApiNode)
-
-// What an output node that gives an image is: one that saves it under a
-// `filename_prefix` in the output folder, as `SaveImage` does, or one that
-// shows it from the temp folder, as `PreviewImage` does.
-interface ImageOutput {
-  readonly saves: boolean
-}
-
-const imageOutputs = (specs: Readonly<Record<string, NodeSpec.NodeSpec>>): Readonly<Record<string, ImageOutput>> =>
-  Record.filterMap(specs, (spec) =>
-    givesImage(spec)
-      ? Result.succeed({ saves: Array.some(spec.inputs, (slot) => slot.name === "filename_prefix") })
-      : Result.failVoid
-  )
-
-const makeOnPrompt = (options: Options) =>
-  Effect.map(Ref.make<Readonly<Record<string, number>>>({}), (counters) => {
-    const classes = ValidatePrompt.classesOf(options.objectInfo)
-    const images = imageOutputs(NodeSpec.fromObjectInfo(options.objectInfo))
-    // The next file a node saving under `prefix` writes, as ComfyUI's
-    // `get_save_image_path` counts them: from 1, for each folder and name.
-    const saved = (prefix: string) => {
-      const { filename, subfolder } = splitPath(prefix)
-      const key = `${subfolder}/${filename}`
-      return Effect.map(
-        Ref.modify(counters, (all): readonly [number, Readonly<Record<string, number>>] => {
-          const counter = Option.getOrElse(Record.get(all, key), () => 0) + 1
-          return [counter, Record.set(all, key, counter)]
-        }),
-        (counter): ComfySchema.ImageRef => ({
-          filename: `${filename}_${String.padStart(`${counter}`, 5, "0")}_.png`,
-          subfolder,
-          type: "output"
-        })
-      )
-    }
-    const shown = Effect.map(randomLetters, (letters): ComfySchema.ImageRef => ({
-      filename: `ComfyUI_temp_${letters}_00001_.png`,
-      subfolder: "",
-      type: "temp"
-    }))
-    const imageOf = (node: ApiWorkflow.ApiNode, output: ImageOutput) =>
-      output.saves
-        ? saved(
-            Option.getOrElse(
-              Option.filter(Record.get(node.inputs, "filename_prefix"), (prefix) => Predicate.isString(prefix)),
-              () => "ComfyUI"
-            )
-          )
-        : shown
-    // Only of the nodes that will run: a file named for another would leave a
-    // gap in the counters.
-    const outputsOf = (prompt: FakeComfy.Prompt): Effect.Effect<ComfySchema.Outputs> =>
-      Effect.map(
-        Effect.forEach(
-          Array.difference(ValidatePrompt.outputNodes(classes, prompt.workflow, prompt.outputs), prompt.missingFiles),
-          (id) =>
-            Option.match(
-              Option.flatMap(decodeNode(Option.getOrUndefined(Record.get(prompt.workflow, id))), (node) =>
-                Option.map(Record.get(images, node.class_type), (output) => [node, output] as const)
-              ),
-              {
-                onNone: () => Effect.succeed([]),
-                onSome: ([node, output]) =>
-                  Effect.map(imageOf(node, output), (ref) => [[id, { images: [ref] }] as const])
-              }
-            )
-        ),
-        (entries) => Record.fromEntries(Array.flatten(entries))
-      )
-    return Effect.fnUntraced(function* (
-      prompt: FakeComfy.Prompt
-    ): Effect.fn.Return<FakeComfy.Outcome, never, FakeComfy.Fake> {
-      const fake = yield* FakeComfy.Fake
-      const uploads = yield* fake.uploads
-      const refused = ValidatePrompt.validatePrompt(classes, prompt.workflow, prompt.outputs, (name) =>
-        Array.some(uploads, ({ file }) => isSameFile(file, ComfySchema.fileRef(name)))
-      )
-      return Option.isSome(refused)
-        ? FakeComfy.Outcome.cases.Reject.make(refused.value)
-        : FakeComfy.Outcome.cases.Succeed.make({ outputs: yield* outputsOf(prompt) })
-    })
-  })
-
 /**
  * A dry run of a ComfyUI that has `options`: its node classes, its models
  * and what it says of itself. The files its loaders offer are there to load.
@@ -265,7 +167,7 @@ const makeOnPrompt = (options: Options) =>
  */
 export const layer = (options: Options): Layer.Layer<ComfyClient | DryRun> =>
   Layer.unwrap(
-    Effect.map(makeOnPrompt(options), (onPrompt) =>
+    Effect.map(makeOnPrompt(options.objectInfo), (onPrompt) =>
       Layer.effectContext(
         Effect.gen(function* () {
           const fake = yield* FakeComfy.Fake
@@ -288,7 +190,7 @@ export const layer = (options: Options): Layer.Layer<ComfyClient | DryRun> =>
         Layer.provide(
           Cassette.layerRecord.pipe(
             Layer.provideMerge(
-              FakeComfy.layerClientWith({
+              memoryClient({
                 objectInfo: options.objectInfo,
                 models: options.models ?? {},
                 modelMetadata: options.modelMetadata ?? {},
@@ -296,6 +198,10 @@ export const layer = (options: Options): Layer.Layer<ComfyClient | DryRun> =>
                 features: options.features,
                 nodeReplacements: wireReplacements(options.nodeReplacements ?? {}),
                 files: offeredFiles(NodeSpec.fromObjectInfo(options.objectInfo)),
+                trustsUnlisted: true,
+                // The samples' are no server's.
+                workflows: {},
+                templates: { index: [], custom: {}, workflows: {} },
                 onPrompt
               })
             )
@@ -308,10 +214,12 @@ export const layer = (options: Options): Layer.Layer<ComfyClient | DryRun> =>
 /**
  * A dry run of the ComfyUI the given `ComfyClient` reaches: it reads the
  * server's node classes, model folders, system stats, feature flags and node
- * replacements once, as it is built, and calls it no more. It has no model
- * metadata, which a server gives one file at a time: `GetModelMetadata`
- * answers as for files that hold none. Each use of this layer is a dry run of
- * its own, so take the client and its `DryRun` from one.
+ * replacements once, as it is built, and calls it no more. It has none of the
+ * server's saved workflows and templates (save those your code runs with
+ * `SaveWorkflow` first), and no model metadata, which a server gives one file
+ * at a time: `GetModelMetadata` answers as for files that hold none. Each use
+ * of this layer is a dry run of its own, so take the client and its `DryRun`
+ * from one.
  *
  * **Example** (A dry run of a ComfyUI, here the fake one)
  *

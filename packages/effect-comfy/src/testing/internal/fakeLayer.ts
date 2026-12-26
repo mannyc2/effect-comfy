@@ -3,7 +3,7 @@ import { Array, Context, Effect, Layer, Option, Record, Ref, Result, Stream, Sub
 import { Socket } from "effect/socket"
 import * as AssetRoutes from "./assetRoutes.ts"
 import * as AssetStore from "./assetStore.ts"
-import { Fake, type Options } from "./fake.ts"
+import { Fake, type FakeOptions } from "./fake.ts"
 import { refOf } from "./folders.ts"
 import { frame, progressTextFrame } from "./frames.ts"
 import { writeLog } from "./log.ts"
@@ -56,7 +56,7 @@ const fakeOf = (state: State) =>
   })
 
 /** The fake's state, its worker, and what a test sees of them. */
-export const fakeLayer = (options: Options) =>
+export const fakeLayer = (options: FakeOptions) =>
   Layer.effectContext(
     Effect.gen(function* () {
       const state = yield* makeState(options)

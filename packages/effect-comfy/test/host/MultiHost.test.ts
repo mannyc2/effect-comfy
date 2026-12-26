@@ -917,7 +917,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
       const cluster = yield* makeClusterClient(host.rpcUrl)
 
       // Model lists, embeddings, templates, and object_info aggregate/route cleanly.
-      assert.deepStrictEqual(yield* cluster("ListModelFolders"), ["checkpoints", "loras", "vae"])
+      assert.deepStrictEqual(yield* cluster("ListModelFolders"), ["checkpoints", "embeddings", "loras", "vae"])
       assert.deepStrictEqual(yield* cluster("ListModels", { folder: "checkpoints" }), [
         "sd_xl_base_1.0.safetensors",
         "v1-5-pruned-emaonly.safetensors"

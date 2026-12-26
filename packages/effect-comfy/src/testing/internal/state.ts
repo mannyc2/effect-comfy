@@ -5,7 +5,7 @@ import type * as ApiWorkflow from "../../workflow/ApiWorkflow.ts"
 import type * as AssetRoutes from "./assetRoutes.ts"
 import * as AssetStore from "./assetStore.ts"
 import type * as Python from "./python.ts"
-import { type Options, type Post } from "./fake.ts"
+import { type FakeOptions, type Post } from "./fake.ts"
 import { imageBytes, modelFolders, outputImage, savedWorkflows, serverFeatures } from "./fixtures.ts"
 import { inputFolder, outputFolder, pathOf, refPath } from "./folders.ts"
 import { type Played } from "./outcome.ts"
@@ -141,7 +141,7 @@ export interface State {
   readonly terminalSized: Ref.Ref<boolean>
   /** ComfyUI's asset database, and what the Assets API's routes need of the rest. */
   readonly assets: AssetRoutes.FakeAssets["Service"]
-  readonly options: Options
+  readonly options: FakeOptions
 }
 
 export class FakeState extends Context.Service<FakeState, State>()("effect-comfy/testing/FakeComfy/FakeState") {}
@@ -152,11 +152,11 @@ export const features = Effect.map(
   ({ assets, options }) => options.features ?? { ...serverFeatures, assets: assets.enabled }
 )
 
-const assetsEnabled = (options: Options): boolean =>
+const assetsEnabled = (options: FakeOptions): boolean =>
   options.assets ?? Option.contains(Record.get(options.features ?? serverFeatures, "assets"), true)
 
 /** The state of a fake that answers as `options` say, as it starts. */
-export const makeState = Effect.fnUntraced(function* (options: Options) {
+export const makeState = Effect.fnUntraced(function* (options: FakeOptions) {
   const images = yield* Ref.make<Readonly<Record<string, Uint8Array>>>({
     [pathOf([...outputFolder, outputImage.filename])]: imageBytes,
     ...(options.files === undefined
@@ -198,7 +198,7 @@ export const makeState = Effect.fnUntraced(function* (options: Options) {
     posts,
     hellos: yield* SubscriptionRef.make<ReadonlyArray<string>>([]),
     classRequests: yield* Ref.make<ReadonlyArray<string>>([]),
-    files: yield* Ref.make(Record.mapKeys(savedWorkflows, (path) => `workflows/${path}`)),
+    files: yield* Ref.make(Record.mapKeys(options.workflows ?? savedWorkflows, (path) => `workflows/${path}`)),
     users: yield* Ref.make<ReadonlyArray<string>>([]),
     uploadBodies,
     terminalSized: yield* Ref.make(false),

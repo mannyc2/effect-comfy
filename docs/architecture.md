@@ -1025,16 +1025,21 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `connection.ts` (how its own client reaches it). `src/testing/Samples.ts` holds
   what it serves and the workflows tests send.
 - `src/testing/DryRun.ts` (`effect-comfy/testing`): a `ComfyClient` that runs an app's real code
-  with no GPU. `layer({ objectInfo, models?, modelMetadata?, systemStats?, features?, nodeReplacements? })` is `FakeComfy.layerClientWith` with
-  three things added: each prompt is checked against those classes as ComfyUI 0.46.4's
+  with no GPU. `layer({ objectInfo, models?, modelMetadata?, systemStats?, features?, nodeReplacements? })` is the fake in memory
+  (`internal/memoryClient.ts`, as `FakeComfy.layerClientWith` is) with three things added: each prompt is checked against those classes as ComfyUI 0.46.4's
   `validate_prompt` checks it (`internal/validatePrompt.ts`, on `Validation.check`), and refused
   with ComfyUI's `PromptValidationError` (`missing_node_type`, `prompt_no_outputs`, each node's
   issues with ComfyUI's types, messages and `extra_info`, the `KeyError` or `IndexError` of a link
   ComfyUI cannot follow, `dependency_cycle`); the files the loaders offer are in its folders; and
-  every call is kept (`DryRun.calls`, `queued`, `uploads`). A prompt that passes runs, and each output node that takes an `IMAGE` gives a PNG named as `SaveImage` (prefix,
-  subfolder, counter) or `PreviewImage` (temp folder) names it. `layerFromClient` reads the
-  classes, model folders, system stats, feature flags and node replacements once from the `ComfyClient` it is given and then sends
-  it nothing. Where it differs from ComfyUI: it refuses a prompt when any output fails (ComfyUI
+  every call is kept (`DryRun.calls`, `queued`, `uploads`). A prompt that passes runs
+  (`internal/dryRunPrompt.ts`), and each output node that takes an `IMAGE` gives a PNG named as
+  `SaveImage` (prefix, subfolder, counter) or `PreviewImage` (temp folder) names it; one whose prefix
+  leads out of the output folder fails there, as in ComfyUI. It has no saved workflows and no templates,
+  since those it has are the server's, and it takes a file that no answer of the server's lists (in a
+  folder of the inputs, or among the outputs) as there. `layerFromClient` reads the
+  classes, model folders, system stats, feature flags and node replacements once from the
+  `ComfyClient` it is given and then sends it nothing. Where it differs from ComfyUI: it refuses a
+  prompt when any output fails (ComfyUI
   runs the outputs that pass), it reports the library's stricter checks as the nearest ComfyUI
   issue, it runs no node's `VALIDATE_INPUTS` (only the fake's check of loaders' files) and keeps no
   cache. It lives in `testing` because it needs nothing `testing` does not already bring (only
@@ -1055,7 +1060,7 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `SENSITIVE_EXTRA_DATA_KEYS`) are never written, from an answer either, nor is a
   traceback, and no header is recorded; the prompts, workflows
   and images a cassette holds are the user's own data, so a cassette recorded against a real
-  ComfyUI is not one to commit without reading it. `test/testing/DryRun.test.ts` also checks that
+  ComfyUI is not one to commit without reading it. `test/testing/dryRun/refusing.test.ts` also checks that
   the dry run refuses each prompt the recorded ComfyUIs refused with the report they gave.
 - `test/ComfyClient.test.ts`: every procedure, the three streams (success, failure, interrupt,
   previews, a prompt another client queued, a run of a prompt ComfyUI already has, one that was

@@ -879,10 +879,11 @@ layer(Env, { buildPerTest: true })("FakeComfy node classes and models", (it) => 
   it.effect("lists every model folder it names, the checkpoints being those CheckpointLoaderSimple offers", () =>
     Effect.gen(function* () {
       const folders = yield* Schema.decodeUnknownEffect(Names)(yield* jsonAt("/models"))
-      assert.deepStrictEqual(folders, ["checkpoints", "loras", "vae"])
+      assert.deepStrictEqual(folders, ["checkpoints", "embeddings", "loras", "vae"])
       const checkpoints = yield* choicesAt("/object_info", "CheckpointLoaderSimple", "ckpt_name")
       assert.deepStrictEqual(yield* Effect.forEach(folders, (folder) => answer(get(`/models/${folder}`))), [
         { status: 200, body: checkpoints },
+        { status: 200, body: ["easynegative.safetensors"] },
         { status: 200, body: [] },
         { status: 200, body: [] }
       ])
