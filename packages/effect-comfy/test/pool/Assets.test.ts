@@ -198,7 +198,7 @@ const makes = {
     pool("CreateAssetFromHash", { hash: hashOfText, name: "new.txt", previewId })
 }
 
-/** The backend that the new asset is on, or why it isn't made. */
+/** The backend that the new asset is on, and why it isn't on one tried before, or why it isn't made. */
 const placeOf = Effect.fnUntraced(function* (call: keyof typeof makes, making: Making) {
   const { areGone = false, bytesOn = [], isAlone = false, previewOn } = making
   const gpu = (id: PoolSchema.BackendId, tag: string): Gpu => ({
@@ -242,7 +242,8 @@ const placeOf = Effect.fnUntraced(function* (call: keyof typeof makes, making: M
   const holders = yield* Effect.filter(isAlone ? [gpu0] : [gpu0, gpu1], (id) =>
     on(id, ({ GetAsset }) => Effect.isSuccess(GetAsset({ id: made.success.id })))
   )
-  const place = Array.join(holders, " and ")
+  const refusals = Array.map(yield* opened.failovers, ([, from, , reason]) => `${from}: ${reason}`)
+  const place = Array.join(Array.appendAll(holders, refusals), ", not ")
   if (making.named !== undefined) {
     assert.deepStrictEqual(yield* opened.decisions, [[call, place, true]])
   }
@@ -256,7 +257,7 @@ layer(Platform)("An asset that a pool is asked for", (test) => {
     ["UploadAsset", { tags: ["big"] }, "gpu-1"],
     ["UploadAsset", { isDrained: gpu0 }, "gpu-1"],
     ["UploadAsset", { isDrained: gpu0, named: gpu0 }, "gpu-0"],
-    ["UploadAsset", { keepsNone: gpu0 }, "gpu-1"],
+    ["UploadAsset", { keepsNone: gpu0 }, "gpu-1, not gpu-0: AssetsDisabled(assets)"],
     // An asset and its preview are records of one database.
     ["UploadAsset", { previewOn: gpu1 }, "gpu-1"],
     ["UploadAsset", { previewOn: gpu1, isDrained: gpu1 }, "NoAvailableBackend"],
@@ -273,7 +274,7 @@ layer(Platform)("An asset that a pool is asked for", (test) => {
     ["CreateAssetFromHash", { bytesOn: [gpu0, gpu1] }, "gpu-0"],
     ["CreateAssetFromHash", { bytesOn: [gpu0, gpu1], isDrained: gpu0 }, "gpu-1"],
     ["CreateAssetFromHash", { bytesOn: [gpu0, gpu1], tags: ["big"] }, "gpu-1"],
-    ["CreateAssetFromHash", { bytesOn: [gpu0, gpu1], areGone: true }, "gpu-1"],
+    ["CreateAssetFromHash", { bytesOn: [gpu0, gpu1], areGone: true }, "gpu-1, not gpu-0: AssetBlobNotFound"],
     ["CreateAssetFromHash", { bytesOn: [gpu0, gpu1], previewOn: gpu1 }, "gpu-1"],
     ["CreateAssetFromHash", { bytesOn: [gpu0], previewOn: gpu1 }, "AssetRefused"],
     ["CreateAssetFromHash", { bytesOn: [gpu0], isAlone: true }, "gpu-0"],

@@ -111,17 +111,17 @@ layer(NodeSocket.layerWebSocketConstructor)("A run on another ComfyUI than its u
       why: string,
       reach: readonly [PoolSchema.BackendId, Network],
       queued: ReadonlyArray<number>,
-      tried: ReadonlyArray<readonly [from: string, to: string]>
+      tried: ReadonlyArray<readonly [from: string, to: string, failedStep: string]>
     ]
   >([
-    ["the first can't be given the file", [gpu0, unwritable], [0, 0, 1], [["gpu-0", "gpu-2"]]],
+    ["the first can't be given the file", [gpu0, unwritable], [0, 0, 1], [["gpu-0", "gpu-2", "upload"]]],
     [
       "the file can't be read",
       [gpu1, unreadable],
       [0, 1, 0],
       [
-        ["gpu-0", "gpu-2"],
-        ["gpu-2", "gpu-1"]
+        ["gpu-0", "gpu-2", "download"],
+        ["gpu-2", "gpu-1", "download"]
       ]
     ]
   ])("goes on to the next backend when %s", ([, reach, queued, tried]) =>
@@ -133,7 +133,7 @@ layer(NodeSocket.layerWebSocketConstructor)("A run on another ComfyUI than its u
       assert.deepStrictEqual(yield* queuedOn(opened), queued)
       assert.deepStrictEqual(
         yield* opened.failovers,
-        Array.map(tried, ([from, to]) => ["QueuePrompt", from, to] as const)
+        Array.map(tried, ([from, to, step]) => ["QueuePrompt", from, to, `UploadNotCopied(${step})`] as const)
       )
     })
   )
