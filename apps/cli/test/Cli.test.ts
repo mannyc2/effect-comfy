@@ -42,6 +42,7 @@ import * as Client from "../src/internal/client.ts"
 import { ReadonlyTemplates, readonlyTemplates } from "../src/commands/mcp.ts"
 import { exposed, MissingToken, missingToken } from "../src/commands/serve.ts"
 import { environment } from "../src/internal/gitIgnore.ts"
+import { Unusable } from "../src/internal/unusable.ts"
 import { ephemeralLoopbackServer, nodeServer } from "./nodeServer.ts"
 
 // The fake ComfyUI on Node's HTTP server, listening on a free port, with
@@ -1237,10 +1238,9 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
         ]
       )
 
-      assert.instanceOf(
-        yield* Effect.flip(offline(["to-ts", file("not-a-workflow.json"), ...saved])),
-        Schema.SchemaError
-      )
+      const unusable = yield* Effect.flip(offline(["to-ts", file("not-a-workflow.json"), ...saved]))
+      assert.instanceOf(unusable, Unusable)
+      assert.strictEqual(unusable.given, file("not-a-workflow.json"))
       assert.instanceOf(
         yield* Effect.flip(offline(["to-ts", file("made-up-editor.json"), ...saved])),
         RpcCli.ProcedureFailed

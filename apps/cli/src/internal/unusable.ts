@@ -1,5 +1,5 @@
 /**
- * What `comfy draw` was given and cannot use, said in one line.
+ * What a command was given and cannot use, said in one line.
  */
 import { Array, Effect, Option, PlatformError, Predicate, Schema, String } from "effect"
 import { CliError } from "effect/cli"
@@ -37,7 +37,7 @@ export class Unusable extends Schema.TaggedError<Unusable, { readonly brand: uni
   }
 
   override get [CliError.userMessage](): string {
-    return `comfy draw: ${this.message}`
+    return `comfy: ${this.message}`
   }
 }
 

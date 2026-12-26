@@ -11,7 +11,7 @@ import { about } from "./unusable.ts"
 export class NotCopied extends Schema.TaggedError<NotCopied, { readonly brand: unique symbol }>()("NotCopied", {}) {
   override get [CliError.userMessage](): string {
     return (
-      "comfy draw: the image was not copied. That takes a Mac, or wl-copy (Wayland) or xclip (X11) and a desktop " +
+      "comfy: the image was not copied. That takes a Mac, or wl-copy (Wayland) or xclip (X11) and a desktop " +
       "they can reach. Write it to a file with --out instead."
     )
   }

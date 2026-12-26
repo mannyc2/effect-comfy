@@ -5,10 +5,10 @@
 import { Effect, FileSystem, Option, Path, Schema, String } from "effect"
 import { Argument, Flag } from "effect/cli"
 import { ComfySchema } from "effect-comfy"
-import { type ApiWorkflow, EditorWorkflow, PngMetadata, Template } from "effect-comfy/workflow"
+import { ApiWorkflow, EditorWorkflow, PngMetadata, Template } from "effect-comfy/workflow"
+import { about } from "./unusable.ts"
+import { Contents, contentsOf, decodeWorkflow } from "./workflowFile.ts"
 
-// A workflow file in either format; the formats are told apart afterwards.
-const decodeWorkflow = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))
 /** The path of a workflow saved in ComfyUI. */
 export const decodeWorkflowPath = Schema.decodeUnknownEffect(ComfySchema.WorkflowPath)
 const decodeGalleryName = Schema.decodeUnknownEffect(ComfySchema.GalleryName)
@@ -52,13 +52,21 @@ const readPng = Effect.fnUntraced(function* (bytes: Uint8Array) {
  * A workflow file: JSON in either format, or a PNG that holds its workflow. The
  * formats are told apart afterwards.
  */
-export const readWorkflowFile = Effect.fnUntraced(function* (file: string) {
-  const fs = yield* FileSystem.FileSystem
-  const path = yield* Path.Path
-  return String.toLowerCase(path.extname(file)) === ".png"
-    ? yield* Effect.flatMap(fs.readFile(file), (bytes) => readPng(bytes))
-    : yield* Effect.flatMap(fs.readFileString(file), (text) => decodeWorkflow(text))
-})
+export const readWorkflowFile = Effect.fnUntraced(
+  function* (file: string) {
+    const fs = yield* FileSystem.FileSystem
+    return yield* Contents.$match(yield* contentsOf(yield* fs.readFile(file)), {
+      Json: ({ workflow }) => Effect.succeed(workflow),
+      Png: ({ bytes }) => readPng(bytes)
+    })
+  },
+  (read, file) => about(file)(read)
+)
+
+const decodeApi = Schema.decodeUnknownEffect(Schema.Record(Schema.String, ApiWorkflow.ApiNode))
+
+/** The nodes of a workflow in the API format that was read from `file`. */
+export const nodesIn = (file: string, workflow: unknown) => about(file)(decodeApi(workflow))
 
 /**
  * A workflow as `run` and `mcp` take it, its name, its source for the
@@ -81,11 +89,11 @@ export const readTemplate = Effect.fnUntraced(function* (reference: string, sett
   const readSettings = (file: Option.Option<string>) =>
     Option.match(file, {
       onNone: () => Effect.undefined,
-      onSome: (chosen) => Effect.flatMap(fs.readFileString(chosen), (text) => decodeSettings(text))
+      onSome: (chosen) => about(chosen)(Effect.flatMap(fs.readFileString(chosen), (text) => decodeSettings(text)))
     })
   const saved = stripPrefix("saved:")(reference)
   if (Option.isSome(saved)) {
-    const file = yield* decodeWorkflowPath(saved.value)
+    const file = yield* about(reference)(decodeWorkflowPath(saved.value))
     return {
       name: path.basename(file, path.extname(file)),
       source: ComfySchema.TemplateSource.cases.Saved.make({ path: file }),
@@ -97,8 +105,8 @@ export const readTemplate = Effect.fnUntraced(function* (reference: string, sett
   if (Option.isSome(gallery)) {
     const { module, name } = galleryParts(gallery.value)
     const source = ComfySchema.TemplateSource.cases.Gallery.make({
-      name: yield* decodeGalleryName(name),
-      module: module === undefined ? undefined : yield* decodeGalleryName(module)
+      name: yield* about(reference)(decodeGalleryName(name)),
+      module: module === undefined ? undefined : yield* about(reference)(decodeGalleryName(module))
     })
     return {
       name: source.name,
@@ -112,7 +120,7 @@ export const readTemplate = Effect.fnUntraced(function* (reference: string, sett
   const beside = path.join(path.dirname(reference), `${path.basename(reference, extension)}.template.json`)
   const found = Option.isSome(settingsFile)
     ? settingsFile
-    : (yield* fs.exists(beside))
+    : (yield* about(beside)(fs.exists(beside)))
       ? Option.some(beside)
       : Option.none<string>()
   return {

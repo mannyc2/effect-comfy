@@ -11,7 +11,7 @@ export class NotDrawn extends Schema.TaggedError<NotDrawn, { readonly brand: uni
   reason: Schema.String
 }) {
   override get [CliError.userMessage](): string {
-    return `comfy draw: ${safeLines(this.reason)}`
+    return `comfy: ${safeLines(this.reason)}`
   }
 }
 

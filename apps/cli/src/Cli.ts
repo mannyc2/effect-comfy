@@ -127,7 +127,7 @@ import { ComfyClient, type ComfyConnection, type ComfyError, ComfyRpcs } from "e
 import { RpcCli } from "effect-comfy/cli"
 import { PoolRouting, PoolSchema } from "effect-comfy/pool"
 import type { RunRecords } from "effect-comfy/records"
-import type { EditorWorkflow, PngMetadata, Template } from "effect-comfy/workflow"
+import type { EditorWorkflow, Template } from "effect-comfy/workflow"
 import { addAssetTags, createAssetFromHash, getAssetContent, removeAssetTags, uploadAsset } from "./commands/assets.ts"
 import * as Backends from "./commands/backends.ts"
 import { codegen } from "./commands/codegen.ts"
@@ -398,7 +398,6 @@ export type Failure<E> =
   | Template.TemplateInvalid
   | EditorWorkflow.ConversionFailed
   | ComfyError.WorkflowNotFound
-  | PngMetadata.InvalidPng
   | Unusable
   | TraceUnavailable
   | NotDrawn
