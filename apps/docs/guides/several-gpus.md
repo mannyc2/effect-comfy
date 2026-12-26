@@ -65,7 +65,7 @@ For a small picture take no id. For a video that takes an hour, wait for its ser
 
 ::Program{file="join"}
 
-The pool looks after its servers every 15 seconds. That leaves a gap: if a server is off when your program starts, the first prompts may still go there, and each of them fails after 10 seconds.
+The pool looks after its servers when your program starts, and every 15 seconds. That leaves a gap: a prompt sent before a server that is off is known to be off may still go there, and fails after 10 seconds.
 
 Here the pool begins empty instead, and a server joins when it answers. `gpu-1` starts two seconds late and still makes two of the pictures. `join` waits for a server, here for up to an hour, and the pool works without it meanwhile. With `warmup` it also runs a workflow first, so the models are loaded before the first prompt comes.
 
@@ -128,7 +128,7 @@ You don't have to write a program for this. `comfy serve` is a pool that runs on
 
 ## What can go wrong
 
-- **One server does everything.** Your program asks for one picture after the other: raise `concurrency`. Or it has just started: a server that has answered comes before one that nobody has asked yet, and that takes up to 15 seconds. With `initialProbe: true` the pool asks all of them at the start.
+- **One server does everything.** Your program asks for one picture after the other: raise `concurrency`. Or the others don't answer: a server the pool knows to be well comes before one it knows nothing of. The pool asks all of them at the start, and every 15 seconds.
 - **A workflow is refused only now and then.** One of the servers lacks a model or has it under another name. Give the others a tag.
 - **A picture is missing from your folder.** Two servers made a file of the same name, and the second replaced the first. Give each picture its own `filename_prefix`.
 - **Several ComfyUI servers made a file of that name.** You asked for a file by its name, and the pool doesn't know whose you mean. Give `GetImage` the output of the run, with its `backend`.

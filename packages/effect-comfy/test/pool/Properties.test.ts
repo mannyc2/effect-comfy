@@ -33,7 +33,7 @@ describe("effect-comfy/pool properties", () => {
   })
 
   it.effect.prop(
-    "composed reserveWithPlan + getOrReserve assigns every promptId to at most one backend and never leaks inFlight slots",
+    "composed reserveRanked + getOrReserve assigns every promptId to at most one backend and never leaks inFlight slots",
     { backendCount: BackendCount, batch: DispatchBatch },
     ({ backendCount, batch }) =>
       Effect.gen(function* () {
@@ -58,8 +58,8 @@ describe("effect-comfy/pool properties", () => {
             batch,
             (slot) => {
               const promptId = Option.getOrElse(Array.get(promptIds, slot), () => promptIds[0])
-              return internalsOf(backends)
-                .reserveWithPlan((plan) =>
+              return Effect.flatMap(internalsOf(backends).startCall, (call) =>
+                call.reserveRanked((plan) =>
                   directory.getOrReserve(
                     promptId,
                     Effect.map(
@@ -68,7 +68,7 @@ describe("effect-comfy/pool properties", () => {
                     )
                   )
                 )
-                .pipe(Effect.map((res) => ({ promptId, ...res })))
+              ).pipe(Effect.map((res) => ({ promptId, ...res })))
             },
             { concurrency: 8 }
           )

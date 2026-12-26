@@ -54,23 +54,32 @@ export const NoBackendReason = Schema.TaggedUnion({
  */
 export type NoBackendReason = typeof NoBackendReason.Type
 
-const describeNoBackend = (reason: NoBackendReason): string =>
-  NoBackendReason.match(reason, {
+// A call can be meant for one backend, or for those that hold a file it needs,
+// while others in the pool are free.
+const describeNoBackend = (reason: NoBackendReason, asked: ReadonlyArray<BackendId>): string => {
+  const [only, ...others] = asked
+  const who =
+    only === undefined || Array.isReadonlyArrayNonEmpty(others)
+      ? "Every ComfyUI backend that can take this call"
+      : `The ComfyUI backend ${only}, the only one that can take this call,`
+  return NoBackendReason.match(reason, {
     EmptyPool: () => "No ComfyUI backends are registered in the pool",
-    AllUnhealthy: () => "Every ComfyUI backend in the pool is currently unhealthy",
-    AllDraining: () => "Every ComfyUI backend in the pool is currently draining",
+    AllUnhealthy: () => `${who} is currently unhealthy`,
+    AllDraining: () => `${who} is currently draining`,
     AllBusy: ({ maxQueueDepth }) =>
-      maxQueueDepth === undefined
-        ? "Every ComfyUI backend in the pool is at capacity"
-        : `Every ComfyUI backend in the pool has reached its queue limit (${maxQueueDepth})`,
+      maxQueueDepth === undefined ? `${who} is at capacity` : `${who} has reached its queue limit (${maxQueueDepth})`,
     NoMatchingTags: ({ requiredTags }) =>
       `No eligible ComfyUI backend carries all required tags: ${Array.join(requiredTags, ", ")}`,
     NoMatchingCapabilities: ({ missingNodeClasses }) =>
       `No eligible ComfyUI backend provides required node classes: ${Array.join(missingNodeClasses, ", ")}`
   })
+}
 
 /**
- * No backend in the pool is eligible to handle a pooled request right now.
+ * No backend is eligible to handle a pooled request right now. `backendIds`
+ * (since 0.0.12) are those that could have been asked: one for a call meant for
+ * a backend (`PoolRouting.withBackend`), those that hold a file it needs, or
+ * every one in the pool.
  *
  * @since 0.0.3
  * @category errors
@@ -79,14 +88,15 @@ export class NoAvailableBackend extends Schema.TaggedError<NoAvailableBackend, {
   "NoAvailableBackend",
   {
     reason: NoBackendReason,
-    retryAfterMs: Schema.optional(Schema.Int)
+    retryAfterMs: Schema.optional(Schema.Int),
+    backendIds: Schema.optional(Schema.Array(BackendId))
   }
 ) {
   /**
    * @since 0.0.3
    */
   override get message(): string {
-    return describeNoBackend(this.reason)
+    return describeNoBackend(this.reason, this.backendIds ?? [])
   }
 }
 

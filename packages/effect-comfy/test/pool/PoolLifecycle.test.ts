@@ -81,7 +81,7 @@ const makePool = Effect.gen(function* () {
     })
   )
   const context = yield* Layer.build(
-    ComfyBackends.layerDynamic({}, { healthCheckInterval: false }).pipe(
+    ComfyBackends.layerDynamic({}, { healthCheckInterval: false, initialProbe: false }).pipe(
       Layer.provide(Layer.succeed(HttpClient.HttpClient, http))
     )
   )

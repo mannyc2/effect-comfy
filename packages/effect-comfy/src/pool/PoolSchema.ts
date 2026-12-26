@@ -139,6 +139,11 @@ export type CircuitState = typeof CircuitState.Type
  * absent until a health probe reads it. Both are 0 for a ComfyUI without a GPU,
  * which itself reports the machine's RAM.
  *
+ * `inFlight` counts the pooled calls in progress on it, and `inFlightQueued`
+ * (since 0.0.12) those of them whose prompt is in ComfyUI's queue by now, so in
+ * `queueRunning` and `queuePending` too. What it has to do is
+ * `queueRunning + queuePending + inFlight - inFlightQueued`.
+ *
  * @since 0.0.3
  * @category models
  */
@@ -153,6 +158,7 @@ export const BackendSnapshot = Schema.Struct({
   queueRunning: Schema.Int,
   queuePending: Schema.Int,
   inFlight: Schema.Int,
+  inFlightQueued: Schema.optional(Schema.Int),
   vramTotal: Schema.optional(Schema.Finite),
   vramFree: Schema.optional(Schema.Finite),
   comfyuiVersion: Schema.optional(Schema.String),

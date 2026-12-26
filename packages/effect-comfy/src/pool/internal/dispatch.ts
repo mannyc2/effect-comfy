@@ -55,6 +55,7 @@ import { PoolAffinity } from "../PoolAffinity.ts"
 import type { BackendId, BackendSnapshot, StorageMode } from "../PoolSchema.ts"
 import type { PromptDirectory } from "../PromptDirectory.ts"
 import { extractTemplateAffinity } from "./affinity.ts"
+import type { PooledCall } from "./calls.ts"
 import { guardStreamOpenMapped } from "./circuit.ts"
 import { makeIndexer } from "./dispatchIndex.ts"
 import {
@@ -123,10 +124,24 @@ interface Placement {
   readonly existing: boolean
   readonly preserveExistingOwner: boolean
   readonly pinned: boolean
-  readonly primaryScope: Scope.Closeable
 }
 
+/**
+ * The slot a pooled write holds of the backend that runs it. The first is
+ * taken as the write is placed, and `first` closes when that backend is done
+ * with it; one that the write fails over to gives its slot as it is tried.
+ */
+interface WriteSlot {
+  readonly call: PooledCall
+  readonly first: Scope.Closeable
+}
+
+/** Gives back the slot a write was placed with, once the first backend it was tried on failed. */
+const closeFirst = ({ first }: WriteSlot, stepIndex: number): Effect.Effect<void> =>
+  stepIndex === 0 ? Scope.close(first, Exit.void) : Effect.void
+
 interface WritePlan extends Placement {
+  readonly slot: WriteSlot
   /** Uploads to copy to whichever candidate runs the write, before it is queued there. */
   readonly copies: ReadonlyArray<ImageRef>
 }
@@ -326,17 +341,23 @@ export const makeHandlers = (
     })
   })
 
-  const acquirePlanSlot = Effect.fnUntraced(function* (
-    primaryScope: Scope.Closeable,
+  const openSlot = Effect.gen(function* () {
+    const first = yield* Scope.make()
+    yield* Effect.addFinalizer(() => Scope.close(first, Exit.void))
+    return { call: yield* internalsOf(backends).startCall, first }
+  })
+
+  const takeSlot = Effect.fnUntraced(function* (
+    { call, first }: WriteSlot,
     backendId: BackendId,
     stepIndex: number,
     promptId?: PromptId
   ): Effect.fn.Return<void, UnknownBackend | NoAvailableBackend, Scope.Scope> {
     if (stepIndex === 0) {
-      yield* Effect.addFinalizer(() => Scope.close(primaryScope, Exit.void))
+      yield* Effect.addFinalizer(() => Scope.close(first, Exit.void))
       return
     }
-    yield* backends.reserve(backendId)
+    yield* call.reserve(backendId)
     if (promptId !== undefined) {
       yield* directory.set(promptId, { backendId, uncertain: true })
     }
@@ -361,12 +382,11 @@ export const makeHandlers = (
   ): Effect.Effect<A, E | UnknownBackend | NoAvailableBackend> =>
     Effect.scoped(
       Effect.gen(function* () {
-        const primaryScope = yield* Scope.make()
-        yield* Effect.addFinalizer(() => Scope.close(primaryScope, Exit.void))
+        const slot = yield* openSlot
         const rank = (offered: ReadonlyArray<BackendSnapshot>) =>
           router.route(routingRequestOf(procedure, "write", ctx), offered)
         const candidates = yield* Scope.provide(
-          internalsOf(backends).reserveWithPlan((plan) =>
+          slot.call.reserveRanked((plan) =>
             plan((all) => {
               const offered = snapshotsAmong(all, among)
               const [others, leading] = Array.partition(offered, (snapshot) =>
@@ -384,7 +404,7 @@ export const makeHandlers = (
                   })
             })
           ),
-          primaryScope
+          slot.first
         )
         return yield* runEffectWithFailover({
           call: { procedure },
@@ -396,13 +416,12 @@ export const makeHandlers = (
           run: (backendId, stepIndex) =>
             Effect.scoped(
               Effect.gen(function* () {
-                yield* acquirePlanSlot(primaryScope, backendId, stepIndex)
+                yield* takeSlot(slot, backendId, stepIndex)
                 const handle = yield* leaseForCall(backends, backendId)
                 return yield* run(handle, backendId)
               })
             ),
-          onAttemptFailure: (_backendId, stepIndex) =>
-            stepIndex === 0 ? Scope.close(primaryScope, Exit.void) : Effect.void
+          onAttemptFailure: (_backendId, stepIndex) => closeFirst(slot, stepIndex)
         })
       })
     )
@@ -569,34 +588,34 @@ export const makeHandlers = (
     targetId: BackendId,
     promptId: PromptId | undefined,
     pinned: boolean,
-    primaryScope: Scope.Closeable
+    { call, first }: WriteSlot
   ): Effect.fn.Return<Placement, UnknownBackend | NoAvailableBackend> {
-    const reservePrimary = (id: BackendId) => Scope.provide(backends.reserve(id), primaryScope)
+    const reservePrimary = (id: BackendId) => Scope.provide(call.reserve(id), first)
     if (promptId === undefined) {
       yield* reservePrimary(targetId)
-      return { candidates: [targetId], existing: false, preserveExistingOwner: false, pinned, primaryScope }
+      return { candidates: [targetId], existing: false, preserveExistingOwner: false, pinned }
     }
     for (let attempt = 0; attempt < 2; attempt++) {
       const res = yield* directory.getOrReserve(promptId, Effect.succeed(targetId))
       if (!res.existing) {
         yield* reservePrimary(targetId).pipe(Effect.tapError(() => directory.release(promptId, targetId)))
-        return { candidates: [targetId], existing: false, preserveExistingOwner: false, pinned, primaryScope }
+        return { candidates: [targetId], existing: false, preserveExistingOwner: false, pinned }
       }
       if (res.backendId === targetId) {
-        return { candidates: [targetId], existing: true, preserveExistingOwner: false, pinned, primaryScope }
+        return { candidates: [targetId], existing: true, preserveExistingOwner: false, pinned }
       }
       if (!(yield* backends.has(res.backendId))) {
         yield* directory.evict(promptId, res.backendId)
         continue
       }
       if (!pinned) {
-        return { candidates: [res.backendId], existing: true, preserveExistingOwner: false, pinned, primaryScope }
+        return { candidates: [res.backendId], existing: true, preserveExistingOwner: false, pinned }
       }
       yield* reservePrimary(targetId)
-      return { candidates: [targetId], existing: true, preserveExistingOwner: true, pinned, primaryScope }
+      return { candidates: [targetId], existing: true, preserveExistingOwner: true, pinned }
     }
     yield* reservePrimary(targetId)
-    return { candidates: [targetId], existing: true, preserveExistingOwner: true, pinned, primaryScope }
+    return { candidates: [targetId], existing: true, preserveExistingOwner: true, pinned }
   })
 
   // Atomically resolves ranked candidates, checks/reserves `promptId` in
@@ -611,19 +630,19 @@ export const makeHandlers = (
     ctx,
     hints,
     needs: { holders, unclear },
-    primaryScope,
     procedure,
-    promptId
+    promptId,
+    slot
   }: {
     readonly procedure: string
     readonly ctx: RoutingMetadata
     readonly promptId: PromptId | undefined
     readonly hints: WriteHints
     readonly needs: FileNeeds
-    readonly primaryScope: Scope.Closeable
+    readonly slot: WriteSlot
   }): Effect.fn.Return<Placement, UnknownBackend | NoAvailableBackend | BackendRequired> {
     if (Option.isSome(ctx.backendId)) {
-      return yield* claimTargetedPlan(ctx.backendId.value, promptId, true, primaryScope)
+      return yield* claimTargetedPlan(ctx.backendId.value, promptId, true, slot)
     }
     // A prompt id the pool already placed, on a backend still in the pool,
     // goes back there, so it needs neither the router's word nor a key. One
@@ -645,7 +664,7 @@ export const makeHandlers = (
         const snapshot = yield* backends.snapshot(hints.savedOn)
         yield* router.route(routingRequestOf(procedure, "write", ctx, hints.workflow), [snapshot])
       }
-      return yield* claimTargetedPlan(hints.savedOn, promptId, false, primaryScope)
+      return yield* claimTargetedPlan(hints.savedOn, promptId, false, slot)
     }
 
     const derived =
@@ -658,14 +677,14 @@ export const makeHandlers = (
     const rank = (all: ReadonlyArray<BackendSnapshot>) => router.route(req, snapshotsAmong(all, holders))
     if (promptId === undefined) {
       const candidates = yield* Scope.provide(
-        internalsOf(backends).reserveWithPlan((plan) => plan((all) => rank(all))),
-        primaryScope
+        slot.call.reserveRanked((plan) => plan((all) => rank(all))),
+        slot.first
       )
-      return { candidates, existing: false, preserveExistingOwner: false, pinned: false, primaryScope }
+      return { candidates, existing: false, preserveExistingOwner: false, pinned: false }
     }
 
     const reservePooledPrompt = Scope.provide(
-      internalsOf(backends).reserveWithPlan((plan) =>
+      slot.call.reserveRanked((plan) =>
         Effect.gen(function* () {
           const rankedRef = yield* TxRef.make(Option.none<Array.NonEmptyReadonlyArray<BackendId>>())
           const first = yield* directory.getOrReserve(
@@ -679,7 +698,7 @@ export const makeHandlers = (
           return { first, ranked }
         })
       ),
-      primaryScope
+      slot.first
     )
 
     const { first, ranked } = yield* reservePooledPrompt
@@ -688,13 +707,12 @@ export const makeHandlers = (
         candidates: [first.backendId],
         existing: true,
         preserveExistingOwner: false,
-        pinned: false,
-        primaryScope
+        pinned: false
       }
     }
     if (!first.existing) {
       const candidates = Option.getOrElse(ranked, (): Array.NonEmptyReadonlyArray<BackendId> => [first.backendId])
-      return { candidates, existing: false, preserveExistingOwner: false, pinned: false, primaryScope }
+      return { candidates, existing: false, preserveExistingOwner: false, pinned: false }
     }
 
     // Recorded backend is no longer in the pool; evict and re-select.
@@ -707,8 +725,7 @@ export const makeHandlers = (
       candidates,
       existing: retry.first.existing,
       preserveExistingOwner: false,
-      pinned: false,
-      primaryScope
+      pinned: false
     }
   })
 
@@ -720,11 +737,10 @@ export const makeHandlers = (
     promptId: PromptId | undefined,
     hints: WriteHints
   ): Effect.fn.Return<WritePlan, UnknownBackend | NoAvailableBackend | BackendRequired, Scope.Scope> {
-    const primaryScope = yield* Scope.make()
-    yield* Effect.addFinalizer(() => Scope.close(primaryScope, Exit.void))
+    const slot = yield* openSlot
     const needs = yield* fileNeeds(hints.files ?? {})
-    const placement = yield* placeWrite({ procedure, ctx, promptId, hints, needs, primaryScope })
-    return { ...placement, copies: needs.copies }
+    const placement = yield* placeWrite({ procedure, ctx, promptId, hints, needs, slot })
+    return { ...placement, slot, copies: needs.copies }
   })
 
   const runStream = <E>(
@@ -756,7 +772,7 @@ export const makeHandlers = (
           run: (backendId, stepIndex) =>
             Stream.unwrap(
               Effect.gen(function* () {
-                yield* acquirePlanSlot(plan.primaryScope, backendId, stepIndex, promptId)
+                yield* takeSlot(plan.slot, backendId, stepIndex, promptId)
                 const handle = yield* leaseForCall(backends, backendId)
                 yield* copyUploads(plan.copies, handle)
                 return start(handle).pipe(
@@ -765,6 +781,7 @@ export const makeHandlers = (
                       yield* recordRunEvent(backendId, event, stepIndex === 0 && plan.preserveExistingOwner)
                       if (RunEvent.guards.Queued(event)) {
                         yield* Ref.set(queued, true)
+                        yield* plan.slot.call.queued(backendId)
                         yield* openGate
                       }
                     })
@@ -773,9 +790,7 @@ export const makeHandlers = (
               })
             ),
           onAttemptFailure: Effect.fnUntraced(function* (backendId, stepIndex, error) {
-            if (stepIndex === 0) {
-              yield* Scope.close(plan.primaryScope, Exit.void)
-            }
+            yield* closeFirst(plan.slot, stepIndex)
             const isExisting = stepIndex === 0 && plan.existing
             if (promptId !== undefined && !isExisting && !(yield* Ref.get(queued)) && isPreQueueFailure(error)) {
               yield* directory.release(promptId, backendId)
@@ -1001,26 +1016,10 @@ export const makeHandlers = (
         (all) => Array.sort(Array.dedupe(Array.flatMap(all, (item) => item.value)), String.Order)
       ),
 
-    // ComfyUI answers 500 each time for a folder it cannot read, as when its drive is gone, and still
-    // runs prompts that need none of its files. So that is an answer to its circuit, though not to the caller.
     ListModels: ({ folder }: { readonly folder: string }) =>
-      Effect.flatMap(
-        fanOutMerged<Result.Result<ReadonlyArray<string>, ComfyRequestError>, ComfyRequestError>(
-          (handle) =>
-            Effect.map(handle.procedures.ListModels({ folder }), (files) => Result.succeed(files)).pipe(
-              Effect.catchIf(
-                ({ status }) => status === 500,
-                (error) => Effect.succeed(Result.fail(error))
-              )
-            ),
-          (all) => {
-            const [listed, unread] = Array.partition(all, ({ value }) => value)
-            return Array.isReadonlyArrayNonEmpty(listed) || !Array.isReadonlyArrayNonEmpty(unread)
-              ? Result.succeed(Array.sort(Array.dedupe(Array.flatten(listed)), String.Order))
-              : Result.fail(unread[0])
-          }
-        ),
-        (files) => Effect.fromResult(files)
+      fanOutMerged(
+        (handle) => handle.procedures.ListModels({ folder }),
+        (all) => Array.sort(Array.dedupe(Array.flatMap(all, (item) => item.value)), String.Order)
       ),
 
     // A pinned call, or one in a pool of one, asks that backend; any other
@@ -1070,10 +1069,11 @@ export const makeHandlers = (
             run: (backendId, stepIndex) =>
               Effect.scoped(
                 Effect.gen(function* () {
-                  yield* acquirePlanSlot(plan.primaryScope, backendId, stepIndex, queueing.promptId)
+                  yield* takeSlot(plan.slot, backendId, stepIndex, queueing.promptId)
                   const handle = yield* leaseForCall(backends, backendId)
                   yield* copyUploads(plan.copies, handle)
                   const result = yield* handle.procedures.QueuePrompt(queueing)
+                  yield* internalsOf(backends).countQueued(backendId)
                   if (!(stepIndex === 0 && plan.preserveExistingOwner)) {
                     yield* directory.set(result.promptId, { backendId, uncertain: false })
                   }
@@ -1081,9 +1081,7 @@ export const makeHandlers = (
                 })
               ),
             onAttemptFailure: Effect.fnUntraced(function* (backendId, stepIndex, error) {
-              if (stepIndex === 0) {
-                yield* Scope.close(plan.primaryScope, Exit.void)
-              }
+              yield* closeFirst(plan.slot, stepIndex)
               const isExisting = stepIndex === 0 && plan.existing
               if (queueing.promptId !== undefined && !isExisting && isPreQueueFailure(error)) {
                 yield* directory.release(queueing.promptId, backendId)

@@ -379,14 +379,18 @@ and opt-in `healthEndpoints` on `ComfyHost`):
     each backend's `ComfyConnection`, `clientId`, WebSocket, and `specCache` while sharing platform services
     and a bounded live preview store), runs per-backend `FiberMap` monitors combining live WebSocket `Status`
     events with jittered `GET /api/queue` and `GET /api/system_stats` probes, and tracks health, circuit state,
-    draining, and `inFlight` slots via `TxSubscriptionRef`.
+    draining, and the calls in progress (`inFlight`) via `TxSubscriptionRef`. Each pooled write is a call with a
+    number of its own (`internal/calls.ts`), kept in its backend's record, so ending it changes nothing on a
+    backend registered anew under the same id. A `Run` whose prompt is in ComfyUI's queue is marked so
+    (`inFlightQueued`), since the queue counts it too. A `QueuePrompt` holds its slot until the pool reads
+    the backend's queue over its WebSocket, which it opens for that.
   - `ComfyRouter` ranks eligible backends in preference order via pluggable layers (`layerLeastLoaded` with
     optional Power of Two Choices, smooth weighted `layerRoundRobin` over `TxRef`, `layerConsistentHash`,
     `layerCapabilityFilter`, `layerPinned`, or custom), composing atomically inside `Effect.tx` as
     the pool reserves a slot.
   - Opt-in `CircuitBreaker` (`ComfyBackends.layerCircuitBreaker` or any `effect/persistence` `CircuitBreaker`
-    layer provided to `ComfyBackends`) classifies only transient failures (`ComfyError.isTransient`, ignoring
-    user workflow errors) and pairs with `ExecutionPlan` (`Effect.withExecutionPlan` /
+    layer provided to `ComfyBackends`) classifies only transient failures (`ComfyError.isTransient`, but not a
+    500, which says that one of ComfyUI's handlers raised, and no user workflow errors) and pairs with `ExecutionPlan` (`Effect.withExecutionPlan` /
     `Stream.withExecutionPlan({ preventFallbackOnPartialStream: true })`) for safe read failover and strictly
     pre-dispatch write failover (never failing over after an outcome-unknown `POST /api/prompt` failure). A node
     class whose definition fails is a workflow error too: ComfyUI answers 500 for it each time, but it counts as
