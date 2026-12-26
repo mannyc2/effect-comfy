@@ -63,7 +63,7 @@ free memory: same
 
 == scenarios
 success:
-  fake only: binary:4()
+  ComfyUI only: progress(max, node, prompt_id, value, workflow_id)
 cached: same
 error: same
 interrupt: same

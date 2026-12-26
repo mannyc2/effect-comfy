@@ -831,7 +831,7 @@ layer(Env, { buildPerTest: true })("FakeComfy sockets", (it) => {
       yield* Stream.runHead(Stream.filter(messagesOf(first.reader), (message) => message.type === "executing"))
       assert.deepStrictEqual(yield* firstMessages(yield* connect("?clientId=x"), 2), [
         "status",
-        ["executing", { node: "3" }]
+        ["executing", { node: "1" }]
       ])
       // Another client is not told: the next message it gets is the queue's,
       // as the prompt ends.

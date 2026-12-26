@@ -67,7 +67,7 @@ delete a missing asset: same
 == scenarios
 success:
   ComfyUI only: feature_flags(assets, deploy_to_cloud, enable_telemetry, extension, local_mcp_connect, local_web_sso, max_upload_size, node_replacements, partner_node_token, partner_run_gate_enabled, server_boot_id, show_signin_button, supports_model_type_tags, supports_preview_metadata, supports_progress_text_metadata)
-  fake only: binary:4()
+  ComfyUI only: progress(max, node, prompt_id, value)
   fake only: feature_flags(assets, deploy_to_cloud, enable_telemetry, extension, local_web_sso, max_upload_size, node_replacements, partner_node_token, partner_run_gate_enabled, show_signin_button, supports_model_type_tags, supports_preview_metadata)
 cached:
   ComfyUI only: feature_flags(assets, deploy_to_cloud, enable_telemetry, extension, local_mcp_connect, local_web_sso, max_upload_size, node_replacements, partner_node_token, partner_run_gate_enabled, server_boot_id, show_signin_button, supports_model_type_tags, supports_preview_metadata, supports_progress_text_metadata)

@@ -315,7 +315,7 @@ const traced = <E, R>(
  * await Effect.runPromise(program.pipe(Effect.withTracer(tracer), Effect.provide(FakeComfy.layerClient)))
  *
  * const names = spans.map((span) => span.name).filter((name) => name.startsWith("comfy."))
- * names // => ["comfy.run", "comfy.queue_wait", "comfy.node.CheckpointLoaderSimple", "comfy.node.KSampler", "comfy.node.SaveImage"]
+ * names // => ["comfy.run", "comfy.queue_wait", "comfy.node.CheckpointLoaderSimple", "comfy.node.CLIPTextEncode", "comfy.node.CLIPTextEncode", "comfy.node.EmptyLatentImage", "comfy.node.KSampler", "comfy.node.VAEDecode", "comfy.node.SaveImage"]
  * spans.find((span) => span.name === "comfy.node.KSampler")?.attributes.get("comfy.steps") // => 2
  * ```
  *

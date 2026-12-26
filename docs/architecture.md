@@ -1002,7 +1002,9 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `files` its folders start with, whether the Assets API is on (`assets`, `assetHashing`), and `onPrompt`, which decides each prompt's `Outcome` as `POST /api/prompt`
   validates it: `Reject` is that request's 400 with ComfyUI's validation report, while `Succeed`,
   `Fail` and `Interrupt` play when the prompt runs (progress steps, previews, outputs, files
-  `/view` serves), and `Default` leaves it to the class types in the workflow. As ComfyUI 0.46.4's
+  `/view` serves), and `Default` leaves it to the workflow's own nodes and their class types
+  (`internal/defaultOutcome.ts` makes such an outcome of them, so one player, `internal/runPrompt.ts`,
+  runs every prompt): each output node that takes an image gives `outputImage`. As ComfyUI 0.46.4's
   `LoadImage`, `LoadAudio`, `LoadVideo`, `LoadLatent` and `Load3D` do, `POST /api/prompt` refuses a
   workflow whose loaders name a file it lacks (`internal/fileLoaders.ts`; queuing it with the report
   when some output is still valid), after replacing the classes ComfyUI renamed
@@ -1018,7 +1020,7 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `clearUploads`) and the client ids subscribed to the log (`logSubscribers`). `test/testing/FakeComfy.test.ts` runs each outcome over TCP and in memory and
   checks the two hear the same events and keep the same history. The module itself holds only its
   documentation and its layers; the parts are in `src/testing/internal/`: `state.ts` (what the fake
-  holds), `worker.ts` (how a prompt runs), `sockets.ts` and `log.ts`, a file for each group of routes
+  holds), `worker.ts` (its queue's worker) and `runPrompt.ts` (how a prompt runs), `sockets.ts` and `log.ts`, a file for each group of routes
   (`promptRoutes.ts`, `jobRoutes.ts`, `fileRoutes.ts`, `userData.ts`, `serverRoutes.ts`), and
   `connection.ts` (how its own client reaches it). `src/testing/Samples.ts` holds
   what it serves and the workflows tests send.

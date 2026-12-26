@@ -108,7 +108,8 @@ const editOf = (bytes: Uint8Array, runs: Ref.Ref<number>) =>
     yield* Ref.update(runs, (n) => n + 1)
     const ref = yield* uploads.upload(bytes)
     return ComfySchema.imagesOf(
-      yield* ComfySchema.outputsOf(comfy("Run", { workflow: loading(ComfySchema.filePath(ref)) }))
+      yield* ComfySchema.outputsOf(comfy("Run", { workflow: loading(ComfySchema.filePath(ref)) })),
+      { nodeId: "3" }
     )
   })
 
