@@ -127,17 +127,6 @@ declare module "effect-comfy" {
     assert.strictEqual(written(steps, { names: [] }), '"1.x": number')
   })
 
-  it("writes each name once, and none that two inputs share, which RunTemplate refuses", () => {
-    assert.strictEqual(written(steps, { names: ["Made up.x", "Made up.x"] }), '"Made up.x": number')
-    const source = SavedWorkflowCodegen.generate([
-      described("a.json", [
-        parameter("c", steps, { names: ["a.b.c"] }),
-        parameter("b.c", text, { names: ["a.b.c", "prompt"] })
-      ])
-    ])
-    assert.include(source, '"a.json": {\n      "1.c": number\n      prompt: string\n    }')
-  })
-
   it("writes the address too of a node whose id is no number, which SavedWorkflow.Addresses does not take", () => {
     assert.strictEqual(
       written(steps, { address: "loader.x", nodeId: "loader" }),

@@ -2,7 +2,9 @@
  * Telling ComfyUI's two workflow formats apart, and the descriptions of the
  * problems that both a template and a conversion between the formats report.
  */
-import { Array, Schema } from "effect"
+import { Array, Formatter, Predicate, Schema, String } from "effect"
+import { listed } from "../../internal/listed.ts"
+import type { Choice } from "../NodeSpec.ts"
 
 /** Whether a workflow is in the editor's format rather than the API format. */
 export const isEditorFormat: (workflow: unknown) => boolean = Schema.is(
@@ -45,3 +47,24 @@ export const missingOutput = (link: {
 /** API-format nodes that feed each other in a loop. */
 export const loop = (nodes: Array.NonEmptyReadonlyArray<string>): string =>
   `${nodes.length === 1 ? `Node ${nodes[0]} feeds itself` : `Nodes ${Array.join(nodes, ", ")} feed each other`} in a loop, which ComfyUI cannot run. Remove one of the links.`
+
+// Text longer than this is cut where a problem's text repeats it, so that a
+// long prompt sent to the wrong input does not come back whole.
+const MAX_QUOTED = 200
+
+/** A value as a workflow would hold it: text in quotes, and cut when it is long. */
+export const quote = (value: Choice): string =>
+  Predicate.isString(value) && value.length > MAX_QUOTED
+    ? `${Formatter.format(`${String.slice(value, 0, MAX_QUOTED)}...`)} (${value.length} characters)`
+    : Formatter.format(value)
+
+/** The choices in quotes, as one of them: `"a", "b" or "c"`. */
+export const eitherOf = (values: ReadonlyArray<Choice>): string =>
+  listed(
+    Array.map(values, (value) => quote(value)),
+    "or"
+  )
+
+/** "Did you mean ...?" with the nearest matches, or `otherwise` when none is near. */
+export const suggest = (closest: ReadonlyArray<Choice>, otherwise: string): string =>
+  Array.isReadonlyArrayNonEmpty(closest) ? `Did you mean ${eitherOf(closest)}?` : otherwise

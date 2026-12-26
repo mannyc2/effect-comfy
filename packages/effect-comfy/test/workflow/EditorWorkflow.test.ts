@@ -736,7 +736,7 @@ describe("EditorWorkflow.toApi", () => {
           {
             "1": { class_type: "Mesh", inputs: { file: "toy.glb" } },
             "2": { class_type: "CustomCombo", inputs: { choice: "a", indx: 0, option1: "a" } },
-            "3": { class_type: "SaveGLB", inputs: { mesh: ["1", 0], filename_prefix: "3d/out", imag: "" } }
+            "3": { class_type: "SaveGLB", inputs: { mesh: ["1", 0], filename_prefix: ["2", 0], imag: "" } }
           },
           yield* givingClasses
         )

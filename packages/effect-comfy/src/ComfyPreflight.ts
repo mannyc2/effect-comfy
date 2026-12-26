@@ -29,8 +29,9 @@
 import { Array, Effect, Option, Predicate, Record, Result, Schema } from "effect"
 import { ComfyClient } from "./ComfyClient.ts"
 import type { ComfyRequestError } from "./ComfyError.ts"
+import { choicesFor } from "./internal/choices.ts"
 import * as FileList from "./internal/fileList.ts"
-import { replaceNodes, replacementFor } from "./internal/replaceNodes.ts"
+import { lookUp } from "./internal/replaceNodes.ts"
 import * as Validation from "./internal/validation.ts"
 import { ApiNode, type ApiWorkflow } from "./workflow/ApiWorkflow.ts"
 import * as NodeSpec from "./workflow/NodeSpec.ts"
@@ -194,7 +195,7 @@ const folderFor = (options: ReadonlyArray<NodeSpec.Choice>, folders: Folders): O
 // that reads as one, else a choice.
 const missed = (miss: Validation.Miss, folders: Folders): Problem => {
   const where = { nodeId: miss.nodeId, classType: miss.classType, input: miss.input }
-  const choices = Validation.choicesFor(miss.value, miss.options)
+  const choices = choicesFor(miss.value, miss.options)
   if (Predicate.isString(miss.value) && miss.files === "upload") {
     return Problem.cases.MissingInputFile.make({ ...where, file: miss.value, choices })
   }
@@ -241,23 +242,12 @@ const classesNamed = (comfy: ComfyClient["Service"], classTypes: ReadonlyArray<s
 // for the classes it lacks, with the classes they use. `known` is every class
 // the server has, when one is still missing, to suggest the nearest.
 const readAll = Effect.fnUntraced(function* (comfy: ComfyClient["Service"], workflows: ReadonlyArray<ApiWorkflow>) {
-  const classTypes = classTypesOf(workflows)
-  const own = yield* classesNamed(comfy, classTypes)
-  const lacking = Array.filter(classTypes, (classType) => !Record.has(own, classType))
-  if (Array.isReadonlyArrayEmpty(lacking)) {
-    return { workflows, classes: own, known: [] }
-  }
-  const replacements = yield* comfy("GetNodeReplacements")
-  const newClasses = Array.map(
-    Array.getSomes(Array.map(lacking, (classType) => replacementFor(replacements, classType))),
-    ({ newClass }) => newClass
-  )
-  const classes = { ...own, ...(yield* classesNamed(comfy, Array.difference(Array.dedupe(newClasses), classTypes))) }
-  const has = (classType: string): boolean => Record.has(classes, classType)
-  const replaced = Array.map(workflows, (workflow) =>
-    replaceNodes(workflow, replacements, (classType) => has(classType))
-  )
-  const known = Array.every(classTypesOf(replaced), (classType) => has(classType))
+  const { classes, replace } = yield* lookUp(classTypesOf(workflows), {
+    classes: (classTypes) => classesNamed(comfy, classTypes),
+    replacements: comfy("GetNodeReplacements")
+  })
+  const replaced = Array.map(workflows, (workflow) => replace(workflow))
+  const known = Array.every(classTypesOf(replaced), (classType) => Record.has(classes, classType))
     ? []
     : Array.map((yield* comfy("SearchNodes", { limit: allClasses })).nodes, (node) => ({
         classType: node.name,

@@ -286,9 +286,9 @@ converts editor-format workflows, so every surface gets the same result.
 Every settable input has one canonical address, `<nodeId>.<input>`, such as `6.text`. A caller
 can also use:
 
-- `<title>.<input>`, such as `Positive.text`, when exactly one node has that title. With two, the
-  call fails with the candidates. It never sets both (comfy_api_simplified sets every match, which
-  hides mistakes).
+- `<title>.<input>`, such as `Positive.text`, when that means one input alone. Two nodes may share
+  a title as long as only one of them has the input; when both have it, the call fails with the
+  candidates. It never sets both (comfy_api_simplified sets every match, which hides mistakes).
 - A name from the template's settings, such as `prompt` for `6.text`.
 
 An address always means its own input, as an id names an output node: a node titled `2` gives no
@@ -328,7 +328,13 @@ procedures below, and in the CLI as `portrait.template.json` next to `portrait.j
 
 `Template.make(workflow, specs, settings?)` needs no server: given the node specs, it returns
 either the template or **one** error listing **every** problem, so a broken template is fixed in
-one pass:
+one pass.
+
+ComfyUI refuses a workflow with any node of a class it lacks, but reads what a node holds only from
+the output nodes up. So every node's class is checked, and the rest only on the nodes that a checked
+output node reads from: all of the workflow's, or those of a partial run (`outputs`). A node left
+beside the graph, or a branch the run leaves out, may hold a file this server lacks. With no output
+node to go by, every node is checked. The problems are:
 
 - a node whose `class_type` the server doesn't have (custom node not installed);
 - an input name that reads as a misspelling (the silent-drop case): one the class doesn't declare
@@ -348,17 +354,21 @@ one pass:
   server; an image that the server can still have, in a folder under the input folder or marked
   `[output]`, passes, as in `ComfyPreflight`), or a DynamicCombo key that none of its options has (ComfyUI would then check none of
   the option's inputs, and the node would fail when it runs);
-- on a node that a checked output node reads from, a list that is no link (ComfyUI reads every
-  list among a node's inputs as `[node id, output]`), a link to a node the workflow doesn't have or
-  to an output its class doesn't have, or nodes that feed each other in a loop; a branch that a
-  partial run (`outputs`) leaves out is not checked;
+- a list that is no link (ComfyUI reads every list among a node's inputs as `[node id, output]`), a
+  link to a node the workflow doesn't have or to an output its class doesn't have, or nodes that
+  feed each other in a loop;
 - a required link left out, when every output node misses one, on itself or on a node it reads
   from. ComfyUI runs each output node that misses none and reports the others when the workflow
-  is queued; it runs no other node, so a node left unconnected beside the graph is not checked. A
-  widget only the editor fills, such as a 3D viewer's state, reads as a link too, so a workflow
-  converted from a saved one lacks it; export such a workflow from the editor instead.
+  is queued. A widget only the editor fills, such as a 3D viewer's state, reads as a link too, so
+  a workflow converted from a saved one lacks it; export such a workflow from the editor instead.
 
 Whether a link's output has the type its input takes is not checked.
+
+`DescribeTemplate` and `RunTemplate` read a workflow in the API format as ComfyUI will run it: with
+the classes the server replaces (`GET /api/node_replacements`) already replaced, so one saved before
+a class was renamed still works, and its addresses carry the new class's input names. A workflow in
+the editor format is converted with the classes it names, and a replaced one is reported as
+unknown.
 
 ```ts
 export class TemplateInvalid extends Schema.TaggedError<TemplateInvalid>()("TemplateInvalid", {
@@ -379,7 +389,10 @@ the workflow, which the caller already has, and is what `DescribeTemplate` retur
 
 `Template.apply(template, params, options?)` decodes each value with that parameter's schema and
 returns a new workflow; a bad value is a `TemplateInvalid` with `BadValue`, or `UnknownChoice` for
-a value missing from a choice list, before anything is queued.
+a value missing from a choice list, before anything is queued. A
+required value that neither the workflow nor `params` gives is a `MissingValue` there. The `outputs`
+option names the output nodes the run will ask for; a value is then missed only on the nodes those
+read from.
 
 A name that matches nothing (`UnknownName`, `UnknownOutput`) carries `closest`, the nearest names,
 and its text asks "Did you mean ...?". Each input or output node is offered once, by the nearest of

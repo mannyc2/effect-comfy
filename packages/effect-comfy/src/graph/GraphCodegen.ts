@@ -57,6 +57,7 @@
 import { Array, Codegen, Data, Effect, Option, Predicate, Record, Result, Schema, String } from "effect"
 import * as ApiGraph from "../internal/apiGraph.ts"
 import { invisible } from "../internal/invisible.ts"
+import { listed } from "../internal/listed.ts"
 import type { ApiNode } from "../workflow/ApiWorkflow.ts"
 import {
   AutogrowNames,
@@ -1027,20 +1028,18 @@ const readInputs = (slots: ReadonlyArray<InputSlot>, prefix: string, reading: Re
     used: Array.flatMap(reads, (read) => read.used)
   }))
 
-const listed = (keys: Array.NonEmptyReadonlyArray<string>): string => {
-  const quotedKeys = Array.map(keys, (key) => quoted(key))
-  return quotedKeys.length === 1
-    ? Array.join(quotedKeys, "")
-    : `${Array.join(Array.dropRight(quotedKeys, 1), ", ")} and ${Array.join(Array.takeRight(quotedKeys, 1), "")}`
-}
-
 // A node's inputs as its class takes them, or why it cannot take them as they
 // are.
 const readNode = (spec: NodeSpec, reading: Reading): Result.Result<ReadonlyArray<Entry>, string> =>
   Result.flatMap(readInputs(nodeSlots(spec), "", reading), ({ properties, used }) => {
     const unread = Array.filter(Record.keys(reading.inputs), (key) => !Array.contains(used, key))
     return Array.isReadonlyArrayNonEmpty(unread)
-      ? Result.fail(`the workflow gives ${listed(unread)}, which ${spec.classType} does not declare`)
+      ? Result.fail(
+          `the workflow gives ${listed(
+            Array.map(unread, (key) => quoted(key)),
+            "and"
+          )}, which ${spec.classType} does not declare`
+        )
       : Result.succeed(properties)
   })
 
