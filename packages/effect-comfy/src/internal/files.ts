@@ -2,7 +2,7 @@
  * The files ComfyUI keeps: images in its input and output folders, the
  * workflows a user saved, and the template gallery.
  */
-import { Array, Context, Effect, Layer, Option, Record, Schema, Stream, String } from "effect"
+import { Array, Context, Effect, Layer, Option, Predicate, Record, Schema, Stream, String } from "effect"
 import { HttpBody, HttpClientRequest, type HttpClientResponse } from "effect/http"
 import {
   type FolderType,
@@ -39,18 +39,40 @@ export interface UploadingMask extends Uploading {
 }
 
 /**
- * How a run stores the files uploaded with it: `upload` sends one under the
- * name given. As it is asked to, unless a pool, which has other servers to
- * keep the name free on, says otherwise.
+ * How a run stores the files uploaded with it: `upload` sends one. As it is,
+ * unless a pool, which has other servers to keep its name free on, gives it
+ * another.
  */
 export const StoreUpload = Context.Reference<
   (
     uploading: Uploading,
-    upload: (filename: string) => Effect.Effect<ImageRef, ComfyRequestError>
+    upload: (uploading: Uploading) => Effect.Effect<ImageRef, ComfyRequestError>
   ) => Effect.Effect<ImageRef, ComfyRequestError>
 >("effect-comfy/internal/StoreUpload", {
-  defaultValue: () => (uploading, upload) => upload(uploading.filename)
+  defaultValue: () => (uploading, upload) => upload(uploading)
 })
+
+/**
+ * `file` with the folder that its name holds (`masks/cat.png`) moved to its
+ * `subfolder`. ComfyUI stores an upload under the whole name, in a folder that
+ * must exist, and answers with it, but reads a file by what follows the last
+ * `/` alone: another file, or none.
+ */
+export const splitName = <File extends { readonly filename: string; readonly subfolder?: string | undefined }>(
+  file: File
+): File =>
+  Option.match(String.lastIndexOf(file.filename, "/"), {
+    onNone: () => file,
+    onSome: (end) => {
+      const folder = String.slice(file.filename, 0, end)
+      return {
+        ...file,
+        filename: String.slice(file.filename, end + 1),
+        subfolder:
+          Predicate.isUndefined(file.subfolder) || file.subfolder === "" ? folder : `${file.subfolder}/${folder}`
+      }
+    }
+  })
 
 const encodeImageRefJson = Schema.encodeEffect(Schema.fromJsonString(ImageRef))
 
@@ -135,15 +157,12 @@ export const layer: Layer.Layer<Files, never, ComfyHttp> = Layer.effect(
   Effect.gen(function* () {
     const { client, getJson, send } = yield* ComfyHttp
 
-    const view = (ref: ImageRequest) =>
-      client.get("/api/view", {
-        urlParams: {
-          filename: ref.filename,
-          subfolder: ref.subfolder,
-          type: ref.type,
-          ...(ref.channel === undefined ? {} : { channel: ref.channel })
-        }
+    const view = (ref: ImageRequest) => {
+      const { channel, filename, subfolder, type } = splitName(ref)
+      return client.get("/api/view", {
+        urlParams: { filename, subfolder, type, ...(channel === undefined ? {} : { channel }) }
       })
+    }
 
     const image = (ref: ImageRequest) =>
       view(ref).pipe(
@@ -153,31 +172,26 @@ export const layer: Layer.Layer<Files, never, ComfyHttp> = Layer.effect(
 
     const imageStream = (ref: ImageRequest) => Stream.unwrap(Effect.map(view(ref), (response) => byteStream(response)))
 
-    const upload = (uploading: Uploading) =>
-      client
-        .post("/api/upload/image", {
+    const store = (path: string, uploading: Uploading, originalRef?: string) => {
+      const { filename, overwrite, subfolder, type } = splitName(uploading)
+      return client
+        .post(path, {
           body: HttpBody.formDataRecord({
-            image: new File([uploading.image.slice()], uploading.filename),
-            type: uploading.type ?? "input",
-            subfolder: uploading.subfolder,
-            overwrite: uploading.overwrite
+            image: new File([uploading.image.slice()], filename),
+            original_ref: originalRef,
+            type: type ?? "input",
+            subfolder,
+            overwrite
           })
         })
         .pipe(Effect.flatMap((response) => decodeJson(response, Wire.Uploaded)))
+    }
+
+    const upload = (uploading: Uploading) => store("/api/upload/image", uploading)
 
     const uploadMask = (uploading: UploadingMask) =>
-      Effect.flatMap(Effect.orDie(encodeImageRefJson(uploading.originalRef)), (originalRefJson) =>
-        client
-          .post("/api/upload/mask", {
-            body: HttpBody.formDataRecord({
-              image: new File([uploading.image.slice()], uploading.filename),
-              original_ref: originalRefJson,
-              type: uploading.type ?? "input",
-              subfolder: uploading.subfolder,
-              overwrite: uploading.overwrite
-            })
-          })
-          .pipe(Effect.flatMap((response) => decodeJson(response, Wire.Uploaded)))
+      Effect.flatMap(Effect.orDie(encodeImageRefJson(uploading.originalRef)), (originalRef) =>
+        store("/api/upload/mask", uploading, originalRef)
       )
 
     const listWorkflows = getJson("/api/v2/userdata", Schema.Array(Wire.RawUserFile), { path: "workflows" }).pipe(

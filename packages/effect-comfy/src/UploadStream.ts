@@ -30,6 +30,7 @@ import * as ComfyClient from "./ComfyClient.ts"
 import * as ComfyConnection from "./ComfyConnection.ts"
 import { type ComfyRequestError, UploadTooLarge } from "./ComfyError.ts"
 import type { FolderType, ImageRef } from "./ComfySchema.ts"
+import { splitName } from "./internal/files.ts"
 import * as ComfyHttp from "./internal/http.ts"
 import * as Multipart from "./internal/multipart.ts"
 import { secureRandom } from "./internal/random.ts"
@@ -96,14 +97,15 @@ export const direct = Effect.fnUntraced(function* <E>(
   const content = Stream.tapCause(upload.image, (cause) =>
     Cause.hasInterruptsOnly(cause) ? Effect.void : Ref.set(failure, Option.some(cause))
   )
+  const { filename, subfolder } = splitName(upload)
   const fields: Array<readonly [name: string, value: string]> = [["type", upload.type ?? "input"]]
-  if (upload.subfolder !== undefined) {
-    fields.push(["subfolder", upload.subfolder])
+  if (subfolder !== undefined) {
+    fields.push(["subfolder", subfolder])
   }
   if (upload.overwrite !== undefined) {
     fields.push(["overwrite", upload.overwrite ? "true" : "false"])
   }
-  const body = Multipart.body(boundary, { fields, file: { name: "image", filename: upload.filename, content } })
+  const body = Multipart.body(boundary, { fields, file: { name: "image", filename, content } })
   const client = ComfyHttp.statusOkClient((yield* ComfyConnection.ComfyConnection).http)
   return yield* client.post("/api/upload/image", { body: HttpBody.stream(body, Multipart.contentType(boundary)) }).pipe(
     Effect.flatMap((response) => ComfyHttp.decodeJson(response, Wire.Uploaded)),

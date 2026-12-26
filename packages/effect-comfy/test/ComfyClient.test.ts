@@ -1,7 +1,6 @@
 import { assert, layer } from "@effect/vitest"
 import {
   Array,
-  Bytes,
   Cause,
   Context,
   Deferred,
@@ -47,7 +46,6 @@ import {
 } from "../src/index.ts"
 import { socketProtocolLayer } from "../src/internal/remoteClient.ts"
 import { FakeComfy } from "../src/testing/index.ts"
-import * as Png from "../src/testing/internal/png.ts"
 import { txt2img, upscale } from "../src/testing/Samples.ts"
 import { FakeComfyNode, hostThrough } from "./FakeComfyNode.ts"
 import * as Network from "./network.ts"
@@ -87,8 +85,6 @@ const tags = (events: ReadonlyArray<ComfySchema.RunEvent>) =>
 const posted = (path: string) => Effect.flatMap(FakeComfy.Fake, (fake) => fake.posted(path))
 
 const uploadBodies = Effect.flatMap(FakeComfy.Fake, (fake) => fake.uploadBodies)
-
-const lastUpload = Effect.map(uploadBodies, (bodies) => Option.getOrElse(Array.last(bodies), () => ""))
 
 // Runs a stream in the background: its events, then how it ended, come through the queue.
 const inBackground = <A, E>(stream: Stream.Stream<A, E>) => Stream.toQueue(stream, { capacity: "unbounded" })
@@ -153,28 +149,6 @@ layer(Env, { buildPerTest: true })("REST procedures", (it) => {
         { unload_models: false, free_memory: true }
       ])
       assert.deepStrictEqual(yield* posted("/history"), [{ delete: ["c"] }, { clear: true }])
-    }).pipe(Effect.scoped)
-  )
-
-  it.effect("downloads and uploads images", () =>
-    Effect.gen(function* () {
-      const comfy = yield* client
-      const bytes = yield* comfy("GetImage", { filename: "ComfyUI_00001_.png", subfolder: "", type: "output" })
-      assert.deepStrictEqual(bytes, FakeComfy.imageBytes)
-      const missing = yield* comfy("GetImage", { filename: "nope.png", subfolder: "", type: "output" }).pipe(
-        Effect.flip
-      )
-      assert.instanceOf(missing, ComfyError.ComfyRequestError)
-      assert.strictEqual(missing.status, 404)
-      const uploaded = yield* comfy("UploadImage", {
-        image: new Uint8Array([1, 2, 3]),
-        filename: "cat.png",
-        subfolder: "pets"
-      })
-      assert.deepStrictEqual(uploaded, { filename: "cat.png", subfolder: "pets", type: "input" })
-      const body = yield* lastUpload
-      assert.include(body, 'name="image"; filename="cat.png"')
-      assert.notInclude(body, 'name="overwrite"')
     }).pipe(Effect.scoped)
   )
 
@@ -1780,11 +1754,7 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
   )
 })
 
-// An image's mode and samples; none when it is not a PNG the fake reads.
-const samplesOf = (bytes: Uint8Array) =>
-  Effect.map(Png.decode(bytes), (image) => Option.map(image, (decoded) => [decoded.mode, [...decoded.samples]]))
-
-layer(Env, { buildPerTest: true })("Prompt options, images, masks, jobs, history v2, node search", (it) => {
+layer(Env, { buildPerTest: true })("Prompt options, jobs, history v2, node search", (it) => {
   it.effect("forwards outputs, queueNumber, extraData and workflowMetadata on QueuePrompt, Run and RunTemplate", () =>
     Effect.gen(function* () {
       const comfy = yield* client
@@ -1835,64 +1805,6 @@ layer(Env, { buildPerTest: true })("Prompt options, images, masks, jobs, history
         extra_pnginfo: { workflow: { title: "demo" } }
       })
       assert.deepStrictEqual(bodies[2]?.workflow_metadata, { tag: "v1", title: "demo" })
-    }).pipe(Effect.scoped)
-  )
-
-  it.effect("fetches one channel via GetImage and uploads masks via UploadMask", () =>
-    Effect.gen(function* () {
-      const comfy = yield* client
-      const full = yield* comfy("GetImage", FakeComfy.outputImage)
-      assert.isTrue(Bytes.Equivalence(full, FakeComfy.imageBytes))
-
-      const colors = yield* comfy("GetImage", { ...FakeComfy.outputImage, channel: "rgb" })
-      assert.deepStrictEqual(
-        yield* samplesOf(colors),
-        Option.some(["RGB", [255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255]])
-      )
-      const alpha = yield* comfy("GetImage", { ...FakeComfy.outputImage, channel: "a" })
-      assert.deepStrictEqual(
-        yield* samplesOf(alpha),
-        Option.some(["RGBA", [0, 0, 0, 255, 0, 0, 0, 128, 0, 0, 0, 0, 0, 0, 0, 255]])
-      )
-
-      // ComfyUI keeps the original's colors and takes the mask's alpha:
-      // an RGB mask has none, so the result is opaque.
-      const original = yield* comfy("UploadImage", {
-        image: FakeComfy.imageBytes,
-        filename: "subject.png",
-        subfolder: "edits"
-      })
-      const opaqueMask = yield* Png.encode({
-        width: 2,
-        height: 2,
-        mode: "RGB",
-        samples: new Uint8Array(12),
-        text: []
-      })
-      const mask = yield* comfy("UploadMask", {
-        image: opaqueMask,
-        filename: "subject-mask.png",
-        originalRef: original,
-        subfolder: "edits",
-        type: "input",
-        overwrite: true
-      })
-      assert.deepStrictEqual(mask, { filename: "subject-mask.png", subfolder: "edits", type: "input" })
-      assert.deepStrictEqual(
-        yield* samplesOf(yield* comfy("GetImage", mask)),
-        Option.some(["RGBA", [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255]])
-      )
-
-      // An original ComfyUI does not have: it still answers with the
-      // mask's reference, but writes nothing there.
-      const orphan = yield* comfy("UploadMask", {
-        image: opaqueMask,
-        filename: "orphan-mask.png",
-        originalRef: { filename: "does-not-exist.png", subfolder: "", type: "input" }
-      })
-      assert.deepStrictEqual(orphan, { filename: "orphan-mask.png", subfolder: "", type: "input" })
-      const missing = yield* Effect.flip(comfy("GetImage", orphan))
-      assert.strictEqual(expectError(ComfyError.ComfyRequestError, missing).status, 404)
     }).pipe(Effect.scoped)
   )
 

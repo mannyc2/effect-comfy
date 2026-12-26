@@ -65,6 +65,7 @@ import {
 import { type CircuitBreakerOptions, circuitKey, layerCircuitBreaker } from "./internal/circuit.ts"
 import * as Calls from "./internal/calls.ts"
 import { eligibleAmong } from "./internal/eligibility.ts"
+import { makeFileHolders } from "./internal/fileHolders.ts"
 import {
   type CircuitStateOptions,
   type MonitorConfig,
@@ -881,6 +882,11 @@ const buildPool = Effect.fnUntraced(function* <R>(
       circuitBreaker: breakerEffect,
       circuitKeyFor,
       directory,
+      fileHolders: yield* makeFileHolders((id) =>
+        Effect.map(TxSubscriptionRef.get(stateRef), (records) =>
+          Option.map(HashMap.get(records, id), ({ server }) => server)
+        )
+      ),
       queueGate: yield* makeGate<ComfySchema.PromptId>(),
       copyGate: yield* makeGate<string>()
     }

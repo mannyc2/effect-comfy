@@ -19,6 +19,7 @@ import type { ComfyBackends } from "../ComfyBackends.ts"
 import type { BackendId } from "../PoolSchema.ts"
 import type * as PromptDirectory from "../PromptDirectory.ts"
 import type { PooledCall } from "./calls.ts"
+import type { FileHolders } from "./fileHolders.ts"
 
 export interface BackendInternals {
   /** Starts a pooled call, which then takes slots of the backends that run it. */
@@ -57,6 +58,8 @@ export interface BackendInternals {
    * where each prompt and upload went, and no two pools share one.
    */
   readonly directory: PromptDirectory.PromptDirectory["Service"]
+  /** Which of the holders a `PromptDirectory` gives for an upload to go by. */
+  readonly fileHolders: FileHolders
   /**
    * Holds a call that queues `promptId` while another call through this
    * pool queues it, until `settled` says the prompt has a settled owner or

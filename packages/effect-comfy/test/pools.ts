@@ -8,7 +8,7 @@ import { HttpClient } from "effect/http"
 import { Socket } from "effect/socket"
 import { ClusterClient } from "../src/host/index.ts"
 import { ComfyConnection } from "../src/index.ts"
-import { ComfyBackends, ComfyPool, PoolHooks, PoolSchema } from "../src/pool/index.ts"
+import { ComfyBackends, ComfyPool, ComfyRouter, PoolHooks, PoolSchema } from "../src/pool/index.ts"
 import { internalsOf } from "../src/pool/internal/backendInternals.ts"
 import { FakeComfy } from "../src/testing/index.ts"
 import { nodeHttpServer } from "./FakeComfyNode.ts"
@@ -29,7 +29,22 @@ type Procedures = ComfyBackends.BackendHandle["procedures"]
 export interface PoolSetup extends ComfyBackends.PoolOptions {
   /** With a circuit breaker, set so. */
   readonly breaker?: ComfyBackends.CircuitBreakerOptions
+  readonly storage?: PoolSchema.StorageMode
+  /** With a router that ranks the backends so, whatever they do. */
+  readonly order?: ReadonlyArray<PoolSchema.BackendId>
 }
+
+const routerInOrder = (order: ReadonlyArray<PoolSchema.BackendId>) =>
+  Layer.succeed(
+    ComfyRouter.ComfyRouter,
+    ComfyRouter.ComfyRouter.of({
+      route: (request, candidates) =>
+        Effect.map(ComfyRouter.filterEligible(request, candidates), (eligible) => {
+          const ranked = Array.filter(order, (id) => Array.some(eligible, (each) => each.id === id))
+          return Array.isReadonlyArrayNonEmpty(ranked) ? ranked : Array.map(eligible, ({ id }) => id)
+        })
+    })
+  )
 
 /** A fake ComfyUI, and where it is. */
 export const openFake = (options: FakeComfy.Options = {}) =>
@@ -58,7 +73,7 @@ export const queueOf = ({ queuePending, queueRunning }: PoolSchema.BackendSnapsh
  */
 export const openPool = Effect.fnUntraced(function* (
   gpus: ReadonlyArray<Gpu>,
-  { breaker, ...options }: PoolSetup = {}
+  { breaker, order, storage, ...options }: PoolSetup = {}
 ) {
   const webSocket = yield* Socket.WebSocketConstructor
   const servers = yield* Effect.forEach(gpus, ({ fake }) => openFake(fake))
@@ -71,11 +86,12 @@ export const openPool = Effect.fnUntraced(function* (
     connection: { ...connection, baseUrl }
   }))
   const changes = yield* Ref.make<ReadonlyArray<readonly [id: string, from: string, to: string]>>([])
+  const failovers = yield* Ref.make<ReadonlyArray<readonly [procedure: string, from: string, to: string]>>([])
 
   // Another pool of the same ComfyUIs, as when a program starts again.
   const start = Effect.gen(function* () {
     const context = yield* Layer.build(
-      Layer.merge(ComfyPool.layerClient(), ClusterClient.layerControl).pipe(
+      Layer.merge(ComfyPool.layerClient({ storage }), ClusterClient.layerControl).pipe(
         Layer.provideMerge(
           ComfyBackends.layerDynamic(
             Record.fromEntries(Array.map(specs, (spec, index) => [`gpu-${index}`, spec] as const)),
@@ -83,12 +99,15 @@ export const openPool = Effect.fnUntraced(function* (
           )
         ),
         Layer.provideMerge(breaker === undefined ? Layer.empty : ComfyBackends.layerCircuitBreaker(breaker)),
+        Layer.provide(order === undefined ? Layer.empty : routerInOrder(order)),
         Layer.provide(
           Layer.succeed(
             PoolHooks.PoolHooks,
             PoolHooks.PoolHooks.of({
               onBackendHealthChange: ({ backendId, from, to }) =>
-                Ref.update(changes, (all) => Array.append(all, [backendId, nameOf(from), nameOf(to)] as const))
+                Ref.update(changes, (all) => Array.append(all, [backendId, nameOf(from), nameOf(to)] as const)),
+              onFailover: ({ from, procedure, to }) =>
+                Ref.update(failovers, (all) => Array.append(all, [procedure, from, to] as const))
             })
           )
         ),
@@ -142,6 +161,8 @@ export const openPool = Effect.fnUntraced(function* (
     specs,
     /** How the health of the backends changed, as `PoolHooks` tells it. */
     healthChanges: Ref.get(changes),
+    /** Which calls went on from one backend to the next, as `PoolHooks` tells it. */
+    failovers: Ref.get(failovers),
     /** Changes the network between the pool and one backend. */
     reach: (id: PoolSchema.BackendId, network: Network) =>
       Effect.sync(() => {

@@ -8,7 +8,7 @@
 import { Array, Effect, Option, Stream, String } from "effect"
 import type { CircuitBreaker } from "effect/persistence"
 import type { ImageRef } from "../../ComfySchema.ts"
-import type { Uploading } from "../../internal/files.ts"
+import { splitName, type Uploading } from "../../internal/files.ts"
 import type { ComfyBackends } from "../ComfyBackends.ts"
 import type { BackendId } from "../PoolSchema.ts"
 import type { PromptDirectory } from "../PromptDirectory.ts"
@@ -17,8 +17,8 @@ import { copyKey } from "./replicate.ts"
 import { withGuardedRead } from "./scatter.ts"
 import { canonicalRef } from "./uploads.ts"
 
-/** Sends an upload to one backend under `filename`. */
-export type SendUpload<E> = (filename: string) => Effect.Effect<ImageRef, E>
+/** Sends an upload to one backend. */
+export type SendUpload<U extends Uploading, E> = (uploading: U) => Effect.Effect<ImageRef, E>
 
 // A name before its extension, as Python's `os.path.splitext` cuts it, and
 // the numbers ComfyUI put there.
@@ -101,10 +101,10 @@ export const makeUploader = (
     return n
   })
 
-  const storeApart = Effect.fnUntraced(function* <E>(
+  const storeApart = Effect.fnUntraced(function* <U extends Uploading, E>(
     id: BackendId,
-    uploading: Uploading,
-    upload: SendUpload<E>
+    uploading: U,
+    upload: SendUpload<U, E>
   ): Effect.fn.Return<ImageRef, E> {
     const file = requestedFile(uploading)
     const known = yield* directory.getArtifact(file)
@@ -113,8 +113,8 @@ export const makeUploader = (
     const same = elsewhere && (yield* isSame(holders[0], file, uploading.image))
     let n = elsewhere && !same ? yield* freeName(file, 1) : 0
     while (true) {
-      const filename = n === 0 ? uploading.filename : numbered(uploading.filename, n)
-      const uploaded = yield* send(id, { ...file, filename }, upload(filename))
+      const filename = n === 0 ? file.filename : numbered(file.filename, n)
+      const uploaded = yield* send(id, { ...file, filename }, upload({ ...uploading, filename }))
       if (same && Option.isSome(known) && uploaded.filename === file.filename) {
         yield* directory.recordCopy(file, known.value.version, id)
         return uploaded
@@ -134,11 +134,16 @@ export const makeUploader = (
    * ComfyUI numbers one: the bytes the pool has under the name already keep it.
    * One upload of a name is stored at a time.
    */
-  const store = <E>(id: BackendId, uploading: Uploading, upload: SendUpload<E>): Effect.Effect<ImageRef, E> => {
+  const store = <U extends Uploading, E>(
+    id: BackendId,
+    asked: U,
+    upload: SendUpload<U, E>
+  ): Effect.Effect<ImageRef, E> => {
+    const uploading = splitName(asked)
     const file = requestedFile(uploading)
     const stored = keepsNames(uploading)
       ? storeApart(id, uploading, upload)
-      : Effect.tap(send(id, file, upload(uploading.filename)), (uploaded) => directory.recordArtifact(uploaded, id))
+      : Effect.tap(send(id, file, upload(uploading)), (uploaded) => directory.recordArtifact(uploaded, id))
     return file.type === "input"
       ? Effect.scoped(Effect.andThen(internalsOf(backends).copyGate(`names\0${family(file)}`), stored))
       : stored

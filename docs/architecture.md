@@ -454,9 +454,11 @@ and opt-in `healthEndpoints` on `ComfyHost`):
       end up with one name are stored one at a time.
     - Limits: the pool keeps apart the uploads it knows of, so not from a file that reached a backend another
       way, or before a restart with the in-memory directory: a copy replaces such a file of the same name
-      (`ComfyUploads` names a file after its bytes, which avoids this). The directory cannot tell when a
-      backend's disk was wiped under the same id, so it may skip a
-      copy the backend needs (ComfyUI then reports the file missing); a re-upload under the same name on the
+      (`ComfyUploads` names a file after its bytes, which avoids this). The pool cannot tell when a
+      backend's disk was wiped, so it may skip a copy the backend needs (ComfyUI then reports the file
+      missing). It can when the id came to name another server (`register`, `update`): that one is believed to
+      have only the uploads it was given since, unless no other backend has the file
+      (`internal/fileHolders.ts`). A re-upload under the same name on the
       same backend during a copy is not seen; an artifact entry 0.0.3 persisted with one backend is dropped
       when `layerKeyValueStore` hydrates.
   - `PoolAffinity` decides the affinity key `layerConsistentHash` places a write by. Each loader input that
@@ -882,8 +884,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `layerConsistentHash` places a write by from the tiers of model files its loaders name, configurable and
   extensible with custom loaders; under `storage: "local"` the pool copies the uploads a write loads to
   the backend that runs it, failing over when a copy fails and failing with `UploadNotCopied` when no
-  backend is left. `test/pool/PoolAffinity.test.ts` and `test/pool/Replication.test.ts` test them over
-  fake backends, and `test/recorded/PoolAffinity.test.ts` checks `builtinLoaders` against the node
+  backend is left. `test/pool/PoolAffinity.test.ts`, `test/pool/Copies.test.ts`, `test/pool/Names.test.ts`
+  (files of one name) and `test/pool/Masks.test.ts` test them over fake backends, and `test/recorded/PoolAffinity.test.ts` checks `builtinLoaders` against the node
   classes of a clean ComfyUI 0.46.4. `test/pool/Media.test.ts` tests model metadata and streamed
   downloads over two fake backends, the file on one, and `test/pool/ServerInfo.test.ts` the
   features, node replacements and log of two. `PoolLifecycle` joins a backend once it is ready

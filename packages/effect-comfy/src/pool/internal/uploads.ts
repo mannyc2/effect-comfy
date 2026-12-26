@@ -4,6 +4,7 @@
  */
 import { Array, Option, Predicate, Record, Schema, String } from "effect"
 import { fileRef, type ImageRef } from "../../ComfySchema.ts"
+import { splitName } from "../../internal/files.ts"
 import { ApiNode } from "../../workflow/ApiWorkflow.ts"
 import * as EditorWorkflow from "../../workflow/EditorWorkflow.ts"
 
@@ -113,14 +114,13 @@ const canonicalSubfolder = (subfolder: string): string =>
   )
 
 /**
- * `ref` with its subfolder written one way and without any per-run asset `id`,
- * so that the pool keys each file once.
+ * `ref` with its whole folder in `subfolder`, written one way, and without any
+ * per-run asset `id`, so that the pool keys each file once.
  */
-export const canonicalRef = (ref: ImageRef): ImageRef => ({
-  filename: ref.filename,
-  subfolder: canonicalSubfolder(ref.subfolder),
-  type: ref.type
-})
+export const canonicalRef = (ref: ImageRef): ImageRef => {
+  const { filename, subfolder, type } = splitName(ref)
+  return { filename, subfolder: canonicalSubfolder(subfolder), type }
+}
 
 /**
  * The file `value` names when an input that loads a file holds it, as ComfyUI

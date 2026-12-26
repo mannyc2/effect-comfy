@@ -289,8 +289,8 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | Files | Node
                           ComfyRpcs.ReactivityKeys.assetTags
                         ],
                         Effect.map(
-                          store({ image: upload.bytes, filename: upload.filename }, (filename) =>
-                            files.upload({ image: upload.bytes, filename })
+                          store({ image: upload.bytes, filename: upload.filename }, (uploading) =>
+                            files.upload(uploading)
                           ),
                           (answer) => filePath(answer)
                         )
