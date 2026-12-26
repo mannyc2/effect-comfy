@@ -10,34 +10,25 @@
  * Its key is a string, as Effect's own are (`"~effect/Effect"`): a symbol that
  * is not exported stops a caller's declaration files from naming the service.
  */
-import { type Array, type Effect, Option, type Scope } from "effect"
+import { type Effect, Option } from "effect"
 import type { CircuitBreaker } from "effect/persistence"
 import { InvalidOption } from "../../ComfyConnection.ts"
 import type { PromptId } from "../../ComfySchema.ts"
 import type { Gate } from "../../internal/gate.ts"
 import type { ComfyBackends } from "../ComfyBackends.ts"
-import type { NoAvailableBackend } from "../PoolError.ts"
-import type { BackendId, BackendSnapshot } from "../PoolSchema.ts"
+import type { BackendId } from "../PoolSchema.ts"
 import type * as PromptDirectory from "../PromptDirectory.ts"
+import type { PooledCall } from "./calls.ts"
 
 export interface BackendInternals {
+  /** Starts a pooled call, which then takes slots of the backends that run it. */
+  readonly startCall: Effect.Effect<PooledCall>
   /**
-   * Runs `run` inside one atomic `Effect.tx` with a `plan` helper that feeds
-   * the live `BackendSnapshot` list to an arbitrary `ComfyRouter.route`-style
-   * ranker, atomically increments `inFlight` on the primary candidate
-   * (`ranked[0]`), and returns the full ranked list for `ExecutionPlan`
-   * failover. Releases the primary `inFlight` slot when the enclosing `Scope`
-   * closes.
+   * Counts the prompt that `QueuePrompt` left in the queue of `id`. ComfyUI says
+   * how long its queue is over the WebSocket alone, so this opens it, and until
+   * then holds a slot in the background.
    */
-  readonly reserveWithPlan: <A, E, R>(
-    run: (
-      plan: (
-        rank: (
-          snapshots: ReadonlyArray<BackendSnapshot>
-        ) => Effect.Effect<Array.NonEmptyReadonlyArray<BackendId>, NoAvailableBackend>
-      ) => Effect.Effect<Array.NonEmptyReadonlyArray<BackendId>, NoAvailableBackend>
-    ) => Effect.Effect<A, E, R>
-  ) => Effect.Effect<A, E, R | Scope.Scope>
+  readonly countQueued: (id: BackendId) => Effect.Effect<void>
   /** Updates a backend's cached `queueRunning` and `queuePending` counts from a fresh `/queue` read. */
   readonly reportQueue: (id: BackendId, running: number, pending: number) => Effect.Effect<void>
   /**

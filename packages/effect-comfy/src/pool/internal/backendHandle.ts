@@ -8,11 +8,12 @@
  * `Layer.fresh(...)` to prevent backends from collapsing onto the first
  * backend's connection and node classes.
  */
-import { Context, Effect, Layer, Option, Stream } from "effect"
+import { Context, Effect, Latch, Layer, Stream } from "effect"
 import type { HttpClient } from "effect/http"
 import type { Reactivity } from "effect/reactivity"
 import type { Socket } from "effect/socket"
 import * as ComfyConnection from "../../ComfyConnection.ts"
+import type { ComfyRequestError } from "../../ComfyError.ts"
 import { ServerEvent } from "../../ComfyEvents.ts"
 import * as Assets from "../../internal/assets.ts"
 import * as Files from "../../internal/files.ts"
@@ -50,9 +51,16 @@ export interface BackendCallbacks {
 }
 
 /** Internal service key stored in `ComfyBackends`'s `LayerMap`. */
-export class BackendEntry extends Context.Service<BackendEntry, BackendHandle>()(
-  "effect-comfy/pool/internal/BackendEntry"
-) {}
+export class BackendEntry extends Context.Service<
+  BackendEntry,
+  BackendHandle & {
+    /**
+     * Opens the WebSocket, over which ComfyUI says how long its queue is, and
+     * waits until the pool's count of the queue comes from there.
+     */
+    readonly followQueue: Effect.Effect<void, ComfyRequestError>
+  }
+>()("effect-comfy/pool/internal/BackendEntry") {}
 
 const makeHandle = (id: BackendId, bindCallbacks: Effect.Effect<BackendCallbacks>) =>
   Effect.gen(function* () {
@@ -70,39 +78,33 @@ const makeHandle = (id: BackendId, bindCallbacks: Effect.Effect<BackendCallbacks
     // connection transitions as soon as anything opens it.
     yield* Stream.runForEach(connection.state, (state) => callbacks.onConnectionState(state)).pipe(Effect.forkScoped)
 
-    // Zero-polling fast path for live queue depth: listens to ComfyUI `Status`
-    // events once the WebSocket is open (or opens it immediately when
-    // `eagerConnect` is true), retrying on subsequent `Connected` transitions
-    // if an initial handshake timed out.
-    const watchStatus = Effect.gen(function* () {
-      let attemptImmediately = callbacks.eagerConnect
-      while (true) {
-        if (!attemptImmediately) {
-          const connected = yield* Stream.runHead(
-            Stream.filter(connection.state, (state) => ComfyConnection.ConnectionState.guards.Connected(state))
-          )
-          if (Option.isNone(connected)) {
-            return
-          }
-        }
-        attemptImmediately = false
-        const subscription = yield* connection.events.pipe(Effect.option)
-        if (Option.isSome(subscription)) {
-          yield* Stream.fromSubscription(subscription.value).pipe(
-            Stream.runForEach((event) =>
-              ServerEvent.guards.Status(event) ? callbacks.onQueueRemaining(event.queueRemaining) : Effect.void
-            )
-          )
-          return
-        }
-        // Wait for the next connection state transition before waiting for Connected again.
-        const changed = yield* Stream.runHead(Stream.drop(connection.state, 1))
-        if (Option.isNone(changed)) {
-          return
-        }
-      }
+    // Once anything opens the WebSocket (here, with `eagerConnect`), ComfyUI
+    // says over it how long its queue is, at each change. What it said as it
+    // opened may be missed, so the queue is also read once.
+    const counted = yield* Latch.make(false)
+    const onceConnected = Effect.eventually(
+      Effect.andThen(
+        Stream.runHead(
+          Stream.filter(connection.state, (state) => ComfyConnection.ConnectionState.guards.Connected(state))
+        ),
+        connection.events
+      )
+    )
+    const watchQueue = Effect.gen(function* () {
+      const events = yield* callbacks.eagerConnect
+        ? connection.events.pipe(Effect.catch(() => onceConnected))
+        : onceConnected
+      yield* Effect.ignore(
+        Effect.flatMap(prompts.queue, ({ pending, running }) =>
+          callbacks.onQueueRemaining(running.length + pending.length)
+        )
+      )
+      yield* counted.open
+      yield* Stream.runForEach(Stream.fromSubscription(events), (event) =>
+        ServerEvent.guards.Status(event) ? callbacks.onQueueRemaining(event.queueRemaining) : Effect.void
+      )
     })
-    yield* Effect.forkScoped(watchStatus)
+    yield* Effect.forkScoped(watchQueue)
 
     const procedures = withFileOrigins(
       id,
@@ -112,7 +114,8 @@ const makeHandle = (id: BackendId, bindCallbacks: Effect.Effect<BackendCallbacks
     return BackendEntry.of({
       id,
       connection,
-      procedures
+      procedures,
+      followQueue: Effect.scoped(Effect.andThen(connection.events, counted.await))
     })
   })
 

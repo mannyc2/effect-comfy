@@ -29,10 +29,19 @@ export interface BackendSpecInput {
   readonly eagerConnect?: boolean | undefined
 }
 
+/**
+ * The pooled calls that hold a slot of a backend, by the number of the call:
+ * `Queued` once its prompt is in ComfyUI's queue, which counts it from then on.
+ */
+export type Calls = HashMap.HashMap<number, "Sent" | "Queued">
+
 /** Internal per-backend record stored in `ComfyBackends`'s `TxSubscriptionRef`. */
 export interface BackendRecord {
   readonly snapshot: BackendSnapshot
+  readonly calls: Calls
   readonly draining: boolean
+  /** Whether the WebSocket gave up, and has not connected since. */
+  readonly gaveUp: boolean
   readonly probeFailures: number
   readonly lastProbeSucceeded: boolean
   readonly circuit: CircuitState | undefined
@@ -172,7 +181,19 @@ export const initialSnapshot = (
   ...(maxQueueDepth === undefined ? {} : { maxQueueDepth }),
   queueRunning: 0,
   queuePending: 0,
-  inFlight: 0
+  inFlight: 0,
+  inFlightQueued: 0
+})
+
+/** `record` with `calls` in progress, and its snapshot with how many those are. */
+export const withCalls = (record: BackendRecord, calls: Calls): BackendRecord => ({
+  ...record,
+  calls,
+  snapshot: {
+    ...record.snapshot,
+    inFlight: HashMap.size(calls),
+    inFlightQueued: HashMap.size(HashMap.filter(calls, (state) => state === "Queued"))
+  }
 })
 
 export const makeInitialRecord = (
@@ -182,7 +203,9 @@ export const makeInitialRecord = (
   maxQueueDepth: number | undefined
 ): BackendRecord => ({
   snapshot: initialSnapshot(id, weight, tags, maxQueueDepth),
+  calls: HashMap.empty(),
   draining: false,
+  gaveUp: false,
   probeFailures: 0,
   lastProbeSucceeded: false,
   circuit: undefined,
@@ -218,7 +241,7 @@ const computeHealth = (record: BackendRecord, unhealthyThreshold: number): Backe
   if (record.circuit === "Open") {
     return BackendHealth.cases.Unhealthy.make({ reason: "Circuit open" })
   }
-  if (ComfyConnection.ConnectionState.guards.GaveUp(record.snapshot.connection)) {
+  if (record.gaveUp) {
     return BackendHealth.cases.Unhealthy.make({ reason: "WebSocket gave up reconnecting" })
   }
   if (record.probeFailures >= unhealthyThreshold) {

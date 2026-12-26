@@ -38,7 +38,7 @@ import { ComfyBackends } from "./ComfyBackends.ts"
 import { NoAvailableBackend, NoBackendReason } from "./PoolError.ts"
 import type { BackendId, BackendSnapshot } from "./PoolSchema.ts"
 import { extractNodeClasses, extractWorkflowAffinity } from "./internal/affinity.ts"
-import { effectiveLoad, filterEligibleSnapshots, healthRank, isWithoutGpu } from "./internal/eligibility.ts"
+import { effectiveLoad, eligibleAmong, healthRank, isWithoutGpu, loadOf } from "./internal/eligibility.ts"
 import { PoolAffinity } from "./PoolAffinity.ts"
 
 /**
@@ -207,11 +207,7 @@ export const filterEligible = (
   request: RoutingRequest,
   candidates: ReadonlyArray<BackendSnapshot>
 ): Effect.Effect<Array.NonEmptyReadonlyArray<BackendSnapshot>, NoAvailableBackend> =>
-  filterEligibleSnapshots(candidates, {
-    kind: request.kind,
-    requiredTags: request.requiredTags,
-    minVramFree: request.minVramFree
-  })
+  Effect.fromResult(eligibleAmong(candidates, request))
 
 interface ScoredCandidate {
   readonly snapshot: BackendSnapshot
@@ -286,7 +282,7 @@ const rankLeastLoaded = (
  *
  * Ranks eligible backends by:
  * 1. Health preference (`Healthy` > `Unknown` > `Degraded` / `HalfOpen`)
- * 2. Effective weighted load `(queueRunning + queuePending + inFlight) / weight`
+ * 2. Effective weighted load: what is in its queue, and the pooled calls not in it yet, by its weight
  * 3. Higher known `vramFree` (known VRAM before unknown, and a backend without
  *    a GPU after both)
  * 4. Random tie-breaking via Effect's `Random` service
@@ -441,8 +437,6 @@ const findStartIndex = (points: ReadonlyArray<readonly [number, string]>, hash: 
   return Math.abs(entryA.value[0] - hash) <= Math.abs(entryB.value[0] - hash) ? a : b
 }
 
-const rawLoad = (snapshot: BackendSnapshot): number => snapshot.queueRunning + snapshot.queuePending + snapshot.inFlight
-
 const normalizeAffinityKey = (key: string): Option.Option<string> => {
   const trimmed = String.trim(key)
   return String.isEmpty(trimmed) ? Option.none() : Option.some(trimmed)
@@ -511,14 +505,14 @@ const rankConsistentHash = (
   let totalLoad = 0
   let totalWeight = 0
   for (const snapshot of ordered) {
-    totalLoad += rawLoad(snapshot)
+    totalLoad += loadOf(snapshot)
     totalWeight += snapshot.weight
   }
   const underCap: Array<BackendId> = []
   const overCap: Array<BackendId> = []
   for (const snapshot of ordered) {
     const limit = Math.max(1, Math.ceil((maxLoadFactor * (totalLoad + 1) * snapshot.weight) / totalWeight))
-    if (rawLoad(snapshot) < limit) {
+    if (loadOf(snapshot) < limit) {
       underCap.push(snapshot.id)
     } else {
       overCap.push(snapshot.id)

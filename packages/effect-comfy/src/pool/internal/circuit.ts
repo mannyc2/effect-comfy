@@ -5,7 +5,7 @@
  * - Keys each backend's circuit as `comfy-backend:<id>` (or
  *   `comfy-backend:<id>@<epoch>` after `resetCircuit`).
  * - Classifies only transient infrastructure failures (`ComfyUnreachable`,
- *   transient 408/429/5xx `ErrorStatus`, defects, and an `UploadNotCopied`
+ *   408, 429 and 5xx answers other than 500, defects, and an `UploadNotCopied`
  *   whose write to the backend failed so) as circuit failures;
  *   user/workflow errors (`PromptValidationError`, `RunFailed`,
  *   `RunInterrupted`, `PromptNotFound`, `InvalidAnswer`, non-transient 4xx)
@@ -99,10 +99,15 @@ export const backendIdAndEpochFromCircuitKey = (
 }
 
 // A copy that failed writing to the backend counts against it; one that
-// failed reading the file counted against the backend it read from.
+// failed reading the file counted against the backend it read from. A 500 says
+// that one of ComfyUI's handlers raised, as for a video read as an image or a
+// model folder whose drive is gone, rather than that ComfyUI is down: one that
+// is fails its health probes too.
 const classifyBackendError = (error: unknown): CircuitBreaker.Outcome => {
   const cause = isUploadNotCopied(error) && error.step === "upload" ? error.cause : error
-  return isComfyRequestError(cause) && isTransient(cause) ? CircuitBreaker.failure() : CircuitBreaker.ignored
+  return isComfyRequestError(cause) && isTransient(cause) && cause.status !== 500
+    ? CircuitBreaker.failure()
+    : CircuitBreaker.ignored
 }
 
 // Domain-aware exit classifier for ComfyUI backend calls: transient
@@ -126,19 +131,20 @@ const classifyExit = <A, E>(exit: Exit.Exit<A, E>, extractError: (error: E) => u
 export const isCircuitRejection = (error: unknown): error is CircuitBreaker.CircuitBreakerError =>
   isCircuitBreakerError(error) && !Predicate.isTagged(error.reason, "CircuitBreakerStoreError")
 
-/** Translates a `CircuitBreakerError` into a wire-safe `NoAvailableBackend`. */
-export const circuitErrorToNoAvailableBackend = (error: CircuitBreaker.CircuitBreakerError): NoAvailableBackend => {
-  if (Predicate.isTagged(error.reason, "CircuitOpen")) {
-    const retryAfterMs = Math.max(0, Math.ceil(Duration.toMillis(error.reason.retryAfter)))
-    return new NoAvailableBackend({
-      reason: NoBackendReason.cases.AllUnhealthy.make({}),
-      retryAfterMs
-    })
-  }
-  return new NoAvailableBackend({
-    reason: NoBackendReason.cases.AllUnhealthy.make({})
+/** Translates a `CircuitBreakerError` into a wire-safe `NoAvailableBackend` that names the backend. */
+export const circuitErrorToNoAvailableBackend = ({ reason }: CircuitBreaker.CircuitBreakerError): NoAvailableBackend =>
+  new NoAvailableBackend({
+    reason: NoBackendReason.cases.AllUnhealthy.make({}),
+    ...(Predicate.isTagged(reason, "CircuitOpen")
+      ? { retryAfterMs: Math.max(0, Math.ceil(Duration.toMillis(reason.retryAfter))) }
+      : {}),
+    ...(Predicate.isTagged(reason, "CircuitBreakerStoreError")
+      ? {}
+      : Option.match(backendIdAndEpochFromCircuitKey(reason.key), {
+          onNone: () => ({}),
+          onSome: ({ id }) => ({ backendIds: [id] })
+        }))
   })
-}
 
 /**
  * Provides a `CircuitBreaker` configured with ComfyUI-friendly defaults

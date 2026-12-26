@@ -96,7 +96,7 @@ const poolOf = (network: (sent: Sent, answer: Answer) => Answer) =>
     )
     const backendsLayer = ComfyBackends.layer(
       { "gpu-0": { connection: { baseUrl: first.baseUrl } }, "gpu-1": { connection: { baseUrl: second.baseUrl } } },
-      { healthCheckInterval: false }
+      { healthCheckInterval: false, initialProbe: false }
     ).pipe(
       Layer.provide(throughNetwork),
       Layer.provide(ComfyBackends.layerCircuitBreaker({ tripPolicy: CircuitBreaker.consecutive(1), openDuration }))

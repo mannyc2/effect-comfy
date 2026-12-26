@@ -2,7 +2,7 @@
  * Shared backend eligibility and scoring predicates used by `ComfyBackends`
  * and `ComfyRouter`.
  */
-import { Array, Effect, Option } from "effect"
+import { Array, Result } from "effect"
 import { NoAvailableBackend, NoBackendReason } from "../PoolError.ts"
 import { BackendHealth, type BackendSnapshot, type BackendTag } from "../PoolSchema.ts"
 
@@ -30,9 +30,15 @@ export const healthRank = (snapshot: BackendSnapshot): number => {
   return snapshot.circuit === "HalfOpen" ? Math.max(base, 2) : base
 }
 
-/** Weight-normalized effective load `(queueRunning + queuePending + inFlight) / weight`. */
-export const effectiveLoad = (snapshot: BackendSnapshot): number =>
-  (snapshot.queueRunning + snapshot.queuePending + snapshot.inFlight) / snapshot.weight
+/**
+ * What a backend has to do: the prompts in ComfyUI's queue, and the pooled
+ * calls whose prompt is not in it yet.
+ */
+export const loadOf = ({ inFlight, inFlightQueued = 0, queuePending, queueRunning }: BackendSnapshot): number =>
+  queueRunning + queuePending + inFlight - inFlightQueued
+
+/** `loadOf` a backend, by its weight. */
+export const effectiveLoad = (snapshot: BackendSnapshot): number => loadOf(snapshot) / snapshot.weight
 
 /**
  * True when a backend is known to have no GPU: a probe gives it 0 bytes of
@@ -48,59 +54,48 @@ export const isReadyBackend = (snapshot: BackendSnapshot): boolean =>
   !BackendHealth.guards.Draining(snapshot.health) && !isExcludedHealth(snapshot)
 
 const hasCapacity = (snapshot: BackendSnapshot): boolean =>
-  snapshot.maxQueueDepth === undefined ||
-  snapshot.queueRunning + snapshot.queuePending + snapshot.inFlight < snapshot.maxQueueDepth
+  snapshot.maxQueueDepth === undefined || loadOf(snapshot) < snapshot.maxQueueDepth
 
 /**
- * Filters `candidates` down to backends eligible for `filter`, returning a
- * self-describing `NoAvailableBackend` when none qualify.
+ * The `candidates` that can take a call, in the order given, or why none can.
  *
- * Pure reads (`kind === "read"`) skip the `maxQueueDepth` admission cap so
- * reads (`GetObjectInfo`, `GetImage`, `DescribeTemplate`, shared `GetWorkflow`)
- * keep working while prompt queues are full.
+ * A read passes over `maxQueueDepth`, so reads (`GetObjectInfo`, `GetImage`,
+ * `DescribeTemplate`, a shared `GetWorkflow`) work while the queues are full.
  */
-export const filterEligibleSnapshots = (
+export const eligibleAmong = (
   candidates: ReadonlyArray<BackendSnapshot>,
-  filter: EligibilityFilter
-): Effect.Effect<Array.NonEmptyReadonlyArray<BackendSnapshot>, NoAvailableBackend> => {
-  if (!Array.isReadonlyArrayNonEmpty(candidates)) {
-    return Effect.fail(new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) }))
-  }
-  const nonDraining = Array.filter(candidates, (item) => !BackendHealth.guards.Draining(item.health))
-  if (!Array.isReadonlyArrayNonEmpty(nonDraining)) {
-    return Effect.fail(new NoAvailableBackend({ reason: NoBackendReason.cases.AllDraining.make({}) }))
-  }
-  const available = Array.filter(nonDraining, (item) => !isExcludedHealth(item))
-  if (!Array.isReadonlyArrayNonEmpty(available)) {
-    return Effect.fail(new NoAvailableBackend({ reason: NoBackendReason.cases.AllUnhealthy.make({}) }))
-  }
-  const requiredTags = filter.requiredTags ?? []
-  const tagged = Array.isReadonlyArrayNonEmpty(requiredTags)
-    ? Array.filter(available, (item) => hasAllTags(item.tags, requiredTags))
-    : available
-  if (!Array.isReadonlyArrayNonEmpty(tagged)) {
-    return Effect.fail(
-      new NoAvailableBackend({
-        reason: NoBackendReason.cases.NoMatchingTags.make({ requiredTags })
-      })
+  { kind, minVramFree, requiredTags = [] }: EligibilityFilter
+): Result.Result<Array.NonEmptyReadonlyArray<BackendSnapshot>, NoAvailableBackend> => {
+  const some = (left: ReadonlyArray<BackendSnapshot>, reason: NoBackendReason) =>
+    Array.isReadonlyArrayNonEmpty(left)
+      ? Result.succeed(left)
+      : Result.fail(new NoAvailableBackend({ reason, backendIds: Array.map(candidates, ({ id }) => id) }))
+  return Result.gen(function* () {
+    const known = yield* some(candidates, NoBackendReason.cases.EmptyPool.make({}))
+    const staying = yield* some(
+      Array.filter(known, ({ health }) => !BackendHealth.guards.Draining(health)),
+      NoBackendReason.cases.AllDraining.make({})
     )
-  }
-  const withCapacity = filter.kind === "read" ? tagged : Array.filter(tagged, (item) => hasCapacity(item))
-  if (!Array.isReadonlyArrayNonEmpty(withCapacity)) {
-    const cap = Option.getOrUndefined(Array.findFirst(tagged, (item) => Option.fromUndefinedOr(item.maxQueueDepth)))
-    return Effect.fail(
-      new NoAvailableBackend({
-        reason: NoBackendReason.cases.AllBusy.make(cap === undefined ? {} : { maxQueueDepth: cap })
-      })
+    const healthy = yield* some(
+      Array.filter(staying, (each) => !isExcludedHealth(each)),
+      NoBackendReason.cases.AllUnhealthy.make({})
     )
-  }
-  const minVram = filter.minVramFree
-  if (minVram !== undefined) {
-    const withVram = Array.filter(withCapacity, (item) => item.vramFree === undefined || item.vramFree >= minVram)
-    if (!Array.isReadonlyArrayNonEmpty(withVram)) {
-      return Effect.fail(new NoAvailableBackend({ reason: NoBackendReason.cases.AllBusy.make({}) }))
-    }
-    return Effect.succeed(withVram)
-  }
-  return Effect.succeed(withCapacity)
+    const tagged = yield* some(
+      Array.filter(healthy, ({ tags }) => hasAllTags(tags, requiredTags)),
+      NoBackendReason.cases.NoMatchingTags.make({ requiredTags })
+    )
+    const withRoom =
+      kind === "read"
+        ? tagged
+        : yield* some(
+            Array.filter(tagged, (each) => hasCapacity(each)),
+            NoBackendReason.cases.AllBusy.make({ maxQueueDepth: tagged[0].maxQueueDepth })
+          )
+    return minVramFree === undefined
+      ? withRoom
+      : yield* some(
+          Array.filter(withRoom, ({ vramFree }) => vramFree === undefined || vramFree >= minVramFree),
+          NoBackendReason.cases.AllBusy.make({})
+        )
+  })
 }
