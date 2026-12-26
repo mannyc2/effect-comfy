@@ -358,9 +358,9 @@ export class NodeSession extends Context.Service<
     ) => Stream.Stream<Uint8Array, AskError | NotAPicture | ValueNotHeld>
     /**
      * Gives ComfyUI a picture to hold, from a PNG, JPEG or WebP file: as an
-     * `IMAGE`, without its transparency, or as a `MASK`, which is 1 where the
-     * picture is white. It can have as many pixels as one of 8192x8192. ComfyUI
-     * writes no file.
+     * `IMAGE`, without its transparency, or as a `MASK`, which is how red the
+     * picture is: in a gray one, 1 where it is white. It can have as many
+     * pixels as one of 8192x8192. ComfyUI writes no file.
      *
      * To `Graph.compile` it is a `LoadImage`, or a `LoadImageMask`, of the
      * input file `name`, so upload the picture under that name before running
@@ -830,7 +830,7 @@ const loadImage = (image: string): Call => ({
 const loadImageMask = (image: string): Call => ({
   classType: "LoadImageMask",
   title: "Load Image (as Mask)",
-  // Every channel of a gray picture is its light.
+  // What the add-on reads of the file, too.
   inputs: [
     ["image", image],
     ["channel", "red"]
