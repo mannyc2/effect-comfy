@@ -32,10 +32,11 @@ describe("A node is named", () => {
     // A module compiled to CommonJS cannot declare these.
     ["with a number when Node has another use for the name", ["exports", "require"], ["exports2", "require2"]],
     ["with a _ before a digit", ["3D model"], ["_3DModel"]],
+    // The first is 40 characters long. The second ends where a word does not fit, though one after it would.
     [
       "after the words of a long title that fit in 40 characters",
-      ["Upscale the image by a factor of two before it is saved"],
-      ["upscaleTheImageByAFactorOfTwoBeforeItIs"]
+      ["Upscale the image by a factor of two practically", "Upscale the image by a factor of two considerably now"],
+      ["upscaleTheImageByAFactorOfTwoPractically", "upscaleTheImageByAFactorOfTwo"]
     ],
     [
       "after the start of a word that is longer than that",

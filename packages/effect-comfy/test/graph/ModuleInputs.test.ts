@@ -66,6 +66,7 @@ describe("An input of a class", () => {
     // The server refuses the default, and `Graph.combo` would not compile with it.
     ["nowhere when the default is no choice", combo(["a", "b"], { default: "c" }), 'Graph.combo(["a", "b"])'],
     ["nowhere when the default is a choice as text", combo([1, 2], { default: "1" }), "Graph.combo([1, 2])"],
+    ["at a number past what is exact", combo([2 ** 64]), `Graph.combo([${2n ** 64n}], { default: ${2n ** 64n} })`],
     ["written the old way", [["a", "b"], { default: "b" }], 'Graph.combo(["a", "b"], { default: "b" })']
   ])("starts a choice %s", ([, declared, code]) =>
     Effect.gen(function* () {
@@ -157,6 +158,14 @@ describe("An input that expands into others", () => {
             { key: "png", inputs: { required: { other: ["INT", {}] } } }
           ]
         }
+      ],
+      "Graph.dynamicCombo({ png: { level: Graph.int() } })"
+    ],
+    [
+      "an option whose input is both needed and optional once, as needed",
+      [
+        "COMFY_DYNAMICCOMBO_V3",
+        { options: [{ key: "png", inputs: { required: { level: ["INT", {}] }, optional: { level: ["FLOAT", {}] } } }] }
       ],
       "Graph.dynamicCombo({ png: { level: Graph.int() } })"
     ],

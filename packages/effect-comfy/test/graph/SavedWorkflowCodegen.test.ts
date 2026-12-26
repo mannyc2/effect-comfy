@@ -1,3 +1,4 @@
+/** The inputs of the workflows saved in a server, as types. */
 import { assert, describe, it } from "@effect/vitest"
 import { Array, Result, String } from "effect"
 import { SavedWorkflowCodegen } from "../../src/graph/index.ts"
@@ -7,6 +8,9 @@ const { Boolean: Flag, Combo, Float, Int, String: Text } = NodeSpec.InputSpec.ca
 
 const text = Text.make({ multiline: true, dynamicPrompts: false })
 const steps = Int.make({ control: false, min: 1, max: 100 })
+const choice = Combo.make({ options: ["euler", "ddim", 2], control: false })
+const models = Combo.make({ options: ["xl.safetensors", "sd15\\old.ckpt"], control: false })
+const picture = Combo.make({ options: ["me.png"], control: false, upload: "image" })
 
 // An input of a made-up node 1, named `Made up.<input>` unless `rest` says otherwise.
 const parameter = (
@@ -42,10 +46,8 @@ const written = (spec: NodeSpec.InputSpec, rest?: Partial<Template.Parameter>) =
   )
 }
 
-const typeOf = (spec: NodeSpec.InputSpec) => String.replace(written(spec), '"Made up.x": ', "")
-
-describe("SavedWorkflowCodegen", () => {
-  it("writes the inputs of each workflow, with what they are for and hold now", () => {
+describe("A module of saved workflows", () => {
+  it("has the inputs of each, with what they are for and hold now", () => {
     assert.strictEqual(
       SavedWorkflowCodegen.generate([
         described("portraits/fox.json", [
@@ -86,27 +88,31 @@ declare module "effect-comfy" {
     )
   })
 
-  it("writes the type of the values each kind of input takes", () => {
-    const choice = Combo.make({ options: ["euler", "ddim", 2], control: false })
-    const models = Combo.make({ options: ["xl.safetensors", "sd15\\old.ckpt"], control: false })
-    assert.strictEqual(typeOf(steps), "number")
-    assert.strictEqual(typeOf(Float.make({ control: false })), "number")
-    assert.strictEqual(typeOf(text), "string")
-    assert.strictEqual(typeOf(Flag.make({})), "boolean")
-    assert.strictEqual(typeOf(choice), '"euler" | "ddim" | 2')
-    assert.strictEqual(
-      typeOf({ ...choice, multiselect: true }),
+  it.each<readonly [what: string, spec: NodeSpec.InputSpec, type: string]>([
+    ["a whole number", steps, "number"],
+    ["a number", Float.make({ control: false }), "number"],
+    ["a text", text, "string"],
+    ["a switch", Flag.make({}), "boolean"],
+    ["a choice", choice, '"euler" | "ddim" | 2'],
+    [
+      "a choice of several",
+      { ...choice, multiselect: true },
       '"euler" | "ddim" | 2 | ReadonlyArray<"euler" | "ddim" | 2>'
-    )
-    assert.strictEqual(typeOf(models), '"xl.safetensors" | "sd15\\\\old.ckpt" | (string & {})')
-    assert.strictEqual(typeOf({ ...models, options: [] }), "(string & {})")
-    // Its class takes a choice that is not in its list, such as a second GPU.
-    assert.strictEqual(typeOf({ ...choice, unlisted: "any" }), '"euler" | "ddim" | 2 | (string & {})')
-    // An input that takes uploads lists the user's own files, which are left out.
-    assert.strictEqual(typeOf({ ...models, options: ["me.png"], upload: "image" }), "string")
+    ],
+    ["a file, which can be any other", models, '"xl.safetensors" | "sd15\\\\old.ckpt" | (string & {})'],
+    ["a file, where the server has none", { ...models, options: [] }, "(string & {})"],
+    // Such as a second GPU.
+    [
+      "a choice whose class takes one not in its list",
+      { ...choice, unlisted: "any" },
+      '"euler" | "ddim" | 2 | (string & {})'
+    ],
+    ["an upload, without the names of the user's own files", picture, "string"]
+  ])("has the type of %s", (_what, spec, type) => {
+    assert.strictEqual(written(spec), `"Made up.x": ${type}`)
   })
 
-  it("writes a long list once, and then as the type of the input it was written for", () => {
+  it("has a long list once, and then the type of the input that it was written for", () => {
     const loras = Combo.make({
       options: Array.makeBy(20, (index) => `made-up-${index}.safetensors`),
       control: false
@@ -123,33 +129,34 @@ declare module "effect-comfy" {
     )
   })
 
-  it("writes an input without a name of its own under its address", () => {
-    assert.strictEqual(written(steps, { names: [] }), '"1.x": number')
-  })
-
-  it("writes the address too of a node whose id is no number, which SavedWorkflow.Addresses does not take", () => {
-    assert.strictEqual(
-      written(steps, { address: "loader.x", nodeId: "loader" }),
+  it.each<readonly [what: string, of: Partial<Template.Parameter>, written: string]>([
+    ["its names", { names: ["Made up.x", "x"] }, '"Made up.x": number\nx: number'],
+    ["its address, when it has no name", { names: [] }, '"1.x": number'],
+    // `SavedWorkflow.Addresses` takes those of nodes with a number.
+    [
+      "its address as well, when its node's id is no number",
+      { address: "loader.x", nodeId: "loader" },
       '"Made up.x": number\n"loader.x": number'
-    )
-    assert.strictEqual(written(steps, { address: "12:5.x", nodeId: "12:5" }), '"Made up.x": number')
+    ],
+    ["its names alone, in a subgraph", { address: "12:5.x", nodeId: "12:5" }, '"Made up.x": number'],
+    // Neither the comment nor the name can end before its end.
+    [
+      "a hostile name, escaped",
+      { names: ['*/ "} \u{200B}'], description: '*/ "} \u{200B}' },
+      '/** *\\/ "} \\u200B */\n"*/ \\"} \\u200B": number'
+    ]
+  ])("has an input under %s", (_what, rest, expected) => {
+    assert.strictEqual(written(steps, rest), expected)
   })
 
-  it("says what a number, a switch or a choice is saved as, but repeats no prompt and no picture's name", () => {
-    const sampler = Combo.make({ options: ["euler", "ddim"], control: false })
-    const picture = Combo.make({ options: ["me.png"], control: false, upload: "image" })
-    assert.include(written(steps, { value: 20 }), "/** Saved as 20 */")
-    assert.include(written(Flag.make({}), { value: false }), "/** Saved as false */")
-    assert.include(written(sampler, { value: "ddim" }), '/** Saved as "ddim" */')
-    assert.strictEqual(written(text, { value: "a red fox" }), '"Made up.x": string')
-    assert.strictEqual(written(picture, { value: "me.png" }), '"Made up.x": string')
-  })
-
-  it("lets no name or text out of its place", () => {
-    const hostile = '*/ "} \u{200B}'
-    assert.strictEqual(
-      written(text, { names: [hostile], description: hostile }),
-      '/** *\\/ "} \\u200B */\n"*/ \\"} \\u200B": string'
-    )
+  it.each<readonly [what: string, spec: NodeSpec.InputSpec, value: unknown, comment: string]>([
+    ["what a number is", steps, 20, "/** Saved as 20 */\n"],
+    ["what a switch is", Flag.make({}), false, "/** Saved as false */\n"],
+    ["what a choice is", choice, "ddim", '/** Saved as "ddim" */\n'],
+    ["no prompt", text, "a red fox", ""],
+    ["no picture's name", picture, "me.png", ""]
+  ])("says %s saved as", (_what, spec, value, comment) => {
+    assert.strictEqual(String.slice(written(spec, { value }), 0, comment.length), comment)
+    assert.strictEqual(String.includes(written(spec, { value }), "Saved as"), comment !== "")
   })
 })

@@ -5,7 +5,11 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Array, Duration, Effect, Option, pipe, Record, String } from "effect"
 import { NodeCodegen } from "../../src/graph/index.ts"
-import { classOf } from "../classes.ts"
+import { objectInfo } from "../../src/testing/Samples.ts"
+import { classesOf, classOf } from "../classes.ts"
+import * as Dynamic from "../fixtures/decompiled/dynamic/definitions.ts"
+import * as DynamicNodes from "../fixtures/decompiled/dynamic/nodes.ts"
+import * as Nodes from "../fixtures/nodes.ts"
 
 // Names that are written bare, quoted, and with a quote of either kind in them.
 const generated = Effect.map(
@@ -134,7 +138,7 @@ describe("The hashes of a module", () => {
 })
 
 describe("NodeCodegen.drift", () => {
-  const recorded = { A: "00000001", B: "00000002", C: "00000003" }
+  const recorded = { C: "00000003", A: "00000001", B: "00000002" }
 
   it.each<
     readonly [
@@ -153,9 +157,21 @@ describe("NodeCodegen.drift", () => {
     ],
     [
       "several, by name",
-      { ...recorded, E: "00000005", D: "00000004" },
-      { changed: [], added: ["D", "E"], removed: [] },
-      "nodes.ts is out of date (new on the server: D, E); generate it again"
+      { E: "00000005", D: "00000004", C: "0000000c", B: "0000000b", A: "00000001" },
+      { changed: ["B", "C"], added: ["D", "E"], removed: [] },
+      "nodes.ts is out of date (changed: B, C; new on the server: D, E); generate it again"
+    ],
+    [
+      "only one that is new",
+      { ...recorded, D: "00000004" },
+      { changed: [], added: ["D"], removed: [] },
+      "nodes.ts is out of date (new on the server: D); generate it again"
+    ],
+    [
+      "all of them gone, by name",
+      {},
+      { changed: [], added: [], removed: ["A", "B", "C"] },
+      "nodes.ts is out of date (gone from the server: A, B, C); generate it again"
     ],
     [
       "only one that is gone",
@@ -177,4 +193,20 @@ describe("NodeCodegen.drift", () => {
       assert.strictEqual(new NodeCodegen.Outdated({ file: "nodes.ts", ...drift }).message, message)
     }
   })
+})
+
+// The other tests build with these two. If one fails after a change to the
+// generator, write its module again from the same classes, and format it.
+describe("The generated module in test/fixtures", () => {
+  it.effect.each<
+    readonly [file: string, classes: unknown, module: { readonly generatedFrom: Pick<NodeCodegen.Generated, "hashes"> }]
+  >([
+    ["nodes.ts", objectInfo, Nodes],
+    ["decompiled/dynamic/nodes.ts", Dynamic.classes, DynamicNodes]
+  ])("%s is of its classes as they are written today", ([, classes, { generatedFrom }]) =>
+    Effect.gen(function* () {
+      const { hashes } = NodeCodegen.generate(yield* classesOf(classes))
+      assert.deepStrictEqual(generatedFrom.hashes, hashes)
+    })
+  )
 })

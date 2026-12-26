@@ -1,7 +1,8 @@
+/** The names of a server's model files, as `comfy models` writes them for the editor to suggest. */
 import { assert, describe, expectTypeOf, it } from "@effect/vitest"
-import { Array, Effect, Record, Schema } from "effect"
+import { Array, Effect, Record, String } from "effect"
 import { Graph, ModelCodegen } from "../../src/graph/index.ts"
-import { NodeSpec } from "../../src/workflow/index.ts"
+import { classOf, type Inputs } from "../classes.ts"
 
 // What `comfy models` writes, for a class that only this file has.
 declare module "../../src/graph/index.ts" {
@@ -15,16 +16,16 @@ declare module "../../src/graph/index.ts" {
 }
 
 // What the generator writes for classes with these required inputs.
-const written = (classes: Readonly<Record<string, Readonly<Record<string, unknown>>>>) =>
-  Effect.map(
-    Schema.decodeEffect(NodeSpec.ObjectInfo)(
-      Record.map(classes, (required, name) => ({ name, python_module: "nodes", input: { required }, output: [] }))
-    ),
-    (objectInfo) => ModelCodegen.generate(NodeSpec.fromObjectInfo(objectInfo))
+const written = (classes: Readonly<Record<string, Inputs>>) =>
+  Effect.map(Effect.all(Record.map(classes, (required, classType) => classOf(classType, required))), (specs) =>
+    ModelCodegen.generate(specs)
   )
 
-describe("ModelCodegen", () => {
-  it.effect("writes the names of each loader's files, by class and input, a custom node's too", () =>
+// A list of rows, each with these inputs.
+const rows = (required: Inputs) => ["COMFY_DYNAMICGROUP_V3", { min: 0, max: 50, template: { required } }]
+
+describe("A module of model names", () => {
+  it.effect("has the names of each loader's files, by class and input, a custom node's too", () =>
     Effect.gen(function* () {
       const { classTypes, source } = yield* written({
         UNETLoader: {
@@ -36,23 +37,14 @@ describe("ModelCodegen", () => {
           strength: ["FLOAT", { default: 1 }]
         },
         LoadLoraModel: {
-          loras: [
-            "COMFY_DYNAMICGROUP_V3",
-            {
-              min: 0,
-              max: 50,
-              template: {
-                required: { lora_name: ["COMBO", { options: ["made-up-lora.safetensors"] }], strength: ["FLOAT", {}] }
-              }
-            }
-          ]
+          loras: rows({ lora_name: ["COMBO", { options: ["made-up-lora.safetensors"] }], strength: ["FLOAT", {}] })
         }
       })
       assert.deepStrictEqual(classTypes, ["UNETLoader", "Made Up|loader", "LoadLoraModel"])
       assert.strictEqual(
         source,
-        String.raw`/**
- * The model names of a ComfyUI server, written by ${"`comfy models`"} for the editor
+        `/**
+ * The model names of a ComfyUI server, written by \`comfy models\` for the editor
  * to suggest. Everything compiles the same without this file. Do not commit it:
  * the names are those of the files on that server.
  */
@@ -64,12 +56,12 @@ declare module "effect-comfy/graph" {
     UNETLoader: {
       unet_name:
         | "made-up-one.safetensors"
-        | "SD1.5\\made-up-two.safetensors"
+        | "SD1.5\\\\made-up-two.safetensors"
     }
     "Made Up|loader": {
       model:
         | "None"
-        | "a \"quoted\" one.gguf"
+        | "a \\"quoted\\" one.gguf"
     }
     LoadLoraModel: {
       loras: {
@@ -84,37 +76,35 @@ declare module "effect-comfy/graph" {
     })
   )
 
-  it.effect("writes a long list once, and then as the type of the input it was written for", () =>
+  it.effect("has a long list once, and then the type of the input that it was written for", () =>
     Effect.gen(function* () {
       const files = ["COMBO", { options: Array.makeBy(20, (index) => `made-up-${index}.safetensors`) }]
       const { source } = yield* written({
-        LoadLoraModel: {
-          loras: ["COMFY_DYNAMICGROUP_V3", { min: 0, max: 50, template: { required: { lora_name: files } } }]
-        },
+        LoadLoraModel: { loras: rows({ lora_name: files }) },
         LoraStack: { lora_1: files, lora_2: files }
       })
-      assert.include(source, "made-up-19.safetensors")
-      assert.notMatch(source, /made-up-19[^]*made-up-19/u)
+      assert.lengthOf(String.split(source, "made-up-19.safetensors"), 2)
       const first = 'ModelNames["LoadLoraModel"]["loras"]["lora_name"]'
       assert.include(source, `    LoraStack: {\n      lora_1: ${first}\n      lora_2: ${first}\n    }`)
     })
   )
 
-  it.effect("leaves out what it cannot tell: an empty list, a list of folders, one the editor asks for later", () =>
+  it.effect.each<readonly [what: string, input: unknown]>([
+    ["a list with no file in it", [[], {}]],
+    ["a list of folders", [["a-folder", "another"], {}]],
+    ["a list of the user's own pictures", [["photo.png"], { image_upload: true }]],
+    ["a list that the editor asks for later", ["COMBO", { remote: { route: "/internal/files/output" } }]],
+    ["rows that name no file", rows({ strength: ["FLOAT", {}] })]
+  ])("has nothing of %s", ([, input]) =>
     Effect.gen(function* () {
-      const { classTypes, source } = yield* written({
-        CheckpointLoaderSimple: { ckpt_name: [[], {}] },
-        DiffusersLoader: { model_path: [["a-folder", "another"], {}] },
-        LoadImage: { image: [["photo.png"], { image_upload: true }] },
-        LoadImageOutput: { image: ["COMBO", { remote: { route: "/internal/files/output" } }] }
-      })
+      const { classTypes, source } = yield* written({ Loader: { input } })
       assert.deepStrictEqual(classTypes, [])
-      assert.include(source, "  interface ModelNames {}\n")
+      assert.include(source, "\n  interface ModelNames {}\n")
     })
   )
 })
 
-describe("ModelNames", () => {
+describe("With a module of model names", () => {
   const inputs = {
     model: Graph.file(),
     other: Graph.optional(Graph.file()),
@@ -125,7 +115,7 @@ describe("ModelNames", () => {
   const Unnamed = Graph.node("AnotherLoader", { inputs, outputs: [["MODEL", "MODEL"]] })
   type Any = string | Graph.Output<"COMBO">
 
-  it("suggests a class's names and takes any other string, in a call and in graph.add", () => {
+  it("a class suggests its names and takes any other string, in a call and in graph.add", () => {
     type Given = Parameters<typeof Named>[0]
     // Not equal to `Any`: TypeScript has kept the names, and not made one `string` of them.
     expectTypeOf<Given["model"]>().toEqualTypeOf<
@@ -145,7 +135,7 @@ describe("ModelNames", () => {
     assert.deepStrictEqual(added, workflow)
   })
 
-  it("changes nothing for an input it has no names for, nor for a fixed choice", () => {
+  it("nothing changes for an input that it has no names for, nor for a fixed choice", () => {
     type Given = Parameters<typeof Named>[0]
     expectTypeOf<Given["other"]>().toEqualTypeOf<Any | undefined>()
     expectTypeOf<Given["sampler"]>().toEqualTypeOf<"euler" | "ddim" | Graph.Output<"COMBO">>()

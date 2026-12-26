@@ -350,7 +350,7 @@ export const generate = (specs: Readonly<Record<string, NodeSpec>>, options: Opt
 // A string in either quote style, since a formatter may switch them.
 const stringPattern = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/u.source
 // A key as Codegen.propertyKey writes it: an identifier, a string, or `["__proto__"]`.
-const keyPattern = `${stringPattern}|[$\\u200C\\u200D\\p{ID_Continue}]+`
+const keyPattern = `${stringPattern}|[$\\p{ID_Continue}]+`
 const hashPattern = /"[0-9a-f]{8}"|'[0-9a-f]{8}'/u.source
 // Each entry ends with its hash's closing quote, and whitespace between two
 // entries belongs to the one `\s*` before or after the comma, so a block that

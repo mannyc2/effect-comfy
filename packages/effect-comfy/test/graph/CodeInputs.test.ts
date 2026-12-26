@@ -43,6 +43,8 @@ const rows = (min: number): Declared => [
 // One that cannot be read, for want of a minimum.
 const unreadable = autogrow({ input: copied, prefix: "v" })
 
+const letters = (length: number) => String.repeat("x", length)
+
 // A node of a class whose one input is `it`, beside a picture and its mask to
 // read, as code. The code builds the same two nodes.
 const written = Effect.fnUntraced(function* (declared: Declared, held: Inputs, options?: GraphCodegen.Options) {
@@ -86,9 +88,25 @@ describe("What a node holds", () => {
       { it: { a: [1], b: null } },
       "{ it: { a: [1], b: null } }"
     ],
+    // Only what holds a list and nothing else is that list.
+    [
+      "an object that is no list",
+      ["INT", { min: "low" }],
+      { it: { __value__: [1], more: 2 } },
+      "{ it: { __value__: [1], more: 2 } }"
+    ],
+    [
+      "what JSON cannot hold, as undefined",
+      ["INT", { min: "low" }],
+      { it: { a: undefined } },
+      "{ it: { a: undefined } }"
+    ],
+    ["a list", ["CURVE", { default: [0, 1] }], { it: { __value__: [1, 0] } }, "{ it: [1, 0] }"],
+    ["a list at its default, left out", ["CURVE", { default: [0, 1] }], { it: { __value__: [0, 1] } }, ""],
     ["a link", ["IMAGE", {}], { it: ["8", 0] }, "{ it: image }"],
     ["a link to one of its types", ["MASK,LATENT", {}], { it: ["8", 1] }, "{ it: photo.MASK }"],
     ["a link for a value", ["*", {}], { it: ["8", 0] }, "{ it: image }"],
+    ["a link for one that cannot be read", ["INT", { min: "low" }], { it: ["8", 0] }, "{ it: image }"],
     ["an option that adds nothing but defaults, by its key", option, { it: "png", "it.level": 6 }, '{ it: "png" }'],
     ["an option with what it adds", option, { it: "png", "it.level": 9 }, "{ it: { png: { level: 9 } } }"],
     [
@@ -141,6 +159,8 @@ describe("What a node holds", () => {
     [choice, { it: "medium" }, 'Made does not take "medium" for "it"'],
     [file, { it: 7 }, 'Made does not take 7 for "it"'],
     [["IMAGE", {}], { it: "cat.png" }, 'Made does not take "cat.png" for "it"'],
+    [["IMAGE", {}], { it: letters(38) }, `Made does not take "${letters(38)}" for "it"`],
+    [["IMAGE", {}], { it: letters(39) }, `Made does not take "${letters(36)}... for "it"`],
     // A list is shown as the list it wraps, and cut short.
     [
       whole,
@@ -218,9 +238,19 @@ describe("What a node holds", () => {
     })
   )
 
+  it.effect("is nothing for optional inputs that the workflow leaves out", () =>
+    Effect.gen(function* () {
+      const optional = { needed, image: ["IMAGE", {}], option, copies: numbered(0), rows: rows(0), unreadable }
+      const specs = { Made: yield* classOf("Made", {}, { optional }) }
+      const { source, unchecked } = yield* asCode({ "1": { class_type: "Made", inputs: {} } }, specs)
+      assert.deepStrictEqual(unchecked, [])
+      assert.include(source, "\nconst made = Nodes.Made()\n")
+    })
+  )
+
   it.effect("is not checked for a class that the server lacks, whose outputs are read by number", () =>
     Effect.gen(function* () {
-      const inputs = { "a-b": "a-b", "": "", "slot.x": "slot.x", plain: "plain", sizes: { __value__: [512, 768] } }
+      const inputs = { "7": 7, "a-b": "a-b", "": "", null: null, plain: "plain", sizes: { __value__: [512, 768] } }
       const workflow = {
         "1": { class_type: "MadeUp", inputs, _meta: { title: "Made Up" } },
         "2": { class_type: "Save", inputs: { it: ["1", 1] }, _meta: { title: "Save" } }
@@ -229,14 +259,14 @@ describe("What a node holds", () => {
       const { source, unchecked, workflow: built } = yield* asCode(workflow, specs)
       const reason = '"MadeUp" is not in the node list'
       assert.deepStrictEqual(unchecked, [{ nodeId: "1", classType: "MadeUp", reason }])
-      // A quoted key whose value is the same text is no shorthand.
+      // None of these is a name alone, `{ plain }`, though its value is written as the name is.
       assert.include(
         source,
         `
 // Not checked: ${reason}.
 const madeUp = Graph.unchecked(
   "MadeUp",
-  { "a-b": "a-b", "": "", "slot.x": "slot.x", plain: "plain", sizes: [512, 768] },
+  { "7": 7, "a-b": "a-b", "": "", null: null, plain: "plain", sizes: [512, 768] },
   "Made Up"
 )
 const save = Nodes.Save({ it: madeUp.output(1) })

@@ -45,7 +45,7 @@ describe("NodeCodegen.selectClasses", () => {
 
   it.effect("fails with every class there is none of, and the nearest to it by name or title", () =>
     Effect.gen(function* () {
-      const asked = ["KSamplr", "SaveImage", "Load Checkpoint", "MadeUp"]
+      const asked = ["KSamplr", "SaveImage", "Load Checkpoint", "MadeUp", "KSamplr"]
       const error = yield* Effect.flip(NodeCodegen.selectClasses(yield* specs, asked))
       assert.deepStrictEqual(
         error,

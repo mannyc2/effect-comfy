@@ -40,6 +40,17 @@ describe("A class is exported", () => {
         delete: "delete"
       }
     ],
+    [
+      "under a name without the invisible characters of its own",
+      // A joiner, and a Hangul filler, which JavaScript takes for a letter.
+      ["Load\u200DImage", "Save\u3164Image"],
+      {
+        Load_Image: "Load\u200DImage",
+        "Load\u200DImage": "Load\u200DImage",
+        Save_Image: "Save\u3164Image",
+        "Save\u3164Image": "Save\u3164Image"
+      }
+    ],
     // `generatedFrom` is what the module says of itself.
     [
       "under a made-up name alone when the module has another use for its own",
@@ -61,11 +72,11 @@ describe("A class is exported", () => {
 
   it.effect("with a list of the ones that have two names, when there are any", () =>
     Effect.gen(function* () {
-      const list = "// The classes exported above under another name, under their real names.\nexport {\n"
+      const list = "// The classes exported above under another name, under their real names.\nexport {"
       const plain = NodeCodegen.generate(yield* named(["KSampler"])).source
       const renamed = NodeCodegen.generate(yield* named(["KSampler", "delete", "a b"])).source
       assert.isFalse(String.includes(plain, list))
-      assert.isTrue(String.includes(renamed, `${list}  a_b as "a b",\n  delete1 as "delete"\n}\n`))
+      assert.isTrue(String.includes(renamed, `${list}\n  a_b as "a b",\n  delete1 as "delete"\n}\n`))
     })
   )
 

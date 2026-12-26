@@ -157,9 +157,9 @@ export const exportsRealName = ({ binding, spec }: Declared): boolean =>
 
 const outputName = (output: NodeSpec["outputs"][number]) => (String.isNonEmpty(output.name) ? output.name : output.type)
 
-// `name` with `_<slot>` added until it is not taken.
-const freeName = (name: string, slot: number, taken: (name: string) => boolean): string =>
-  taken(name) ? freeName(`${name}_${slot}`, slot, taken) : name
+// `name` with `_<slot>` added until it is none of `taken`.
+const freeName = (name: string, slot: number, taken: ReadonlyArray<string>): string =>
+  Array.contains(taken, name) ? freeName(`${name}_${slot}`, slot, taken) : name
 
 /**
  * Output names, all different, since `build` hands each output back under its
@@ -168,16 +168,10 @@ const freeName = (name: string, slot: number, taken: (name: string) => boolean):
  */
 export const outputNames = (spec: NodeSpec): ReadonlyArray<string> => {
   const own = Array.map(spec.outputs, (output) => outputName(output))
-  return Array.reduce(own, Array.empty<string>(), (given, name, slot) => [
-    ...given,
-    Array.contains(Array.take(own, slot), name)
-      ? freeName(
-          `${name}_${slot}`,
-          slot,
-          (candidate) => Array.contains(own, candidate) || Array.contains(given, candidate)
-        )
-      : name
-  ])
+  // A name made for one slot ends in its number, so no two slots are given the same.
+  return Array.map(own, (name, slot) =>
+    Array.contains(Array.take(own, slot), name) ? freeName(`${name}_${slot}`, slot, own) : name
+  )
 }
 
 // -----------------------------------------------------------------------------
@@ -273,7 +267,7 @@ export const sentDefault = (slot: InputSlot): Schema.Json | undefined =>
         String: (text) => text.default,
         Boolean: (flag) => flag.default,
         Combo: (combo) => (isFileList(combo) || combo.multiselect === true ? undefined : startingChoice(combo)),
-        Link: ({ default: value }) => (isWidget(slot) && isJson(value) ? value : undefined),
+        Link: ({ default: value }) => (isJson(value) ? value : undefined),
         DynamicCombo: () => undefined,
         DynamicGroup: () => undefined,
         Autogrow: () => undefined,
@@ -289,23 +283,15 @@ export const sentDefault = (slot: InputSlot): Schema.Json | undefined =>
  */
 export const ownRequirement = InputSpec.isAnyOf(["Dynamic", "Autogrow", "DynamicGroup"])
 
-// The `required` of the `Graph` input the module writes for a slot:
-// `Graph.dynamic` makes `false`, `Graph.autogrow` and `Graph.dynamicGroup`
-// make `true`, and any other input is wrapped in `Graph.optional` unless the
-// slot is required.
-const requiredField = (slot: InputSlot): boolean =>
-  ownRequirement(slot.spec) ? !InputSpec.guards.Dynamic(slot.spec) : slot.required
-
 /**
  * Whether `Graph` lets an input without a default (`sentDefault`) be left out,
  * as the types the module writes say: an optional input, an Autogrow whose
- * copies are optional or start from 0, a DynamicGroup from 0 rows, and a dynamic
- * input it cannot check, which takes only dotted names.
+ * copies are optional or start from 0, and a DynamicGroup from 0 rows. A dynamic
+ * input it cannot check has no value of its own to leave out.
  */
 export const isOmittable = (slot: InputSlot): boolean =>
   Match.value(slot.spec).pipe(
-    Match.tag("Autogrow", (grow) => !requiredField(templateSlot(grow)) || grow.min === 0),
+    Match.tag("Autogrow", (grow) => !grow.required || grow.min === 0),
     Match.tag("DynamicGroup", (group) => group.min === 0),
-    Match.tag("Dynamic", () => true),
     Match.orElse(() => !slot.required)
   )

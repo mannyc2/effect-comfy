@@ -107,7 +107,7 @@ for (const version of Recording.recorded) {
 
             const written = Array.getSuccesses(results)
             assert.deepStrictEqual(yield* project.compile, Project.nothingWrong)
-            const formatted = yield* project.format("code")
+            const formatted = yield* project.checkFormat("code")
             assert.strictEqual(formatted.exitCode, 0, formatted.output)
 
             // Each module run, against the template it was written from.

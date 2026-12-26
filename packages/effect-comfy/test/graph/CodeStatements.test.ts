@@ -1,11 +1,10 @@
 /** A workflow as the statements of a module: their order, how they read each other, and what the module exports. */
 import { assert, describe, it } from "@effect/vitest"
 import { Array, Effect, Option, Record, String } from "effect"
-import { GraphCodegen, NodeCodegen } from "../../src/graph/index.ts"
+import { GraphCodegen } from "../../src/graph/index.ts"
 import { objectInfo, txt2img, upscale } from "../../src/testing/Samples.ts"
 import { classesOf, classOf, type Declared } from "../classes.ts"
 import * as Dynamic from "../fixtures/decompiled/dynamic/definitions.ts"
-import * as DynamicNodes from "../fixtures/decompiled/dynamic/nodes.ts"
 import * as DynamicModule from "../fixtures/decompiled/dynamic/workflow.ts"
 import * as Txt2img from "../fixtures/decompiled/txt2img.ts"
 import * as Upscale from "../fixtures/decompiled/upscale.ts"
@@ -61,17 +60,6 @@ describe("A module", () => {
       yield* Effect.promise(() => expect(source).toMatchFileSnapshot(`../fixtures/decompiled/${file}`))
       assert.deepStrictEqual(canonical(yield* workflowOf(module.workflow)), canonical(workflow))
       assert.deepStrictEqual(Record.keys(module.ids), ids)
-    })
-  )
-
-  it.effect("reads fixtures/decompiled/dynamic/nodes.ts, as it is written for those classes", () =>
-    Effect.gen(function* () {
-      // If this fails after a change to NodeCodegen, write nodes.ts again from
-      // the classes with this `importFrom`, and format it.
-      const { hashes } = NodeCodegen.generate(yield* classesOf(Dynamic.classes), {
-        importFrom: "../../../../src/graph/index.ts"
-      })
-      assert.deepStrictEqual(DynamicNodes.generatedFrom.hashes, hashes)
     })
   )
 
@@ -193,6 +181,14 @@ describe("A statement", () => {
       [1],
       "split",
       ['split["alpha channel"]']
+    ],
+    [
+      "an output whose name has an invisible character, in brackets",
+      { output: ["IMAGE", "MASK"], output_name: ["picture", "al\u200Dpha"] },
+      "Split",
+      [1],
+      "split",
+      ['split["al\\u200Dpha"]']
     ],
     [
       "an output whose name has no letter",

@@ -18,8 +18,8 @@ export const nothingWrong = { exitCode: ChildProcessSpawner.ExitCode(0), output:
  * An empty project in a directory of its own, which goes with the scope.
  * `compile` checks its files under the repository's settings, which are as
  * strict as a user's can be (`exactOptionalPropertyTypes`, `noUnusedLocals`), and
- * `format` whether the repository's formatter would leave those in `folder` as
- * they are, on lines of `width` columns if that is given.
+ * `checkFormat` whether the repository's formatter would leave those in `folder`
+ * as they are. `format` has it format them, on lines of `width` columns.
  */
 export const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
@@ -61,12 +61,12 @@ export const make = Effect.gen(function* () {
     },
     include: ["**/*.ts"]
   })
-  const format = Effect.fnUntraced(function* (folder: string, width?: number) {
+  const format = Effect.fnUntraced(function* (folder: string, width: number) {
     const own = yield* Effect.flatMap(fs.readFileString(path.join(root, ".oxfmtrc.json")), (text) =>
       decodeSettings(text)
     )
-    const config = yield* encodeJson({ ...own, ...(width !== undefined && { printWidth: width }) })
-    return yield* run("oxfmt", ["--config", yield* write(`${folder}.oxfmtrc.json`, config), "--check", folder])
+    const config = yield* encodeJson({ ...own, printWidth: width })
+    return yield* run("oxfmt", ["--config", yield* write("oxfmtrc.json", config), folder])
   })
 
   yield* write("package.json", '{ "type": "module" }')
@@ -74,6 +74,7 @@ export const make = Effect.gen(function* () {
   return {
     write,
     compile: run("tsc", ["--project", "tsconfig.json", "--pretty", "false"]),
+    checkFormat: (folder: string) => run("oxfmt", ["--config", path.join(root, ".oxfmtrc.json"), "--check", folder]),
     format
   }
 })
