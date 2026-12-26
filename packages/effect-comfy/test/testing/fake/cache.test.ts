@@ -1,8 +1,8 @@
 /** What the fake remembers of the prompts it ran, as ComfyUI keeps the outputs of its nodes. */
 import { assert, layer } from "@effect/vitest"
 import { Array, Effect, Stream } from "effect"
-import { ComfyClient, ComfySchema } from "../../src/index.ts"
-import { FakeComfy, Samples } from "../../src/testing/index.ts"
+import { ComfyClient, ComfySchema } from "../../../src/index.ts"
+import { FakeComfy, Samples } from "../../../src/testing/index.ts"
 
 const isSampling = (event: ComfySchema.RunEvent) => ComfySchema.RunEvent.guards.Executing(event) && event.nodeId === "3"
 

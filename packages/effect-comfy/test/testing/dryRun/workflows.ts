@@ -3,18 +3,9 @@ import { Array, Effect, Layer, Option, Record, Schema, Stream } from "effect"
 import { ComfyClient, ComfySchema } from "../../../src/index.ts"
 import { DryRun, Samples } from "../../../src/testing/index.ts"
 import { type ApiWorkflow, NodeSpec } from "../../../src/workflow/index.ts"
+import type { node } from "../nodes.ts"
 
 export const decodeObjectInfo = Schema.decodeUnknownEffect(NodeSpec.ObjectInfo)
-
-export const node = (classType: string, inputs: Readonly<Record<string, unknown>>) => ({
-  class_type: classType,
-  inputs
-})
-
-export const save = (source: string, prefix = "pic") =>
-  node("SaveImage", { images: [source, 0], filename_prefix: prefix })
-
-export const load = (image: string) => node("LoadImage", { image })
 
 /** `Samples.txt2img` with one node changed. */
 export const changed = (id: string, to: ReturnType<typeof node>): ApiWorkflow.ApiWorkflow => ({

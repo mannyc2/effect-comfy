@@ -4,7 +4,8 @@ import { Array, Effect, Predicate, Record, String } from "effect"
 import { ComfyClient, ComfyError, ComfyPreflight, ComfySchema } from "../../../src/index.ts"
 import { DryRun, FakeComfy, Samples } from "../../../src/testing/index.ts"
 import * as Runs from "../../runs.ts"
-import { type Request, changed, imagesOf, load, node, refusal, run, sampleDryRun, save } from "./workflows.ts"
+import { load, node, save } from "../nodes.ts"
+import { type Request, changed, imagesOf, refusal, run, sampleDryRun } from "./workflows.ts"
 
 const { txt2img, upscale } = Samples
 

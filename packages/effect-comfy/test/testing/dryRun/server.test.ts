@@ -4,7 +4,8 @@ import { Array, Effect, Layer, Record } from "effect"
 import { ComfyClient, ComfyError, ComfySchema } from "../../../src/index.ts"
 import { DryRun, FakeComfy, Samples } from "../../../src/testing/index.ts"
 import { EditorWorkflow } from "../../../src/workflow/index.ts"
-import { decodeObjectInfo, imagesOf, node, refusal, run, sampleDryRun } from "./workflows.ts"
+import { node } from "../nodes.ts"
+import { decodeObjectInfo, imagesOf, refusal, run, sampleDryRun } from "./workflows.ts"
 
 layer(sampleDryRun)("A dry run told only of its classes and models", (it) => {
   const answers = Effect.gen(function* () {
