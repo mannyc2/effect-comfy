@@ -89,15 +89,21 @@ const savedNothing = { filename_prefix: "out" }
 const passing = Effect.gen(function* () {
   return {
     ...(yield* samples),
-    Latent: yield* classOf("Latent", {}, ["LATENT"]),
-    Text: yield* classOf("Text", {}, ["STRING"]),
-    Decode: yield* classOf("Decode", { samples: ["LATENT"], vae: ["VAE"] }, ["IMAGE"]),
-    Scale: yield* classOf("Scale", { image: ["IMAGE"] }, ["IMAGE"]),
-    Join: yield* classOf("Join", { string_a: ["STRING", {}], string_b: ["STRING", {}], delimiter: ["STRING", {}] }, [
-      "STRING"
-    ]),
-    Blend: yield* classOf("Blend", { mask: ["MASK"], image: ["IMAGE"], other: ["IMAGE,MASK"] }, ["IMAGE"]),
-    Match: yield* classOf("Match", { either: ["COMFY_MATCHTYPE_V3", { template: { allowed_types: "*" } }] }, ["*"]),
+    Latent: yield* classOf("Latent", {}, { output: ["LATENT"] }),
+    Text: yield* classOf("Text", {}, { output: ["STRING"] }),
+    Decode: yield* classOf("Decode", { samples: ["LATENT"], vae: ["VAE"] }, { output: ["IMAGE"] }),
+    Scale: yield* classOf("Scale", { image: ["IMAGE"] }, { output: ["IMAGE"] }),
+    Join: yield* classOf(
+      "Join",
+      { string_a: ["STRING", {}], string_b: ["STRING", {}], delimiter: ["STRING", {}] },
+      { output: ["STRING"] }
+    ),
+    Blend: yield* classOf("Blend", { mask: ["MASK"], image: ["IMAGE"], other: ["IMAGE,MASK"] }, { output: ["IMAGE"] }),
+    Match: yield* classOf(
+      "Match",
+      { either: ["COMFY_MATCHTYPE_V3", { template: { allowed_types: "*" } }] },
+      { output: ["*"] }
+    ),
     Any: yield* classOf("Any", { source: ["*"] }),
     Show: yield* classOf("Show", { text: ["STRING", {}] })
   }
@@ -225,7 +231,7 @@ describe("A bypassed node", () => {
     Effect.gen(function* () {
       const api = yield* sent(
         workflowOf({ 1: text, 2: text, 8: { type: "Own", mode: bypassed, outputs: ["STRING"], ...node }, 9: show }),
-        { ...(yield* passing), Own: yield* classOf("Own", required, ["STRING"]) }
+        { ...(yield* passing), Own: yield* classOf("Own", required, { output: ["STRING"] }) }
       )
       assert.deepStrictEqual(api["9"], { text: reads })
     })
@@ -289,7 +295,7 @@ describe("An input of any type", () => {
           List: yield* classOf(
             "List",
             { all: ["COMFY_AUTOGROW_V3", { template: { input: { required: { item: ["LATENT"] } }, prefix: "item" } }] },
-            ["LATENT"]
+            { output: ["LATENT"] }
           )
         }
       )
@@ -395,6 +401,31 @@ describe("A link that an input names", () => {
   )
 })
 
+describe("A link into an input that the class does not declare", () => {
+  it.effect.each<readonly [node: string, node: Node, sends: unknown]>([
+    [
+      "is taken off a widget of ComfyUI's own class, as the editor does",
+      { type: "EmptyLatentImage", inputs: { frames: widget("INT", [1, 0]) } },
+      { width: 512, height: 512, batch_size: 1 }
+    ],
+    [
+      "is sent for a node pack's, whose script can make such widgets",
+      { type: "ExampleDynamic", inputs: { frames: widget("INT", [1, 0]) } },
+      { frames: ["1", 0] }
+    ],
+    [
+      "is sent when a dynamic input of the class grew it",
+      { type: "ExampleDynamic", inputs: { "values.value0": socket("*", [1, 0]) } },
+      { "values.value0": ["1", 0] }
+    ]
+  ])("%s", ([, node, sends]) =>
+    Effect.gen(function* () {
+      const api = yield* sent(workflowOf({ 1: load, 2: node }))
+      assert.deepStrictEqual(api["2"], sends)
+    })
+  )
+})
+
 describe("A Reroute", () => {
   it.effect("is followed, however many there are in a row", () =>
     Effect.gen(function* () {
@@ -423,7 +454,7 @@ describe("A Reroute", () => {
 
   it.effect("is the editor's own, though the server has a class of its name", () =>
     Effect.gen(function* () {
-      const specs = { ...(yield* samples), Reroute: yield* classOf("Reroute", { value: ["*"] }, ["*"]) }
+      const specs = { ...(yield* samples), Reroute: yield* classOf("Reroute", { value: ["*"] }, { output: ["*"] }) }
       const api = yield* sent(workflowOf({ 1: load, 2: reroute([1, 0]), 9: save([2, 0]) }), specs)
       assert.deepStrictEqual(api, { "1": loaded, "9": savedFrom("1", 0) })
     })
@@ -467,7 +498,7 @@ describe("A PrimitiveNode", () => {
     Effect.gen(function* () {
       const specs = {
         ...(yield* samples),
-        PassInt: yield* classOf("PassInt", { value: ["INT", { forceInput: true }] }, ["INT"])
+        PassInt: yield* classOf("PassInt", { value: ["INT", { forceInput: true }] }, { output: ["INT"] })
       }
       const api = yield* sent(
         workflowOf(

@@ -1,6 +1,6 @@
 /** What cannot be converted, and what is said of it: every problem at once, each by its node. */
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Effect } from "effect"
+import { Array, Effect, Record } from "effect"
 import { EditorWorkflow } from "../../../src/workflow/index.ts"
 import { bypassed, type Node, problemsOf, sent, socket, subgraph, workflowOf } from "./graphs.ts"
 
@@ -85,4 +85,92 @@ describe("A workflow is refused", () => {
       )
     })
   )
+})
+
+describe("The text of a problem", () => {
+  // Keyed by tag, so a new kind of problem does not type-check until its text is pinned here.
+  const examples: {
+    readonly [Tag in EditorWorkflow.Problem["_tag"]]: readonly [EditorWorkflow.Problem, string]
+  } = {
+    Malformed: [
+      Problem.cases.Malformed.make({ message: 'Missing key at ["nodes"]' }),
+      'This is not a workflow in ComfyUI\'s editor format: Missing key at ["nodes"]. Save it from ComfyUI again (File > Save).'
+    ],
+    GroupNodes: [
+      Problem.cases.GroupNodes.make({}),
+      "This workflow uses legacy group nodes. Open it in ComfyUI and save it again to turn them into subgraphs."
+    ],
+    UnknownNodeClass: [
+      Problem.cases.UnknownNodeClass.make({ nodeId: "1", classType: "UpscaleModelLoader" }),
+      "Node 1 is a UpscaleModelLoader, which this server does not have. Install the custom node that provides it, or remove node 1. If it is installed, ComfyUI's log says why it does not work."
+    ],
+    WidgetsMismatch: [
+      Problem.cases.WidgetsMismatch.make({
+        nodeId: "2",
+        classType: "EmptyLatentImage",
+        expected: 3,
+        actual: 2
+      }),
+      "Node 2 (EmptyLatentImage) saved 2 widget values where its class has 3. Open it in ComfyUI and save it again."
+    ],
+    QueueTimeValue: [
+      Problem.cases.QueueTimeValue.make({
+        nodeId: "4",
+        input: "filename_prefix",
+        reason: "the editor fills in %date:…% patterns here when it queues; write the prefix it should send"
+      }),
+      "Node 4's filename_prefix: the editor fills in %date:…% patterns here when it queues; write the prefix it should send."
+    ],
+    Unresolved: [
+      Problem.cases.Unresolved.make({
+        nodeId: "6",
+        input: "images",
+        reason: 'no SetNode is named "missing"'
+      }),
+      'Node 6\'s images: no SetNode is named "missing". Reconnect it in ComfyUI and save the workflow again.'
+    ],
+    EditorOnlyClass: [
+      Problem.cases.EditorOnlyClass.make({ nodeId: "3", classType: "Reroute" }),
+      "Node 3 is a Reroute, the name of an editor-only class that replaces the server's in the editor and is never queued, so the editor cannot hold it."
+    ],
+    MalformedLink: [
+      Problem.cases.MalformedLink.make({ nodeId: "2", input: "image" }),
+      'Node 2\'s image holds a list that is not a link, and ComfyUI reads every list as one. A link is the id of a node and the number of one of its outputs, such as ["4", 0].'
+    ],
+    MissingSource: [
+      Problem.cases.MissingSource.make({ nodeId: "2", input: "image", source: "7" }),
+      "Node 2's image is linked to node 7, which this workflow does not have. Link it to a node that is there."
+    ],
+    MissingOutput: [
+      Problem.cases.MissingOutput.make({
+        nodeId: "2",
+        input: "image",
+        source: "1",
+        sourceClass: "LoadImage",
+        slot: 4,
+        outputs: 2
+      }),
+      "Node 2's image is linked to output 4 of node 1 (LoadImage), which has outputs 0 to 1. Link it to an output that is there."
+    ],
+    Loop: [
+      Problem.cases.Loop.make({ nodes: ["1", "2"] }),
+      "Nodes 1, 2 feed each other in a loop, which ComfyUI cannot run. Remove one of the links."
+    ],
+    UnknownInput: [
+      Problem.cases.UnknownInput.make({ nodeId: "3", classType: "KSampler", input: "seeds" }),
+      'Node 3 sets "seeds", which KSampler does not have in the editor, so the editor would not send it. Remove it, or update the node to the version that has it.'
+    ],
+    Unplaceable: [
+      Problem.cases.Unplaceable.make({
+        nodeId: "2",
+        input: "mask",
+        reason: "it is a socket in the editor, which takes a link, not a value"
+      }),
+      "Node 2's mask: it is a socket in the editor, which takes a link, not a value."
+    ]
+  }
+
+  it.each(Record.toEntries(examples))("says what is wrong and how to fix it: %s", (_kind, [problem, text]) => {
+    assert.strictEqual(EditorWorkflow.describeProblem(problem), text)
+  })
 })

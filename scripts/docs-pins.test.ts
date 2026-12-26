@@ -1,7 +1,8 @@
 /**
  * The versions the docs and CI name, checked against the ones the package
- * files pin, so a bump that forgets a doc fails the gate instead of
- * misleading the next reader.
+ * files pin, and the files the docs name, checked against the repo, so a bump
+ * or a move that forgets a doc fails the gate instead of misleading the next
+ * reader.
  */
 import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
@@ -44,7 +45,29 @@ const docs = Effect.gen(function* () {
   ]
 })
 
+// The files of this repo that a doc names, from the repo's root: those it links
+// to on GitHub, and the library's tests, which the notes name by their path in
+// the package.
+const filesIn = (text: string): ReadonlyArray<string> => [
+  ...Array.map(matches(text, /mannyc2\/effect-comfy\/(?:blob|tree)\/main\/([\w./-]+)/g), ([, path = ""]) => path),
+  ...Array.map(matches(text, /`(test\/[\w./-]+)`/g), ([, path = ""]) => `packages/effect-comfy/${path}`)
+]
+
 layer(NodeServices.layer)("docs", (it) => {
+  it.effect("name only files that are there", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const named = yield* Effect.forEach(yield* docs, (doc) =>
+        Effect.map(read(doc), (text) => Array.map(filesIn(text), (path) => ({ doc, path })))
+      )
+      const missing = yield* Effect.filter(Array.flatten(named), ({ path }) =>
+        Effect.map(fs.exists(path), (exists) => !exists)
+      )
+      assert.isAbove(Array.flatten(named).length, 20)
+      assert.deepStrictEqual(missing, [])
+    })
+  )
+
   it.effect("name the versions the package files pin", () =>
     Effect.gen(function* () {
       const root = yield* manifest("package.json")
