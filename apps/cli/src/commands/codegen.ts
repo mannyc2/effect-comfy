@@ -116,10 +116,10 @@ export const codegen = <E, R, EH = never, RH = never>(
       function* (input) {
         const picked =
           Array.isReadonlyArrayNonEmpty(input.classes) || Array.isReadonlyArrayNonEmpty(input.fromWorkflows)
-        const wanted = Array.dedupe([
+        const wanted = [
           ...classNames(input.classes),
           ...Array.flatten(yield* Effect.forEach(input.fromWorkflows, (file) => workflowClasses(file)))
-        ])
+        ]
         if (picked && Array.isReadonlyArrayEmpty(wanted)) {
           yield* Console.error("--classes and --from-workflows name no node class")
           return yield* new RpcCli.ProcedureFailed({ tag: "codegen" })

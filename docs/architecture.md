@@ -1076,12 +1076,12 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   and the host: with and without the token, with a remote client's connection hooks, and with a
   caller whose connection to it drops (before and after the caller has the prompt's id) or who
   stops its stream.
-- `apps/cli/test/Cli.test.ts`: a derived command, `run` with `--out` and with a failing prompt,
-  `serve` without a token and with one, its browser flags (a login, then `/rpc` with the cookie
-  alone from an allowed origin and not from another, or not at all without `--cookie-auth`; values
-  it refuses), `mcp` over stdio, `Client.layerClient` both ways, and the commands that read no
-  configuration. `apps/cli/test/ServeMulti.test.ts`: multi-backend `serve`, a `--config` file's
-  browser settings among them.
+- `apps/cli/test/`: `comfy` as a user runs it, by arguments and environment variables, on a fake
+  ComfyUI (`comfy.ts`), a file for each command: `run`, `convert` with `to-ts`, `codegen`, `models`,
+  `images`, `mcp`, and `serve` (the token, and a browser's login and origins). `commands.test.ts`
+  has the derived commands and what each command does with its variables; `serveBackends.test.ts` and
+  `ServePromptDirectory.test.ts` have `serve` with several ComfyUIs, `whichServer.test.ts` which
+  ComfyUI a command reaches, and `program.test.ts` starts the program itself.
 - `apps/cli/test/contentMapper.test.ts`, `serverTypes.test.ts` and `liveTypes.test.ts`: the protocol, with
   `fakeTypeScript.ts` at the other end; what is written for the fake's workflows; and a ComfyUI that changes, that is
   not there or that does not answer. `contentMapperStart.test.ts` starts the program itself, and

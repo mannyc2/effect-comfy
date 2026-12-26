@@ -4,24 +4,13 @@
  * `--object-info` the node classes come from a saved node list, so no ComfyUI
  * needs to be running.
  */
-import {
-  Array,
-  Console,
-  Effect,
-  FileSystem,
-  Option,
-  Path,
-  type PlatformError,
-  Record,
-  Schema,
-  type Scope
-} from "effect"
+import { Console, Effect, FileSystem, Option, Path, type PlatformError, Record, Schema, type Scope } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import type { Headers } from "effect/http"
-import { RpcClient } from "effect/rpc"
 import type { ComfyClient } from "effect-comfy"
 import type { RpcCli } from "effect-comfy/cli"
 import { EditorWorkflow, NodeSpec } from "effect-comfy/workflow"
+import { nodeClasses } from "../internal/nodeClasses.ts"
 import { objectInfoFlag } from "../internal/objectInfo.ts"
 import { isDeclared, printDeclared } from "../internal/printError.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
@@ -45,25 +34,8 @@ const toApi = Effect.fnUntraced(function* <E, R, EH, RH>(
   // Decoding fails with `ConversionFailed` when this is not an editor-format
   // workflow after all.
   const editor = yield* EditorWorkflow.decode(workflow)
-  const definitions = yield* Option.match(saved, {
-    onSome: (all) => Effect.succeed(all),
-    onNone: () => {
-      const fetchDefinitions = Effect.scoped(
-        Effect.flatMap(client, (comfy) =>
-          Effect.map(
-            Effect.forEach(EditorWorkflow.classTypes(editor), (nodeClass) => comfy("GetObjectInfo", { nodeClass }), {
-              concurrency: 4
-            }),
-            (found) => Record.fromEntries(Array.flatMap(found, (classes) => Record.toEntries(classes)))
-          )
-        )
-      )
-      return headers === undefined
-        ? fetchDefinitions
-        : Effect.provideServiceEffect(fetchDefinitions, RpcClient.CurrentHeaders, headers)
-    }
-  })
-  return yield* EditorWorkflow.toApi(editor, NodeSpec.fromObjectInfo(definitions))
+  const classes = yield* nodeClasses(EditorWorkflow.classTypes(editor), saved, client, headers)
+  return yield* EditorWorkflow.toApi(editor, NodeSpec.fromObjectInfo(classes))
 })
 
 /**
