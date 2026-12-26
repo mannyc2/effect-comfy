@@ -206,7 +206,7 @@ layer(Platform)("The models of a template", (test) => {
         ["DescribeTemplate", undefined],
         ["RunTemplate", `model:${onGpu1}`]
       ])
-      assert.deepStrictEqual(yield* pool.decisions, [["RunTemplate", gpu1]])
+      assert.deepStrictEqual(yield* pool.decisions, [["RunTemplate", gpu1, false]])
       assert.deepStrictEqual(yield* pool.failovers, [])
     })
   )

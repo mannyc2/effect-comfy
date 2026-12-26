@@ -400,7 +400,7 @@ export const search = Effect.fnUntraced(function* <A, Miss>(
   backends: BackendsService,
   breaker: MaybeBreaker,
   ids: ReadonlyArray<BackendId>,
-  ask: (handle: BackendHandle) => Effect.Effect<Result.Result<A, Miss>, ComfyRequestError>
+  ask: (handle: BackendHandle) => Effect.Effect<Result.Result<A, Miss>, ComfyRequestError | NoAvailableBackend>
 ): Effect.fn.Return<Result.Result<Found<A>, ReadonlyArray<Miss>>, ComfyRequestError | NoAvailableBackend> {
   const [answers, errors] = yield* askUntil(
     ids,
@@ -422,7 +422,7 @@ export const search = Effect.fnUntraced(function* <A, Miss>(
 const findFirst = Effect.fnUntraced(function* <A, Miss>(
   backends: BackendsService,
   breaker: MaybeBreaker,
-  ask: (handle: BackendHandle) => Effect.Effect<Result.Result<A, Miss>, ComfyRequestError>,
+  ask: (handle: BackendHandle) => Effect.Effect<Result.Result<A, Miss>, ComfyRequestError | NoAvailableBackend>,
   missOrder: Order.Order<Miss>
 ): Effect.fn.Return<Found<A>, Miss | ComfyRequestError | NoAvailableBackend> {
   const found = yield* search(backends, breaker, yield* backends.ids, (handle) => ask(handle))
@@ -502,6 +502,18 @@ const missRank = (miss: AssetMiss): number =>
     ComfyRequestError: () => 3
   })
 
+/** Takes it for an answer that there is no such asset, however ComfyUI says so. */
+export const orAssetMiss = <A>(
+  asked: Effect.Effect<A, AssetMiss | NoAvailableBackend>
+): Effect.Effect<Result.Result<A, AssetMiss>, ComfyRequestError | NoAvailableBackend> =>
+  asked.pipe(
+    Effect.map((found) => Result.succeed(found)),
+    Effect.catchTag(["AssetNotFound", "AssetRefused", "AssetsDisabled"], (miss) => Effect.succeed(Result.fail(miss))),
+    Effect.catchTag("ComfyRequestError", (error) =>
+      isNotFound(error) ? Effect.succeed(Result.fail(error)) : Effect.fail(error)
+    )
+  )
+
 /**
  * Finds the backend with an asset's record, and the record. Each backend has
  * a database of its own, whatever the pool's storage, so this asks them all;
@@ -515,16 +527,7 @@ export const findAsset = (
   findFirst(
     backends,
     breaker,
-    (handle) =>
-      handle.procedures.GetAsset({ id }).pipe(
-        Effect.map((asset) => Result.succeed(asset)),
-        Effect.catchTag(["AssetNotFound", "AssetRefused", "AssetsDisabled"], (miss) =>
-          Effect.succeed(Result.fail<AssetMiss>(miss))
-        ),
-        Effect.catchTag("ComfyRequestError", (error) =>
-          isNotFound(error) ? Effect.succeed(Result.fail<AssetMiss>(error)) : Effect.fail(error)
-        )
-      ),
+    (handle) => orAssetMiss(handle.procedures.GetAsset({ id })),
     Order.mapInput(Number.Order, (miss: AssetMiss) => missRank(miss))
   )
 

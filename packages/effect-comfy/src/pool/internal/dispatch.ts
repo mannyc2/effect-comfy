@@ -20,7 +20,6 @@ import {
 } from "../../ComfySchema.ts"
 import { withCallDetails } from "../../internal/callDetails.ts"
 import { StoreUpload, type Uploading } from "../../internal/files.ts"
-import { isNotFound } from "../../internal/http.ts"
 import { searchTemplates } from "../../internal/templateSearch.ts"
 import * as Wire from "../../internal/wire.ts"
 import type { ApiWorkflow } from "../../workflow/ApiWorkflow.ts"
@@ -70,6 +69,7 @@ import {
   findModelMetadata,
   findSuggestions,
   hasAssetHash,
+  orAssetMiss,
   leaseForCall,
   locateImage,
   locateImageStream,
@@ -223,10 +223,19 @@ export const makeHandlers = (
   const { readHistory, readJob, readJobs, readQueue, recordRunEvent } = makeIndexer(backends, directory)
   const prompts = makePromptLookup(backends, directory, breaker)
 
-  // For a call that goes to one backend or none: one that may fail over is
-  // reported by `runEffectWithFailover` and `runStreamWithFailover`.
-  const notifyRoute = (procedure: string, backendId: BackendId, pinned: boolean): Effect.Effect<void> =>
-    reportOnlyRoute(hooks, { procedure, backendId, pinned })
+  // Sends a call to the one backend it can go to: the one that it names, or
+  // one that has what it is about. A call that may fail over is reported by
+  // `runEffectWithFailover` and `runStreamWithFailover`.
+  const sendTo = <A, E>(
+    procedure: string,
+    ctx: RoutingMetadata,
+    id: BackendId,
+    run: (handle: BackendHandle, id: BackendId) => Effect.Effect<A, E>
+  ): Effect.Effect<A, E | UnknownBackend | NoAvailableBackend> =>
+    Effect.andThen(
+      reportOnlyRoute(hooks, { procedure, backendId: id, pinned: Option.isSome(ctx.backendId) }),
+      withGuardedBackend(backends, breaker, id, (handle) => run(handle, id))
+    )
 
   // Resolves an explicit `x-comfy-backend` or the sole backend in a 1-backend pool.
   const pinnedOrSole = Effect.fnUntraced(function* (ctx: RoutingMetadata): Effect.fn.Return<Option.Option<BackendId>> {
@@ -262,10 +271,9 @@ export const makeHandlers = (
     Effect.gen(function* () {
       const ctx = yield* RoutingContext
       const id = yield* singleOrRequire(procedure, ctx)
-      if (notify) {
-        yield* notifyRoute(procedure, id, Option.isSome(ctx.backendId))
-      }
-      return yield* withGuardedBackend(backends, breaker, id, (handle) => run(handle))
+      return yield* notify
+        ? sendTo(procedure, ctx, id, (handle) => run(handle))
+        : withGuardedBackend(backends, breaker, id, (handle) => run(handle))
     })
 
   // Asks the backend that the call names, or the only one there is. When there
@@ -328,9 +336,7 @@ export const makeHandlers = (
     run: (handle: BackendHandle) => Effect.Effect<A, E>
   ): Effect.fn.Return<A, E | UnknownBackend | NoAvailableBackend> {
     if (Option.isSome(ctx.backendId)) {
-      const id = ctx.backendId.value
-      yield* notifyRoute(procedure, id, true)
-      return yield* withGuardedBackend(backends, breaker, id, (handle) => run(handle))
+      return yield* sendTo(procedure, ctx, ctx.backendId.value, (handle) => run(handle))
     }
     const candidates = yield* router.route(routingRequestOf(procedure, "read", ctx), yield* backends.snapshots)
     return yield* runEffectWithFailover({
@@ -467,9 +473,7 @@ export const makeHandlers = (
     if (target.kind === "Shared") {
       return yield* runPooledRead(procedure, ctx, run)
     }
-    const id = target.backendId
-    yield* notifyRoute(procedure, id, Option.isSome(ctx.backendId))
-    return yield* withGuardedBackend(backends, breaker, id, (handle) => run(handle))
+    return yield* sendTo(procedure, ctx, target.backendId, (handle) => run(handle))
   })
 
   const runUserdataWrite = Effect.fnUntraced(function* <A, E>(
@@ -481,9 +485,7 @@ export const makeHandlers = (
     if (target.kind === "Shared") {
       return yield* runPooledWrite(procedure, ctx, (handle) => run(handle))
     }
-    const id = target.backendId
-    yield* notifyRoute(procedure, id, Option.isSome(ctx.backendId))
-    return yield* withGuardedBackend(backends, breaker, id, (handle) => run(handle))
+    return yield* sendTo(procedure, ctx, target.backendId, (handle) => run(handle))
   })
 
   const resolveSavedTemplateFallback = Effect.fnUntraced(function* (
@@ -868,10 +870,8 @@ export const makeHandlers = (
   const previewHolder = (previewId: AssetId | undefined) =>
     previewId === undefined
       ? Effect.succeedNone
-      : findAsset(backends, previewId, breaker).pipe(
-          Effect.map(({ backendId }) => Option.some([backendId])),
-          Effect.catchTag(["AssetNotFound", "AssetRefused", "AssetsDisabled"], () => Effect.succeedNone),
-          Effect.catchTag("ComfyRequestError", (error) => (isNotFound(error) ? Effect.succeedNone : Effect.fail(error)))
+      : Effect.map(orAssetMiss(findAsset(backends, previewId, breaker)), (found) =>
+          Option.map(Result.getSuccess(found), ({ backendId }) => [backendId])
         )
 
   return withCallDetails<PoolError, RoutingContext>({
@@ -887,11 +887,8 @@ export const makeHandlers = (
       const ctx = yield* RoutingContext
       if (Option.isSome(ctx.backendId)) {
         const id = ctx.backendId.value
-        yield* notifyRoute("GetObjectInfo", id, true)
         const key = yield* internalsOf(backends).circuitKeyFor(id)
-        const info = yield* withGuardedBackend(backends, breaker, id, (handle) =>
-          handle.procedures.GetObjectInfo({ nodeClass })
-        )
+        const info = yield* sendTo("GetObjectInfo", ctx, id, (handle) => handle.procedures.GetObjectInfo({ nodeClass }))
         if (nodeClass === undefined) {
           yield* internalsOf(backends).reportCapabilities(id, Record.keys(info), key)
         }
@@ -1221,9 +1218,7 @@ export const makeHandlers = (
       Effect.gen(function* () {
         const ctx = yield* RoutingContext
         if (Option.isSome(ctx.backendId)) {
-          const id = ctx.backendId.value
-          yield* notifyRoute("UploadImage", id, true)
-          return yield* withGuardedBackend(backends, breaker, id, (handle) => storeImage(handle, uploading))
+          return yield* sendTo("UploadImage", ctx, ctx.backendId.value, (handle) => storeImage(handle, uploading))
         }
         // A backend that has a file of the name compares the two, and keeps
         // the name for the same bytes. When none takes work, another stores it.
@@ -1246,8 +1241,7 @@ export const makeHandlers = (
         // than a direct client does.
         const direct = yield* pinnedOrSole(ctx)
         if (Option.isSome(direct)) {
-          yield* notifyRoute("UploadMask", direct.value, Option.isSome(ctx.backendId))
-          return yield* withGuardedBackend(backends, breaker, direct.value, (handle) => storeMask(handle, uploading))
+          return yield* sendTo("UploadMask", ctx, direct.value, (handle) => storeMask(handle, uploading))
         }
         // ComfyUI answers a mask upload whose original it lacks with 200 and
         // a reference, writing nothing, so under local storage the mask goes
@@ -1257,8 +1251,7 @@ export const makeHandlers = (
         // original can be a run's output, which is on the backend that made it.
         if (options.storage === "local") {
           const owner = yield* holderOfOriginal(uploading.originalRef)
-          yield* notifyRoute("UploadMask", owner, false)
-          return yield* withGuardedBackend(backends, breaker, owner, (handle) => storeMask(handle, uploading))
+          return yield* sendTo("UploadMask", ctx, owner, (handle) => storeMask(handle, uploading))
         }
         return yield* runPooledWrite("UploadMask", ctx, (handle) => storeMask(handle, uploading))
       }),
@@ -1367,9 +1360,7 @@ export const makeHandlers = (
       const ctx = yield* RoutingContext
       const upload = (handle: BackendHandle, id: BackendId) => recordAsset(id, handle.procedures.UploadAsset(payload))
       if (Option.isSome(ctx.backendId)) {
-        const id = ctx.backendId.value
-        yield* notifyRoute("UploadAsset", id, true)
-        return yield* withGuardedBackend(backends, breaker, id, (handle) => upload(handle, id))
+        return yield* sendTo("UploadAsset", ctx, ctx.backendId.value, (handle, id) => upload(handle, id))
       }
       const ids = yield* backends.ids
       const among = ids.length > 1 ? yield* previewHolder(payload.previewId) : Option.none()
@@ -1383,9 +1374,7 @@ export const makeHandlers = (
       const create = (handle: BackendHandle, id: BackendId) =>
         recordAsset(id, handle.procedures.CreateAssetFromHash(payload))
       if (Option.isSome(ctx.backendId)) {
-        const id = ctx.backendId.value
-        yield* notifyRoute("CreateAssetFromHash", id, true)
-        return yield* withGuardedBackend(backends, breaker, id, (handle) => create(handle, id))
+        return yield* sendTo("CreateAssetFromHash", ctx, ctx.backendId.value, (handle, id) => create(handle, id))
       }
       const ids = yield* backends.ids
       if (ids.length <= 1) {
