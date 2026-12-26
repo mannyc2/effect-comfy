@@ -118,22 +118,18 @@ const failoverReasonLabel = (error: unknown): string => {
   if (hasUnknownNodeClass(error)) {
     return "UnknownNodeClass"
   }
-  if (Predicate.isTagged(error, "NoAvailableBackend")) {
-    return "NoAvailableBackend"
-  }
-  if (Predicate.isTagged(error, "UnknownBackend")) {
-    return "UnknownBackend"
-  }
   if (isUploadNotCopied(error)) {
     return `UploadNotCopied(${error.step})`
   }
   if (isAssetsDisabled(error)) {
     return `AssetsDisabled(${error.feature})`
   }
-  if (Predicate.isTagged(error, "AssetBlobNotFound")) {
-    return "AssetBlobNotFound"
-  }
-  return "Unknown"
+  return Option.getOrElse(
+    Array.findFirst(["NoAvailableBackend", "UnknownBackend", "AssetBlobNotFound"], (tag) =>
+      Predicate.isTagged(error, tag)
+    ),
+    () => "Unknown"
+  )
 }
 
 const makePlan = (
@@ -155,50 +151,35 @@ const makePlan = (
 /** The call that is tried on each backend, as `PoolHooks.onFailover` names it. */
 type FailoverCall = Pick<FailoverEvent, "procedure" | "promptId">
 
+/** Tells `onFailover` of each attempt that comes after a failed one. */
 const makeFailoverObserver = (
   call: FailoverCall,
   candidates: Array.NonEmptyReadonlyArray<BackendId>,
   hooks: Option.Option<PoolHooks["Service"]>
 ) =>
-  Option.isNone(hooks) || hooks.value.onFailover === undefined
-    ? Effect.succeed<((event: ExecutionPlan.Event<CircuitStepFailure<unknown>>) => Effect.Effect<void>) | undefined>(
-        undefined
-      )
-    : Effect.map(Ref.make<Option.Option<readonly [BackendId, string]>>(Option.none()), (lastFailure) => {
-        const onEvent = (event: ExecutionPlan.Event<CircuitStepFailure<unknown>>): Effect.Effect<void> =>
-          Match.valueTags(event, {
-            AttemptFailure: ({ cause, stepIndex }) => {
-              const failedId = Array.get(candidates, stepIndex)
-              if (Option.isNone(failedId)) {
-                return Effect.void
-              }
-              const err = Cause.findErrorOption(cause)
-              const reason = Option.match(err, {
-                onNone: () => "Failure",
-                onSome: (failure) => failoverReasonLabel(failure.error)
-              })
-              return Ref.set(lastFailure, Option.some([failedId.value, reason] as const))
-            },
-            AttemptStart: ({ stepIndex }) => {
-              if (stepIndex === 0) {
-                return Effect.void
-              }
-              const nextId = Array.get(candidates, stepIndex)
-              if (Option.isNone(nextId)) {
-                return Effect.void
-              }
-              return Effect.flatMap(Ref.get(lastFailure), (prev) =>
-                Option.match(prev, {
-                  onNone: () => Effect.void,
-                  onSome: ([from, reason]) =>
-                    runHook(hooks, (service) => service.onFailover?.({ ...call, from, to: nextId.value, reason }))
-                })
-              )
-            },
-            AttemptSuccess: () => Effect.void
-          })
-        return onEvent
+  Effect.map(
+    Ref.make<Option.Option<Pick<FailoverEvent, "from" | "reason">>>(Option.none()),
+    (lastFailure) => (event: ExecutionPlan.Event<CircuitStepFailure<unknown>>) =>
+      Match.valueTags(event, {
+        AttemptFailure: ({ cause, stepIndex }) =>
+          Ref.set(
+            lastFailure,
+            Option.zipWith(Array.get(candidates, stepIndex), Cause.findErrorOption(cause), (from, { error }) => ({
+              from,
+              reason: failoverReasonLabel(error)
+            }))
+          ),
+        AttemptStart: ({ stepIndex }) =>
+          Effect.flatMap(Ref.get(lastFailure), (failure) =>
+            Option.match(Option.all([failure, Array.get(candidates, stepIndex)]), {
+              onNone: () => Effect.void,
+              onSome: ([{ from, reason }, to]) =>
+                runHook(hooks, (service) => service.onFailover?.({ ...call, from, to, reason }))
+            })
+          ),
+        AttemptSuccess: () => Effect.void
       })
+  )
 
 /** A call to try on each of `candidates` in turn, and which errors hand it to the next. */
 interface Failover<Attempt> {
@@ -255,9 +236,7 @@ export const runEffectWithFailover = <A, E>({
         ? guarded
         : guarded.pipe(Effect.tapError((failure) => onAttemptFailure(id, meta.stepIndex, failure.error)))
     })
-    return yield* Effect.withExecutionPlan(stepEffect, plan, onEvent === undefined ? undefined : { onEvent }).pipe(
-      Effect.ensuring(route.settled)
-    )
+    return yield* Effect.withExecutionPlan(stepEffect, plan, { onEvent }).pipe(Effect.ensuring(route.settled))
   }).pipe(Effect.mapError((failure) => unwrapCircuitFailure(failure)))
 
 /**
@@ -303,7 +282,7 @@ export const runStreamWithFailover = <A, E>({
       )
       return Stream.withExecutionPlan(stepStream, plan, {
         preventFallbackOnPartialStream: true,
-        ...(onEvent === undefined ? {} : { onEvent })
+        onEvent
       }).pipe(
         Stream.onFirst(() => route.settled),
         Stream.ensuring(route.settled)
