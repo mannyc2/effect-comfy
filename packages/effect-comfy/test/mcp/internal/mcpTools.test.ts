@@ -1,44 +1,98 @@
+/** The names of tools and of their inputs, and the headers a call forwards. */
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Schema, String } from "effect"
+import { Array, Effect, HashSet, Record, Schema, String } from "effect"
 import { Tool } from "effect/ai"
-import { parametersOf, toolName, toolNameProblems } from "../../../src/mcp/internal/mcpTools.ts"
+import { HttpServerRequest } from "effect/http"
+import {
+  inputNames,
+  parametersOf,
+  requestHeaders,
+  toolName,
+  toolNameProblems
+} from "../../../src/mcp/internal/mcpTools.ts"
 
-// The JSON Schema MCP clients get for a tool that takes `fields`.
-const inputSchemaOf = (fields: Schema.Struct.Fields) =>
-  Tool.getJsonSchema(Tool.make("tool", { parameters: parametersOf(fields) }))
+const long = (length: number) => String.repeat("x", length)
 
-// Each name with the problem to report when it is empty.
-const named = (...names: ReadonlyArray<string>) =>
-  Array.map(names, (name, index) => ({ name, ifEmpty: `name ${index} is empty` }))
-
-describe("mcpTools", () => {
-  it("replaces what a tool name may not hold with _", () => {
-    assert.strictEqual(toolName("models.list"), "models_list")
-    assert.strictEqual(toolName("Run-Template_2"), "Run-Template_2")
-    // An emoji is two UTF-16 code units but one character, so one `_`.
-    assert.strictEqual(toolName("a😀"), "a_")
-    assert.strictEqual(toolName("café"), "caf_")
+describe("the name of a tool", () => {
+  it.each<readonly [name: string, tool: string]>([
+    ["Run-Template_2", "Run-Template_2"],
+    ["models.list", "models_list"],
+    ["café", "caf_"],
+    // An emoji is two UTF-16 code units but one character.
+    ["a\u{1F600}b", "a_b"]
+  ])("of %s is %s", (name, tool) => {
+    assert.strictEqual(toolName(name), tool)
   })
 
-  // A template whose every input is linked has nothing to set, but ComfyUI
-  // needs an output node, and the fake's node classes have none without an
-  // input to set, so this is checked here rather than through a template.
-  it("gives a tool that takes nothing an object input schema, as MCP requires", () => {
-    assert.strictEqual(inputSchemaOf({}).type, "object")
-    assert.strictEqual(inputSchemaOf({ prompt: Schema.String }).type, "object")
-  })
-
-  it("reports an empty tool name, which MCP refuses, once and as its own problem", () => {
-    assert.deepStrictEqual(toolNameProblems(named("")), ["name 0 is empty"])
-    assert.deepStrictEqual(toolNameProblems(named("models.list", "")), ["name 1 is empty"])
+  it.each<readonly [what: string, names: ReadonlyArray<string>, problems: ReadonlyArray<string>]>([
+    ["at its longest", [long(64)], []],
+    ["too long", [long(65)], [`tool name "${long(65)}" is longer than 64 characters`]],
+    ["another's", ["a.b", "a_b"], ['"a.b" and "a_b" would both be the tool a_b']],
     // Two empty names are two problems, not also a clash.
-    assert.deepStrictEqual(toolNameProblems(named("", "")), ["name 0 is empty", "name 1 is empty"])
+    ["empty", ["", "a", ""], ["name 0 is empty", "name 2 is empty"]]
+  ])("that is %s", (_what, names, problems) => {
+    const named = Array.map(names, (name, index) => ({ name, ifEmpty: `name ${index} is empty` }))
+    assert.deepStrictEqual(toolNameProblems(named), problems)
+  })
+})
+
+describe("the name of an input", () => {
+  it.each<readonly [what: string, names: ReadonlyArray<string>, given: ReadonlyArray<string>]>([
+    [
+      "stays when Claude takes it",
+      ["prompt", "3.cfg", "how-many_2", long(64)],
+      ["prompt", "3.cfg", "how-many_2", long(64)]
+    ],
+    [
+      "has one _ for each run of other characters",
+      ["Load Checkpoint.ckpt_name", "10:3.steps", "Prompt (positive).text", "\u6BCD.text"],
+      ["Load_Checkpoint.ckpt_name", "10_3.steps", "Prompt_positive_.text", "_.text"]
+    ],
+    ["keeps its end when it is too long", [`${long(70)}.steps`], [`${long(58)}.steps`]],
+    ["gets a number when it is taken", ["a b", "a_b", "a:b", "a_b_2"], ["a_b_3", "a_b", "a_b_4", "a_b_2"]],
+    ["has room for its number", [long(65), long(66)], [long(64), `${long(62)}_2`]],
+    ["is a number when it was empty", ["", "\u6BCD", "\u7236"], ["_2", "_", "__2"]]
+  ])("%s", (_what, names, given) => {
+    assert.deepStrictEqual(inputNames(names), Record.fromEntries(Array.zip(names, given)))
   })
 
-  it("reports a name too long and two names that become one tool", () => {
-    const long = String.repeat("a", 65)
-    assert.deepStrictEqual(toolNameProblems(named(long)), [`tool name "${long}" is longer than 64 characters`])
-    assert.deepStrictEqual(toolNameProblems(named(String.repeat("a", 64))), [])
-    assert.deepStrictEqual(toolNameProblems(named("a.b", "a_b")), ['"a.b" and "a_b" would both be the tool a_b'])
+  it.prop(
+    "is one Claude takes, and no other input's, whatever the names are",
+    { names: Schema.UniqueArray(Schema.String) },
+    ({ names }) => {
+      const given = Record.values(inputNames(names))
+      assert.strictEqual(HashSet.size(HashSet.fromIterable(given)), names.length)
+      assert.isTrue(Array.every(given, (name) => /^[a-zA-Z0-9_.-]{1,64}$/.test(name)))
+    }
+  )
+})
+
+describe("the parameters of a tool", () => {
+  // MCP requires an object, which a struct without fields is not in JSON Schema.
+  it.each<readonly [what: string, fields: Schema.Struct.Fields]>([
+    ["nothing", {}],
+    ["an input", { prompt: Schema.String }]
+  ])("are an object for one that takes %s", (_what, fields) => {
+    const tool = Tool.make("tool", { parameters: parametersOf(fields) })
+    assert.strictEqual(Tool.getJsonSchema(tool).type, "object")
   })
+})
+
+/** What a call forwards of an MCP request that came with these headers. */
+const forwarded = (headers: Record<string, string>) =>
+  Effect.provideService(
+    requestHeaders,
+    HttpServerRequest.HttpServerRequest,
+    HttpServerRequest.fromWeb(new Request("http://localhost/mcp", { headers }))
+  )
+
+describe("the headers of a call", () => {
+  it.effect("are the authorization of the MCP request, when it came over HTTP and has one", () =>
+    Effect.gen(function* () {
+      const authorization = "Bearer s3cret"
+      assert.deepStrictEqual(yield* forwarded({ authorization, cookie: "session=1" }), { authorization })
+      assert.deepStrictEqual(yield* forwarded({ cookie: "session=1" }), {})
+      assert.deepStrictEqual(yield* requestHeaders, {})
+    })
+  )
 })

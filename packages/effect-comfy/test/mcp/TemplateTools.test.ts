@@ -1,456 +1,472 @@
-import { assert, layer } from "@effect/vitest"
-import { Array, Bytes, Effect, Formatter, Layer, Option, Record, Redacted, Ref, Schema, String } from "effect"
-import { McpSchema, McpProtocol, McpTest } from "effect/ai"
-import { HttpClient, HttpClientResponse } from "effect/http"
-import { TestClock } from "effect/testing"
-import { ComfyClient, ComfyConnection, ComfyError, ComfySchema } from "../../src/index.ts"
+/**
+ * Workflows as MCP tools, by what an agent gets: the tools and their inputs,
+ * what a call has ComfyUI run, and what it answers. Which values a template
+ * takes is for the tests of `Template` and `RunTemplate`.
+ */
+import { assert, describe, it, layer } from "@effect/vitest"
+import { Array, Bytes, Effect, Layer, Option, Record, Ref, Schema } from "effect"
+import { McpSchema } from "effect/ai"
+import { Base64 } from "effect/encoding"
+import { ComfyClient, ComfySchema } from "../../src/index.ts"
 import { RpcMcp, TemplateTools } from "../../src/mcp/index.ts"
 import { FakeComfy, Samples } from "../../src/testing/index.ts"
-import { ApiWorkflow, Template } from "../../src/workflow/index.ts"
-import { FakeComfyNode, hostThrough } from "../FakeComfyNode.ts"
+import { ApiWorkflow, type Template } from "../../src/workflow/index.ts"
+import { parseJson } from "../ComfyRpcEnv.ts"
+import { FakeComfyNode, fakeComfyNodeWith } from "../FakeComfyNode.ts"
+import { bearer, openHost } from "../hosts.ts"
+import { load, node, save } from "../templates.ts"
+import { connect, errorOf, picturesOf, textOf } from "./session.ts"
 
-const Env = ComfyClient.layerFromConnection.pipe(Layer.provideMerge(FakeComfyNode))
+const { Inline, Saved } = ComfySchema.TemplateSource.cases
+const saved = Saved.make({ path: ComfySchema.WorkflowPath.make("txt2img.json") })
 
-const fox = ComfySchema.TemplateSource.cases.Saved.make({ path: ComfySchema.WorkflowPath.make("portraits/fox.json") })
+type Arguments = Readonly<Record<string, unknown>>
 
-const connect = (templates: ReadonlyArray<TemplateTools.TemplateTool>, reserved: ReadonlyArray<string>) =>
-  McpTest.makeClient(TemplateTools.layer(templates, { reserved }), { protocols: [McpProtocol.v2025_11_25] })
+const over = (fake: typeof FakeComfyNode) => ComfyClient.layerFromConnection.pipe(Layer.provideMerge(fake))
 
-// ComfyUI's default workflow, taking its prompt and its steps by name. Both
-// have values in the workflow, so the tool takes neither as required.
-const draw: TemplateTools.TemplateTool = {
-  name: "draw",
-  source: ComfySchema.TemplateSource.cases.Inline.make({ workflow: Samples.txt2img }),
-  settings: { params: { prompt: { input: "Positive.text" }, steps: { input: "3.steps" } } }
+/** A session with a server whose one tool, `run`, runs `workflow`. */
+const serving = (workflow: Arguments, tool: Partial<TemplateTools.TemplateTool> = {}) =>
+  connect(TemplateTools.layer([{ name: "run", source: Inline.make({ workflow }), ...tool }]))
+
+/** The one tool a server has. */
+const toolOf = Effect.fnUntraced(function* (session: Effect.Success<ReturnType<typeof serving>>) {
+  const { tools } = yield* session.listTools()
+  return yield* Schema.decodeUnknownEffect(
+    Schema.Tuple([
+      Schema.Struct({
+        name: Schema.String,
+        description: Schema.String,
+        inputSchema: Schema.Struct({
+          properties: Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Unknown)),
+          required: Schema.optionalKey(Schema.Array(Schema.String)),
+          additionalProperties: Schema.Boolean
+        })
+      })
+    ])
+  )(tools).pipe(
+    Effect.map(([tool]) => tool),
+    Effect.orDie
+  )
+})
+
+const Posted = Schema.Struct({
+  prompt: Schema.Record(Schema.String, ApiWorkflow.ApiNode),
+  extra_data: Schema.optionalKey(Schema.Struct({ extra_pnginfo: Schema.Record(Schema.String, Schema.Unknown) }))
+})
+
+/** The prompts ComfyUI was sent. */
+const posted = Effect.gen(function* () {
+  const bodies = yield* (yield* FakeComfy.Fake).posted("/prompt")
+  return yield* Effect.orDie(Schema.decodeUnknownEffect(Schema.Array(Posted))(bodies))
+})
+
+/** The inputs of a node in each prompt ComfyUI was sent. */
+const queued = (id: string) =>
+  Effect.map(posted, (prompts) => Array.map(prompts, ({ prompt }) => prompt[id]?.inputs ?? {}))
+
+/** A node class with an input of each kind that a tool describes in a way of its own. */
+const Picker = {
+  name: "Picker",
+  display_name: "Picker",
+  input: {
+    required: {
+      subject: ["STRING", {}],
+      count: [[1, 2, 4], { default: 1 }],
+      steps: ["INT", { default: 20, min: 1, max: 100 }],
+      size: [["auto", 512], { default: "auto" }]
+    },
+    optional: {
+      model: ["COMBO", { options: [] }],
+      tags: ["COMBO", { options: ["red", "blue"], multiselect: true }]
+    }
+  },
+  output: ["IMAGE"],
+  output_node: true
 }
 
-const PostedPrompt = Schema.Struct({ prompt: Schema.Record(Schema.String, ApiWorkflow.ApiNode) })
+/** The class whose node fails in the fake. */
+const Fails = { name: "Fails", display_name: "Fails", input: {}, output: [], output_node: true }
 
-const PostedExtra = Schema.Struct({
-  extra_data: Schema.Struct({ extra_pnginfo: Schema.Record(Schema.String, Schema.Unknown) })
-})
+const pick = (inputs: Arguments) => ({ "1": node("Picker", { count: 1, steps: 20, size: "auto", ...inputs }) })
 
-// The inputs of a node in the last prompt queued.
-const queuedInputs = (node: string) =>
-  Effect.gen(function* () {
-    const last = Array.last(yield* (yield* FakeComfy.Fake).posted("/prompt"))
-    const { prompt } = yield* Effect.orDie(Schema.decodeUnknownEffect(PostedPrompt)(Option.getOrUndefined(last)))
-    return prompt[node]?.inputs ?? {}
-  })
-
-// The text of a tool result's one content block.
-const textOf = (result: McpSchema.CallToolResult) =>
-  Effect.map(
-    Schema.decodeUnknownEffect(Schema.Tuple([Schema.Struct({ text: Schema.String })]))(result.content),
-    ([{ text }]) => text
-  )
-
-const parseWorkflowNotFound = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.toCodecJson(ComfyError.WorkflowNotFound))
-)
-
-const parseTemplateInvalid = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.toCodecJson(Template.TemplateInvalid))
-)
-
-const toJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))
-
-const tagPicker = (options: ReadonlyArray<string>) => ({
-  name: "TagPicker",
-  display_name: "Tag Picker",
-  input: { required: {}, optional: { tags: ["COMBO", { options, multiselect: true }] } },
-  output: ["IMAGE"]
-})
-
-// Serves extra `/object_info/{classType}` definitions beside FakeComfy's own.
-const clientWithClasses = (extra: Ref.Ref<Readonly<Record<string, unknown>>>) =>
-  Effect.gen(function* () {
-    const { baseUrl } = yield* ComfyConnection.ComfyConnection
-    const http = yield* HttpClient.HttpClient
-    const withExtra = HttpClient.make((request) =>
+describe("the names of the tools", () => {
+  layer(over(FakeComfyNode))((test) => {
+    test.effect.each<
+      readonly [
+        what: string,
+        names: ReadonlyArray<string>,
+        reserved: ReadonlyArray<string>,
+        problems: ReadonlyArray<string>
+      ]
+    >([
+      ["a reserved name that is empty", ["fox"], ["GetQueue", ""], ["a reserved tool name is empty"]],
+      [
+        "a template without a name",
+        [""],
+        ["GetQueue"],
+        ["the template saved:txt2img.json has an empty name, and its tool is named after it"]
+      ],
+      [
+        "a template with another tool's name",
+        ["Get.Queue"],
+        ["Get_Queue"],
+        ['"Get_Queue" and "Get.Queue" would both be the tool Get_Queue']
+      ],
+      ["two templates of one name", ["a b", "a.b"], [], ['"a b" and "a.b" would both be the tool a_b']]
+    ])("refuse %s", ([_what, names, reserved, problems]) =>
       Effect.gen(function* () {
-        const pathname = new URL(request.url).pathname
-        if (request.method === "GET" && String.startsWith(pathname, "/api/object_info/")) {
-          const classType = String.slice(pathname, "/api/object_info/".length)
-          const definition = Record.get(yield* Ref.get(extra), classType)
-          if (Option.isSome(definition)) {
-            return HttpClientResponse.fromWeb(request, Response.json({ [classType]: definition.value }))
-          }
-        }
-        return yield* http.execute(request)
+        const templates = Array.map(names, (name) => ({ name, source: saved }))
+        const error = yield* Effect.flip(connect(TemplateTools.layer(templates, { reserved })))
+        assert.deepStrictEqual(error, new RpcMcp.DefinitionError({ problems }))
       })
     )
-    // A test moves the TestClock past `probeAfter` and the probe's own timeout
-    // in one step, before the fake can answer a probe.
-    return ComfyClient.layer({ baseUrl, probeAfter: false }).pipe(
-      Layer.provide(Layer.succeed(HttpClient.HttpClient, withExtra))
+
+    test.effect("are the templates', beside a description from the settings or one that says what the tool does", () =>
+      Effect.gen(function* () {
+        const plain = Inline.make({ workflow: Samples.txt2img })
+        const { tools } = yield* (yield* connect(
+          TemplateTools.layer([
+            { name: "a fox", source: saved },
+            { name: "plain", source: plain }
+          ])
+        )).listTools()
+        assert.deepStrictEqual(
+          Array.map(tools, ({ annotations, description, name }) => [name, description, annotations?.readOnlyHint]),
+          [
+            ["a_fox", FakeComfy.savedSettings.description, false],
+            [
+              "plain",
+              'Runs the ComfyUI workflow "plain" and returns its last event, with the output images when it succeeds.',
+              false
+            ]
+          ]
+        )
+      })
     )
   })
-
-layer(Env)("TemplateTools names", (it) => {
-  it.effect("says which name is empty: a reserved one, or a template's, by its source", () =>
-    Effect.gen(function* () {
-      const reserved = yield* connect([{ name: "fox", source: fox }], ["GetQueue", ""]).pipe(Effect.flip)
-      assert.deepStrictEqual(reserved, new RpcMcp.DefinitionError({ problems: ["a reserved tool name is empty"] }))
-      const unnamed = yield* connect([{ name: "", source: fox }], ["GetQueue"]).pipe(Effect.flip)
-      assert.deepStrictEqual(
-        unnamed,
-        new RpcMcp.DefinitionError({
-          problems: ["the template saved:portraits/fox.json has an empty name, and its tool is named after it"]
-        })
-      )
-    }).pipe(Effect.scoped)
-  )
-
-  it.effect("fails with a DefinitionError for a template named like a reserved tool", () =>
-    Effect.gen(function* () {
-      const taken = yield* connect([{ name: "Get.Queue", source: fox }], ["Get_Queue"]).pipe(Effect.flip)
-      assert.deepStrictEqual(
-        taken,
-        new RpcMcp.DefinitionError({ problems: ['"Get_Queue" and "Get.Queue" would both be the tool Get_Queue'] })
-      )
-    }).pipe(Effect.scoped)
-  )
 })
 
-layer(Env, { buildPerTest: true })("TemplateTools calls", (it) => {
-  it.effect("reads null for an input that can be left out as leaving it out, as its input schema allows", () =>
-    Effect.gen(function* () {
-      const session = yield* connect([draw], [])
-      const result = yield* session.callTool({ name: "draw", arguments: { prompt: "a fox", steps: null } })
-      assert.notStrictEqual(result.isError, true)
-      assert.strictEqual((yield* queuedInputs("6"))["text"], "a fox")
-      assert.strictEqual((yield* queuedInputs("3"))["steps"], 20)
-    }).pipe(Effect.scoped)
-  )
+const nullable = (...anyOf: ReadonlyArray<unknown>) => ({ anyOf: [...anyOf, { type: "null" }] })
 
-  it.effect("refuses an input it does not have by its name, and queues nothing", () =>
-    Effect.gen(function* () {
-      const session = yield* connect([draw], [])
-      const { tools } = yield* session.listTools()
-      assert.strictEqual(tools[0]?.inputSchema["additionalProperties"], false)
-      const result = yield* session.callTool({ name: "draw", arguments: { prompt: "a fox", stesp: 30 } })
-      assert.isTrue(result.isError)
-      assert.include(Formatter.format(result.content), "stesp")
-      assert.deepStrictEqual(yield* (yield* FakeComfy.Fake).posted("/prompt"), [])
-    }).pipe(Effect.scoped)
-  )
+const color = [{ type: "string", enum: ["red", "blue"] }, { type: "string" }]
 
-  it.effect("sends the extra data of its template with each run", () =>
-    Effect.gen(function* () {
-      const inline = ComfySchema.TemplateSource.cases.Inline.make({ workflow: Samples.txt2imgEditor })
-      const sent = Effect.fnUntraced(function* (tool: Partial<TemplateTools.TemplateTool>) {
-        const session = yield* connect([{ ...draw, source: inline, ...tool }], [])
-        yield* session.callTool({ name: "draw", arguments: { prompt: "a fox" } })
-        const last = Array.last(yield* (yield* FakeComfy.Fake).posted("/prompt"))
-        const posted = yield* Effect.orDie(Schema.decodeUnknownEffect(PostedExtra)(Option.getOrUndefined(last)))
-        return Record.keys(posted.extra_data.extra_pnginfo)
+const file = {
+  type: "object",
+  properties: {
+    filename: { type: "string" },
+    bytes: { type: "string", format: "byte", contentEncoding: "base64" }
+  },
+  required: ["filename", "bytes"],
+  additionalProperties: false,
+  description: "A file to upload for this input (filename and base64-encoded bytes)."
+}
+
+const Picking = over(fakeComfyNodeWith({ objectInfo: { ...Samples.objectInfo, Picker, Fails } }))
+
+describe("the inputs of a tool", () => {
+  layer(Picking)((test) => {
+    // One that can be left out takes null too, which some MCP clients send for it. A list is
+    // never the last word: the files a server has change while the tool is served.
+    test.effect.each<readonly [what: string, input: string, schema: Arguments, required?: "required"]>([
+      ["a text without a value", "1.subject", { type: "string" }, "required"],
+      ["a number in a range", "1.steps", nullable({ type: "integer", minimum: 1, maximum: 100 })],
+      ["a choice of numbers", "1.count", nullable({ type: "number", enum: [1, 2, 4] }, { type: "number" })],
+      ["a list ComfyUI has nothing in", "1.model", nullable({ type: "string" })],
+      ["several of a list", "1.tags", nullable(...color, { type: "array", items: { anyOf: color } })],
+      ["a file", "2.image", nullable({ type: "string", enum: ["cat.png", "dog.png"] }, { type: "string" }, file)]
+    ])("say what ComfyUI takes for %s", ([_what, input, schema, required]) =>
+      Effect.gen(function* () {
+        const workflow = { ...pick({}), "2": load("cat.png") }
+        const { inputSchema } = yield* toolOf(yield* serving(workflow, { settings: { params: { value: { input } } } }))
+        assert.deepStrictEqual(inputSchema, {
+          properties: { value: schema },
+          ...(required === undefined ? {} : { required: ["value"] }),
+          additionalProperties: false
+        })
       })
-      assert.deepStrictEqual(yield* sent({}), ["workflow"])
-      assert.deepStrictEqual(yield* sent({ extraData: { extra_pnginfo: {} } }), [])
-    }).pipe(Effect.scoped)
-  )
+    )
 
-  it.effect("takes a choice the server did not list when the tool was made, and leaves its check to the run", () =>
-    Effect.gen(function* () {
-      const pick: TemplateTools.TemplateTool = {
-        name: "pick",
-        source: ComfySchema.TemplateSource.cases.Inline.make({ workflow: Samples.txt2img }),
-        settings: { params: { model: { input: "4.ckpt_name" } } }
-      }
-      const session = yield* connect([pick], [])
-      const { tools } = yield* session.listTools()
-      // The choices the server listed, or another string.
-      assert.deepStrictEqual(tools[0]?.inputSchema.properties, {
-        model: {
-          anyOf: [
-            { type: "string", enum: ["sd_xl_base_1.0.safetensors", "v1-5-pruned-emaonly.safetensors"] },
-            { type: "string" },
-            { type: "null" }
+    test.effect("are the declared ones with their descriptions, or all that can be set", () =>
+      Effect.gen(function* () {
+        const described = Effect.fnUntraced(function* (settings: Template.Settings) {
+          const { inputSchema } = yield* toolOf(yield* serving(Samples.txt2img, { settings }))
+          return Record.map(inputSchema.properties, ({ description }) => description)
+        })
+        const params = {
+          prompt: { input: "Positive.text", description: "What to draw" },
+          "how many": { input: "5.batch_size", description: "Pictures at once" },
+          steps: { input: "3.steps" }
+        }
+        assert.deepStrictEqual(yield* described({ params }), {
+          prompt: "What to draw",
+          how_many: "Pictures at once",
+          steps: undefined
+        })
+        // Claude's API refuses a tool with a space in an input's name.
+        assert.deepStrictEqual(yield* described({}), {
+          "KSampler.seed": undefined,
+          "KSampler.steps": undefined,
+          "KSampler.cfg": undefined,
+          "KSampler.sampler_name": undefined,
+          "KSampler.scheduler": undefined,
+          "KSampler.denoise": undefined,
+          "Load_Checkpoint.ckpt_name": "Load Checkpoint.ckpt_name",
+          "Empty_Latent_Image.width": "Empty Latent Image.width",
+          "Empty_Latent_Image.height": "Empty Latent Image.height",
+          "Empty_Latent_Image.batch_size": "Empty Latent Image.batch_size",
+          "Positive.text": undefined,
+          "Negative.text": undefined,
+          "Save_Image.filename_prefix": "Save Image.filename_prefix"
+        })
+      })
+    )
+  })
+})
+
+describe("what a call has ComfyUI run", () => {
+  const photo = { filename: "fox.png", bytes: Base64.encode(FakeComfy.imageBytes) }
+  const tagged = { params: { tags: { input: "1.tags" }, count: { input: "1.count" }, subject: { input: "1.subject" } } }
+
+  layer(Picking, { buildPerTest: true })((test) => {
+    test.effect.each<
+      readonly [
+        what: string,
+        workflow: Arguments,
+        settings: Template.Settings,
+        given: Arguments,
+        id: string,
+        inputs: Arguments
+      ]
+    >([
+      ["the workflow with the values given", Samples.txt2img, {}, { "Positive.text": "a fox" }, "6", { text: "a fox" }],
+      [
+        "a value under the name made for Claude",
+        Samples.txt2img,
+        {},
+        { "Load_Checkpoint.ckpt_name": "sd_xl_base_1.0.safetensors" },
+        "4",
+        { ckpt_name: "sd_xl_base_1.0.safetensors" }
+      ],
+      [
+        "values under declared names that needed one",
+        Samples.txt2img,
+        { params: { "how many": { input: "5.batch_size" }, "how-wide?": { input: "5.width" } } },
+        { how_many: 4, "how-wide_": 768 },
+        "5",
+        { batch_size: 4, width: 768, height: 512 }
+      ],
+      [
+        "the workflow's own value for null",
+        Samples.txt2img,
+        {},
+        { "KSampler.steps": null, "KSampler.cfg": 7 },
+        "3",
+        { steps: 20, cfg: 7 }
+      ],
+      [
+        "several choices as ComfyUI reads a list",
+        pick({}),
+        tagged,
+        { subject: "a fox", tags: ["red", "blue"], count: 4 },
+        "1",
+        { tags: { __value__: ["red", "blue"] }, count: 4 }
+      ],
+      [
+        "a file sent along, uploaded first",
+        { "1": load("cat.png", "Load Image"), "2": save(["1", 0]) },
+        {},
+        { "Load_Image.image": photo },
+        "1",
+        { image: "fox.png" }
+      ]
+    ])("%s", ([_what, workflow, settings, given, id, inputs]) =>
+      Effect.gen(function* () {
+        const result = yield* (yield* serving(workflow, { settings })).callTool({ name: "run", arguments: given })
+        assert.isNotTrue(result.isError, textOf(result))
+        assert.deepInclude((yield* queued(id))[0], inputs)
+      })
+    )
+
+    test.effect("another seed each time, unless one is given", () =>
+      Effect.gen(function* () {
+        const { callTool } = yield* serving(Samples.txt2img)
+        yield* callTool({ name: "run", arguments: {} })
+        yield* callTool({ name: "run", arguments: {} })
+        yield* callTool({ name: "run", arguments: { "KSampler.seed": 7 } })
+        const seeds = Array.map(yield* queued("3"), ({ seed }) => seed)
+        assert.lengthOf(Array.dedupe([...seeds, 156680208700286]), 4)
+        assert.strictEqual(seeds[2], 7)
+      })
+    )
+
+    test.effect.each<readonly [what: string, extraData: Arguments | undefined, sent: ReadonlyArray<string>]>([
+      ["with the saved workflow for ComfyUI to put in its files", undefined, ["workflow"]],
+      ["or with the extra data of the template", { extra_pnginfo: {} }, []]
+    ])("%s", ([_what, extraData, sent]) =>
+      Effect.gen(function* () {
+        const { callTool } = yield* serving(Samples.txt2imgEditor, { extraData })
+        yield* callTool({ name: "run", arguments: {} })
+        assert.deepStrictEqual(
+          Array.map(yield* posted, ({ extra_data: extra }) => Record.keys(extra?.extra_pnginfo ?? {})),
+          [sent]
+        )
+      })
+    )
+  })
+})
+
+describe("what a call answers", () => {
+  layer(Picking, { buildPerTest: true })((test) => {
+    test.effect.each<readonly [what: string, given: Arguments, said: string]>([
+      ["a misspelled input", { "KSampler.stesp": 30 }, "KSampler.stesp"],
+      ["the name that Claude can not give", { "Load Checkpoint.ckpt_name": "x" }, "Load Checkpoint.ckpt_name"],
+      ["a value of another type", { "KSampler.steps": "many" }, "KSampler.steps"],
+      ["a value out of range", { "KSampler.steps": 0 }, "KSampler.steps"]
+    ])("%s by its name, without a run", ([_what, given, said]) =>
+      Effect.gen(function* () {
+        const result = yield* (yield* serving(Samples.txt2img)).callTool({ name: "run", arguments: given })
+        assert.isTrue(result.isError)
+        assert.include(textOf(result), said)
+        assert.deepStrictEqual(yield* posted, [])
+      })
+    )
+
+    test.effect.each<readonly [what: string, workflow: Arguments, given: Arguments, error: Arguments]>([
+      [
+        "a choice the server does not have",
+        Samples.txt2img,
+        { "Load_Checkpoint.ckpt_name": "flux1-dev.safetensors" },
+        {
+          _tag: "TemplateInvalid",
+          problems: [
+            {
+              _tag: "UnknownChoice",
+              name: "Load Checkpoint.ckpt_name",
+              address: "4.ckpt_name",
+              value: "flux1-dev.safetensors",
+              choices: {
+                _tag: "All",
+                choices: ["sd_xl_base_1.0.safetensors", "v1-5-pruned-emaonly.safetensors"]
+              }
+            }
           ]
         }
+      ],
+      ["a run that failed", { ...pick({ subject: "x" }), "10": node("Fails") }, {}, { _tag: "RunFailed", nodeId: "3" }]
+    ])("with the whole error for %s", ([_what, workflow, given, error]) =>
+      Effect.gen(function* () {
+        const result = yield* (yield* serving(workflow)).callTool({ name: "run", arguments: given })
+        assert.deepInclude(yield* errorOf(result), error)
       })
-      // As a model added after the layer was built would be. This server never
-      // has it, so the run refuses it, as it would any choice it lacks.
-      const result = yield* session.callTool({ name: "pick", arguments: { model: "flux1-dev.safetensors" } })
-      assert.isTrue(result.isError)
-      const error = yield* parseTemplateInvalid(yield* textOf(result))
-      assert.deepStrictEqual(
-        Array.map(error.problems, (problem) => Template.Problem.guards.UnknownChoice(problem) && problem.address),
-        ["4.ckpt_name"]
-      )
-    }).pipe(Effect.scoped)
-  )
+    )
 
-  it.effect("describes its templates with the headers it sends with every call", () =>
+    test.effect("with the whole error for a workflow deleted since", () =>
+      Effect.gen(function* () {
+        const { callTool } = yield* connect(TemplateTools.layer([{ name: "run", source: saved }]))
+        yield* (yield* ComfyClient.ComfyClient)("DeleteWorkflow", { path: saved.path })
+        const result = yield* callTool({ name: "run", arguments: {} })
+        assert.deepInclude(yield* errorOf(result), { _tag: "WorkflowNotFound", path: "txt2img.json" })
+      })
+    )
+  })
+})
+
+describe("the pictures of a run", () => {
+  const png = { bytes: FakeComfy.imageBytes, name: "fox.png" }
+  const huge = { bytes: Bytes.concat([FakeComfy.imageBytes, new Uint8Array(8 * 1024 * 1024)]), name: "huge.png" }
+  const svg = { bytes: new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>'), name: "fox.svg" }
+
+  it.effect.each<
+    readonly [
+      what: string,
+      saved: ReadonlyArray<{ readonly bytes: Uint8Array; readonly name: string; readonly type?: "temp" }>,
+      options: { readonly includeImages?: boolean },
+      given: number
+    ]
+  >([
+    ["come with its last event", [png], {}, 1],
+    ["are four at most", Array.replicate(png, 5), {}, 4],
+    ["leave out a preview", [{ ...png, type: "temp" }], {}, 0],
+    ["leave out one too large for a model", [huge, png], {}, 1],
+    ["leave out a kind that models do not take", [svg, png], {}, 1],
+    ["stay out when the server says so", [png], { includeImages: false }, 0]
+  ])("%s", ([_what, saves, options, given]) =>
     Effect.gen(function* () {
-      // A client of a host over HTTP that sends no token of its own: the host
-      // reads a token sent with each call from a small enough request. Over
-      // WebSocket it wants the token on the connection.
-      const connection = yield* ComfyConnection.ComfyConnection
-      const host = yield* Layer.build(
-        hostThrough(Layer.succeed(ComfyConnection.ComfyConnection, connection), { protocol: "http" })
-      )
-      const url = String.replace(yield* FakeComfy.hostUrl.pipe(Effect.provide(host)), /^ws/, "http")
-      const Tokenless = ComfyClient.layerRemoteHttp({ url })
-      const headers = Effect.succeed({ authorization: `Bearer ${Redacted.value(FakeComfy.token)}` })
-      const session = yield* McpTest.makeClient(
-        TemplateTools.layer([draw], { headers }).pipe(Layer.provide(Tokenless)),
-        { protocols: [McpProtocol.v2025_11_25] }
-      )
-      const { tools } = yield* session.listTools()
-      assert.deepStrictEqual(
-        Array.map(tools, (tool) => tool.name),
-        ["draw"]
-      )
-      const result = yield* session.callTool({ name: "draw", arguments: { prompt: "a fox" } })
-      assert.notStrictEqual(result.isError, true)
-    }).pipe(Effect.scoped)
-  )
-
-  it.effect("returns a declared error as an error result carrying the whole error", () =>
-    Effect.gen(function* () {
-      const saved = ComfySchema.TemplateSource.cases.Saved.make({ path: ComfySchema.WorkflowPath.make("txt2img.json") })
-      const session = yield* connect([{ name: "saved", source: saved }], [])
-      // Deleted in the editor while the MCP server runs.
-      yield* (yield* ComfyClient.ComfyClient)("DeleteWorkflow", { path: ComfySchema.WorkflowPath.make("txt2img.json") })
-      const result = yield* session.callTool({ name: "saved", arguments: {} })
-      assert.isTrue(result.isError)
-      const error = yield* parseWorkflowNotFound(yield* textOf(result))
-      assert.strictEqual(error.path, "txt2img.json")
-    }).pipe(Effect.scoped)
-  )
-
-  it.effect("emits no `not` schema for an empty Combo and accepts a string", () =>
-    Effect.gen(function* () {
-      const classes = yield* Ref.make<Readonly<Record<string, unknown>>>({
-        EmptyFolder: {
-          name: "EmptyFolder",
-          display_name: "Empty Folder",
-          input: { required: {}, optional: { model: ["COMBO", { options: [] }] } },
-          output: ["IMAGE"]
-        }
+      const files = Array.map(saves, ({ bytes, name, type = "output" as const }, index) => {
+        const ref: ComfySchema.ImageRef = { filename: `${index}-${name}`, subfolder: "", type }
+        return { file: ref, bytes }
       })
-      const clientLayer = yield* clientWithClasses(classes)
-      const tool: TemplateTools.TemplateTool = {
-        name: "empty_combo",
-        source: ComfySchema.TemplateSource.cases.Inline.make({
-          workflow: {
-            "1": { class_type: "EmptyFolder", inputs: {} },
-            "9": { class_type: "SaveImage", inputs: { images: ["1", 0], filename_prefix: "ComfyUI" } }
-          }
-        }),
-        settings: { params: { model: { input: "1.model" } } }
-      }
-      const session = yield* McpTest.makeClient(TemplateTools.layer([tool]).pipe(Layer.provide(clientLayer)), {
-        protocols: [McpProtocol.v2025_11_25]
-      })
-      const { tools } = yield* session.listTools()
-      const schemaJson = yield* toJson(tools[0]?.inputSchema)
-      assert.isFalse(String.includes(schemaJson, '"not"'))
-      assert.deepStrictEqual(tools[0]?.inputSchema.properties, {
-        model: { anyOf: [{ type: "string" }, { type: "null" }] }
-      })
-      // Accepted by the tool's schema and handed off to RunTemplate.
-      const result = yield* session.callTool({ name: "empty_combo", arguments: { model: "fresh.safetensors" } })
-      assert.isTrue(result.isError)
-      const error = yield* parseTemplateInvalid(yield* textOf(result))
-      assert.deepStrictEqual(
-        Array.map(error.problems, (problem) => Template.Problem.guards.UnknownChoice(problem) && problem.address),
-        ["1.model"]
-      )
-    }).pipe(Effect.scoped)
-  )
-
-  it.effect("accepts an array of choices for a MultiCombo, including choices added after startup", () =>
-    Effect.gen(function* () {
-      const classes = yield* Ref.make<Readonly<Record<string, unknown>>>({
-        TagPicker: tagPicker(["red", "blue"])
-      })
-      const clientLayer = yield* clientWithClasses(classes)
-      const tool: TemplateTools.TemplateTool = {
-        name: "tagger",
-        source: ComfySchema.TemplateSource.cases.Inline.make({
-          workflow: {
-            "1": { class_type: "TagPicker", inputs: {} },
-            "9": { class_type: "SaveImage", inputs: { images: ["1", 0], filename_prefix: "ComfyUI" } }
-          }
-        }),
-        settings: { params: { tags: { input: "1.tags" } } }
-      }
-      const session = yield* McpTest.makeClient(TemplateTools.layer([tool]).pipe(Layer.provide(clientLayer)), {
-        protocols: [McpProtocol.v2025_11_25]
-      })
-      const { tools } = yield* session.listTools()
-      assert.isFalse(String.includes(yield* toJson(tools[0]?.inputSchema), '"not"'))
-
-      const initial = yield* session.callTool({ name: "tagger", arguments: { tags: ["red", "blue"] } })
-      assert.notStrictEqual(initial.isError, true)
-      assert.deepStrictEqual((yield* queuedInputs("1"))["tags"], { __value__: ["red", "blue"] })
-
-      // A choice added on the server after the MCP server started passes the
-      // tool's schema and succeeds once the server's cached definition expires.
-      yield* Ref.set(classes, { TagPicker: tagPicker(["red", "blue", "green"]) })
-      yield* TestClock.adjust("2 minutes")
-      const added = yield* session.callTool({ name: "tagger", arguments: { tags: ["red", "green"] } })
-      assert.notStrictEqual(added.isError, true)
-      assert.deepStrictEqual((yield* queuedInputs("1"))["tags"], { __value__: ["red", "green"] })
-    }).pipe(Effect.scoped)
-  )
-
-  it.effect("accepts numeric Combo choices and widened numbers", () =>
-    Effect.gen(function* () {
-      const classes = yield* Ref.make<Readonly<Record<string, unknown>>>({
-        BatchSize: {
-          name: "BatchSize",
-          display_name: "Batch Size",
-          input: { required: { size: [[1, 2, 4], { default: 1 }] }, optional: {} },
-          output: ["IMAGE"]
-        }
-      })
-      const clientLayer = yield* clientWithClasses(classes)
-      const tool: TemplateTools.TemplateTool = {
-        name: "batch",
-        source: ComfySchema.TemplateSource.cases.Inline.make({
-          workflow: {
-            "1": { class_type: "BatchSize", inputs: { size: 1 } },
-            "9": { class_type: "SaveImage", inputs: { images: ["1", 0], filename_prefix: "ComfyUI" } }
-          }
-        }),
-        settings: { params: { size: { input: "1.size" } } }
-      }
-      const session = yield* McpTest.makeClient(TemplateTools.layer([tool]).pipe(Layer.provide(clientLayer)), {
-        protocols: [McpProtocol.v2025_11_25]
-      })
-      const { tools } = yield* session.listTools()
-      assert.deepStrictEqual(tools[0]?.inputSchema.properties, {
-        size: {
-          anyOf: [{ type: "number", enum: [1, 2, 4] }, { type: "number" }, { type: "null" }]
-        }
-      })
-      const ok = yield* session.callTool({ name: "batch", arguments: { size: 2 } })
-      assert.notStrictEqual(ok.isError, true)
-      assert.strictEqual((yield* queuedInputs("1"))["size"], 2)
-
-      const unlisted = yield* session.callTool({ name: "batch", arguments: { size: 8 } })
-      assert.isTrue(unlisted.isError)
-      const error = yield* parseTemplateInvalid(yield* textOf(unlisted))
-      assert.deepStrictEqual(
-        Array.map(error.problems, (problem) => Template.Problem.guards.UnknownChoice(problem) && problem.address),
-        ["1.size"]
-      )
-    }).pipe(Effect.scoped)
-  )
-
-  it.effect("does not evaluate headers when no templates are given", () =>
-    Effect.gen(function* () {
-      const calls = yield* Ref.make(0)
-      const headers = Effect.as(
-        Ref.update(calls, (count) => count + 1),
-        {}
-      )
-      const session = yield* McpTest.makeClient(TemplateTools.layer([], { headers }), {
-        protocols: [McpProtocol.v2025_11_25]
-      })
-      const { tools } = yield* session.listTools()
-      assert.deepStrictEqual(tools, [])
-      assert.strictEqual(yield* Ref.get(calls), 0)
-    }).pipe(Effect.scoped)
-  )
-
-  it.effect("preserves call-time context when evaluating custom headers", () =>
-    Effect.gen(function* () {
-      const sawRequestContext = yield* Ref.make<ReadonlyArray<boolean>>([])
-      const headers = Effect.gen(function* () {
-        const request = yield* Effect.serviceOption(McpSchema.McpRequestContext)
-        yield* Ref.update(sawRequestContext, (all) => [...all, Option.isSome(request)])
-        return {}
-      })
-      const session = yield* McpTest.makeClient(TemplateTools.layer([draw], { headers }), {
-        protocols: [McpProtocol.v2025_11_25]
-      })
-      const result = yield* session.callTool({ name: "draw", arguments: { prompt: "a fox" } })
-      assert.notStrictEqual(result.isError, true)
-      // Once during layer build (no request context), once during the tool call (with request context).
-      assert.deepStrictEqual(yield* Ref.get(sawRequestContext), [false, true])
-    }).pipe(Effect.scoped)
-  )
-
-  it.effect("attaches only the kinds of picture that model providers take", () =>
-    Effect.gen(function* () {
-      const file: ComfySchema.ImageRef = { filename: "drawing.svg", subfolder: "", type: "output" }
-      const drawing = { file, bytes: new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>') }
       const comfy = FakeComfy.layerClientWith({
         onPrompt: () =>
           Effect.succeed(
             FakeComfy.Outcome.cases.Succeed.make({
-              outputs: { "9": { images: [file, FakeComfy.outputImage] } },
-              files: [drawing]
+              outputs: { "9": { images: Array.map(files, (made) => made.file) } },
+              files
             })
           )
       })
-      // Fresh, or `Env`'s fake, built already, answers in its place.
-      const session = yield* McpTest.makeClient(TemplateTools.layer([draw]).pipe(Layer.provide(Layer.fresh(comfy))), {
-        protocols: [McpProtocol.v2025_11_25]
-      })
-      const { content } = yield* session.callTool({ name: "draw", arguments: { prompt: "a fox" } })
-      assert.deepStrictEqual(
-        Array.map(
-          Array.filter(content, (block) => block.type === "image"),
-          ({ mimeType }) => mimeType
-        ),
-        ["image/png"]
+      const { callTool } = yield* connect(
+        TemplateTools.layer([{ name: "run", source: Inline.make({ workflow: Samples.txt2img }) }], options).pipe(
+          Layer.provide(comfy)
+        )
       )
-    }).pipe(Effect.scoped)
-  )
-
-  it.effect("attaches saved output images as MCP ImageContent blocks alongside structuredContent by default", () =>
-    Effect.gen(function* () {
-      const session = yield* connect([draw], [])
-      const result = yield* session.callTool({ name: "draw", arguments: { prompt: "a fox" } })
-      assert.notStrictEqual(result.isError, true)
-      assert.isDefined(result.structuredContent)
-      const imageBlocks = Array.filter(result.content, (block) => block.type === "image")
-      assert.strictEqual(imageBlocks.length, 1)
-      const [img] = imageBlocks
-      if (img?.type === "image") {
-        assert.strictEqual(img.mimeType, "image/png")
-        assert.isTrue(Bytes.Equivalence(img.data, FakeComfy.imageBytes))
-      }
-
-      const withoutImages = yield* McpTest.makeClient(TemplateTools.layer([draw], { includeImages: false }), {
-        protocols: [McpProtocol.v2025_11_25]
-      })
-      const plain = yield* withoutImages.callTool({ name: "draw", arguments: { prompt: "a fox" } })
+      const result = yield* callTool({ name: "run", arguments: {} })
       assert.deepStrictEqual(
-        Array.filter(plain.content, (block) => block.type === "image"),
-        []
+        Array.map(picturesOf(result), ({ data, mimeType }) => [mimeType, data]),
+        Array.take(Array.replicate(["image/png", FakeComfy.imageBytes], 4), given)
       )
-    }).pipe(Effect.scoped)
+      // The same answer as text, for a client that does not read `structuredContent`.
+      const [first] = result.content
+      assert.deepStrictEqual(
+        yield* parseJson(first?.type === "text" ? first.text : ""),
+        yield* Schema.decodeUnknownEffect(Schema.Json)(result.structuredContent)
+      )
+    })
   )
+})
 
-  it.effect(
-    "accepts inline base64 uploads on upload-capable inputs and forwards them through RunTemplate.uploads",
-    () =>
+describe("the headers of the server", () => {
+  layer(over(FakeComfyNode))((test) => {
+    test.effect("open a host that wants a token in each call, to describe the templates and to run them", () =>
       Effect.gen(function* () {
-        const upscaleTool: TemplateTools.TemplateTool = {
-          name: "upscale_img",
-          source: ComfySchema.TemplateSource.cases.Inline.make({ workflow: Samples.upscale }),
-          settings: { params: { image: { input: "1.image" } } }
-        }
-        const session = yield* connect([upscaleTool], [])
-        const { tools } = yield* session.listTools()
-        assert.strictEqual(tools[0]?.name, "upscale_img")
-        assert.include(yield* toJson(tools[0]?.inputSchema.properties), '"filename"')
-        assert.include(yield* toJson(tools[0]?.inputSchema.properties), '"bytes"')
+        const host = yield* openHost({ protocol: "http" })
+        const tokenless = Layer.succeed(ComfyClient.ComfyClient, yield* host.client())
+        const { callTool } = yield* connect(
+          TemplateTools.layer([{ name: "run", source: saved }], {
+            headers: Effect.succeed(bearer(FakeComfy.token))
+          }).pipe(Layer.provide(tokenless))
+        )
+        const result = yield* callTool({ name: "run", arguments: { prompt: "a fox" } })
+        assert.isNotTrue(result.isError, textOf(result))
+      })
+    )
 
-        const base64 = yield* Schema.encodeEffect(Schema.toCodecJson(Schema.Uint8Array))(FakeComfy.imageBytes)
-        const result = yield* session.callTool({
-          name: "upscale_img",
-          arguments: { image: { filename: "inline-cat.png", bytes: base64 } }
+    test.effect.each<
+      readonly [
+        what: string,
+        templates: ReadonlyArray<TemplateTools.TemplateTool>,
+        asked: ReadonlyArray<"at the start" | "in a call">
+      ]
+    >([
+      [
+        "at the start and in each call, whose request they can read",
+        [{ name: "run", source: saved }],
+        ["at the start", "in a call"]
+      ],
+      ["never without a template", [], []]
+    ])("are asked for %s", ([_what, templates, asked]) =>
+      Effect.gen(function* () {
+        const seen = yield* Ref.make<ReadonlyArray<string>>([])
+        const headers = Effect.gen(function* () {
+          const request = yield* Effect.serviceOption(McpSchema.McpRequestContext)
+          yield* Ref.update(seen, (all) => [...all, Option.isSome(request) ? "in a call" : "at the start"])
+          return {}
         })
-        assert.notStrictEqual(result.isError, true)
-        assert.strictEqual((yield* queuedInputs("1"))["image"], "inline-cat.png")
-      }).pipe(Effect.scoped)
-  )
+        const { callTool, listTools } = yield* connect(TemplateTools.layer(templates, { headers }))
+        const { tools } = yield* listTools()
+        yield* Effect.forEach(tools, ({ name }) => callTool({ name, arguments: {} }))
+        assert.deepStrictEqual(yield* Ref.get(seen), asked)
+      })
+    )
+  })
 })

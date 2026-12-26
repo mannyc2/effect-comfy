@@ -554,7 +554,10 @@ and checks once more before it fails.
   Per-template tools are opt-in: a file becomes a tool only when someone names it. They are
   derived from `DescribeTemplate` when the server starts: a template with declared `params` shows
   those as the tool's inputs, one without shows every settable input, each typed and ranged as the
-  server's node definition says, and optional when it has a value. A choice input shows the
+  server's node definition says, and optional when it has a value. Claude's API refuses a tool with an
+  input whose name has a space or another character outside `[A-Za-z0-9_.-]`, or over 64 of them, so
+  the tool calls `Load Checkpoint.ckpt_name` `Load_Checkpoint.ckpt_name` and describes it by the
+  template's own name. A choice input shows the
   server's choices but takes any value of their type, since the files it lists change while the
   tool is served; the run checks it, against a list it reads again once ComfyUI restarts. Seeds
   the call leaves out are drawn anew, as the editor does after each run. The tools are passed to

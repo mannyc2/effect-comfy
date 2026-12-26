@@ -967,7 +967,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   with a `DefinitionError`. A payload that is a union of objects is taken as one object with the fields
   of them all, since a tool's input schema must be an object and some model providers refuse `anyOf`
   at its root; the payload's own schema then refuses fields that do not go together. An argument the tool does not
-  have is refused by its name (`Tool.Strict`), here and in `TemplateTools`. A success that isn't an object comes back as `{ value }` (a procedure
+  have is refused by its name (`Tool.Strict`), here and in `TemplateTools`. `TemplateTools` cleans the names of a
+  template's inputs (`internal/mcpTools.ts`), since Claude's API refuses a tool with a space in one. A success that isn't an object comes back as `{ value }` (a procedure
   without one returns no content), a unary `Uint8Array` procedure such as `GetImage` maps image
   bytes directly to an MCP `ImageContent` block, and a
   declared error comes back as an `isError` result carrying the encoded error

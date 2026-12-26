@@ -9,14 +9,6 @@ import { Headers, HttpServerRequest } from "effect/http"
 import { clashes } from "../../internal/erasedRpc.ts"
 
 /**
- * The parameters of a tool that takes `fields`. MCP requires a tool's input
- * schema to be an object, and a struct without fields is not one in JSON
- * Schema, so a tool that takes nothing takes `Tool.EmptyParams`.
- */
-export const parametersOf = <Fields extends Schema.Struct.Fields>(fields: Fields) =>
-  Record.isEmptyRecord(fields) ? Tool.EmptyParams : Schema.Struct(fields)
-
-/**
  * The tool name for a procedure tag or template name: each character other
  * than an ASCII letter or digit, `_` or `-` becomes one `_`. The `u` flag makes
  * a character outside the BMP (an emoji) one character, not two halves.
@@ -25,6 +17,46 @@ export const toolName = (name: string): string => String.replace(name, /[^A-Za-z
 
 /** The longest tool name MCP clients and model providers accept. */
 export const MAX_TOOL_NAME = 64
+
+/** Whether Claude's API takes a tool with an input of this name. */
+export const isInputName = Schema.is(Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_.-]{1,64}$/)))
+
+/**
+ * What a tool calls the inputs of these names, by those names. Claude's API
+ * refuses a tool with an input whose name is not 1 to 64 ASCII letters, digits,
+ * `_`, `.` or `-`, and Claude Code leaves such a tool out. A name it takes stays
+ * as it is. In any other, each run of other characters becomes one `_`; one too
+ * long keeps its end, which tells the inputs of a node apart; and one already
+ * taken gets a number.
+ */
+export const inputNames = (names: ReadonlyArray<string>): Record<string, string> => {
+  const taken = new Set(Array.filter(names, (name) => isInputName(name)))
+  return Record.fromEntries(
+    Array.map(names, (name) => {
+      if (isInputName(name)) {
+        return [name, name] as const
+      }
+      const clean = String.replace(name, /[^A-Za-z0-9_.-]+/gu, "_")
+      let given = String.takeRight(clean, 64)
+      for (let n = 2; taken.has(given) || String.isEmpty(given); n++) {
+        given = `${String.takeRight(clean, 64 - `_${n}`.length)}_${n}`
+      }
+      taken.add(given)
+      return [name, given] as const
+    })
+  )
+}
+
+/**
+ * The parameters of a tool that takes `fields`, which its callers give by their
+ * `inputNames`. MCP requires a tool's input schema to be an object, and a struct
+ * without fields is not one in JSON Schema, so a tool that takes nothing takes
+ * `Tool.EmptyParams`.
+ */
+export const parametersOf = <Fields extends Schema.Struct.Fields>(fields: Fields) =>
+  Record.isEmptyRecord(fields)
+    ? Tool.EmptyParams
+    : Schema.Struct(fields).pipe(Schema.encodeKeys(inputNames(Record.keys(fields))))
 
 /**
  * What a tool is named after: a procedure tag or a template name, and the
