@@ -523,12 +523,12 @@ describe("EditorWorkflow.fromApi", () => {
         Array.map([1, 2, 3], (id) => socketsOf(id)),
         [
           [
-            ["histogram", "HISTOGRAM", null],
-            ["curve", "CURVE", null]
+            ["curve", "CURVE", null],
+            ["histogram", "HISTOGRAM", null]
           ],
           [
-            ["histogram", "HISTOGRAM", null],
-            ["curve", "CURVE", 1]
+            ["curve", "CURVE", 1],
+            ["histogram", "HISTOGRAM", null]
           ],
           [["branch", "STRING", null]]
         ]
@@ -718,10 +718,10 @@ describe("EditorWorkflow.fromApi", () => {
         Array.map(condition.inputs ?? [], (input) => [input.name, input.widget !== undefined, input.link !== null]),
         [
           ["conditioning", false, true],
-          ["clip", false, false],
           ["task", true, false],
           ["task.samples", false, true],
-          ["task.strength", true, false]
+          ["task.strength", true, false],
+          ["clip", false, false]
         ]
       )
       assert.deepStrictEqual(condition.widgets_values, ["edit", 0.5])

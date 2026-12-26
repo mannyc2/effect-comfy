@@ -1197,11 +1197,15 @@ It needs `NodeSpec`s for every class in the file, and:
    node or a subgraph's input keeps its own widget's value.
 4. **Modes.** Drop muted nodes (mode 2); their consumers lose that input. Drop bypassed nodes
    (mode 4) and rewire each consumer to the bypassed node's input of the same slot if the types
-   match, else the first exact type match, else the first compatible one. Two editor-only classes
-   are read whatever their mode: a `PrimitiveNode` has pushed its value into its widgets before the
-   editor reads any link (`applyToGraph` runs on every virtual node), and KJNodes' `GetNode`
-   reports a bypassed one as active while the editor queues (`get mode` in its `setgetnodes.js`),
-   since it has no input to pass on.
+   match, else the first exact type match, else the first compatible one. The slots are those of the
+   node as the editor (1.61.13) opens it, every input of its class in order: an exported file leaves
+   out the widgets that nothing is linked to. If the input found is not linked, the consumer loses
+   its own. Behind it, the type to match is that input's; and for an input that reads the input of
+   the subgraph around, it is the type of the subgraph's. Two editor-only classes are read whatever
+   their mode: a `PrimitiveNode` has pushed its value into its widgets before the editor reads any
+   link (`applyToGraph` runs on every virtual node), and KJNodes' `GetNode` reports a bypassed one
+   as active while the editor queues (`get mode` in its `setgetnodes.js`), since it has no input to
+   pass on.
 5. **Subgraphs.** Expand instances recursively; inner node ids become the path joined with `:`
    (`"12:5"`). A subgraph input that feeds an inner widget, or the widget a nested instance shows,
    shows as a widget on the instance (`SubgraphNode._resolveInputWidget` promotes the first such
@@ -1249,8 +1253,8 @@ It needs `NodeSpec`s for every class in the file, and:
 
 Not supported in the first version, each reported by name:
 
-- legacy group nodes (`extra.groupNodes`): the editor converts them to subgraphs on load, so
-  opening and saving the workflow fixes it;
+- legacy group nodes (`workflow>name`): the editor converts them to subgraphs on load, so opening
+  and saving the workflow fixes it. A definition in `extra.groupNodes` that no node uses is fine;
 - values the editor computes at queue time: a `{a|b}` choice in a `dynamicPrompts` string, which
   it makes at random, `%date:…%` (the time) and `%Node.widget%` (another node's widget value)
   patterns in a save class's `filename_prefix`, Load3D's render of its 3D viewer, and
@@ -1433,11 +1437,12 @@ It writes widgets with the tables `toApi` reads them with, so the two cannot dri
    built without it. `widgets_values_named` is not written: the editor reads the
    list of a node without it by position.
 3. **Sockets and links.** A node has the sockets the editor gives a new node of its class
-   (`litegraphService.addInputs`), in its order: those of the inputs without a widget, an
-   Autogrow's copies among them, then each widget's, each followed by those of the inputs its
-   DynamicCombo option or DynamicGroup rows add, where `dynamicWidgets.ts` inserts them. An Autogrow
-   shows its copies up to the one after the last linked, or up to `min`, each labelled with its
-   name in the Autogrow (`image0`, `a`). A linked input's socket holds the link; a widget's socket
+   (`litegraphService.addInputs`), in its order, that of the class's inputs, each followed by those
+   that its DynamicCombo option or DynamicGroup rows add, where `dynamicWidgets.ts` inserts them.
+   An older one (1.59.6) puts those of the inputs without a widget first; each finds a saved socket
+   by its name, whatever the order. An
+   Autogrow shows its copies up to the one after the last linked, or up to `min`, each labelled with
+   its name in the Autogrow (`image0`, `a`). A linked input's socket holds the link; a widget's socket
    names its widget. Files the editor saved often lack the unlinked widgets' sockets (2 in the
    conversion above), and the editor reads both. Each link is in `links` as
    `[id, origin, originSlot, target, targetSlot, type]`, numbered in the order of the nodes and
