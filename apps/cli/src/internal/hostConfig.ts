@@ -145,8 +145,47 @@ export interface MultiServeOverrides extends BrowserFlags {
   readonly metrics: Option.Option<boolean>
   readonly capabilityFilter: Option.Option<boolean>
   readonly promptDirectory: Option.Option<string>
+  /** Where the host listens. */
+  readonly port: number
   readonly token: Redacted.Redacted
   readonly adminToken: Option.Option<Redacted.Redacted>
+}
+
+// Two hosts on one machine listen on ports of their own, and do not share what
+// they know: `gpu-0` can be another server to each.
+const stateDirectory = (port: number) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const dirs = yield* UserDirectories.UserDirectories
+      const path = yield* Path.Path
+      return KeyValueStore.layerFileSystem(path.join(yield* dirs.state("effect-comfy"), "prompt-directory", `${port}`))
+    })
+  ).pipe(Layer.provide(UserDirectories.layer))
+
+/** Keeps which backend has which prompt where `--prompt-directory` says: by default on disk, if it can. */
+const promptDirectoryLayer = (
+  where: string | undefined,
+  port: number
+): Layer.Layer<PromptDirectory.PromptDirectory, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> => {
+  if (where === "memory") {
+    return PromptDirectory.layerMemory()
+  }
+  const onDisk = PromptDirectory.layerKeyValueStore().pipe(
+    Layer.provide(where === undefined || where === "auto" ? stateDirectory(port) : KeyValueStore.layerFileSystem(where))
+  )
+  return where === undefined
+    ? Layer.catchTag(onDisk, "PlatformError", (error) =>
+        Layer.unwrap(
+          Effect.as(
+            Effect.logWarning(
+              "Which backend has which prompt is kept in memory, so a restart forgets it (--prompt-directory)",
+              error
+            ),
+            PromptDirectory.layerMemory()
+          )
+        )
+      )
+    : onDisk
 }
 
 const routerLayerOf = (strategy: RoutingStrategy): Layer.Layer<ComfyRouter.ComfyRouter> =>
@@ -251,7 +290,11 @@ export const buildMultiHostLayer = Effect.fnUntraced(function* (
   const clusterEnabled = Option.getOrElse(input.cluster, () => file?.cluster ?? true)
   const metricsEnabled = Option.getOrElse(input.metrics, () => file?.metrics ?? false)
   const capabilityFilterEnabled = Option.getOrElse(input.capabilityFilter, () => file?.capabilityFilter ?? false)
-  const promptDir = Option.getOrElse(input.promptDirectory, () => file?.promptDirectory)
+  // One backend has every prompt, so there is nothing to forget.
+  const promptDirectory = Option.getOrElse(
+    input.promptDirectory,
+    () => file?.promptDirectory ?? (merged.size > 1 ? undefined : "memory")
+  )
   const clusterOption: MultiHost.Options["cluster"] = {
     enabled: clusterEnabled,
     adminToken: Option.getOrUndefined(input.adminToken)
@@ -281,28 +324,6 @@ export const buildMultiHostLayer = Effect.fnUntraced(function* (
     ? backendsWithBreaker.pipe(Layer.provideMerge(HostObservability.layerMetrics))
     : backendsWithBreaker
 
-  const directoryLayer: Layer.Layer<
-    PromptDirectory.PromptDirectory,
-    PlatformError.PlatformError,
-    FileSystem.FileSystem | Path.Path
-  > =
-    promptDir === undefined
-      ? PromptDirectory.layerMemory()
-      : PromptDirectory.layerKeyValueStore().pipe(
-          Layer.provide(
-            promptDir === "auto"
-              ? Layer.unwrap(
-                  Effect.gen(function* () {
-                    const dirs = yield* UserDirectories.UserDirectories
-                    const path = yield* Path.Path
-                    const baseStateDir = yield* dirs.state("effect-comfy")
-                    return KeyValueStore.layerFileSystem(path.join(baseStateDir, "prompt-directory"))
-                  })
-                ).pipe(Layer.provide(UserDirectories.layer))
-              : KeyValueStore.layerFileSystem(promptDir)
-          )
-        )
-
   const coreHost = MultiHost.layer({
     token: input.token,
     storage,
@@ -321,5 +342,5 @@ export const buildMultiHostLayer = Effect.fnUntraced(function* (
     ? coreAndPrometheus.pipe(Layer.provide(ComfyRouter.layerCapabilityFilter({ base: baseRouter })))
     : coreAndPrometheus.pipe(Layer.provide(baseRouter))
 
-  return withRouter.pipe(Layer.provide([backendsLayer, directoryLayer]))
+  return withRouter.pipe(Layer.provide([backendsLayer, promptDirectoryLayer(promptDirectory, input.port)]))
 })

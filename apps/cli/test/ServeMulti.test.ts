@@ -1,16 +1,13 @@
-import { NodeServices, NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import {
   Array,
   Config,
-  ConfigProvider,
   Context,
   Effect,
   Exit,
   Fiber,
   FileSystem,
   Layer,
-  Logger,
   Option,
   Path,
   type Record,
@@ -19,66 +16,16 @@ import {
   String
 } from "effect"
 import { CliError } from "effect/cli"
-import { SecureRandom } from "effect/crypto"
-import { Cookies, FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
-import { TestClock, TestConsole } from "effect/testing"
-import { ComfyClient, ComfyConnection } from "effect-comfy"
+import { Cookies, HttpClient, HttpClientRequest } from "effect/http"
+import { TestClock } from "effect/testing"
+import { ComfyClient } from "effect-comfy"
 import { RpcCli } from "effect-comfy/cli"
 import { ClusterClient } from "effect-comfy/host"
 import { PoolSchema } from "effect-comfy/pool"
-import { FakeComfy } from "effect-comfy/testing"
-import * as Cli from "../src/Cli.ts"
-import * as Client from "../src/internal/client.ts"
 import { MissingHostUrl } from "../src/internal/config.ts"
 import { ReadonlyTemplates } from "../src/commands/mcp.ts"
 import { InvalidHostConfig } from "../src/internal/hostConfig.ts"
-import { ephemeralLoopbackServer, nodeServer } from "./nodeServer.ts"
-
-const BaseEnv = Layer.mergeAll(
-  FetchHttpClient.layer,
-  NodeSocket.layerWebSocketConstructor,
-  NodeServices.layer,
-  TestConsole.layer,
-  SecureRandom.layerWebCrypto,
-  Layer.succeed(Logger.LogToStderr, true)
-)
-
-const server = ({ host, maxPayload }: Cli.Address) => nodeServer({ host, maxPayload })
-
-const configured = Cli.run({
-  version: "0.0.0",
-  server,
-  client: Client.layerClient,
-  logClient: Client.layerLogClient,
-  connection: Client.layerConnection
-})
-
-const withConfig = (config: Record<string, string>) =>
-  Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown(config))
-
-const makeFakeBackend = Layer.build(
-  FakeComfy.layer.pipe(Layer.provide(ephemeralLoopbackServer()), Layer.provide(NodeSocket.layerWebSocketConstructor))
-).pipe(
-  Effect.map((ctx) => ({
-    fake: Context.get(ctx, FakeComfy.Fake),
-    connection: Context.get(ctx, ComfyConnection.ComfyConnection)
-  }))
-)
-
-const stdoutLines = Effect.map(TestConsole.logLines, (lines) => Array.map(lines, (line) => String.String(line)))
-const stderrLines = Effect.map(TestConsole.errorLines, (lines) => Array.map(lines, (line) => String.String(line)))
-
-const awaitRpcUrl = (fromIndex: number) =>
-  stderrLines.pipe(
-    Effect.flatMap((lines) =>
-      Effect.fromOption(
-        Array.findFirst(Array.drop(lines, fromIndex), (line) => String.startsWith(line, "comfy serve: RPC at "))
-      )
-    ),
-    Effect.map((line) => String.replace(line, "comfy serve: RPC at ", "")),
-    Effect.retry({ times: 200, schedule: Schedule.spaced("25 millis") }),
-    TestClock.withLive
-  )
+import { awaitRpcUrl, BaseEnv, configured, makeFakeBackend, stderrLines, stdoutLines, withConfig } from "./serving.ts"
 
 const decodeSnapshots = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.toCodecJson(Schema.Array(PoolSchema.BackendSnapshot)))

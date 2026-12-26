@@ -2,7 +2,7 @@
  * Bounded-concurrency fan-out and scatter-probe helpers for `MultiHost` and
  * `ClusterRpcs`.
  */
-import { Array, Effect, HashMap, HashSet, Match, Number, Option, Order, Ref, Result, Schema, Stream } from "effect"
+import { Array, Effect, Match, Number, Option, Order, Ref, Result, Schema, Stream } from "effect"
 import type { CircuitBreaker } from "effect/persistence"
 import type { Rpc } from "effect/rpc"
 import {
@@ -22,8 +22,7 @@ import {
   filesOf,
   type HistoryEntry,
   type ImageRef,
-  type ModelMetadata,
-  type PromptId
+  type ModelMetadata
 } from "../../ComfySchema.ts"
 import type { ImageRequest } from "../../internal/files.ts"
 import { isNotFound } from "../../internal/http.ts"
@@ -172,160 +171,6 @@ export const recordOutputs = (
     (entry) =>
       Effect.forEach(filesOf(entry.outputs), (ref) => directory.recordArtifact(ref, backendId), { discard: true }),
     { discard: true }
-  )
-
-const hasPromptInQueue = (
-  queue: {
-    readonly running: ReadonlyArray<{ readonly promptId: PromptId }>
-    readonly pending: ReadonlyArray<{ readonly promptId: PromptId }>
-  },
-  promptId: PromptId
-): boolean =>
-  Array.some(queue.running, (entry) => entry.promptId === promptId) ||
-  Array.some(queue.pending, (entry) => entry.promptId === promptId)
-
-/**
- * Finds which backend owns `promptId`: checks `PromptDirectory` first, then
- * falls back to a bounded scatter-probe of `/queue` and `/history/{promptId}`.
- *
- * Fails with `ComfyRequestError` or `NoAvailableBackend` when every probed
- * backend failed to answer (or had an open circuit) and none reported the prompt.
- */
-export const locatePrompt = Effect.fnUntraced(function* (
-  backends: BackendsService,
-  directory: DirectoryService,
-  promptId: PromptId,
-  breaker: MaybeBreaker
-): Effect.fn.Return<Option.Option<BackendId>, ComfyRequestError | NoAvailableBackend> {
-  const cached = yield* directory.get(promptId)
-  if (Option.isSome(cached) && (yield* backends.has(cached.value.backendId))) {
-    return Option.some(cached.value.backendId)
-  }
-
-  const ids = yield* backends.ids
-  if (!Array.isReadonlyArrayNonEmpty(ids)) {
-    return Option.none()
-  }
-
-  const probes = yield* Effect.forEach(
-    ids,
-    (id) =>
-      withCircuitBackend(backends, breaker, id, (handle) =>
-        Effect.gen(function* () {
-          const queue = yield* handle.procedures.GetQueue(undefined)
-          if (hasPromptInQueue(queue, promptId)) {
-            return Option.some({ id, history: Array.empty<HistoryEntry>() })
-          }
-          const history = yield* handle.procedures.GetHistory({ promptId })
-          return Array.isReadonlyArrayNonEmpty(history)
-            ? Option.some<{ readonly id: BackendId; readonly history: ReadonlyArray<HistoryEntry> }>({ id, history })
-            : Option.none()
-        })
-      ).pipe(Effect.result),
-    { concurrency: SCATTER_CONCURRENCY }
-  )
-
-  const [successes, errors] = Array.separate(probes)
-  const answered = Array.getSomes(successes)
-  const found = Array.findFirst(answered, (item) => item)
-  if (Option.isSome(found)) {
-    yield* directory.set(promptId, { backendId: found.value.id, uncertain: false })
-    yield* recordOutputs(directory, found.value.id, found.value.history)
-    return Option.some(found.value.id)
-  }
-
-  if (Array.isReadonlyArrayEmpty(answered) && Array.isReadonlyArrayNonEmpty(errors)) {
-    return yield* firstScatterFailure(errors)
-  }
-  return Option.none()
-})
-
-/**
- * Fetches `GetHistory({ promptId })` together with its owning `BackendId`,
- * checking `PromptDirectory` first and falling back to a bounded scatter-probe.
- */
-export const locateHistoryWithBackend = Effect.fnUntraced(function* (
-  backends: BackendsService,
-  directory: DirectoryService,
-  promptId: PromptId,
-  breaker: MaybeBreaker
-): Effect.fn.Return<
-  Option.Option<{ readonly backendId: BackendId; readonly entries: ReadonlyArray<HistoryEntry> }>,
-  ComfyRequestError | NoAvailableBackend
-> {
-  const cached = yield* directory.get(promptId)
-  let triedCached: Option.Option<BackendId> = Option.none()
-  let cachedAnswered = false
-  let cachedError: Option.Option<ProbeError> = Option.none()
-
-  if (Option.isSome(cached) && (yield* backends.has(cached.value.backendId))) {
-    triedCached = Option.some(cached.value.backendId)
-    const attempt = yield* withCircuitBackend(backends, breaker, cached.value.backendId, (handle) =>
-      handle.procedures.GetHistory({ promptId })
-    ).pipe(Effect.result)
-    if (Result.isSuccess(attempt) && Option.isSome(attempt.success)) {
-      cachedAnswered = true
-      const entries = attempt.success.value
-      if (Array.isReadonlyArrayNonEmpty(entries)) {
-        yield* recordOutputs(directory, cached.value.backendId, entries)
-        return Option.some({ backendId: cached.value.backendId, entries })
-      }
-      if (!cached.value.uncertain) {
-        return Option.none()
-      }
-    } else if (Result.isFailure(attempt)) {
-      if (!cached.value.uncertain) {
-        return yield* toScatterFailure(attempt.failure)
-      }
-      cachedError = Option.some(attempt.failure)
-    }
-  }
-
-  const ids = Array.filter(yield* backends.ids, (id) => !Option.exists(triedCached, (seen) => seen === id))
-  if (!Array.isReadonlyArrayNonEmpty(ids)) {
-    return !cachedAnswered && Option.isSome(cachedError) ? yield* toScatterFailure(cachedError.value) : Option.none()
-  }
-
-  const probes = yield* Effect.forEach(
-    ids,
-    (id) =>
-      withCircuitBackend(backends, breaker, id, (handle) =>
-        Effect.map(handle.procedures.GetHistory({ promptId }), (entries) => ({ id, entries }))
-      ).pipe(Effect.result),
-    { concurrency: SCATTER_CONCURRENCY }
-  )
-
-  const [successes, errors] = Array.separate(probes)
-  const answered = Array.getSomes(successes)
-  const hit = Array.findFirst(answered, (item) => Array.isReadonlyArrayNonEmpty(item.entries))
-  if (Option.isSome(hit)) {
-    yield* directory.set(promptId, { backendId: hit.value.id, uncertain: false })
-    yield* recordOutputs(directory, hit.value.id, hit.value.entries)
-    return Option.some({ backendId: hit.value.id, entries: hit.value.entries })
-  }
-
-  const allErrors = Option.isSome(cachedError) ? [cachedError.value, ...errors] : errors
-  if (!cachedAnswered && Array.isReadonlyArrayEmpty(answered) && Array.isReadonlyArrayNonEmpty(allErrors)) {
-    return yield* firstScatterFailure(allErrors)
-  }
-  return Option.none()
-})
-
-/**
- * Fetches `GetHistory({ promptId })` from the owning backend, falling back to
- * a bounded scatter-probe on a directory miss.
- */
-export const locateHistory = (
-  backends: BackendsService,
-  directory: DirectoryService,
-  promptId: PromptId,
-  breaker: MaybeBreaker
-): Effect.Effect<ReadonlyArray<HistoryEntry>, ComfyRequestError | NoAvailableBackend> =>
-  Effect.flatMap(locateHistoryWithBackend(backends, directory, promptId, breaker), (found) =>
-    Option.match(found, {
-      onNone: () => Effect.succeed(Array.empty<HistoryEntry>()),
-      onSome: ({ backendId, entries }) => Effect.as(nameBackends([backendId]), entries)
-    })
   )
 
 // The backends that have a file at `ref`: each is asked for its first bytes.
@@ -540,24 +385,25 @@ const streamUpload = (
 // metadata, then the folder without the file.
 const foundRank: Readonly<Record<ModelMetadataNotFound["missing"], number>> = { metadata: 0, file: 1, folder: 2 }
 
-// Asks every backend, at most `SCATTER_CONCURRENCY` at a time, up to the first
-// that has what `ask` looks for; `ask` succeeds with why a backend has it not.
-// When none has it, it fails with the request error or open circuit that kept
-// a backend from answering, if any (as `findImage` does), and otherwise with
-// the first of the misses by `missOrder`.
-const findFirst = Effect.fnUntraced(function* <A, Miss>(
+/** What a backend that was asked for it has. */
+export interface Found<A> {
+  readonly backendId: BackendId
+  readonly value: A
+}
+
+/**
+ * Asks the backends `ids`, at most `SCATTER_CONCURRENCY` at a time, up to the
+ * first that has what `ask` looks for; `ask` succeeds with why a backend has
+ * it not, and those misses are the answer when none has it. One that does not
+ * answer may have it, so unless another does, this fails with its request
+ * error or open circuit.
+ */
+export const search = Effect.fnUntraced(function* <A, Miss>(
   backends: BackendsService,
   breaker: MaybeBreaker,
-  ask: (handle: BackendHandle) => Effect.Effect<Result.Result<A, Miss>, ComfyRequestError>,
-  missOrder: Order.Order<Miss>
-): Effect.fn.Return<
-  { readonly backendId: BackendId; readonly value: A },
-  Miss | ComfyRequestError | NoAvailableBackend
-> {
-  const ids = yield* backends.ids
-  if (!Array.isReadonlyArrayNonEmpty(ids)) {
-    return yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
-  }
+  ids: ReadonlyArray<BackendId>,
+  ask: (handle: BackendHandle) => Effect.Effect<Result.Result<A, Miss>, ComfyRequestError>
+): Effect.fn.Return<Result.Result<Found<A>, ReadonlyArray<Miss>>, ComfyRequestError | NoAvailableBackend> {
   const probes = yield* Stream.fromIterable(ids).pipe(
     Stream.mapEffect(
       (id) =>
@@ -571,20 +417,30 @@ const findFirst = Effect.fnUntraced(function* <A, Miss>(
     ),
     Stream.runCollect
   )
-
   const [answered, errors] = Array.separate(probes)
   const [found, misses] = Array.separate(Array.getSomes(answered))
   if (Array.isReadonlyArrayNonEmpty(found)) {
-    return found[0]
+    return Result.succeed(found[0])
   }
-  if (Array.isReadonlyArrayNonEmpty(errors)) {
-    return yield* firstScatterFailure(errors)
+  return Array.isReadonlyArrayNonEmpty(errors) ? yield* firstScatterFailure(errors) : Result.fail(misses)
+})
+
+// `search` over the whole pool, which fails with the first of the misses by
+// `missOrder` when no backend has it.
+const findFirst = Effect.fnUntraced(function* <A, Miss>(
+  backends: BackendsService,
+  breaker: MaybeBreaker,
+  ask: (handle: BackendHandle) => Effect.Effect<Result.Result<A, Miss>, ComfyRequestError>,
+  missOrder: Order.Order<Miss>
+): Effect.fn.Return<Found<A>, Miss | ComfyRequestError | NoAvailableBackend> {
+  const found = yield* search(backends, breaker, yield* backends.ids, (handle) => ask(handle))
+  if (Result.isSuccess(found)) {
+    return found.success
   }
-  if (Array.isReadonlyArrayNonEmpty(misses)) {
-    return yield* Effect.fail(Array.min(misses, missOrder))
-  }
-  // Every backend left the pool while it was asked.
-  return yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
+  const misses = found.failure
+  return yield* Array.isReadonlyArrayNonEmpty(misses)
+    ? Effect.fail(Array.min(misses, missOrder))
+    : new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
 })
 
 /**
@@ -825,76 +681,3 @@ export const fanOutRead = <A, E>(
   run: (handle: BackendHandle) => Effect.Effect<A, E>,
   breaker: MaybeBreaker
 ) => Effect.tap(askAll(backends, run, breaker), (answers) => nameBackends(Array.map(answers, ({ id }) => id)))
-
-/**
- * Partitions `promptIds` by their recorded owner in `PromptDirectory`, sending
- * owned ids to their owning backend and broadcasting unindexed ids across all
- * registered backends (for idempotent delete/cancel operations where ComfyUI
- * skips unknown ids).
- */
-export const scatterByPromptIds = Effect.fnUntraced(function* (
-  backends: BackendsService,
-  directory: DirectoryService,
-  promptIds: ReadonlyArray<PromptId>,
-  run: (handle: BackendHandle, ids: ReadonlyArray<PromptId>) => Effect.Effect<void, ComfyRequestError>,
-  breaker: MaybeBreaker
-): Effect.fn.Return<void, ComfyRequestError | NoAvailableBackend> {
-  if (!Array.isReadonlyArrayNonEmpty(promptIds)) {
-    return undefined
-  }
-  let owned = HashMap.empty<BackendId, ReadonlyArray<PromptId>>()
-  const unindexed: Array<PromptId> = []
-
-  for (const promptId of promptIds) {
-    const owner = yield* directory.get(promptId)
-    if (Option.isSome(owner) && (yield* backends.has(owner.value.backendId))) {
-      const id = owner.value.backendId
-      const existing = Option.getOrElse(HashMap.get(owned, id), () => Array.empty<PromptId>())
-      owned = HashMap.set(owned, id, [...existing, promptId])
-    } else {
-      unindexed.push(promptId)
-    }
-  }
-
-  const ownedBackends = HashSet.fromIterable(HashMap.keys(owned))
-  let plan = owned
-  if (Array.isReadonlyArrayNonEmpty(unindexed)) {
-    const allIds = yield* backends.ids
-    if (!Array.isReadonlyArrayNonEmpty(allIds)) {
-      return yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
-    }
-    for (const id of allIds) {
-      const existing = Option.getOrElse(HashMap.get(plan, id), () => Array.empty<PromptId>())
-      plan = HashMap.set(plan, id, Array.dedupe([...existing, ...unindexed]))
-    }
-  }
-
-  const targets = Array.fromIterable(HashMap.entries(plan))
-  yield* nameBackends(Array.sort(HashMap.keys(plan), Order.String))
-  const results = yield* Effect.forEach(
-    targets,
-    ([id, ids]) =>
-      Effect.map(
-        withCircuitBackend(backends, breaker, id, (handle) => run(handle, ids)).pipe(Effect.result),
-        (result) => ({ isOwned: HashSet.has(ownedBackends, id), result })
-      ),
-    { concurrency: SCATTER_CONCURRENCY }
-  )
-
-  let anyAnswered = false
-  const nonOwnedErrors: Array<ProbeError> = []
-  for (const item of results) {
-    if (Result.isFailure(item.result)) {
-      if (item.isOwned) {
-        return yield* toScatterFailure(item.result.failure)
-      }
-      nonOwnedErrors.push(item.result.failure)
-    } else if (Option.isSome(item.result.success)) {
-      anyAnswered = true
-    }
-  }
-  if (!anyAnswered && Array.isReadonlyArrayNonEmpty(nonOwnedErrors)) {
-    return yield* firstScatterFailure(nonOwnedErrors)
-  }
-  return undefined
-})

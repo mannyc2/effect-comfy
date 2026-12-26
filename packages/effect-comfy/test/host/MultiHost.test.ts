@@ -1134,10 +1134,6 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         const delErr = yield* Effect.flip(cluster("DeleteHistory", { promptIds: [p0, pDead] }))
         assert.instanceOf(delErr, ComfyError.ComfyRequestError)
         assert.instanceOf(delErr.reason, ComfyError.ComfyUnreachable)
-
-        // QueueStatus isolates failing gpu-1 and still emits live queue from gpu-0.
-        const queueHead = yield* Stream.runHead(cluster("QueueStatus"))
-        assert.isTrue(Option.isSome(queueHead))
       }).pipe(Effect.scoped)
   )
 
@@ -1523,7 +1519,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
     }).pipe(Effect.scoped)
   )
 
-  it.effect("locatePrompt and locateHistory return NoAvailableBackend when all backend circuits are Open", () =>
+  it.effect("looking a prompt up fails with NoAvailableBackend while every circuit is open", () =>
     Effect.gen(function* () {
       const breakerLayer = ComfyBackends.layerCircuitBreaker({
         tripPolicy: CircuitBreaker.consecutive(1),

@@ -19,6 +19,11 @@
  * `PoolRouting.withBackend(image.backend)`. A name that could be several files
  * fails with `BackendRequired`.
  *
+ * A call about a prompt the pool has no record of asks every backend. While
+ * one of them does not answer and no other has the prompt, the call fails with
+ * that backend's error, since it may have it: "no such prompt" is what they
+ * all said.
+ *
  * @since 0.0.3
  */
 import { Context, Effect, Layer, Match } from "effect"
