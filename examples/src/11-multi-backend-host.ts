@@ -6,7 +6,12 @@
  *   GPU_0_URL=http://127.0.0.1:8188 \
  *   GPU_1_URL=http://127.0.0.1:8189 \
  *   bun run example examples/src/11-multi-backend-host.ts
+ *
+ * It listens on 127.0.0.1:8200. Without code, `comfy serve --backend gpu-0=...
+ * --backend gpu-1=...` does the same.
  */
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- the example picks Node's HTTP server, as an app would
+import { createServer } from "node:http"
 import { NodeHttpServer, NodeRuntime, NodeSocket } from "@effect/platform-node"
 import { Config, Console, Effect, Layer, type Redacted } from "effect"
 import { FetchHttpClient, HttpRouter, HttpServer } from "effect/http"
@@ -17,7 +22,7 @@ import type { ApiWorkflow } from "effect-comfy/workflow"
 
 /**
  * Builds the multi-backend host router:
- * - `ComfyBackends.layer`: isolated per-GPU pools with weights and tags
+ * - `ComfyBackends.layer`: isolated per-GPU pools with weights and tags, each GPU asked every 15 seconds how it is
  * - `ComfyBackends.layerCircuitBreaker()`: fast-fail on unhealthy GPUs
  * - `ComfyRouter.layerConsistentHash()`: keeps checkpoints warm on the same GPU
  * - `HostObservability.layerMetrics` + `layerPrometheus()`: `/metrics`
@@ -27,7 +32,7 @@ export const multiHostRoutes = (
   backends: Readonly<Record<string, ComfyBackends.BackendSpec>>,
   token: Redacted.Redacted
 ) => {
-  const pool = ComfyBackends.layer(backends, { healthCheckInterval: false }).pipe(
+  const pool = ComfyBackends.layer(backends).pipe(
     Layer.provideMerge(ComfyBackends.layerCircuitBreaker()),
     Layer.provideMerge(HostObservability.layerMetrics)
   )
@@ -83,10 +88,10 @@ export const program = Effect.gen(function* () {
           token
         ).pipe(Layer.provide([FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor]))
       ),
-      Layer.provide(NodeHttpServer.layerTest)
+      Layer.provide(NodeHttpServer.layer(createServer, { port: 8200, host: "127.0.0.1" }))
     )
   )
-}).pipe(Effect.catchTag("ConfigError", () => Console.error("Set COMFY_HOST_TOKEN to start the multi-backend host.")))
+})
 
 if (import.meta.main) {
   NodeRuntime.runMain(program)

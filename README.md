@@ -49,15 +49,19 @@ bun run comfy mcp                                # MCP tools over stdio
 bun run comfy mcp --readonly                     # read-only MCP tools only (no workflows or mutations)
 bun run comfy mcp portrait.json                  # plus a portrait tool taking its inputs
 COMFY_HOST_TOKEN=... bun run comfy serve         # RPC host on ws://127.0.0.1:8189/rpc
+COMFY_HOST_TOKEN=... bun run comfy serve --backend gpu-0=http://127.0.0.1:8188 --backend gpu-1=http://192.168.1.20:8188  # several as one
+bun run comfy backends list-backends             # how each of those is, asked of the host at COMFY_HOST_URL
 ```
 
 `COMFYUI_URL` (default `http://127.0.0.1:8188`) picks the ComfyUI server; behind a proxy that asks for a
 login, write it as `https://user:password@comfy.example.com`. `COMFYUI_USER` is the
 user whose saved workflows to read on a server started with `--multi-user`. With `COMFY_HOST_URL` and
-`COMFY_HOST_TOKEN` set, every command except `serve` goes through a `comfy serve` host instead.
+`COMFY_HOST_TOKEN` set, every command except `serve` goes through a `comfy serve` host instead, which can have
+[several ComfyUIs behind it](apps/cli/README.md#several-comfyuis-as-one).
 `--backend`, `--tags`, `--affinity` and `COMFY_BACKEND` pick one of the ComfyUIs behind such a host, so a
 command that has one of them without `COMFY_HOST_URL` stops. With `COMFY_HOST_ADMIN_TOKEN` set as well,
-`comfy serve` gives ComfyUI's log, which holds everyone's prompts, only to that token.
+`comfy serve` gives ComfyUI's log, which holds everyone's prompts, only to that token, and takes only from it
+the `comfy backends` commands that change something.
 `serve` needs `COMFY_HOST_TOKEN` too (for example `export COMFY_HOST_TOKEN=$(openssl rand -base64 32)`),
 and never prints it. It listens on 127.0.0.1 and bounds each WebSocket message to 32 MiB by default
 (`--max-payload` or `COMFY_HOST_MAX_PAYLOAD`, in bytes, at least 1); with `--listen 0.0.0.0` other

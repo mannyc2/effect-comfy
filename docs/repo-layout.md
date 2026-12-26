@@ -321,7 +321,7 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `packages/effect-comfy/test/mcp/`, `examples/src/08-mcp-server.ts` and its test, and
   `apps/cli/src/commands/mcp.ts`. Then drop the `./mcp` entry from the package's `exports`, the
   `Mcp.mcp(...)` subcommand, `Mcp.ReadonlyTemplates` and the `tools` list from `apps/cli/src/Cli.ts`,
-  the five `mcp` tests in `apps/cli/test/Cli.test.ts`, and the example's row in `examples/README.md`.
+  `apps/cli/test/mcp.test.ts`, and the example's row in `examples/README.md`.
   In `scripts/lint/plugin.test.ts`, drop `RpcMcp` and its `toolName` line from the case that reads
   the library's entry points.
 - **Drawing (`effect-comfy/draw`: `Backdrop`, `Card`, `Fonts`, `Frame`, `Layout`, `Look`, `Theme`, `WorkflowGeometry`, `WorkflowImage`, `WorkflowView`; `comfy draw`).**
@@ -355,7 +355,7 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `bridge/idle.py`, `on_demand/` and their tests. Then drop the `./local` entry from the package's
   `exports`, `dist/comfyui/**` from its `files` and `build:add-on` from its scripts; the check of the add-on
   in `scripts/check-dist.ts`; `Local.up`, `Local.down`, their errors in
-  `apps/cli/src/Cli.ts`; what starts one in `apps/cli/src/internal/client.ts`; their tests in `Cli.test.ts`;
+  `apps/cli/src/Cli.ts`; what starts one in `apps/cli/src/internal/client.ts`; their tests in `local.test.ts` and `commands.test.ts`;
   `ComfyClient.ifRunning`, `src/internal/ifRunning.ts` with what uses it, and `test/ifRunning.test.ts`; `comfyLocal` in the CLI's
   `internal/config.ts`; the `src/local/**` override and the `**/local/**` patterns in `.oxlintrc.json`; the
   idle parts of the add-on's `install.py` and `routes.py`; and the sections in the three READMEs. The
@@ -390,8 +390,7 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `apps/cli/src/commands/codegen.ts`, `apps/cli/src/commands/toTs.ts` and `examples/src/codegen.ts`
   (`apps/cli/src/internal/nodeClasses.ts` stays for `comfy draw`). Then drop the two export lines in
   `src/graph/index.ts`, the `codegen` and `to-ts` subcommands in `apps/cli/src/Cli.ts`,
-  their eight tests in `apps/cli/test/Cli.test.ts` (with `decodeNodes` and the helpers only the
-  `to-ts` ones use) and
+  `apps/cli/test/codegen.test.ts`, the `to-ts` tests in `apps/cli/test/convert.test.ts` and
   the codegen lines of the saved node list test there, the
   `NodeCodegen` property in `test/Properties.test.ts`, the generated module among the valid cases
   of `no-invisible-characters` in `scripts/lint/plugin.test.ts`, and the example's row in
@@ -411,7 +410,7 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `apps/cli/src/internal/gitIgnore.ts`. Then drop the two export lines in `src/graph/index.ts`, and in
   `Graph.ts` the types `NamesOf`, `NamesAt`, `Suggesting` and `TakesNaming`, whose uses become
   `TakesOf`, with the second parameter of `Values`; the `models` subcommand in `apps/cli/src/Cli.ts`, its
-  three tests and the `git` helper in `apps/cli/test/Cli.test.ts`; and "Model names" in
+  tests in `apps/cli/test/models.test.ts`; and "Model names" in
   `docs/workflows.md` with the paragraph in the package README.
 - **Node suggestions (`NodeSuggestions`, `SuggestNodes`, `bun run node-links:update`).** Delete
   `packages/effect-comfy/src/workflow/NodeSuggestions.ts`, `nodeLinks.ts` and `nodeRanking.ts` in
@@ -422,7 +421,7 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `commands` and `tools` of `apps/cli/src/Cli.ts`; `NodeSlotNotFound` from `ComfyError.ts`;
   `findSuggestions` and `nearestSlot` in `src/pool/internal/scatter.ts` with their handler in
   `dispatch.ts`; the tests that call it in `ComfyClient.test.ts`, `pool/Media.test.ts`,
-  `pool/PoolTrace.test.ts` and `apps/cli/test/Cli.test.ts`; the `node-links:update` script; and what
+  `pool/PoolTrace.test.ts` and `apps/cli/test/commands.test.ts`; the `node-links:update` script; and what
   names it in the READMEs, `docs/workflows.md`, `docs/architecture.md`, `docs/fixtures.md` and
   `docs/effect-audit.md`. `internal/linkTypes.ts` stays for `internal/validation.ts`, `widgetTypes` in
   `internal/editorInputs.ts` for `EditorWorkflow` and `NodeCodegen`, and what `NodeSpec` reads of a class is its own.
@@ -451,7 +450,8 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
 - **Multi-backend hosting (`effect-comfy/host`: `ClusterClient`, `ClusterRpcs`, `HostGuards`, `HostObservability`, `HostSchema`, `MultiHost`).**
   Delete `packages/effect-comfy/src/host/` and `packages/effect-comfy/test/host/`,
   `examples/src/11-multi-backend-host.ts` and its test, plus `apps/cli/src/commands/backends.ts`,
-  `apps/cli/src/internal/hostConfig.ts`, and `apps/cli/test/ServeMulti.test.ts`,
+  `apps/cli/src/internal/hostConfig.ts`, `apps/cli/test/serveBackends.test.ts` and
+  `apps/cli/test/ServePromptDirectory.test.ts`, with what `whichServer.test.ts` asks of `comfy backends`,
   then drop the `./host` entry from `packages/effect-comfy/package.json`, the `host/**` restriction
   and override from `.oxlintrc.json`, the example's row in `examples/README.md`, and the
   multi-backend host wiring in `apps/cli/src/Cli.ts`, `apps/cli/src/internal/client.ts` and
