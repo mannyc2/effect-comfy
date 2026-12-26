@@ -30,7 +30,9 @@
  *   the widgets the editor's extensions add: an upload button, a 3D view,
  *   a CustomCombo's options. Values saved past the widgets of one of
  *   ComfyUI's classes are skipped, as the editor skips them; for a custom
- *   node's class, only `null`s are. A node that also saved
+ *   node's class, only `null`s are. So is the value that editors before 1.16
+ *   saved for an input that its class makes a socket (`forceInput`). A number
+ *   or a switch saved as a text is read as one. A node that also saved
  *   `widgets_values_named` is read by name instead, and a widget it does not
  *   name starts at its default (`NamedValuesRestore` turns this off, for the
  *   editor of ComfyUI 0.46), as is one that saved an object keyed by name in
@@ -111,6 +113,7 @@ import * as ApiGraph from "../internal/apiGraph.ts"
 import { itemsOf } from "../internal/itemsOf.ts"
 import * as EditorInputs from "./internal/editorInputs.ts"
 import * as Format from "./internal/format.ts"
+import { restoredValue } from "./internal/restoredValue.ts"
 import * as NodeSpec from "./NodeSpec.ts"
 import * as Template from "./Template.ts"
 
@@ -2236,7 +2239,10 @@ const savedValue = (saved: Saved, index: number, name: string): Option.Option<un
 // The value the widget of input `slot`, at position `index`, starts at: the
 // one saved for it, or else its default.
 const valueAt = (saved: Saved, index: number, slot: NodeSpec.InputSlot): Option.Option<unknown> =>
-  Option.orElse(savedValue(saved, index, slot.name), () => widgetDefault(slot))
+  Option.orElse(
+    Option.map(savedValue(saved, index, slot.name), (value) => restoredValue(slot, value)),
+    () => widgetDefault(slot)
+  )
 
 // A widget the editor draws, in the order it saves their values: an input's
 // (`slot`), or, with a `name` alone, one that its extensions add after the
@@ -2416,6 +2422,29 @@ interface Read {
 
 const readAs = (spec: NodeSpec.NodeSpec, saved: Saved): Read => ({ saved, layout: widgetLayout(spec, saved) })
 
+// A mark for each value that a widget saves.
+const keptOf = ({ saves }: Drawn): ReadonlyArray<boolean> => Array.map(saves, () => true)
+
+// The values that a node of class `spec` saved by position, without the empty
+// places that editors before 1.16 kept among them for inputs which their class
+// makes sockets (`forceInput`). Their number tells: one for each such input and
+// each entry of the widgets (`migrateWidgetsValues` in litegraphUtil.ts,
+// ComfyUI_frontend 1.61.13). A class whose widgets depend on their values is
+// newer than those editors.
+const withoutForced = (spec: NodeSpec.NodeSpec, values: ReadonlyArray<unknown>): ReadonlyArray<unknown> => {
+  const drawn = drawnIn(spec)
+  const kept = [
+    ...Array.flatMap(spec.inputs, (slot) =>
+      slot.forceInput ? [false] : Array.flatMap(Array.fromOption(drawn(slot)), (widget) => keptOf(widget))
+    ),
+    ...Array.flatMap(addedWidgets(spec), ([, widget]) => keptOf(widget))
+  ]
+  const isNewer = Array.some(spec.inputs, (slot) =>
+    NodeSpec.InputSpec.isAnyOf(["DynamicCombo", "DynamicGroup"])(slot.spec)
+  )
+  return kept.length === values.length && !isNewer ? Array.filter(values, (_, index) => kept[index] === true) : values
+}
+
 // The editor assigns saved values to widgets by position, so a widget the
 // save has no value for, such as an input the class gained since, starts at
 // its default; and it skips saved values past its widgets, such as those of
@@ -2439,7 +2468,8 @@ const readWidgets = (
   }
   return Result.match(positional(node.widgets_values), {
     onFailure: (keyed) => Result.succeed(readAs(spec, Saved.ByName({ values: named ?? keyed }))),
-    onSuccess: (values) => {
+    onSuccess: (list) => {
+      const values = withoutForced(spec, list)
       const read = readAs(spec, Saved.ByPosition({ values }))
       const past = Array.drop(values, read.layout.entries.length)
       if (
@@ -3984,7 +4014,7 @@ const convertNode = (
           onNone: () => noSource,
           onSome: ([input, index]) => sourceOf(input, index, slotType(input, slot))
         }),
-        (given) => value(slot, given),
+        (given) => value(slot, restoredValue(slot, given)),
         () => fromWidget(slot)
       )
     )
@@ -4239,12 +4269,11 @@ const holdingValues = (
     ...after,
     widgets_values: Result.match(positional(placed), {
       onFailure: (keyed) => ({ ...keyed, ...values }),
-      onSuccess: (list) => {
+      onSuccess: (inFile) => {
+        const spec = classOf(node, reading)
+        const list = Option.isSome(spec) ? withoutForced(spec.value, inFile) : inFile
         const entries = Array.flatMap(
-          Option.match(classOf(node, reading), {
-            onNone: () => [],
-            onSome: (spec) => savedEntries(readAs(spec, Saved.ByPosition({ values: list })))
-          }),
+          Option.isSome(spec) ? savedEntries(readAs(spec.value, Saved.ByPosition({ values: list }))) : [],
           ([, own]) => own
         )
         // When the names count, the list is in their order: the class can have

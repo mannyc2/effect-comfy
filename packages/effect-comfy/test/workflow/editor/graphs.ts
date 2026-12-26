@@ -29,7 +29,10 @@ export interface Node {
   readonly inputs?: Readonly<Record<string, Socket>>
   /** The type of each output. */
   readonly outputs?: ReadonlyArray<string>
-  readonly values?: ReadonlyArray<unknown>
+  /** The values of its widgets: in their order, or by their names in an object, as some node packs save them. */
+  readonly values?: ReadonlyArray<unknown> | Readonly<Record<string, unknown>>
+  /** The values that it saved by name too. */
+  readonly named?: Readonly<Record<string, unknown>>
 }
 
 export const muted = 2
@@ -48,28 +51,32 @@ interface SavedLink {
 
 const saved = (nodes: Nodes, firstLink: number) => {
   const links: Array<SavedLink> = []
-  const written = Array.map(Record.toEntries(nodes), ([key, { inputs = {}, mode, outputs = [], type, values }]) => {
-    const target = Number(key)
-    return {
-      id: target,
-      type,
-      ...(mode === undefined ? {} : { mode }),
-      inputs: Array.map(Record.toEntries(inputs), ([name, input], targetSlot) => {
-        if (input.from !== undefined) {
-          const [origin, originSlot] = input.from
-          links.push({ id: firstLink + links.length, origin, originSlot, target, targetSlot, type: input.type })
-        }
-        return {
-          name,
-          type: input.type,
-          link: input.from === undefined ? null : firstLink + links.length - 1,
-          ...(input.widget === true ? { widget: { name } } : {})
-        }
-      }),
-      outputs: Array.map(outputs, (output) => ({ name: output, type: output })),
-      ...(values === undefined ? {} : { widgets_values: values })
+  const written = Array.map(
+    Record.toEntries(nodes),
+    ([key, { inputs = {}, mode, named, outputs = [], type, values }]) => {
+      const target = Number(key)
+      return {
+        id: target,
+        type,
+        ...(mode === undefined ? {} : { mode }),
+        inputs: Array.map(Record.toEntries(inputs), ([name, input], targetSlot) => {
+          if (input.from !== undefined) {
+            const [origin, originSlot] = input.from
+            links.push({ id: firstLink + links.length, origin, originSlot, target, targetSlot, type: input.type })
+          }
+          return {
+            name,
+            type: input.type,
+            link: input.from === undefined ? null : firstLink + links.length - 1,
+            ...(input.widget === true ? { widget: { name } } : {})
+          }
+        }),
+        outputs: Array.map(outputs, (output) => ({ name: output, type: output })),
+        ...(values === undefined ? {} : { widgets_values: values }),
+        ...(named === undefined ? {} : { widgets_values_named: named })
+      }
     }
-  })
+  )
   return { nodes: written, links }
 }
 
@@ -128,13 +135,22 @@ export const samples = Schema.decodeUnknownEffect(NodeSpec.ObjectInfo)(objectInf
   Effect.orDie
 )
 
-/** A class with these inputs, as `/object_info` declares them, and these outputs. */
+/**
+ * A class with these inputs, as `/object_info` declares them, and these outputs. It is a node
+ * pack's when `python_module` is `custom_nodes.*`: ComfyUI's own have their widgets from the editor alone.
+ */
 export const classOf = (
   classType: string,
   required: Readonly<Record<string, unknown>>,
-  output: ReadonlyArray<string> = []
+  output: ReadonlyArray<string> = [],
+  python_module?: string
 ) =>
-  Schema.decodeEffect(NodeSpec.NodeDefinition)({ name: classType, output, input: { required } }).pipe(
+  Schema.decodeEffect(NodeSpec.NodeDefinition)({
+    name: classType,
+    output,
+    input: { required },
+    ...(python_module === undefined ? {} : { python_module })
+  }).pipe(
     Effect.map((definition) => NodeSpec.fromDefinition(classType, definition)),
     Effect.orDie
   )

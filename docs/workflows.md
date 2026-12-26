@@ -1170,6 +1170,11 @@ It needs `NodeSpec`s for every class in the file, and:
    index and options. Like the editor, the converter skips saved values past the widgets of one of
    ComfyUI's classes, such as those of widgets an older editor drew; for a custom node's class it
    skips only `null`s, since its script can add widgets that hold values before others.
+   Editors before 1.16 saved a value for an input with `forceInput` too, in its place. The converter
+   leaves those out when there are as many values as such inputs and widgets together, as the
+   editor does (`migrateWidgetsValues`); a class with a DynamicCombo or a DynamicGroup is newer than
+   they are. A text saved for a number or a switch becomes one (`"20"`, `"false"`), as the editor
+   makes it when it opens the file (`restoredWidgetValue.ts`): ComfyUI would take `"false"` for true.
    A value that such a script's widget saved by name is sent under that name, as the editor sends
    it, though the class does not declare it: the rows of a LoRA list (`lora_1`), the settings of a
    video format (`crf`). Which of them the class reads, only ComfyUI knows, and it ignores the
