@@ -782,16 +782,20 @@ export const makeHandlers = (
     )
 
   // Backends that share a disk name an upload apart themselves.
-  const storeUpload = <E>(id: BackendId, uploading: Uploading, upload: SendUpload<E>): Effect.Effect<ImageRef, E> =>
+  const storeUpload = <U extends Uploading, E>(
+    id: BackendId,
+    uploading: U,
+    upload: SendUpload<U, E>
+  ): Effect.Effect<ImageRef, E> =>
     options.storage === "local"
       ? uploader.store(id, uploading, upload)
-      : Effect.tap(upload(uploading.filename), (uploaded) => directory.recordArtifact(uploaded, id))
+      : Effect.tap(upload(uploading), (uploaded) => directory.recordArtifact(uploaded, id))
 
   const storeImage = (handle: BackendHandle, uploading: Rpc.Payload<typeof ComfyRpcs.UploadImage>) =>
-    storeUpload(handle.id, uploading, (filename) => handle.procedures.UploadImage({ ...uploading, filename }))
+    storeUpload(handle.id, uploading, (named) => handle.procedures.UploadImage(named))
 
   const storeMask = (handle: BackendHandle, uploading: Rpc.Payload<typeof ComfyRpcs.UploadMask>) =>
-    storeUpload(handle.id, uploading, (filename) => handle.procedures.UploadMask({ ...uploading, filename }))
+    storeUpload(handle.id, uploading, (named) => handle.procedures.UploadMask(named))
 
   const holderOfOriginal = Effect.fnUntraced(function* (original: ImageRef) {
     if (original.type !== "input" || original.backend !== undefined) {

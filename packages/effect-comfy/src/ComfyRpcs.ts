@@ -601,6 +601,10 @@ export const GetImageStream = Rpc.make("GetImageStream", {
 /**
  * `POST /api/upload/image`.
  *
+ * A folder in `filename` (`masks/cat.png`) is taken as one in `subfolder`, and
+ * the answer has it there (since 0.0.12). ComfyUI itself keeps it in the name,
+ * under which `GetImage` does not find the file.
+ *
  * @since 0.0.0
  * @category rpcs
  */
