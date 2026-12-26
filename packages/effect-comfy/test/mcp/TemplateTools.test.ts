@@ -17,7 +17,8 @@ import { bearer, openHost } from "../hosts.ts"
 import { load, node, save } from "../templates.ts"
 import { connect, errorOf, picturesOf, textOf } from "./session.ts"
 
-const { Inline, Saved } = ComfySchema.TemplateSource.cases
+const { Gallery, Inline, Saved } = ComfySchema.TemplateSource.cases
+const gallery = (name: string) => ComfySchema.GalleryName.make(name)
 const saved = Saved.make({ path: ComfySchema.WorkflowPath.make("txt2img.json") })
 
 type Arguments = Readonly<Record<string, unknown>>
@@ -101,12 +102,6 @@ describe("the names of the tools", () => {
     >([
       ["a reserved name that is empty", ["fox"], ["GetQueue", ""], ["a reserved tool name is empty"]],
       [
-        "a template without a name",
-        [""],
-        ["GetQueue"],
-        ["the template saved:txt2img.json has an empty name, and its tool is named after it"]
-      ],
-      [
         "a template with another tool's name",
         ["Get.Queue"],
         ["Get_Queue"],
@@ -121,6 +116,30 @@ describe("the names of the tools", () => {
       })
     )
 
+    test.effect("say which template has none, by its source", () =>
+      Effect.gen(function* () {
+        const sources = [
+          saved,
+          Gallery.make({ name: gallery("flux") }),
+          Gallery.make({ module: gallery("my-nodes"), name: gallery("flux") }),
+          Inline.make({ workflow: {} })
+        ]
+        const templates = Array.map(sources, (source) => ({ name: "", source }))
+        const error = yield* Effect.flip(connect(TemplateTools.layer(templates)))
+        assert.deepStrictEqual(
+          error,
+          new RpcMcp.DefinitionError({
+            problems: [
+              "the template saved:txt2img.json has an empty name, and its tool is named after it",
+              "the template gallery:flux has an empty name, and its tool is named after it",
+              "the template gallery:my-nodes/flux has an empty name, and its tool is named after it",
+              "the template given inline has an empty name, and its tool is named after it"
+            ]
+          })
+        )
+      })
+    )
+
     test.effect("are the templates', beside a description from the settings or one that says what the tool does", () =>
       Effect.gen(function* () {
         const plain = Inline.make({ workflow: Samples.txt2img })
@@ -131,12 +150,18 @@ describe("the names of the tools", () => {
           ])
         )).listTools()
         assert.deepStrictEqual(
-          Array.map(tools, ({ annotations, description, name }) => [name, description, annotations?.readOnlyHint]),
+          Array.map(tools, ({ annotations, description, name }) => [
+            name,
+            description,
+            annotations?.readOnlyHint,
+            annotations?.destructiveHint
+          ]),
           [
-            ["a_fox", FakeComfy.savedSettings.description, false],
+            ["a_fox", FakeComfy.savedSettings.description, false, false],
             [
               "plain",
               'Runs the ComfyUI workflow "plain" and returns its last event, with the output images when it succeeds.',
+              false,
               false
             ]
           ]
@@ -170,6 +195,16 @@ describe("the inputs of a tool", () => {
     test.effect.each<readonly [what: string, input: string, schema: Arguments, required?: "required"]>([
       ["a text without a value", "1.subject", { type: "string" }, "required"],
       ["a number in a range", "1.steps", nullable({ type: "integer", minimum: 1, maximum: 100 })],
+      [
+        "a choice of texts and numbers",
+        "1.size",
+        nullable(
+          { type: "string", enum: ["auto"] },
+          { type: "number", enum: [512] },
+          { type: "string" },
+          { type: "number" }
+        )
+      ],
       ["a choice of numbers", "1.count", nullable({ type: "number", enum: [1, 2, 4] }, { type: "number" })],
       ["a list ComfyUI has nothing in", "1.model", nullable({ type: "string" })],
       ["several of a list", "1.tags", nullable(...color, { type: "array", items: { anyOf: color } })],
@@ -411,6 +446,7 @@ describe("the pictures of a run", () => {
         )
       )
       const result = yield* callTool({ name: "run", arguments: {} })
+      assert.lengthOf(result.content, 1 + given)
       assert.deepStrictEqual(
         Array.map(picturesOf(result), ({ data, mimeType }) => [mimeType, data]),
         Array.take(Array.replicate(["image/png", FakeComfy.imageBytes], 4), given)
@@ -427,18 +463,21 @@ describe("the pictures of a run", () => {
 
 describe("the headers of the server", () => {
   layer(over(FakeComfyNode))((test) => {
-    test.effect("open a host that wants a token in each call, to describe the templates and to run them", () =>
-      Effect.gen(function* () {
-        const host = yield* openHost({ protocol: "http" })
-        const tokenless = Layer.succeed(ComfyClient.ComfyClient, yield* host.client())
-        const { callTool } = yield* connect(
-          TemplateTools.layer([{ name: "run", source: saved }], {
-            headers: Effect.succeed(bearer(FakeComfy.token))
-          }).pipe(Layer.provide(tokenless))
-        )
-        const result = yield* callTool({ name: "run", arguments: { prompt: "a fox" } })
-        assert.isNotTrue(result.isError, textOf(result))
-      })
+    test.effect(
+      "open a host that wants a token in each call, to describe the templates, run them and fetch their pictures",
+      () =>
+        Effect.gen(function* () {
+          const host = yield* openHost({ protocol: "http" })
+          const tokenless = Layer.succeed(ComfyClient.ComfyClient, yield* host.client({}))
+          const { callTool } = yield* connect(
+            TemplateTools.layer([{ name: "run", source: saved }], {
+              headers: Effect.succeed(bearer(FakeComfy.token))
+            }).pipe(Layer.provide(tokenless))
+          )
+          const result = yield* callTool({ name: "run", arguments: { prompt: "a fox" } })
+          assert.isNotTrue(result.isError, textOf(result))
+          assert.lengthOf(picturesOf(result), 1)
+        })
     )
 
     test.effect.each<

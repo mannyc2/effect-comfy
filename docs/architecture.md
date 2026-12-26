@@ -1074,13 +1074,16 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `fakeTypeScript.ts` at the other end; what is written for the fake's workflows; and a ComfyUI that changes, that is
   not there or that does not answer. `contentMapperStart.test.ts` starts the program itself, and
   `liveTypesInTypeScript.test.ts` compiles a project with TypeScript 7.1.
-- `test/ComfyRpcs.test.ts`, `test/RpcGuards.test.ts`, `test/cli/RpcCli.test.ts`,
-  `test/mcp/RpcMcp.test.ts`: against the fake ComfyUI, the in-process client, a caller's prompt id
+- `test/ComfyRpcs.test.ts`, `test/RpcGuards.test.ts`, `test/cli/RpcCli.test.ts`:
+  against the fake ComfyUI, the in-process client, a caller's prompt id
   and the `PromptId` check; both retry cases (queued before the connection failed: one POST; lost
   in transit: a second POST with the same id); the bearer token check in-process and through the
-  CLI's and MCP's `headers`; `HideDefects`; the CLI's flags, `--json`, declared errors, `expose`
-  and reserved flags; the MCP tools (listing, hints, results, cleaned names, clashes); and a
-  streaming procedure through both.
+  CLI's `headers`; `HideDefects`; the CLI's flags, `--json`, declared errors, `expose`
+  and reserved flags; and a streaming procedure.
+- `test/mcp/`: `RpcMcp.test.ts` has a small group with a payload and an answer of each shape;
+  `ComfyTools.test.ts` has ComfyUI's own procedures as tools (which only read, files as base64, the
+  targets of `Interrupt`); `TemplateTools.test.ts` has workflows as tools: their inputs, what a call
+  queues, and what it answers; `internal/mcpTools.test.ts` has the names and the headers.
 - `test/internal/prompts.test.ts`: queueing against a model of ComfyUI over generated lost
   requests, lost answers, busy answers and prompts finishing between calls, with the caller
   retrying: each prompt id is queued at most once. `test/Answers.test.ts`: each way a request

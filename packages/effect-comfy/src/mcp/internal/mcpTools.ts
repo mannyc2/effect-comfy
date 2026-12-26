@@ -3,7 +3,7 @@
  * and how a streaming tool reports. `RpcMcp` uses it for procedures and
  * `TemplateTools` for templates, so both behave the same to an agent.
  */
-import { Array, Effect, Option, Predicate, Record, Result, Schema, Stream, String } from "effect"
+import { Array, Context, Effect, Option, Predicate, Record, Result, Schema, Stream, String } from "effect"
 import { McpSchema, type McpServer, Tool } from "effect/ai"
 import { Headers, HttpServerRequest } from "effect/http"
 import { clashes } from "../../internal/erasedRpc.ts"
@@ -92,8 +92,8 @@ export const toolNameProblems = (names: ReadonlyArray<Named>): ReadonlyArray<str
   ]
 }
 
-/** The `authorization` header of the MCP request, when it came over HTTP. */
-export const requestHeaders: Effect.Effect<Headers.Input> = Effect.map(
+// The `authorization` header of the MCP request, when it came over HTTP.
+const requestHeaders: Effect.Effect<Headers.Input> = Effect.map(
   Effect.serviceOption(HttpServerRequest.HttpServerRequest),
   (request) =>
     Option.match(
@@ -104,6 +104,20 @@ export const requestHeaders: Effect.Effect<Headers.Input> = Effect.map(
       }
     )
 )
+
+/**
+ * What gives the headers of each call: `headers`, with the services it needs
+ * from where the tools are made and those of the call itself, or, without it,
+ * the `authorization` header of the MCP request when that came over HTTP.
+ */
+export const callHeaders = <R = never>(
+  headers: Effect.Effect<Headers.Input, never, R> | undefined
+): Effect.Effect<Effect.Effect<Headers.Input>, never, R> =>
+  headers === undefined
+    ? Effect.succeed(requestHeaders)
+    : Effect.map(Effect.context<R>(), (made) =>
+        Effect.updateContext(headers, (call: Context.Context<never>) => Context.merge(made, call))
+      )
 
 /** What a streaming tool returns: how many elements arrived and the last one. */
 export const streamSummary = <S extends Schema.Top>(element: S) =>

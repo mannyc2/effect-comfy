@@ -46,7 +46,7 @@
  *
  * @since 0.0.0
  */
-import { Array, Context, Effect, Layer, Predicate, Record, Result, Schema, SchemaAST, type Scope, Stream } from "effect"
+import { Array, Effect, Layer, Predicate, Record, Result, Schema, SchemaAST, type Scope, Stream } from "effect"
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai"
 import type { Headers } from "effect/http"
 import { type Rpc, RpcClient, type RpcGroup } from "effect/rpc"
@@ -64,7 +64,7 @@ import {
   procedures
 } from "../internal/erasedRpc.ts"
 import { isImageMimeType, mimeTypeOf } from "../internal/media.ts"
-import { requestHeaders, streamSummary, summarize, toolName, toolNameProblems } from "./internal/mcpTools.ts"
+import { callHeaders, streamSummary, summarize, toolName, toolNameProblems } from "./internal/mcpTools.ts"
 
 export {
   /**
@@ -109,18 +109,20 @@ const isBinaryAst = (ast: SchemaAST.AST): boolean => {
   return Predicate.isObject(rep) && Predicate.hasProperty(rep, "id") && rep.id === "effect/schema/Uint8Array"
 }
 
-const binaryContent = (value: unknown): McpSchema.CallToolResult["content"] => {
-  if (!Predicate.isUint8Array(value)) {
+// What a tool that answers with bytes, which `toTool` wraps as `{ value }`, shows of them.
+const binaryContent = (answer: unknown): McpSchema.CallToolResult["content"] => {
+  if (!Predicate.hasProperty(answer, "value") || !Predicate.isUint8Array(answer.value)) {
     return []
   }
+  const { value } = answer
   const mimeType = mimeTypeOf(value)
   return isImageMimeType(mimeType)
     ? [McpSchema.ImageContent.make({ type: "image", data: value, mimeType })]
     : [McpSchema.TextContent.make({ type: "text", text: `Binary payload (${value.length} bytes, ${mimeType})` })]
 }
 
-const wrapsValue = (procedure: Procedure) =>
-  !procedure.stream && !isObjectAst(procedure.success.ast) && !hasNoValue(procedure.success.ast)
+// Whether a procedure that is not a stream answers with something else than an object.
+const wrapsValue = ({ success }: Procedure) => !isObjectAst(success.ast) && !hasNoValue(success.ast)
 
 // MCP takes a tool's arguments as one object. The JSON Schema of an object
 // without fields (`Schema.Struct({})` takes any value but null) is not one, so
@@ -176,32 +178,19 @@ const toTool = (procedure: Procedure) =>
 // schema, and the client's own (`E`).
 type Handler<E> = (params: unknown) => Effect.Effect<unknown, E, McpSchema.McpRequestContext>
 
-// The payload to send for a tool's arguments: none, the arguments themselves,
-// or, for an object without fields, its payload decoded from `{}`, which is a
-// `Schema.Class` instance where the payload is one.
-const payloadFor = (procedure: Procedure): ((params: unknown) => Effect.Effect<unknown>) => {
-  if (takesArguments(procedure)) {
-    return (params) => Effect.succeed(params)
-  }
-  if (Input.$is("None")(procedure.input)) {
-    return () => Effect.undefined
-  }
-  const empty = Effect.orDie(Schema.decodeEffect(Schema.toCodecJson(procedure.payload))({}))
-  return () => empty
-}
-
 const handlerFor = <E>(
   call: Call<E>,
   procedure: Procedure,
   server: McpServer.McpServer["Service"],
   headers: Effect.Effect<Headers.Input>
 ): Handler<E> => {
-  const payloadOf = payloadFor(procedure)
+  // A tool without inputs is given `{}`, which a procedure without a payload does not take.
+  const payloadOf = (params: unknown) => (Input.$is("None")(procedure.input) ? undefined : params)
   if (!procedure.stream) {
     const wrap = wrapsValue(procedure)
     return (params) =>
-      Effect.flatMap(Effect.zip(headers, payloadOf(params)), ([sent, payload]) => {
-        const result = call(procedure.tag, payload)
+      Effect.flatMap(headers, (sent) => {
+        const result = call(procedure.tag, payloadOf(params))
         if (Stream.isStream(result)) {
           return Effect.die("expected a unary procedure")
         }
@@ -211,20 +200,9 @@ const handlerFor = <E>(
   }
   const encodeElement = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.toCodecJson(procedure.success)))
   return (params) =>
-    Effect.flatMap(Effect.zip(headers, payloadOf(params)), ([sent, payload]) =>
-      summarize(server, callStream(call, procedure.tag, payload, sent), (element) => encodeElement(element))
+    Effect.flatMap(headers, (sent) =>
+      summarize(server, callStream(call, procedure.tag, payloadOf(params), sent), (element) => encodeElement(element))
     )
-}
-
-const binaryMapperFor = (
-  procedure: Procedure
-): ((success: unknown) => McpSchema.CallToolResult["content"]) | undefined => {
-  if (procedure.stream || !isBinaryAst(procedure.success.ast)) {
-    return undefined
-  }
-  const wrap = wrapsValue(procedure)
-  return (raw) =>
-    binaryContent(wrap && Predicate.isObject(raw) && Predicate.hasProperty(raw, "value") ? raw.value : raw)
 }
 
 /**
@@ -270,26 +248,15 @@ export const layer = <Rpcs extends Rpc.Any, E, R, RH = never>(
       if (Array.isArrayNonEmpty(problems)) {
         return yield* new DefinitionError({ problems })
       }
-      const headersContext = yield* Effect.context<RH>()
-      const headers: Effect.Effect<Headers.Input> =
-        options.headers === undefined
-          ? requestHeaders
-          : Effect.updateContext(options.headers, (current) => Context.merge(headersContext, current))
+      const headers = yield* callHeaders(options.headers)
       const call = erase(yield* options.client)
       const server = yield* McpServer.McpServer
       const toolkit = Toolkit.make(...Array.map(selected, (procedure) => toTool(procedure)))
       const handlers: Record<string, Handler<CallError<Rpcs> | E>> = Record.fromEntries(
         Array.map(selected, (procedure) => [toolName(procedure.tag), handlerFor(call, procedure, server, headers)])
       )
-      const mappedContent = Record.fromEntries(
-        Array.filterMap(selected, (procedure) => {
-          const mapper = binaryMapperFor(procedure)
-          return mapper === undefined ? Result.failVoid : Result.succeed([toolName(procedure.tag), mapper] as const)
-        })
-      )
-      return McpServer.toolkit(
-        toolkit,
-        Record.isEmptyRecord(mappedContent) ? undefined : { content: mappedContent }
-      ).pipe(Layer.provide(toolkit.toLayer(handlers)))
+      const binary = Array.filter(selected, ({ stream, success }) => !stream && isBinaryAst(success.ast))
+      const content = Record.fromEntries(Array.map(binary, ({ tag }) => [toolName(tag), binaryContent] as const))
+      return McpServer.toolkit(toolkit, { content }).pipe(Layer.provide(toolkit.toLayer(handlers)))
     })
   )

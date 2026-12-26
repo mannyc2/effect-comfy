@@ -40,7 +40,7 @@
  *
  * @since 0.0.0
  */
-import { Array, Context, Effect, Layer, Option, Predicate, Record, Result, Schema } from "effect"
+import { Array, Effect, Layer, Option, Predicate, Record, Result, Schema } from "effect"
 import { McpSchema, McpServer, Prompt as AiPrompt, Tool, Toolkit } from "effect/ai"
 import type { Headers } from "effect/http"
 import { Rpc, RpcClient } from "effect/rpc"
@@ -54,9 +54,9 @@ import type * as EditorWorkflow from "../workflow/EditorWorkflow.ts"
 import * as NodeSpec from "../workflow/NodeSpec.ts"
 import type * as Template from "../workflow/Template.ts"
 import {
+  callHeaders,
   isInputName,
   parametersOf,
-  requestHeaders,
   streamSummary,
   summarize,
   toolName,
@@ -135,7 +135,7 @@ const makeRunHandler = (
         source: template.source,
         settings: template.settings,
         params,
-        ...(Record.isEmptyRecord(uploads) ? {} : { uploads }),
+        uploads,
         randomizeSeeds: true,
         extraData: template.extraData
       }),
@@ -144,15 +144,13 @@ const makeRunHandler = (
     const summary = yield* summarize(server, stream, (event) => encodeEvent(event))
     if (includeImages) {
       const images = yield* fetchOutputImages(comfy, summary, sent)
-      if (Array.isReadonlyArrayNonEmpty(images)) {
-        const text = yield* Effect.orDie(encodeSummary(summary))
-        yield* context.modelOutput([
-          AiPrompt.makePart("text", { text }),
-          ...Array.map(images, ({ data, filename, mimeType }) =>
-            AiPrompt.makePart("file", { data, mediaType: mimeType, fileName: filename })
-          )
-        ])
-      }
+      const text = yield* Effect.orDie(encodeSummary(summary))
+      yield* context.modelOutput([
+        AiPrompt.makePart("text", { text }),
+        ...Array.map(images, ({ data, filename, mimeType }) =>
+          AiPrompt.makePart("file", { data, mediaType: mimeType, fileName: filename })
+        )
+      ])
     }
     return summary
   })
@@ -349,11 +347,7 @@ export const layer = <RH = never>(
       }
       const comfy = yield* ComfyClient
       const server = yield* McpServer.McpServer
-      const headersContext = yield* Effect.context<RH>()
-      const headers: Effect.Effect<Headers.Input> =
-        options?.headers === undefined
-          ? requestHeaders
-          : Effect.updateContext(options.headers, (current) => Context.merge(headersContext, current))
+      const headers = yield* callHeaders(options?.headers)
       const includeImages = options?.includeImages ?? true
       // Describing a template is a call too: RPC middleware that checks a
       // token on each call refuses it without the headers.
