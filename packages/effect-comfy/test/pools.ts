@@ -2,17 +2,20 @@
  * A pool of fake ComfyUIs, over a network that a test cuts and restores for
  * each of them.
  */
-import { NodeHttpClient } from "@effect/platform-node"
+import { NodeHttpClient, NodeSocket } from "@effect/platform-node"
 import { Array, Context, Effect, Layer, MutableRef, Option, Record, Ref, Stream } from "effect"
-import { HttpClient } from "effect/http"
+import { FetchHttpClient, HttpClient } from "effect/http"
 import { Socket } from "effect/socket"
-import { ClusterClient } from "../src/host/index.ts"
+import { ClusterClient, HostObservability } from "../src/host/index.ts"
 import { ComfyConnection } from "../src/index.ts"
 import { ComfyBackends, ComfyPool, ComfyRouter, PoolHooks, PoolSchema } from "../src/pool/index.ts"
 import { internalsOf } from "../src/pool/internal/backendInternals.ts"
 import { FakeComfy } from "../src/testing/index.ts"
 import { nodeHttpServer } from "./FakeComfyNode.ts"
 import { type Network, refusedSocket, routed, up } from "./network.ts"
+
+/** What `openPool` and the clients of a host need of the platform. */
+export const Platform = Layer.merge(FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor)
 
 export const gpu0 = PoolSchema.BackendId.make("gpu-0")
 export const gpu1 = PoolSchema.BackendId.make("gpu-1")
@@ -30,8 +33,16 @@ export interface PoolSetup extends ComfyBackends.PoolOptions {
   /** With a circuit breaker, set so. */
   readonly breaker?: ComfyBackends.CircuitBreakerOptions
   readonly storage?: PoolSchema.StorageMode
+  /** Whose saved workflows its clients read and write. */
+  readonly userdataBackend?: PoolSchema.BackendId | "shared"
   /** With a router that ranks the backends so, whatever they do. */
   readonly order?: ReadonlyArray<PoolSchema.BackendId>
+  /** With this client of Node's, rather than undici's. */
+  readonly http?: Layer.Layer<HttpClient.HttpClient>
+  /** Counts what it does in the program's metrics. */
+  readonly metrics?: boolean
+  /** With this router, unless `order` is given. */
+  readonly router?: Layer.Layer<ComfyRouter.ComfyRouter, never, ComfyBackends.ComfyBackends>
 }
 
 const routerInOrder = (order: ReadonlyArray<PoolSchema.BackendId>) =>
@@ -73,12 +84,21 @@ export const queueOf = ({ queuePending, queueRunning }: PoolSchema.BackendSnapsh
  */
 export const openPool = Effect.fnUntraced(function* (
   gpus: ReadonlyArray<Gpu>,
-  { breaker, order, storage, ...options }: PoolSetup = {}
+  {
+    breaker,
+    http: client = NodeHttpClient.layerUndici,
+    metrics = false,
+    order,
+    router,
+    storage,
+    userdataBackend,
+    ...options
+  }: PoolSetup = {}
 ) {
   const webSocket = yield* Socket.WebSocketConstructor
   const servers = yield* Effect.forEach(gpus, ({ fake }) => openFake(fake))
   // Closed before the servers are: they wait for a request that was given up half way.
-  const http = Context.get(yield* Layer.build(NodeHttpClient.layerUndici), HttpClient.HttpClient)
+  const http = Context.get(yield* Layer.build(client), HttpClient.HttpClient)
   const networks = MutableRef.make<Readonly<Record<string, Network>>>({})
   const networkOf = (url: string) => Option.getOrElse(Record.get(MutableRef.get(networks), new URL(url).host), () => up)
   const specs = Array.zipWith(gpus, servers, ({ connection, fake: _fake, ...spec }, { baseUrl }) => ({
@@ -91,7 +111,8 @@ export const openPool = Effect.fnUntraced(function* (
   // Another pool of the same ComfyUIs, as when a program starts again.
   const start = Effect.gen(function* () {
     const context = yield* Layer.build(
-      Layer.merge(ComfyPool.layerClient({ storage }), ClusterClient.layerControl).pipe(
+      Layer.merge(ComfyPool.layerClient({ storage, userdataBackend }), ClusterClient.layerControl).pipe(
+        Layer.provideMerge(order === undefined ? (router ?? Layer.empty) : routerInOrder(order)),
         Layer.provideMerge(
           ComfyBackends.layerDynamic(
             Record.fromEntries(Array.map(specs, (spec, index) => [`gpu-${index}`, spec] as const)),
@@ -99,8 +120,8 @@ export const openPool = Effect.fnUntraced(function* (
           )
         ),
         Layer.provideMerge(breaker === undefined ? Layer.empty : ComfyBackends.layerCircuitBreaker(breaker)),
-        Layer.provide(order === undefined ? Layer.empty : routerInOrder(order)),
-        Layer.provide(
+        Layer.provideMerge(metrics ? HostObservability.layerMetrics : Layer.empty),
+        Layer.provideMerge(
           Layer.succeed(
             PoolHooks.PoolHooks,
             PoolHooks.PoolHooks.of({

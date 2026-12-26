@@ -1,12 +1,11 @@
-import { NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import { Array, Cause, Context, Duration, Effect, Exit, Fiber, Latch, Layer, Schema, type Scope, Stream } from "effect"
-import { FetchHttpClient } from "effect/http"
+import { CircuitBreaker } from "effect/persistence"
 import { ComfyConnection, type ComfyError, ComfySchema } from "../../src/index.ts"
 import { ComfyBackends, PoolError, PoolSchema } from "../../src/pool/index.ts"
-import { gpu0, gpu1, nameOf, openFake, openPool } from "../pools.ts"
-
-const Platform = Layer.merge(FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor)
+import { down, up } from "../network.ts"
+import { gpu0, gpu1, nameOf, openFake, openPool, Platform } from "../pools.ts"
+import { workflow } from "../runs.ts"
 
 const connection = { baseUrl: new URL("http://127.0.0.1:8188") }
 
@@ -80,7 +79,7 @@ layer(Platform)("ComfyBackends", (test) => {
 
   test.effect("knows its own backends alone", () =>
     Effect.gen(function* () {
-      const { backends } = yield* openPool([{}])
+      const { backends, dynamic } = yield* openPool([{}])
       const nope = PoolSchema.BackendId.make("nope")
       const calls: ReadonlyArray<
         Effect.Effect<
@@ -97,7 +96,9 @@ layer(Platform)("ComfyBackends", (test) => {
         backends.probe(nope),
         backends.invalidate(nope),
         backends.resetCircuit(nope),
-        backends.refreshCapabilities(nope)
+        backends.refreshCapabilities(nope),
+        dynamic.update(nope, { connection }),
+        dynamic.deregister(nope)
       ]
       const refused = yield* Effect.forEach(calls, (call) => Effect.flip(Effect.asVoid(call)))
       assert.deepStrictEqual(
@@ -152,6 +153,50 @@ layer(Platform)("ComfyBackends", (test) => {
       yield* backends.undrain(gpu0)
       assert.notStrictEqual(nameOf((yield* backends.snapshot(gpu0)).health), "Draining")
       assert.notStrictEqual((yield* backends.get(gpu0)).connection.clientId, before.clientId)
+    })
+  )
+
+  test.effect("lets what runs on a backend finish, though it has left the pool", () =>
+    Effect.gen(function* () {
+      const { dynamic, fakes, pool, until } = yield* openPool([{}])
+      const run = yield* Effect.forkScoped(Stream.runCollect(pool("Run", { workflow: workflow("Busy") })))
+      yield* until(gpu0, ({ queueRunning }) => queueRunning === 1)
+      yield* dynamic.deregister(gpu0)
+      yield* Effect.forEach(fakes, ({ release }) => release)
+      assert.isTrue(Array.some(yield* Fiber.join(run), (event) => ComfySchema.RunEvent.guards.Succeeded(event)))
+    })
+  )
+
+  test.effect("keeps what it knows of a backend while its server stays the same, and of a new one nothing", () =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([{ maxQueueDepth: 2, tags: ["big"] }], {
+        breaker: { tripPolicy: CircuitBreaker.consecutive(1), openDuration: "1 hour" }
+      })
+      const { backends, dynamic, reach } = opened
+      const [spec] = opened.specs
+      assert.isDefined(spec)
+      const known = Effect.map(backends.snapshot(gpu0), ({ circuit, health, maxQueueDepth, tags, weight }) => ({
+        circuit,
+        health: nameOf(health),
+        maxQueueDepth,
+        tags,
+        weight
+      }))
+      yield* backends.probe(gpu0)
+      const { connection: server } = spec
+      yield* dynamic.update(gpu0, { connection: server, weight: 3, tags: ["fast"] })
+      const tags = [PoolSchema.BackendTag.make("fast")]
+      const changed = { circuit: "Closed", health: "Healthy", maxQueueDepth: undefined, tags, weight: 3 } as const
+      assert.deepStrictEqual(yield* known, changed)
+
+      yield* reach(gpu0, down)
+      yield* backends.probe(gpu0)
+      assert.deepStrictEqual(yield* known, { ...changed, circuit: "Open", health: "Unhealthy" })
+      yield* dynamic.deregister(gpu0)
+      yield* dynamic.register(gpu0, { connection: server })
+      yield* reach(gpu0, up)
+      yield* backends.probe(gpu0)
+      assert.deepStrictEqual(yield* known, { ...changed, tags: [], weight: 1 })
     })
   )
 

@@ -9,7 +9,8 @@ import { ComfyClient, ComfyError } from "../src/index.ts"
 import { PoolRouting } from "../src/pool/index.ts"
 import { FakeComfy } from "../src/testing/index.ts"
 import { FakeComfyNode } from "./FakeComfyNode.ts"
-import { bearer, openHost, openMultiHost } from "./hosts.ts"
+import { bearer, openHost, openPoolHost } from "./hosts.ts"
+import { openPool } from "./pools.ts"
 
 const protocols = ["websocket", "http"] as const
 
@@ -39,14 +40,18 @@ layer(FakeComfyNode, { buildPerTest: true })("A call with a login of its own", (
 layer(FakeComfyNode, { buildPerTest: true })("A call for a named backend", (test) => {
   test.effect.each(protocols)("reaches it, whichever its client names for the others, over %s", (protocol) =>
     Effect.gen(function* () {
-      const host = yield* openMultiHost({ protocol })
-      const comfy = yield* host.client({ token: FakeComfy.token, headers: { [PoolRouting.backendHeader]: "a" } })
+      const pool = yield* openPool([{ fake: { features: { name: "a" } } }, { fake: { features: { name: "b" } } }])
+      const host = yield* openPoolHost(pool, { protocol })
+      const comfy = yield* host.poolClient({
+        token: FakeComfy.token,
+        headers: { [PoolRouting.backendHeader]: "gpu-0" }
+      })
       const features = comfy("GetFeatures")
       assert.deepStrictEqual(
         [
           yield* features,
-          yield* features.pipe(PoolRouting.withBackend("a")),
-          yield* features.pipe(PoolRouting.withBackend("b"))
+          yield* features.pipe(PoolRouting.withBackend("gpu-0")),
+          yield* features.pipe(PoolRouting.withBackend("gpu-1"))
         ],
         [{ name: "a" }, { name: "a" }, { name: "b" }]
       )
@@ -56,7 +61,7 @@ layer(FakeComfyNode, { buildPerTest: true })("A call for a named backend", (test
   test.effect.each(protocols)("does nothing at a host of a single ComfyUI, over %s", (protocol) =>
     Effect.gen(function* () {
       const host = yield* openHost({ protocol })
-      for (const comfy of [yield* host.client(), yield* host.clusterClient()]) {
+      for (const comfy of [yield* host.client(), yield* host.poolClient()]) {
         const refused = yield* Effect.flip(comfy("ClearQueue").pipe(PoolRouting.withBackend("gpu-2")))
         assert.instanceOf(refused, ComfyError.ComfyRequestError)
         assert.strictEqual(refused.status, 404)

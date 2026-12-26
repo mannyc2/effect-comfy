@@ -453,14 +453,16 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `apps/cli/src/internal/hostConfig.ts`, `apps/cli/test/serveBackends.test.ts` and
   `apps/cli/test/ServePromptDirectory.test.ts`, with what `whichServer.test.ts` asks of `comfy backends`,
   then drop the `./host` entry from `packages/effect-comfy/package.json`, the `host/**` restriction
-  and override from `.oxlintrc.json`, the example's row in `examples/README.md`, and the
-  multi-backend host wiring in `apps/cli/src/Cli.ts`, `apps/cli/src/internal/client.ts` and
+  and override from `.oxlintrc.json`, the example's row in `examples/README.md`, what
+  `test/hosts.ts`, `test/pools.ts` and the tests beside them ask of a host of several (the type
+  check names each), and the multi-backend host wiring in `apps/cli/src/Cli.ts`, `apps/cli/src/internal/client.ts` and
   `apps/cli/src/commands/serve.ts`.
   In-process pooling (`effect-comfy/pool`) and single-backend `ComfyHost` stay untouched.
 - **In-process multi-backend pooling (`effect-comfy/pool`: `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PoolAffinity`, `PoolError`, `PoolHooks`, `PoolLifecycle`, `PoolRouting`, `PoolSchema`, `PromptDirectory`).**
   Remove `effect-comfy/host` above first, then delete `packages/effect-comfy/src/pool/`,
   `packages/effect-comfy/test/pool/` and `packages/effect-comfy/test/recorded/PoolAffinity.test.ts`, and the pool case
-  at the end of `packages/effect-comfy/test/ComfyUploads.test.ts`, drop the `./pool` entry from
+  at the end of `packages/effect-comfy/test/ComfyUploads.test.ts`, with `test/pools.ts` and what the tests beside it
+  ask of a pool, drop the `./pool` entry from
   `packages/effect-comfy/package.json`, the `pool/**` restriction and override from
   `.oxlintrc.json`, the `PoolSchema` line in `scripts/lint/plugin.test.ts`, and the routing-flag /
   backend config parsing in `apps/cli/src/Cli.ts`, `apps/cli/src/commands/serve.ts`, and

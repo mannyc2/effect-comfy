@@ -1,13 +1,9 @@
-import { NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Effect, Layer, type Scope } from "effect"
-import { FetchHttpClient } from "effect/http"
+import { Effect, type Scope } from "effect"
 import { CircuitBreaker } from "effect/persistence"
 import { PoolError, PoolRouting } from "../../src/pool/index.ts"
 import { down } from "../network.ts"
-import { gpu0, gpu1, openPool } from "../pools.ts"
-
-const Platform = Layer.merge(FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor)
+import { gpu0, gpu1, openPool, Platform } from "../pools.ts"
 
 type Pool = Effect.Success<ReturnType<typeof openPool>>
 

@@ -1,15 +1,11 @@
-import { NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, Exit, Fiber, Latch, Layer, Number, Result, Scope, Stream } from "effect"
-import { FetchHttpClient } from "effect/http"
+import { Array, Effect, Exit, Fiber, Latch, Number, Result, Scope, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { ComfySchema } from "../../src/index.ts"
 import { internalsOf } from "../../src/pool/internal/backendInternals.ts"
 import { PoolError } from "../../src/pool/index.ts"
 import { up } from "../network.ts"
-import { gpu0, gpu1, gpu2, openPool, queueOf } from "../pools.ts"
-
-const Platform = Layer.merge(FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor)
+import { gpu0, gpu1, gpu2, openPool, queueOf, Platform } from "../pools.ts"
 
 type Pool = Effect.Success<ReturnType<typeof openPool>>
 
