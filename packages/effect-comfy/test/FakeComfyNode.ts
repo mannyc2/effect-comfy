@@ -20,11 +20,11 @@ export const nodeHttpServer = Layer.fresh(
   )
 )
 
-const NodeServer = Layer.merge(nodeHttpServer, NodeSocket.layerWebSocketConstructor)
-
-/** `FakeComfyNode`, answering as `options` say. */
+/** `FakeComfyNode`, answering as `options` say, on a server of its own. */
 export const fakeComfyNodeWith = (options: FakeComfy.Options) =>
-  FakeComfy.layerWith(options).pipe(Layer.provideMerge(NodeServer), Layer.provideMerge(FetchHttpClient.layer))
+  FakeComfy.layerWith(options).pipe(
+    Layer.provideMerge(Layer.mergeAll(nodeHttpServer, NodeSocket.layerWebSocketConstructor, FetchHttpClient.layer))
+  )
 
 export const FakeComfyNode = fakeComfyNodeWith({})
 
@@ -53,7 +53,7 @@ export const UnreachableComfyHost = HttpRouter.serve(ComfyHost.layer({ token: Fa
 }).pipe(
   Layer.provide(ComfyConnection.layer({ baseUrl: new URL(`http://${refusedAddress}`) })),
   Layer.provide(refusingHttpClient),
-  Layer.provideMerge(NodeServer)
+  Layer.provideMerge(Layer.merge(nodeHttpServer, NodeSocket.layerWebSocketConstructor))
 )
 
 /**
