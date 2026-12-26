@@ -93,15 +93,15 @@ const noTurn: NodeRun = { ms: 0, turns: 0 }
 // What a node did with one more turn, which ended at `at`.
 const withTurn = (before: NodeRun, { since, steps }: Active, at: number): NodeRun => {
   const { first, lastAt } = steps
-  const after = { ...before, ms: before.ms + Math.max(0, at - since), turns: before.turns + 1 }
+  const after = { ...before, ms: before.ms + at - since, turns: before.turns + 1 }
   return first === undefined
     ? after
     : {
         ...after,
         steps: (before.steps ?? 0) + Steps.total(steps),
-        firstStepMs: before.firstStepMs ?? Math.max(0, first.at - since),
+        firstStepMs: before.firstStepMs ?? first.at - since,
         timedSteps: (before.timedSteps ?? 0) + Steps.total(steps) - first.steps,
-        timedMs: (before.timedMs ?? 0) + Math.max(0, lastAt - first.at)
+        timedMs: (before.timedMs ?? 0) + lastAt - first.at
       }
 }
 
@@ -210,22 +210,18 @@ const isRunInterrupted = Schema.is(RunInterrupted)
 const isRequestError = Schema.is(ComfyRequestError)
 const decodeTagged = Schema.decodeUnknownOption(Schema.Struct({ _tag: Schema.String }))
 
-// A field left undefined is not in the file.
-const maybe = <A>(text: string | undefined, hide: (mark: Mark, text: string) => Effect.Effect<A>, mark: Mark) =>
-  text === undefined ? Effect.undefined : hide(mark, text)
-
 const fromError = Effect.fnUntraced(function* (mark: Mark, error: unknown): Effect.fn.Return<Outcome> {
   if (isRunFailed(error)) {
     return Outcome.cases.Failed.make({
-      node: yield* maybe(error.nodeId, Hiding.nodeId, mark),
-      classType: yield* maybe(error.classType, Hiding.classType, mark),
-      exceptionType: yield* maybe(error.exceptionType, Hiding.exceptionType, mark),
+      node: yield* Hiding.maybe(Hiding.nodeId, mark, error.nodeId),
+      classType: yield* Hiding.maybe(Hiding.classType, mark, error.classType),
+      exceptionType: yield* Hiding.maybe(Hiding.exceptionType, mark, error.exceptionType),
       outOfMemory: isOutOfMemory(error),
       message: yield* Hiding.errorMessage(mark, error.message)
     })
   }
   if (isRunInterrupted(error)) {
-    return Outcome.cases.Interrupted.make({ node: yield* maybe(error.nodeId, Hiding.nodeId, mark) })
+    return Outcome.cases.Interrupted.make({ node: yield* Hiding.maybe(Hiding.nodeId, mark, error.nodeId) })
   }
   if (isRefusal(error)) {
     const { _tag: tag } = error
@@ -301,7 +297,7 @@ export const written = Effect.fnUntraced(function* (mark: Mark, state: Following
   )
   const leftOut = yield* Hiding.reported(mark, state.nodeErrors)
   return {
-    promptId: yield* maybe(state.promptId, Hiding.promptId, mark),
+    promptId: yield* Hiding.maybe(Hiding.promptId, mark, state.promptId),
     queueNumber: state.queueNumber,
     queued: maybeRounded(state.queued),
     running: maybeRounded(state.running),

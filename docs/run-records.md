@@ -30,17 +30,17 @@ whoever ran it.
 A record shows settings and model names. Every text that isn't clearly one of those is hidden, because a
 prompt can be in any input of a custom node, and get from there into a title, a file name or an error.
 
-| Shown                                                              | Hidden                                                  |
-| ------------------------------------------------------------------ | ------------------------------------------------------- |
-| Numbers, booleans, links between nodes                             | Any other text input, of any node                       |
-| A choice ComfyUI's own nodes offer under that input name (`euler`) | A choice only a custom node offers                      |
-| A model file's name in an input that loaders have (`ckpt_name`)    | The same name anywhere else, and a path out of there    |
-| An input's name that is an identifier (`ckpt_name`)                | Any other input's name                                  |
-| A node's class                                                     | Its title, and the class of a group node or a blueprint |
-| Ids that ComfyUI's editor or `Graph` makes (`12:5`)                | Any other id: it may have been made of a title          |
-| The kind of an error, its node and its input                       | What the error said, except for known wordings          |
-| The name of a workflow from ComfyUI's template gallery             | The name of any other workflow                          |
-| ComfyUI's address, version and devices                             | A login, a path or a query in the address               |
+| Shown                                                                    | Hidden                                                  |
+| ------------------------------------------------------------------------ | ------------------------------------------------------- |
+| Numbers, booleans, links between nodes                                   | Any other text input, of any node                       |
+| A choice ComfyUI's own nodes offer under that input name (`euler`)       | A choice only a custom node offers                      |
+| A model file's name in an input that loaders have (`ckpt_name`)          | The same name anywhere else, and a path out of there    |
+| An input's name that is an identifier (`ckpt_name`)                      | Any other input's name                                  |
+| A node's class                                                           | Its title, and the class of a group node or a blueprint |
+| Ids that ComfyUI's editor or `Graph` makes (`12:5`)                      | Any other id: it may have been made of a title          |
+| The kind of an error, its node and its input                             | What the error said, except for known wordings          |
+| The name of a workflow from ComfyUI's template gallery                   | The name of any other workflow                          |
+| ComfyUI's address, version and devices, and the id of the host's backend | A login, a path or a query in the address               |
 
 - The choices are a table in `src/records/internal/settings.ts`, not what the server lists: a custom node
   can offer anything as a choice, also names of someone's files. `test/recorded/RecordSettings.test.ts`
@@ -48,8 +48,10 @@ prompt can be in any input of a custom node, and get from there into a title, a 
 - The known wordings of errors are in `src/records/internal/hiding.ts`. Of `mat1 and mat2 shapes cannot be
   multiplied (77x768 and 1024x320)` everything is needed and nothing is private. Each pattern takes only
   numbers and fixed words, and only the part it matches is kept.
+- The id of a backend is one that whoever set up the host chose for it, such as `gpu-1`.
 - `test/records/Privacy.test.ts` puts a marked text in every place a text can come from, and looks for it in
-  every byte that is written. A field added to the format belongs in that test.
+  every byte that is written. `test/records/shown.test.ts` has a row for each thing that is shown, and for
+  what is hidden beside it. A field added to the format belongs in one of them.
 
 In place of a hidden text is a mark such as `~5f0c1ab2c3d4`. The same text has the same mark in all records
 of a folder, so one can tell that a prompt changed between two runs. A plain hash would let anyone who gets
@@ -72,6 +74,8 @@ nothing. A run is named by any part of its id that no other has, by the start of
   record is up to a second old, and up to five while nothing happens.
 - The times are those at which events arrived. A node's time has the loading of its model in it, which for a
   sampler is most of the time before its first step.
+- A record has the steps of a node that ran several times, in a loop, all together. So a slice of its timeline
+  says how fast they were, and not how many.
 
 In a program, `RunRecords` finds the records, `RunDiff.compare` compares two, and `RunTimeline.trace` makes the
 timeline.

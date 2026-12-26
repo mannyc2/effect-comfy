@@ -1,298 +1,262 @@
-/** The folder of records: what it keeps, what it reads, and several programs that use it at once. */
+/** What a folder of records gives: its runs, the one that is asked for, and why a file cannot be read. */
 import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import {
-  Array,
-  ConfigProvider,
-  DateTime,
-  Effect,
-  FileSystem,
-  Layer,
-  Option,
-  Path,
-  Record,
-  Result,
-  Stream,
-  String
-} from "effect"
-import { RunRecord, RunRecorder, RunRecords } from "../../src/records/index.ts"
+import { Array, DateTime, Effect, FileSystem, Option, Result, Stream, String } from "effect"
 import { ComfySchema } from "../../src/index.ts"
+import { RunRecord, RunRecorder, RunRecords } from "../../src/records/index.ts"
 import { promptId } from "../reported.ts"
-import { directory, endOf, environment, Folder, provideNew, recordOf } from "./recording.ts"
+import { directory, endOf, files, Folder, layerIn, pathOf, full, provideNew, through, writeFile } from "./recording.ts"
+import { begun, idAt } from "./runs.ts"
 
 const { RunEvent } = ComfySchema
 
-const idAt = (second: number, digits = "000000") =>
-  RunRecord.RunId.make(`20260314-1509${String.padStart(`${second}`, 2, "0")}000-${digits}`)
+const idsOf = (listed: ReadonlyArray<{ readonly id: RunRecord.RunId }>) => Array.map(listed, ({ id }) => id)
 
-const recordAt = (id: RunRecord.RunId, more: Partial<RunRecord.RunRecord> = {}): RunRecord.RunRecord => ({
-  version: 1,
-  id,
-  startedAt: DateTime.makeUnsafe(0),
-  writtenAt: DateTime.makeUnsafe(0),
-  key: "00000000",
-  cached: [],
-  nodes: {},
-  turns: [],
-  ...more
+const [first, second, third] = [idAt(1, "aaaaaa"), idAt(2, "bbbbbb"), idAt(3, "aabbbb")]
+const saved = Effect.gen(function* () {
+  const records = yield* RunRecords.RunRecords
+  yield* records.save(begun(second, { promptId }))
+  yield* records.save(begun(first))
+  yield* records.save(begun(third))
+  return records
 })
 
-const ids = Effect.flatMap(RunRecords.RunRecords, (records) =>
-  Effect.map(records.recent(1_000), (listed) => Array.map(listed, ({ id }) => id))
-)
+/** Why a use of the records failed. */
+const why = <A>(use: (records: RunRecords.RunRecords["Service"]) => Effect.Effect<A, RunRecords.FindError>) =>
+  Effect.orDie(Effect.flip(Effect.flatMap(RunRecords.RunRecords, (records) => use(records))))
 
 layer(Folder, { buildPerTest: true })("the records of a folder", (it) => {
-  it.effect("lists the newest first, and finds one by its place, its id or its prompt", () =>
+  it.effect("are none before the first run", () =>
     Effect.gen(function* () {
       const records = yield* RunRecords.RunRecords
-      assert.deepStrictEqual(yield* records.recent(10), [])
-      const [first, second, third] = [idAt(1, "aaaaaa"), idAt(2, "bbbbbb"), idAt(3, "aabbbb")]
-      yield* records.save(recordAt(second, { promptId }))
-      yield* records.save(recordAt(first))
-      yield* records.save(recordAt(third))
-      assert.deepStrictEqual(yield* ids, [third, second, first])
-      assert.lengthOf(yield* records.recent(2), 2)
-
-      const found = (run: string) => Effect.map(records.find(run), ({ id }) => id)
-      assert.strictEqual(yield* found("last"), third)
-      assert.strictEqual(yield* found("last-2"), first)
-      assert.strictEqual(yield* found("aaaaaa"), first)
-      assert.strictEqual(yield* found(second), second)
-      assert.strictEqual(yield* found(String.slice(promptId, 0, 8)), second)
-
       const at = yield* directory
-      for (const run of ["last-3", "cccccc", ""]) {
-        assert.deepStrictEqual(yield* Effect.flip(found(run)), new RunRecords.RunNotFound({ run, directory: at }))
-      }
+      yield* (yield* FileSystem.FileSystem).remove(at)
+      assert.deepStrictEqual([yield* records.recent(10), yield* records.inProgress], [[], []])
       assert.deepStrictEqual(
-        yield* Effect.flip(found("bbbb")),
-        new RunRecords.AmbiguousRun({ run: "bbbb", matches: [third, second] })
+        yield* Effect.flip(records.find("last")),
+        new RunRecords.RunNotFound({ run: "last", directory: at })
       )
     })
   )
 
-  it.effect("tells a record that is damaged, of a newer version or cannot be opened, and reads the others", () =>
+  it.effect("are listed newest first, as many as asked for", () =>
     Effect.gen(function* () {
-      const records = yield* RunRecords.RunRecords
-      const fs = yield* FileSystem.FileSystem
-      const path = yield* Path.Path
-      const at = yield* directory
-      yield* records.save(recordAt(idAt(1)))
-      yield* fs.writeFileString(path.join(at, `${idAt(2)}.json`), '{"version":1,"id":"2026')
-      yield* fs.writeFileString(path.join(at, `${idAt(3)}.json`), '{"version":2,"runs":[]}')
-      yield* fs.writeFileString(path.join(at, `${idAt(4)}.json`), "")
-      yield* fs.makeDirectory(path.join(at, `${idAt(5)}.json`))
-      yield* fs.writeFileString(path.join(at, "notes.txt"), "not ours")
-      const listed = yield* records.recent(10)
-      assert.deepStrictEqual(
-        Array.map(listed, ({ record }) =>
-          Result.match(record, { onFailure: ({ reason }) => reason, onSuccess: () => "read" })
-        ),
-        ["unavailable", "damaged", "newer", "damaged", "read"]
-      )
+      const records = yield* saved
+      assert.deepStrictEqual(idsOf(yield* records.recent(10)), [third, second, first])
+      assert.deepStrictEqual(idsOf(yield* records.recent(2)), [third, second])
+    })
+  )
+
+  it.effect("have one of each run, as it was written last", () =>
+    Effect.gen(function* () {
+      const records = yield* saved
+      const later = begun(second, { promptId, ended: 900 })
+      yield* records.save(later)
+      assert.deepStrictEqual(yield* records.find(second), later)
+      assert.lengthOf(yield* files, 3)
+    })
+  )
+
+  it.effect.each<readonly [run: string, id: RunRecord.RunId]>([
+    ["last", third],
+    ["last-0", third],
+    ["last-2", first],
+    ["aaaaaa", first],
+    ["150902", second],
+    [second, second],
+    [String.slice(promptId, 0, 8), second],
+    [promptId, second]
+  ])("are found by %s", ([run, id]) =>
+    Effect.gen(function* () {
+      assert.strictEqual((yield* (yield* saved).find(run)).id, id)
+    })
+  )
+
+  it.effect.each<readonly [run: string]>([["last-3"], ["last-"], ["cccccc"], [String.slice(promptId, 4)], [""]])(
+    "are not found by '%s'",
+    ([run]) =>
+      Effect.gen(function* () {
+        const error = yield* Effect.flip((yield* saved).find(run))
+        assert.deepStrictEqual(error, new RunRecords.RunNotFound({ run, directory: yield* directory }))
+        assert.include(error.message, `matches "${run}"`)
+      })
+  )
+
+  it.effect("are not told apart by what two of them have", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip((yield* saved).find("bbbb"))
+      assert.deepStrictEqual(error, new RunRecords.AmbiguousRun({ run: "bbbb", matches: [third, second] }))
+      assert.strictEqual(error.message, `"bbbb" matches 2 runs: ${third}, ${second}`)
+      const matches = Array.makeBy(7, (at) => idAt(at))
       assert.strictEqual(
-        (yield* Effect.flip(records.find("last-2"))).message,
-        "A newer version of effect-comfy wrote this run record. Update to read it."
+        new RunRecords.AmbiguousRun({ run: "2026", matches }).message,
+        `"2026" matches 7 runs: ${Array.join(Array.take(matches, 5), ", ")}`
       )
     })
   )
 
-  it.effect("is not damaged by many runs at once, which all use one key", () =>
+  it.effect("are read though another program removes some of them meanwhile", () =>
     Effect.gen(function* () {
-      const events = Stream.fromIterable([
-        RunEvent.cases.Queued.make({ promptId, queueNumber: 1 }),
-        RunEvent.cases.Succeeded.make({ promptId, outputs: {} })
-      ])
+      yield* saved
+      const gone = [idAt(0), idAt(9)]
+      const listing = through((fs) => ({
+        readDirectory: (at) =>
+          Effect.map(fs.readDirectory(at), (names) => [...names, ...Array.map(gone, (id) => `${id}.json`)])
+      }))
+      const [listed, error] = yield* provideNew(
+        Effect.flatMap(RunRecords.RunRecords, (records) =>
+          Effect.all([records.recent(10), Effect.flip(records.find("last"))])
+        ),
+        listing
+      )
+      assert.deepStrictEqual(idsOf(listed), [third, second, first])
+      assert.deepStrictEqual(error, new RunRecords.RunNotFound({ run: "last", directory: yield* directory }))
+    })
+  )
+
+  it.effect("are left as they were by a write that fails", () =>
+    Effect.gen(function* () {
+      const records = yield* saved
+      const Full = through((fs) => ({
+        // As much as there was room for.
+        writeFileString: (path, text, options) =>
+          Effect.andThen(fs.writeFileString(path, String.slice(text, 0, 9), options), Effect.fail(full))
+      }))
+      const again = begun(second, { promptId, ended: 900 })
+      const error = yield* provideNew(
+        why(({ save }) => save(again)),
+        Full
+      )
+      assert.include(error.message, "no space left on device")
+      assert.deepStrictEqual(yield* records.find(second), begun(second, { promptId }))
+      assert.lengthOf(yield* files, 3)
+    })
+  )
+
+  it.effect("say of each file that cannot be read why, and give the others", () =>
+    Effect.gen(function* () {
+      const records = yield* RunRecords.RunRecords
+      yield* records.save(begun(idAt(1), { promptId }))
+      yield* writeFile(`${idAt(2)}.json`, '{"version":1,"id":"2026')
+      yield* writeFile(`${idAt(3)}.json`, '{"version":2,"runs":[]}')
+      yield* (yield* FileSystem.FileSystem).makeDirectory(yield* pathOf(`${idAt(4)}.json`))
+      yield* Effect.forEach(["notes.txt", "notes.json", `${idAt(5)}.back`, `.${idAt(6)}.json.tmp`], (name) =>
+        writeFile(name, "not ours")
+      )
+      assert.deepStrictEqual(
+        Array.map(yield* records.recent(10), ({ id, record }) => [
+          id,
+          Result.match(record, { onFailure: ({ reason }) => reason, onSuccess: () => "read" })
+        ]),
+        [
+          [idAt(4), "unavailable"],
+          [idAt(3), "newer"],
+          [idAt(2), "damaged"],
+          [idAt(1), "read"]
+        ]
+      )
+      assert.deepStrictEqual(
+        yield* Effect.flip(records.find("last-1")),
+        new RunRecord.UnreadableRecord({ reason: "newer" })
+      )
+      // Those that cannot be read keep nobody from finding one by its prompt.
+      assert.strictEqual((yield* records.find(promptId)).id, idAt(1))
+    })
+  )
+
+  it.effect("are whole when many programs write there at once, and all are marked with one key", () =>
+    Effect.gen(function* () {
       const at = yield* directory
       const workflow = { "6": { class_type: "CLIPTextEncode", inputs: { text: "a cat" } } }
-      // Each with a layer of its own, as separate programs have.
-      yield* Effect.forEach(
-        Array.range(1, 25),
-        () =>
-          provideNew(
-            Stream.runDrain(RunRecorder.record(events, { workflow })),
-            RunRecords.layerWith({ directory: at })
-          ),
-        { concurrency: 25 }
+      const events = Stream.make(
+        RunEvent.cases.Queued.make({ promptId, queueNumber: 1 }),
+        RunEvent.cases.Succeeded.make({ promptId, outputs: {} })
       )
+      // Each with a layer of its own, as separate programs have.
+      const program = provideNew(
+        Stream.runDrain(RunRecorder.record(events, { workflow })),
+        RunRecords.layerWith({ directory: at })
+      )
+      yield* Effect.replicateEffect(program, 25, { concurrency: 25 })
       const listed = yield* (yield* RunRecords.RunRecords).recent(100)
       const read = Array.getSomes(Array.map(listed, ({ record }) => Result.getSuccess(record)))
       assert.lengthOf(read, 25)
       assert.deepStrictEqual(Array.dedupe(Array.map(read, (record) => endOf(record))), ["succeeded"])
       assert.lengthOf(Array.dedupe(Array.map(read, ({ workflow: nodes }) => nodes?.["6"]?.inputs.text)), 1)
-      const files = yield* (yield* FileSystem.FileSystem).readDirectory(at)
-      assert.lengthOf(files, 26)
-    })
-  )
-
-  it.effect("uses the key that another run makes at the same time", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      const path = yield* Path.Path
-      const at = yield* directory
-      const theirs = String.repeat("ab", 32)
-      // The other run's key is there once this one, which found none, writes its own.
-      const late: FileSystem.FileSystem = {
-        ...fs,
-        writeFileString: (file, text, options) =>
-          Effect.andThen(
-            String.includes(file, "key-") ? fs.writeFileString(path.join(at, "run-records.key"), theirs) : Effect.void,
-            fs.writeFileString(file, text, options)
-          )
-      }
-      const Late = RunRecords.layerWith({ directory: at }).pipe(
-        Layer.provide(Layer.merge(Layer.succeed(FileSystem.FileSystem, late), Path.layer))
-      )
-      const { key } = yield* provideNew(recordOf(Stream.empty), Late)
-      assert.strictEqual(yield* fs.readFileString(path.join(at, "run-records.key")), theirs)
-      assert.strictEqual((yield* recordOf(Stream.empty)).key, key)
-      assert.sameMembers(
-        Array.filter(yield* fs.readDirectory(at), (file) => String.includes(file, "key")),
-        ["run-records.key"]
-      )
-    })
-  )
-
-  it.effect("replaces no file that holds something else, and marks with a key used once", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      const path = yield* Path.Path
-      const at = yield* directory
-      const own = { "run-records.key": "not a key of ours", key: "-----BEGIN PRIVATE KEY-----" }
-      yield* Effect.forEach(Record.toEntries(own), ([name, text]) => fs.writeFileString(path.join(at, name), text))
-      const { key } = yield* recordOf(Stream.empty)
-      assert.notStrictEqual((yield* recordOf(Stream.empty)).key, key)
-      for (const [name, text] of Record.toEntries(own)) {
-        assert.strictEqual(yield* fs.readFileString(path.join(at, name)), text)
-      }
-      // Two records, and nothing left over of the keys.
-      assert.lengthOf(yield* fs.readDirectory(at), 4)
-    })
-  )
-
-  it.effect("replaces a key that a full disk left empty", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      const path = yield* Path.Path
-      const at = yield* directory
-      yield* fs.writeFileString(path.join(at, "run-records.key"), "")
-      const { key } = yield* recordOf(Stream.empty)
-      assert.strictEqual((yield* recordOf(Stream.empty)).key, key)
-      assert.strictEqual(String.length(yield* fs.readFileString(path.join(at, "run-records.key"))), 64)
+      assert.lengthOf(yield* files, 26)
     })
   )
 })
 
-const kept = (keep: RunRecords.Keep) =>
-  Layer.unwrap(
+// The time of a file is the computer's, not the test's.
+layer(Folder, { excludeTestServices: true })("the runs in progress", (it) => {
+  it.effect("are those without an end whose records are still written", () =>
     Effect.gen(function* () {
+      const records = yield* RunRecords.RunRecords
       const fs = yield* FileSystem.FileSystem
-      return RunRecords.layerWith({ directory: yield* fs.makeTempDirectoryScoped(), keep })
-    })
-  ).pipe(Layer.provideMerge(NodeServices.layer))
-
-layer(Layer.empty)("what a folder keeps", (it) => {
-  it.effect("is the newest runs", () =>
-    Effect.gen(function* () {
-      const records = yield* RunRecords.RunRecords
-      yield* Effect.forEach(Array.range(1, 5), (second) => records.save(recordAt(idAt(second))))
-      yield* records.prune
-      assert.deepStrictEqual(yield* ids, [idAt(5), idAt(4), idAt(3)])
-    }).pipe((test) => provideNew(test, kept({ runs: 3, bytes: 1_000_000 })))
-  )
-
-  it.effect("is no more than its size allows, but the newest", () =>
-    Effect.gen(function* () {
-      const records = yield* RunRecords.RunRecords
-      const large = { cached: Array.makeBy(1_000, (id) => `${id}`) }
-      yield* Effect.forEach(Array.range(1, 4), (second) => records.save(recordAt(idAt(second), large)))
-      yield* records.prune
-      assert.deepStrictEqual(yield* ids, [idAt(4), idAt(3)])
-      yield* records.save(recordAt(idAt(5), { cached: Array.makeBy(10_000, (id) => `${id}`) }))
-      yield* records.prune
-      assert.deepStrictEqual(yield* ids, [idAt(5)])
-    }).pipe((test) => provideNew(test, kept({ runs: 100, bytes: 16_000 })))
-  )
-
-  it.effect("is pruned by each run that is recorded", () =>
-    Effect.gen(function* () {
-      yield* Effect.forEach(Array.range(1, 4), () => recordOf(Stream.empty))
-      assert.lengthOf(yield* ids, 2)
-    }).pipe((test) => provideNew(test, kept({ runs: 2, bytes: 1_000_000 })))
-  )
-})
-
-// These compare with the time of a file, which is the computer's.
-const realTime = { excludeTestServices: true }
-
-layer(kept({ runs: 1, bytes: 1 }), realTime)("pruning", (it) => {
-  it.effect("removes what a killed program did not finish writing, but no file of someone else", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      const path = yield* Path.Path
-      const at = yield* directory
-      const hoursAgo = DateTime.toDateUtc(DateTime.subtract(yield* DateTime.now, { hours: 2 }))
-      const theirs = [".notes.tmp", ".key-0011aabb.tmp", ".run-records.key.tmp", "notes.txt"]
-      for (const name of [`.${idAt(1)}.json.tmp`, ".run-records.key-0011aabb.tmp", ...theirs]) {
-        yield* fs.writeFileString(path.join(at, name), "")
-        yield* fs.utimes(path.join(at, name), hoursAgo, hoursAgo)
-      }
-      yield* fs.writeFileString(path.join(at, `.${idAt(2)}.json.tmp`), "being written")
-      yield* (yield* RunRecords.RunRecords).prune
-      assert.sameMembers(yield* fs.readDirectory(at), [...theirs, `.${idAt(2)}.json.tmp`])
-    })
-  )
-})
-
-layer(Folder, realTime)("the runs in progress", (it) => {
-  it.effect("are those whose records are still written", () =>
-    Effect.gen(function* () {
-      const records = yield* RunRecords.RunRecords
       const writtenAt = yield* DateTime.now
-      yield* records.save(recordAt(idAt(1), { writtenAt }))
-      yield* records.save(recordAt(idAt(2), { writtenAt, outcome: { _tag: "Stopped" } }))
-      yield* records.save(recordAt(idAt(3)))
-      assert.deepStrictEqual(
-        Array.map(yield* records.inProgress, ({ id }) => id),
-        [idAt(1)]
-      )
+      yield* records.save(begun(idAt(1), { writtenAt }))
+      yield* records.save(begun(idAt(2), { writtenAt, outcome: { _tag: "Stopped" } }))
+      yield* records.save(begun(idAt(3)))
+      // The files of old runs are not even opened.
+      const old = DateTime.toDateUtc(DateTime.subtract(writtenAt, { minutes: 1 }))
+      yield* records.save(begun(idAt(4), { writtenAt }))
+      yield* fs.utimes(yield* pathOf(`${idAt(4)}.json`), old, old)
+      assert.deepStrictEqual(idsOf(yield* records.inProgress), [idAt(1)])
     })
   )
 })
 
-const layerIn = (variables: Record<string, string>) =>
-  RunRecords.layer.pipe(Layer.provide([NodeServices.layer, ConfigProvider.layer(environment(variables))]))
-
-const folderIn = (variables: Record<string, string>) =>
+const folderIn = (variables: Readonly<Record<string, string>>) =>
   provideNew(
     Effect.map(RunRecords.RunRecords, (records) => Option.getOrUndefined(records.directory)),
     layerIn(variables)
   )
 
-layer(Layer.empty)("the folder of `layer`", (it) => {
-  it.effect("is the user's folder for such data, unless COMFY_RECORD_DIR names another", () =>
+const uses: ReadonlyArray<
+  readonly [name: string, error: Effect.Effect<RunRecords.FindError, never, RunRecords.RunRecords>]
+> = [
+  ["recent", why((records) => records.recent(1))],
+  ["inProgress", why((records) => records.inProgress)],
+  ["find", why((records) => records.find("last"))],
+  ["save", why((records) => records.save(begun(idAt(1))))],
+  ["prune", why((records) => records.prune)]
+]
+
+layer(NodeServices.layer)("the folder of `layer`", (it) => {
+  const home = { HOME: "/home/someone" }
+  const inHome = "/home/someone/.local/state/effect-comfy/runs"
+
+  it.effect.each<readonly [variables: Readonly<Record<string, string>>, folder: string | undefined]>([
+    [home, inHome],
+    [{ ...home, XDG_STATE_HOME: "/state" }, "/state/effect-comfy/runs"],
+    // The XDG specification has a path that is not absolute ignored.
+    [{ ...home, XDG_STATE_HOME: "state" }, inHome],
+    [{ ...home, LOCALAPPDATA: "/appdata" }, "/appdata/effect-comfy/runs"],
+    [{ ...home, XDG_STATE_HOME: "/state", LOCALAPPDATA: "/appdata" }, "/state/effect-comfy/runs"],
+    [{ ...home, COMFY_RECORD_DIR: "/records" }, "/records"],
+    [{ ...home, COMFY_RECORD_DIR: "/records/../others" }, "/others"],
+    [{ ...home, COMFY_RECORD_DIR: "" }, inHome],
+    [{}, undefined]
+  ])("for %j is %s", ([variables, folder]) =>
     Effect.gen(function* () {
-      const home = { HOME: "/home/someone" }
-      assert.strictEqual(yield* folderIn(home), "/home/someone/.local/state/effect-comfy/runs")
-      assert.strictEqual(yield* folderIn({ ...home, XDG_STATE_HOME: "/state" }), "/state/effect-comfy/runs")
-      // The XDG specification has a path that is not absolute ignored.
-      assert.strictEqual(
-        yield* folderIn({ ...home, XDG_STATE_HOME: "state" }),
-        "/home/someone/.local/state/effect-comfy/runs"
-      )
-      assert.strictEqual(yield* folderIn({ ...home, COMFY_RECORD_DIR: "/records" }), "/records")
-      assert.strictEqual(
-        yield* folderIn({ ...home, COMFY_RECORD_DIR: "" }),
-        "/home/someone/.local/state/effect-comfy/runs"
-      )
-      assert.isUndefined(yield* folderIn({}))
+      assert.strictEqual(yield* folderIn(variables), folder)
     })
   )
 
-  it.effect("says so when none is known", () =>
+  it.effect.each(uses)("is asked for by `%s` when none is known", ([, error]) =>
     Effect.gen(function* () {
-      const records = yield* RunRecords.RunRecords
-      assert.include((yield* Effect.flip(records.recent(1))).message, "Set COMFY_RECORD_DIR")
-    }).pipe((test) => provideNew(test, layerIn({})))
+      const reason = "no home folder is known. Set COMFY_RECORD_DIR to one."
+      assert.deepStrictEqual(yield* provideNew(error, layerIn({})), new RunRecords.RecordsUnavailable({ reason }))
+    })
+  )
+
+  it.effect.each(uses)("is said by `%s` to be none when a file is in its place", ([, error]) =>
+    Effect.gen(function* () {
+      const file = yield* (yield* FileSystem.FileSystem).makeTempFileScoped()
+      const Records = RunRecords.layerWith({ directory: file })
+      const { message } = yield* provideNew(error, Records)
+      assert.include(message, `The run records in ${file} are not available: `)
+    })
   )
 })

@@ -1,52 +1,104 @@
 /** Records kept in a folder of the test's own, for the tests of `effect-comfy/records`. */
 import { NodeServices } from "@effect/platform-node"
-import { Array, ConfigProvider, Effect, FileSystem, Layer, Path, Schedule, Stream } from "effect"
+import { Array, ConfigProvider, Effect, FileSystem, Layer, Path, PlatformError, Schedule, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import type { ComfySchema } from "../../src/index.ts"
 import { RunRecord, RunRecorder, RunRecords } from "../../src/records/index.ts"
 
 /** An empty folder, and the records in it. */
-export const Folder = Layer.unwrap(
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    return RunRecords.layerWith({ directory: yield* fs.makeTempDirectoryScoped() })
-  })
-).pipe(Layer.provideMerge(NodeServices.layer))
+export const folderThatKeeps = (keep?: RunRecords.Keep) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      return RunRecords.layerWith({ directory: yield* fs.makeTempDirectoryScoped(), keep })
+    })
+  ).pipe(Layer.provideMerge(NodeServices.layer))
+export const Folder = folderThatKeeps()
 
-/** Runs `effect` in what `layer` builds anew, for a test that needs more than one of a kind. */
+/** Builds `layer` anew, for a test that needs more than one of a kind. */
+export const buildNew = <A, E, R>(layer: Layer.Layer<A, E, R>) =>
+  Effect.gen(function* () {
+    return yield* Layer.buildWithMemoMap(layer, yield* Layer.makeMemoMap, yield* Effect.scope)
+  })
+
+/** Runs `effect` in what `layer` builds anew. */
 export const provideNew = <A, E, R, Provided, LayerError, Needed>(
   effect: Effect.Effect<A, E, R>,
   layer: Layer.Layer<Provided, LayerError, Needed>
+) => Effect.scoped(Effect.flatMap(buildNew(layer), (context) => Effect.provide(effect, context)))
+
+/**
+ * `RunRecords.layer` in an environment of these variables alone. The test's
+ * own would lead to the records of whoever runs the tests.
+ */
+export const layerIn = (variables: Readonly<Record<string, string>>) =>
+  RunRecords.layer.pipe(
+    Layer.provide([NodeServices.layer, ConfigProvider.layer(ConfigProvider.fromUnknown(variables))])
+  )
+
+/** The folder's path. */
+export const directory = Effect.flatMap(RunRecords.RunRecords, (records) => Effect.fromOption(records.directory)).pipe(
+  Effect.orDie
+)
+
+/** The records of the same folder, through a file system that differs in `changes`. */
+export const through = (
+  changes: (fs: FileSystem.FileSystem) => Partial<FileSystem.FileSystem>,
+  keep?: RunRecords.Keep
 ) =>
-  Effect.scoped(
+  Layer.unwrap(
     Effect.gen(function* () {
-      const context = yield* Layer.buildWithMemoMap(layer, yield* Layer.makeMemoMap, yield* Effect.scope)
-      return yield* Effect.provide(effect, context)
+      const fs = yield* FileSystem.FileSystem
+      return RunRecords.layerWith({ directory: yield* directory, keep }).pipe(
+        Layer.provide(Layer.merge(Layer.succeed(FileSystem.FileSystem, { ...fs, ...changes(fs) }), Path.layer))
+      )
     })
   )
 
-/**
- * An environment of these variables alone, for `RunRecords.layer`. The test's
- * own would lead to the records of whoever runs the tests.
- */
-export const environment = (variables: Record<string, string>) => ConfigProvider.fromUnknown(variables)
-
-/** The folder's path. */
-export const directory = Effect.flatMap(RunRecords.RunRecords, (records) =>
-  Effect.fromOption(records.directory, () => "no folder" as const)
-).pipe(Effect.orDie)
-
-/** The text of every file in the folder but the key's. */
-export const texts = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem
-  const path = yield* Path.Path
-  const at = yield* directory
-  const files = Array.filter(yield* fs.readDirectory(at), (file) => file !== "run-records.key")
-  return yield* Effect.forEach(files, (file) => fs.readFileString(path.join(at, file)))
+/** What a file system fails with when the disk is full. */
+export const full = PlatformError.systemError({
+  _tag: "Unknown",
+  module: "FileSystem",
+  method: "writeFileString",
+  description: "ENOSPC: no space left on device, write"
 })
+
+/** The path of a file in the folder. */
+export const pathOf = (name: string) =>
+  Effect.gen(function* () {
+    return (yield* Path.Path).join(yield* directory, name)
+  })
+
+/** The names of the files in the folder. */
+export const files = Effect.gen(function* () {
+  return yield* (yield* FileSystem.FileSystem).readDirectory(yield* directory)
+})
+
+export const readFile = (name: string) =>
+  Effect.gen(function* () {
+    return yield* (yield* FileSystem.FileSystem).readFileString(yield* pathOf(name))
+  })
+
+export const writeFile = (name: string, text: string) =>
+  Effect.gen(function* () {
+    yield* (yield* FileSystem.FileSystem).writeFileString(yield* pathOf(name), text)
+  })
+
+export const keyFile = "run-records.key"
+
+/** The text of every record in the folder. */
+export const texts = Effect.flatMap(files, (names) =>
+  Effect.forEach(
+    Array.filter(names, (name) => name !== keyFile),
+    (name) => readFile(name)
+  )
+)
 
 /** How the run of a finished record ended. */
 export const endOf = (record: RunRecord.RunRecord): RunRecord.Status => RunRecord.statusOf(record, record.writtenAt)
+
+/** The record of the run that started last. */
+export const newest = Effect.flatMap(RunRecords.RunRecords, (records) => records.find("last"))
 
 /** Runs `events` to their end, however they end, and reads the record they left. */
 export const recordOf = <E, R>(
@@ -57,7 +109,7 @@ export const recordOf = <E, R>(
     // The order of the records is that of when they started.
     yield* TestClock.adjust("1 second")
     yield* Effect.exit(Stream.runDrain(RunRecorder.record(events, options)))
-    return yield* (yield* RunRecords.RunRecords).find("last")
+    return yield* newest
   })
 
 // The disk takes real time, whatever the test's clock says.
@@ -69,7 +121,7 @@ export const asTimePasses = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Ef
 
 /** The newest record, once it is as `isReady` says. */
 export const recordWhen = (isReady: (record: RunRecord.RunRecord) => boolean) =>
-  Effect.flatMap(RunRecords.RunRecords, (records) => records.find("last")).pipe(
+  newest.pipe(
     Effect.filterOrFail(
       (record) => isReady(record),
       () => "not yet" as const
