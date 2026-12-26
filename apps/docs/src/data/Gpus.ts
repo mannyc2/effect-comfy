@@ -1,11 +1,11 @@
 /**
  * Graphics cards, and what a recipe takes on each.
  *
- * The speeds are next to an RTX 4090's, for a step of a diffusion model. They
- * are estimates, as the costs they are applied to are.
+ * The speeds are next to an RTX 4090's. They are estimates. Six of the cards ran
+ * four workflows each, and next to those runs the speeds are off by 27% on average.
  */
-import { Array, Option, Schema } from "effect"
-import type { Cost } from "./Collection.ts"
+import { Array, Option, Record, Schema } from "effect"
+import type { Cost, Measured } from "./Collection.ts"
 
 export const GpuId = Schema.Literals([
   "rtx-3060",
@@ -65,6 +65,9 @@ export const gpuOf = (id: GpuId): Gpu =>
     () => gpus[0]
   )
 
+/** The one that a `Cost` is of. */
+export const reference: Gpu = gpuOf("rtx-4090")
+
 /** A run on one card. */
 export interface Fit {
   /** Seconds, with the model files in memory. */
@@ -75,17 +78,62 @@ export interface Fit {
   readonly squeezed: boolean
   /** It runs at all. */
   readonly fits: boolean
+  /** It takes longer than `seconds`: nobody waited for the end. */
+  readonly isCut: boolean
+  /** Someone ran it on such a card and took the time. */
+  readonly isMeasured: boolean
 }
 
-// ComfyUI keeps the part of a model that has no room in the computer's own memory. Past this it gives up.
-const most = 2.2
+/**
+ * How many times the memory of a card a workflow can ask for. ComfyUI keeps
+ * the part that has no room in the computer's own memory. With 8 GB left on an
+ * RTX 4090, 23 of 25 workflows ran, and the largest asked for six times that.
+ */
+const most = 6
 
-export const fitOf = ({ load, memory, once, step, steps }: Cost, { memory: room, speed }: Gpu): Fit => {
-  const over = Math.max(0, memory / room - 1)
+/** How many GB of a model a step gets from the computer's memory in a second, while it computes. */
+const moved = 60
+
+type Tried = Measured["smaller"][number]
+
+/** The run with as much memory as the card has, or the next less that someone tried. */
+const triedWith = ({ smaller }: Measured, memory: number, room: number): Option.Option<Tried> =>
+  room >= Math.min(memory, reference.memory)
+    ? Option.none()
+    : Option.orElse(
+        Array.findFirst(smaller, (each) => each.memory <= room),
+        () => Array.last(smaller)
+      )
+
+const measuredFit = (cost: Cost, measured: Measured, { id, memory: room, speed }: Gpu): Fit => {
+  const { load, memory, once, step, steps } = cost
+  const alone = once + step * steps
+  // Some cards are sold with less memory than the one that was measured.
+  const onCard = Option.filter(Record.get(measured.cards, id), () => room >= gpuOf(id).memory)
+  const tried = Option.isSome(onCard) ? Option.none<Tried>() : triedWith(measured, memory, room)
+  const times = Option.match(tried, { onNone: () => 1, onSome: (each) => each.times })
   return {
-    seconds: ((once + step * steps) / speed) * (1 + 1.5 * over),
+    seconds: Option.match(onCard, { onNone: () => (alone * (times ?? 1)) / speed, onSome: (slower) => alone * slower }),
+    load,
+    squeezed: memory > room,
+    fits: times !== null && memory <= room * most,
+    isCut: Option.exists(tried, ({ isCut }) => isCut === true),
+    isMeasured: Option.isSome(onCard) || (id === reference.id && Option.isNone(tried))
+  }
+}
+
+export const fitOf = (cost: Cost, card: Gpu): Fit => {
+  const { load, measured, memory, once, step, steps } = cost
+  if (measured !== undefined) {
+    return measuredFit(cost, measured, card)
+  }
+  const over = Math.max(0, memory - card.memory)
+  return {
+    seconds: (once + step * steps) / card.speed + (steps * over) / moved,
     load,
     squeezed: over > 0,
-    fits: memory <= room * most
+    fits: memory <= card.memory * most,
+    isCut: false,
+    isMeasured: false
   }
 }

@@ -1,4 +1,4 @@
-/** How long each node of a run takes: the recipe's cost, shared out by what its nodes do. Made up, as that is. */
+/** How long each node of a run takes. For a recipe that nobody measured, its cost is shared out by what its nodes do. */
 import { Array, Number, Option, Record } from "effect"
 import type { ApiWorkflow } from "effect-comfy/workflow"
 import type { Cost } from "../data/Collection.ts"
@@ -71,6 +71,40 @@ export const takesOf = (
       ),
       ...(loads > 0 && { load: round((load * loads) / allLoad) }),
       ...Record.getSomes({ steps: Option.map(own, (count) => Math.max(1, Math.round(count))) })
+    }
+  })
+}
+
+/** A workflow, and what a run of it costs. */
+interface Priced {
+  readonly workflow: ApiWorkflow.Nodes
+  readonly cost: Cost
+}
+
+const ratio = (to: number, from: number): number => (from === 0 ? 1 : to / from)
+
+/** The takes of a measured recipe once it is set to something else: each is as much longer as its part of the cost. */
+export const takesWith = (takes: ReadonlyArray<Take>, from: Priced, to: Priced): ReadonlyArray<Take> => {
+  const stepsIn = ({ workflow }: Priced) =>
+    Record.fromEntries(
+      Array.getSomes(
+        Array.map(samplingsOf(workflow), ({ nodeId, steps }) => Option.map(steps, (count) => [nodeId, count] as const))
+      )
+    )
+  const [before, after] = [stepsIn(from), stepsIn(to)]
+  return Array.map(takes, (take) => {
+    const { node, seconds, steps } = take
+    if (steps === undefined) {
+      return { ...take, seconds: round(seconds * ratio(to.cost.once, from.cost.once)) }
+    }
+    const more = Option.match(Option.all({ was: Record.get(before, node), is: Record.get(after, node) }), {
+      onNone: () => 1,
+      onSome: ({ is, was }) => ratio(is, was)
+    })
+    return {
+      ...take,
+      seconds: round(seconds * more * ratio(to.cost.step, from.cost.step)),
+      steps: Math.max(1, Math.round(steps * more))
     }
   })
 }

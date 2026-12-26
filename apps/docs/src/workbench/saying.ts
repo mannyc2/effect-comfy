@@ -24,7 +24,7 @@ export const sayingOf = ({ changes, made, ran, run }: State): string | undefined
   if (!run.isMade || ran === null || !Equal.equals(ran, changes)) {
     return undefined
   }
-  // How long a run takes that the page plays is made up.
+  // A run that the page plays has taken nobody any time.
   const took = run.isReal ? Option.flatMapNullishOr(made, (each) => each.took) : Option.none()
   return Option.match(took, { onNone: () => "Done", onSome: (seconds) => `Done in ${spoken(seconds)}` })
 }

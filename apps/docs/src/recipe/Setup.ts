@@ -8,7 +8,7 @@ import type { RecipePage, Take } from "../data/RecipePage.ts"
 import { type Changes, changed } from "../engine/changes.ts"
 import { costWith } from "../estimate/cost.ts"
 import { settingsOf } from "../estimate/settings.ts"
-import { takesOf } from "../estimate/takes.ts"
+import { takesOf, takesWith } from "../estimate/takes.ts"
 
 export interface Setup {
   readonly workflow: ApiWorkflow.Nodes
@@ -45,6 +45,11 @@ export const setupOf = lastOf((page: RecipePage, changes: Changes): Setup => {
     workflow,
     settings,
     cost,
-    takes: cost === page.recipe.cost ? page.takes : takesOf(workflow, order, cost)
+    takes:
+      cost === page.recipe.cost
+        ? page.takes
+        : cost.measured === undefined
+          ? takesOf(workflow, order, cost)
+          : takesWith(page.takes, { workflow: workflowOf(page.doc), cost: page.recipe.cost }, { workflow, cost })
   }
 })

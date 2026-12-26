@@ -1,9 +1,9 @@
 /**
  * What the settings of a recipe do to its cost.
  *
- * **Not measured.** The time of a step grows with the pixels, the frames and
- * how often the step runs the model, which is right as a rule. The numbers in
- * front are made up. A benchmark replaces them.
+ * **An estimate**, also where the cost it starts from is measured. The time of a
+ * step grows with the pixels, the frames and how often the step runs the model,
+ * which is right as a rule. Nobody has measured the numbers in front.
  */
 import type { Cost, Settings, Task } from "../data/Collection.ts"
 
@@ -63,7 +63,8 @@ export const costWith = (cost: Cost, task: Task, before: Settings, after: Settin
   const [from, to] = [loadOf(task, before), loadOf(task, after)]
   return {
     ...cost,
-    steps: to.steps,
+    // A workflow can have several samplers, and the settings are those of one.
+    steps: Math.round((cost.steps * to.steps) / from.steps),
     step: (cost.step * workOf(to)) / workOf(from),
     once: cost.once + decodingOf(to) - decodingOf(from),
     memory: cost.memory + roomOf(to) - roomOf(from)

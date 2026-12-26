@@ -9,7 +9,7 @@ import { Html } from "effect/ui/html"
 import { type Chosen, gpuFor, Machine } from "../app/Machine.ts"
 import { MachineChoice } from "../app/MachineChoice.ts"
 import { Recipe } from "../data/Collection.ts"
-import type { Gpu } from "../data/Gpus.ts"
+import { type Gpu, reference } from "../data/Gpus.ts"
 import { lastOf } from "../data/lastOf.ts"
 import { Card } from "../data/Opened.ts"
 import { Make, madeOf, nameOf, tasks } from "../data/Tasks.ts"
@@ -86,12 +86,18 @@ const Answer = <M>(h: Html.H<M>, { fit, recipe }: Timed) =>
       .children(
         h.h2(recipe.title),
         h.p.children(
-          `Takes ${about(fit.seconds)} and ${Math.round(recipe.cost.memory)} GB of memory.`,
+          `Takes ${fit.isMeasured ? spoken(fit.seconds) : about(fit.seconds)} and ${Math.round(recipe.cost.memory)} GB of memory.`,
           fit.squeezed && " A part of the model has no room on your card, which slows it down."
         ),
         ButtonLink(h, { href: recipeHref(recipe.id) }).children("Open workflow", Icon(h, "go"))
       )
   )
+
+/** Which of the numbers are real. */
+const measuredIn = lastOf((recipes: ReadonlyArray<Recipe>) => {
+  const count = Array.countBy(recipes, ({ cost }) => cost.measured !== undefined)
+  return `We measured ${count} of these ${recipes.length} workflows on an ${reference.name}, and a few of them on other cards. All other times and memory are estimates.`
+})
 
 /** How long one takes next to the one above it. */
 const apartOf = (fit: Timed["fit"], than: Timed): string => {
@@ -326,7 +332,7 @@ export const Surface = Html.component({
                 onSome: ({ fit, recipe }) => `${recipe.title}, done in ${spoken(fit.seconds)}`
               })
         ),
-        h.p.class("honest").children("Times and memory are placeholders until we measure them.")
+        h.p.class("honest").children(measuredIn(recipes))
       ),
       h.section
         .class("field canvas-scope")

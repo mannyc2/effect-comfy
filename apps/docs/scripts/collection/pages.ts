@@ -13,6 +13,7 @@ import { hrefOf } from "../gallery.ts"
 import { Layouts } from "../layouts.ts"
 import type { Entry } from "./recipes.ts"
 import { takesOf } from "../../src/estimate/takes.ts"
+import { takesOf as takesMeasured } from "./measured.ts"
 
 // The gallery's picture is a small copy of what comes out.
 const sizeOf = (copy: Entry["pictures"]["large"], { height, width }: Settings) =>
@@ -29,7 +30,7 @@ export const pageOf = Effect.fnUntraced(function* (options: {
   readonly others: Readonly<Record<string, Entry>>
 }) {
   const { definitions, entry, others, specs, usage } = options
-  const { near, pictures, recipe, source } = entry
+  const { measured, near, pictures, recipe, source } = entry
   const { editor, workflow } = source
   const layouts = yield* Layouts
   const shown = Option.toArray(
@@ -44,6 +45,11 @@ export const pageOf = Effect.fnUntraced(function* (options: {
   if (Record.isEmptyRecord(known)) {
     yield* layouts.keep(editor, placements)
   }
+  const takes = takesOf(
+    workflow,
+    Array.map(doc.code.typescript.statements, ({ node }) => node),
+    recipe.cost
+  )
   const page: RecipePage = {
     recipe,
     ...Option.match(source.template, {
@@ -55,11 +61,7 @@ export const pageOf = Effect.fnUntraced(function* (options: {
     }),
     models: modelsOf(workflow, editor),
     doc,
-    takes: takesOf(
-      workflow,
-      Array.map(doc.code.typescript.statements, ({ node }) => node),
-      recipe.cost
-    ),
+    takes: Option.match(measured, { onNone: () => takes, onSome: (run) => takesMeasured(run, takes) }),
     near: Array.getSomes(
       Array.map(near, (each) => Option.map(Record.get(others, each.id), (other) => ({ ...each, recipe: other.recipe })))
     ),
