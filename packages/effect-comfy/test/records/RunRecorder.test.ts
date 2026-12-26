@@ -50,6 +50,7 @@ const inSampler = [
 ]
 const succeeded = RunEvent.cases.Succeeded.make({ promptId, outputs: {} })
 const failing = new ComfyError.RunFailed({ promptId, message: "a node failed" })
+const unanswered = new ComfyError.ComfyRequestError({ reason: new ComfyError.ComfyUnreachable({}) })
 
 /** These events, and then nothing more for as long as anyone waits. */
 const thenNothing = (events: ReadonlyArray<ComfySchema.RunEvent>) =>
@@ -88,6 +89,20 @@ layer(Folder, { buildPerTest: true })("a record", (it) => {
         recordWhen(() => true)
       )
       assert.deepStrictEqual([record.promptId, record.queued, record.outcome], [undefined, undefined, undefined])
+    })
+  )
+
+  it.effect("has the id that the program chose, though ComfyUI never answers", () =>
+    Effect.gen(function* () {
+      const options = { promptId }
+      const waiting = yield* whileRecorded(
+        Stream.never,
+        recordWhen(() => true),
+        options
+      )
+      const record = yield* recordOf(Stream.fail(unanswered), options)
+      assert.deepStrictEqual([waiting.promptId, record.promptId, record.queued], [promptId, promptId, undefined])
+      assert.deepStrictEqual(record.outcome, { _tag: "Broken", error: "ComfyUnreachable" })
     })
   )
 

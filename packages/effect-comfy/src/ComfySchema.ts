@@ -1176,6 +1176,8 @@ export type NodeProgress = typeof NodeProgress.Type
  * - `Queued`: in the queue under `queueNumber`, with the `nodeErrors` of a workflow
  *   ComfyUI queued without some of its outputs (see `Queued`), and the `workflow`
  *   itself when `RunTemplate` queued it and was asked for it (`withWorkflow`).
+ *   `outputs` are the ids of the output nodes that the call asked for, when it did
+ *   not ask for all of them.
  * - `Started`: ComfyUI began running it.
  * - `Cached`: these nodes' results came from the cache.
  * - `Executing`: this node is running.
@@ -1191,7 +1193,11 @@ export type NodeProgress = typeof NodeProgress.Type
  * @category models
  */
 export const RunEvent = Schema.TaggedUnion({
-  Queued: { ...Queued.fields, workflow: Schema.optional(ApiWorkflow) },
+  Queued: {
+    ...Queued.fields,
+    workflow: Schema.optional(ApiWorkflow),
+    outputs: Schema.optional(Schema.Array(Schema.String))
+  },
   Started: { promptId: PromptId },
   Cached: { promptId: PromptId, nodes: Schema.Array(Schema.String) },
   Executing: { promptId: PromptId, nodeId: Schema.String },

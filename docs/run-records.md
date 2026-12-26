@@ -77,8 +77,157 @@ nothing. A run is named by any part of its id that no other has, by the start of
 - A record has the steps of a node that ran several times, in a loop, all together. So a slice of its timeline
   says how fast they were, and not how many.
 
-In a program, `RunRecords` finds the records, `RunDiff.compare` compares two, and `RunTimeline.trace` makes the
-timeline.
+In a program, `RunRecords` finds the records, `RunDiff.compare` compares two, `RunTimeline.trace` makes the
+timeline, and `RunHistory` holds one run against all the others.
+
+### What the other runs tell
+
+`RunHistory.make` takes the records to look at. Of one of those runs it then says what went wrong, why, and what
+would make it work (`trouble`), why it took so long (`slow`), what about it is unusual (`unusual`), and which
+others are the same but for one setting (`twins`). `troubles` and `slowRuns` say it of all runs at once, those
+with the same reason together. `RunWords` puts it in English. A fix has a `patch`, which `ApiWorkflow.patch`
+applies to the workflow that was sent, not to the one in the record, whose texts are hidden.
+
+All of it is drawn from the runs. That guidance 11 was too much shows in the run most like it, which was fine
+at 7. Of what a setting or a node does, it knows only what the names say that ComfyUI's own go by: a prompt takes
+no memory, fewer steps take no more time, and `fp8` keeps less of a model than `fp16` (`inputs.ts`, `costs.ts`,
+`memory.ts` and `precision.ts` in `src/records/internal/`). What isn't known can do anything, and it says that it
+isn't sure then. So there is little to say of a first run, and each reason is a guess, a better one the fewer
+settings differ.
+
+**Which runs count.** Runs are of one workflow when at least two thirds of the nodes of either are in both. A
+node is in both when it has the same class and the same place: what it reads from, and what reads from it. Its id
+says so too, unless the ids were given anew, as by a program that builds the workflow for each run. The texts
+have to be hidden with the same `key`, or nobody can tell whether a prompt changed. Why a run failed or took long
+is read only from runs on the same ComfyUI and GPU.
+
+**What a difference is.** A width and its height are one, and so is the same change in several nodes. Of the
+nodes that only one run has, each thing that can be left out by itself is one: a LoRA and a second pass that
+uses it are two, and an upscaler is one together with the loader of its model. What was put in between two
+nodes is told by itself, such as a LoRA after the loader. When what goes through it comes from somewhere else
+than in the other run, it is told from there on: the loader of another model, and the LoRA after it. When a
+node has another in its place, the numbers that both have are compared too, so that a larger size shows next
+to another node for the empty latent. The value of a `PrimitiveInt` and its like counts as that of the input
+it feeds. A seed is none. What the files are called is one only for a node that failed or was refused.
+
+**Why one failed.** A run that worked says something about one that failed when it got past the node that the
+other failed in, or did without it. What differs after that node doesn't count, and neither does what can't be
+the reason. The answer is one of these:
+
+- `Setting`: one setting is left, it surely can be the reason, and no run worked with it.
+- `Unclear`: one of those that are left, or several together. A single one is unclear too when a run worked with
+  it, when nobody knows what it does, or when the run asked for hardly more with it.
+- `NotSettings`: a run worked that differs in nothing that can be the reason.
+- `Surroundings`: a full disk, a network that doesn't answer or a file that ComfyUI may not open, whatever the
+  settings were.
+- `Unknown`: no run tells.
+
+When ComfyUI refused the workflow, the inputs it named are the reason, and another run only shows what it took
+there instead.
+
+**What takes memory.** A difference is only blamed for sure when the node that failed was one that the other run
+did without, did at once what that run did in tiles, got a larger picture for it, or used a model that takes more:
+one that the other run did without, more of the same one (`fp16` where that had `fp8`), or another one in its
+place, unless the names say that this is the smaller. And it is only ruled out when a name or a number shows that
+it took no more: a smaller picture, no more of the same model, a decoder that works in tiles. Anything else may be
+the reason. How much of a model is kept is read from its file's name, and from an option of its loader such as
+`weight_dtype`. Which of two models is the larger one is in no record, and neither is what else used the GPU.
+
+**What would help.** A fix changes three settings at most, to what they were in the run that shows that it
+works (`because`), or else all that ComfyUI refused. Another model comes with the option that kept less of it
+there. A node that ran out of memory can also be left out, when it only worked on a picture that a sampler had
+made, and what it gave was only shown or saved. A patch can't add a node. So there is no fix when the run that
+worked had one more, or another in the place of one. Neither is there when a patch would keep more nodes from
+running than those it is about, or leave nodes that read from each other in a circle, as when two of them
+changed places.
+
+**When to send it again.** `Again` is a fix when it wasn't the settings, and when ComfyUI never had the prompt
+(`NotQueued`) and wouldn't answer the same again. In three cases the prompt may have run, or still run, though
+nobody saw it. `Again` is only offered then when another run made the same (`done`):
+
+- Contact was lost (`Lost`) once ComfyUI had it, or may have had it: ComfyUI was there when the run began and then
+  stopped answering, or a server in front of it answered with a 502 or 504, which may have passed the prompt on.
+- It was gone from the queue before it began (`Dropped`), most likely because someone took it out or ComfyUI was
+  restarted.
+- It was `NotQueued`, but the program had chosen its id. ComfyUI may have it from before then (`mayBeThere`), also
+  when no record tells of that.
+
+**What may be on its way already.** No fix is offered that another run may be making, or may have made unseen, so
+nothing has to run twice. That is a run which was to give all that the fix would, from the same seeds, when one of
+these is true of it:
+
+- Nobody knows how its prompt ended. It has no end yet, someone stopped it, it was `Lost` or `Dropped`, or it was
+  `NotQueued` under an id that the program had chosen. When it keeps another run that was `NotQueued` from being
+  sent again, that one names it (`open`).
+- It worked, but its record leaves open whether it gave all of that.
+
+`Again` is less strict with the runs from before, since whoever asked for the same after one of them wanted it
+anyway. None of them counts when a run failed by chance. When one was `NotQueued`, only those count of which nobody
+knows the end.
+
+What has to be the same is all that leads to the results, but not the ids of the nodes, nor what the files are
+called. Texts that another `key` hid may be the same, so they are taken for it.
+
+Whoever stops a run takes its prompt off ComfyUI too, but not one that the run had only found there, nor when
+ComfyUI can't be told, nor over plain HTTP to a `ComfyHost`. The record doesn't say which it was, so the prompt
+counts as one that may go on. When the prompt is interrupted on ComfyUI instead, while the run still follows it, its
+end is known.
+
+**Several runs of one prompt.** A program that lost contact can find its prompt again by the id, and another can
+watch it. What one of these runs knows counts for all of them. A run that was only told the id takes the workflow
+from the one that queued the prompt, with what was asked for and what ComfyUI left out. So when it saw the prompt
+succeed, it is the run that made it (`done`). When no run knows the workflow, the prompt holds nothing back: nobody
+can tell what it was to make. How long something took is never read from a run that wasn't told its workflow, since
+it may have come late.
+
+A run that saw the prompt end, after another had last heard of it, settles that other one. Then nothing is said of
+the one that was lost. An end from before says nothing, since the prompt can have been sent again under its id. For
+this, whoever gives a prompt its id, or watches it by its id, tells the recorder that `promptId`. A run that never
+gets an answer can't know otherwise that ComfyUI may have its prompt from before, and it would look safe to send
+again.
+
+**What a run gives.** ComfyUI runs a workflow for its outputs, such as `SaveImage`, and leaves a node alone that no
+output needs, such as one that a patch left behind. When a run asked for only some of the outputs, as
+`comfy run --only` does, its record names them (`outputs`). The run tells them once ComfyUI has queued the prompt.
+When it never gets that far, the program has to have told the recorder, or the run counts as one for all of them.
+
+When it was for all of them, no record says which nodes those are. So a node counts as an output when its class ran
+in some run with nothing reading from it, or is called like one (`results.ts`). It counts as a node to spare when it
+held a value for others somewhere, or when a run that was for everything worked without it. That something reads
+from it elsewhere says nothing, since most of ComfyUI's outputs pass on what they save. Where none of this is known,
+the safer answer counts: what may be the same isn't offered, and what may lack something isn't named as the run that
+made it (`done`).
+
+`done` is the newest run in which all of the outputs ran. A run that had some of them from the cache comes after
+those, since ComfyUI didn't save them again, and so does one that found its prompt finished.
+
+This can still go wrong in two cases:
+
+- A record from before 0.0.12 doesn't say that its run asked for only some of the outputs. What would help it can be
+  offered although a newer run gave just those. And when the name of another output says nothing, and no run shows
+  what it is, it can be named as `done` though it lacks that one.
+- A run that failed after it had given one of its results doesn't count as having made it. So that one can be made
+  again.
+
+**What comes out black.** ComfyUI counts a black picture as a success, and a record has no picture. A program
+that has it says so with `isBlack`. With the same seed it comes out black again, so `Again` is only a fix when
+another run made the same with that seed, and it was not black.
+
+**What is unusual.** More than half of the others did it in one other way, and there are three others at least.
+Once three of them used the same models, settings are held against those only.
+
+**What is slow.** A run that took half as long again as usual, and two seconds more. Usual is what the middle one
+of the runs took that used the same models and did the main part of its work too: the longest of its samplers that
+three others ran. Of a run without a sampler, it is the longest of its nodes. Once three of them had just as much to
+do, only these count. The reasons say where the time went:
+
+- `Loading`: into loading models. ComfyUI doesn't report that. It shows in the nodes that read a model's file, and
+  in a sampler's first step, as far as that took longer than the next ones.
+- `Anew`: into nodes whose results are usually there from an earlier run.
+- `More`: into more work, also that of nodes which the others did without.
+- `Busy`: into steps that each took longer than the settings explain, most likely because something else used the
+  GPU. Only ComfyUI's own samplers show it. What another one does in a step isn't known.
+- `Longer`: into nodes that took longer, with the settings that may be why, or none.
 
 ## When a record is written
 
@@ -95,7 +244,7 @@ exit, because Node can't exit during a file operation. Interrupt it, or set `COM
 
 ## Changing the format
 
-`version` is in every file. A new optional field needs no new version. Any other change does: raise it, keep
-the old schema in `RunRecord.ts` with a step to the new one in `decode`, and add a sample of the new version
-to `test/fixtures/records/` next to the old ones, which stay. A program that meets a newer version than it
-knows says so and reads the other records.
+`version` is in every file. A new optional field needs no new version, only a sample that has it. Any other
+change needs one: raise it, keep the old schema in `RunRecord.ts` with a step to the new one in `decode`, and add a
+sample of the new version. The samples are in `test/fixtures/records/`, and the old ones stay as they are. A program
+that meets a newer version than it knows says so and reads the other records.

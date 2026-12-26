@@ -115,9 +115,12 @@ layer(Env, { buildPerTest: true })("A run with the id of an earlier prompt", (it
       const fake = yield* FakeComfy.Fake
       const promptId = yield* ComfySchema.randomPromptId
       const queued = yield* comfy("QueuePrompt", { workflow: workflow("Waits"), promptId })
-      const run = comfy("Run", { workflow: workflow("Waits"), promptId })
+      const run = comfy("Run", { workflow: workflow("Waits"), promptId, outputs: ["9"] })
       const following = yield* inBackground(run)
-      assert.deepStrictEqual(yield* Queue.take(following), ComfySchema.RunEvent.cases.Queued.make(queued))
+      assert.deepStrictEqual(
+        yield* Queue.take(following),
+        ComfySchema.RunEvent.cases.Queued.make({ ...queued, outputs: ["9"] })
+      )
       yield* fake.release
       assert.strictEqual(names(yield* Queue.collect(following)).at(-1), "Succeeded")
       assert.deepStrictEqual(names(yield* Stream.runCollect(run)), ["Succeeded"])

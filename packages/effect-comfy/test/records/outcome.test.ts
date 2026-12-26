@@ -120,6 +120,24 @@ layer(Folder, { buildPerTest: true })("the outcome of a run", (it) => {
       { _tag: "Refused", error: "PromptValidationError", problems: [{ code: "prompt_no_outputs" }] }
     ],
     [
+      // ComfyUI 0.48 reports it outside of its report on the nodes.
+      "that ComfyUI refused for a node class that it does not have",
+      Stream.fail(
+        new ComfyError.PromptValidationError({
+          message: "Node 'FluxSampler' not found. The custom node may not be installed.",
+          errorType: "missing_node_type",
+          details: "Node ID '#7'",
+          extraInfo: { nodeId: "7", classType: "FluxSampler", nodeTitle: "Mine" },
+          nodeErrors: {}
+        })
+      ),
+      {
+        _tag: "Refused",
+        error: "PromptValidationError",
+        problems: [{ code: "missing_node_type", node: "7", classType: "FluxSampler" }]
+      }
+    ],
+    [
       "that the template refused, with the input that an address names",
       Stream.fail(
         new Template.TemplateInvalid({

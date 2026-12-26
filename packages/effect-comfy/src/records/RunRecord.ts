@@ -162,8 +162,10 @@ export type Problem = typeof Problem.Type
  *   known wording of PyTorch's or ComfyUI's (`mat1 and mat2 shapes cannot be
  *   multiplied (77x768 and 1024x320)`), and hidden when there is none.
  * - `Interrupted`: someone interrupted the prompt.
- * - `Stopped`: whoever followed the run stopped, as Ctrl-C does, which takes
- *   the prompt off ComfyUI too.
+ * - `Stopped`: whoever followed the run stopped, as Ctrl-C does. That takes the
+ *   prompt off ComfyUI too, but not one that the run had only found there, nor
+ *   when ComfyUI can't be told, nor over plain HTTP to a `ComfyHost`. The record
+ *   doesn't say which it was, so the prompt may have gone on.
  * - `Refused`: it was never queued, for its `problems`.
  * - `Broken`: contact with ComfyUI was lost, or something else than the
  *   workflow went wrong. How the prompt ended is not known when it had been
@@ -220,8 +222,13 @@ export type RecordedNode = typeof RecordedNode.Type
  *   while the run lasts.
  * - `key`: names the key the hidden texts are marked with. Marks of different
  *   keys say nothing about each other.
+ * - `promptId`: what ComfyUI calls it. Several runs have the same one when a
+ *   program followed its prompt again, or sent it again under that id.
  * - `workflow`: what was queued. Absent until it is known, and for a prompt
  *   that was in the queue before the run.
+ * - `outputs`: the output nodes that were asked for, when it was only some of
+ *   them. Absent when it was all of them, and when nobody told the run, such as one
+ *   that only watched its prompt, or one from before 0.0.12.
  * - `queued`, `running`: when ComfyUI took the prompt, and when it was first
  *   seen running.
  * - `lastEvent`: when ComfyUI was last heard from about it.
@@ -247,6 +254,7 @@ export const RunRecord = Schema.Struct({
   promptId: Schema.optional(Schema.String),
   queueNumber: Schema.optional(Schema.Finite),
   workflow: Schema.optional(Schema.Record(Schema.String, RecordedNode)),
+  outputs: Schema.optional(Schema.Array(Schema.String)),
   queued: Schema.optional(ms),
   running: Schema.optional(ms),
   lastEvent: Schema.optional(ms),
@@ -401,7 +409,7 @@ export const timesOf = (record: RunRecord, now: DateTime.DateTime): Times => {
  * @since 0.0.7
  * @category getters
  */
-export const modelsOf = ({ workflow = {} }: RunRecord): ReadonlyArray<string> =>
+export const modelsOf = ({ workflow = {} }: Pick<RunRecord, "workflow">): ReadonlyArray<string> =>
   Array.dedupe(
     Array.flatMap(Record.values(workflow), ({ inputs }) =>
       Array.getSomes(

@@ -77,7 +77,7 @@ const nodeErrors: ComfySchema.NodeErrors = {
 const picture = { filename: `${secret}.png`, subfolder: secret, type: "output" } as const
 
 const events = Stream.fromIterable<ComfySchema.RunEvent>([
-  RunEvent.cases.Queued.make({ promptId, queueNumber: 1, nodeErrors, workflow }),
+  RunEvent.cases.Queued.make({ promptId, queueNumber: 1, nodeErrors, workflow, outputs: ["9", secret] }),
   RunEvent.cases.Started.make({ promptId }),
   RunEvent.cases.Cached.make({ promptId, nodes: ["4", `${secret} cached`] }),
   RunEvent.cases.ProgressState.make({
@@ -120,6 +120,13 @@ const errors: Readonly<Record<string, unknown>> = {
     errorType: `${secret} error`,
     nodeErrors: {}
   }),
+  "a node that ComfyUI does not have": new ComfyError.PromptValidationError({
+    message: secret,
+    errorType: "missing_node_type",
+    details: secret,
+    extraInfo: { nodeId: secret, classType: `workflow/${secret}`, nodeTitle: secret },
+    nodeErrors: {}
+  }),
   "the template's check": new Template.TemplateInvalid({
     problems: [
       Template.Problem.cases.BadValue.make({
@@ -158,6 +165,7 @@ const endings: ReadonlyArray<readonly [name: string, ending: Stream.Stream<Comfy
 
 const options: RunRecorder.Options = {
   workflow,
+  outputs: ["9", secret],
   source: { kind: "file", name: `${secret}.json` },
   url: `http://${secret}:${secret}@127.0.0.1:8188/${secret}?token=${secret}#${secret}`
 }

@@ -15,6 +15,11 @@
 export * as RunDiff from "./RunDiff.ts"
 
 /**
+ * @since 0.0.12
+ */
+export * as RunHistory from "./RunHistory.ts"
+
+/**
  * @since 0.0.7
  */
 export * as RunRecord from "./RunRecord.ts"
@@ -33,3 +38,8 @@ export * as RunRecords from "./RunRecords.ts"
  * @since 0.0.7
  */
 export * as RunTimeline from "./RunTimeline.ts"
+
+/**
+ * @since 0.0.12
+ */
+export * as RunWords from "./RunWords.ts"

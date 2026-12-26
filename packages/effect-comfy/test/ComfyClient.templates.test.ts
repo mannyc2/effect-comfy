@@ -560,6 +560,24 @@ layer(Env, { buildPerTest: true })("RunTemplate", (test) => {
     })
   )
 
+  test.effect("reports the ids of the outputs it was asked for, unless it was all of them", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const reported = yield* Effect.forEach([["Big", "4"], undefined], (outputs) =>
+        Stream.runCollect(comfy("RunTemplate", { source: inline(upscale), uploads: uploading, outputs }))
+      )
+      const [some, all] = Array.map(reported, (events) =>
+        Array.filter(events, (event) => ComfySchema.RunEvent.guards.Queued(event))
+      )
+      assert.deepStrictEqual(
+        Array.map(some ?? [], (event) => event.outputs),
+        [["3", "4"]]
+      )
+      assert.lengthOf(all ?? [], 1)
+      assert.notProperty(all?.[0], "outputs")
+    })
+  )
+
   test.effect("uploads and queues nothing again for the id of a prompt ComfyUI has", () =>
     Effect.gen(function* () {
       const comfy = yield* client

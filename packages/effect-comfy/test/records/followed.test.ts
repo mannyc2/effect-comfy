@@ -97,6 +97,34 @@ layer(Folder, { buildPerTest: true })("the record of a run", (it) => {
     })
   )
 
+  it.effect(
+    "has the outputs that were asked for when it was not all of them, as the run or else the program tells it",
+    () =>
+      Effect.gen(function* () {
+        const told = RunEvent.cases.Queued.make({ promptId, queueNumber: 1, outputs: ["9"] })
+        const [first, ...others] = yield* Effect.forEach(
+          [
+            [told, { outputs: ["12"] }],
+            [queued, { outputs: ["12"] }],
+            [queued, {}]
+          ] as const,
+          ([event, options]) => followed([[0, event]], options)
+        )
+        assert.deepStrictEqual(first.outputs, ["9"])
+        assert.deepStrictEqual(
+          Array.map(others, ({ outputs }) => outputs),
+          [["12"], undefined]
+        )
+      })
+  )
+
+  it.effect("has the prompt that ComfyUI tells of, whichever the program named", () =>
+    Effect.gen(function* () {
+      const another = ComfySchema.PromptId.make("0a0b0c0d-0000-4000-8000-000000000009")
+      assert.strictEqual((yield* followed([[0, queued]], { promptId: another })).promptId, promptId)
+    })
+  )
+
   it.effect("has what ComfyUI left out of the workflow, and why", () =>
     Effect.gen(function* () {
       const nodeErrors: ComfySchema.NodeErrors = {

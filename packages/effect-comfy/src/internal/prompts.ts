@@ -482,7 +482,7 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
     const followFrom = (
       subscription: PubSub.Subscription<ServerEvent>,
       place: Place,
-      previews: boolean,
+      { outputs, previews = false }: Pick<Running<never>, "outputs" | "previews">,
       ended: Effect.Effect<void>
     ): Stream.Stream<RunEvent, FollowError> =>
       Place.$match(place, {
@@ -490,7 +490,13 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
           follow(subscription, { promptId: entry.promptId, previews, own }, entry.queueNumber).pipe(
             Stream.tap((step) => (isLast(step) ? ended : Effect.void)),
             toEvents,
-            Stream.prepend([RunEvent.cases.Queued.make({ ...entry, ...(workflow === undefined ? {} : { workflow }) })])
+            Stream.prepend([
+              RunEvent.cases.Queued.make({
+                ...entry,
+                ...(workflow === undefined ? {} : { workflow }),
+                ...(outputs === undefined ? {} : { outputs })
+              })
+            ])
           ),
         Finished: ({ entry }) => Stream.fromEffect(Effect.andThen(ended, Effect.fromResult(finish(entry))))
       })
@@ -573,7 +579,7 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
           const posting = Effect.andThen(drain(subscription), Ref.set(cancels, true))
           const place = yield* placeOf(promptId, running, posting).pipe(Effect.tapError((error) => keepOn(error)))
           yield* endTurn
-          return followFrom(subscription, place, running.previews ?? false, Ref.set(cancels, false)).pipe(
+          return followFrom(subscription, place, running, Ref.set(cancels, false)).pipe(
             Stream.tap((event) => (RunEvent.guards.Queued(event) ? Ref.set(findable, true) : Effect.void)),
             Stream.tapError((error) => keepOn(error))
           )
@@ -591,7 +597,7 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
           if (Option.isNone(place)) {
             return yield* new PromptNotFound({ promptId })
           }
-          return followFrom(subscription, place.value, watching.previews ?? false, Effect.void)
+          return followFrom(subscription, place.value, watching, Effect.void)
         })
       )
 

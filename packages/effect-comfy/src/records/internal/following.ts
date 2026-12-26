@@ -48,6 +48,7 @@ export interface Following {
   readonly promptId: string | undefined
   readonly queueNumber: number | undefined
   readonly workflow: ApiWorkflow | undefined
+  readonly outputs: ReadonlyArray<string> | undefined
   readonly nodeErrors: NodeErrors | undefined
   readonly queued: number | undefined
   readonly running: number | undefined
@@ -66,10 +67,20 @@ export interface Following {
   readonly turnsLeftOut: number
 }
 
-export const start = (workflow: ApiWorkflow | undefined): Following => ({
-  promptId: undefined,
+/** Nothing has happened yet. What it is told beforehand counts until ComfyUI says otherwise. */
+export const start = ({
+  outputs,
+  promptId,
+  workflow
+}: {
+  readonly promptId?: string | undefined
+  readonly workflow?: ApiWorkflow | undefined
+  readonly outputs?: ReadonlyArray<string> | undefined
+}): Following => ({
+  promptId,
   queueNumber: undefined,
   workflow,
+  outputs,
   nodeErrors: undefined,
   queued: undefined,
   running: undefined,
@@ -169,7 +180,8 @@ export const observe = (before: Following, event: RunEvent, at: number): Followi
       queued: before.queued ?? at,
       queueNumber: event.queueNumber,
       nodeErrors: event.nodeErrors,
-      workflow: event.workflow ?? before.workflow
+      workflow: event.workflow ?? before.workflow,
+      outputs: event.outputs ?? before.outputs
     }
   }
   const reported = RunEvent.guards.ProgressState(event) ? { ...before.reported, ...event.nodes } : before.reported
@@ -228,11 +240,10 @@ const fromError = Effect.fnUntraced(function* (mark: Mark, error: unknown): Effe
     return Outcome.cases.Refused.make({
       error: tag,
       problems: yield* Match.valueTags(error, {
-        // ComfyUI may refuse a workflow as a whole, as one with no output node.
-        PromptValidationError: ({ errorType, nodeErrors }) =>
-          Record.isEmptyReadonlyRecord(nodeErrors)
-            ? Effect.map(Hiding.errorCode(mark, errorType), (code): ReadonlyArray<Problem> => [{ code }])
-            : Hiding.reported(mark, nodeErrors),
+        PromptValidationError: (refusal) =>
+          Record.isEmptyReadonlyRecord(refusal.nodeErrors)
+            ? Effect.map(Hiding.refused(mark, refusal), (problem): ReadonlyArray<Problem> => [problem])
+            : Hiding.reported(mark, refusal.nodeErrors),
         TemplateInvalid: ({ problems }) => Hiding.checked(mark, problems),
         ConversionFailed: ({ problems }) => Hiding.checked(mark, problems),
         WorkflowNotFound: () => Effect.succeed([])
@@ -295,6 +306,7 @@ export const written = Effect.fnUntraced(function* (mark: Mark, state: Following
   const nodes = yield* Effect.forEach(Record.toEntries(nodesSoFar(state)), ([id, run]) =>
     Effect.map(Hiding.nodeId(mark, id), (shown) => [shown, roundedRun(run)] as const)
   )
+  const { outputs } = state
   const leftOut = yield* Hiding.reported(mark, state.nodeErrors)
   return {
     promptId: yield* Hiding.maybe(Hiding.promptId, mark, state.promptId),
@@ -310,6 +322,7 @@ export const written = Effect.fnUntraced(function* (mark: Mark, state: Following
       Effect.map(Hiding.nodeId(mark, node), (id) => ({ node: id, start: rounded(began), end: rounded(ended) }))
     ),
     turnsLeftOut: state.turnsLeftOut === 0 ? undefined : state.turnsLeftOut,
+    outputs: outputs === undefined ? undefined : yield* Effect.forEach(outputs, (id) => Hiding.nodeId(mark, id)),
     leftOut: Array.isReadonlyArrayNonEmpty(leftOut) ? leftOut : undefined
   }
 })
