@@ -12,8 +12,10 @@
 import { Array, Cache, Context, Duration, Effect, Exit, Layer, Option, Record, Schema, SynchronizedRef } from "effect"
 import { ComfyConnection } from "../ComfyConnection.ts"
 import type { ComfyRequestError } from "../ComfyError.ts"
+import type { NodeReplacements } from "../ComfySchema.ts"
 import * as NodeSpec from "../workflow/NodeSpec.ts"
-import { ComfyHttp, pathPart } from "./http.ts"
+import { ComfyHttp, isNotFound, pathPart } from "./http.ts"
+import * as Wire from "./wire.ts"
 
 /** The server's node classes. One it does not have is left out, not an error. */
 export class NodeClasses extends Context.Service<
@@ -28,6 +30,8 @@ export class NodeClasses extends Context.Service<
     readonly specsOf: (
       classTypes: ReadonlyArray<string>
     ) => Effect.Effect<Record<string, NodeSpec.NodeSpec>, ComfyRequestError>
+    /** The classes the server puts in for those it lacks, asked for each time. */
+    readonly replacements: Effect.Effect<NodeReplacements, ComfyRequestError>
     /** Has the next `specsOf` ask for these classes again. */
     readonly forget: (classTypes: ReadonlyArray<string>) => Effect.Effect<void>
   }
@@ -88,6 +92,15 @@ export const layer: Layer.Layer<NodeClasses, never, ComfyConnection | ComfyHttp>
     )
 
     return NodeClasses.of({
+      replacements: getJson("/api/node_replacements", Wire.RawNodeReplacements).pipe(
+        Effect.map((raw) => Wire.toNodeReplacements(raw)),
+        // A server older than node replacements has no such route, and
+        // replaces no class in the prompts it is sent.
+        Effect.catchIf(
+          (error) => isNotFound(error),
+          () => Effect.succeed<NodeReplacements>({})
+        )
+      ),
       definitionOf: (classType) => Effect.andThen(forgetAfterReconnect, askFor(classType)),
       specsOf: Effect.fn("NodeClasses.specsOf")(function* (classTypes: ReadonlyArray<string>) {
         yield* forgetAfterReconnect

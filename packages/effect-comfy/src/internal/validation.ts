@@ -25,11 +25,13 @@
 import { Array, Data, Formatter, Match, Option, Order, Predicate, Record, Result, Schema, String } from "effect"
 import type { ApiNode } from "../workflow/ApiWorkflow.ts"
 import * as NodeSpec from "../workflow/NodeSpec.ts"
-import { Choices } from "../workflow/Template.ts"
 import * as ApiGraph from "./apiGraph.ts"
+import { Choices, choicesFor } from "./choices.ts"
 import * as Closest from "./closest.ts"
 import * as FileList from "./fileList.ts"
+import * as GroupRow from "./groupRow.ts"
 import { typesMatch } from "./linkTypes.ts"
+import { listed } from "./listed.ts"
 
 // -----------------------------------------------------------------------------
 // What a class takes
@@ -231,22 +233,6 @@ export const Problem = Schema.TaggedUnion({ ...offlineCases, ...liveCases })
 
 export type Problem = typeof Problem.Type
 
-// At most this many choices are listed when none is near the value given.
-const MAX_LISTED_CHOICES = 10
-
-/** The choices to offer for `value`: the nearest, or else all of them or how many. */
-export const choicesFor = (value: NodeSpec.Choice, options: ReadonlyArray<NodeSpec.Choice>): Choices =>
-  Array.match(
-    Closest.closest(`${value}`, options, (choice) => [`${choice}`]),
-    {
-      onNonEmpty: (nearest) => Choices.cases.Closest.make({ choices: nearest }),
-      onEmpty: () =>
-        options.length <= MAX_LISTED_CHOICES
-          ? Choices.cases.All.make({ choices: options })
-          : Choices.cases.Many.make({ count: options.length })
-    }
-  )
-
 // -----------------------------------------------------------------------------
 // Describing a problem
 // -----------------------------------------------------------------------------
@@ -259,15 +245,6 @@ const shown = (value: unknown): string => {
   const text = Formatter.format(value, { ignoreToString: true })
   return text.length > MAX_QUOTED ? `${String.slice(text, 0, MAX_QUOTED)}... (${text.length} characters)` : text
 }
-
-const listed = (items: ReadonlyArray<string>, last: string): string =>
-  Array.match(items, {
-    onEmpty: () => "",
-    onNonEmpty: (all) =>
-      all.length === 1
-        ? Array.headNonEmpty(all)
-        : `${Array.join(Array.initNonEmpty(all), ", ")} ${last} ${Array.lastNonEmpty(all)}`
-  })
 
 const offer: (choices: Choices) => string = Choices.match({
   Closest: ({ choices }) =>
@@ -564,13 +541,6 @@ const checkPlain = <P>(
     : checkValue(context, at, input, unwrapped(value), field)
 }
 
-// A row number as ComfyUI reads one: ASCII digits, without a leading zero.
-const decodeRow = Schema.decodeUnknownOption(
-  Schema.String.check(Schema.isPattern(/^(?:0|[1-9]\d*)$/u)).pipe(
-    Schema.decodeTo(Schema.FiniteFromString.check(Schema.isInt()))
-  )
-)
-
 // The rows of a group named `name`, read from the names under it: the
 // number of each row given, and the names under it that are not
 // `<row>.<field>`.
@@ -581,15 +551,14 @@ const rowsOf = (
 ): { readonly rows: ReadonlyArray<number>; readonly unknown: ReadonlyArray<string> } => {
   const [rows, unknown] = Array.partition(
     Array.filter(Record.keys(values), (key) => String.startsWith(key, `${name}.`) && isGiven(values, key)),
-    (key): Result.Result<number, string> => {
-      const rest = String.slice(key, name.length + 1)
-      return Result.fromOption(
-        Option.flatMap(String.indexOf(rest, "."), (dot) =>
-          Array.contains(fields, String.slice(rest, dot + 1)) ? decodeRow(String.slice(rest, 0, dot)) : Option.none()
+    (key): Result.Result<number, string> =>
+      Result.fromOption(
+        Option.map(
+          Option.filter(GroupRow.read(name, key), ({ field }) => Array.contains(fields, field)),
+          ({ row }) => row
         ),
         () => key
       )
-    }
   )
   return { rows: Array.sort(Array.dedupe(rows), Order.Number), unknown }
 }

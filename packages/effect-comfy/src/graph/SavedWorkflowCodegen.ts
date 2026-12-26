@@ -74,19 +74,14 @@ const savedValue = ({ spec, value }: Parameter): string | undefined => {
 // editor gives it, or several with colons between them, inside a subgraph.
 const isNumbered = (address: string): boolean => /^\d+[.:]/u.test(address)
 
-// What an input goes by, for one of a workflow's `parameters`. `RunTemplate`
-// refuses a name that could mean two of them, so that is left out.
-const namesOf = ({ address, names }: Parameter, parameters: ReadonlyArray<Parameter>): ReadonlyArray<string> => {
-  const own = Array.filter(
-    names,
-    (name) => Array.filter(parameters, (other) => Array.contains(other.names, name)).length === 1
-  )
-  return Array.dedupe(Array.isReadonlyArrayNonEmpty(own) && isNumbered(address) ? own : [...own, address])
-}
+// What an input goes by: its address when nothing else means it, or when
+// `SavedWorkflow.Addresses` does not take it.
+const namesOf = ({ address, names }: Parameter): ReadonlyArray<string> =>
+  Array.isReadonlyArrayNonEmpty(names) && isNumbered(address) ? names : Array.dedupe([...names, address])
 
 const inputMembers = (parameters: ReadonlyArray<Parameter>): ReadonlyArray<Member> =>
   Array.flatMap(parameters, (parameter) =>
-    Array.map(namesOf(parameter, parameters), (name) => ({
+    Array.map(namesOf(parameter), (name) => ({
       name,
       about: Array.filter([parameter.description, savedValue(parameter)], (line) => line !== undefined),
       type: ` ${valueType(parameter.spec)}`

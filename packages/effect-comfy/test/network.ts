@@ -79,6 +79,12 @@ export const signInPage: Route = {
   answer: (request) => Effect.sync(() => HttpClientResponse.fromWeb(request, new Response("<html>Sign in</html>")))
 }
 
+/** ComfyUI answers with `body`, whatever it has. */
+export const answers = (body: unknown): Route => ({
+  isCut: false,
+  answer: (request) => Effect.sync(() => HttpClientResponse.fromWeb(request, Response.json(body)))
+})
+
 /** The client has a bug that this request meets. */
 export const dies = (defect: unknown): Route => ({ isCut: true, answer: () => Effect.die(defect) })
 
@@ -171,6 +177,27 @@ export const cuttable = Effect.gen(function* () {
     connection: Context.get(context, ComfyConnection.ComfyConnection),
     reach: (next: Network) => Effect.sync(() => MutableRef.set(network, next)),
     failed: Effect.sync(() => MutableRef.get(failed))
+  }
+})
+
+/** A client of the fake whose requests go where `routes` says, and its connection, which is not open yet. */
+export const through = Effect.fnUntraced(function* (routes: Routes) {
+  const { baseUrl } = yield* ComfyConnection.ComfyConnection
+  const http = yield* HttpClient.HttpClient
+  const context = yield* Layer.build(
+    Layer.fresh(ComfyClient.layerFromConnection).pipe(
+      Layer.provideMerge(ComfyConnection.layer({ baseUrl })),
+      Layer.provide(
+        Layer.succeed(
+          HttpClient.HttpClient,
+          routed(http, () => routes)
+        )
+      )
+    )
+  )
+  return {
+    comfy: Context.get(context, ComfyClient.ComfyClient),
+    connection: Context.get(context, ComfyConnection.ComfyConnection)
   }
 })
 

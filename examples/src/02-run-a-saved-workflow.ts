@@ -12,7 +12,7 @@
  *     runs it with those values, and new seeds for the rest
  *
  * An input answers to its address, `<node id>.<input>` (`6.text`), and to
- * `<node title>.<input>` (`KSampler.steps`) when one node has that title.
+ * `<node title>.<input>` (`KSampler.steps`) when that means one input alone.
  * Rename a node in the editor (Positive, Negative, ...) to give its inputs
  * readable names.
  *

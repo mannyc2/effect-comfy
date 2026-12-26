@@ -9,7 +9,7 @@
  *   `TemplateInvalid`.
  * - A template whose settings declare `params` takes those names as its
  *   inputs; one without takes every settable input, by its `title.input`
- *   name where the title is unique and by its address otherwise.
+ *   name where that means one input alone and by its address otherwise.
  * - An input is optional when it has a value (in the workflow or as a
  *   declared default) or ComfyUI does not require it; its description is the
  *   declared one. An optional input left out or sent as `null` keeps its

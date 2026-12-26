@@ -51,6 +51,7 @@ import {
   Tuple
 } from "effect"
 import * as Closest from "../internal/closest.ts"
+import { listed } from "../internal/listed.ts"
 import { hashOf } from "./internal/fingerprint.ts"
 import {
   commentText,
@@ -172,9 +173,9 @@ const inputsCode = (graph: GraphImport, slots: ReadonlyArray<InputSlot>): Fragme
 const autogrowNamesCode = (names: AutogrowNames): string =>
   AutogrowNames.match(names, {
     Prefix: ({ max, prefix }) => `{ prefix: ${literal(prefix)}, max: ${valueLiteral(max)} }`,
-    Names: ({ names: listed }) =>
+    Names: (given) =>
       `[${Array.join(
-        Array.map(listed, (name) => literal(name)),
+        Array.map(given.names, (name) => literal(name)),
         ", "
       )}]`
   })
@@ -579,16 +580,6 @@ export const selectModules = (
 // Selecting
 // -----------------------------------------------------------------------------
 
-// `a`, `a or b`, `a, b or c`.
-const listed = (items: ReadonlyArray<string>): string =>
-  Array.match(items, {
-    onEmpty: () => "",
-    onNonEmpty: (all) =>
-      all.length === 1
-        ? Array.headNonEmpty(all)
-        : `${Array.join(Array.initNonEmpty(all), ", ")} or ${Array.lastNonEmpty(all)}`
-  })
-
 /**
  * Node classes asked for that the node classes they were picked from lack:
  * a name mistyped, a custom node that is not installed, a class an older
@@ -613,9 +604,10 @@ export class MissingNodeClasses extends Schema.TaggedError<MissingNodeClasses, {
       Array.map(this.missing, ({ classType, closest }) =>
         Array.match(closest, {
           onEmpty: () => classType,
-          onNonEmpty: (nearest) => `${classType} (did you mean ${listed(nearest)}?)`
+          onNonEmpty: (nearest) => `${classType} (did you mean ${listed(nearest, "or")}?)`
         })
-      )
+      ),
+      "or"
     )}`
   }
 }

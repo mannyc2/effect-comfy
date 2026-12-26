@@ -11,7 +11,7 @@ import type { ComfyConnection } from "../ComfyConnection.ts"
 import { PromptValidationError } from "../ComfyError.ts"
 import { ServerEvent } from "../ComfyEvents.ts"
 import { type ComfyRpcs, ReactivityKeys } from "../ComfyRpcs.ts"
-import { type AssetId, type NodeReplacements, RunEvent, SystemStats } from "../ComfySchema.ts"
+import { type AssetId, RunEvent, SystemStats } from "../ComfySchema.ts"
 import type { ApiWorkflow } from "../workflow/ApiWorkflow.ts"
 import * as EditorWorkflow from "../workflow/EditorWorkflow.ts"
 import { ObjectInfo } from "../workflow/NodeSpec.ts"
@@ -142,16 +142,7 @@ export const makeProcedures = (services: BackendServices): BackendProcedures => 
       Effect.map(getJson("/api/object_info", ObjectInfo), (info) => Wire.searchNodes(info, options)),
     SuggestNodes: (asked) =>
       Effect.flatMap(getJson("/api/object_info", ObjectInfo), (info) => suggestNodes(info, asked)),
-    GetNodeReplacements: () =>
-      getJson("/api/node_replacements", Wire.RawNodeReplacements).pipe(
-        Effect.map((raw) => Wire.toNodeReplacements(raw)),
-        // A server older than node replacements has no such route, and
-        // replaces no class in the prompts it is sent.
-        Effect.catchIf(
-          (error) => ComfyHttp.isNotFound(error),
-          () => Effect.succeed<NodeReplacements>({})
-        )
-      ),
+    GetNodeReplacements: () => nodeClasses.replacements,
     ListModelFolders: () => getJson("/api/models", Names),
     ListModels: ({ folder }) =>
       getJson(`/api/models/${ComfyHttp.pathPart(folder)}`, Names).pipe(

@@ -26,6 +26,7 @@ import * as Template from "../workflow/Template.ts"
 import { Files, StoreUpload } from "./files.ts"
 import { NodeClasses } from "./nodeClasses.ts"
 import { Prompts } from "./prompts.ts"
+import { lookUp } from "./replaceNodes.ts"
 import * as Wire from "./wire.ts"
 
 /** Why a template could not be loaded. */
@@ -184,9 +185,15 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | Files | Node
       onApi: (api: ApiWorkflow) => Effect.Effect<void>
     ): Effect.fn.Return<Made, LoadError> {
       if (!EditorWorkflow.isEditorFormat(workflow)) {
-        yield* onApi(workflow)
-        const own = yield* nodeClasses.specsOf(Template.classTypes(workflow))
-        return { template: yield* Template.make(workflow, own, settings, options), source: Option.none() }
+        // ComfyUI puts another class in for one it renamed or retired, so the
+        // template is made of the workflow it runs.
+        const { classes, replace } = yield* lookUp(Template.classTypes(workflow), {
+          classes: (classTypes) => nodeClasses.specsOf(classTypes),
+          replacements: nodeClasses.replacements
+        })
+        const current = replace(workflow)
+        yield* onApi(current)
+        return { template: yield* Template.make(current, classes, settings, options), source: Option.none() }
       }
       const editor = yield* EditorWorkflow.decode(workflow)
       const specs = yield* nodeClasses.specsOf(EditorWorkflow.classTypes(editor))
@@ -260,6 +267,7 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | Files | Node
               // and draw each seed once for the run.
               const checkedWorkflow = yield* Template.apply(made, params, {
                 randomizeSeeds: payload.randomizeSeeds,
+                outputs: payload.outputs,
                 uploaded: Record.map(uploads, (upload) => upload.filename)
               })
               return { template: made, applied: checkedWorkflow, outputs: nodes, source: own }
@@ -305,7 +313,7 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | Files | Node
                     )
                   }))
                 }
-                return yield* Template.apply(ready, {}, { uploaded })
+                return yield* Template.apply(ready, {}, { uploaded, outputs: payload.outputs })
               })
           return prompts.run({
             prompt: Effect.flatMap(workflow, (made) =>

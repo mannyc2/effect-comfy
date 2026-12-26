@@ -24,7 +24,7 @@ What you save in the editor lies on the server, and `ListWorkflows` names it. If
 
 `DescribeTemplate` lists every input that has a value, with the value it was saved with. An input goes by the title of its node and its own name: `Positive.text` is the text of the node titled "Positive".
 
-So give nodes a title in the editor, by a double click on the one they have. Two nodes with the same title can only be told apart by their numbers, as in `2.text`.
+So give nodes a title in the editor, by a double click on the one they have. When two nodes with the same title both have the input, only their numbers tell them apart, as in `2.text`.
 
 ## Run it with your own words
 
