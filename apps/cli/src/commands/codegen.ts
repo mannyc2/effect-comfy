@@ -17,7 +17,7 @@ import {
   Path,
   type PlatformError,
   Record,
-  Schema,
+  type Schema,
   type Scope,
   String
 } from "effect"
@@ -27,14 +27,12 @@ import { RpcClient } from "effect/rpc"
 import type { ComfyClient } from "effect-comfy"
 import { RpcCli } from "effect-comfy/cli"
 import { NodeCodegen } from "effect-comfy/graph"
-import { ApiWorkflow, EditorWorkflow, NodeSpec, Template } from "effect-comfy/workflow"
+import { EditorWorkflow, NodeSpec, Template } from "effect-comfy/workflow"
 import { objectInfoFlag } from "../internal/objectInfo.ts"
 import { isDeclared, printDeclared } from "../internal/printError.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
 import type { Unusable } from "../internal/unusable.ts"
-import { readWorkflowFile } from "../internal/workflows.ts"
-
-const decodeApi = Schema.decodeUnknownEffect(Schema.Record(Schema.String, ApiWorkflow.ApiNode))
+import { nodesIn, readWorkflowFile } from "../internal/workflows.ts"
 
 // The library's errors say to generate the file again; the CLI says how.
 const reportStale = Effect.fnUntraced(function* (error: NodeCodegen.Outdated | NodeCodegen.Unreadable) {
@@ -66,7 +64,7 @@ const workflowClasses = Effect.fnUntraced(function* (file: string) {
     const virtual = yield* EditorWorkflow.VirtualNodes
     return Array.difference(EditorWorkflow.classTypes(yield* EditorWorkflow.decode(workflow)), Record.keys(virtual))
   }
-  return Template.classTypes(yield* decodeApi(workflow))
+  return Template.classTypes(yield* nodesIn(file, workflow))
 })
 
 /**

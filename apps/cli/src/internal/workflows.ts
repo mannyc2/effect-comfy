@@ -5,7 +5,7 @@
 import { Effect, FileSystem, Option, Path, Schema, String } from "effect"
 import { Argument, Flag } from "effect/cli"
 import { ComfySchema } from "effect-comfy"
-import { type ApiWorkflow, EditorWorkflow, PngMetadata, Template } from "effect-comfy/workflow"
+import { ApiWorkflow, EditorWorkflow, PngMetadata, Template } from "effect-comfy/workflow"
 import { about } from "./unusable.ts"
 import { Contents, contentsOf, decodeWorkflow } from "./workflowFile.ts"
 
@@ -62,6 +62,11 @@ export const readWorkflowFile = Effect.fnUntraced(
   },
   (read, file) => about(file)(read)
 )
+
+const decodeApi = Schema.decodeUnknownEffect(Schema.Record(Schema.String, ApiWorkflow.ApiNode))
+
+/** The nodes of a workflow in the API format that was read from `file`. */
+export const nodesIn = (file: string, workflow: unknown) => about(file)(decodeApi(workflow))
 
 /**
  * A workflow as `run` and `mcp` take it, its name, its source for the

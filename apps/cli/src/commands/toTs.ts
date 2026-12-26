@@ -23,15 +23,13 @@ import type { Headers } from "effect/http"
 import type { ComfyClient } from "effect-comfy"
 import { RpcCli } from "effect-comfy/cli"
 import { GraphCodegen } from "effect-comfy/graph"
-import { ApiWorkflow, EditorWorkflow, NodeSpec } from "effect-comfy/workflow"
+import { EditorWorkflow, NodeSpec } from "effect-comfy/workflow"
 import { nodeClasses } from "../internal/nodeClasses.ts"
 import { objectInfoFlag } from "../internal/objectInfo.ts"
 import { isDeclared, printDeclared } from "../internal/printError.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
 import type { Unusable } from "../internal/unusable.ts"
-import { readWorkflowFile } from "../internal/workflows.ts"
-
-const decodeApi = Schema.decodeUnknownEffect(Schema.Record(Schema.String, ApiWorkflow.ApiNode))
+import { nodesIn, readWorkflowFile } from "../internal/workflows.ts"
 
 const InvalidWorkflowJson = Schema.fromJsonString(Schema.toCodecJson(GraphCodegen.InvalidWorkflow), { space: 2 })
 
@@ -51,17 +49,18 @@ const printInvalid = (error: GraphCodegen.InvalidWorkflow) =>
  * missing; in the API format, a missing class leaves its node unchecked.
  */
 const readWorkflow = Effect.fnUntraced(function* <E, R, EH, RH>(
-  workflow: unknown,
+  file: string,
   saved: Option.Option<NodeSpec.ObjectInfo>,
   client: Effect.Effect<ComfyClient.ComfyClient["Service"], E, R>,
   headers?: Effect.Effect<Headers.Headers, EH, RH>
 ) {
+  const workflow = yield* readWorkflowFile(file)
   if (EditorWorkflow.isEditorFormat(workflow)) {
     const editor = yield* EditorWorkflow.decode(workflow)
     const specs = NodeSpec.fromObjectInfo(yield* nodeClasses(EditorWorkflow.classTypes(editor), saved, client, headers))
     return { api: yield* EditorWorkflow.toApi(editor, specs), specs }
   }
-  const api = yield* decodeApi(workflow)
+  const api = yield* nodesIn(file, workflow)
   const classTypes = Array.dedupe(Array.map(Record.values(api), (node) => node.class_type))
   return { api, specs: NodeSpec.fromObjectInfo(yield* nodeClasses(classTypes, saved, client, headers)) }
 })
@@ -110,12 +109,7 @@ export const toTs = <E, R, EH = never, RH = never>(
       function* (input) {
         const fs = yield* FileSystem.FileSystem
         const path = yield* Path.Path
-        const { api, specs } = yield* readWorkflow(
-          yield* readWorkflowFile(input.workflow),
-          input.objectInfo,
-          client,
-          headers
-        )
+        const { api, specs } = yield* readWorkflow(input.workflow, input.objectInfo, client, headers)
         const { source, unchecked } = yield* GraphCodegen.generate(api, specs, {
           importFrom: input.importFrom,
           nodesFrom: input.nodes,
