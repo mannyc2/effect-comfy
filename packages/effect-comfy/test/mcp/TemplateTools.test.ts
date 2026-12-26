@@ -389,7 +389,8 @@ layer(Env, { buildPerTest: true })("TemplateTools calls", (it) => {
             })
           )
       })
-      const session = yield* McpTest.makeClient(TemplateTools.layer([draw]).pipe(Layer.provide(comfy)), {
+      // Fresh, or `Env`'s fake, built already, answers in its place.
+      const session = yield* McpTest.makeClient(TemplateTools.layer([draw]).pipe(Layer.provide(Layer.fresh(comfy))), {
         protocols: [McpProtocol.v2025_11_25]
       })
       const { content } = yield* session.callTool({ name: "draw", arguments: { prompt: "a fox" } })
