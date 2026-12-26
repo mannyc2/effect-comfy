@@ -37,10 +37,30 @@ export const Settings = Schema.Struct({
 })
 export type Settings = typeof Settings.Type
 
+/** What is known of a run beside its cost, for a workflow that someone measured. */
+export const Measured = Schema.Struct({
+  /** How much of the computer's own memory ComfyUI took, in GB. */
+  computer: Schema.Finite,
+  /** The same run with only so much of the card's memory left, from the most to the least. */
+  smaller: Schema.Array(
+    Schema.Struct({
+      /** In GB. */
+      memory: Schema.Finite,
+      /** How many times as long it took. `null` if it ran out of memory. */
+      times: Schema.NullOr(Schema.Finite),
+      /** Someone stopped it at that time, so it takes longer. */
+      isCut: Schema.optionalKey(Schema.Literal(true))
+    })
+  ),
+  /** How many times as long it took on other cards, by their ids, where it ran on them. */
+  cards: Schema.Record(Schema.String, Schema.Finite)
+})
+export type Measured = typeof Measured.Type
+
 /**
- * What a run costs on the GPU that the others are compared with. A benchmark
- * would measure this. There is none yet, so `scripts/collection/costs.ts`
- * makes it up.
+ * What a run costs on the GPU that the others are compared with. For the
+ * workflows in `workflows/measured.json` it is measured. For all others
+ * `scripts/collection/costs.ts` estimates it.
  */
 export const Cost = Schema.Struct({
   /** Seconds to read the model files, when they are not in memory. */
@@ -50,8 +70,9 @@ export const Cost = Schema.Struct({
   /** Seconds for one step, at the size the recipe has. */
   step: Schema.Finite,
   steps: Schema.Int,
-  /** The most memory in use, in GB. */
-  memory: Schema.Finite
+  /** The most memory in use, in GB. ComfyUI uses more of a card that has more. */
+  memory: Schema.Finite,
+  measured: Schema.optionalKey(Measured)
 })
 export type Cost = typeof Cost.Type
 

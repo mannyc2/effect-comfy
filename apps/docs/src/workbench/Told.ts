@@ -3,6 +3,7 @@ import { Record } from "effect"
 import type { Html } from "effect/ui/html"
 import { spoken } from "../data/Time.ts"
 import { Button } from "../ui/Button.ts"
+import { originOf } from "./Facts.ts"
 import { ask, type Asked, type Bench } from "./Workbench.ts"
 
 /** Of a run on a ComfyUI that is over, with a link to what it saved. */
@@ -27,7 +28,7 @@ const painted: Readonly<Record<NonNullable<Bench["made"]>["by"], string>> = {
 /** `own` says what a run without a model gives on this page. */
 export const Told = (
   h: Html.H<Asked>,
-  { made, mode, setup, yours }: Bench,
+  { changes, cost, gpu, made, mode, setup, yours }: Bench,
   { also = "", own }: { readonly own: string; readonly also?: string }
 ) => {
   const took = yours !== undefined && made?.by === "model" ? made.took : null
@@ -47,8 +48,8 @@ export const Told = (
             " to run it with a real model. "
           ]),
       also,
-      took !== null
-        ? "Its memory is a placeholder until we measure it."
-        : "Times and memory are placeholders until we measure them."
+      took === null
+        ? originOf(cost, gpu, !Record.isEmptyRecord(changes))
+        : cost.measured === undefined && "How much memory it uses is an estimate."
     )
 }

@@ -9,11 +9,11 @@ import { Html } from "effect/ui/html"
 import { type Chosen, gpuFor, Machine } from "../app/Machine.ts"
 import { MachineChoice } from "../app/MachineChoice.ts"
 import { Recipe } from "../data/Collection.ts"
-import type { Gpu } from "../data/Gpus.ts"
+import { type Gpu, reference } from "../data/Gpus.ts"
 import { lastOf } from "../data/lastOf.ts"
 import { Card } from "../data/Opened.ts"
 import { Make, madeOf, nameOf, tasks } from "../data/Tasks.ts"
-import { near, short, spoken, waits } from "../data/Time.ts"
+import { lasting, lastingShort, near, spoken, waits } from "../data/Time.ts"
 import { Glance } from "../open/Glance.ts"
 import { saysAll } from "../peek/Following.ts"
 import { DocsRoute, WorkflowsRoute } from "../routes.ts"
@@ -70,7 +70,8 @@ const wayOf = (by: string): By => (by === "likeness" || by === "date" ? by : "ti
 
 const recipeHref = (id: string): string => DocsRoute.Recipe.href({ params: { id } })
 
-const about = (seconds: number): string => (seconds < 0.95 ? spoken(seconds) : `about ${spoken(seconds)}`)
+const about = (fit: Timed["fit"]): string =>
+  fit.isMeasured || fit.isCut || fit.seconds < 0.95 ? lasting(fit) : `about ${lasting(fit)}`
 
 const Answer = <M>(h: Html.H<M>, { fit, recipe }: Timed) =>
   h.div.class("answer").children(
@@ -86,19 +87,25 @@ const Answer = <M>(h: Html.H<M>, { fit, recipe }: Timed) =>
       .children(
         h.h2(recipe.title),
         h.p.children(
-          `Takes ${about(fit.seconds)} and ${Math.round(recipe.cost.memory)} GB of memory.`,
+          `Takes ${about(fit)} and ${Math.round(recipe.cost.memory)} GB of memory.`,
           fit.squeezed && " A part of the model has no room on your card, which slows it down."
         ),
         ButtonLink(h, { href: recipeHref(recipe.id) }).children("Open workflow", Icon(h, "go"))
       )
   )
 
+/** Which of the numbers are real. */
+const measuredIn = lastOf((recipes: ReadonlyArray<Recipe>) => {
+  const count = Array.countBy(recipes, ({ cost }) => cost.measured !== undefined)
+  return `We measured ${count} of these ${recipes.length} workflows on an ${reference.name}, and a few of them on other cards. All other times and memory are estimates.`
+})
+
 /** How long one takes next to the one above it. */
 const apartOf = (fit: Timed["fit"], than: Timed): string => {
   const apart = Math.abs(fit.seconds - than.fit.seconds)
   return apart < 0.5
     ? "As quick"
-    : `${String.capitalize(spoken(apart))} ${fit.seconds < than.fit.seconds ? "quicker" : "slower"}`
+    : `${String.capitalize(lasting({ seconds: apart, isCut: fit.isCut }))} ${fit.seconds < than.fit.seconds ? "quicker" : "slower"}`
 }
 
 /** What the ones below it are next to it. */
@@ -179,7 +186,7 @@ const Each = <M>(
                 Shot(h, recipe, { sizes: "56px" }),
                 h.span(
                   h.strong(nameOf(task)),
-                  h.span.class("each-title").children(`${short(fit.seconds)}, ${recipe.title}`)
+                  h.span.class("each-title").children(`${lastingShort(fit)}, ${recipe.title}`)
                 )
               )
         })
@@ -253,8 +260,7 @@ export const Surface = Html.component({
     )
     const noAnswer = Option.match(Array.head(front), {
       onNone: () => `Nothing here fits on ${gpu.called}.`,
-      onSome: ({ fit, recipe }) =>
-        `Nothing is that quick on ${gpu.called}. ${recipe.title} takes ${spoken(fit.seconds)}.`
+      onSome: ({ fit, recipe }) => `Nothing is that quick on ${gpu.called}. ${recipe.title} takes ${lasting(fit)}.`
     })
     const isNoneFound =
       find !== "" && !Array.some([...field.spots, ...field.out], ({ recipe }) => matches(recipe, find))
@@ -323,10 +329,10 @@ export const Surface = Html.component({
             ? undefined
             : Option.match(answer, {
                 onNone: () => noAnswer,
-                onSome: ({ fit, recipe }) => `${recipe.title}, done in ${spoken(fit.seconds)}`
+                onSome: ({ fit, recipe }) => `${recipe.title}, done in ${lasting(fit)}`
               })
         ),
-        h.p.class("honest").children("Times and memory are placeholders until we measure them.")
+        h.p.class("honest").children(measuredIn(recipes))
       ),
       h.section
         .class("field canvas-scope")

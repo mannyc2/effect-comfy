@@ -3,6 +3,7 @@ import { Array, Option, String } from "effect"
 import type { Html } from "effect/ui/html"
 import { shortOf } from "../comfy/address.ts"
 import type { Server } from "../comfy/Server.ts"
+import type { Recipe } from "../data/Collection.ts"
 import { fitOf, type Gpu } from "../data/Gpus.ts"
 import type { RecipePage } from "../data/RecipePage.ts"
 import { DocsRoute } from "../routes.ts"
@@ -20,20 +21,30 @@ const afterRequest = ({ isLost, type }: Broke, yours: Server | undefined): strin
   return `${silent}If the run had started, it may go on there without this page. Once ComfyUI answers, run this again: the page follows the run that is there, and starts a new one only if there is none.`
 }
 
-/** Something like it that has enough memory. */
-const Smaller = <M>(h: Html.H<M>, { gpu, near, recipe }: Pick<RecipePage, "near" | "recipe"> & { readonly gpu: Gpu }) =>
-  Option.match(
-    Array.findFirst(near, ({ recipe: { cost, task } }) => task === recipe.task && fitOf(cost, gpu).fits),
-    {
-      onNone: () => ["Nothing like it fits on this card either."],
-      onSome: ({ recipe: { cost, id, title } }) => [
-        h.a.attr("href", DocsRoute.Recipe.href({ params: { id } })).children(title),
-        cost.memory <= gpu.memory
-          ? ` is like it, and fits: it uses ${Math.ceil(cost.memory)} GB.`
-          : " is like it, and runs on this card, with a part of the model waiting outside."
-      ]
-    }
+/** Something like it that has enough memory. One with the same model may well not have, unless someone tried. */
+export const smallerThan = (
+  recipe: Recipe,
+  near: RecipePage["near"],
+  gpu: Gpu
+): Option.Option<RecipePage["near"][number]> =>
+  Array.findFirst(
+    near,
+    ({ recipe: { cost, family, task } }) =>
+      task === recipe.task &&
+      fitOf(cost, gpu).fits &&
+      (cost.measured !== undefined || family === undefined || family !== recipe.family)
   )
+
+const Smaller = <M>(h: Html.H<M>, { gpu, near, recipe }: Pick<RecipePage, "near" | "recipe"> & { readonly gpu: Gpu }) =>
+  Option.match(smallerThan(recipe, near, gpu), {
+    onNone: () => ["We know of nothing like it that runs on this card."],
+    onSome: ({ recipe: { cost, id, title } }) => [
+      h.a.attr("href", DocsRoute.Recipe.href({ params: { id } })).children(title),
+      cost.memory <= gpu.memory
+        ? ` is like it, and should fit: it uses ${Math.ceil(cost.memory)} GB.`
+        : " is like it, and should run on this card, with a part of the model waiting outside."
+    ]
+  })
 
 export const Broken = <M>(
   h: Html.H<M>,

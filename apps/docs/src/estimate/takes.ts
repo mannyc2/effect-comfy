@@ -1,9 +1,10 @@
-/** How long each node of a run takes: the recipe's cost, shared out by what its nodes do. Made up, as that is. */
+/** How long each node of a run takes. For a recipe that nobody measured, its cost is shared out by what its nodes do. */
 import { Array, Number, Option, Record } from "effect"
 import type { ApiWorkflow } from "effect-comfy/workflow"
-import type { Cost } from "../data/Collection.ts"
+import type { Cost, Task } from "../data/Collection.ts"
 import type { Take } from "../data/RecipePage.ts"
-import { samplingsOf } from "./settings.ts"
+import { costWith, loadOf, workOf } from "./cost.ts"
+import { longestOf, samplingsOf, settingsAt } from "./settings.ts"
 
 // How much of the time that runs once a node of such a class has, next to the others.
 const shares: ReadonlyArray<readonly [classes: RegExp, share: number]> = [
@@ -73,4 +74,42 @@ export const takesOf = (
       ...Record.getSomes({ steps: Option.map(own, (count) => Math.max(1, Math.round(count))) })
     }
   })
+}
+
+/** A workflow, and what a run of it costs. */
+interface Priced {
+  readonly workflow: ApiWorkflow.Nodes
+  readonly cost: Cost
+  readonly takes: ReadonlyArray<Take>
+}
+
+const ratio = (to: number, from: number): number => (from === 0 ? 1 : to / from)
+
+/**
+ * A measured workflow once it is set to something else. Each sampler makes its
+ * own steps, which take their own time, so all of it is worked out node by node.
+ */
+export const pricedWith = (from: Priced, workflow: ApiWorkflow.Nodes, task: Task): Priced => {
+  // Another sampler can come to have the most steps, so each is compared with itself.
+  const settingsIn = (node: string) => [settingsAt(from.workflow, node), settingsAt(workflow, node)] as const
+  const cost = Option.match(longestOf(from.workflow), {
+    onNone: () => from.cost,
+    onSome: ({ nodeId }) => costWith(from.cost, task, ...settingsIn(nodeId))
+  })
+  const once = ratio(cost.once, from.cost.once)
+  const takes = Array.map(from.takes, (take): Take => {
+    const { node, seconds, step, steps } = take
+    if (step === undefined || steps === undefined) {
+      return { ...take, seconds: round(seconds * once) }
+    }
+    const [before, after] = settingsIn(node)
+    const [was, is] = [loadOf(task, before), loadOf(task, after)]
+    const count = Math.max(1, Math.round(steps * ratio(is.steps, was.steps)))
+    const each = step * ratio(workOf(is), workOf(was))
+    return { ...take, seconds: round(seconds + count * each - steps * step), steps: count, step: each }
+  })
+  const sampling = Array.filter(takes, ({ step }) => step !== undefined)
+  const steps = Number.sumAll(Array.map(sampling, (take) => take.steps ?? 0))
+  const stepping = Number.sumAll(Array.map(sampling, (take) => (take.step ?? 0) * (take.steps ?? 0)))
+  return { workflow, takes, cost: { ...cost, steps, step: steps === 0 ? 0 : stepping / steps } }
 }

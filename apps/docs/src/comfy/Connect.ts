@@ -163,7 +163,7 @@ export const Connect = Html.component({
                     server.version !== null && [h.dt("Version"), h.dd(server.version)]
                   ),
                 h.p(
-                  "Runs on this site now go to this ComfyUI. Times and memory shown before a run are still placeholders."
+                  "Runs on this site now go to this ComfyUI. The time and memory shown before a run are not from your computer."
                 ),
                 h.div
                   .class("connect-end")

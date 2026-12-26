@@ -1,20 +1,20 @@
 /** What a workflow is, what a run takes on your card, and what to do with it. */
-import { String } from "effect"
+import { Record, String } from "effect"
 import type { Html } from "effect/ui/html"
 import { fitOf } from "../data/Gpus.ts"
 import { spoken } from "../data/Time.ts"
 import { Peek } from "../ui/Peek.ts"
 import { Actions } from "../workbench/Actions.ts"
-import { gigabytes, memoryOf, sinceOf } from "../workbench/Facts.ts"
+import { gigabytes, memoryOf, sinceOf, timeOf } from "../workbench/Facts.ts"
 import { Lacks } from "../workbench/Findings.ts"
 import { Told } from "../workbench/Told.ts"
 import type { Asked, Bench } from "../workbench/Workbench.ts"
 import { Files } from "./Files.ts"
 
 export const Lead = (h: Html.H<Asked>, bench: Bench) => {
-  const { cost, gpu, lacking, page, took } = bench
+  const { changes, cost, gpu, lacking, page, took } = bench
   const { gallery, models, recipe } = page
-  const { fits, load, seconds } = fitOf(cost, gpu)
+  const { fits, load } = fitOf(cost, gpu)
   const isOne = models.length === 1
   return h.header.class("lead").children(
     h.h1(recipe.title),
@@ -34,7 +34,7 @@ export const Lead = (h: Html.H<Asked>, bench: Bench) => {
       took !== undefined
         ? ` it took ${spoken(took)}. `
         : fits
-          ? ` it takes ${spoken(seconds)}${sinceOf(cost, recipe.cost, gpu)}. `
+          ? ` ${timeOf(cost, gpu, !Record.isEmptyRecord(changes))}${sinceOf(cost, recipe.cost, gpu)}. `
           : " it doesn’t run. ",
       memoryOf(cost, gpu),
       models.length > 0 && [

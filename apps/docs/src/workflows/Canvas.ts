@@ -2,7 +2,7 @@
 import { Array, Option, Order, pipe, String } from "effect"
 import { Slider } from "effect/ui/kit"
 import type { Html } from "effect/ui/html"
-import { short, spoken } from "../data/Time.ts"
+import { lasting, lastingShort, short, spoken } from "../data/Time.ts"
 import { Glance } from "../open/Glance.ts"
 import { saysAll } from "../peek/Following.ts"
 import { DocsRoute } from "../routes.ts"
@@ -22,7 +22,7 @@ export const matches = ({ family, parts, summary, title }: Spot["recipe"], text:
   )
 
 const describe = ({ card, fit, recipe }: Timed): string =>
-  `${card === undefined ? "" : "Yours, "}${recipe.title}, ${spoken(fit.seconds)}, ${Math.round(recipe.cost.memory)} GB`
+  `${card === undefined ? "" : "Yours, "}${recipe.title}, ${lasting(fit)}, ${Math.round(recipe.cost.memory)} GB`
 
 /** Its own page, where someone opens it from: the site's own have one each, and yours are on one page. */
 export const hrefOf = ({ card, recipe }: Timed): string =>
@@ -276,7 +276,7 @@ export const Canvas = <M>(
             .style({ ...place(spot.x, spot.y), "--size": `${spot.size}` })
             .children(
               h.strong(spot.recipe.title),
-              h.span(`${short(spot.fit.seconds)}, ${Math.round(spot.recipe.cost.memory)} GB`)
+              h.span(`${lastingShort(spot.fit)}, ${Math.round(spot.recipe.cost.memory)} GB`)
             )
         )
       ),

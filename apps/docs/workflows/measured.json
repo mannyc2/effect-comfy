@@ -1,0 +1,1095 @@
+{
+  "image_sdxl_simple": {
+    "seconds": 4.8,
+    "load": 16.4,
+    "memory": 9.4,
+    "computer": 9.1,
+    "smaller": {
+      "8": 4.9
+    },
+    "stopped": {},
+    "tooSmall": [],
+    "cards": {
+      "rtx-3060": 17.7,
+      "rtx-4070": 8.0,
+      "rtx-3090": 7.4,
+      "rtx-4080": 5.3,
+      "rtx-5080": 4.6,
+      "rtx-5090": 2.4
+    },
+    "nodes": {
+      "11": {
+        "class": "CLIPTextEncode",
+        "seconds": 0.16
+      },
+      "10": {
+        "class": "CLIPTextEncode",
+        "seconds": 0.13
+      },
+      "12": {
+        "class": "KSampler",
+        "seconds": 4.03,
+        "steps": 25,
+        "step": 0.1508
+      },
+      "14": {
+        "class": "VAEDecode",
+        "seconds": 0.24
+      },
+      "7": {
+        "class": "SaveImage",
+        "seconds": 0.19
+      }
+    }
+  },
+  "image_z_image_turbo": {
+    "seconds": 3.7,
+    "load": 18.2,
+    "memory": 20.2,
+    "computer": 22.2,
+    "smaller": {
+      "16": 4.4,
+      "12": 4.9,
+      "8": 5.8
+    },
+    "stopped": {},
+    "tooSmall": [],
+    "cards": {
+      "rtx-3060": 20.6,
+      "rtx-4070": 9.8,
+      "rtx-3090": 7.9,
+      "rtx-4080": 6.8,
+      "rtx-5080": 5.2,
+      "rtx-5090": 2.6
+    },
+    "nodes": {
+      "57:27": {
+        "class": "CLIPTextEncode",
+        "seconds": 0.11
+      },
+      "57:3": {
+        "class": "KSampler",
+        "seconds": 3.15,
+        "steps": 8,
+        "step": 0.3813
+      },
+      "57:8": {
+        "class": "VAEDecode",
+        "seconds": 0.22
+      },
+      "9": {
+        "class": "SaveImage",
+        "seconds": 0.18
+      }
+    }
+  },
+  "image_krea2_turbo_t2i": {
+    "seconds": 7.6,
+    "load": 14.9,
+    "memory": 18.4,
+    "computer": 19.8,
+    "smaller": {
+      "16": 8.2,
+      "12": 8.7,
+      "8": 9.6
+    },
+    "stopped": {},
+    "tooSmall": [],
+    "cards": {
+      "rtx-3060": 48.4,
+      "rtx-4070": 17.9,
+      "rtx-3090": 20.2,
+      "rtx-4080": 11.8,
+      "rtx-5080": 8.9,
+      "rtx-5090": 5.1
+    },
+    "nodes": {
+      "30:28": {
+        "class": "ComfySwitchNode",
+        "seconds": 0.01
+      },
+      "30:16": {
+        "class": "TextGenerateV2",
+        "seconds": 1.42
+      },
+      "30:6": {
+        "class": "CLIPTextEncode",
+        "seconds": 0.23
+      },
+      "30:3": {
+        "class": "KSampler",
+        "seconds": 5.57,
+        "steps": 8,
+        "step": 0.6859
+      },
+      "30:8": {
+        "class": "VAEDecode",
+        "seconds": 0.15
+      },
+      "29": {
+        "class": "SaveImage",
+        "seconds": 0.17
+      }
+    }
+  },
+  "video_ltx2_3_i2v": {
+    "seconds": 52.7,
+    "load": 58.9,
+    "memory": 23.6,
+    "computer": 47.2,
+    "smaller": {
+      "16": 67.3,
+      "12": 64.5,
+      "8": 68.5
+    },
+    "stopped": {},
+    "tooSmall": [],
+    "cards": {
+      "rtx-3060": 149.3,
+      "rtx-4070": 66.2,
+      "rtx-3090": 63.3,
+      "rtx-4080": 104.5,
+      "rtx-5080": 48.6,
+      "rtx-5090": 18.3
+    },
+    "nodes": {
+      "320:303": {
+        "class": "CLIPTextEncode",
+        "seconds": 1.59
+      },
+      "320:283": {
+        "class": "SamplerCustomAdvanced",
+        "seconds": 20.13,
+        "steps": 8,
+        "step": 1.2139
+      },
+      "320:287": {
+        "class": "LTXVLatentUpsampler",
+        "seconds": 0.11
+      },
+      "320:288": {
+        "class": "LTXVImgToVideoInplace",
+        "seconds": 0.21
+      },
+      "320:284": {
+        "class": "LTXVCropGuides",
+        "seconds": 0.08
+      },
+      "320:308": {
+        "class": "SamplerCustomAdvanced",
+        "seconds": 12.72,
+        "steps": 3,
+        "step": 2.886
+      },
+      "320:297": {
+        "class": "LTXVAudioVAEDecode",
+        "seconds": 0.35
+      },
+      "320:315": {
+        "class": "VAEDecodeTiled",
+        "seconds": 7.64
+      },
+      "75": {
+        "class": "SaveVideo",
+        "seconds": 7.92
+      }
+    }
+  },
+  "video_minimax_h3_i2v": {
+    "seconds": 87.9,
+    "load": 38.7,
+    "memory": 23.5,
+    "computer": 46.2,
+    "smaller": {
+      "16": 91.5,
+      "12": 90.2,
+      "8": 90.2
+    },
+    "stopped": {},
+    "tooSmall": [],
+    "cards": {},
+    "nodes": {
+      "105:104": {
+        "class": "MiniMaxH3ImageToVideo",
+        "seconds": 2.13
+      },
+      "105:14": {
+        "class": "SamplerCustomAdvanced",
+        "seconds": 75.92,
+        "steps": 20,
+        "step": 3.7195
+      },
+      "105:23": {
+        "class": "VAEDecodeAudio",
+        "seconds": 0.22
+      },
+      "105:10": {
+        "class": "VAEDecode",
+        "seconds": 2.53
+      },
+      "92": {
+        "class": "SaveVideo",
+        "seconds": 7.04
+      }
+    }
+  },
+  "video_minimax_h3_t2v": {
+    "seconds": 85.7,
+    "load": 37.0,
+    "memory": 23.5,
+    "computer": 44.6,
+    "smaller": {
+      "16": 90.1,
+      "12": 86.7,
+      "8": 87.2
+    },
+    "stopped": {},
+    "tooSmall": [],
+    "cards": {},
+    "nodes": {
+      "140:131": {
+        "class": "MiniMaxH3ImageToVideo",
+        "seconds": 1.36
+      },
+      "140:125": {
+        "class": "SamplerCustomAdvanced",
+        "seconds": 72.08,
+        "steps": 20,
+        "step": 3.5204
+      },
+      "140:121": {
+        "class": "VAEDecodeAudio",
+        "seconds": 0.27
+      },
+      "140:122": {
+        "class": "VAEDecode",
+        "seconds": 3.81
+      },
+      "92": {
+        "class": "SaveVideo",
+        "seconds": 8.11
+      }
+    }
+  },
+  "video_pika_h3_flex_t2v": {
+    "seconds": 116.7,
+    "load": 28.5,
+    "memory": 23.5,
+    "computer": 47.4,
+    "smaller": {
+      "16": 120.2,
+      "12": 119.7,
+      "8": 118.9
+    },
+    "stopped": {},
+    "tooSmall": [],
+    "cards": {},
+    "nodes": {
+      "140:131": {
+        "class": "MiniMaxH3ImageToVideo",
+        "seconds": 1.46
+      },
+      "140:125": {
+        "class": "SamplerCustomAdvanced",
+        "seconds": 96.93,
+        "steps": 6,
+        "step": 15.0447
+      },
+      "140:121": {
+        "class": "VAEDecodeAudio",
+        "seconds": 0.26
+      },
+      "140:122": {
+        "class": "VAEDecode",
+        "seconds": 7.06
+      },
+      "92": {
+        "class": "SaveVideo",
+        "seconds": 10.94
+      }
+    }
+  },
+  "image_minimax_h3_t2i": {
+    "seconds": 7.9,
+    "load": 38.4,
+    "memory": 23.4,
+    "computer": 44.9,
+    "smaller": {
+      "16": 11.4,
+      "12": 15.9,
+      "8": 22.5
+    },
+    "stopped": {},
+    "tooSmall": [],
+    "cards": {},
+    "nodes": {
+      "58:12": {
+        "class": "CLIPTextEncode",
+        "seconds": 1.22
+      },
+      "58:14": {
+        "class": "SamplerCustomAdvanced",
+        "seconds": 4.84,
+        "steps": 30,
+        "step": 0.1236
+      },
+      "58:10": {
+        "class": "VAEDecode",
+        "seconds": 1.69
+      },
+      "48": {
+        "class": "SaveImage",
+        "seconds": 0.17
+      }
+    }
+  },
+  "image_qwen_image_2_1_image_edit": {
+    "seconds": 12.9,
+    "load": 12.4,
+    "memory": 21.3,
+    "computer": 21.4,
+    "smaller": {
+      "16": 13.6,
+      "12": 13.8,
+      "8": 15.5
+    },
+    "stopped": {},
+    "tooSmall": [],
+    "cards": {},
+    "nodes": {
+      "459:468": {
+        "class": "ComfySwitchNode",
+        "seconds": 0.01
+      },
+      "459:474": {
+        "class": "TextEncodeQwenImage21",
+        "seconds": 3.73
+      },
+      "459:458": {
+        "class": "KSampler",
+        "seconds": 8.27,
+        "steps": 25,
+        "step": 0.3054
+      },
+      "459:457": {
+        "class": "VAEDecode",
+        "seconds": 0.26
+      },
+      "461": {
+        "class": "SaveImageAdvanced",
+        "seconds": 0.42
+      },
+      "472": {
+        "class": "ImageCompare",
+        "seconds": 0.22
+      }
+    }
+  },
+  "image_qwen_image_2_1_t2i": {
+    "seconds": 6.0,
+    "load": 12.4,
+    "memory": 15.6,
+    "computer": 20.1,
+    "smaller": {
+      "16": 6.1,
+      "12": 6.6,
+      "8": 8.0
+    },
+    "stopped": {},
+    "tooSmall": [],
+    "cards": {},
+    "nodes": {
+      "459:452": {
+        "class": "TextEncodeQwenImage21",
+        "seconds": 0.5
+      },
+      "459:458": {
+        "class": "KSampler",
+        "seconds": 4.95,
+        "steps": 25,
+        "step": 0.1901
+      },
+      "459:457": {
+        "class": "VAEDecode",
+        "seconds": 0.26
+      },
+      "461": {
+        "class": "SaveImageAdvanced",
+        "seconds": 0.31
+      }
+    }
+  },
+  "image_qwen_image_2_1_turbo_image_edit": {
+    "seconds": 4.9,
+    "load": 14.4,
+    "memory": 19.0,
+    "computer": 21.4,
+    "smaller": {
+      "16": 5.2,
+      "12": 5.9,
+      "8": 6.3
+    },
+    "stopped": {},
+    "tooSmall": [],
+    "cards": {},
+    "nodes": {
+      "459:474": {
+        "class": "TextEncodeQwenImage21",
+        "seconds": 2.03
+      },
+      "459:505": {
+        "class": "SamplerCustomAdvanced",
+        "seconds": 1.91,
+        "steps": 8,
+        "step": 0.2029
+      },
+      "459:457": {
+        "class": "VAEDecode",
+        "seconds": 0.26
+      },
+      "461": {
+        "class": "SaveImageAdvanced",
+        "seconds": 0.43
+      },
+      "472": {
+        "class": "ImageCompare",
+        "seconds": 0.21
+      }
+    }
+  },
+  "video_wan2_2_14B_i2v": {
+    "seconds": 365.8,
+    "load": 6.6,
+    "memory": 23.5,
+    "computer": 40.6,
+    "smaller": {
+      "16": 367.6,
+      "12": 367.2,
+      "8": 366.8
+    },
+    "stopped": {},
+    "tooSmall": [],
+    "cards": {},
+    "nodes": {
+      "129:93": {
+        "class": "CLIPTextEncode",
+        "seconds": 0.42
+      },
+      "129:98": {
+        "class": "WanImageToVideo",
+        "seconds": 3.88
+      },
+      "129:86": {
+        "class": "KSamplerAdvanced",
+        "seconds": 177.24,
+        "steps": 10,
+        "step": 16.6269
+      },
+      "129:85": {
+        "class": "KSamplerAdvanced",
+        "seconds": 175.95,
+        "steps": 10,
+        "step": 16.9486
+      },
+      "129:87": {
+        "class": "VAEDecode",
+        "seconds": 4.66
+      },
+      "108": {
+        "class": "SaveVideo",
+        "seconds": 3.58
+      }
+    }
+  },
+  "video_wan_animate2": {
+    "seconds": 139.0,
+    "load": 15.0,
+    "memory": 23.5,
+    "computer": 48.5,
+    "smaller": {
+      "16": 140.5
+    },
+    "stopped": {},
+    "tooSmall": [12, 8],
+    "cards": {},
+    "nodes": {
+      "672:671": {
+        "class": "ComfySwitchNode",
+        "seconds": 0.08
+      },
+      "672:642": {
+        "class": "StartLoop",
+        "seconds": 0.08
+      },
+      "672:585": {
+        "class": "CLIPTextEncode",
+        "seconds": 0.44
+      },
+      "672:582": {
+        "class": "CLIPTextEncode",
+        "seconds": 0.22
+      },
+      "672:605": {
+        "class": "ComfySwitchNode",
+        "seconds": 0.02
+      },
+      "672:587": {
+        "class": "WanAnimate2ToVideo",
+        "seconds": 9.77
+      },
+      "672:597": {
+        "class": "SamplerCustom",
+        "seconds": 103.6,
+        "steps": 12,
+        "step": 7.601
+      },
+      "672:601": {
+        "class": "VAEDecode",
+        "seconds": 7.01
+      },
+      "672:661": {
+        "class": "RebatchImages",
+        "seconds": 0.5
+      },
+      "246": {
+        "class": "SaveVideo",
+        "seconds": 5.71
+      },
+      "291:573": {
+        "class": "ImageFromBatch",
+        "seconds": 0.43
+      },
+      "291:417": {
+        "class": "ImageFromBatch",
+        "seconds": 0.07
+      },
+      "291:79": {
+        "class": "ImageStitch",
+        "seconds": 3.69
+      },
+      "291:97": {
+        "class": "ResizeImageMaskNode",
+        "seconds": 0.67
+      },
+      "292": {
+        "class": "SaveVideo",
+        "seconds": 6.58
+      }
+    }
+  },
+  "video_wan21_scail2_character_replacement": {
+    "seconds": 273.0,
+    "load": 46.3,
+    "memory": 23.3,
+    "computer": 56.6,
+    "smaller": {
+      "16": 276.4,
+      "12": 276.4,
+      "8": 276.2
+    },
+    "stopped": {},
+    "tooSmall": [],
+    "cards": {},
+    "nodes": {
+      "213:3": {
+        "class": "CLIPTextEncode",
+        "seconds": 0.4
+      },
+      "213:114": {
+        "class": "WanSCAILToVideo",
+        "seconds": 2.0
+      },
+      "213:19": {
+        "class": "SamplerCustom",
+        "seconds": 121.72,
+        "steps": 6,
+        "step": 19.6877
+      },
+      "213:6": {
+        "class": "VAEDecode",
+        "seconds": 5.13
+      },
+      "202": {
+        "class": "SaveVideo",
+        "seconds": 4.5
+      },
+      "262:259": {
+        "class": "WanSCAILToVideo",
+        "seconds": 2.23
+      },
+      "262:227": {
+        "class": "SamplerCustom",
+        "seconds": 121.56,
+        "steps": 6,
+        "step": 20.1588
+      },
+      "262:250": {
+        "class": "VAEDecode",
+        "seconds": 5.09
+      },
+      "262:251": {
+        "class": "ImageFromBatch",
+        "seconds": 0.02
+      },
+      "262:252": {
+        "class": "ColorTransfer",
+        "seconds": 1.72
+      },
+      "269": {
+        "class": "BatchImagesNode",
+        "seconds": 0.21
+      },
+      "271": {
+        "class": "SaveVideo",
+        "seconds": 8.2
+      }
+    }
+  },
+  "image_minimax_h3_image_edit": {
+    "seconds": 98.6,
+    "load": 41.9,
+    "memory": 23.3,
+    "computer": 61.3,
+    "smaller": {
+      "12": 105.7
+    },
+    "stopped": {
+      "8": 900
+    },
+    "tooSmall": [],
+    "cards": {},
+    "nodes": {
+      "34": {
+        "class": "TextGenerateV2",
+        "seconds": 53.52
+      },
+      "32": {
+        "class": "MiniMaxH3ImageConditioning",
+        "seconds": 7.77
+      },
+      "38": {
+        "class": "KSampler",
+        "seconds": 28.04,
+        "steps": 6,
+        "step": 4.526
+      },
+      "42": {
+        "class": "VAEDecode",
+        "seconds": 3.3
+      },
+      "9": {
+        "class": "SaveImage",
+        "seconds": 3.23
+      },
+      "62": {
+        "class": "ImageCompare",
+        "seconds": 2.68
+      }
+    }
+  },
+  "image_minimax_h3_image_t2i": {
+    "seconds": 54.1,
+    "load": 62.2,
+    "memory": 23.5,
+    "computer": 58.1,
+    "smaller": {
+      "12": 71.3,
+      "8": 124.1
+    },
+    "stopped": {},
+    "tooSmall": [],
+    "cards": {},
+    "nodes": {
+      "23:22": {
+        "class": "ComfySwitchNode",
+        "seconds": 0.01
+      },
+      "23:15": {
+        "class": "TextGenerateV2",
+        "seconds": 28.53
+      },
+      "23:5": {
+        "class": "MiniMaxH3ImageConditioning",
+        "seconds": 3.03
+      },
+      "23:7": {
+        "class": "KSampler",
+        "seconds": 15.97,
+        "steps": 6,
+        "step": 2.5319
+      },
+      "23:8": {
+        "class": "VAEDecode",
+        "seconds": 3.68
+      },
+      "9": {
+        "class": "SaveImage",
+        "seconds": 2.84
+      }
+    }
+  },
+  "video_minimax_h3_r2v": {
+    "seconds": 99.8,
+    "load": 35.8,
+    "memory": 23.4,
+    "computer": 46.7,
+    "smaller": {
+      "16": 99.0,
+      "12": 99.8,
+      "8": 103.6
+    },
+    "stopped": {},
+    "tooSmall": [],
+    "cards": {},
+    "nodes": {
+      "136": {
+        "class": "MiniMaxH3ReferenceToVideo",
+        "seconds": 3.2
+      },
+      "125": {
+        "class": "SamplerCustomAdvanced",
+        "seconds": 83.92,
+        "steps": 20,
+        "step": 4.1279
+      },
+      "121": {
+        "class": "VAEDecodeAudio",
+        "seconds": 0.23
+      },
+      "122": {
+        "class": "VAEDecode",
+        "seconds": 4.03
+      },
+      "92": {
+        "class": "SaveVideo",
+        "seconds": 8.36
+      }
+    }
+  },
+  "image_moss_image_edit": {
+    "seconds": 13.5,
+    "load": 18.0,
+    "memory": 14.9,
+    "computer": 16.8,
+    "smaller": {
+      "12": 14.2,
+      "8": 20.8
+    },
+    "stopped": {},
+    "tooSmall": [],
+    "cards": {},
+    "nodes": {
+      "36": {
+        "class": "TextEncodeMOSSImageEdit",
+        "seconds": 1.31
+      },
+      "39": {
+        "class": "TextEncodeMOSSImageEdit",
+        "seconds": 1.24
+      },
+      "37": {
+        "class": "KSampler",
+        "seconds": 10.4,
+        "steps": 30,
+        "step": 0.3315
+      },
+      "38": {
+        "class": "VAEDecode",
+        "seconds": 0.12
+      },
+      "9": {
+        "class": "SaveImage",
+        "seconds": 0.22
+      },
+      "20": {
+        "class": "ImageCompare",
+        "seconds": 0.22
+      }
+    }
+  },
+  "image_qwen_image_edit_2509": {
+    "seconds": 8.7,
+    "load": 26.2,
+    "memory": 23.6,
+    "computer": 34.4,
+    "smaller": {
+      "16": 10.7,
+      "12": 10.5,
+      "8": 12.3
+    },
+    "stopped": {},
+    "tooSmall": [],
+    "cards": {},
+    "nodes": {
+      "433:111": {
+        "class": "TextEncodeQwenImageEditPlus",
+        "seconds": 0.92
+      },
+      "433:3": {
+        "class": "KSampler",
+        "seconds": 7.26,
+        "steps": 4,
+        "step": 1.1556
+      },
+      "433:8": {
+        "class": "VAEDecode",
+        "seconds": 0.18
+      },
+      "469": {
+        "class": "SaveImageAdvanced",
+        "seconds": 0.34
+      }
+    }
+  },
+  "image_qwen_image_edit_2511_int8": {
+    "seconds": 62.5,
+    "load": 22.3,
+    "memory": 23.4,
+    "computer": 33.7,
+    "smaller": {
+      "16": 76.0,
+      "12": 77.4,
+      "8": 103.1
+    },
+    "stopped": {},
+    "tooSmall": [],
+    "cards": {},
+    "nodes": {
+      "170:151": {
+        "class": "TextEncodeQwenImageEditPlus",
+        "seconds": 0.94
+      },
+      "170:169": {
+        "class": "KSampler",
+        "seconds": 61.22,
+        "steps": 40,
+        "step": 1.5176
+      },
+      "170:158": {
+        "class": "VAEDecode",
+        "seconds": 0.17
+      },
+      "195": {
+        "class": "SaveImageAdvanced",
+        "seconds": 0.19
+      }
+    }
+  },
+  "utility_seedvr2_7b_int8_upscale_image": {
+    "seconds": 3.1,
+    "load": 9.5,
+    "memory": 16.2,
+    "computer": 15.0,
+    "smaller": {
+      "16": 3.5,
+      "12": 10.7,
+      "8": 10.7
+    },
+    "stopped": {},
+    "tooSmall": [],
+    "cards": {},
+    "nodes": {
+      "66:54": {
+        "class": "KSampler",
+        "seconds": 0.92,
+        "steps": 1,
+        "step": 0.93
+      },
+      "66:55": {
+        "class": "VAEDecode",
+        "seconds": 0.71
+      },
+      "66:59": {
+        "class": "SeedVR2PostProcessing",
+        "seconds": 0.01
+      },
+      "9": {
+        "class": "SaveImage",
+        "seconds": 0.86
+      },
+      "65": {
+        "class": "ImageCompare",
+        "seconds": 0.56
+      }
+    }
+  },
+  "3d_pixal3d_trellis2_image_to_model": {
+    "seconds": 72.3,
+    "load": 13.9,
+    "memory": 11.4,
+    "computer": 19.0,
+    "smaller": {
+      "8": 70.2
+    },
+    "stopped": {},
+    "tooSmall": [],
+    "cards": {},
+    "nodes": {
+      "3": {
+        "class": "KSampler",
+        "seconds": 3.56,
+        "steps": 12,
+        "step": 0.1217
+      },
+      "119": {
+        "class": "VaeDecodeStructureTrellis2",
+        "seconds": 1.17
+      },
+      "91": {
+        "class": "Trellis2ShapeStage",
+        "seconds": 0.51
+      },
+      "18": {
+        "class": "KSampler",
+        "seconds": 4.78,
+        "steps": 20,
+        "step": 0.1246
+      },
+      "94": {
+        "class": "Trellis2UpsampleStage",
+        "seconds": 1.81
+      },
+      "23": {
+        "class": "KSampler",
+        "seconds": 9.08,
+        "steps": 12,
+        "step": 0.6289
+      },
+      "92": {
+        "class": "VaeDecodeShapeTrellis",
+        "seconds": 2.02
+      },
+      "241": {
+        "class": "RemeshMesh",
+        "seconds": 2.28
+      },
+      "186": {
+        "class": "DecimateMesh",
+        "seconds": 0.11
+      },
+      "238": {
+        "class": "MeshSmoothNormals",
+        "seconds": 1.15
+      },
+      "196": {
+        "class": "UnwrapMesh",
+        "seconds": 7.34
+      },
+      "224": {
+        "class": "BakeNormalMapFromMesh",
+        "seconds": 1.72
+      },
+      "226": {
+        "class": "PreviewImage",
+        "seconds": 0.29
+      },
+      "233": {
+        "class": "BakeAmbientOcclusion",
+        "seconds": 1.02
+      },
+      "235": {
+        "class": "PreviewImage",
+        "seconds": 0.06
+      },
+      "261": {
+        "class": "RenderUVAtlas",
+        "seconds": 3.6
+      },
+      "262": {
+        "class": "PreviewImage",
+        "seconds": 0.05
+      },
+      "98": {
+        "class": "Trellis2TextureStage",
+        "seconds": 1.75
+      },
+      "12": {
+        "class": "KSampler",
+        "seconds": 6.47,
+        "steps": 12,
+        "step": 0.3458
+      },
+      "93": {
+        "class": "VaeDecodeTextureTrellis",
+        "seconds": 2.05
+      },
+      "147": {
+        "class": "BakeTextureFromVoxel",
+        "seconds": 10.2
+      },
+      "164": {
+        "class": "PreviewImage",
+        "seconds": 1.23
+      },
+      "207": {
+        "class": "PreviewImage",
+        "seconds": 0.93
+      },
+      "208": {
+        "class": "PreviewImage",
+        "seconds": 0.85
+      },
+      "252": {
+        "class": "PaintMesh",
+        "seconds": 1.37
+      },
+      "282": {
+        "class": "MeshToFile3D",
+        "seconds": 0.05
+      },
+      "323": {
+        "class": "Preview3DAdvanced",
+        "seconds": 0.01
+      },
+      "210": {
+        "class": "ApplyTextureToMesh",
+        "seconds": 0.36
+      },
+      "260": {
+        "class": "MeshSmoothNormals",
+        "seconds": 1.37
+      },
+      "285": {
+        "class": "MeshToFile3D",
+        "seconds": 4.93
+      },
+      "322": {
+        "class": "Save3DAdvanced",
+        "seconds": 0.01
+      }
+    }
+  },
+  "image_flux2": {
+    "seconds": 65.1,
+    "load": 42.4,
+    "memory": 23.3,
+    "computer": 72.5,
+    "smaller": {
+      "12": 72.5,
+      "8": 72.7
+    },
+    "stopped": {},
+    "tooSmall": [],
+    "cards": {},
+    "nodes": {
+      "68:6": {
+        "class": "CLIPTextEncode",
+        "seconds": 3.08
+      },
+      "68:13": {
+        "class": "SamplerCustomAdvanced",
+        "seconds": 61.54,
+        "steps": 20,
+        "step": 2.8705
+      },
+      "68:8": {
+        "class": "VAEDecode",
+        "seconds": 0.23
+      },
+      "9": {
+        "class": "SaveImage",
+        "seconds": 0.23
+      }
+    }
+  }
+}
