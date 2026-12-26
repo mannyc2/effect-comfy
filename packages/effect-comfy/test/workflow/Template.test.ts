@@ -654,7 +654,7 @@ describe("a template's settings", () => {
         description: "A cat",
         params: {
           prompt: { input: "Positive.text", description: "What to draw" },
-          "Negative.text": { input: "7.text", description: "What not to draw" },
+          "Negative.text": { input: "7.text", description: "What not to draw", default: undefined },
           steps: { input: "3.steps", default: 30 }
         }
       })
@@ -1072,9 +1072,12 @@ describe("an input that takes a link or a list", () => {
 
   it.effect("is set to what JSON makes of a list, as it is behind a host", () =>
     Effect.gen(function* () {
-      const values = { "1.bboxes": [{ ...boxes[0], color_palette: undefined, weight: Number.NaN }] }
-      const set = yield* Template.apply(yield* make(drawn), values)
-      assert.deepStrictEqual(inputsOf(set, "1")["bboxes"], { __value__: [{ ...boxes[0], weight: null }] })
+      const list = [{ ...boxes[0], color_palette: undefined, weight: Number.NaN }]
+      // As a caller writes one, and as a workflow holds it.
+      for (const given of [list, { __value__: list }]) {
+        const set = yield* Template.apply(yield* make(drawn), { "1.bboxes": given })
+        assert.deepStrictEqual(inputsOf(set, "1")["bboxes"], { __value__: [{ ...boxes[0], weight: null }] })
+      }
     })
   )
 

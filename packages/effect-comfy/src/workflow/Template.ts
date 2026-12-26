@@ -504,6 +504,9 @@ const badValue = (input: Checked, name: string, value: unknown, message: string)
     : Problem.cases.BadValue.make({ name, address: input.address, message: messageFor(input, value, message) })
 }
 
+// A list as a caller gives one, or as a prompt holds it.
+const isList = (value: unknown) => Array.isArray(value) || Predicate.hasProperty(value, "__value__")
+
 // Reads a list as JSON has it, so that one a host takes is taken here too.
 const decodeValue = (input: Checked, name: string, value: unknown): Result.Result<unknown, Problem> => {
   if (
@@ -517,9 +520,8 @@ const decodeValue = (input: Checked, name: string, value: unknown): Result.Resul
     onNone: () =>
       Result.fail(Problem.cases.NotSettable.make({ name, address: input.address, reason: "it takes no value" })),
     onSome: (schema) =>
-      Result.mapError(
-        Schema.decodeUnknownResult(schema)(Array.isArray(value) ? JsonValue.asJson(value) : value),
-        (error) => badValue(input, name, value, error.message)
+      Result.mapError(Schema.decodeUnknownResult(schema)(isList(value) ? JsonValue.asJson(value) : value), (error) =>
+        badValue(input, name, value, error.message)
       )
   })
 }
@@ -1033,7 +1035,7 @@ export interface MakeOptions {
  *
  * A required link or DynamicCombo left out fails it only when every checked
  * output node misses one or cannot run, on itself or on a node it reads from.
- * ComfyUI runs the output nodes that miss none and reports the rest when the
+ * ComfyUI runs the output nodes that miss no link and reports the rest when the
  * workflow is queued, so `outputs` lists every output node, complete or not. A
  * list left out in a link's place never does, since `apply` can set it.
  *
@@ -1142,9 +1144,9 @@ export const make: (
           const candidates = [parameter.address, ...Array.map(others, ({ address }) => address)]
           return yield* Result.fail(Problem.cases.AmbiguousName.make({ name, candidates }))
         }
-        const defaults = Predicate.hasProperty(declaration, "default")
-          ? [{ name, parameter, value: yield* check(parameter, name, declaration.default) }]
-          : []
+        const defaults = Predicate.isUndefined(declaration.default)
+          ? []
+          : [{ name, parameter, value: yield* check(parameter, name, declaration.default) }]
         return { name, description: declaration.description, parameter, defaults }
       })
     )
