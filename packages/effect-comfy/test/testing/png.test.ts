@@ -1,3 +1,4 @@
+/** The PNGs the fake reads and writes, and what it makes of their channels, where ComfyUI uses Pillow. */
 import { NodeServices } from "@effect/platform-node"
 import { assert, describe, it, layer } from "@effect/vitest"
 import { Array, Effect, FileSystem, Option, Path } from "effect"
@@ -23,122 +24,124 @@ const allFiltersSamples = [
   210, 24, 90, 160, 230, 130, 200, 14, 170, 240, 54, 120, 190, 4, 160, 230, 44, 200, 14, 84
 ]
 
-// An IHDR chunk: width, height, bit depth, color type, and interlacing.
-const header = (width: number, height: number, depth: number, colorType: number, interlace = 0) => {
-  const data = new Uint8Array(13)
-  const view = new DataView(data.buffer)
-  view.setUint32(0, width)
-  view.setUint32(4, height)
-  view.setUint8(8, depth)
-  view.setUint8(9, colorType)
-  view.setUint8(12, interlace)
-  return Samples.pngChunk("IHDR", data)
-}
+type Shown = readonly [mode: Png.Mode, width: number, height: number, samples: ReadonlyArray<number>]
 
-const image = (mode: Png.Mode, width: number, height: number, samples: ReadonlyArray<number>): Png.Image => ({
+const shown = ({ height, mode, samples, width }: Png.Image): Shown => [mode, width, height, [...samples]]
+
+const image = (mode: Png.Mode, samples: ReadonlyArray<number>, width = 1): Png.Image => ({
   width,
-  height,
+  height: 1,
   mode,
   samples: Uint8Array.from(samples),
   text: []
 })
 
-// Fails the test when `bytes` do not decode.
-const decodeSome = (bytes: Uint8Array) => Effect.flatMap(Png.decode(bytes), (option) => Effect.fromOption(option))
+// A PNG that ends after its IHDR chunk.
+const headerOnly = (header: {
+  readonly width?: number
+  readonly depth?: number
+  readonly colorType?: number
+  readonly interlace?: number
+}) => {
+  const data = new Uint8Array(13)
+  const view = new DataView(data.buffer)
+  view.setUint32(0, header.width ?? 1)
+  view.setUint32(4, 1)
+  view.setUint8(8, header.depth ?? 8)
+  view.setUint8(9, header.colorType ?? 2)
+  view.setUint8(12, header.interlace ?? 0)
+  return Samples.png(Samples.pngChunk("IHDR", data))
+}
 
-const shown = (decoded: Png.Image) => ({
-  size: [decoded.width, decoded.height],
-  mode: decoded.mode,
-  samples: [...decoded.samples]
-})
-
-describe("png", () => {
-  it.effect("undoes each of the five filter types and keeps the text chunks", () =>
+describe("A PNG", () => {
+  it.effect.each<readonly [what: string, bytes: Uint8Array, holds: Shown]>([
+    ["whose rows use each of the five filters", allFilters, ["RGB", 3, 5, allFiltersSamples]],
+    [
+      "as the fake's nodes make it",
+      FakeComfy.imageBytes,
+      ["RGBA", 2, 2, [255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 0, 255, 255, 255, 255]]
+    ]
+  ])("%s is read, and written to be read the same", ([, bytes, holds]) =>
     Effect.gen(function* () {
-      const decoded = yield* decodeSome(allFilters)
-      assert.deepStrictEqual(shown(decoded), { size: [3, 5], mode: "RGB", samples: allFiltersSamples })
+      const read = yield* Effect.fromOption(yield* Png.decode(bytes))
+      assert.deepStrictEqual(shown(read), holds)
+      assert.deepStrictEqual(yield* Png.decode(yield* Png.encode(read)), Option.some(read))
+    })
+  )
+
+  it.effect("keeps its text chunks", () =>
+    Effect.gen(function* () {
+      const { text } = yield* Effect.fromOption(yield* Png.decode(allFilters))
       assert.deepStrictEqual(
-        Array.map(decoded.text, ([type, data]) => [type, new TextDecoder().decode(data)]),
+        Array.map(text, ([type, data]) => [type, new TextDecoder().decode(data)]),
         [["tEXt", "note\0filtered"]]
       )
-      const again = yield* Effect.flatMap(Png.encode(decoded), (bytes) => Png.decode(bytes))
-      assert.deepStrictEqual(
-        Option.map(again, (written) => shown(written)),
-        Option.some(shown(decoded))
-      )
-      assert.deepStrictEqual(
-        Option.map(again, (written) => written.text),
-        Option.some(decoded.text)
-      )
     })
   )
 
-  it.effect("reads FakeComfy's image", () =>
-    Effect.map(Png.decode(FakeComfy.imageBytes), (decoded) =>
-      assert.deepStrictEqual(
-        Option.map(decoded, (read) => shown(read)),
-        Option.some({
-          size: [2, 2],
-          mode: "RGBA" as const,
-          samples: [255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 0, 255, 255, 255, 255]
-        })
-      )
-    )
-  )
-
-  it.effect("reads nothing that is not an 8-bit PNG without a palette or interlacing", () =>
+  it.effect.each<readonly [what: string, bytes: Uint8Array]>([
+    ["is no PNG", new Uint8Array([1, 2, 3])],
+    ["has 16-bit samples", headerOnly({ depth: 16 })],
+    ["has a palette", headerOnly({ colorType: 3 })],
+    ["is interlaced", headerOnly({ interlace: 1 })],
+    ["has no width", headerOnly({ width: 0 })],
+    ["has no pixels", headerOnly({})],
+    ["is cut off", allFilters.subarray(0, allFilters.length - 20)]
+  ])("is not read when it %s", ([, bytes]) =>
     Effect.gen(function* () {
-      const refused = [
-        new Uint8Array([1, 2, 3]),
-        Samples.png(header(1, 1, 16, 2)),
-        Samples.png(header(1, 1, 8, 3)),
-        Samples.png(header(1, 1, 8, 2, 1)),
-        Samples.png(header(0, 1, 8, 2)),
-        Samples.png(header(1, 1, 8, 2)),
-        allFilters.subarray(0, allFilters.length - 20)
-      ]
-      for (const bytes of refused) {
-        assert.isTrue(Option.isNone(yield* Png.decode(bytes)))
-      }
+      assert.deepStrictEqual(yield* Png.decode(bytes), Option.none())
     })
   )
+})
 
-  it.effect("converts as Pillow does", () =>
-    Effect.sync(() => {
-      const la = image("LA", 2, 1, [10, 20, 30, 40])
-      assert.deepStrictEqual([...Png.toRgba(la).samples], [10, 10, 10, 20, 30, 30, 30, 40])
-      assert.deepStrictEqual([...Png.toRgba(image("L", 1, 1, [7])).samples], [7, 7, 7, 255])
-      assert.deepStrictEqual([...Png.rgbChannels(la).samples], [10, 10, 10, 30, 30, 30])
-      // Only an RGBA image has alpha to `/view?channel=a`.
-      assert.deepStrictEqual([...Png.alphaChannel(la).samples], [0, 0, 0, 255, 0, 0, 0, 255])
-      assert.deepStrictEqual([...Png.alphaChannel(image("RGBA", 1, 1, [1, 2, 3, 4])).samples], [0, 0, 0, 4])
-      assert.deepStrictEqual(
-        Option.map(Png.withAlphaOf(image("RGB", 1, 1, [1, 2, 3]), la), (masked) => [...masked.samples]),
-        Option.none()
+layer(NodeServices.layer)("A PNG that ComfyUI saved", (files) => {
+  files.effect("is written back with its workflow", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const saved = yield* fs.readFile(
+        yield* path.fromFileUrl(new URL("../fixtures/comfyui/0.46.4/images/fixture_00001_.png", import.meta.url))
       )
-      assert.deepStrictEqual(
-        Option.map(Png.withAlphaOf(image("RGB", 2, 1, [1, 2, 3, 4, 5, 6]), la), (masked) => [...masked.samples]),
-        Option.some([1, 2, 3, 20, 4, 5, 6, 40])
-      )
+      const read = yield* Effect.fromOption(yield* Png.decode(saved))
+      assert.deepStrictEqual([read.mode, read.width, read.height], ["RGB", 64, 64])
+      const written = yield* Png.encode(read)
+      assert.deepStrictEqual(yield* Png.decode(written), Option.some(read))
+      assert.deepStrictEqual(yield* PngMetadata.workflow(written), yield* PngMetadata.workflow(saved))
     })
   )
+})
 
-  layer(NodeServices.layer)((withFiles) => {
-    withFiles.effect("writes back an image ComfyUI saved with its workflow still readable", () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem
-        const path = yield* Path.Path
-        const file = yield* path.fromFileUrl(
-          new URL("../fixtures/comfyui/0.46.4/images/fixture_00001_.png", import.meta.url)
-        )
-        const saved = yield* fs.readFile(file)
-        const decoded = yield* decodeSome(saved)
-        assert.deepStrictEqual([decoded.width, decoded.height, decoded.mode], [64, 64, "RGB"])
-        const written = yield* Png.encode(decoded)
-        assert.deepStrictEqual(yield* PngMetadata.workflow(written), yield* PngMetadata.workflow(saved))
-        const again = yield* decodeSome(written)
-        assert.deepStrictEqual([...again.samples], [...decoded.samples])
-      })
+describe("Channels, as Pillow gives them:", () => {
+  const la = image("LA", [10, 20, 30, 40], 2)
+  it.each<readonly [what: string, made: Option.Option<Png.Image>, is: Option.Option<Shown>]>([
+    ["gray as RGBA", Option.some(Png.toRgba(image("L", [7]))), Option.some(["RGBA", 1, 1, [7, 7, 7, 255]])],
+    [
+      "gray with alpha as RGBA",
+      Option.some(Png.toRgba(la)),
+      Option.some(["RGBA", 2, 1, [10, 10, 10, 20, 30, 30, 30, 40]])
+    ],
+    ["the colors of an image", Option.some(Png.rgbChannels(la)), Option.some(["RGB", 2, 1, [10, 10, 10, 30, 30, 30]])],
+    [
+      "the alpha of an RGBA image",
+      Option.some(Png.alphaChannel(image("RGBA", [1, 2, 3, 4]))),
+      Option.some(["RGBA", 1, 1, [0, 0, 0, 4]])
+    ],
+    // `/view?channel=a` looks for alpha in an RGBA image only.
+    [
+      "no alpha of an image that is not RGBA",
+      Option.some(Png.alphaChannel(la)),
+      Option.some(["RGBA", 2, 1, [0, 0, 0, 255, 0, 0, 0, 255]])
+    ],
+    [
+      "an image with the alpha of another",
+      Png.withAlphaOf(image("RGB", [1, 2, 3, 4, 5, 6], 2), la),
+      Option.some(["RGBA", 2, 1, [1, 2, 3, 20, 4, 5, 6, 40]])
+    ],
+    ["nothing with the alpha of an image of another size", Png.withAlphaOf(image("RGB", [1, 2, 3]), la), Option.none()]
+  ])("%s", (_, made, is) => {
+    assert.deepStrictEqual(
+      Option.map(made, (each) => shown(each)),
+      is
     )
   })
 })

@@ -46,19 +46,24 @@ const isPreviewable = (mediaType: string, item: Readonly<Record<string, unknown>
 const isTextPreview = (mediaType: string, item: Readonly<Record<string, unknown>>) =>
   mediaType === "text" || endsWithAny(stringAt(item, "filename"), textExtensions)
 
-// Each node's lists of output items, leaving out `animated`, a flag.
-const outputLists = (outputs: Readonly<Record<string, unknown>>) =>
+// Every output of a prompt's nodes, leaving out `animated`, a flag.
+const outputsOf = (outputs: Readonly<Record<string, unknown>>) =>
   Array.flatMap(Record.toEntries(outputs), ([nodeId, nodeOutputs]) =>
-    Option.match(decodeObject(nodeOutputs), {
-      onNone: () => [],
-      onSome: (lists) =>
-        Array.filterMap(Record.toEntries(lists), ([mediaType, items]) =>
-          mediaType !== "animated" && Array.isArray(items)
-            ? Result.succeed({ nodeId, mediaType, items })
-            : Result.failVoid
-        )
-    })
+    Array.flatMap(Record.toEntries(Option.getOrElse(decodeObject(nodeOutputs), () => ({}))), ([mediaType, items]) =>
+      mediaType !== "animated" && Array.isArray(items)
+        ? Array.map(items, (output: unknown) => ({ nodeId, mediaType, output }))
+        : []
+    )
   )
+
+// The most of a text that ComfyUI sends as a preview, in characters.
+const MAX_TEXT = 1024
+
+const textPreview = (output: unknown) => {
+  const characters = Array.fromIterable(Python.str(output))
+  const content = Array.join(Array.take(characters, MAX_TEXT), "")
+  return characters.length > MAX_TEXT ? { content, truncated: true } : { content }
+}
 
 /**
  * `get_outputs_summary` and `count_previewable_outputs`: how many output items
@@ -68,45 +73,32 @@ const outputLists = (outputs: Readonly<Record<string, unknown>>) =>
  * Python's `str()` writes it, cut to 1024 characters.
  */
 export const outputsSummary = (outputs: Readonly<Record<string, unknown>>) => {
-  let count = 0
-  let previewable = 0
-  let output: Option.Option<Readonly<Record<string, unknown>>> = Option.none()
-  let visual: Option.Option<Readonly<Record<string, unknown>>> = Option.none()
-  let textFile: Option.Option<Readonly<Record<string, unknown>>> = Option.none()
-  let text: Option.Option<Readonly<Record<string, unknown>>> = Option.none()
-  for (const { items, mediaType, nodeId } of outputLists(outputs)) {
-    for (const raw of items) {
-      const item = outputItem(raw)
-      if (Option.isNone(item)) {
-        if (mediaType === "text" && Option.isNone(output) && Option.isNone(text)) {
-          const characters = Array.fromIterable(Python.str(raw))
-          text = Option.some({
-            content: Array.join(Array.take(characters, 1024), ""),
-            ...(characters.length > 1024 ? { truncated: true } : {}),
-            nodeId,
-            mediaType
-          })
-        }
-        continue
-      }
-      count += 1
-      if (!isPreviewable(mediaType, item.value)) {
-        continue
-      }
-      previewable += 1
-      if (Option.isSome(output)) {
-        continue
-      }
-      const enriched = { ...item.value, nodeId, ...(Record.has(item.value, "mediaType") ? {} : { mediaType }) }
-      if (isTextPreview(mediaType, item.value)) {
-        textFile = Option.orElse(textFile, () => Option.some(enriched))
-      } else if (Option.exists(Record.get(item.value, "type"), (type) => type === "output")) {
-        output = Option.some(enriched)
-      } else {
-        visual = Option.orElse(visual, () => Option.some(enriched))
-      }
-    }
+  const [items, others] = Array.partition(outputsOf(outputs), ({ mediaType, nodeId, output }) =>
+    Result.fromOption(
+      Option.map(outputItem(output), (item) => ({ nodeId, mediaType, item })),
+      () => ({ nodeId, mediaType, output })
+    )
+  )
+  const previewable = Array.filter(items, ({ item, mediaType }) => isPreviewable(mediaType, item))
+  const [textFiles, visuals] = Array.partition(previewable, (each) =>
+    isTextPreview(each.mediaType, each.item) ? Result.succeed(each) : Result.fail(each)
+  )
+  const file = Option.map(
+    Option.firstSomeOf([
+      Array.findFirst(visuals, ({ item }) => item["type"] === "output"),
+      Array.head(visuals),
+      Array.head(textFiles)
+    ]),
+    // An item that names its media type keeps it.
+    ({ item, mediaType, nodeId }) => ({ mediaType, ...item, nodeId })
+  )
+  const text = Option.map(
+    Array.findFirst(others, ({ mediaType }) => mediaType === "text"),
+    ({ mediaType, nodeId, output }) => ({ ...textPreview(output), nodeId, mediaType })
+  )
+  return {
+    count: items.length,
+    previewable: previewable.length,
+    preview: Option.getOrUndefined(Option.orElse(file, () => text))
   }
-  const preview = Option.firstSomeOf([output, visual, textFile, text])
-  return { count, previewable, preview: Option.getOrUndefined(preview) }
 }
