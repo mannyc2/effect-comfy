@@ -3,6 +3,7 @@
  * problems that both a template and a conversion between the formats report.
  */
 import { Array, Formatter, Predicate, Schema, String } from "effect"
+import * as ApiGraph from "../../internal/apiGraph.ts"
 import { listed } from "../../internal/listed.ts"
 import type { Choice } from "../NodeSpec.ts"
 
@@ -19,9 +20,9 @@ export const isEditorFormat: (workflow: unknown) => boolean = Schema.is(
 export const unknownNodeClass = (node: string, classType: string): string =>
   `Node ${node} is a ${classType}, which this server does not have. Install the custom node that provides it, or remove node ${node}. If it is installed, ComfyUI's log says why it does not work.`
 
-/** An API-format input that holds a list that is no link. */
+/** An API-format input that holds a list that is no link, or a list value that ComfyUI reads as one. */
 export const malformedLink = (node: string, input: string): string =>
-  `Node ${node}'s ${input} holds a list that is not a link, and ComfyUI reads every list as one. A link is the id of a node and the number of one of its outputs, such as ["4", 0].`
+  `Node ${node}'s ${input} ${ApiGraph.malformedLink}`
 
 /** An API-format input linked to a node the workflow does not have. */
 export const missingSource = (node: string, input: string, source: string): string =>

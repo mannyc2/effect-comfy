@@ -6,18 +6,18 @@ import { publishData } from "./files.ts"
 import { nodeSpecs } from "./specs.ts"
 
 const classes = String.split(
-  "CheckpointLoaderSimple UNETLoader DualCLIPLoader VAELoader LoraLoader ControlNetLoader ControlNetApplyAdvanced CLIPTextEncode EmptyLatentImage EmptySD3LatentImage KSampler VAEDecode VAEEncode LoadImage SaveImage PreviewImage ImageScaleBy UpscaleModelLoader ImageUpscaleWithModel Canny",
+  "CheckpointLoaderSimple UNETLoader DualCLIPLoader CLIPLoader VAELoader LoraLoader ControlNetLoader ControlNetApplyAdvanced CLIPTextEncode EmptyLatentImage EmptySD3LatentImage EmptyFlux2LatentImage Flux3LayoutPrompt KSampler VAEDecode VAEEncode LoadImage SaveImage PreviewImage ImageScaleBy UpscaleModelLoader ImageUpscaleWithModel Canny",
   " "
 )
 
 const models = {
   checkpoints: ["dreamshaper_8.safetensors", "flux1-schnell-fp8.safetensors", "sd_xl_base_1.0.safetensors"],
   controlnet: ["controlnet-canny-sdxl-1.0.safetensors"],
-  diffusion_models: ["flux1-dev.safetensors"],
+  diffusion_models: ["flux1-dev.safetensors", "flux3-image-klein-int8-convrot.safetensors"],
   loras: ["ink-wash.safetensors", "paper-cut.safetensors"],
-  text_encoders: ["clip_l.safetensors", "t5xxl_fp8_e4m3fn.safetensors"],
+  text_encoders: ["clip_l.safetensors", "qwen3vl_4b_int8_convrot.safetensors", "t5xxl_fp8_e4m3fn.safetensors"],
   upscale_models: ["RealESRGAN_x4plus.pth"],
-  vae: ["ae.safetensors", "sdxl_vae.safetensors"]
+  vae: ["ae.safetensors", "flux2-vae.safetensors", "sdxl_vae.safetensors"]
 } as const
 const input = { "sail.webp": "/pictures/sail.webp" }
 
@@ -26,6 +26,7 @@ const lists: Record.ReadonlyRecord<string, ReadonlyArray<string>> = {
   ckpt_name: models.checkpoints,
   control_net_name: models.controlnet,
   unet_name: models.diffusion_models,
+  clip_name: models.text_encoders,
   lora_name: models.loras,
   clip_name1: models.text_encoders,
   clip_name2: models.text_encoders,

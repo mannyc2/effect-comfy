@@ -1,5 +1,5 @@
 /** Draws the workflow of a program as ComfyUI's editor does, for the page to show it under the code. */
-import { Array, Effect, Option, Record } from "effect"
+import { Array, Effect, Option, Predicate, Record } from "effect"
 import { Layout, WorkflowImage, WorkflowView } from "effect-comfy/draw"
 import { type ApiWorkflow, EditorWorkflow } from "effect-comfy/workflow"
 import type { Specs } from "../../src/engine/code.ts"
@@ -14,6 +14,14 @@ const room = { width: 1500, height: 560 }
 
 const picture = { width: 1024, height: 1024 }
 
+/** Whether the editor can't hold an input because it is a list, such as the boxes of a layout node. */
+const isList = (workflow: ApiWorkflow.Nodes, problem: EditorWorkflow.Problem): boolean =>
+  EditorWorkflow.Problem.guards.Unplaceable(problem) &&
+  Option.exists(
+    Option.flatMap(Record.get(workflow, problem.nodeId), ({ inputs }) => Record.get(inputs, problem.input)),
+    (value) => Predicate.hasProperty(value, "__value__")
+  )
+
 export const graphOf = Effect.fnUntraced(function* (options: {
   readonly workflow: ApiWorkflow.Nodes
   /** The code as a page shows it. */
@@ -23,7 +31,12 @@ export const graphOf = Effect.fnUntraced(function* (options: {
   readonly made: Option.Option<string>
 }) {
   const { made, source, specs, workflow } = options
-  const editor = yield* EditorWorkflow.fromApi(workflow, specs)
+  // The drawing goes without such a list, which the code above it has. Any other problem is the program's mistake.
+  const editor = yield* Effect.catchIf(
+    EditorWorkflow.fromApi(workflow, specs),
+    ({ problems }) => Array.every(problems, (problem) => isList(workflow, problem)),
+    () => EditorWorkflow.fromApi(workflow, specs, { unplaceable: "drop" })
+  )
   const view = yield* WorkflowView.make(editor, specs)
   const saver = Array.findFirst(Record.toEntries(workflow), ([, { class_type: name }]) => name === "SaveImage")
   const shown = Option.toArray(Option.map(Option.all([saver, made]), ([[node], href]) => ({ node, href, ...picture })))

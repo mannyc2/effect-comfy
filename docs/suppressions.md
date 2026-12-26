@@ -132,6 +132,16 @@ The list should only shrink.
 - `packages/effect-comfy/test/graph/LinkTypes.test.ts`, `@ts-expect-error`: COLOR is not in the list
 - `packages/effect-comfy/test/graph/LinkTypes.test.ts`, `@ts-expect-error`: a file name is no link of another type
 - `packages/effect-comfy/test/graph/LinkTypes.test.ts`, `@ts-expect-error`: only a number goes where no list says more
+- `packages/effect-comfy/test/graph/LinkValues.test.ts`, `@ts-expect-error`: a BOUNDING_BOX is no ARRAY
+- `packages/effect-comfy/test/graph/LinkValues.test.ts`, `@ts-expect-error`: a node is no list of its outputs
+- `packages/effect-comfy/test/graph/LinkValues.test.ts`, `@ts-expect-error`: ComfyUI follows no link within a list
+- `packages/effect-comfy/test/graph/LinkValues.test.ts`, `@ts-expect-error`: a list of nothing is not JSON
+- `packages/effect-comfy/test/graph/LinkValues.test.ts`, `@ts-expect-error`: a color is a text
+- `packages/effect-comfy/test/graph/LinkValues.test.ts`, `@ts-expect-error`: nor does a palette start with a number
+- `packages/effect-comfy/test/graph/LinkValues.test.ts`, `@ts-expect-error`: boxes are a list
+- `packages/effect-comfy/test/graph/LinkValues.test.ts`, `@ts-expect-error`: an IMAGE is given by another node only
+- `packages/effect-comfy/test/graph/LinkValues.test.ts`, `@ts-expect-error`: a link of any type takes no value
+- `packages/effect-comfy/test/graph/LinkValues.test.ts`, `@ts-expect-error`: it has no default, so nothing is sent in its place
 - `packages/effect-comfy/test/graph/MultiCombo.test.ts`, `@ts-expect-error`: a list has no default
 - `packages/effect-comfy/test/graph/MultiCombo.test.ts`, `@ts-expect-error`: one choice is no list
 - `packages/effect-comfy/test/graph/MultiCombo.test.ts`, `@ts-expect-error`: it has no wolf

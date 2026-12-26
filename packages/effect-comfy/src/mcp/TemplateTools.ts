@@ -28,7 +28,8 @@
  *   each run, so calling a tool twice gives two images.
  * - The tool runs the template to the end, sends each event as an MCP
  *   progress notification (when the caller asked for progress), and returns
- *   `{ count, last }` in `structuredContent`. Unless `includeImages` is set to
+ *   `{ count, last }` in `structuredContent`, with `nodeErrors` when ComfyUI
+ *   left out output nodes, which says why. Unless `includeImages` is set to
  *   `false`, up to four saved output images from a `Succeeded` run are also
  *   fetched and attached as MCP image content blocks so the agent sees them
  *   directly. A declared error becomes an `isError` tool result carrying the
@@ -40,7 +41,7 @@
  *
  * @since 0.0.0
  */
-import { Array, Effect, Layer, Option, Predicate, Record, Result, Schema } from "effect"
+import { Array, Effect, Layer, Option, Predicate, Record, Ref, Result, Schema, Stream } from "effect"
 import { McpSchema, McpServer, Prompt as AiPrompt, Tool, Toolkit } from "effect/ai"
 import type { Headers } from "effect/http"
 import { Rpc, RpcClient } from "effect/rpc"
@@ -49,6 +50,7 @@ import type * as ComfyError from "../ComfyError.ts"
 import * as ComfyRpcs from "../ComfyRpcs.ts"
 import * as ComfySchema from "../ComfySchema.ts"
 import { DefinitionError, withStreamHeaders } from "../internal/erasedRpc.ts"
+import { linkValueSchema } from "../internal/linkValues.ts"
 import { isImageMimeType, mimeTypeOf } from "../internal/media.ts"
 import type * as EditorWorkflow from "../workflow/EditorWorkflow.ts"
 import * as NodeSpec from "../workflow/NodeSpec.ts"
@@ -92,7 +94,10 @@ export type DescribeError =
   | ComfyError.ComfyRequestError
 
 const Failure = Rpc.exitSchema(ComfyRpcs.RunTemplate).error
-const Success = streamSummary(ComfySchema.RunEvent)
+const Success = Schema.Struct({
+  ...streamSummary(ComfySchema.RunEvent).fields,
+  nodeErrors: Schema.optionalKey(ComfySchema.NodeErrors)
+})
 const encodeEvent = Schema.encodeEffect(Schema.fromJsonString(Schema.toCodecJson(ComfySchema.RunEvent)))
 const encodeSummary = Schema.encodeEffect(Schema.fromJsonString(Schema.toCodecJson(Success)))
 
@@ -130,6 +135,8 @@ const makeRunHandler = (
     const [uploads, params] = Record.partition(defined, (value) =>
       isUpload(value) ? Result.succeed(value) : Result.fail(value)
     )
+    // Which output nodes ComfyUI left out only `Queued` says, and the agent gets the last event.
+    const nodeErrors = yield* Ref.make<ComfySchema.NodeErrors | undefined>(undefined)
     const stream = withStreamHeaders(
       comfy("RunTemplate", {
         source: template.source,
@@ -140,8 +147,14 @@ const makeRunHandler = (
         extraData: template.extraData
       }),
       sent
+    ).pipe(
+      Stream.tap((event) =>
+        ComfySchema.RunEvent.guards.Queued(event) ? Ref.set(nodeErrors, event.nodeErrors) : Effect.void
+      )
     )
-    const summary = yield* summarize(server, stream, (event) => encodeEvent(event))
+    const run = yield* summarize(server, stream, (event) => encodeEvent(event))
+    const leftOut = yield* Ref.get(nodeErrors)
+    const summary: typeof Success.Type = leftOut === undefined ? run : { ...run, nodeErrors: leftOut }
     if (includeImages) {
       const images = yield* fetchOutputImages(comfy, summary, sent)
       const text = yield* Effect.orDie(encodeSummary(summary))
@@ -221,7 +234,13 @@ const singleChoice = (options: ReadonlyArray<NodeSpec.Choice>): Value => {
 // choices' type, showing the choices it was told of, and leaves the check to
 // the run, which reads the list again once ComfyUI restarts. A `multiselect`
 // choice list also takes an array of choices.
+//
+// A list for a link is asked for as the list alone, without the `__value__` it
+// goes to ComfyUI in.
 const valueOf = (spec: NodeSpec.InputSpec): Option.Option<Value> => {
+  if (NodeSpec.InputSpec.guards.Link(spec)) {
+    return linkValueSchema(NodeSpec.typeOf(spec))
+  }
   if (!NodeSpec.InputSpec.guards.Combo(spec)) {
     return NodeSpec.valueSchema(spec)
   }
@@ -323,7 +342,7 @@ export const layer = <RH = never>(
     readonly headers?: Effect.Effect<Headers.Input, never, RH> | undefined
     /**
      * Whether to fetch saved output images and attach them as MCP image content
-     * blocks alongside the `{ count, last }` summary. Defaults to `true`.
+     * blocks alongside the summary. Defaults to `true`.
      *
      * @since 0.0.3
      */

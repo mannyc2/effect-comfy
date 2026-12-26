@@ -4,7 +4,7 @@
  * made up for the form of input a test is about.
  */
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Effect, Formatter, Option, Random, Record, Schema, String } from "effect"
+import { Array, Effect, Formatter, Option, Random, Record, Result, Schema, String } from "effect"
 import { Samples } from "../../src/testing/index.ts"
 import { type ApiWorkflow, NodeSpec, Template } from "../../src/workflow/index.ts"
 import { brief, load, node, problemsOf, save, scale } from "../templates.ts"
@@ -107,7 +107,26 @@ const specs = Schema.decodeUnknownEffect(NodeSpec.ObjectInfo)({
       }),
       Labels: showing({
         required: { items: ["COMFY_DYNAMICGROUP_V3", { min: 0, template: { required: { label: ["STRING", {}] } } }] }
-      })
+      }),
+      // ComfyUI 0.48.0's canvas for boxes without its picture and size, a node
+      // that reads what is on it, and one that writes a list as text.
+      CreateBoundingBoxes: {
+        input: {
+          required: { editor_state: ["BOUNDING_BOXES", { default: [], socketless: false }] },
+          optional: {
+            bboxes: ["BOUNDING_BOX,ARRAY,STRING", {}],
+            last_incoming: ["BOUNDING_BOXES", { default: [], socketless: true }]
+          }
+        },
+        output: ["IMAGE", "BOUNDING_BOX", "ARRAY"]
+      },
+      Layout: showing({
+        required: { element: ["ARRAY", {}] },
+        optional: { color_palette: ["COLORS", { default: [] }] }
+      }),
+      ConvertArrayToString: { input: { required: { array: ["ARRAY", {}] } }, output: ["STRING"] },
+      // An input whose definition is none.
+      Odd: showing({ optional: { odd: 42 } })
     },
     (definition, name) => ({ name, ...definition })
   )
@@ -120,6 +139,9 @@ const make = (workflow: Workflow, settings?: Template.Settings, options?: Templa
   Effect.flatMap(specs, (all) => Template.make(workflow, all, settings, options))
 
 const params = (given: NonNullable<Template.Settings["params"]>): Template.Settings => ({ params: given })
+
+// A list as a prompt holds one, which ComfyUI takes for a link all the same.
+const likeLink = { __value__: ["1", 0] }
 
 const parameterAt = (template: Template.Template, address: string) =>
   Array.findFirst(template.parameters, (parameter) => parameter.address === address).pipe(
@@ -245,7 +267,11 @@ describe("Template.make", () => {
         [1, 0],
         ["1", 0.5],
         ["1", -1],
-        ["1", 0, 1]
+        ["1", 0, 1],
+        // It unwraps a list value before it looks for links, but after it checked them.
+        { __value__: ["1", 0] },
+        { __value__: ["cat", 2.5] },
+        { __value__: ["cat", true] }
       ],
       (link) =>
         [
@@ -254,6 +280,23 @@ describe("Template.make", () => {
           ["MalformedLink 2.images"]
         ] as const
     ),
+    [
+      "such a list value once, whatever the input takes",
+      {
+        "1": node("CreateBoundingBoxes", { editor_state: likeLink, last_incoming: likeLink }),
+        "2": scale({ image: ["1", 0], scale_by: likeLink }),
+        "3": node("Pick", { mode: likeLink }),
+        "4": save(["2", 0]),
+        "5": node("Odd", { odd: likeLink })
+      },
+      [
+        'BadValue 3.mode (3.mode): Expected "fast" | "encode" | "plain"',
+        "MalformedLink 1.editor_state",
+        "MalformedLink 1.last_incoming",
+        "MalformedLink 5.odd",
+        "BadValue 2.scale_by (2.scale_by): Expected number"
+      ]
+    ],
     ["a link to no node", { "1": save(["9", 0]) }, ["MissingSource 1.images: 9"]],
     [
       "a link to an output the source lacks",
@@ -313,7 +356,14 @@ describe("Template.make", () => {
     [
       "no input its class does not declare that is no misspelling",
       {
-        "1": node("LoadImage", { image: "cat.png", upload: "image", "Open in editor": null, image_2: "cat.png" }),
+        "1": node("LoadImage", {
+          image: "cat.png",
+          upload: "image",
+          "Open in editor": null,
+          image_2: "cat.png",
+          // ComfyUI passes over it, whatever it looks like.
+          ratio: { __value__: ["16:9", 1.5] }
+        }),
         "2": save(["1", 0])
       },
       []
@@ -330,6 +380,7 @@ describe("Template.make", () => {
     ["a value out of range", { "10": scale({ image: ["1", 0], scale_by: 100 }) }, []],
     ["a misspelled input", { "10": node("EmptyLatentImage", { widht: 640 }) }, []],
     ["links that are none", { "10": scale({ image: [1, 0] }), "11": scale({ image: ["99", 0] }) }, []],
+    ["a list value it takes for a link", { "10": scale({ image: likeLink }) }, []],
     ["links left out, or to no such output", { "10": scale({}), "11": scale({ image: ["1", 7] }) }, []],
     ["a loop", { "10": scale({ image: ["10", 0] }) }, []],
     ["a class it lacks", { "10": node("UpscaleModelLoader") }, ["UnknownNodeClass 10: UpscaleModelLoader"]]
@@ -938,6 +989,164 @@ describe("Template.apply", () => {
   )
 })
 
+// -----------------------------------------------------------------------------
+// Links that take a list
+// -----------------------------------------------------------------------------
+
+describe("an input that takes a link or a list", () => {
+  const boxes = [{ type: "obj", bbox: [150, 100, 900, 450], desc: "a white lighthouse" }]
+  const drawn: Workflow = {
+    "1": node("CreateBoundingBoxes", { editor_state: { __value__: [] }, last_incoming: { __value__: [] } }),
+    "2": node("Layout", { element: ["1", 2] })
+  }
+
+  it.effect("can be set where no other node gives it, but not the one the editor keeps for itself", () =>
+    Effect.gen(function* () {
+      const template = yield* make(drawn)
+      assert.deepStrictEqual(
+        Array.map(template.parameters, ({ address, value }) => [address, value]),
+        [
+          ["1.editor_state", { __value__: [] }],
+          ["1.bboxes", undefined],
+          ["2.color_palette", undefined]
+        ]
+      )
+    })
+  )
+
+  it.effect("is set to a list, which a workflow holds wrapped, wrapped or not", () =>
+    Effect.gen(function* () {
+      const values = { "1.bboxes": boxes, "2.color_palette": { __value__: ["#F5F5F0"] } }
+      const set = yield* Template.apply(yield* make(drawn), values)
+      assert.deepStrictEqual(
+        set,
+        withInputs(set, {
+          "1": { editor_state: { __value__: [] }, last_incoming: { __value__: [] }, bboxes: { __value__: boxes } },
+          "2": { element: ["1", 2], color_palette: { __value__: ["#F5F5F0"] } }
+        })
+      )
+    })
+  )
+
+  it.effect("is not set to anything else", () =>
+    Effect.gen(function* () {
+      const values = {
+        "1.bboxes": "a white lighthouse",
+        "1.editor_state": ["cat", 2],
+        "1.last_incoming": boxes,
+        "2.element": boxes,
+        "2.color_palette": [0xf5f5f0]
+      }
+      assert.deepStrictEqual(yield* problemsOf(Template.apply(yield* make(drawn), values)), [
+        "BadValue 1.bboxes (1.bboxes): Expected a list",
+        "BadValue 1.editor_state (1.editor_state): Expected a list other than one text and one number, which ComfyUI reads as a link",
+        "NotSettable 1.last_incoming (1.last_incoming): the editor fills this input of the node itself",
+        "NotSettable 2.element (2.element): it is connected to node 1",
+        "BadValue 2.color_palette (2.color_palette): Expected string\n  at [0]"
+      ])
+      const box = Template.apply(yield* make(drawn), { "1.bboxes": boxes[0] })
+      assert.deepStrictEqual(yield* problemsOf(box), [
+        'BadValue 1.bboxes (1.bboxes): Expected a list, or an object with one here\n  at ["__value__"]'
+      ])
+    })
+  )
+
+  // Output nodes that each need a list, one that needs none, and one that needs a list and a link, which no template sets.
+  const words = { "1": node("ConvertArrayToString"), "2": node("Any", { source: ["1", 0] }, "Words") }
+  const others = { "3": node("ConvertArrayToString"), "4": node("Any", { source: ["3", 0] }, "Others") }
+  const picture = { "5": load("cat.png"), "6": save(["5", 0], "Picture") }
+  const both = { "1": node("ConvertArrayToString"), "2": node("Layout", { color_palette: ["1", 0] }) }
+  const unlinked = {
+    "7": node("SaveImage", { filename_prefix: ["8", 0] }, "Unlinked"),
+    "8": node("ConvertArrayToString")
+  }
+
+  // ComfyUI runs the output nodes that miss nothing, and reports the others in its answer.
+  it.effect.each<
+    readonly [
+      what: string,
+      workflow: Workflow,
+      outputs: ReadonlyArray<string> | undefined,
+      values: Inputs,
+      problems: ReadonlyArray<string>
+    ]
+  >([
+    ["one that the only output node needs", words, undefined, {}, ["MissingValue 1.array"]],
+    ["none that is set", words, undefined, { "1.array": boxes }, []],
+    ["one that the output node asked for needs", { ...words, ...picture }, ["Words"], {}, ["MissingValue 1.array"]],
+    ["none while another output node runs", { ...words, ...picture }, undefined, {}, []],
+    ["none that no output node reads", { ...picture, "1": words["1"] }, undefined, {}, []],
+    [
+      "each that would do, when none is set",
+      { ...words, ...others },
+      undefined,
+      {},
+      ["MissingValue 1.array", "MissingValue 3.array"]
+    ],
+    ["none when the one that is set will do", { ...words, ...others }, undefined, { "3.array": boxes }, []],
+    ["the other one that an output node needs", both, undefined, { "1.array": boxes }, ["MissingValue 2.element"]],
+    ["only what a value can mend", { ...words, ...unlinked }, undefined, {}, ["MissingValue 1.array"]],
+    [
+      "the links of what runs when no value mends it",
+      { ...words, ...unlinked, "9": scale({}) },
+      ["Unlinked"],
+      {},
+      ["MissingInput 7.images"]
+    ]
+  ])("is asked for by the output nodes of a run: %s", ([, workflow, outputs, values, problems]) =>
+    Effect.gen(function* () {
+      // Whether the template was made for these output nodes or for all.
+      for (const options of [{ outputs }, {}]) {
+        const run = Effect.flatMap(make(workflow, undefined, options), (template) =>
+          Template.apply(template, values, { outputs })
+        )
+        assert.deepStrictEqual(yield* problemsOf(run), problems)
+      }
+    })
+  )
+
+  it.effect.each<
+    readonly [what: string, workflow: Workflow, options: Template.MakeOptions, required: ReadonlyArray<string>]
+  >([
+    ["the only output node needs it", words, {}, ["1.array"]],
+    ["the only output node needs it as well as another", both, {}, ["1.array", "2.element"]],
+    ["the output node asked for needs it", { ...words, ...picture }, { outputs: ["Words"] }, ["1.array"]],
+    ["the only output node that can run needs it", { ...words, ...unlinked }, {}, ["1.array"]],
+    ["another output node runs without it, though", { ...words, ...picture }, {}, []],
+    ["another list will do, though", { ...words, ...others }, {}, []],
+    ["its node can do without it, though", drawn, {}, []]
+  ])("is required when %s", ([, workflow, options, required]) =>
+    Effect.map(make(workflow, undefined, options), ({ parameters }) =>
+      assert.deepStrictEqual(
+        Array.filterMap(parameters, (parameter) =>
+          parameter.required && parameter.value === undefined ? Result.succeed(parameter.address) : Result.failVoid
+        ),
+        required
+      )
+    )
+  )
+
+  it.effect("is not missing with a default, which also replaces a list that ComfyUI takes for a link", () =>
+    Effect.gen(function* () {
+      const settings = params({ boxes: { input: "1.array", default: boxes } })
+      const missing = [
+        { nodeId: "7", classType: "SaveImage", input: "images" },
+        { nodeId: "8", classType: "ConvertArrayToString", input: "array" }
+      ]
+      assert.deepStrictEqual((yield* make({ ...words, ...unlinked })).missing, [
+        { nodeId: "1", classType: "ConvertArrayToString", input: "array" },
+        ...missing
+      ])
+      assert.deepStrictEqual((yield* make({ ...words, ...unlinked }, settings)).missing, missing)
+
+      const misread = { ...words, "1": node("ConvertArrayToString", { array: likeLink }) }
+      assert.deepStrictEqual(yield* problemsOf(make(misread)), ["MalformedLink 1.array"])
+      const set = yield* Template.apply(yield* make(misread, settings), {})
+      assert.deepStrictEqual(inputsOf(set, "1"), { array: { __value__: boxes } })
+    })
+  )
+})
+
 describe("the seeds of a run", () => {
   const drawing = { randomizeSeeds: true }
 
@@ -1059,7 +1268,7 @@ const examples: { readonly [Tag in Template.Problem["_tag"]]: readonly [Template
   ],
   MalformedLink: [
     Problem.cases.MalformedLink.make({ nodeId: "3", input: "model" }),
-    'Node 3\'s model holds a list that is not a link, and ComfyUI reads every list as one. A link is the id of a node and the number of one of its outputs, such as ["4", 0].'
+    'Node 3\'s model holds a list that is not a link, and ComfyUI reads it as one. A link is the id of a node and the number of one of its outputs, such as ["4", 0]. A list value is sent as { "__value__": [...] }, but for one text and one number, which ComfyUI reads as a link even there: write that number as text.'
   ],
   MissingSource: [
     Problem.cases.MissingSource.make({ nodeId: "3", input: "model", source: "40" }),

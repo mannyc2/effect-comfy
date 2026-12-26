@@ -13,6 +13,8 @@
  * @since 0.0.0
  */
 import { Array, Effect, Match, Option, Predicate, Record, Result, Schema, SchemaGetter, String, Struct } from "effect"
+import { isNoLink } from "../internal/apiGraph.ts"
+import { linkValueSchema } from "../internal/linkValues.ts"
 import { NullAsMissing } from "../internal/nullAsMissing.ts"
 import { bounded, Integer } from "../internal/numbers.ts"
 import * as DecimalText from "./internal/decimalText.ts"
@@ -1177,17 +1179,22 @@ export const fromObjectInfo = (objectInfo: ObjectInfo): Record<string, NodeSpec>
 // Values
 // -----------------------------------------------------------------------------
 
-// A MultiCombo's value: a list of choices, or one, which its class gets as a
-// list of one. A prompt holds the list as `{ "__value__": [...] }`, as the
-// editor sends it: a bare list reads as a link.
-const listOf = (choice: Schema.Codec<Choice>): Schema.Codec<unknown, unknown> => {
-  const sent = Schema.Struct({ __value__: Schema.Array(choice) })
+// A list as a prompt holds it, `{ "__value__": [...] }`, as the editor sends
+// it: a bare list reads as a link. It is taken so, or as `given`: the list
+// itself, or one of its items for a list of one.
+const listValue = <A>(
+  list: Schema.Codec<ReadonlyArray<A>>,
+  given: Schema.Codec<A | ReadonlyArray<A>>
+): Schema.Codec<unknown, unknown> => {
+  // One item where a list goes is an object without the key, which its absence alone would not explain.
+  const messageMissingKey = "Expected a list, or an object with one here"
+  const sent = Schema.Struct({ __value__: list.pipe(Schema.annotateKey({ messageMissingKey })) })
   return Schema.Union([
     sent,
-    Schema.Union([choice, Schema.Array(choice)]).pipe(
+    given.pipe(
       Schema.decodeTo(sent, {
-        decode: SchemaGetter.transform((given) => ({ __value__: Array.ensure(given) })),
-        encode: SchemaGetter.transform(({ __value__: list }) => list)
+        decode: SchemaGetter.transform((one) => ({ __value__: Array.ensure(one) })),
+        encode: SchemaGetter.transform(({ __value__: items }) => items)
       })
     )
   ])
@@ -1195,20 +1202,24 @@ const listOf = (choice: Schema.Codec<Choice>): Schema.Codec<unknown, unknown> =>
 
 const comboValue = ({ multiselect, options, unlisted }: Combo): Schema.Codec<unknown, unknown> => {
   const choice = unlisted === "any" ? Choice : Schema.Literals(options)
-  return multiselect === true ? listOf(choice) : choice
+  const list = Schema.Array(choice).check(isNoLink)
+  // One choice, for a MultiCombo, is a list of it.
+  return multiselect === true ? listValue(list, Schema.Union([choice, list])) : choice
 }
 
 /**
  * The schema a value for this input must pass, the same checks ComfyUI makes
  * when it validates a prompt: an integer or a finite number within `min` and
  * `max`, a string, a boolean, or one of a choice list (a DynamicCombo's
- * option keys too). `None` when the input takes no value (a link, another
- * dynamic input or an unreadable input).
+ * option keys too). `None` when the input takes no value (a link of most types,
+ * another dynamic input or an unreadable input).
  *
- * A `multiselect` choice list takes a list of its choices or a single one, and
- * decoding either gives the list as a prompt holds it, `{ "__value__": [...] }`,
- * which it takes too. One whose class takes values that are not in its list
- * (`unlisted: "any"`) takes any text or number.
+ * A link takes a list where ComfyUI does: one of JSON for an `ARRAY` or for
+ * `BOUNDING_BOXES`, and of colors for `COLORS`. So does a `multiselect` choice
+ * list, of its choices, and it takes a single one too. Decoding gives the list as
+ * a prompt holds it, `{ "__value__": [...] }`, which they take as well. A choice
+ * list whose class takes values that are not in it (`unlisted: "any"`) takes any
+ * text or number.
  *
  * An integer can be past 2^53, as ComfyUI's seeds go to 2^64 - 1. JavaScript
  * holds such a number only to the nearest one it can, as in the editor, so
@@ -1244,7 +1255,11 @@ export const valueSchema = (spec: InputSpec): Option.Option<Schema.Codec<unknown
     DynamicCombo: ({ options }) => Option.some(Schema.Literals(Array.map(options, (option) => option.key))),
     DynamicGroup: () => Option.none(),
     Autogrow: () => Option.none(),
-    Link: () => Option.none(),
+    Link: () =>
+      Option.map(linkValueSchema(typeOf(spec)), (list) =>
+        // What is no list at all is told so, without the two forms a list can have.
+        listValue(list, list).annotate({ message: "Expected a list" })
+      ),
     Dynamic: () => Option.none(),
     Opaque: () => Option.none()
   })
@@ -1290,19 +1305,21 @@ export const typeOf = (spec: InputSpec): string =>
 export const socketType = (slot: InputSlot): string => slot.socketType ?? typeOf(slot.spec)
 
 /**
- * Whether the input takes a value, so the editor saves it as a widget. A
- * template can set each of these but a DynamicCombo, whose option it cannot
- * switch yet. A DynamicGroup takes none: the editor saves how many rows it
- * holds, and sends the rows' fields. Nor does an Autogrow: only its copies
- * take links or values.
+ * Whether the input takes a value, which `valueSchema` has the schema of. The
+ * editor saves each of these as a widget, but for a link of a type it only has a
+ * socket for, such as an `ARRAY`, where ComfyUI takes a list all the same. A
+ * template can set each but a DynamicCombo, whose option it cannot switch yet. A
+ * DynamicGroup takes none: the editor saves how many rows it holds, and sends
+ * the rows' fields. Nor does an Autogrow: only its copies take links or values.
  *
- * **Example** (Telling a widget from a socket)
+ * **Example** (Telling a value from a link)
  *
  * ```ts import.meta.vitest
  * import { NodeSpec } from "effect-comfy/workflow"
  *
  * NodeSpec.takesValue(NodeSpec.InputSpec.cases.Int.make({ default: 20, control: false })) // => true
  * NodeSpec.takesValue(NodeSpec.InputSpec.cases.Link.make({ types: ["MODEL"] })) // => false
+ * NodeSpec.takesValue(NodeSpec.InputSpec.cases.Link.make({ types: ["ARRAY"] })) // => true
  * ```
  *
  * @since 0.0.0
@@ -1321,10 +1338,17 @@ export const takesValue = (spec: InputSpec): boolean =>
     DynamicCombo: () => true,
     DynamicGroup: () => false,
     Autogrow: () => false,
-    Link: () => false,
+    Link: () => Option.isSome(linkValueSchema(typeOf(spec))),
     Dynamic: () => false,
     Opaque: () => false
   })
+
+// A list as JSON, by itself or as a prompt holds it.
+const listFromText = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Union([Schema.Array(Schema.Json), Schema.Struct({ __value__: Schema.Array(Schema.Json) })])
+  )
+)
 
 const numberFromText = (text: string): unknown => Result.getOrElse(DecimalText.decode(text), () => text)
 
@@ -1333,9 +1357,10 @@ const booleans: Readonly<Record<string, boolean>> = { true: true, false: false }
 /**
  * Reads a value typed as text (a command-line flag) the way the input takes
  * it: a number for `Int` and `Float`, `true` or `false` for `Boolean`, the
- * matching choice for `Combo` (whose choices can be numbers), and the text
- * itself otherwise. Text that does not read as the input's type is returned
- * unchanged, so the input's own check reports it.
+ * matching choice for `Combo` (whose choices can be numbers), a JSON list for a
+ * `Link` that takes a list, and the text itself otherwise. Text that does not
+ * read as the input's type is returned unchanged, so the input's own check
+ * reports it.
  *
  * A number is read only from decimal text, as `Schema.isStringFinite` takes
  * it: an optional sign, digits with an optional fraction (`7`, `7.5`, `.5`),
@@ -1343,7 +1368,7 @@ const booleans: Readonly<Record<string, boolean>> = { true: true, false: false }
  * (`0x10`), a point with no digit after it (`5.`) and text with spaces around
  * it stay text.
  *
- * Text is never parsed as JSON, which would turn the prompt `007` into `7`.
+ * No other text is parsed as JSON, which would turn the prompt `007` into `7`.
  *
  * **Example** (Reading command-line text by the input's type)
  *
@@ -1353,11 +1378,13 @@ const booleans: Readonly<Record<string, boolean>> = { true: true, false: false }
  * const steps = NodeSpec.InputSpec.cases.Int.make({ min: 1, control: false })
  * const batch = NodeSpec.InputSpec.cases.Combo.make({ options: [1, 2, 4], control: false })
  * const prompt = NodeSpec.InputSpec.cases.String.make({ multiline: true, dynamicPrompts: false })
+ * const palette = NodeSpec.InputSpec.cases.Link.make({ types: ["COLORS"] })
  *
  * NodeSpec.fromText(steps, "30") // => 30
  * NodeSpec.fromText(steps, "many") // => "many"
  * NodeSpec.fromText(batch, "2") // => 2
  * NodeSpec.fromText(prompt, "007") // => "007"
+ * NodeSpec.fromText(palette, '["#F4A261"]') // => ["#F4A261"]
  * ```
  *
  * @since 0.0.0
@@ -1374,7 +1401,7 @@ export const fromText = (spec: InputSpec, text: string): unknown =>
         () => text
       ),
     String: () => text,
-    Link: () => text,
+    Link: () => (takesValue(spec) ? Option.getOrElse(listFromText(text), () => text) : text),
     DynamicCombo: () => text,
     DynamicGroup: () => text,
     Autogrow: () => text,

@@ -4,13 +4,14 @@ import { Array, Result, String } from "effect"
 import { SavedWorkflowCodegen } from "../../src/graph/index.ts"
 import { NodeSpec, type Template } from "../../src/workflow/index.ts"
 
-const { Boolean: Flag, Combo, Float, Int, String: Text } = NodeSpec.InputSpec.cases
+const { Boolean: Flag, Combo, Float, Int, Link, String: Text } = NodeSpec.InputSpec.cases
 
 const text = Text.make({ multiline: true, dynamicPrompts: false })
 const steps = Int.make({ control: false, min: 1, max: 100 })
 const choice = Combo.make({ options: ["euler", "ddim", 2], control: false })
 const models = Combo.make({ options: ["xl.safetensors", "sd15\\old.ckpt"], control: false })
 const picture = Combo.make({ options: ["me.png"], control: false, upload: "image" })
+const boxes = Link.make({ types: ["ARRAY"] })
 
 // An input of a made-up node 1, named `Made up.<input>` unless `rest` says otherwise.
 const parameter = (
@@ -107,7 +108,8 @@ declare module "effect-comfy" {
       { ...choice, unlisted: "any" },
       '"euler" | "ddim" | 2 | (string & {})'
     ],
-    ["an upload, without the names of the user's own files", picture, "string"]
+    ["an upload, without the names of the user's own files", picture, "string"],
+    ["a list in a link's place, such as the boxes of a layout", boxes, "ReadonlyArray<unknown>"]
   ])("has the type of %s", (_what, spec, type) => {
     assert.strictEqual(written(spec), `"Made up.x": ${type}`)
   })
@@ -154,7 +156,8 @@ declare module "effect-comfy" {
     ["what a switch is", Flag.make({}), false, "/** Saved as false */\n"],
     ["what a choice is", choice, "ddim", '/** Saved as "ddim" */\n'],
     ["no prompt", text, "a red fox", ""],
-    ["no picture's name", picture, "me.png", ""]
+    ["no picture's name", picture, "me.png", ""],
+    ["no list, whose items can hold a prompt", boxes, { __value__: [{ type: "text", text: "a red fox" }] }, ""]
   ])("says %s saved as", (_what, spec, value, comment) => {
     assert.strictEqual(String.slice(written(spec, { value }), 0, comment.length), comment)
     assert.strictEqual(String.includes(written(spec, { value }), "Saved as"), comment !== "")

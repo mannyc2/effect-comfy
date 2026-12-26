@@ -303,11 +303,13 @@ export interface NodePatch {
   readonly title?: string | undefined
 }
 
-// What an input holds for `value`, as `Graph` writes it: ComfyUI reads
-// any list as a link, so a list that is no `[nodeId, outputSlot]` pair is
-// sent wrapped, as the editor sends one.
+// What an input holds for `value`: ComfyUI reads any list as a link, so a list
+// that is none is sent wrapped, as the editor sends one. One of a text and any
+// number stays as it is, since it reads as a link there too. On an input its
+// class has, ComfyUI refuses a link to no node when it is queued, while one in a
+// `__value__` ends its worker.
 const toInput = (value: unknown): unknown =>
-  !ApiGraph.isLink(value) && Array.isArray(value) ? { __value__: value } : value
+  Array.isArray(value) && !ApiGraph.readsAsLink(value) ? { __value__: value } : value
 
 const patchNode = (node: ApiNode, change: NodePatch): ApiNode => {
   const inputs = Record.filter(
@@ -327,14 +329,13 @@ const patchNode = (node: ApiNode, change: NodePatch): ApiNode => {
 
 /**
  * Changes the inputs and titles of nodes the workflow has, by id. An input
- * keeps its place when it is set and goes last when it is new. A value is
- * written as `Graph` writes it: a link is an `[nodeId, outputSlot]`
- * pair, as ComfyUI reads one, and any other list is sent as
- * `{ "__value__": [...] }`, since ComfyUI would read a bare list as a link
- * (an object, a wrapped list among them, is set as it is). Nothing checks
- * that a link names a node the workflow has; `Template.make` reports one
- * that does not. A patch for a node the workflow lacks fails with
- * `UnknownNodes`, rather than changing nothing.
+ * keeps its place when it is set and goes last when it is new. A list of one
+ * text and one number is a link, `[nodeId, outputSlot]`, as ComfyUI reads one,
+ * and any other list is sent as `{ "__value__": [...] }`, as `Graph` sends it,
+ * since ComfyUI would read a bare list as a link (an object, a wrapped list
+ * among them, is set as it is). Nothing checks that a link names a node the
+ * workflow has; `Template.make` reports one that does not. A patch for a node
+ * the workflow lacks fails with `UnknownNodes`, rather than changing nothing.
  *
  * **Example** (Setting a seed, dropping an input and naming the sampler)
  *

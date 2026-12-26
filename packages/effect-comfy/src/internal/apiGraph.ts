@@ -61,9 +61,40 @@ export interface ApiGraph {
 // editor or export writes.
 export const isLink = Schema.is(Schema.Tuple([Schema.String, Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))]))
 
+/** A list that ComfyUI takes for a link: a text, then a number, which `true` is to Python. */
+export const LinkLike = Schema.Tuple([Schema.String, Schema.Union([Schema.Finite, Schema.Boolean])])
+
+export const readsAsLink = Schema.is(LinkLike)
+
+/** Refuses a list that ComfyUI takes for a link, which no value can be (`asMisread`). */
+export const isNoLink = Schema.makeFilter<unknown>((value) => !readsAsLink(value), {
+  expected: "a list other than one text and one number, which ComfyUI reads as a link",
+  // JSON Schema leaves the check out. Without this it would leave out a default or description given after it too.
+  toJsonSchema: () => [{}, true]
+})
+
+const decodeMisread = Schema.decodeUnknownOption(Schema.Struct({ __value__: LinkLike }))
+
+/**
+ * The list in a `{ "__value__": [...] }`, when ComfyUI takes it for a link. It
+ * unwraps a value while it checks a prompt and looks for links again when it
+ * runs it, so there is no way to send this list: where the text is the id of a
+ * node, that node's output takes its place without a word, and where it is not,
+ * ComfyUI's worker ends, and every prompt fails until it is restarted (v0.48.0).
+ *
+ * It is no link either, not even one to a node that is there: ComfyUI does not
+ * check that node, nor read what is wrapped in its inputs.
+ */
+export const asMisread = (value: unknown): Option.Option<typeof LinkLike.Type> =>
+  Option.map(decodeMisread(value), ({ __value__: list }) => list)
+
 /** What an input holds, when that is a link. */
 export const asLink = (value: unknown): Option.Option<readonly [source: string, slot: number]> =>
   isLink(value) ? Option.some(value) : Option.none()
+
+/** What to say of an input with a malformed link, after its name. */
+export const malformedLink =
+  'holds a list that is not a link, and ComfyUI reads it as one. A link is the id of a node and the number of one of its outputs, such as ["4", 0]. A list value is sent as { "__value__": [...] }, but for one text and one number, which ComfyUI reads as a link even there: write that number as text.'
 
 /** Reads the links of a workflow's nodes, given by id with their inputs. */
 export const fromNodes = (

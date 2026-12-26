@@ -330,6 +330,23 @@ layer(sampleDryRun, { buildPerTest: true })("DryRun of the sample classes", (it)
     })
   )
 
+  // ComfyUI takes such a prompt, and then its worker ends as it runs the node.
+  it.effect("refuses a list value that ComfyUI reads as a link, and a link to no node on any input", () =>
+    Effect.gen(function* () {
+      for (const clip of [{ __value__: ["cat", 2] }, { __value__: ["4", 1] }]) {
+        const refused = yield* refusal(changed("6", "CLIPTextEncode", { text: "a cat", clip }))
+        assert.deepStrictEqual(
+          Array.map(issuesOf(refused), ({ inputName, nodeId, type }) => [nodeId, inputName, type]),
+          [["6", "clip", "bad_linked_input"]]
+        )
+      }
+      // Nor does ComfyUI check a link on an input that the class does not declare.
+      const extra = ["cat", 2]
+      const refused = yield* refusal(changed("6", "CLIPTextEncode", { text: "a cat", clip: ["4", 1], extra }))
+      assert.strictEqual(refused.nodeErrors["6"]?.errors[0]?.details, "'cat'")
+    })
+  )
+
   it.effect("loads the files the server's loaders offer and the ones uploaded, and refuses one that is not there", () =>
     Effect.gen(function* () {
       const comfy = yield* ComfyClient.ComfyClient

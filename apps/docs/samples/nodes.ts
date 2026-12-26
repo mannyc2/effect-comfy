@@ -5,6 +5,76 @@
 
 import { Graph } from "effect-comfy/graph"
 
+export const BuildJsonPromptIdeogram = Graph.node("BuildJsonPromptIdeogram", {
+  title: "Build JSON Prompt (Ideogram)",
+  inputs: {
+    element: Graph.link("ARRAY"),
+    high_level_description: Graph.string({ default: "" }),
+    background: Graph.string({ default: "" }),
+    style: Graph.dynamicCombo({
+      none: {},
+      photo: {
+        photo: Graph.string({ default: "" })
+      },
+      art_style: {
+        art_style: Graph.string({ default: "" })
+      }
+    }),
+    aesthetics: Graph.string({ default: "" }),
+    lighting: Graph.string({ default: "" }),
+    medium: Graph.string({ default: "" }),
+    color_palette: Graph.widget("COLORS", { default: [] })
+  },
+  outputs: [["prompt", "DICT"]]
+})
+
+export const CLIPLoader = Graph.node("CLIPLoader", {
+  title: "Load CLIP",
+  inputs: {
+    clip_name: Graph.file(),
+    type: Graph.combo(
+      [
+        "stable_diffusion",
+        "stable_cascade",
+        "sd3",
+        "stable_audio",
+        "mochi",
+        "ltxv",
+        "pixart",
+        "cosmos",
+        "lumina2",
+        "wan",
+        "hidream",
+        "chroma",
+        "ace",
+        "omnigen2",
+        "qwen_image",
+        "hunyuan_image",
+        "flux2",
+        "ovis",
+        "longcat_image",
+        "cogvideox",
+        "lens",
+        "pixeldit",
+        "ideogram4",
+        "boogu",
+        "krea2",
+        "joyimage",
+        "mage",
+        "minimax",
+        "yue2",
+        "flux3",
+        "moss_image",
+        "fibo2",
+        "pan2"
+      ],
+      { default: "stable_diffusion" }
+    ),
+    device: Graph.optional(Graph.combo(["default", "cpu"], { default: "default" }))
+  },
+  outputs: [["CLIP", "CLIP"]]
+})
+
 export const CLIPTextEncode = Graph.node("CLIPTextEncode", {
   title: "CLIP Text Encode (Prompt)",
   inputs: {
@@ -62,6 +132,32 @@ export const ControlNetLoader = Graph.node("ControlNetLoader", {
   outputs: [["CONTROL_NET", "CONTROL_NET"]]
 })
 
+export const ConvertDictionaryToString = Graph.node("ConvertDictionaryToString", {
+  title: "Convert Dictionary to String",
+  inputs: {
+    dictionary: Graph.link("DICT"),
+    indent: Graph.int({ default: 2, min: 0, max: 8 })
+  },
+  outputs: [["STRING", "STRING"]]
+})
+
+export const CreateBoundingBoxes = Graph.node("CreateBoundingBoxes", {
+  title: "Create Bounding Boxes",
+  inputs: {
+    width: Graph.int({ default: 1024, min: 64, max: 16384 }),
+    height: Graph.int({ default: 1024, min: 64, max: 16384 }),
+    editor_state: Graph.widget("BOUNDING_BOXES", { default: [] }),
+    background: Graph.optional(Graph.link("IMAGE")),
+    bboxes: Graph.optional(Graph.link("BOUNDING_BOX", "ARRAY", "STRING")),
+    last_incoming: Graph.optional(Graph.widget("BOUNDING_BOXES", { default: [] }))
+  },
+  outputs: [
+    ["preview", "IMAGE"],
+    ["bboxes", "BOUNDING_BOX"],
+    ["elements", "ARRAY"]
+  ]
+})
+
 export const DualCLIPLoader = Graph.node("DualCLIPLoader", {
   title: "Load CLIP (Dual)",
   inputs: {
@@ -89,6 +185,16 @@ export const DualCLIPLoader = Graph.node("DualCLIPLoader", {
   outputs: [["CLIP", "CLIP"]]
 })
 
+export const EmptyFlux2LatentImage = Graph.node("EmptyFlux2LatentImage", {
+  title: "Empty Flux 2 Latent",
+  inputs: {
+    width: Graph.int({ default: 1024, min: 16, max: 16384 }),
+    height: Graph.int({ default: 1024, min: 16, max: 16384 }),
+    batch_size: Graph.int({ default: 1, min: 1, max: 4096 })
+  },
+  outputs: [["LATENT", "LATENT"]]
+})
+
 export const EmptyLatentImage = Graph.node("EmptyLatentImage", {
   title: "Empty Latent Image",
   inputs: {
@@ -106,6 +212,15 @@ export const EmptySD3LatentImage = Graph.node("EmptySD3LatentImage", {
     batch_size: Graph.int({ default: 1, min: 1, max: 4096 })
   },
   outputs: [["LATENT", "LATENT"]]
+})
+
+export const Flux3LayoutPrompt = Graph.node("Flux3LayoutPrompt", {
+  title: "FLUX 3 Image Layout Prompt",
+  inputs: {
+    prompt: Graph.string(),
+    element: Graph.link("ARRAY")
+  },
+  outputs: [["prompt", "STRING"]]
 })
 
 export const ImageScaleBy = Graph.node("ImageScaleBy", {
@@ -233,12 +348,32 @@ export const LoraLoader = Graph.node("LoraLoader", {
   ]
 })
 
+export const MOSSImageLayoutPrompt = Graph.node("MOSSImageLayoutPrompt", {
+  title: "MOSS-Image Layout Prompt",
+  inputs: {
+    prompt: Graph.string(),
+    element: Graph.link("ARRAY"),
+    width: Graph.int({ default: 1024, min: 16, max: 16384 }),
+    height: Graph.int({ default: 1024, min: 16, max: 16384 }),
+    character_boxes: Graph.string({ default: "" })
+  },
+  outputs: [["prompt", "STRING"]]
+})
+
 export const PreviewImage = Graph.node("PreviewImage", {
   title: "Preview Image",
   inputs: {
     images: Graph.link("IMAGE")
   },
   outputs: [["images", "IMAGE"]]
+})
+
+export const PrimitiveStringMultiline = Graph.node("PrimitiveStringMultiline", {
+  title: "Text (Multiline)",
+  inputs: {
+    value: Graph.string()
+  },
+  outputs: [["STRING", "STRING"]]
 })
 
 export const SaveImage = Graph.node("SaveImage", {
@@ -300,20 +435,28 @@ export const VAELoader = Graph.node("VAELoader", {
 export const generatedFrom = {
   comfyui: "0.48.0",
   hashes: {
+    BuildJsonPromptIdeogram: "fce25ecf",
+    CLIPLoader: "e65139a6",
     CLIPTextEncode: "c110b8cf",
     Canny: "2e9794ab",
     CheckpointLoaderSimple: "e3149d0e",
     ControlNetApplyAdvanced: "35254650",
     ControlNetLoader: "d325d518",
+    ConvertDictionaryToString: "cb082d10",
+    CreateBoundingBoxes: "3562c7c8",
     DualCLIPLoader: "3ca6947f",
+    EmptyFlux2LatentImage: "febbb578",
     EmptyLatentImage: "0a9427ea",
     EmptySD3LatentImage: "1366f322",
+    Flux3LayoutPrompt: "ff5703a5",
     ImageScaleBy: "2532119c",
     ImageUpscaleWithModel: "d4c1293d",
     KSampler: "fd68f5e1",
     LoadImage: "2f4940a4",
     LoraLoader: "f7c8746e",
+    MOSSImageLayoutPrompt: "d755fabf",
     PreviewImage: "f226931d",
+    PrimitiveStringMultiline: "11b502d5",
     SaveImage: "1b15c587",
     UNETLoader: "f0371a4e",
     UpscaleModelLoader: "02092935",
