@@ -120,7 +120,7 @@ export const openPool = Effect.fnUntraced(function* (
     connection: { ...connection, baseUrl }
   }))
   const changes = yield* Ref.make<ReadonlyArray<readonly [id: string, from: string, to: string]>>([])
-  const decisions = yield* Ref.make<ReadonlyArray<readonly [procedure: string, backend: string]>>([])
+  const decisions = yield* Ref.make<ReadonlyArray<readonly [procedure: string, backend: string, pinned: boolean]>>([])
   const failovers = yield* Ref.make<ReadonlyArray<readonly [procedure: string, from: string, to: string]>>([])
 
   // Another pool of the same ComfyUIs, as when a program starts again.
@@ -147,8 +147,8 @@ export const openPool = Effect.fnUntraced(function* (
             PoolHooks.PoolHooks.of({
               onBackendHealthChange: ({ backendId, from, to }) =>
                 Ref.update(changes, (all) => Array.append(all, [backendId, nameOf(from), nameOf(to)] as const)),
-              onRouteDecision: ({ backendId, procedure }) =>
-                Ref.update(decisions, (all) => Array.append(all, [procedure, backendId] as const)),
+              onRouteDecision: ({ backendId, pinned, procedure }) =>
+                Ref.update(decisions, (all) => Array.append(all, [procedure, backendId, pinned] as const)),
               onFailover: ({ from, procedure, to }) =>
                 Ref.update(failovers, (all) => Array.append(all, [procedure, from, to] as const))
             })
