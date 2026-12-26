@@ -6,6 +6,7 @@ import { Scene } from "effect-diagram"
 import { workflow } from "../../samples/paint.ts"
 import { paint } from "../../samples/tool.ts"
 import { framed } from "../../src/engine/placing.ts"
+import type { Box } from "../../src/data/Doc.ts"
 import { Drawn, type DrawnNode, type Form } from "../../src/lab/agent/Drawn.ts"
 import { fileOf, make } from "../../src/lab/agent/lab.ts"
 import { Seen } from "../../src/lab/agent/Seen.ts"
@@ -28,36 +29,35 @@ const toolSpec = Effect.map(
   (definitions) => NodeSpec.fromObjectInfo(definitions)
 )
 
-interface Place {
-  readonly x: number
-  readonly y: number
-  readonly width: number
-}
 /** Where the nodes are, by their titles. Those without a place are left out. */
 interface Plan {
-  readonly card: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
-  readonly nodes: Readonly<Record<string, Place>>
-  /** What is on the page at least. The rest is beyond its edge. */
+  readonly card: Box
+  /** Under the node that saves it, or where there is room if that isn't there. */
+  readonly made: Box
+  readonly nodes: Readonly<Record<string, Omit<Box, "height">>>
+  /** All of it is within this. */
   readonly width: number
   readonly height: number
 }
 const plans: { readonly wide: Plan; readonly narrow: Plan } = {
   wide: {
-    card: { x: 0, y: 24, width: 204, height: 200 },
+    card: { x: 0, y: 0, width: 262, height: 200 },
+    made: { x: 850, y: 106, width: 220, height: 330 },
     nodes: {
-      "Load Checkpoint": { x: 0, y: 412, width: 224 },
-      Prompt: { x: 330, y: 30, width: 250 },
-      Size: { x: 330, y: 230, width: 250 },
-      Avoid: { x: 330, y: 446, width: 250 },
-      KSampler: { x: 662, y: 160, width: 232 },
-      "VAE Decode": { x: 960, y: 160, width: 180 },
-      "Save Image": { x: 960, y: 320, width: 220 }
+      "Load Checkpoint": { x: 0, y: 330, width: 224 },
+      Prompt: { x: 330, y: 0, width: 224 },
+      Size: { x: 330, y: 180, width: 224 },
+      Avoid: { x: 330, y: 370, width: 224 },
+      KSampler: { x: 602, y: 0, width: 210 },
+      "VAE Decode": { x: 602, y: 380, width: 180 },
+      "Save Image": { x: 850, y: 0, width: 220 }
     },
-    width: 894,
-    height: 546
+    width: 1070,
+    height: 500
   },
   narrow: {
-    card: { x: 0, y: 0, width: 160, height: 200 },
+    card: { x: 0, y: 0, width: 172, height: 200 },
+    made: { x: 0, y: 300, width: 172, height: 252 },
     nodes: {
       Prompt: { x: 196, y: 286, width: 234 },
       Size: { x: 196, y: 446, width: 234 },
@@ -149,6 +149,7 @@ const formOf = Effect.fnUntraced(function* (plan: Plan, specs: Readonly<Record<s
     return {
       id,
       takes,
+      saves: title === "Save Image",
       color: Option.match(Array.head(outputs), { onNone: () => "#e2e2e4", onSome: ({ color }) => color }),
       looks: Array.getSomes(
         Array.map(own, ({ drawing, sets }) =>
@@ -178,6 +179,7 @@ const formOf = Effect.fnUntraced(function* (plan: Plan, specs: Readonly<Record<s
     width: plan.width,
     height: plan.height,
     card: plan.card,
+    made: plan.made,
     wires: only(first, (part) =>
       Array.some(first.links, ({ from, id, to }) => part === `link-${id}` && isShown(from.nodeId) && isShown(to.nodeId))
     ),

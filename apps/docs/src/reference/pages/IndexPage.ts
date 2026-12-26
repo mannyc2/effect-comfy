@@ -19,6 +19,8 @@ const Message = UiSchema.TaggedEnum({
   Arrived: {},
   Asked: { part: Part, value: Schema.String },
   StartedOver: {},
+  /** The filters are to be there, or not any more. */
+  Opened: { isOpen: Schema.Boolean },
   AskedForAll: {}
 })
 
@@ -38,7 +40,8 @@ export const ReferenceNoDeps = Html.component({
   model: Schema.Struct({
     /** The build writes the page without a question, which only the address in a browser has. */
     isHere: Schema.Boolean,
-    isLong: Schema.Boolean
+    isLong: Schema.Boolean,
+    isOpen: Schema.Boolean
   }),
   message: Message,
   queries: {
@@ -46,18 +49,25 @@ export const ReferenceNoDeps = Html.component({
     listing: { query: GetListing, args: ({ model }) => (model.isHere ? {} : undefined), restore: false }
   }
 }).make({
-  init: ($) => $.set({ isHere: false, isLong: false }).run(Arrive.make().pipe(Command.map(() => Message.Arrived()))),
+  init: ($) =>
+    $.set({ isHere: false, isLong: false, isOpen: false }).run(
+      Arrive.make().pipe(Command.map(() => Message.Arrived()))
+    ),
   update: ($, message) =>
     Message.match(message, {
       Arrived: () => $.evolve({ isHere: true }),
       Asked: ({ part, value }) =>
-        $.evolve({ isLong: false }).run(
+        // Someone has the filter that they came for.
+        $.evolve({ isLong: false, isOpen: part === "find" && $.model.isOpen }).run(
           Router.patchSearch(DocsRoute, $.props.route, { [part]: value === "" ? undefined : value }).pipe(
             Command.asNoop
           )
         ),
       StartedOver: () =>
-        $.evolve({ isLong: false }).run(Router.patchSearch(DocsRoute, $.props.route, nothing).pipe(Command.asNoop)),
+        $.evolve({ isLong: false, isOpen: false }).run(
+          Router.patchSearch(DocsRoute, $.props.route, nothing).pipe(Command.asNoop)
+        ),
+      Opened: ({ isOpen }) => $.evolve({ isOpen }),
       AskedForAll: () => $.evolve({ isLong: true })
     }),
   head: () => [
@@ -68,7 +78,7 @@ export const ReferenceNoDeps = Html.component({
     }),
     alternate(DocsRoute.Reference.href())
   ],
-  view: (h, { isHere, isLong }) =>
+  view: (h, { isHere, isLong, isOpen }) =>
     AsyncResult.match(h.queries.index, {
       onInitial: () => h.div.class("page"),
       onFailure: () => h.div.class("page").children(h.h1("Reference"), h.p("The reference could not be read.")),
@@ -82,7 +92,10 @@ export const ReferenceNoDeps = Html.component({
             asked,
             listing,
             version: index.version,
-            onAsk: (part, value) => Message.Asked({ part, value })
+            isOpen,
+            onOpen: (next) => Message.Opened({ isOpen: next }),
+            onAsk: (part, value) => Message.Asked({ part, value }),
+            onReset: Message.StartedOver()
           }),
           Aloud(
             h,
@@ -100,8 +113,7 @@ export const ReferenceNoDeps = Html.component({
                     listing: all,
                     asked,
                     isLong,
-                    onAll: Message.AskedForAll(),
-                    onReset: Message.StartedOver()
+                    onAll: Message.AskedForAll()
                   })
               })
             : Modules(h, index)

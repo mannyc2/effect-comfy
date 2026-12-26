@@ -2,7 +2,7 @@
  * A workflow to work on: its code and its graph, the values you set in it, and
  * what it makes when you run it. Around that, each page has words of its own.
  */
-import { Array, Equal, Option, Record, Schema } from "effect"
+import { Array, Effect, Equal, Option, Record, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, Component, UiSchema, type View } from "effect/ui"
 import { Html, HtmlCommand } from "effect/ui/html"
@@ -26,8 +26,21 @@ import { planOf } from "../recipe/plan.ts"
 import { costOf, type Setup, setupOf, workflowOf } from "../recipe/Setup.ts"
 import { keptOf } from "../run/again.ts"
 import { Heard, RunBroke } from "../run/Heard.ts"
-import { endOf, Moment, rateOf, type Recording, recordingOf, type Turn, turnOf } from "../run/Recording.ts"
-import { begin, broken, heard, Made, madeWith, movedTo, paceOf, replayed, Run } from "../run/Run.ts"
+import { endOf, Moment, rateOf, type Recording, recordingOf, start, type Turn, turnOf } from "../run/Recording.ts"
+import {
+  begin,
+  broken,
+  brokeAt,
+  heard,
+  isAtEnd,
+  Made,
+  madeWith,
+  movedTo,
+  paceOf,
+  paused,
+  resumed,
+  Run
+} from "../run/Run.ts"
 import { RunWorkflow } from "../run/Runner.ts"
 import { type Named, Strip } from "../run/Strip.ts"
 import { waitOf } from "../run/waiting.ts"
@@ -39,7 +52,7 @@ import { type About, CardRef, ValueCard } from "../value/Card.ts"
 import { stepped } from "../value/step.ts"
 import { RollSeed } from "../value/RollSeed.ts"
 import { all as whole, Look, Viewer, Words } from "../viewer/Viewer.ts"
-import { FocusStatement } from "../viewer/FocusStatement.ts"
+import { FocusStatement, GoToStatement } from "../viewer/FocusStatement.ts"
 import { find, inputOf, together, worldOf } from "../viewer/world.ts"
 import { remarksOf, remarksOn } from "./remarks.ts"
 import { sayingOf } from "./saying.ts"
@@ -48,6 +61,8 @@ const Message = UiSchema.TaggedEnum({
   /** The page is up, and shows what the workflow makes. */
   Started: {},
   Looked: { look: Look },
+  /** Something on the page leads to a node, or to one of its inputs. */
+  WentTo: { chosen: Look.fields.chosen },
   /** Someone left the card of a value with the keyboard. What had the focus is gone then. */
   LeftCard: {},
   /** Someone chose another card, or connected a ComfyUI. */
@@ -55,11 +70,15 @@ const Message = UiSchema.TaggedEnum({
   /** Someone wants it to run on a ComfyUI of their own. */
   RequestedConnect: {},
   RequestedRun: {},
-  /** The clock is to go on from where it is, and at its end that means a new run. */
+  /** The run is to end where it is, and is gone. */
+  RequestedStop: {},
+  /** The clock is to go on from where it is. */
   RequestedPlay: {},
   RequestedPause: {},
   /** Someone, or a replay, moved the clock. */
-  Reached: { moment: Moment },
+  Reached: { moment: Moment, isByHand: Schema.Boolean },
+  /** Someone who moved the clock lets it go there. */
+  LetGo: { moment: Moment },
   HeardOf: { event: Heard },
   Broke: { error: RunBroke },
   /** All of these are one input, on the outside of a subgraph. */
@@ -73,6 +92,8 @@ const Message = UiSchema.TaggedEnum({
   RequestedSeed: { keys: Schema.Array(Key) },
   /** The nodes are to go where a layout puts them, or back to where the file has them. */
   PickedArrangement: { arrangement: Arrangement },
+  /** The camera has all of the graph in sight again. */
+  SteppedBack: {},
   /** Someone wants the file as the page shows it. */
   RequestedFile: {},
   WroteFile: { editor: Schema.Unknown },
@@ -105,9 +126,13 @@ const allFindings = lastOf((findings: ReadonlyArray<Finding>, lacking: Lacking |
   withLacking(findings, lacking)
 )
 
+/** The camera goes back to all of the graph. The nodes wait for that, since from up close nobody sees where they go. */
+const StepBack = Command.make("docs/workbench/StepBack", { mode: "switch" }, () => Effect.sleep("480 millis"))
+
 /** What the graph and the code show of a run. */
 const shownOf = (run: Run): Turn => {
-  const { broke, moment, preview, recording } = run
+  const { moment, preview, recording } = run
+  const broke = brokeAt(run)
   return {
     ...turnOf(recording, moment, paceOf(run)),
     ...(preview !== null && { preview }),
@@ -172,8 +197,6 @@ const clockOf = (page: RecipePage, { changes, ran, run }: State, gpu: Gpu) => {
   return { setup, recording }
 }
 
-const isBroken = (run: Run | null): boolean => run !== null && run.broke !== null
-
 /** What a page can say of the workflow as it is set, and what it can ask for. */
 export interface Bench {
   readonly page: RecipePage
@@ -206,11 +229,11 @@ export const ask = {
   /** Opens the sheet that connects a ComfyUI. */
   connect: Message.RequestedConnect(),
   /** Runs it, or stops the run that goes on. */
-  run: (mode: Run["mode"]) => (mode === "live" ? Message.RequestedPause() : Message.RequestedRun()),
+  run: (mode: Run["mode"]) => (mode === "live" ? Message.RequestedStop() : Message.RequestedRun()),
   set: (key: Key, value: Value) => Message.SetValue({ keys: [key], value }),
   setAll: (values: ReadonlyArray<{ readonly of: Key; readonly value: Value }>) => Message.SetValues({ values }),
   /** Goes to a node, or to one of its inputs. */
-  look: (chosen: Look["chosen"]) => Message.Looked({ look: { chosen, level: "", moved: null } }),
+  look: (chosen: Look["chosen"]) => Message.WentTo({ chosen }),
   /** Shows what words are about while someone points at them. */
   point: (words: Words) => Message.PointedAtWords({ words }),
   leave: Message.LeftWords()
@@ -239,6 +262,8 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
       /** Why it couldn't be drawn as it is set now. */
       undrawn: Schema.NullOr(Schema.String),
       arrangement: Arrangement,
+      /** The camera is on its way back to all of the graph, and the nodes wait for that. */
+      stepsBack: Schema.Boolean,
       words: Schema.NullOr(Words),
       /** The file that someone asked for: it takes a moment, and can't have every value. */
       file: Schema.NullOr(Schema.Literals(["writing", "refused"])),
@@ -274,6 +299,7 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
         drawn: null,
         undrawn: null,
         arrangement: $.props.doc.arrangement,
+        stepsBack: false,
         words: null,
         file: null,
         travel: null,
@@ -326,30 +352,40 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
           ? step.evolve({ drawn: null }).run(Command.interrupt(Reopen))
           : step.run(draw({ changes: next, arrangement }))
       }
-      const runIt = () => {
+      /** Has it run from here on, which only a run that the page plays can from anywhere but its start. */
+      const running = (from: Moment) => {
         const { recording, setup } = clockOf($.props, $.model, gpu)
         const plan = planOf({
           page: $.props,
           setup,
           changes,
           recording,
+          from,
           gpu,
           at: yours?.address ?? null,
           result: worldOf(doc).result
         })
-        return $.evolve({
-          look: { ...look, chosen: null, moved: null },
-          run: begin((run?.id ?? 0) + 1, recording, yours !== undefined),
-          watched: true
-        }).run(
-          RunWorkflow.make(plan).pipe(
-            Command.match({
-              onSuccess: (event) => Message.HeardOf({ event }),
-              onFailure: (error) => Message.Broke({ error })
-            })
-          )
+        return RunWorkflow.make(plan).pipe(
+          Command.match({
+            onSuccess: (event) => Message.HeardOf({ event }),
+            onFailure: (error) => Message.Broke({ error })
+          })
         )
       }
+      const seesAll = { ...look, chosen: null, moved: null }
+      const runIt = () =>
+        $.evolve({
+          look: seesAll,
+          run: begin((run?.id ?? 0) + 1, clockOf($.props, $.model, gpu).recording, yours !== undefined),
+          watched: true
+        }).run(running(start))
+      /** What it makes with what is set is there already: what the workflow came with, or what a run made. */
+      const isMade =
+        Option.exists(madeWith(made, changes), ({ href }) => href !== null) ||
+        (Record.isEmptyRecord(changes) && Option.exists(worldOf(doc).result, ({ href }) => href !== ""))
+      /** All of the graph is what someone sees who looks at nothing in it. */
+      const isClose =
+        !Equal.equals(look, whole) || ($.model.watched && run !== null && run.mode === "still" && isAtEnd(run))
       return Message.match(message, {
         Started: () => {
           if (options.plays !== true) {
@@ -357,13 +393,19 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
           }
           const { recording } = clockOf($.props, $.model, gpu)
           return run === null
-            ? $.evolve({ run: { ...begin(1, recording, false), mode: "replay" }, watched: true })
+            ? $.evolve({ run: { ...begin(1, recording, false), mode: "replay", isMade: true }, watched: true })
             : $.model
         },
         Looked: ({ look: next }) => {
           const isMoved = next.chosen === look.chosen && next.level === look.level && next.moved !== null
-          const step = $.evolve({ look: next, watched: isMoved && $.model.watched })
+          // Back at all of the graph, someone sees the run that goes on.
+          const isBack = run !== null && run.mode !== "still" && Equal.equals(next, whole)
+          const step = $.evolve({ look: next, watched: isBack || (isMoved && $.model.watched) })
           return next.chosen?.input === undefined ? step : step.run(WarmUp.make({ id: recipe.id }).pipe(Command.asNoop))
+        },
+        WentTo: ({ chosen }) => {
+          const step = $.evolve({ look: { chosen, level: "", moved: null }, watched: false, words: null })
+          return chosen === null ? step : step.run(GoToStatement.make({ node: chosen.node }).pipe(Command.asNoop))
         },
         LeftCard: () => {
           const step = $.evolve({ look: { ...look, chosen: null, moved: null }, watched: false })
@@ -375,21 +417,45 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
         ChangedMachine: () => $.evolve({ ...stopped, ran: null }).run(Command.interrupt(RunWorkflow)),
         RequestedConnect: () => $.run(AskForYours.make({ open: true }).pipe(Command.asNoop)),
         RequestedRun: () => runIt(),
-        RequestedPlay: () =>
-          run === null || run.broke !== null || run.moment.over >= run.recording.spans.length
-            ? runIt()
-            : $.evolve({ look: { ...look, moved: null }, run: replayed(run), watched: true }),
-        RequestedPause: () =>
-          run?.mode === "live"
-            ? $.evolve(stopped).run(Command.interrupt(RunWorkflow))
-            : $.evolve({ run: run === null ? null : { ...run, mode: "still" } }),
-        Reached: ({ moment }) => {
-          const { recording } = clockOf($.props, $.model, gpu)
-          const last = run ?? { ...begin(1, recording, false), mode: "still" as const }
-          return $.evolve({ run: movedTo(last, moment), watched: true })
+        RequestedStop: () => $.evolve(stopped).run(Command.interrupt(RunWorkflow)),
+        RequestedPlay: () => {
+          // What a ComfyUI hasn't made can't go on from the middle, and one that raised would raise again there.
+          if (run === null || (!run.isMade && (yours !== undefined || brokeAt(run) !== null || isAtEnd(run)))) {
+            return runIt()
+          }
+          const next = resumed({ ...run, broke: null })
+          const step = $.evolve({ look: seesAll, run: next, watched: true })
+          return next.mode === "live" ? step.run(running(next.moment)) : step
         },
+        RequestedPause: () =>
+          run === null
+            ? $.model
+            : run.mode === "live" && run.isReal
+              ? $.evolve(stopped).run(Command.interrupt(RunWorkflow))
+              : $.evolve({ run: paused(run) }).run(Command.interrupt(RunWorkflow)),
+        Reached: ({ isByHand, moment }) => {
+          const { recording } = clockOf($.props, $.model, gpu)
+          const last = run ?? { ...paused(begin(1, recording, yours !== undefined)), isMade }
+          const next = movedTo(last, moment)
+          const step = $.evolve({
+            run: !isByHand && isAtEnd(next) ? paused(next) : next,
+            // One that goes on by itself takes nobody away from what they went to look at meanwhile.
+            watched: isByHand || $.model.watched
+          })
+          // It goes on from there once they let go of it.
+          return isByHand && last.mode === "live" ? step.run(Command.interrupt(RunWorkflow)) : step
+        },
+        LetGo: ({ moment }) =>
+          run === null || run.mode === "still"
+            ? $.model
+            : run.mode === "live"
+              ? $.evolve({ run: movedTo(run, moment) }).run(running(moment))
+              : isAtEnd(run)
+                ? $.evolve({ run: paused(run) })
+                : $.model,
         HeardOf: ({ event }) => {
-          if (run === null) {
+          // The last of what one says that has been stopped can still be on its way.
+          if (run === null || run.mode !== "live") {
             return $.model
           }
           const next = heard(run, event)
@@ -409,7 +475,7 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
                 })
               : step
         },
-        Broke: ({ error }) => (run === null ? $.model : $.evolve({ run: broken(run, error) })),
+        Broke: ({ error }) => (run === null || run.mode !== "live" ? $.model : $.evolve({ run: broken(run, error) })),
         SetValue: ({ keys, value }) => set(withValue(changes, workflowOf(doc), keys, value)),
         SteppedValue: ({ by, of }) => {
           const at = { chosen: { node: of.node, input: of.key }, doc: $.model.drawn ?? doc }
@@ -436,7 +502,24 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
         ResetAll: () => set(none),
         RequestedSeed: ({ keys }) =>
           $.run(RollSeed.make().pipe(Command.map((value) => Message.SetValue({ keys, value })))),
-        PickedArrangement: ({ arrangement: next }) => (next === arrangement ? $.model : arrange(next)),
+        PickedArrangement: ({ arrangement: next }) =>
+          next === arrangement
+            ? $.model
+            : $.model.stepsBack
+              ? $.evolve({ arrangement: next })
+              : isClose
+                ? $.evolve({
+                    look: whole,
+                    watched: $.model.watched && run !== null && run.mode !== "still",
+                    arrangement: next,
+                    stepsBack: true,
+                    undrawn: null
+                  }).run(StepBack.make().pipe(Command.map(() => Message.SteppedBack())))
+                : arrange(next),
+        SteppedBack: () => {
+          const step = arrangement === ($.model.drawn ?? doc).arrangement ? $.evolve({}) : arrange(arrangement)
+          return step.evolve({ stepsBack: false })
+        },
         RequestedFile: () =>
           $.evolve({ file: "writing" }).run(
             WriteFile.make({ id: recipe.id, changes, arrangement }).pipe(
@@ -522,6 +605,7 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
           look,
           yours: changes,
           turn: watched && run !== null ? shownOf(run) : undefined,
+          isPlaying: mode !== "still",
           // Until there is a new one, it is the last one.
           picture:
             picture ??
@@ -531,6 +615,7 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
             ),
           isStale,
           travel: travel ?? undefined,
+          arrangement,
           isArranging: arrangement !== doc.arrangement,
           file: file ?? undefined,
           words: words ?? undefined,
@@ -567,7 +652,7 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
                   onReset: Message.ResetValue({ keys }),
                   onRoll: Message.RequestedSeed({ keys }),
                   onLeave: Message.LeftCard(),
-                  onGo: (node) => Message.Looked({ look: { chosen: { node }, level: "", moved: null } })
+                  onGo: (node) => ask.look({ node })
                 }
               )
             )
@@ -579,19 +664,19 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
               rate: run !== null ? paceOf(run) : yours === undefined ? rateOf(recording) : 1,
               names: namesOf(doc),
               mode,
+              isFixed: mode === "live" && run?.isReal === true,
               now: run?.moment ?? endOf(recording),
               waits: waitOf(run, setup.takes),
-              broke: isBroken(run)
-            },
-            slots: {
-              on: h.span.children("on ", MachineChoice(h, { key: "machine", props: { look: "word" } }))
+              broke: run !== null && run.broke !== null
             },
             onEmit: {
               RequestedPlay: () => Message.RequestedPlay(),
               RequestedPause: () => Message.RequestedPause(),
-              Reached: ({ moment }) => Message.Reached({ moment })
+              Reached: ({ isByHand, moment }) => Message.Reached({ moment, isByHand }),
+              LetGo: ({ moment }) => Message.LetGo({ moment })
             }
-          })
+          }),
+          machine: MachineChoice(h, { key: "machine", props: { look: "button" } })
         }
       })
     }

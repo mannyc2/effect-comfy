@@ -1,6 +1,6 @@
 /** The canvases of a workflow, with a camera over them, what you look at or a run has come to lit, and a target on every node and row. */
 import { Array, Option, String, Predicate } from "effect"
-import { Scene } from "effect-diagram"
+import { type Scene } from "effect-diagram"
 import { DiagramView } from "effect-diagram/ui"
 import { Component, Mount } from "effect/ui"
 import type { Html } from "effect/ui/html"
@@ -10,7 +10,7 @@ import { frameStyle, MoveCamera, Seen } from "./Camera.ts"
 import { Icon } from "../ui/Icon.ts"
 import { Develop, Previews } from "./Develop.ts"
 import { numberName } from "./Scrub.ts"
-import { bare } from "./bare.ts"
+import { bare, only } from "./bare.ts"
 import type { Size } from "./flight.ts"
 import { Travel } from "./Travel.ts"
 import {
@@ -19,7 +19,6 @@ import {
   inputOf,
   isIn,
   type Lighted,
-  nameOn,
   type Placed,
   reachedOn,
   type Result,
@@ -50,14 +49,6 @@ const Scenery = <M>(h: Html.H<M>, { drawing }: Level, scene: Scene.Scene, label:
 const Drawing = <M>(h: Html.H<M>, level: Level) =>
   Scenery(h, level, bare(level), level.id === "" ? level.drawing.scene.description : undefined)
 
-/** Some of what is on a canvas, by the ids of the nodes, without what the workflow made. */
-const only = (level: Level, ids: ReadonlyArray<string>): Scene.Scene => {
-  const parts = new Set(Array.map(ids, (id) => `node-${nameOn(level, id)}`))
-  return Scene.modify(bare(level), ({ marks }) => ({
-    marks: Array.filter(marks, (mark) => mark.part !== undefined && parts.has(mark.part))
-  }))
-}
-
 /** What the workflow made, if one of these nodes shows it. */
 const shownBy = ({ result }: Level, ids: ReadonlyArray<string>) =>
   Option.filter(Option.fromUndefinedOr(result), ({ node }) => Array.contains(ids, node))
@@ -76,12 +67,14 @@ const Over = <M>(
       .attr("aria-hidden", "true")
       .children(
         Array.map(wires, ({ color, id, path }) =>
-          h.g
-            .key(id)
-            .children(
-              h.path.class("wire-casing").attr("d", path),
-              h.path.class("wire").attrs({ d: path, stroke: color, pathLength: "1" })
-            )
+          path === ""
+            ? null
+            : h.g
+                .key(id)
+                .children(
+                  h.path.class("wire-casing").attr("d", path),
+                  h.path.class("wire").attrs({ d: path, stroke: color, pathLength: "1" })
+                )
         )
       ),
     Scenery(h, level, only(level, ids), undefined),
@@ -221,7 +214,7 @@ const Spot = <M>(
       h.button
         .attrs({ type: "button", tabindex: "-1", "aria-label": node.title, "aria-pressed": `${state === "chosen"}` })
         .on("click", onPick({ node: node.id })),
-      Array.map(strips, ([{ key, value }, strip]) =>
+      Array.map(strips, ([{ key, type, value }, strip]) =>
         Option.getOrUndefined(
           Option.map(strip, (box) =>
             h.button
@@ -229,6 +222,7 @@ const Spot = <M>(
               .class("spot-row", key === input && "is-chosen")
               .attrs({
                 type: "button",
+                "data-wire": type,
                 tabindex: "-1",
                 "aria-label": `${key} of ${node.title}`,
                 // It moves the number then, and not the camera.
@@ -444,13 +438,10 @@ export const Stage = <M>(
               .style({ "--scale": "1", "--left": "0", "--top": "0" })
               .children(
                 Travel(h, {
-                  key: "travel",
-                  props: {
-                    from,
-                    to: world.levels[0].level,
-                    picture: hrefOf(world.levels[0].level.result?.href) ?? null
-                  },
-                  onEmit: { Arrived: () => onArrive }
+                  from,
+                  to: world.levels[0].level,
+                  picture: hrefOf(world.levels[0].level.result?.href),
+                  onArrive
                 })
               )
       )

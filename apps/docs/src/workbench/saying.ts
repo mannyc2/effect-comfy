@@ -5,7 +5,7 @@ import type { Changes } from "../engine/changes.ts"
 import type { Made, Run } from "../run/Run.ts"
 
 interface State {
-  readonly run: Pick<Run, "broke" | "isReal" | "mode"> | null
+  readonly run: Pick<Run, "broke" | "isMade" | "isReal" | "mode"> | null
   readonly changes: Changes
   /** What was set in the last run that got through. */
   readonly ran: Changes | null
@@ -20,8 +20,8 @@ export const sayingOf = ({ changes, made, ran, run }: State): string | undefined
   if (run.mode === "live") {
     return "Running"
   }
-  // A clock that someone moved stands still as well, and nothing may have run before that.
-  if (ran === null || !Equal.equals(ran, changes)) {
+  // A clock that someone moved or stopped stands still as well, and nothing may have run before that.
+  if (!run.isMade || ran === null || !Equal.equals(ran, changes)) {
     return undefined
   }
   // How long a run takes that the page plays is made up.

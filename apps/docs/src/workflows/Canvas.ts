@@ -199,11 +199,8 @@ const Pins = <M>(
           .children(Icon(h, "plus"), h.span("Drop a workflow of yours, and see it next to these"))
   )
 
-/** What is said of the picture under the pointer. */
-export interface Tag {
-  readonly spot: Timed & { readonly x: number; readonly y: number; readonly size: number }
-  readonly note: string
-}
+/** The picture that someone points at, and where it is. */
+export type Pointed = Timed & { readonly x: number; readonly y: number; readonly size: number }
 
 export const Canvas = <M>(
   h: Html.H<M>,
@@ -216,7 +213,8 @@ export const Canvas = <M>(
     readonly onDrag: (at: number) => M
     readonly onDrop: (at: number) => M
     readonly pointing: { readonly onPoint: (id: string) => M; readonly onLeave: M }
-    readonly pointed: Option.Option<Tag>
+    /** The picture under the pointer, to say what it is. */
+    readonly pointed: Option.Option<Pointed>
     /** The recipe that the page recommends. */
     readonly answer: Option.Option<string>
     /** The recipe that someone comes back from, whose picture goes back to its place. */
@@ -266,7 +264,7 @@ export const Canvas = <M>(
         }),
       isTimed && h.lazy(Pins<M>, field.pins, pointing),
       Option.getOrUndefined(
-        Option.map(pointed, ({ note, spot }) =>
+        Option.map(pointed, (spot) =>
           h.div
             .class("tag")
             // Under its picture, except at the bottom, where the ruler is.
@@ -278,8 +276,7 @@ export const Canvas = <M>(
             .style({ ...place(spot.x, spot.y), "--size": `${spot.size}` })
             .children(
               h.strong(spot.recipe.title),
-              h.span(`${short(spot.fit.seconds)}, ${Math.round(spot.recipe.cost.memory)} GB`),
-              note !== "" && h.span.class("tag-note").children(note)
+              h.span(`${short(spot.fit.seconds)}, ${Math.round(spot.recipe.cost.memory)} GB`)
             )
         )
       ),

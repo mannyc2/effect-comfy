@@ -4,8 +4,17 @@ import type { Arrangement } from "../data/Doc.ts"
 
 export const framed = { frame: Frame.transparent }
 
-/** For a column of a page beside the code, whose labels should be large enough to read. */
-export const placing: Readonly<Record<Arrangement, WorkflowImage.Options>> = {
-  tidy: { ...framed, layout: Layout.tidy, size: { width: 860, height: 820 } },
-  saved: { ...framed, layout: Layout.saved }
+export const layouts: Readonly<Record<Arrangement, Layout.Layout>> = {
+  tidy: Layout.tidy,
+  steps: Layout.steps,
+  rows: Layout.rows,
+  cards: Layout.cards,
+  saved: Layout.saved
 }
+
+/** For a column of a page beside the code, whose labels should be large enough to read. */
+export const placing = (arrangement: Arrangement): WorkflowImage.Options => ({
+  ...framed,
+  layout: layouts[arrangement],
+  size: { width: 860, height: 820 }
+})

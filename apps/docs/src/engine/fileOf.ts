@@ -17,6 +17,6 @@ export interface Shown {
 export const nameFor = ({ arrangement, changes, file, id }: Shown): string =>
   file === undefined
     ? `${id}.json`
-    : `${nameOf(file)}${Record.isEmptyRecord(changes) ? (arrangement === "tidy" ? " tidy" : "") : " changed"}.json`
+    : `${nameOf(file)}${Record.isEmptyRecord(changes) ? (arrangement === "saved" ? "" : ` ${arrangement}`) : " changed"}.json`
 
 export const fileOf = (shown: Shown, editor: unknown) => ({ name: nameFor(shown), text: jsonOf(editor) })

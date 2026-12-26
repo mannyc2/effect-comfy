@@ -196,14 +196,14 @@
   cursor: pointer;
 }
 .spot-node.is-chosen > button:first-child {
-  box-shadow: 0 0 0 2.5px #fff;
+  box-shadow: 0 0 0 1.5px rgb(255 255 255 / 0.72);
 }
 .spot-node.is-pointed > button:first-child {
-  box-shadow: 0 0 0 2px rgb(255 255 255 / 0.55);
+  box-shadow: 0 0 0 1.5px rgb(255 255 255 / 0.42);
 }
 /* It may be one that the run hasn't come to, which is dimmed. */
 .stage[data-lit="run"] .spot-node.is-pointed > button:first-child {
-  box-shadow: 0 0 0 2.5px #fff;
+  box-shadow: 0 0 0 2px #fff;
 }
 .spot-node .spot-row {
   inset: auto;
@@ -216,8 +216,20 @@
 .spot-node .spot-row:hover {
   background: rgb(255 255 255 / 0.08);
 }
+/* The row takes the color of what goes into it, over its words, which stay as they are. */
 .spot-node .spot-row.is-chosen {
-  box-shadow: 0 0 0 2.5px #fff;
+  background: linear-gradient(90deg, var(--wire) 3px, color-mix(in srgb, var(--wire) 24%, transparent) 0);
+}
+/* A setting has no wire, and no color of its own. */
+.spot-node
+  .spot-row.is-chosen:is(
+    [data-wire="INT"],
+    [data-wire="FLOAT"],
+    [data-wire="STRING"],
+    [data-wire="BOOLEAN"],
+    [data-wire="COMBO"]
+  ) {
+  --wire: #8fb4ff;
 }
 .cable-end {
   position: absolute;
@@ -239,6 +251,70 @@
 @keyframes wire-comes {
   from {
     stroke-dashoffset: 1;
+  }
+}
+
+/* The nodes on their way to another layout. */
+.travel-node {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+.travel-made {
+  left: var(--to-x);
+  top: var(--to-y);
+  width: var(--to-w);
+  height: var(--to-h);
+}
+/* Without motion the new layout is there at once. */
+:is(.travel-old, .travel-early) {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .travel-node {
+    animation: travel-goes var(--takes) var(--pace) backwards;
+  }
+  .travel-made {
+    animation: travel-takes-along var(--takes) var(--pace) backwards;
+  }
+  .travel-early {
+    animation: travel-leaves 0.16s linear;
+  }
+  /* The new drawing is there before the old one leaves, so what both have stays as it is. */
+  .travel-new {
+    animation: travel-comes calc(var(--takes) * 0.3) linear backwards;
+  }
+  .travel-old {
+    animation: travel-leaves calc(var(--takes) * 0.35) linear calc(var(--takes) * 0.3) backwards;
+  }
+  .travel-late {
+    animation: travel-comes 0.24s linear calc(var(--takes) - 0.12s) backwards;
+  }
+}
+@keyframes travel-goes {
+  from {
+    transform: translate(var(--x), var(--y));
+  }
+}
+@keyframes travel-takes-along {
+  from {
+    left: var(--from-x);
+    top: var(--from-y);
+    width: var(--from-w);
+    height: var(--from-h);
+  }
+}
+@keyframes travel-leaves {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+@keyframes travel-comes {
+  from {
+    opacity: 0;
   }
 }
 

@@ -14,6 +14,7 @@ const paints = Effect.fnUntraced(function* (options: { readonly changes: unknown
     setup: { workflow, settings: {}, cost, takes: [] },
     changes: yield* Schema.decodeUnknownEffect(Changes)(options.changes),
     recording: { spans: [], seconds: 0, kept: [] },
+    from: { over: 0, step: 0 },
     gpu: gpuOf(usual),
     at: null,
     result: Option.some({ node: "9", href: options.picture })

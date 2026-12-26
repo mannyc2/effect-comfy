@@ -22,8 +22,19 @@ export const placementOf = ({ groups, links, nodes }: WorkflowView.WorkflowView)
   bends: Record.fromEntries(
     Array.map(links, ({ bends = [], id }) => [id, Array.map(bends, ({ angle, x, y }) => ({ x, y, angle }))])
   ),
-  groups: Record.fromEntries(Array.map(groups, ({ box, index }) => [`${index}`, box]))
+  groups: Record.fromEntries(Array.map(groups, ({ box, index }) => [`${index}`, box])),
+  names: Record.fromEntries(
+    Array.map(
+      Array.filter(links, ({ hidden }) => hidden),
+      ({ id, name }) => [id, Option.getOrNull(name)]
+    )
+  )
 })
+
+const namedIn = (names: NonNullable<Placement["names"]>, link: string) => {
+  const name = Record.get(names, link)
+  return { hidden: Option.isSome(name), name: Option.flatMap(name, (each) => Option.fromNullOr(each)) }
+}
 
 /** The same workflow, maybe with other values, laid out as it was before. */
 export const placed = (view: WorkflowView.WorkflowView, at: Placement): WorkflowView.WorkflowView => ({
@@ -45,6 +56,7 @@ export const placed = (view: WorkflowView.WorkflowView, at: Placement): Workflow
   links: Array.map(view.links, (link) => ({
     ...link,
     through: [],
+    ...(at.names !== undefined && namedIn(at.names, link.id)),
     bends: Option.getOrElse(Record.get(at.bends, link.id), () => [])
   })),
   groups: Array.map(view.groups, (group) => ({

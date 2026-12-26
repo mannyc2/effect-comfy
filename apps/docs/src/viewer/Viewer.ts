@@ -3,7 +3,8 @@
  * Point at a line, and a cable swings to its node. Choose it, and the camera
  * flies there, into a subgraph if that is where it is. While a run plays, both
  * show how far it is, and pointing only outlines a node: the camera and what
- * is dimmed are the run's.
+ * is dimmed are the run's. What plays it, lays the graph out and moves the
+ * camera is in one bar over the graph, as on a video.
  */
 import { Array, Effect, Equal, Option, Record, Schema, String } from "effect"
 import { Changes, none } from "../engine/changes.ts"
@@ -11,9 +12,11 @@ import { Command, Component, Mount, type Renderer, UiSchema, type View } from "e
 import { Html, HtmlCommand, HtmlKeyboard } from "effect/ui/html"
 import { Arrangement, Doc, edge, Key, type Line, type LinkedCode, type Statement as Lines } from "../data/Doc.ts"
 import { lastOf } from "../data/lastOf.ts"
+import { layouts } from "../data/layouts.ts"
 import { Turn } from "../run/Recording.ts"
 import { Button } from "../ui/Button.ts"
 import { Cable } from "../ui/Cable.ts"
+import { Choice } from "../ui/Choice.ts"
 import { CodeToken, lineOf } from "../ui/Code.ts"
 import { CopyButton } from "../ui/CopyButton.ts"
 import type { IconName } from "../ui/Icon.ts"
@@ -22,6 +25,7 @@ import { Segments } from "../ui/Segments.ts"
 import { FrameOf, SizeOf } from "./Camera.ts"
 import { shareInSight, type Size } from "./flight.ts"
 import { endOf } from "./FocusStatement.ts"
+import { type PointedAt, PointInCode } from "./PointInCode.ts"
 import { ScrubNumbers, Steps } from "./Scrub.ts"
 import { endAt, Stage } from "./Stage.ts"
 import { type CodeHandlers, EndRef, itself, type Progress, type State, Statement, StatementRef } from "./Statements.ts"
@@ -62,6 +66,11 @@ export const Look = Schema.Struct({
 })
 export type Look = typeof Look.Type
 
+/** What someone points at, and what was chosen then. Once something else is, it doesn't count any more. */
+const Pointed = Schema.Struct({ focus: FocusOf, during: Schema.String })
+
+const nameOf = (chosen: Look["chosen"]): string => (chosen === null ? "" : `${chosen.node}/${chosen.input ?? ""}`)
+
 /** Words beside the code that someone points at: what they are about, and where a cable leaves them, as a selector. */
 export const Words = Schema.Struct({ focus: FocusOf, from: Schema.String })
 export type Words = typeof Words.Type
@@ -72,10 +81,11 @@ export const all: Look = { chosen: null, level: "", moved: null }
 const Message = UiSchema.TaggedEnum({
   Started: {},
   Picked: { focus: FocusOf, on: Schema.Literals(["code", "canvas"]) },
-  Pointed: { focus: FocusOf, on: Schema.Literals(["code", "canvas"]) },
+  PointedInCode: { focus: Schema.NullOr(FocusOf), during: Schema.String },
+  PointedOnCanvas: { focus: FocusOf },
   Left: {},
   /** Someone has stayed at this in the code for a moment, or at nothing. */
-  Stayed: { focus: Schema.NullOr(FocusOf) },
+  Stayed: { sought: Schema.NullOr(Pointed) },
   /** The pane with the graph has this size. */
   Sized: { size: SizeOf },
   Folded: { of: Key },
@@ -104,15 +114,13 @@ type Message = typeof Message.Type
 
 const inCode = {
   onPick: (focus: Focus) => Message.Picked({ focus, on: "code" }),
-  onPoint: (focus: Focus) => Message.Pointed({ focus, on: "code" }),
-  onLeave: Message.Left(),
   onStepOut: (from: string) => Message.SteppedOut({ from }),
   onFold: (of: Key) => Message.Folded({ of })
 }
 const onCanvas = {
-  onLeave: inCode.onLeave,
+  onLeave: Message.Left(),
   onPick: (focus: Focus) => Message.Picked({ focus, on: "canvas" }),
-  onPoint: (focus: Focus) => Message.Pointed({ focus, on: "canvas" })
+  onPoint: (focus: Focus) => Message.PointedOnCanvas({ focus })
 }
 
 /** A pointer that only crosses the code moves no camera. */
@@ -211,7 +219,7 @@ const Source = <M>(
   code: LinkedCode,
   world: World,
   options: {
-    readonly chosen: Focus | null
+    readonly chosen: Look["chosen"]
     readonly pointed: Focus | null
     readonly turn: Turn | undefined
     readonly yours: Changes
@@ -220,9 +228,11 @@ const Source = <M>(
     readonly card: View.Outlet
     readonly help: View.Outlet
     readonly handlers: CodeHandlers<M>
+    /** Someone points at this in it, or at nothing any more. */
+    readonly onPoint: (at: PointedAt) => M
   }
 ) => {
-  const { card, chosen, handlers, help, odd, pointed, turn, unfolded, yours } = options
+  const { card, chosen, handlers, help, odd, onPoint, pointed, turn, unfolded, yours } = options
   const broke = turn?.broke === undefined ? undefined : `${turn.broke.type}: ${turn.broke.message}`
   const lit = pointed === null ? [] : together(world, pointed)
   const isPointed = (node: string) =>
@@ -232,6 +242,8 @@ const Source = <M>(
     .ref(CodeRef)
     .class("code linked")
     .attr("tabindex", "-1")
+    .attr("data-chosen", nameOf(chosen))
+    .onMount(PointInCode().pipe(Mount.map((at) => onPoint(at))))
     .children(
       h.code.children(
         Array.map(rowsOf(code, world), (row, index) => {
@@ -292,24 +304,31 @@ const Source = <M>(
     )
 }
 
-/** The file has to wait for the nodes, or is being written. */
-const isBusy = ({
-  file,
+/** What the graph has someone wait for, or couldn't do. */
+const newsOf = (isArranging: boolean, file: "writing" | "refused" | undefined): string =>
   isArranging
-}: {
-  readonly file?: string | undefined
-  readonly isArranging?: boolean | undefined
-}) => isArranging === true || file === "writing"
+    ? "Arranging nodes"
+    : file === "writing"
+      ? "Writing the file"
+      : file === "refused"
+        ? "The file couldn\u2019t be written"
+        : ""
 
 const lens: ReadonlyArray<readonly [IconName, string, Message]> = [
-  ["plus", "Closer", Message.ClickedZoom({ times: 1.5 })],
-  ["minus", "Farther", Message.ClickedZoom({ times: 1 / 1.5 })],
-  ["fit", "All of it", Message.ClickedFit()]
+  ["minus", "Zoom out", Message.ClickedZoom({ times: 1 / 1.5 })],
+  ["plus", "Zoom in", Message.ClickedZoom({ times: 1.5 })],
+  ["fit", "Show all of it", Message.ClickedFit()]
 ]
+
+const menu = Array.map(layouts, (each) => ({ ...each, layout: each.value }))
 
 const back = HtmlKeyboard.shortcuts([{ key: "Escape", message: Message.SteppedOut({ from: null }), whileTyping: true }])
 
-const stay = (focus: Focus | null) => Stay.make().pipe(Command.map(() => Message.Stayed({ focus })))
+const stay = (sought: typeof Pointed.Type | null) => Stay.make().pipe(Command.map(() => Message.Stayed({ sought })))
+
+/** What someone points at, unless something else has been chosen since. */
+const still = (pointed: typeof Pointed.Type | null, { chosen }: Look): Focus | null =>
+  pointed !== null && pointed.during === nameOf(chosen) ? pointed.focus : null
 
 const CodeRef = Html.ref("ViewerCode", "pre")
 
@@ -327,12 +346,16 @@ export const Viewer = Html.component({
     yours: Schema.optional(Changes),
     /** How far a run is, while one plays or right after it. */
     turn: Schema.optional(Turn),
+    /** The run goes on, and has the camera. */
+    isPlaying: Schema.optional(Schema.Boolean),
     /** What the workflow made, when that is not the recipe's own picture. */
     picture: Schema.optional(Schema.String),
     /** It makes something else by now, as it is set. */
     isStale: Schema.optional(Schema.Boolean),
     /** How the workflow was drawn before its nodes went somewhere else. Each such travel has a number of its own. */
     travel: Schema.optional(Schema.Struct({ id: Schema.Int, from: Doc })),
+    /** The layout that someone asked for, which the drawing can't have yet. */
+    arrangement: Arrangement,
     /** The nodes are to go somewhere else, and where to is not known yet. */
     isArranging: Schema.optional(Schema.Boolean),
     /** Its file is being written, or can't be. */
@@ -346,9 +369,9 @@ export const Viewer = Html.component({
     /** The page runs. The first picture is the one that the server wrote, with the outer canvas alone. */
     started: Schema.Boolean,
     language: Language,
-    pointed: Schema.NullOr(FocusOf),
+    pointed: Schema.NullOr(Pointed),
     /** What the camera shows for as long as someone points at it in the code. */
-    sought: Schema.NullOr(FocusOf),
+    sought: Schema.NullOr(Pointed),
     pane: Schema.NullOr(SizeOf),
     unfolded: Schema.Array(Key),
     /** The last travel that is over. */
@@ -365,8 +388,8 @@ export const Viewer = Html.component({
     /** The file, with the nodes where they are here. */
     RequestedFile: {}
   }),
-  // Above and below the code, under the graph, under the value that is chosen, and under what a node raised.
-  slots: ["lead", "after", "strip", "card", "help"]
+  // Above and below the code, in the bar over the graph, under the value that is chosen, and under what a node raised.
+  slots: ["lead", "after", "strip", "machine", "card", "help"]
 }).make({
   init: ($) =>
     $.set({
@@ -411,20 +434,14 @@ export const Viewer = Html.component({
           }
         })
       },
-      Pointed: ({ focus, on }) => {
-        const pointed = meant(world, focus)
-        return on === "canvas" ? $.evolve({ pointed }) : $.evolve({ pointed }).run(stay(pointed))
+      PointedInCode: ({ during, focus }) => {
+        const pointed = focus === null ? null : { focus: meant(world, focus), during }
+        return $.evolve({ pointed }).run(stay(pointed))
       },
-      Left: () => $.evolve({ pointed: null }).run(stay(null)),
-      Stayed: ({ focus }) => {
-        const { turn } = $.props
-        return turn === undefined
-          ? $.evolve({ sought: focus })
-          : // What a run made is seen from up close. Who reads the code then gets all of the graph, and keeps it.
-            focus !== null && turn.now === null && look.moved === null
-            ? $.emit({ _tag: "Looked", look: { ...all, level: look.level } })
-            : $.model
-      },
+      PointedOnCanvas: ({ focus }) =>
+        $.evolve({ pointed: { focus: meant(world, focus), during: nameOf(look.chosen) } }),
+      Left: () => $.evolve({ pointed: null }),
+      Stayed: ({ sought }) => $.evolve({ sought }),
       Sized: ({ size }) => $.evolve({ pane: size }),
       Folded: ({ of }) => {
         const others = Array.filter($.model.unfolded, (each) => !Equal.equals(each, of))
@@ -448,7 +465,9 @@ export const Viewer = Html.component({
       ClickedReset: () => $.emit({ _tag: "RequestedReset" }).run(focusOn(CodeRef)),
       ClickedRun: () => $.emit({ _tag: "RequestedRun" }),
       PickedArrangement: ({ arrangement }) =>
-        isArrangement(arrangement) ? $.emit({ _tag: "RequestedArrangement", arrangement }) : $.model,
+        isArrangement(arrangement)
+          ? $.evolve({ pointed: null, sought: null }).emit({ _tag: "RequestedArrangement", arrangement })
+          : $.model,
       ClickedSave: () => $.emit({ _tag: "RequestedFile" }),
       Arrived: ({ travel }) => $.evolve({ arrived: travel }),
       Scrubbed: ({ steps: { by, isFirst, of } }) => {
@@ -458,10 +477,11 @@ export const Viewer = Html.component({
       }
     })
   },
-  view: (h, { arrived, language, pane, pointed: own, sought, started, unfolded }) => {
-    const { doc, file, isArranging = false, isStale = false, look, odd = [], picture, title } = h.props
-    const { travel, turn, words, yours = none } = h.props
+  view: (h, { arrived, language, pane, pointed: mine, sought, started, unfolded }) => {
+    const { arrangement, doc, file, isArranging = false, isPlaying = false, isStale = false, look, odd = [] } = h.props
+    const { picture, title, travel, turn, words, yours = none } = h.props
     const { chosen, level } = look
+    const own = still(mine, look)
     const said = own === null ? words : undefined
     const under = own ?? words?.focus ?? null
     // Someone at work on a value goes over the rest of its node all the time.
@@ -473,11 +493,12 @@ export const Viewer = Html.component({
     const lightAt = (focus: Focus | null, canvas: string): Option.Option<Lighted> =>
       Option.flatMap(Option.fromNullOr(focus), (each) => seen(world, each, canvas))
     const held = lightAt(chosen, level)
-    // A run has the camera for as long as it is watched, wherever someone points.
+    // A run has the camera for as long as it plays, wherever someone points.
+    const isWatched = turn !== undefined && isPlaying
     const frame = frameToSee(
       world,
       frameFor(world, look, turn),
-      turn === undefined ? (sought ?? words?.focus ?? null) : null,
+      isWatched ? null : (still(sought, look) ?? words?.focus ?? null),
       pane
     )
     const inside = around(world, frame)
@@ -533,12 +554,13 @@ export const Viewer = Html.component({
               unfolded,
               card: h.slots.card,
               help: h.slots.help,
-              handlers: inCode
+              handlers: inCode,
+              onPoint: (at) => Message.PointedInCode(at)
             })
           ),
           h.slots.after
         ),
-        h.div.class("table canvas-scope").children(
+        h.div.class("table graph-pane canvas-scope", isWatched && "is-playing").children(
           Stage(h, {
             world,
             frame,
@@ -559,41 +581,6 @@ export const Viewer = Html.component({
             onLeaveAll: Message.PressedNothing(),
             name: `The graph of ${title}`
           }),
-          inside.level.id === "" &&
-            h.div
-              .key("places")
-              .class("places", (isArranging || file !== undefined) && "is-busy")
-              .children(
-                Segments(h, {
-                  name: "Where the nodes are",
-                  value: doc.arrangement,
-                  items: [
-                    { value: "tidy", label: "Tidy" },
-                    { value: "saved", label: "As saved" }
-                  ],
-                  onPick: (value) => Message.PickedArrangement({ arrangement: value })
-                }),
-                Button(h, {
-                  look: "quiet",
-                  small: true,
-                  icon: "save",
-                  busy: isBusy(h.props),
-                  onPress: Message.ClickedSave()
-                })
-                  .class("places-save")
-                  .children("Save it like this"),
-                h.p
-                  .attr("role", "status")
-                  .children(
-                    isArranging
-                      ? "Untangling"
-                      : file === "writing"
-                        ? "Writing the file"
-                        : file === "refused"
-                          ? "The file couldn’t be written"
-                          : ""
-                  )
-              ),
           inside.level.id !== "" &&
             h.nav
               .key("trail")
@@ -611,13 +598,40 @@ export const Viewer = Html.component({
                     .children(each.id === "" ? title : each.title)
                 )
               ),
-          h.div
-            .class("lens")
-            .attrs({ role: "group", "aria-label": "Zoom" })
-            .children(
-              Array.map(lens, ([icon, name, message]) => IconButton(h, { icon, name, onPress: message }).key(icon))
-            ),
-          h.slots.strip
+          h.div.class("controls", (isArranging || file !== undefined) && "is-busy").children(
+            h.slots.strip,
+            h.div.class("controls-end").children(
+              h.p.class("controls-news").attr("role", "status").children(newsOf(isArranging, file)),
+              Choice(h, {
+                key: "layout",
+                props: {
+                  name: "Layout",
+                  title: "Layout",
+                  look: "button",
+                  icon: "layout",
+                  value: arrangement,
+                  options: menu
+                },
+                onEmit: { Picked: ({ value }) => Message.PickedArrangement({ arrangement: value }) }
+              }),
+              h.slots.machine,
+              IconButton(h, {
+                icon: "save",
+                name: "Download",
+                small: true,
+                busy: isArranging || file === "writing",
+                onPress: Message.ClickedSave()
+              }).class("controls-save"),
+              h.div
+                .class("controls-zoom")
+                .attrs({ role: "group", "aria-label": "Zoom" })
+                .children(
+                  Array.map(lens, ([icon, name, message]) =>
+                    IconButton(h, { icon, name, small: true, onPress: message }).key(icon)
+                  )
+                )
+            )
+          )
         ),
         Cable(h, {
           from: Option.match(linked, { onNone: () => ":not(*)", onSome: ({ from: source }) => source.end }),

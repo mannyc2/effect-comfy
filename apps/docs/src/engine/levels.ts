@@ -163,7 +163,7 @@ const levelOf = Effect.fnUntraced(function* (
   const known = Record.get(placements, id)
   const view = Option.isSome(known)
     ? laidOut(pictured, known.value)
-    : yield* WorkflowImage.place(pictured, placing[arrangement])
+    : yield* WorkflowImage.place(pictured, placing(arrangement))
   const { bounds, groups, links, nodes, picture: at } = yield* WorkflowGeometry.make(view, framed)
   const drawn = yield* WorkflowImage.scene(view, framed)
   // Under a picture is its size, which says nothing of a canvas.
@@ -257,13 +257,13 @@ const levelOf = Effect.fnUntraced(function* (
     )
   const wires = Array.getSomes(
     Array.map(links, ({ color, from, id: link, path, to, type }) =>
-      Option.map(Option.all([path, keyOf(to)]), ([way, key]): Wire => ({
+      Option.map(keyOf(to), (key): Wire => ({
         id: link,
         from: { node: within(from.nodeId), output: from.slot },
         to: { node: within(to.nodeId), key },
         type,
         color,
-        path: pathOf(way)
+        path: Option.match(path, { onNone: () => "", onSome: (way) => pathOf(way) })
       }))
     )
   )

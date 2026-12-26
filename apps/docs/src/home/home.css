@@ -2,10 +2,10 @@
   display: flex;
   flex-wrap: wrap;
   gap: 0.75rem;
-  margin-top: 1.35rem;
 }
-.hero-install {
-  margin: 0.75rem 0 2rem;
+/* What is under the words is as far apart as they are from it. */
+:is(.hero-start, .hero-install) {
+  margin-block: 1.5rem;
 }
 /* A command is one line, as it is in a terminal. */
 .hero-install .code {

@@ -2,7 +2,7 @@
   display: grid;
   gap: 1.75rem;
 }
-/* It goes to the page's edge, and what is beyond the last nodes goes on past it. */
+/* It goes to the page's edge. */
 .agent-canvas {
   display: grid;
   align-content: center;
@@ -90,10 +90,58 @@
   background: #ecedf0;
 }
 
+/* What the call sends for it. */
+.agent-tool-value {
+  flex: none;
+  max-width: calc(118 * var(--u));
+  overflow: hidden;
+  color: #54565e;
+  font-size: calc(14 * var(--u));
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-board.is-narrow .agent-tool-value.is-words {
+  display: none;
+}
+/* The picture, as the editor shows it: under the node that saves it. */
+.agent-made {
+  --u: calc(100cqw / var(--w));
+  position: absolute;
+  left: calc(var(--x) * var(--u));
+  top: calc(var(--y) * var(--u));
+  width: calc(var(--width) * var(--u));
+  max-height: calc(var(--height) * var(--u));
+  aspect-ratio: var(--shape);
+  overflow: hidden;
+  border-radius: calc(8 * var(--u));
+  background: var(--canvas-raised);
+}
+.agent-made img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.agent-failure {
+  margin: 0;
+  padding: calc(12 * var(--u));
+  font-size: calc(14 * var(--u));
+}
+@media (prefers-reduced-motion: no-preference) {
+  .agent-made img {
+    animation: agent-shows 0.35s linear;
+  }
+}
+@keyframes agent-shows {
+  from {
+    opacity: 0;
+  }
+}
+
 .agent-code .code {
   padding-right: 1rem;
 }
-
 .agent-side {
   display: grid;
   gap: 1.25rem;
@@ -101,57 +149,26 @@
   justify-items: start;
   min-width: 0;
 }
-.agent-side > div:not(.segments) {
+.agent-views {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   width: 100%;
 }
-.agent-talk {
-  display: grid;
-  gap: 2rem;
+.agent-views > * {
+  grid-area: 1 / 1;
 }
-.agent-asks,
-.agent-call,
-.agent-answer {
+.agent-room {
+  visibility: hidden;
+}
+.agent-asks {
   display: grid;
   gap: 0.75rem;
   align-content: start;
   justify-items: start;
   min-width: 0;
 }
-.agent-asks .ways,
-.agent-call .code,
-.agent-progress {
+.agent-asks .ways {
   width: 100%;
-}
-.agent-call .code {
-  min-height: calc(6 * 1.4rem);
-}
-.agent-progress {
-  display: grid;
-  gap: 0.5rem;
-  max-width: 24rem;
-  color: var(--soft);
-  font-size: var(--small);
-  font-variant-numeric: tabular-nums;
-}
-.agent-bar {
-  height: 0.375rem;
-  border-radius: 1rem;
-  background: linear-gradient(var(--ink), var(--ink)) no-repeat 0 / calc(var(--done) * 100%) 100%
-    color-mix(in srgb, var(--ink) 14%, transparent);
-}
-.agent-picture {
-  height: 15rem;
-  max-width: 100%;
-  aspect-ratio: var(--shape);
-  border-radius: var(--radius);
-  background: color-mix(in srgb, var(--ink) 8%, transparent);
-  overflow: hidden;
-}
-.agent-picture img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
 }
 .agent .honest {
   margin: 0;
@@ -163,21 +180,17 @@
   .agent-board.is-narrow {
     display: none;
   }
-  .agent-talk {
-    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
-  }
 }
 /* The words, and what someone asks or the code, go beside the canvas, so all of it is in one grid. */
 @media (min-width: 60rem) {
   .part:has(.agent) {
-    --words: clamp(21rem, 35vw, 29rem);
+    --words: clamp(21rem, 32vw, 27rem);
     --side: max(var(--gutter), calc((100vw - 84rem) / 2 + var(--gutter)));
     grid-template:
       "words canvas" auto
       "side canvas" 1fr
-      "talk talk" auto
       "honest honest" auto / var(--words) minmax(0, 1fr);
-    gap: 1.75rem 3rem;
+    gap: 1.75rem 2.5rem;
   }
   .part-words:has(+ .part-figure > .agent) {
     grid-area: words;
@@ -186,20 +199,13 @@
   .agent {
     display: contents;
   }
-  /* As high with the one as with the other. */
   .agent-side {
     grid-area: side;
-    min-height: 25rem;
   }
   .agent-canvas {
     grid-area: canvas;
     margin-inline: 0 calc(-1 * var(--side));
-    padding: 2.25rem var(--side) 2.25rem 2rem;
-  }
-  .agent-talk {
-    grid-area: talk;
-    grid-template-columns: var(--words) minmax(0, 1fr);
-    gap: 3rem;
+    padding: 2.25rem max(1.75rem, calc(var(--side) - var(--gutter))) 2.25rem 1.75rem;
   }
   .agent .honest {
     grid-area: honest;

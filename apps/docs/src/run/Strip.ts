@@ -1,18 +1,19 @@
 /**
- * A run along a clock, with a stretch for each node in the color of what it
- * puts out. The playhead can be dragged. Whoever shows the strip says where
- * the run is and whether it goes on, and hears each step that a replay comes
- * to. In a live run the playhead glides on by itself, but never past the step
- * that the run is at. Its button is over the canvas above it, as a video has
- * it: there while someone points at that, or gets to it with the keyboard.
+ * A run along a clock, as a player shows it: a line with a stretch for each
+ * node in the color of what it puts out, a button, and the time. The playhead
+ * can be dragged, and the clock stands while someone holds it. Whoever shows
+ * the strip says where the run is and whether it goes on, and hears each step
+ * that a replay comes to. In a live run the playhead glides on by itself, but
+ * never past the step that the run is at.
  */
-import { Array, Option, Schema, Predicate } from "effect"
+import { Array, Option, Predicate, Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { Html, HtmlSubscription } from "effect/ui/html"
 import { Slider } from "effect/ui/kit"
-import { short, spoken } from "../data/Time.ts"
-import { Icon } from "../ui/Icon.ts"
-import { around, isOver, Moment, momentAt, Recording, same, type Span } from "./Recording.ts"
+import { clock, spoken } from "../data/Time.ts"
+import { IconButton } from "../ui/IconButton.ts"
+import { around, isOver, Moment, momentAt, Recording, same } from "./Recording.ts"
+import { Stretches } from "./Stretches.ts"
 
 /** A node of the run, as the strip writes it. */
 const Named = Schema.Struct({ id: Schema.String, title: Schema.String, type: Schema.String })
@@ -21,23 +22,22 @@ export type Named = typeof Named.Type
 const Message = UiSchema.TaggedEnum({
   Ticked: { delta: Schema.Finite },
   Dragged: { at: Schema.Finite },
+  LetGo: { at: Schema.Finite },
   PressedPlay: {}
 })
 
 // A tab that comes back from the background has one very long frame.
 const longestFrame = 100
 
-const Stretch = <M>(h: Html.H<M>, { from, node, steps, to }: Span, seconds: number, named: Named | undefined) =>
-  h.div
-    .key(node)
-    .class("stretch")
-    .attrs({ "data-wire": named?.type, "data-steps": steps > 1 && steps <= 60 ? "" : undefined })
-    .style({ "--from": `${from / seconds}`, "--share": `${(to - from) / seconds}`, "--steps": `${steps}` })
-    .children(h.span.children(named?.title ?? ""))
-
-const Stretches = <M>(h: Html.H<M>, { seconds, spans }: Recording, names: ReadonlyArray<Named>) => {
+const Line = <M>(h: Html.H<M>, { seconds, spans }: Recording, names: ReadonlyArray<Named>) => {
   const known = new Map(Array.map(names, (each) => [each.id, each] as const))
-  return h.div.class("stretches").children(Array.map(spans, (span) => Stretch(h, span, seconds, known.get(span.node))))
+  return Stretches(h, {
+    lasts: seconds,
+    nodes: Array.map(spans, ({ from, node, steps, to }) => {
+      const { title = "", type = "" } = known.get(node) ?? {}
+      return { from, to, steps, title, type }
+    })
+  })
 }
 
 /** Where the playhead is, from 0 to 1: at the step that the run is at, whatever it was moved to before. */
@@ -54,103 +54,127 @@ export const Strip = Html.component({
     rate: Schema.Finite,
     names: Schema.Array(Named),
     mode: Schema.Literals(["live", "replay", "still"]),
+    /** It happens somewhere else, so nobody here can move its clock, and it can be stopped but not paused. */
+    isFixed: Schema.Boolean,
     now: Moment,
     /** Why its clock stands, while it does. */
     waits: Schema.optional(Schema.String),
-    /** Nothing else has run since, so the run can be gone through again. */
     broke: Schema.Boolean
   }),
-  model: Schema.Struct({ at: Schema.Finite }),
+  model: Schema.Struct({
+    at: Schema.Finite,
+    /** Someone has the playhead. */
+    isHeld: Schema.Boolean
+  }),
   message: Message,
-  // After how long it took: what it took that on.
-  slots: ["on"],
-  events: UiSchema.TaggedEnum({ RequestedPlay: {}, RequestedPause: {}, Reached: { moment: Moment } })
+  events: UiSchema.TaggedEnum({
+    RequestedPlay: {},
+    RequestedPause: {},
+    /** The clock is at another step, by itself or because someone moved it there. */
+    Reached: { moment: Moment, isByHand: Schema.Boolean },
+    /** Whoever moved the clock is done with that. */
+    LetGo: { moment: Moment }
+  })
 }).make({
-  init: ($) => ({ at: within($.props, 0) }),
+  init: ($) => ({ at: within($.props, 0), isHeld: false }),
   update: ($, message) => {
-    const { mode, now, rate, recording } = $.props
-    const moveTo = (at: number) => {
+    const { isFixed, mode, now, rate, recording } = $.props
+    const moveTo = (at: number, isByHand: boolean) => {
       const after = momentAt(recording, at * recording.seconds)
-      const next = $.evolve({ at })
-      return same(now, after) ? next : next.emit({ _tag: "Reached", moment: after })
+      const next = $.evolve({ at, isHeld: isByHand })
+      return same(now, after) ? next : next.emit({ _tag: "Reached", moment: after, isByHand })
     }
     return Message.match(message, {
       Ticked: ({ delta }) => {
         const from = within($.props, $.model.at)
         const at = from + ((Math.min(delta, longestFrame) / 1000) * rate) / (recording.seconds || 1)
-        return mode === "live" ? $.evolve({ at: within($.props, at) }) : moveTo(Math.min(1, at))
+        return mode === "live" ? $.evolve({ at: within($.props, at) }) : moveTo(Math.min(1, at), false)
       },
-      Dragged: ({ at }) => (mode === "live" ? $.model : moveTo(at)),
+      Dragged: ({ at }) => (isFixed ? $.model : moveTo(at, true)),
+      LetGo: ({ at }) =>
+        isFixed
+          ? $.model
+          : $.evolve({ at, isHeld: false }).emit({
+              _tag: "LetGo",
+              moment: momentAt(recording, at * recording.seconds)
+            }),
       PressedPlay: () => $.emit(mode === "still" ? { _tag: "RequestedPlay" } : { _tag: "RequestedPause" })
     })
   },
-  subscriptions: ({ props }) => [
-    props.mode !== "still" && HtmlSubscription.onAnimationFrame((delta) => Message.Ticked({ delta }))
+  subscriptions: ({ model, props }) => [
+    props.mode !== "still" && !model.isHeld && HtmlSubscription.onAnimationFrame((delta) => Message.Ticked({ delta }))
   ],
   view: (h, model) => {
-    const { broke, mode, names, now: moment, rate, recording, waits } = h.props
+    const { broke, isFixed, mode, names, now: moment, rate, recording, waits } = h.props
     const { seconds } = recording
     const at = within(h.props, model.at)
-    const playing = mode !== "still"
+    const isPlaying = mode !== "still"
     const isAtEnd = isOver(recording, moment)
     const name = Option.match(Array.get(recording.spans, moment.over), {
-      onNone: () => "the end",
+      onNone: () => "",
       onSome: ({ node }) =>
         Option.match(
           Array.findFirst(names, ({ id }) => id === node),
-          { onNone: () => "a node", onSome: ({ title }) => title }
+          { onNone: () => "", onSome: ({ title }) => title }
         )
     })
+    const [passed, whole] = clock(at * seconds, seconds)
     return h.div
       .class("strip")
       .attrs({
         role: "group",
         "aria-label": "A run of the workflow",
         "data-end": isAtEnd ? "" : undefined,
-        "data-broke": broke ? "" : undefined
+        "data-broke": broke ? "" : undefined,
+        "data-moving": model.isHeld ? "" : undefined
       })
       .children(
-        h.button
-          .class("strip-play")
-          .attrs({
-            type: "button",
-            "aria-label": mode === "live" ? "Stop the run" : playing ? "Pause" : isAtEnd ? "Run it" : "Go on"
-          })
-          .on("click", Message.PressedPlay())
-          .children(Icon(h, mode === "live" ? "stop" : playing ? "pause" : "play")),
         Slider(h, {
-          props: { value: at, min: 0, max: 1, step: 0.001, largeStep: 0.05 },
+          props: { value: at, min: 0, max: 1, step: 0.001, largeStep: 0.05, disabled: isFixed },
           onEmit: {
             Moved: ({ value }) => (Predicate.isNumber(value) ? Message.Dragged({ at: value }) : undefined),
-            Committed: () => undefined
+            Committed: ({ value }) => (Predicate.isNumber(value) ? Message.LetGo({ at: value }) : undefined)
           },
           view: (slider) =>
             slider.root(h.div.class("strip-root")).children(
               slider.control(h.div.class("strip-control")).children(
                 slider.track(h.div.class("strip-track")).children(
-                  h.lazy(Stretches, recording, names),
+                  h.lazy(Line, recording, names),
                   h.div.class("strip-rest").style({ "--at": `${at}` }),
                   slider.thumb({
                     element: h.div.class("strip-head"),
                     input: h.input.attrs({
                       "aria-label": "Where the run is",
-                      "aria-valuetext": `${spoken(at * seconds)}, ${name}`
+                      "aria-valuetext": `${spoken(at * seconds)}, ${name === "" ? "the end" : name}`
                     })
                   })
                 )
               )
             )
         }),
-        h.div
-          .class("strip-time")
-          .children(
-            h.strong(isAtEnd ? short(seconds) : `${(at * seconds).toFixed(seconds < 20 ? 1 : 0)}\u{a0}s`),
-            waits !== undefined
-              ? h.span.children(waits)
-              : rate > 1.05 && !isAtEnd
-                ? h.span.children(`${rate < 10 ? rate.toFixed(1) : Math.round(rate)}\u{d7} as fast`)
-                : h.slots.on
-          )
+        h.div.class("strip-start").children(
+          IconButton(h, {
+            icon: isPlaying ? (isFixed ? "stop" : "pause") : "play",
+            name: isPlaying ? (isFixed ? "Stop the run" : "Pause") : "Play",
+            onPress: Message.PressedPlay()
+          }).class("strip-play"),
+          h.p.class("strip-time").children(
+            h.strong(passed),
+            ` / ${whole}`,
+            rate > 1.05 &&
+              h.span
+                .class("strip-rate")
+                .attr("data-tip", "It plays faster than the run was")
+                .children(`${rate < 10 ? rate.toFixed(1) : Math.round(rate)}\u{d7}`)
+          ),
+          h.p.class("strip-node").children(model.isHeld ? name : (waits ?? name))
+        ),
+        isPlaying &&
+          h.div
+            .key("line")
+            .class("strip-line")
+            .attr("aria-hidden", "true")
+            .style({ "--at": `${at}` })
       )
   }
 })

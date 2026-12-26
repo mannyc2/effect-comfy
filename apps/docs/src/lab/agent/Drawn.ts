@@ -22,6 +22,8 @@ export const DrawnNode = Schema.Struct({
   id: Schema.String,
   /** All that the tool can set of it. */
   takes: Schema.Array(Param),
+  /** The picture comes out of it. */
+  saves: Schema.Boolean,
   /** The color of what it gives. */
   color: Schema.String,
   looks: Schema.Array(Look)
@@ -33,6 +35,8 @@ export const Form = Schema.Struct({
   height: Schema.Finite,
   /** Where the tool is. */
   card: Box,
+  /** Where there is room for the picture. */
+  made: Box,
   wires: Scene.Schema,
   nodes: Schema.Array(DrawnNode)
 })

@@ -55,10 +55,6 @@
 .answer-words > .button {
   margin-top: 0.65rem;
 }
-.answer-used {
-  color: var(--soft);
-  font-size: var(--note);
-}
 .others-name {
   margin: 1.6rem 2.25rem 0 0;
   font-size: 1.0625rem;
@@ -434,9 +430,6 @@
     clamp(0rem, calc(var(--x) * 100cqw - 50%), calc(100cqw - 100%)),
     calc(100cqh + 3.35rem - 100% - 0.6rem)
   );
-}
-.tag-note {
-  color: #54565e;
 }
 
 /* ---- Yours, at their times. Above the ruler is what others have used. */

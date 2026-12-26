@@ -6,6 +6,7 @@ const icon = oneOf("icon", ["fit", "close", "undo", "copy", "search"])
 const name = words("name", "Fit to the window")
 const small = yesNo("small")
 const disabled = yesNo("disabled")
+const busy = yesNo("busy")
 
 export const IconButtonDemo = demo<Parameters<typeof IconButton>[1]>({
   name: "IconButton",
@@ -15,6 +16,7 @@ export const IconButtonDemo = demo<Parameters<typeof IconButton>[1]>({
   name: ${name},
   small: ${small},
   disabled: ${disabled},
+  busy: ${busy},
   onPress: Message.ClickedFit()
 })`,
   view: (h, { get, say }) =>
@@ -23,6 +25,7 @@ export const IconButtonDemo = demo<Parameters<typeof IconButton>[1]>({
       name: get(name),
       small: get(small),
       disabled: get(disabled),
+      busy: get(busy),
       onPress: say("ClickedFit")
     }),
   states: [
@@ -38,6 +41,7 @@ export const IconButtonDemo = demo<Parameters<typeof IconButton>[1]>({
     name: "What a press does, such as `Copy the code`.",
     small: "For a bar whose other buttons are small.",
     disabled: "It can't be pressed now.",
+    busy: "It is at what it does. It keeps the focus, and presses do nothing.",
     onPress: "The message that a press sends."
   }
 })

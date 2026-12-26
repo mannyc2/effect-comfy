@@ -16,10 +16,18 @@ export const iconButton = <M>(h: Html.H<M>, { name, small = false }: Omit<IconBu
 
 export const IconButton = <M>(
   h: Html.H<M>,
-  options: IconButtonLooks & { readonly disabled?: boolean | undefined; readonly onPress: M }
+  options: IconButtonLooks & {
+    readonly disabled?: boolean | undefined
+    /** Presses do nothing for now. It keeps the focus. */
+    readonly busy?: boolean | undefined
+    readonly onPress: M
+  }
 ) =>
   Kit.Button(h, {
     element: iconButton(h, options),
-    props: { disabled: options.disabled === true },
+    props: {
+      disabled: options.disabled === true || options.busy === true,
+      focusableWhenDisabled: options.busy === true
+    },
     onPress: options.onPress
   }).children(Icon(h, options.icon))

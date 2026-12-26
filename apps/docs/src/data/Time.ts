@@ -1,5 +1,5 @@
 /** Seconds in words. */
-import { Array, Option } from "effect"
+import { Array, Option, String } from "effect"
 
 const whole = (value: number, one: string, many: string): string => (value === 1 ? one : `${value} ${many}`)
 
@@ -39,6 +39,20 @@ export const short = (seconds: number): string =>
       : seconds < 5700
         ? `${rounded(seconds / 60)}${apart}min`
         : `${Math.round(seconds / 3600)}${apart}h`
+
+const inMinutes = (seconds: number): string => {
+  const all = Math.round(seconds)
+  return `${Math.floor(all / 60)}:${String.padStart(`${all % 60}`, 2, "0")}`
+}
+
+/** On the clock of a player: `3.4 / 12.0 s`, or `0:42 / 5:10` for one of a minute or more. */
+export const clock = (at: number, lasts: number): readonly [at: string, lasts: string] => {
+  if (lasts < 59.5) {
+    const digits = lasts < 20 ? 1 : 0
+    return [at.toFixed(digits), `${lasts.toFixed(digits)}${apart}s`]
+  }
+  return [inMinutes(at), inMinutes(lasts)]
+}
 
 /** The marks of a ruler from less than a second to hours. */
 export const marks: ReadonlyArray<number> = [

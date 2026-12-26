@@ -37,6 +37,38 @@
   width: 1.05rem;
   height: 1.05rem;
 }
+.search-filter {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  max-width: 100%;
+  padding-inline-start: 0.6em;
+  border-radius: var(--radius-small);
+  background: var(--groove);
+  color: var(--ink);
+  font-size: var(--note);
+  line-height: 1.9rem;
+  cursor: default;
+}
+.search-filter > button {
+  display: grid;
+  place-items: center;
+  width: 1.7rem;
+  height: 1.9rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--soft);
+  cursor: pointer;
+}
+.search-filter > button:hover {
+  color: var(--ink);
+}
+.search-filter .icon {
+  width: 0.8rem;
+  height: 0.8rem;
+  stroke-width: 2.4;
+}
 .search-clear {
   display: grid;
   flex: none;
@@ -69,6 +101,15 @@
 .search-field.is-large label > .icon {
   width: 1.35rem;
   height: 1.35rem;
+}
+/* The filters go on in a second row where there is no room for all of them. */
+.search-field:has(.search-filter) > label {
+  flex-wrap: wrap;
+  padding-block: 0.5rem;
+}
+.search-field:has(.search-filter) input {
+  flex-basis: 9rem;
+  min-height: 1.9rem;
 }
 .search-field.is-large > .search-clear {
   width: 3rem;

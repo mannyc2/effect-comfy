@@ -3,7 +3,7 @@ import { Option } from "effect"
 
 import { sayingOf } from "../../src/workbench/saying.ts"
 
-const run = { broke: null, isReal: false, mode: "still" as const }
+const run = { broke: null, isMade: true, isReal: false, mode: "still" as const }
 const none = {}
 const steps = { "3": { steps: 8 } }
 
@@ -11,7 +11,7 @@ describe("what is read aloud of a workflow's run", () => {
   it("is that it goes on, and that it is done", () => {
     const made = Option.some({ took: 12 })
     assert.strictEqual(
-      sayingOf({ run: { ...run, mode: "live" }, changes: none, ran: null, made: Option.none() }),
+      sayingOf({ run: { ...run, isMade: false, mode: "live" }, changes: none, ran: null, made: Option.none() }),
       "Running"
     )
     assert.strictEqual(
@@ -25,6 +25,11 @@ describe("what is read aloud of a workflow's run", () => {
   it("is nothing for a clock that someone moved, before a run or after other values", () => {
     assert.isUndefined(sayingOf({ run, changes: none, ran: null, made: Option.none() }))
     assert.isUndefined(sayingOf({ run, changes: steps, ran: none, made: Option.none() }))
+  })
+
+  it("is nothing for a run that someone paused, or moved the clock of, before it was through", () => {
+    const paused = { ...run, isMade: false }
+    assert.isUndefined(sayingOf({ run: paused, changes: none, ran: none, made: Option.some({ took: 12 }) }))
   })
 
   it("stays the same while a run that is over plays once more, so that it isn't read again", () => {

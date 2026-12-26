@@ -37,14 +37,14 @@ export const Told = (
     .children(
       ...(yours !== undefined
         ? mode === "live"
-          ? ["Your ComfyUI is at it. It stops when you change a value or go to another page. "]
+          ? ["Running on your ComfyUI. Changing a value or leaving the page stops it. "]
           : made === undefined || took === null
-            ? [picture, "A run goes to your ComfyUI. "]
+            ? [picture, "Runs go to your ComfyUI. "]
             : Real(h, made, took, Record.keys(setup.workflow).length)
         : [
             made?.by === "recipe" && made.href !== null ? `${own} ` : picture,
-            Button(h, { look: "word", onPress: ask.connect }).children("Run it on your own ComfyUI"),
-            " to see what a model makes. "
+            Button(h, { look: "word", onPress: ask.connect }).children("Connect ComfyUI"),
+            " to run it with a real model. "
           ]),
       also,
       took !== null

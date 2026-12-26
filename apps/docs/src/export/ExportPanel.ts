@@ -12,17 +12,19 @@ import { DiagramView } from "effect-diagram/ui"
 import { Command, Component, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { FileDrop, Input } from "effect/ui/kit"
+import { layouts } from "../data/layouts.ts"
 import { Button } from "../ui/Button.ts"
 import { Choice, type ChoiceOption } from "../ui/Choice.ts"
 import { Icon } from "../ui/Icon.ts"
+import { LayoutArt } from "../ui/LayoutArt.ts"
 import { OnOff } from "../ui/OnOff.ts"
 import { Segments } from "../ui/Segments.ts"
-import { ArrangementArt, SizeArt } from "./art.ts"
+import { SizeArt } from "./art.ts"
 import { Copy, Download, Draw, HoldPicture, layer as commands, Picture } from "./commands.ts"
 import * as Drawer from "./Drawer.ts"
 import { About, Drawn } from "./Drawing.ts"
 import { pixelsOf } from "./pixels.ts"
-import { type Arrangement, Colors, type Ground, LookName, Part, Settings, type SizeName, usual } from "./Settings.ts"
+import { Colors, type Ground, LookName, Part, Settings, type SizeName, usual } from "./Settings.ts"
 import { type Tile, Tiles } from "./Tiles.ts"
 
 const Format = Schema.Literals(["png", "svg"])
@@ -41,14 +43,6 @@ const Message = UiSchema.TaggedEnum({
   ClickedCopy: {},
   Saved: { how: Schema.Literals(["downloaded", "copied"]) }
 })
-
-const arrangements: ReadonlyArray<Tile<Arrangement>> = [
-  { value: "tidy", label: "Tidy" },
-  { value: "steps", label: "Steps" },
-  { value: "rows", label: "Rows" },
-  { value: "cards", label: "Cards" },
-  { value: "saved", label: "As saved" }
-]
 
 const sizes: ReadonlyArray<Tile<SizeName>> = [
   { value: "fit", label: "Any" },
@@ -287,8 +281,8 @@ export const ExportPanelNoDeps = Html.component({
             Tiles(h, {
               name: "Arrange",
               value: settings.arrangement,
-              tiles: arrangements,
-              art: (value) => ArrangementArt(h, value),
+              tiles: layouts,
+              art: (value) => LayoutArt(h, value),
               onPick: (arrangement) => to({ arrangement })
             }),
             Tiles(h, {

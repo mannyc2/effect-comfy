@@ -14,6 +14,7 @@ const planned = Effect.map(Schema.decodeUnknownEffect(ApiWorkflow.Nodes)(Samples
   workflow,
   at,
   recording: { spans: [], seconds: 0, kept: [] },
+  from: { over: 0, step: 0 },
   rate: 1,
   result: null,
   picture: null,

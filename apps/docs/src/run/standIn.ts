@@ -4,7 +4,7 @@
  * What comes out is the recipe's own picture, or, once you change something,
  * one that the site's painter makes of your prompt.
  */
-import { Array, Context, Duration, Effect, Layer, Option, Predicate, Record, Stream, String } from "effect"
+import { Array, Context, Duration, Effect, Equal, Layer, Option, Predicate, Record, Ref, Stream, String } from "effect"
 import { HttpClient } from "effect/http"
 import { ComfyClient } from "effect-comfy"
 import { FakeComfy } from "effect-comfy/testing"
@@ -79,22 +79,43 @@ const painted = Effect.fnUntraced(function* (painter: Painter["Service"], subjec
   }))
 })
 
+/** Each stage of it is made once, since a run can go on from many moments. */
+const remembering = (making: Making): Making => {
+  const known = new Map<number, Uint8Array>()
+  return {
+    ...making,
+    at: (share) =>
+      Effect.suspend(() => {
+        const image = known.get(share)
+        return image === undefined
+          ? Effect.tap(making.at(share), (made) => Effect.sync(() => known.set(share, made)))
+          : Effect.succeed(image)
+      })
+  }
+}
+
 const outcomeOf = Effect.fnUntraced(function* (plan: Plan, making: Option.Option<Making>) {
-  const { fails, rate, recording, result } = plan
+  const { fails, from: start, rate, recording, result } = plan
   const lasting = (seconds: number) => Duration.seconds(seconds / rate)
-  const [all, stretches] = Array.mapAccum(recording.spans, 0, (before, span) => [
+  const [all, stretches] = Array.mapAccum(recording.spans, 0, (before, span, index) => [
     before + span.steps,
-    { ...span, before }
+    {
+      ...span,
+      before,
+      passed: index < start.over ? span.steps : index === start.over ? start.step : 0,
+      isPast: index < start.over
+    }
   ])
   const every = Math.max(1, Math.ceil(all / mostPreviews))
   const sampled = Array.filter(stretches, ({ steps }) => steps > 0)
-  const progress = yield* Effect.forEach(sampled, ({ before, from, node, steps, to }) =>
+  const progress = yield* Effect.forEach(sampled, ({ before, from, node, passed, steps, to }) =>
     Effect.map(
       Effect.forEach(Array.range(1, steps), (value) => {
-        const step = { value, max: steps, takes: lasting((to - from) / steps) }
+        const isPast = value <= passed
+        const step = { value, max: steps, takes: lasting(isPast ? 0 : (to - from) / steps) }
         const done = before + value
         return Option.match(
-          Option.filter(making, () => done % every === 0 || done === all),
+          Option.filter(making, () => !isPast && (done % every === 0 || done === all)),
           {
             onNone: () => Effect.succeed(step),
             onSome: ({ at }) =>
@@ -108,7 +129,7 @@ const outcomeOf = Effect.fnUntraced(function* (plan: Plan, making: Option.Option
   const takes = Record.fromEntries(
     Array.map(
       Array.filter(stretches, ({ steps }) => steps === 0),
-      ({ from, node, to }) => [node, lasting(to - from)] as const
+      ({ from, isPast, node, to }) => [node, lasting(isPast ? 0 : to - from)] as const
     )
   )
   const runs = { takes, progress: Record.fromEntries(progress), cached: recording.kept }
@@ -116,7 +137,7 @@ const outcomeOf = Effect.fnUntraced(function* (plan: Plan, making: Option.Option
     const { Fail } = FakeComfy.Outcome.cases
     const first = Option.map(
       Array.findFirst(sampled, ({ node }) => node === fails.node),
-      ({ from, steps, to }) => ({ [fails.node]: lasting((to - from) / steps) })
+      ({ from, passed, steps, to }) => ({ [fails.node]: lasting(passed > 0 ? 0 : (to - from) / steps) })
     )
     return Fail.make({
       ...runs,
@@ -158,9 +179,23 @@ export const start = Effect.gen(function* () {
   const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient)
   const painter = Context.get(yield* Layer.build(painterLayer), Painter)
   const pictures = yield* Layer.build(Pictures.layer)
-  const makingOf = Effect.fnUntraced(function* ({ paint, picture }: Plan) {
+  const madeFor = Effect.fnUntraced(function* ({ paint, picture }: Pick<Plan, "paint" | "picture">) {
     const mine = paint === null ? Option.none<Making>() : yield* painted(painter, paint, picture === null)
     return Option.isSome(mine) || picture === null ? mine : yield* Effect.option(shown(client, picture))
+  })
+  const last = yield* Ref.make(Option.none<{ readonly of: Pick<Plan, "paint" | "picture">; readonly making: Making }>())
+  const makingOf = Effect.fnUntraced(function* ({ paint, picture }: Plan) {
+    const of = { paint, picture }
+    const known = Option.filter(yield* Ref.get(last), (each) => Equal.equals(each.of, of))
+    if (Option.isSome(known)) {
+      return Option.some(known.value.making)
+    }
+    const making = Option.map(yield* madeFor(of), (each) => remembering(each))
+    yield* Ref.set(
+      last,
+      Option.map(making, (each) => ({ of, making: each }))
+    )
+    return making
   })
   return (plan: Plan) =>
     Stream.unwrap(
