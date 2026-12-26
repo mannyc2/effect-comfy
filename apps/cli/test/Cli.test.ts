@@ -389,7 +389,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
           Effect.flip(offline(["get-queue"])).pipe(withConfig(config)),
           Effect.map(last, (line) => Option.getOrUndefined(line))
         )
-      const answered = "Start it there, or set COMFYUI_URL to the address it runs at."
+      const answered = "Start it there, or set COMFYUI_URL to the address it runs at. Add --log-level debug to see why."
       assert.strictEqual(yield* failing({}), `No answer from ComfyUI at http://127.0.0.1:8188/. ${answered}`)
       assert.strictEqual(
         yield* failing({ COMFYUI_URL: "http://ann:secret@gpu.test:8188/comfy?token=secret" }),
@@ -397,7 +397,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       )
       assert.strictEqual(
         yield* failing({ COMFY_HOST_URL: "ws://ann:secret@host.test/rpc" }),
-        "No answer from the comfy serve host at ws://host.test/rpc, or from the ComfyUI behind it. COMFY_HOST_URL names the host."
+        "No answer from the comfy serve host at ws://host.test/rpc, or from the ComfyUI behind it. COMFY_HOST_URL names the host. Add --log-level debug to see why."
       )
     }).pipe(Effect.scoped)
   )

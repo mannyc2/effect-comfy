@@ -50,7 +50,6 @@
 import {
   Array,
   type Cause,
-  Clock,
   Context,
   Data,
   Duration,
@@ -91,6 +90,7 @@ import {
 } from "../ComfyError.ts"
 import type { ApiWorkflow } from "../workflow/ApiWorkflow.ts"
 import { type Followed, finish, isLast, react, Reaction, type Step } from "./follow.ts"
+import { now } from "./monotonic.ts"
 import { makeGate } from "./gate.ts"
 import { ComfyHttp, decodeJson, errorByStatus, isTransient, pathPart, requestError, unreachable } from "./http.ts"
 import { ifRunning } from "./ifRunning.ts"
@@ -241,9 +241,6 @@ const isRequestError = Schema.is(ComfyRequestError)
 const isUnanswered = (error: unknown): error is ComfyRequestError => isRequestError(error) && isTransient(error)
 
 const changesQueue = ServerEvent.isAnyOf(["Status", "Connected"])
-
-// A reading of the monotonic clock, so a change of the wall clock moves no deadline.
-const now = Effect.map(Clock.monotonicTimeNanos, (nanos) => Duration.nanos(nanos))
 
 /** Needs the connection the prompts are queued and followed through. */
 export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = Layer.effect(

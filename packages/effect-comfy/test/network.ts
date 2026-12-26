@@ -35,6 +35,13 @@ export const passes: Route = { isCut: false, answer: (_, passed) => passed }
 /** As a ComfyUI that isn't there. */
 export const refused: Route = { isCut: true, answer: (request) => dropped(request) }
 
+/** Nothing answers, for the reason an HTTP client gives. */
+export const failing = (cause: unknown): Route => ({
+  isCut: true,
+  answer: (request) =>
+    Effect.fail(new HttpClientError.HttpClientError({ reason: new HttpClientError.TransportError({ request, cause }) }))
+})
+
 /** As a ComfyUI that is stopped or deadlocked. */
 export const silent: Route = { isCut: true, answer: () => Effect.never }
 
@@ -65,6 +72,12 @@ export const proxyError = (status: number, { reaches = false } = {}): Route => (
       Effect.sync(() => HttpClientResponse.fromWeb(request, new Response("proxy error", { status })))
     )
 })
+
+/** Something else than ComfyUI is there, and answers with a page. */
+export const signInPage: Route = {
+  isCut: true,
+  answer: (request) => Effect.sync(() => HttpClientResponse.fromWeb(request, new Response("<html>Sign in</html>")))
+}
 
 /** The client has a bug that this request meets. */
 export const dies = (defect: unknown): Route => ({ isCut: true, answer: () => Effect.die(defect) })

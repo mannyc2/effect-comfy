@@ -23,6 +23,7 @@ import { TestClock } from "effect/testing"
 import { ComfyClient, ComfyError, ComfySchema, ComfyTrace, PromptState } from "../src/index.ts"
 import { FakeComfy, Samples } from "../src/testing/index.ts"
 import { promptId, reported, turn } from "./reported.ts"
+import { recording } from "./telemetry.ts"
 
 const { RunEvent } = ComfySchema
 
@@ -38,19 +39,6 @@ const looped = {
   "2": { class_type: "ApiNode", inputs: {} },
   "3": { class_type: "KSampler", inputs: {} },
   "8": { class_type: "StartLoop", inputs: {} }
-}
-
-// A tracer that keeps every span it makes, in the order it made them.
-const recording = () => {
-  const spans: Array<Tracer.NativeSpan> = []
-  const tracer = Tracer.make({
-    span(options) {
-      const span = new Tracer.NativeSpan(options)
-      spans.push(span)
-      return span
-    }
-  })
-  return { spans, tracer }
 }
 
 // Each event after the time before it has passed.

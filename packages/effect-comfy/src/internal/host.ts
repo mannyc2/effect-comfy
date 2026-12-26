@@ -6,7 +6,6 @@ import {
   Array,
   ByteSize,
   Cause,
-  Clock,
   Duration,
   Effect,
   Formatter,
@@ -44,6 +43,7 @@ import * as ComfyConnection from "../ComfyConnection.ts"
 import { ComfyRequestError } from "../ComfyError.ts"
 import { FolderType, ImageChannel, PromptId } from "../ComfySchema.ts"
 import type { ImageRequest } from "./files.ts"
+import { now } from "./monotonic.ts"
 import * as ComfyHttp from "./http.ts"
 import { ifRunning } from "./ifRunning.ts"
 import { mimeTypeOf } from "./media.ts"
@@ -753,9 +753,6 @@ export interface ReadinessCounts {
 // one answer stands for every `/readyz` after it.
 const readinessTimeout = Duration.seconds(2)
 const readinessTtl = Duration.seconds(5)
-
-// A reading of the monotonic clock, so a change of the wall clock changes no age.
-const now = Effect.map(Clock.monotonicTimeNanos, (nanos) => Duration.nanos(nanos))
 
 interface ReadinessCheck {
   readonly at: Duration.Duration
