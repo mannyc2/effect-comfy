@@ -50,7 +50,7 @@
  *
  * @since 0.0.0
  */
-import { Array, Option, Predicate, Record, Schema, SchemaGetter } from "effect"
+import { Array, Option, Predicate, Record, Schema } from "effect"
 import {
   ChatMessage,
   LogEntry,
@@ -60,8 +60,10 @@ import {
   PromptId,
   ServerFeatures
 } from "./ComfySchema.ts"
+import { ExceptionMessage } from "./internal/exceptionMessage.ts"
 import { RawLogEntries } from "./internal/logEntries.ts"
 import { NullAsMissing } from "./internal/nullAsMissing.ts"
+import { fromPythonJson } from "./internal/pythonJson.ts"
 import { RawServerFeatures } from "./internal/serverFeatures.ts"
 
 // The node that raised, as ComfyUI reports it.
@@ -202,19 +204,11 @@ export const featureFlags =
 // The exception type of an `ExecutionBlocker`'s message, which does not end the run.
 const BLOCKED = "ExecutionBlocked"
 
-// One kind of text message, `{ type, data }`, decoded into its `ServerEvent`.
-// Events are only read from ComfyUI, never sent, so encoding is forbidden.
-const message = <const Type extends string, Data>(
-  type: Type,
-  data: Schema.Codec<Data, unknown>,
-  toEvent: (data: Data) => ServerEvent
-) =>
-  Schema.Struct({ type: Schema.Literal(type), data }).pipe(
-    Schema.decodeTo(Schema.toType(ServerEvent), {
-      decode: SchemaGetter.transform((decoded) => toEvent(decoded.data)),
-      encode: SchemaGetter.forbidden(() => "ComfyUI's events are only decoded")
-    })
-  )
+// One type of text message: its data as ComfyUI sends it, and the event it is.
+const message = <Data>(data: Schema.Codec<Data, unknown>, toEvent: (data: Data) => ServerEvent) => {
+  const decode = Schema.decodeUnknownOption(data)
+  return (sent: unknown): Option.Option<ServerEvent> => Option.map(decode(sent), (read) => toEvent(read))
+}
 
 const PromptOnly = Schema.Struct({ prompt_id: PromptId })
 
@@ -244,265 +238,213 @@ const chatMessage = (raw: typeof RawChatMessage.Type): ChatMessage => ({
   mediaTags: raw.media_tags ?? []
 })
 
-// A text frame of a type ComfyUI sends.
-const TextFrame = Schema.fromJsonString(
-  Schema.Union([
-    message(
-      "status",
-      Schema.Struct({ status: Schema.Struct({ exec_info: Schema.Struct({ queue_remaining: Schema.Finite }) }) }),
-      (data) => ServerEvent.cases.Status.make({ queueRemaining: data.status.exec_info.queue_remaining })
-    ),
-    message("execution_start", PromptOnly, (data) =>
-      ServerEvent.cases.ExecutionStart.make({ promptId: data.prompt_id })
-    ),
-    message("execution_cached", Schema.Struct({ prompt_id: PromptId, nodes: Schema.Array(Schema.String) }), (data) =>
-      ServerEvent.cases.ExecutionCached.make({ promptId: data.prompt_id, nodes: data.nodes })
-    ),
-    message(
-      "executing",
-      Schema.Struct({ prompt_id: Schema.optional(PromptId), node: Schema.NullOr(Schema.String) }),
-      (data) => ServerEvent.cases.Executing.make({ promptId: data.prompt_id, nodeId: data.node })
-    ),
-    message(
-      "progress",
-      Schema.Struct({
-        prompt_id: Schema.optional(PromptId),
-        node: Schema.optional(Schema.NullOr(Schema.String)),
-        value: Schema.Finite,
-        max: Schema.Finite
-      }),
-      (data) =>
-        ServerEvent.cases.Progress.make({
-          promptId: data.prompt_id,
-          nodeId: data.node ?? null,
-          value: data.value,
-          max: data.max
-        })
-    ),
-    message(
-      "progress_state",
-      Schema.Struct({
-        prompt_id: PromptId,
-        nodes: Schema.Record(Schema.String, RawNodeProgress)
-      }),
-      (data) =>
-        ServerEvent.cases.ProgressState.make({
-          promptId: data.prompt_id,
-          nodes: Record.map(data.nodes, (entry, key) => ({
-            nodeId: entry.node_id ?? key,
-            ...(entry.display_node_id === undefined ? {} : { displayNodeId: entry.display_node_id }),
-            ...(entry.parent_node_id === undefined ? {} : { parentNodeId: entry.parent_node_id }),
-            ...(entry.real_node_id === undefined ? {} : { realNodeId: entry.real_node_id }),
-            state: entry.state,
-            value: entry.value,
-            max: entry.max
-          }))
-        })
-    ),
-    message(
-      "executed",
-      Schema.Struct({ prompt_id: PromptId, node: Schema.String, output: Schema.NullOr(NodeOutput) }),
-      (data) => ServerEvent.cases.Executed.make({ promptId: data.prompt_id, nodeId: data.node, output: data.output })
-    ),
-    message("execution_success", PromptOnly, (data) =>
-      ServerEvent.cases.ExecutionSuccess.make({ promptId: data.prompt_id })
-    ),
-    message(
-      "execution_error",
-      Schema.Struct({
-        prompt_id: PromptId,
-        node_id: NullAsMissing(Schema.String),
-        node_type: NullAsMissing(Schema.String),
-        exception_type: Schema.String,
-        exception_message: Schema.String
-      }),
-      (data) =>
-        data.exception_type === BLOCKED
-          ? ServerEvent.cases.ExecutionBlocked.make({
-              promptId: data.prompt_id,
-              nodeId: data.node_id,
-              classType: data.node_type,
-              message: data.exception_message
-            })
-          : ServerEvent.cases.ExecutionError.make({
-              promptId: data.prompt_id,
-              nodeId: data.node_id,
-              classType: data.node_type,
-              exceptionType: data.exception_type,
-              message: data.exception_message
-            })
-    ),
-    message(
-      "execution_interrupted",
-      Schema.Struct({ prompt_id: PromptId, node_id: NullAsMissing(Schema.String) }),
-      (data) => ServerEvent.cases.ExecutionInterrupted.make({ promptId: data.prompt_id, nodeId: data.node_id })
-    ),
-    message("logs", RawLogEntries, (data) => ServerEvent.cases.Logs.make({ entries: data.entries })),
-    message("feature_flags", RawServerFeatures, (features) => ServerEvent.cases.FeatureFlags.make({ features })),
-    message("assets.seed.started", Schema.Struct(seedStarted), (data) =>
-      ServerEvent.cases.AssetsSeedStarted.make(data)
-    ),
-    message("assets.seed.progress", Schema.Struct(seedProgress), (data) =>
-      ServerEvent.cases.AssetsSeedProgress.make(data)
-    ),
-    message("assets.seed.fast_complete", Schema.Struct(seedFastComplete), (data) =>
-      ServerEvent.cases.AssetsSeedFastComplete.make(data)
-    ),
-    message("assets.seed.enrich_complete", Schema.Struct(seedEnrichComplete), (data) =>
-      ServerEvent.cases.AssetsSeedEnrichComplete.make(data)
-    ),
-    message(
-      "assets.seed.completed",
-      Schema.Struct({
-        phase: ServerEvent.cases.AssetsSeedCompleted.fields.phase,
-        total: Schema.Finite,
-        created: Schema.Finite,
-        enriched: Schema.Finite,
-        skipped: Schema.Finite,
-        elapsed: Schema.Finite
-      }),
-      ({ elapsed, ...data }) => ServerEvent.cases.AssetsSeedCompleted.make({ ...data, elapsedSeconds: elapsed })
-    ),
-    message("assets.seed.cancelled", Schema.Struct(seedCancelled), (data) =>
-      ServerEvent.cases.AssetsSeedCancelled.make(data)
-    ),
-    message("assets.seed.paused", Schema.Struct({}), () => ServerEvent.cases.AssetsSeedPaused.make({})),
-    message("assets.seed.resumed", Schema.Struct({}), () => ServerEvent.cases.AssetsSeedResumed.make({})),
-    message("assets.seed.error", Schema.Struct(seedError), (data) => ServerEvent.cases.AssetsSeedError.make(data)),
-    message(
-      "asset_export",
-      Schema.Struct({
-        task_id: Schema.String,
-        status: ServerEvent.cases.AssetExport.fields.status,
-        progress: Schema.Finite,
-        assets_total: Schema.Finite,
-        assets_attempted: Schema.Finite,
-        assets_failed: Schema.Finite,
-        bytes_total: Schema.Finite,
-        bytes_processed: Schema.Finite,
-        export_name: NullAsMissing(Schema.String),
-        error: NullAsMissing(Schema.String),
-        used_job_time_fallback: NullAsMissing(Schema.Boolean)
-      }),
-      (data) =>
-        ServerEvent.cases.AssetExport.make({
-          taskId: data.task_id,
-          status: data.status,
-          progress: data.progress,
-          assetsTotal: data.assets_total,
-          assetsAttempted: data.assets_attempted,
-          assetsFailed: data.assets_failed,
-          bytesTotal: data.bytes_total,
-          bytesProcessed: data.bytes_processed,
-          exportName: data.export_name,
-          error: data.error,
-          usedJobTimeFallback: data.used_job_time_fallback ?? false
-        })
-    ),
-    message(
-      "agent_status",
-      Schema.Struct({
-        state: Schema.String,
-        reason: NullAsMissing(Schema.String),
-        frontend_outdated: NullAsMissing(Schema.Boolean)
-      }),
-      (data) =>
-        ServerEvent.cases.AgentStatus.make({
-          state: data.state,
-          reason: data.reason,
-          frontendOutdated: data.frontend_outdated ?? false
-        })
-    ),
-    message(
-      "chat.waiting",
-      Schema.Struct({
-        prompt_id: PromptId,
-        request_id: Schema.String,
-        node_id: Schema.String,
-        input_node_id: Schema.String,
-        generator_node_id: Schema.String,
-        filename: Schema.String,
-        history: Schema.Array(RawChatMessage),
-        assets_enabled: Schema.Boolean
-      }),
-      (data) =>
-        ServerEvent.cases.ChatWaiting.make({
-          promptId: data.prompt_id,
-          requestId: data.request_id,
-          nodeId: data.node_id,
-          inputNodeId: data.input_node_id,
-          generatorNodeId: data.generator_node_id,
-          filename: data.filename,
-          history: Array.map(data.history, (entry) => chatMessage(entry)),
-          assetsEnabled: data.assets_enabled
-        })
-    ),
-    message(
-      "chat.input_closed",
-      Schema.Struct({ prompt_id: PromptId, request_id: Schema.String, node_id: Schema.String }),
-      (data) =>
-        ServerEvent.cases.ChatInputClosed.make({
-          promptId: data.prompt_id,
-          requestId: data.request_id,
-          nodeId: data.node_id
-        })
-    ),
-    message(
-      "chat.output",
-      Schema.Struct({ ...RawChatMessage.fields, prompt_id: PromptId, node_id: Schema.String }),
-      (data) =>
-        ServerEvent.cases.ChatOutput.make({
-          promptId: data.prompt_id,
-          nodeId: data.node_id,
-          message: chatMessage(data)
-        })
-    )
-  ])
-)
+// The messages ComfyUI sends, by type.
+const messages: Readonly<Record<string, ReturnType<typeof message>>> = {
+  status: message(
+    Schema.Struct({ status: Schema.Struct({ exec_info: Schema.Struct({ queue_remaining: Schema.Finite }) }) }),
+    (data) => ServerEvent.cases.Status.make({ queueRemaining: data.status.exec_info.queue_remaining })
+  ),
+  execution_start: message(PromptOnly, (data) => ServerEvent.cases.ExecutionStart.make({ promptId: data.prompt_id })),
+  execution_cached: message(Schema.Struct({ prompt_id: PromptId, nodes: Schema.Array(Schema.String) }), (data) =>
+    ServerEvent.cases.ExecutionCached.make({ promptId: data.prompt_id, nodes: data.nodes })
+  ),
+  executing: message(
+    Schema.Struct({ prompt_id: Schema.optional(PromptId), node: Schema.NullOr(Schema.String) }),
+    (data) => ServerEvent.cases.Executing.make({ promptId: data.prompt_id, nodeId: data.node })
+  ),
+  progress: message(
+    Schema.Struct({
+      prompt_id: Schema.optional(PromptId),
+      node: Schema.optional(Schema.NullOr(Schema.String)),
+      value: Schema.Finite,
+      max: Schema.Finite
+    }),
+    (data) =>
+      ServerEvent.cases.Progress.make({
+        promptId: data.prompt_id,
+        nodeId: data.node ?? null,
+        value: data.value,
+        max: data.max
+      })
+  ),
+  progress_state: message(
+    Schema.Struct({
+      prompt_id: PromptId,
+      nodes: Schema.Record(Schema.String, RawNodeProgress)
+    }),
+    (data) =>
+      ServerEvent.cases.ProgressState.make({
+        promptId: data.prompt_id,
+        nodes: Record.map(data.nodes, (entry, key) => ({
+          nodeId: entry.node_id ?? key,
+          ...(entry.display_node_id === undefined ? {} : { displayNodeId: entry.display_node_id }),
+          ...(entry.parent_node_id === undefined ? {} : { parentNodeId: entry.parent_node_id }),
+          ...(entry.real_node_id === undefined ? {} : { realNodeId: entry.real_node_id }),
+          state: entry.state,
+          value: entry.value,
+          max: entry.max
+        }))
+      })
+  ),
+  executed: message(
+    Schema.Struct({ prompt_id: PromptId, node: Schema.String, output: Schema.NullOr(NodeOutput) }),
+    (data) => ServerEvent.cases.Executed.make({ promptId: data.prompt_id, nodeId: data.node, output: data.output })
+  ),
+  execution_success: message(PromptOnly, (data) =>
+    ServerEvent.cases.ExecutionSuccess.make({ promptId: data.prompt_id })
+  ),
+  execution_error: message(
+    Schema.Struct({
+      prompt_id: PromptId,
+      node_id: NullAsMissing(Schema.String),
+      node_type: NullAsMissing(Schema.String),
+      exception_type: Schema.String,
+      exception_message: ExceptionMessage
+    }),
+    (data) =>
+      data.exception_type === BLOCKED
+        ? ServerEvent.cases.ExecutionBlocked.make({
+            promptId: data.prompt_id,
+            nodeId: data.node_id,
+            classType: data.node_type,
+            message: data.exception_message
+          })
+        : ServerEvent.cases.ExecutionError.make({
+            promptId: data.prompt_id,
+            nodeId: data.node_id,
+            classType: data.node_type,
+            exceptionType: data.exception_type,
+            message: data.exception_message
+          })
+  ),
+  execution_interrupted: message(
+    Schema.Struct({ prompt_id: PromptId, node_id: NullAsMissing(Schema.String) }),
+    (data) => ServerEvent.cases.ExecutionInterrupted.make({ promptId: data.prompt_id, nodeId: data.node_id })
+  ),
+  logs: message(RawLogEntries, (data) => ServerEvent.cases.Logs.make({ entries: data.entries })),
+  feature_flags: message(RawServerFeatures, (features) => ServerEvent.cases.FeatureFlags.make({ features })),
+  "assets.seed.started": message(Schema.Struct(seedStarted), (data) => ServerEvent.cases.AssetsSeedStarted.make(data)),
+  "assets.seed.progress": message(Schema.Struct(seedProgress), (data) =>
+    ServerEvent.cases.AssetsSeedProgress.make(data)
+  ),
+  "assets.seed.fast_complete": message(Schema.Struct(seedFastComplete), (data) =>
+    ServerEvent.cases.AssetsSeedFastComplete.make(data)
+  ),
+  "assets.seed.enrich_complete": message(Schema.Struct(seedEnrichComplete), (data) =>
+    ServerEvent.cases.AssetsSeedEnrichComplete.make(data)
+  ),
+  "assets.seed.completed": message(
+    Schema.Struct({
+      phase: ServerEvent.cases.AssetsSeedCompleted.fields.phase,
+      total: Schema.Finite,
+      created: Schema.Finite,
+      enriched: Schema.Finite,
+      skipped: Schema.Finite,
+      elapsed: Schema.Finite
+    }),
+    ({ elapsed, ...data }) => ServerEvent.cases.AssetsSeedCompleted.make({ ...data, elapsedSeconds: elapsed })
+  ),
+  "assets.seed.cancelled": message(Schema.Struct(seedCancelled), (data) =>
+    ServerEvent.cases.AssetsSeedCancelled.make(data)
+  ),
+  "assets.seed.paused": message(Schema.Struct({}), () => ServerEvent.cases.AssetsSeedPaused.make({})),
+  "assets.seed.resumed": message(Schema.Struct({}), () => ServerEvent.cases.AssetsSeedResumed.make({})),
+  "assets.seed.error": message(Schema.Struct(seedError), (data) => ServerEvent.cases.AssetsSeedError.make(data)),
+  asset_export: message(
+    Schema.Struct({
+      task_id: Schema.String,
+      status: ServerEvent.cases.AssetExport.fields.status,
+      progress: Schema.Finite,
+      assets_total: Schema.Finite,
+      assets_attempted: Schema.Finite,
+      assets_failed: Schema.Finite,
+      bytes_total: Schema.Finite,
+      bytes_processed: Schema.Finite,
+      export_name: NullAsMissing(Schema.String),
+      error: NullAsMissing(Schema.String),
+      used_job_time_fallback: NullAsMissing(Schema.Boolean)
+    }),
+    (data) =>
+      ServerEvent.cases.AssetExport.make({
+        taskId: data.task_id,
+        status: data.status,
+        progress: data.progress,
+        assetsTotal: data.assets_total,
+        assetsAttempted: data.assets_attempted,
+        assetsFailed: data.assets_failed,
+        bytesTotal: data.bytes_total,
+        bytesProcessed: data.bytes_processed,
+        exportName: data.export_name,
+        error: data.error,
+        usedJobTimeFallback: data.used_job_time_fallback ?? false
+      })
+  ),
+  agent_status: message(
+    Schema.Struct({
+      state: Schema.String,
+      reason: NullAsMissing(Schema.String),
+      frontend_outdated: NullAsMissing(Schema.Boolean)
+    }),
+    (data) =>
+      ServerEvent.cases.AgentStatus.make({
+        state: data.state,
+        reason: data.reason,
+        frontendOutdated: data.frontend_outdated ?? false
+      })
+  ),
+  "chat.waiting": message(
+    Schema.Struct({
+      prompt_id: PromptId,
+      request_id: Schema.String,
+      node_id: Schema.String,
+      input_node_id: Schema.String,
+      generator_node_id: Schema.String,
+      filename: Schema.String,
+      history: Schema.Array(RawChatMessage),
+      assets_enabled: Schema.Boolean
+    }),
+    (data) =>
+      ServerEvent.cases.ChatWaiting.make({
+        promptId: data.prompt_id,
+        requestId: data.request_id,
+        nodeId: data.node_id,
+        inputNodeId: data.input_node_id,
+        generatorNodeId: data.generator_node_id,
+        filename: data.filename,
+        history: Array.map(data.history, (entry) => chatMessage(entry)),
+        assetsEnabled: data.assets_enabled
+      })
+  ),
+  "chat.input_closed": message(
+    Schema.Struct({ prompt_id: PromptId, request_id: Schema.String, node_id: Schema.String }),
+    (data) =>
+      ServerEvent.cases.ChatInputClosed.make({
+        promptId: data.prompt_id,
+        requestId: data.request_id,
+        nodeId: data.node_id
+      })
+  ),
+  "chat.output": message(
+    Schema.Struct({ ...RawChatMessage.fields, prompt_id: PromptId, node_id: Schema.String }),
+    (data) =>
+      ServerEvent.cases.ChatOutput.make({
+        promptId: data.prompt_id,
+        nodeId: data.node_id,
+        message: chatMessage(data)
+      })
+  )
+}
 
-const decodeKnown = Schema.decodeUnknownOption(TextFrame)
-
-// The types `TextFrame` reads: a message of one of them that it cannot read
-// is not an `Other`.
-const known = [
-  "status",
-  "execution_start",
-  "execution_cached",
-  "executing",
-  "progress",
-  "progress_state",
-  "executed",
-  "execution_success",
-  "execution_error",
-  "execution_interrupted",
-  "logs",
-  "feature_flags",
-  "assets.seed.started",
-  "assets.seed.progress",
-  "assets.seed.fast_complete",
-  "assets.seed.enrich_complete",
-  "assets.seed.completed",
-  "assets.seed.cancelled",
-  "assets.seed.paused",
-  "assets.seed.resumed",
-  "assets.seed.error",
-  "asset_export",
-  "agent_status",
-  "chat.waiting",
-  "chat.input_closed",
-  "chat.output"
-]
-
-const decodeMessage = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ type: Schema.String, data: Schema.optionalKey(Schema.Unknown) }))
+const decodeMessage = Schema.decodeOption(
+  fromPythonJson(Schema.Struct({ type: Schema.String, data: Schema.optionalKey(Schema.Unknown) }))
 )
 
 const decodeText = (frame: string): Option.Option<ServerEvent> =>
-  Option.orElse(decodeKnown(frame), () =>
-    Option.map(
-      Option.filter(decodeMessage(frame), ({ type }) => !Array.contains(known, type)),
-      ({ data, type }) => ServerEvent.cases.Other.make({ type, data: data ?? null })
-    )
+  Option.flatMap(decodeMessage(frame), ({ data, type }) =>
+    Option.match(Record.get(messages, type), {
+      onNone: () => Option.some(ServerEvent.cases.Other.make({ type, data: data ?? null })),
+      onSome: (read) => read(data)
+    })
   )
 
 const decodeMetadata = Schema.decodeOption(

@@ -1531,7 +1531,8 @@ const fakeLayer = (options: Options) =>
                 node_id: node,
                 node_type: classTypeOf(workflow, node),
                 executed: yield* Ref.get(ran),
-                exception_message: outcome.message,
+                // ComfyUI's tips would follow the line break.
+                exception_message: `${outcome.message}\n`,
                 exception_type: outcome.exceptionType,
                 traceback: outcome.traceback ?? [],
                 current_inputs: currentInputs(workflow, node),
@@ -1580,7 +1581,7 @@ const fakeLayer = (options: Options) =>
           const err: StoredError = {
             node_id: "3",
             node_type: "KSampler",
-            exception_message: "CUDA out of memory",
+            exception_message: "CUDA out of memory\n",
             exception_type: "torch.OutOfMemoryError",
             traceback: ["  File ...\n"],
             current_inputs: {},

@@ -254,6 +254,12 @@ How the handlers do it:
   outputs left out, and a rejection's own `extraInfo`), jobs, and the data of custom nodes' messages
   (`Other`), so server paths stay off the wire while error types, messages, details and input names
   remain.
+- An answer that breaks off is `ComfyUnreachable`, as one that never came: ComfyUI may have done
+  what was asked, so a check is let go, and a lost `POST /api/prompt` looks its prompt up.
+  `InvalidAnswer` is for an answer that came whole and is not JSON, or has another shape.
+- ComfyUI's answers, messages and saved prompts are read with `internal/pythonJson.ts`: Python writes
+  `NaN` and the infinities, which `JSON.parse` refuses, and one node's number must not make the
+  whole history unreadable. They are read as `null`.
 - A validation report is read part by part (`internal/wire.ts`), not with one schema: a custom
   node may write any `extra_info`, or an issue missing a field, and refusing the whole answer as
   an `InvalidAnswer` would hide which node failed. A field that cannot be read is `""` or left

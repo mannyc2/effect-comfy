@@ -56,6 +56,7 @@ import {
 import { PromptValidationError } from "../ComfyError.ts"
 import type { ObjectInfo } from "../workflow/NodeSpec.ts"
 import { pathPart } from "./http.ts"
+import { ExceptionMessage } from "./exceptionMessage.ts"
 import { NullAsMissing } from "./nullAsMissing.ts"
 import { typedField } from "./typedField.ts"
 
@@ -316,7 +317,7 @@ const RawExecutionError = Schema.Struct({
   node_id: NullAsMissing(Schema.String),
   node_type: NullAsMissing(Schema.String),
   exception_type: Schema.optional(Schema.String),
-  exception_message: Schema.optional(Schema.String)
+  exception_message: Schema.optional(ExceptionMessage)
 })
 
 const decodeExecutionError = Schema.decodeUnknownOption(RawExecutionError)
@@ -369,7 +370,7 @@ const RawJobError = Schema.Struct({
   node_id: Schema.String,
   node_type: Schema.String,
   exception_type: Schema.String,
-  exception_message: Schema.String,
+  exception_message: ExceptionMessage,
   traceback: NullAsMissing(Schema.Array(Schema.String))
 })
 
@@ -396,7 +397,8 @@ const rawJobFields = {
   create_time: NullAsMissing(Schema.Finite),
   execution_start_time: NullAsMissing(Schema.Finite),
   execution_end_time: NullAsMissing(Schema.Finite),
-  workflow_id: NullAsMissing(Schema.String),
+  // Whatever the workflow has as its `id`.
+  workflow_id: typedField(Schema.String),
   outputs_count: NullAsMissing(Schema.Int),
   previewable_outputs_count: NullAsMissing(Schema.Int),
   preview_output: NullAsMissing(RawJobPreviewOutput),
