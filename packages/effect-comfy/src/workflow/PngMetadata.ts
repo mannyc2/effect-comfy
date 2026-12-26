@@ -19,8 +19,9 @@
  *
  * @since 0.0.0
  */
-import { Array, Bytes, Effect, Option, Predicate, Record, Ref, Result, Schema, String, Struct } from "effect"
+import { Array, Bytes, Effect, Option, Predicate, Record, Ref, Result, Schema, Struct } from "effect"
 import { escapeMatches } from "../internal/invisible.ts"
+import { fromPythonJson } from "../internal/pythonJson.ts"
 import * as Png from "../internal/png.ts"
 import { ApiWorkflow } from "./ApiWorkflow.ts"
 import type { EditorWorkflow } from "./EditorWorkflow.ts"
@@ -231,22 +232,7 @@ export const text = Effect.fnUntraced(function* (
   })
 })
 
-const decodeWorkflow = Schema.decodeUnknownEffect(Schema.fromJsonString(ApiWorkflow))
-
-// What Python's `json.dumps` writes for the floats that JSON has no word for.
-const floatWords = ["NaN", "Infinity", "-Infinity"]
-
-// JSON with `null` for each of them that is not part of a string.
-const withoutFloatWords = (json: string): string => {
-  let isInString = false
-  return Array.join(
-    Array.map(String.split(json, /(\\[^]|"|NaN|-?Infinity)/), (part) => {
-      isInString = part === '"' ? !isInString : isInString
-      return !isInString && Array.contains(floatWords, part) ? "null" : part
-    }),
-    ""
-  )
-}
+const decodeWorkflow = Schema.decodeUnknownEffect(fromPythonJson(ApiWorkflow))
 
 // What a node's `IS_CHANGED` gave, which ComfyUI adds to the node as it runs it.
 // It is often `NaN`, for a node that has to run each time. A prompt that comes
@@ -290,7 +276,7 @@ export const workflow = Effect.fnUntraced(function* (bytes: Uint8Array): Effect.
         : "This PNG holds no workflow. ComfyUI's SaveImage stores one unless metadata is turned off."
     })
   }
-  return yield* decodeWorkflow(withoutFloatWords(prompt.value)).pipe(
+  return yield* decodeWorkflow(prompt.value).pipe(
     Effect.mapBoth({
       onFailure: (error) => new InvalidPng({ message: `The PNG's workflow is not valid JSON: ${error.message}` }),
       onSuccess: (read) => withoutIsChanged(read)

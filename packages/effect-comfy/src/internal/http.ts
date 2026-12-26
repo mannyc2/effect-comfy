@@ -4,17 +4,19 @@
  * that is down from one that answered with an error. No message names the
  * server's address, so a host can pass them on.
  */
-import { Context, Effect, Layer, Match, Option, Predicate, type Schema, Stream, String } from "effect"
+import { Context, Effect, Layer, Match, Option, Schema, Stream, String } from "effect"
 import {
+  Headers,
   HttpBody,
   HttpClient,
   type HttpClientError,
   HttpClientRequest,
-  HttpClientResponse,
+  type HttpClientResponse,
   UrlParams
 } from "effect/http"
 import { ComfyConnection } from "../ComfyConnection.ts"
 import { ComfyRequestError, ComfyUnreachable, ErrorStatus, InvalidAnswer, isTransient } from "../ComfyError.ts"
+import { PythonJson } from "./pythonJson.ts"
 
 // A URL drops these parts of its path and moves up for `..`, percent-encoded
 // or not, so `/object_info/..` would ask for `/`.
@@ -84,23 +86,21 @@ export const invalidAnswer = (status: number, problem: string): ComfyRequestErro
 /**
  * A failed request as a `ComfyRequestError`. The messages are written here
  * rather than taken from the `HttpClientError`, whose messages hold the URL.
- * A request this client could not encode or address is a bug, so a defect.
+ * An answer that breaks off is one that never came: the caller may ask again,
+ * or look at what became of what it asked for. A request this client could not
+ * encode or address is a bug, so a defect.
  */
 export const requestError = (error: HttpClientError.HttpClientError): Effect.Effect<never, ComfyRequestError> =>
   Match.valueTags(error.reason, {
     TransportError: () => Effect.fail(unreachable()),
+    // Effect's reason for a body that could not be read to its end. What the
+    // body says is read by `decodeJson`, which has failures of its own.
+    DecodeError: () => Effect.fail(unreachable()),
     StatusCodeError: ({ response }) => Effect.flatMap(failedAnswer(response), (failed) => Effect.fail(failed.error)),
-    DecodeError: ({ response, description }) =>
-      Effect.fail(invalidAnswer(response.status, description ?? "it was cut short")),
-    EmptyBodyError: ({ response, description }) =>
-      Effect.fail(invalidAnswer(response.status, description ?? "it was empty")),
+    EmptyBodyError: ({ response }) => Effect.fail(invalidAnswer(response.status, "it is empty")),
     EncodeError: () => Effect.die(error),
     InvalidUrlError: () => Effect.die(error)
   })
-
-/** The request may have reached ComfyUI before the connection failed. */
-export const isOutcomeUnknown = (error: HttpClientError.HttpClientError): boolean =>
-  Predicate.isTagged(error.reason, "TransportError")
 
 /** ComfyUI answered 404. */
 export const isNotFound = (error: ComfyRequestError): boolean => error.status === 404
@@ -115,17 +115,30 @@ export { isTransient }
 export const drain = (response: HttpClientResponse.HttpClientResponse): Effect.Effect<void> =>
   Effect.ignore(Stream.runDrain(response.stream))
 
-/** Reads a JSON body; a body of another shape is an `InvalidAnswer`. */
-export const decodeJson = <S extends Schema.Codec<unknown, unknown>>(
+const parseJson = Schema.decodeEffect(PythonJson)
+
+// What came in place of JSON, by the kind of file it says it is: a proxy's
+// sign-in page is `text/html`. Its text is left out, as it can name ComfyUI's
+// address.
+const notJson = (response: HttpClientResponse.HttpClientResponse): string =>
+  Option.match(Headers.get(response.headers, "content-type"), {
+    onNone: () => "it is not JSON",
+    onSome: (type) => `it is not JSON, and its content-type is ${type}`
+  })
+
+/** Reads a JSON body. One that is not JSON, or has another shape, is an `InvalidAnswer`. */
+export const decodeJson = Effect.fnUntraced(function* <S extends Schema.Codec<unknown, unknown>>(
   response: HttpClientResponse.HttpClientResponse,
   schema: S
-): Effect.Effect<S["Type"], ComfyRequestError> =>
-  HttpClientResponse.schemaBodyJson(schema)(response).pipe(
-    Effect.catchTags({
-      SchemaError: (error) => Effect.fail(invalidAnswer(response.status, error.message)),
-      HttpClientError: (error) => requestError(error)
-    })
-  )
+): Effect.fn.Return<S["Type"], ComfyRequestError> {
+  const unreadable = (problem: string) => invalidAnswer(response.status, problem)
+  const text = yield* Effect.catchTag(response.text, "HttpClientError", (error) => requestError(error))
+  if (text === "") {
+    return yield* unreadable("it is empty")
+  }
+  const json = yield* Effect.mapError(parseJson(text), () => unreadable(notJson(response)))
+  return yield* Effect.mapError(Schema.decodeUnknownEffect(schema)(json), (error) => unreadable(error.message))
+})
 
 /** Replaces a failed request with the error its status stands for. */
 export const errorByStatus = <E>(

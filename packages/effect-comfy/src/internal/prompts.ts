@@ -92,16 +92,7 @@ import {
 import type { ApiWorkflow } from "../workflow/ApiWorkflow.ts"
 import { type Followed, finish, isLast, react, Reaction, type Step } from "./follow.ts"
 import { makeGate } from "./gate.ts"
-import {
-  ComfyHttp,
-  decodeJson,
-  errorByStatus,
-  isOutcomeUnknown,
-  isTransient,
-  pathPart,
-  requestError,
-  unreachable
-} from "./http.ts"
+import { ComfyHttp, decodeJson, errorByStatus, isTransient, pathPart, requestError, unreachable } from "./http.ts"
 import { ifRunning } from "./ifRunning.ts"
 import { PreviewStore } from "./previews.ts"
 import { secureRandom } from "./random.ts"
@@ -306,32 +297,30 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
     const lookUp = (promptId: PromptId, earlier?: number) =>
       Effect.map(locate(promptId, earlier), (found) => Option.map(found, (place) => entryOf(place)))
 
-    const post = Effect.fnUntraced(function* (body: {
-      readonly prompt: ApiWorkflow
-      readonly front: boolean | undefined
-      readonly prompt_id: PromptId
-      readonly client_id: string
-      readonly partial_execution_targets: ReadonlyArray<string> | undefined
-      readonly number: number | undefined
-      readonly extra_data: Readonly<Record<string, unknown>> | undefined
-      readonly workflow_metadata: Readonly<Record<string, string>> | undefined
-    }) {
-      const keepTracebacks = yield* KeepTracebacks
-      const response = yield* raw.post("/api/prompt", { body: HttpBody.jsonUnsafe(body) })
-      return yield* HttpClientResponse.matchStatus(response, {
-        400: (rejected) =>
-          Effect.flatMap(decodeJson(rejected, Wire.PromptRejected), (rejection) =>
-            Effect.fail(Wire.toRejection(rejection, keepTracebacks))
-          ),
-        orElse: (answer) =>
-          Effect.flatMap(HttpClientResponse.filterStatusOk(answer), (accepted) =>
-            Effect.map(decodeJson(accepted, Wire.PromptAccepted), (read) => Wire.toQueued(read, keepTracebacks))
-          )
-      })
-    })
+    const post = Effect.fnUntraced(
+      function* (body: {
+        readonly prompt: ApiWorkflow
+        readonly front: boolean | undefined
+        readonly prompt_id: PromptId
+        readonly client_id: string
+        readonly partial_execution_targets: ReadonlyArray<string> | undefined
+        readonly number: number | undefined
+        readonly extra_data: Readonly<Record<string, unknown>> | undefined
+        readonly workflow_metadata: Readonly<Record<string, string>> | undefined
+      }) {
+        const keepTracebacks = yield* KeepTracebacks
+        const response = yield* raw.post("/api/prompt", { body: HttpBody.jsonUnsafe(body) })
+        if (response.status === 400) {
+          return yield* Wire.toRejection(yield* decodeJson(response, Wire.PromptRejected), keepTracebacks)
+        }
+        const accepted = yield* HttpClientResponse.filterStatusOk(response)
+        return Wire.toQueued(yield* decodeJson(accepted, Wire.PromptAccepted), keepTracebacks)
+      },
+      Effect.catchTag("HttpClientError", (error) => requestError(error))
+    )
 
     const queueAs = Effect.fnUntraced(function* (promptId: PromptId, queueing: Queueing, earlier?: number) {
-      const body = {
+      const queue = post({
         prompt: queueing.workflow,
         front: queueing.front,
         prompt_id: promptId,
@@ -341,19 +330,15 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
         number: queueing.queueNumber,
         extra_data: queueing.extraData,
         workflow_metadata: queueing.workflowMetadata
-      }
-      // A ComfyUI that ended with the prompt knows nothing of it, and one that is
-      // started in its place would be given it a second time.
-      const retry = ifRunning(
-        Effect.flatMap(lookUp(promptId, earlier), (found) =>
-          Option.isSome(found)
-            ? Effect.succeed(found.value)
-            : post(body).pipe(Effect.catchTag("HttpClientError", (error) => requestError(error)))
-        )
-      )
-      return yield* post(body).pipe(
-        Effect.catchTag("HttpClientError", (error) => (isOutcomeUnknown(error) ? retry : requestError(error)))
-      )
+      })
+      // Without the whole answer, ComfyUI may have queued it or not. A ComfyUI that
+      // ended with the prompt knows nothing of it, and one that is started in its
+      // place would be given it a second time.
+      const findOrQueue = Effect.gen(function* () {
+        const found = yield* lookUp(promptId, earlier)
+        return Option.isSome(found) ? found.value : yield* queue
+      })
+      return yield* Effect.catchReason(queue, "ComfyRequestError", "ComfyUnreachable", () => ifRunning(findOrQueue))
     })
 
     const newPromptId = Effect.map(random.uuidV4(), (uuid) => PromptId.make(uuid))

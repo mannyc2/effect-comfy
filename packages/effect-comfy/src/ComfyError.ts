@@ -23,7 +23,7 @@ import { type Choice, InputSpec, inputSlot } from "./workflow/NodeSpec.ts"
 
 /**
  * Nothing answered at ComfyUI's address, or the connection dropped before the
- * answer came, so ComfyUI may or may not have done what was asked. Through a
+ * whole answer came, so ComfyUI may or may not have done what was asked. Through a
  * `ComfyHost`, the host could not be reached either. The message names no
  * address, so a host can pass it on to its callers.
  *
