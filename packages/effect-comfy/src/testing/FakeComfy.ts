@@ -64,6 +64,11 @@
  * Only a node's `class_type` counts: the same words in an input, a title or a
  * file name change nothing.
  *
+ * A workflow that succeeded is cached: sent again, it runs no node, until
+ * `POST /free` asks for `free_memory`. The times of a prompt are made up, so
+ * that a test can compare them: it runs from start to end at one moment in
+ * November 2025, and so takes 0 ms by its history and its job.
+ *
  * `POST /prompt` first replaces the nodes of each class the fake lacks and has
  * a replacement for (`nodeReplacements`), as ComfyUI does. Then, unless it
  * rejects the prompt otherwise (`BadNode`, or a `Reject` from
@@ -205,6 +210,7 @@ import {
   Url,
   UrlParams
 } from "effect/http"
+import { Reactivity } from "effect/reactivity"
 import { Socket } from "effect/socket"
 import * as ComfyClient from "../ComfyClient.ts"
 import * as ComfyConnection from "../ComfyConnection.ts"
@@ -770,6 +776,9 @@ interface HistoryRecord {
   readonly meta: Record<string, unknown>
 }
 
+// A `POST /free` body.
+const Freeing = Schema.Struct({ free_memory: Schema.optional(Schema.Boolean) })
+
 // A `POST /queue` or `POST /history` body: ids to delete, or everything.
 const Deletion = Schema.Struct({
   delete: Schema.optional(Schema.Array(Schema.String)),
@@ -1048,6 +1057,8 @@ interface State {
   readonly folders: Ref.Ref<HashSet.HashSet<string>>
   /** Each prompt that succeeded, as JSON, whose outputs ComfyUI would have cached. */
   readonly succeeded: Ref.Ref<HashSet.HashSet<string>>
+  /** Whether `POST /free` asked for an empty cache, which the next prompt starts with. */
+  readonly freed: Ref.Ref<boolean>
   /** The paths of the files uploads wrote, in the order first written. */
   readonly uploaded: Ref.Ref<ReadonlyArray<string>>
   /** The workflow of each prompt queued, in order. */
@@ -1296,6 +1307,7 @@ const fakeLayer = (options: Options) =>
         images,
         folders: yield* Ref.make(HashSet.empty<string>()),
         succeeded: yield* Ref.make(HashSet.empty<string>()),
+        freed: yield* Ref.make(false),
         uploaded,
         queued: yield* Ref.make<ReadonlyArray<ApiWorkflow.ApiWorkflow>>([]),
         logs: yield* Ref.make<ReadonlyArray<LogWrite>>([]),
@@ -1561,6 +1573,9 @@ const fakeLayer = (options: Options) =>
         // A prompt that ran before is cached whole: ComfyUI runs nothing and
         // sends the outputs it kept.
         const key = toJson(job.prompt)
+        if (yield* Ref.getAndSet(state.freed, false)) {
+          yield* Ref.set(state.succeeded, HashSet.empty())
+        }
         if (HashSet.has(yield* Ref.get(state.succeeded), key)) {
           const nodes = Option.match(decodeObject(job.prompt), { onNone: () => [], onSome: (all) => Record.keys(all) })
           yield* record("execution_cached", { nodes, prompt_id: promptId, timestamp })
@@ -2993,7 +3008,16 @@ const TwiceRoutes = Layer.mergeAll(
       return empty()
     })
   ),
-  HttpRouter.add("POST", "/free", Effect.as(recordPost("/free", Schema.Unknown), empty())),
+  HttpRouter.add(
+    "POST",
+    "/free",
+    Effect.gen(function* () {
+      const state = yield* FakeState
+      const body = yield* recordPost("/free", Freeing)
+      yield* Ref.update(state.freed, (isAsked) => isAsked || body.free_memory === true)
+      return empty()
+    })
+  ),
   HttpRouter.add(
     "POST",
     "/history",
@@ -3408,7 +3432,7 @@ const losing = Effect.fnUntraced(function* (client: HttpClient.HttpClient) {
 const FaultyHttpClient = Layer.effect(
   HttpClient.HttpClient,
   Effect.flatMap(HttpClient.HttpClient, (client) => losing(client))
-).pipe(Layer.provide(Layer.fresh(FetchHttpClient.layer)))
+).pipe(Layer.provide(FetchHttpClient.layer))
 
 const baseUrl = Effect.gen(function* () {
   const server = yield* HttpServer.HttpServer
@@ -3425,7 +3449,7 @@ const baseUrl = Effect.gen(function* () {
 // a test that moves a TestClock past `probeAfter` would also pass the probe's
 // timeout before the fake could answer, and reconnect for nothing.
 const Connection = Layer.unwrap(
-  Effect.map(baseUrl, (url) => ComfyConnection.layer({ baseUrl: url, probeAfter: false }))
+  Effect.map(baseUrl, (url) => ComfyConnection.layerWithoutReactivity({ baseUrl: url, probeAfter: false }))
 ).pipe(Layer.provide(FaultyHttpClient))
 
 // The address of the fake that runs in memory. No request leaves for it:
@@ -3451,7 +3475,7 @@ const MemoryHttpClient = Layer.effect(
       )
     )
   })
-).pipe(Layer.provide(Layer.fresh(FetchHttpClient.layer)))
+).pipe(Layer.provide(FetchHttpClient.layer))
 
 // The connection's `WebSocketConstructor` when the fake runs in memory: each
 // socket it makes is one end of a pair, whose other end the fake serves as
@@ -3490,14 +3514,24 @@ const MemorySockets = Layer.effect(
 )
 
 // Not probing a silent socket either, for the reason `Connection` gives.
-const MemoryConnection = ComfyConnection.layer({ baseUrl: memoryUrl, probeAfter: false }).pipe(
+const MemoryConnection = ComfyConnection.layerWithoutReactivity({ baseUrl: memoryUrl, probeAfter: false }).pipe(
   Layer.provide(Layer.mergeAll(MemoryHttpClient, MemorySockets))
 )
+
+// Effect builds a layer once in a program, however many others it is a part
+// of, so two fakes would share their routes and their connection. Each is
+// built apart from every other, and is one fake wherever it is used. Its
+// connection still refreshes the queries of the program, whose `Reactivity`
+// is Effect's own.
+const apart = <A, E, R>(fake: Layer.Layer<A, E, R>) =>
+  Layer.suspend(() => Layer.fresh(fake)).pipe(Layer.provide(Reactivity.layer))
 
 /**
  * The fake ComfyUI and the host, as `layer` serves them, answering as
  * `options` say: with other node classes, model folders, system stats or
- * feature flags, and with `onPrompt` deciding what each prompt does.
+ * feature flags, and with `onPrompt` deciding what each prompt does. Two of
+ * them in one program need a server each, as from
+ * `Layer.fresh(NodeHttpServer.layerTest)`.
  *
  * **Example** (A prompt that runs out of memory)
  *
@@ -3538,13 +3572,15 @@ const MemoryConnection = ComfyConnection.layer({ baseUrl: memoryUrl, probeAfter:
 export const layerWith = (
   options: Options
 ): Layer.Layer<Fake | ComfyConnection.ComfyConnection, never, HttpServer.HttpServer> =>
-  HttpRouter.serve(Layer.mergeAll(Routes, ComfyHost.layer({ token })), {
-    disableListenLog: true,
-    disableLogger: true
-  }).pipe(
-    Layer.provideMerge(Connection),
-    Layer.provideMerge(fakeLayer(options)),
-    Layer.provide(Socket.layerWebSocketConstructorGlobal)
+  apart(
+    HttpRouter.serve(Layer.mergeAll(Routes, ComfyHost.layer({ token })), {
+      disableListenLog: true,
+      disableLogger: true
+    }).pipe(
+      Layer.provideMerge(Connection),
+      Layer.provideMerge(fakeLayer(options)),
+      Layer.provide(Socket.layerWebSocketConstructorGlobal)
+    )
   )
 
 /**
@@ -3620,7 +3656,9 @@ export const layer: Layer.Layer<Fake | ComfyConnection.ComfyConnection, never, H
 export const layerClientWith = (
   options: Options
 ): Layer.Layer<Fake | ComfyConnection.ComfyConnection | ComfyClient.ComfyClient> =>
-  ComfyClient.layerFromConnection.pipe(Layer.provideMerge(MemoryConnection), Layer.provideMerge(fakeLayer(options)))
+  apart(
+    ComfyClient.layerFromConnection.pipe(Layer.provideMerge(MemoryConnection), Layer.provideMerge(fakeLayer(options)))
+  )
 
 /**
  * A `ComfyClient` of the fake ComfyUI as `layer` serves it, with no server:

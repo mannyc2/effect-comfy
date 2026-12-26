@@ -288,24 +288,20 @@ export const layer = (options: Options): Layer.Layer<ComfyClient | DryRun> =>
         })
       ).pipe(
         // The recording client, over the fake's own: of two clients, the
-        // layer `provideMerge` is piped into keeps its own. Fresh, so that
-        // neither shares what it builds with a client or a recorder of the
-        // program's own, as layers built from the same ones would.
+        // layer `provideMerge` is piped into keeps its own.
         Layer.provide(
-          Layer.fresh(
-            Cassette.layerRecord.pipe(
-              Layer.provideMerge(
-                FakeComfy.layerClientWith({
-                  objectInfo: options.objectInfo,
-                  models: options.models ?? {},
-                  modelMetadata: options.modelMetadata ?? {},
-                  systemStats: options.systemStats,
-                  features: options.features,
-                  nodeReplacements: wireReplacements(options.nodeReplacements ?? {}),
-                  files: offeredFiles(NodeSpec.fromObjectInfo(options.objectInfo)),
-                  onPrompt
-                })
-              )
+          Cassette.layerRecord.pipe(
+            Layer.provideMerge(
+              FakeComfy.layerClientWith({
+                objectInfo: options.objectInfo,
+                models: options.models ?? {},
+                modelMetadata: options.modelMetadata ?? {},
+                systemStats: options.systemStats,
+                features: options.features,
+                nodeReplacements: wireReplacements(options.nodeReplacements ?? {}),
+                files: offeredFiles(NodeSpec.fromObjectInfo(options.objectInfo)),
+                onPrompt
+              })
             )
           )
         )
@@ -318,7 +314,8 @@ export const layer = (options: Options): Layer.Layer<ComfyClient | DryRun> =>
  * server's node classes, model folders, system stats, feature flags and node
  * replacements once, as it is built, and calls it no more. It has no model
  * metadata, which a server gives one file at a time: `GetModelMetadata`
- * answers as for files that hold none.
+ * answers as for files that hold none. Each use of this layer is a dry run of
+ * its own, so take the client and its `DryRun` from one.
  *
  * **Example** (A dry run of a ComfyUI, here the fake one)
  *
@@ -339,24 +336,28 @@ export const layer = (options: Options): Layer.Layer<ComfyClient | DryRun> =>
  * @since 0.0.4
  * @category layers
  */
-export const layerFromClient: Layer.Layer<ComfyClient | DryRun, ComfyRequestError, ComfyClient> = Layer.unwrap(
-  Effect.gen(function* () {
-    const comfy = yield* ComfyClient
-    const objectInfo = yield* comfy("GetObjectInfo", {})
-    const folders = yield* comfy("ListModelFolders")
-    const models = yield* Effect.forEach(
-      folders,
-      (folder) => Effect.map(comfy("ListModels", { folder }), (files) => [folder, files] as const),
-      { concurrency: 4 }
+export const layerFromClient: Layer.Layer<ComfyClient | DryRun, ComfyRequestError, ComfyClient> =
+  // Fresh, or a dry run of a second server would answer as the first one.
+  Layer.fresh(
+    Layer.unwrap(
+      Effect.gen(function* () {
+        const comfy = yield* ComfyClient
+        const objectInfo = yield* comfy("GetObjectInfo", {})
+        const folders = yield* comfy("ListModelFolders")
+        const models = yield* Effect.forEach(
+          folders,
+          (folder) => Effect.map(comfy("ListModels", { folder }), (files) => [folder, files] as const),
+          { concurrency: 4 }
+        )
+        const systemStats = yield* comfy("GetSystemStats")
+        // A server older than `GET /features` has none to show.
+        const features = yield* Effect.catchIf(
+          comfy("GetFeatures"),
+          (error) => ComfyHttp.isNotFound(error),
+          () => Effect.succeed<ComfySchema.ServerFeatures>({})
+        )
+        const nodeReplacements = yield* comfy("GetNodeReplacements")
+        return layer({ objectInfo, models: Record.fromEntries(models), systemStats, features, nodeReplacements })
+      })
     )
-    const systemStats = yield* comfy("GetSystemStats")
-    // A server older than `GET /features` has none to show.
-    const features = yield* Effect.catchIf(
-      comfy("GetFeatures"),
-      (error) => ComfyHttp.isNotFound(error),
-      () => Effect.succeed<ComfySchema.ServerFeatures>({})
-    )
-    const nodeReplacements = yield* comfy("GetNodeReplacements")
-    return layer({ objectInfo, models: Record.fromEntries(models), systemStats, features, nodeReplacements })
-  })
-)
+  )
