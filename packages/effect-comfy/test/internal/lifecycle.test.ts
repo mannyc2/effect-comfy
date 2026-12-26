@@ -3,10 +3,11 @@
  * hand that answer at once, so the test clock alone decides when each runs.
  */
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Clock, Duration, Effect, Exit, Fiber, Option, Ref, Result, Schema, Stream } from "effect"
+import { Array, Clock, Duration, Effect, Exit, Fiber, Option, Ref, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { ComfyConnection, ComfyError, ComfySchema } from "../../src/index.ts"
 import { readySettings, untilEmpty, untilReady } from "../../src/internal/lifecycle.ts"
+import { defectOf } from "../defects.ts"
 
 class Failed extends Schema.TaggedError<Failed, { readonly brand: unique symbol }>()("Failed", {}) {}
 
@@ -126,8 +127,7 @@ describe("readySettings", () => {
         ["timeout", Number.POSITIVE_INFINITY],
         ["interval", -1]
       ] as const) {
-        const exit = yield* Effect.exit(readySettings({ [option]: value }))
-        const defect = Result.getOrUndefined(Exit.findDefect(exit))
+        const defect = yield* defectOf(readySettings({ [option]: value }))
         assert.instanceOf(defect, ComfyConnection.InvalidOption)
         assert.strictEqual(defect.option, option)
       }

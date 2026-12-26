@@ -1,20 +1,6 @@
 import { NodeSocket } from "@effect/platform-node"
 import { assert, describe, it } from "@effect/vitest"
-import {
-  Array,
-  Cause,
-  Context,
-  Duration,
-  Effect,
-  Exit,
-  Fiber,
-  Layer,
-  Option,
-  Predicate,
-  Schedule,
-  type Scope,
-  String
-} from "effect"
+import { Array, Context, Duration, Effect, Fiber, Layer, Option, Predicate, Schedule, type Scope, String } from "effect"
 import type { HttpClient } from "effect/http"
 import { TestClock } from "effect/testing"
 import { ComfyConnection, ComfyError } from "../../src/index.ts"
@@ -22,6 +8,7 @@ import { ifRunning } from "../../src/internal/ifRunning.ts"
 import { LocalComfy, LocalError } from "../../src/local/index.ts"
 import { loading } from "../../src/local/internal/addOn.ts"
 import * as FakeMachine from "./FakeMachine.ts"
+import { defectOf } from "../defects.ts"
 
 const image = LocalComfy.docker({ image: "comfyui" })
 
@@ -279,8 +266,8 @@ describe("LocalComfy.start", () => {
     on({}, () =>
       Effect.gen(function* () {
         for (const time of [0, Duration.infinity]) {
-          const exit = yield* Effect.exit(LocalComfy.start(LocalComfy.docker({ image: "comfyui", stopAfter: time })))
-          assert.isTrue(Exit.isFailure(exit) && Predicate.isTagged(Cause.squash(exit.cause), "InvalidOption"))
+          const defect = yield* defectOf(LocalComfy.start(LocalComfy.docker({ image: "comfyui", stopAfter: time })))
+          assert.isTrue(Predicate.isTagged(defect, "InvalidOption"))
         }
       })
     )

@@ -15,11 +15,8 @@ interface EligibilityFilter {
 const hasAllTags = (backendTags: ReadonlyArray<BackendTag>, required: ReadonlyArray<string>): boolean =>
   Array.every(required, (tag) => Array.some(backendTags, (present) => present === tag))
 
-/** Numeric preference rank for a backend's current health & circuit state (lower is healthier). */
+/** How much a call prefers others to an eligible backend, by its health and circuit: the lower, the healthier. */
 export const healthRank = (snapshot: BackendSnapshot): number => {
-  if (snapshot.circuit === "Open") {
-    return 4
-  }
   const base = BackendHealth.match(snapshot.health, {
     Healthy: () => 0,
     Unknown: () => 1,

@@ -1,26 +1,13 @@
 import { NodeHttpServer } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import {
-  Array,
-  Context,
-  Effect,
-  Exit,
-  Formatter,
-  Layer,
-  Option,
-  Queue,
-  Result,
-  Schema,
-  Stream,
-  String,
-  Struct
-} from "effect"
+import { Array, Context, Effect, Formatter, Layer, Option, Queue, Schema, Stream, String, Struct } from "effect"
 import { Sse } from "effect/encoding"
 import { HttpClient, HttpClientRequest, type HttpClientResponse, HttpRouter, HttpServerRequest } from "effect/http"
 import { TestClock } from "effect/testing"
 import { ComfyClient, ComfyConnection, ComfyError, ComfySchema, PromptState, RunSse } from "../src/index.ts"
 import { FakeComfy } from "../src/testing/index.ts"
 import { ApiWorkflow } from "../src/workflow/index.ts"
+import { defectOf } from "./defects.ts"
 
 // ComfyUI caches what a node made, so a workflow run again with the same seed runs nothing.
 const workflow = (classType: string, seed = 1) => ({
@@ -364,8 +351,7 @@ layer(Env, { buildPerTest: true })("RunSse", (it) => {
   it.effect("dies with InvalidOption for a keep-alive interval that is not a finite duration longer than zero", () =>
     Effect.gen(function* () {
       for (const keepAlive of [0, Number.POSITIVE_INFINITY, -5]) {
-        const exit = yield* Effect.exit(RunSse.fromEvents(Stream.empty, { keepAlive }))
-        const defect = Result.getOrUndefined(Exit.findDefect(exit))
+        const defect = yield* defectOf(RunSse.fromEvents(Stream.empty, { keepAlive }))
         assert.instanceOf(defect, ComfyConnection.InvalidOption)
         assert.strictEqual(defect.option, "keepAlive")
       }

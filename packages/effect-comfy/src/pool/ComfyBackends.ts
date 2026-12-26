@@ -48,6 +48,7 @@ import { CircuitBreaker } from "effect/persistence"
 import { Reactivity } from "effect/reactivity"
 import { Socket } from "effect/socket"
 import * as ComfyConnection from "../ComfyConnection.ts"
+import * as CheckOption from "../internal/checkOption.ts"
 import type { ComfyRequestError } from "../ComfyError.ts"
 import { allReactivityKeys } from "../ComfyRpcs.ts"
 import type * as ComfySchema from "../ComfySchema.ts"
@@ -82,7 +83,6 @@ import {
   decodeBackendId,
   finalizeRecord,
   healthTransition,
-  invalidOption,
   makeInitialRecord,
   type RankedSnapshot,
   sameConnection,
@@ -91,8 +91,6 @@ import {
   validateEntry,
   validateHealthCheckInterval,
   validateIdleTtl,
-  validatePositiveFiniteDuration,
-  validateUnhealthyThreshold,
   withCalls
 } from "./internal/poolState.ts"
 import { type NoAvailableBackend, UnknownBackend } from "./PoolError.ts"
@@ -927,11 +925,11 @@ const resolvePoolSetup = Effect.fnUntraced(function* (
     options?.healthCheckInterval,
     defaultHealthCheckEnabled
   )
-  const healthCheckTimeout = yield* validatePositiveFiniteDuration(
+  const healthCheckTimeout = yield* CheckOption.positiveDuration(
     "healthCheckTimeout",
     options?.healthCheckTimeout ?? Duration.seconds(5)
   )
-  const unhealthyThreshold = yield* validateUnhealthyThreshold(options?.unhealthyThreshold)
+  const unhealthyThreshold = yield* CheckOption.positiveInteger("unhealthyThreshold", options?.unhealthyThreshold ?? 2)
   const existingPreviews = yield* Effect.serviceOption(Previews.PreviewStore)
   const previewStore = Option.isSome(existingPreviews) ? existingPreviews.value : yield* Previews.make()
   const hooks = yield* Effect.serviceOption(PoolHooks)
@@ -1018,7 +1016,7 @@ export const layerWithoutReactivity = (
     Effect.gen(function* () {
       const entries = Record.toEntries(backends)
       if (!Array.isReadonlyArrayNonEmpty(entries)) {
-        return yield* invalidOption("backends", backends, "at least one named ComfyUI backend")
+        return yield* CheckOption.invalid("backends", backends, "at least one named ComfyUI backend")
       }
       const { pool } = yield* makeManagedPool(
         entries,
@@ -1319,7 +1317,7 @@ export const layerFromConnection = (
       const rawId = options?.id ?? defaultBackendId
       const decodedId = decodeBackendId(rawId)
       if (Option.isNone(decodedId)) {
-        return yield* invalidOption("id", rawId, "a valid BackendId")
+        return yield* CheckOption.invalid("id", rawId, "a valid BackendId")
       }
       const id = decodedId.value
       const setup = yield* resolvePoolSetup(options, HashSet.empty(), false)

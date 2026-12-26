@@ -9,7 +9,6 @@ import {
   Layer,
   Predicate,
   Ref,
-  Result,
   Schema,
   Scope,
   Stream,
@@ -20,6 +19,7 @@ import { HttpClient, HttpClientError, type HttpClientRequest } from "effect/http
 import { TestClock } from "effect/testing"
 import { ComfyClient, ComfyConnection, ComfyError, ComfyLifecycle } from "../src/index.ts"
 import { FakeComfy } from "../src/testing/index.ts"
+import { defectOf } from "./defects.ts"
 
 // ComfyUI caches what a node made, so each warm-up workflow has a seed of its own.
 const workflow = (classType: string, seed = 1) => ({
@@ -88,8 +88,6 @@ const untilSleepBeyond = (millis: number) =>
 
 const expectError = <S extends Schema.Top>(schema: S, value: unknown): S["Type"] =>
   Schema.is(schema)(value) ? value : assert.fail("unexpected error")
-
-const defectOf = <A, E>(exit: Exit.Exit<A, E>): unknown => Result.getOrUndefined(Exit.findDefect(exit))
 
 const submitted = Effect.flatMap(FakeComfy.Fake, (fake) => fake.submittedWorkflows)
 
@@ -162,10 +160,10 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("ComfyLifecycle", (it) => {
 
   it.effect("dies with InvalidOption for a timeout or interval that is not a finite duration longer than zero", () =>
     Effect.gen(function* () {
-      const defects: ReadonlyArray<unknown> = [
-        defectOf(yield* Effect.exit(ComfyLifecycle.waitUntilReady({ timeout: 0 }))),
-        defectOf(yield* Effect.exit(ComfyLifecycle.waitUntilReady({ interval: Duration.infinity }))),
-        defectOf(yield* Effect.exit(ComfyLifecycle.drainWhenIdle({ timeout: -1 })))
+      const defects = [
+        yield* defectOf(ComfyLifecycle.waitUntilReady({ timeout: 0 })),
+        yield* defectOf(ComfyLifecycle.waitUntilReady({ interval: Duration.infinity })),
+        yield* defectOf(ComfyLifecycle.drainWhenIdle({ timeout: -1 }))
       ]
       for (const defect of defects) {
         assert.instanceOf(defect, ComfyConnection.InvalidOption)
