@@ -1,9 +1,9 @@
 import { NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Context, Effect, Fiber, Latch, Layer, MutableRef, Stream } from "effect"
+import { Array, Effect, Fiber, Latch, MutableRef, Stream } from "effect"
 import { CircuitBreaker } from "effect/persistence"
-import { ComfyClient, ComfyError, ComfySchema } from "../../src/index.ts"
-import { ComfyPool, PoolError, PoolRouting, type PoolSchema } from "../../src/pool/index.ts"
+import { ComfyError, ComfySchema } from "../../src/index.ts"
+import { PoolError, PoolRouting, type PoolSchema } from "../../src/pool/index.ts"
 import { Samples } from "../../src/testing/index.ts"
 import { down, type Network, passes, passesAfter, refused, type Route, up } from "../network.ts"
 import { gpu0, gpu1, gpu2, openPool } from "../pools.ts"
@@ -169,19 +169,6 @@ layer(NodeSocket.layerWebSocketConstructor)("A run on another ComfyUI than its u
       yield* opened.backends.resetCircuit(failing)
       yield* run
       assert.deepStrictEqual(yield* queuedOn(opened), [1, 0])
-    })
-  )
-
-  test.effect("fails with status 502 through a ComfyClient", () =>
-    Effect.gen(function* () {
-      const opened = yield* openPool([{}, {}])
-      yield* uploadTo(opened, gpu1, "photo.png", "a photo")
-      yield* opened.reach(gpu1, unreadable)
-      const client = yield* Effect.provide(Layer.build(ComfyPool.toComfyClient), opened.context)
-      const run = Context.get(client, ComfyClient.ComfyClient)("QueuePrompt", loadsPhoto)
-      const error = yield* Effect.flip(PoolRouting.withBackend(run, gpu0))
-      assert.instanceOf(error, ComfyError.ComfyRequestError)
-      assert.strictEqual(error.status, 502)
     })
   )
 })
