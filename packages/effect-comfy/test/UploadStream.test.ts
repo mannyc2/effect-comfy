@@ -1,6 +1,20 @@
 import { NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Bytes, Context, Deferred, Effect, Exit, Layer, Predicate, Ref, Result, Schema, Stream } from "effect"
+import {
+  Array,
+  Bytes,
+  Context,
+  Deferred,
+  Effect,
+  Exit,
+  Layer,
+  Predicate,
+  Record,
+  Ref,
+  Result,
+  Schema,
+  Stream
+} from "effect"
 import {
   FetchHttpClient,
   HttpClient,
@@ -10,9 +24,10 @@ import {
   HttpServerRequest,
   HttpServerResponse
 } from "effect/http"
-import { ComfyClient, ComfyConnection, ComfyError, UploadStream } from "../src/index.ts"
+import { ComfyClient, ComfyConnection, ComfyError, ComfyRpcs, UploadStream } from "../src/index.ts"
 import { FakeComfy } from "../src/testing/index.ts"
 import { nodeHttpServer } from "./FakeComfyNode.ts"
+import { listen } from "./listen.ts"
 
 // `size` bytes that differ from one place to the next, so pieces out of order show.
 const patterned = (size: number) => new Uint8Array(Array.makeBy(size, (index) => index % 251))
@@ -63,6 +78,21 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("UploadStream", (it) => {
       assert.strictEqual(replaced.filename, "clip.mp4")
       assert.isTrue(Bytes.Equivalence(yield* comfy("GetImage", replaced), video))
     })
+  )
+
+  it.effect("direct refreshes the queries that UploadImage does", () =>
+    Effect.gen(function* () {
+      const comfy = yield* ComfyClient.ComfyClient
+      const { reactivity } = yield* ComfyConnection.ComfyConnection
+      const { woken } = yield* listen(reactivity, ComfyRpcs.allReactivityKeys)
+      yield* comfy("UploadImage", { image: FakeComfy.imageBytes, filename: "note.png" })
+      const refreshed = yield* woken
+      assert.isTrue(Record.has(refreshed, ComfyRpcs.ReactivityKeys.objectInfo))
+      yield* UploadStream.direct({ image: Stream.make(FakeComfy.imageBytes), filename: "streamed.png" })
+      assert.deepStrictEqual(yield* woken, refreshed)
+      yield* Effect.flip(UploadStream.direct({ image: Stream.fail("unplugged"), filename: "streamed.png" }))
+      assert.deepStrictEqual(yield* woken, {})
+    }).pipe(Effect.scoped)
   )
 
   it.effect("direct sends a file name as UploadImage does, quotes and line breaks too", () =>

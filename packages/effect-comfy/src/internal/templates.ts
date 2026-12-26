@@ -16,7 +16,7 @@
 import { Array, Context, Effect, Layer, Option, Record, Ref, Result, Schema, Stream, String } from "effect"
 import type { Rpc } from "effect/rpc"
 import { ComfyConnection } from "../ComfyConnection.ts"
-import * as ComfyRpcs from "../ComfyRpcs.ts"
+import type * as ComfyRpcs from "../ComfyRpcs.ts"
 import { filePath, TemplateSource } from "../ComfySchema.ts"
 import type { ComfyRequestError, WorkflowNotFound } from "../ComfyError.ts"
 import type { ApiWorkflow } from "../workflow/ApiWorkflow.ts"
@@ -25,6 +25,7 @@ import type { NodeSpec } from "../workflow/NodeSpec.ts"
 import * as Template from "../workflow/Template.ts"
 import { Files, StoreUpload } from "./files.ts"
 import { NodeClasses } from "./nodeClasses.ts"
+import { storing } from "./operations.ts"
 import { Prompts } from "./prompts.ts"
 import { lookUp } from "./replaceNodes.ts"
 import * as Wire from "./wire.ts"
@@ -282,18 +283,11 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | Files | Node
                 const uploaded = yield* connection.reactivity.withBatch(
                   Effect.all(
                     Record.map(uploads, (upload) =>
-                      connection.reactivity.mutation(
-                        [
-                          ComfyRpcs.ReactivityKeys.objectInfo,
-                          ComfyRpcs.ReactivityKeys.assets,
-                          ComfyRpcs.ReactivityKeys.assetTags
-                        ],
-                        Effect.map(
-                          store({ image: upload.bytes, filename: upload.filename }, (uploading) =>
-                            files.upload(uploading)
-                          ),
-                          (answer) => filePath(answer)
-                        )
+                      store({ image: upload.bytes, filename: upload.filename }, (uploading) =>
+                        files.upload(uploading)
+                      ).pipe(
+                        Effect.map((answer) => filePath(answer)),
+                        storing(connection.reactivity)
                       )
                     ),
                     { concurrency: CONCURRENCY }

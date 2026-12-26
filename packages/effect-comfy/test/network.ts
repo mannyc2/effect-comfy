@@ -4,7 +4,7 @@
  * (`cuttable`), and a server that only answers what a test has it say
  * (`answering`).
  */
-import { Array, Context, Effect, Layer, MutableRef, Predicate, Schedule, Stream } from "effect"
+import { Array, Context, Effect, Layer, MutableRef, Predicate, Schedule, Stream, String } from "effect"
 import { HttpClient, HttpClientError, type HttpClientRequest, HttpClientResponse } from "effect/http"
 import { Socket } from "effect/socket"
 import { ComfyClient, ComfyConnection } from "../src/index.ts"
@@ -103,6 +103,12 @@ export const answersAfter = (effect: Effect.Effect<unknown>): Route => ({
 /** Where each request goes, by its method and path. */
 export type Routes = Route | ((request: { readonly method: string; readonly path: string }) => Route)
 
+/** `route` for the requests whose path starts with `path`; the others pass. */
+export const only =
+  (path: string, route: Route): Routes =>
+  (request) =>
+    String.startsWith(request.path, path) ? route : passes
+
 export interface Network {
   readonly http: Routes
   /** Whether WebSockets open. */
@@ -138,6 +144,45 @@ export const refusedSocket: Socket.WebSocketLike = {
   close: () => undefined,
   send: () => undefined
 }
+
+/**
+ * The platform's WebSockets. Those open at `deafen` hear nothing more, and
+ * nothing reports them closed, as when a NAT forgets them.
+ */
+export const deafenedSockets = Effect.gen(function* () {
+  const webSocket = yield* Socket.WebSocketConstructor
+  const opened = MutableRef.make<ReadonlyArray<MutableRef.MutableRef<boolean>>>([])
+  const constructor: Socket.WebSocketConstructor["Service"] = (url, options) => {
+    const socket = webSocket(url, options)
+    const isDeaf = MutableRef.make(false)
+    MutableRef.update(opened, (all) => Array.append(all, isDeaf))
+    const heard = new Map<(event: Socket.WebSocketEvent) => void, (event: Socket.WebSocketEvent) => void>()
+    return {
+      get readyState() {
+        return socket.readyState
+      },
+      addEventListener: (type, listener, listenerOptions) => {
+        const filtered =
+          type === "message"
+            ? (event: Socket.WebSocketEvent) => {
+                if (!MutableRef.get(isDeaf)) {
+                  listener(event)
+                }
+              }
+            : listener
+        heard.set(listener, filtered)
+        socket.addEventListener(type, filtered, listenerOptions)
+      },
+      removeEventListener: (type, listener) => socket.removeEventListener(type, heard.get(listener) ?? listener),
+      close: (code, reason) => socket.close(code, reason),
+      send: (data) => socket.send(data)
+    }
+  }
+  return {
+    constructor,
+    deafen: Effect.sync(() => Array.forEach(MutableRef.get(opened), (isDeaf) => MutableRef.set(isDeaf, true)))
+  }
+})
 
 /**
  * A client of the fake over a network that a test cuts and restores with
