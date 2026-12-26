@@ -5,7 +5,7 @@ import { Array, DateTime, Effect, FileSystem, Option, Result, Stream, String } f
 import { ComfySchema } from "../../src/index.ts"
 import { RunRecord, RunRecorder, RunRecords } from "../../src/records/index.ts"
 import { promptId } from "../reported.ts"
-import { directory, endOf, files, Folder, layerIn, pathOf, provideNew, writeFile } from "./recording.ts"
+import { directory, endOf, files, Folder, layerIn, pathOf, full, provideNew, through, writeFile } from "./recording.ts"
 import { begun, idAt } from "./runs.ts"
 
 const { RunEvent } = ComfySchema
@@ -20,6 +20,10 @@ const saved = Effect.gen(function* () {
   yield* records.save(begun(third))
   return records
 })
+
+/** Why a use of the records failed. */
+const why = <A>(use: (records: RunRecords.RunRecords["Service"]) => Effect.Effect<A, RunRecords.FindError>) =>
+  Effect.orDie(Effect.flip(Effect.flatMap(RunRecords.RunRecords, (records) => use(records))))
 
 layer(Folder, { buildPerTest: true })("the records of a folder", (it) => {
   it.effect("are none before the first run", () =>
@@ -83,6 +87,49 @@ layer(Folder, { buildPerTest: true })("the records of a folder", (it) => {
       const error = yield* Effect.flip((yield* saved).find("bbbb"))
       assert.deepStrictEqual(error, new RunRecords.AmbiguousRun({ run: "bbbb", matches: [third, second] }))
       assert.strictEqual(error.message, `"bbbb" matches 2 runs: ${third}, ${second}`)
+      const matches = Array.makeBy(7, (at) => idAt(at))
+      assert.strictEqual(
+        new RunRecords.AmbiguousRun({ run: "2026", matches }).message,
+        `"2026" matches 7 runs: ${Array.join(Array.take(matches, 5), ", ")}`
+      )
+    })
+  )
+
+  it.effect("are read though another program removes some of them meanwhile", () =>
+    Effect.gen(function* () {
+      yield* saved
+      const gone = [idAt(0), idAt(9)]
+      const listing = through((fs) => ({
+        readDirectory: (at) =>
+          Effect.map(fs.readDirectory(at), (names) => [...names, ...Array.map(gone, (id) => `${id}.json`)])
+      }))
+      const [listed, error] = yield* provideNew(
+        Effect.flatMap(RunRecords.RunRecords, (records) =>
+          Effect.all([records.recent(10), Effect.flip(records.find("last"))])
+        ),
+        listing
+      )
+      assert.deepStrictEqual(idsOf(listed), [third, second, first])
+      assert.deepStrictEqual(error, new RunRecords.RunNotFound({ run: "last", directory: yield* directory }))
+    })
+  )
+
+  it.effect("are left as they were by a write that fails", () =>
+    Effect.gen(function* () {
+      const records = yield* saved
+      const Full = through((fs) => ({
+        // As much as there was room for.
+        writeFileString: (path, text, options) =>
+          Effect.andThen(fs.writeFileString(path, String.slice(text, 0, 9), options), Effect.fail(full))
+      }))
+      const again = begun(second, { promptId, ended: 900 })
+      const error = yield* provideNew(
+        why(({ save }) => save(again)),
+        Full
+      )
+      assert.include(error.message, "no space left on device")
+      assert.deepStrictEqual(yield* records.find(second), begun(second, { promptId }))
+      assert.lengthOf(yield* files, 3)
     })
   )
 
@@ -93,7 +140,7 @@ layer(Folder, { buildPerTest: true })("the records of a folder", (it) => {
       yield* writeFile(`${idAt(2)}.json`, '{"version":1,"id":"2026')
       yield* writeFile(`${idAt(3)}.json`, '{"version":2,"runs":[]}')
       yield* (yield* FileSystem.FileSystem).makeDirectory(yield* pathOf(`${idAt(4)}.json`))
-      yield* Effect.forEach(["notes.txt", "notes.json", `${idAt(5)}.txt`, `.${idAt(6)}.json.tmp`], (name) =>
+      yield* Effect.forEach(["notes.txt", "notes.json", `${idAt(5)}.back`, `.${idAt(6)}.json.tmp`], (name) =>
         writeFile(name, "not ours")
       )
       assert.deepStrictEqual(
@@ -165,9 +212,6 @@ const folderIn = (variables: Readonly<Record<string, string>>) =>
     Effect.map(RunRecords.RunRecords, (records) => Option.getOrUndefined(records.directory)),
     layerIn(variables)
   )
-
-const why = <A>(use: (records: RunRecords.RunRecords["Service"]) => Effect.Effect<A, RunRecords.FindError>) =>
-  Effect.orDie(Effect.flip(Effect.flatMap(RunRecords.RunRecords, (records) => use(records))))
 
 const uses: ReadonlyArray<
   readonly [name: string, error: Effect.Effect<RunRecords.FindError, never, RunRecords.RunRecords>]

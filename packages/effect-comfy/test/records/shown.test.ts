@@ -125,6 +125,7 @@ layer(Folder)("a name in a workflow", (it) => {
         "SubgraphBlueprint.My graph",
         "~KSampler",
         "two\nlines",
+        "a\ttab",
         `${long}x`,
         ""
       ]

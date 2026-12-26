@@ -83,7 +83,7 @@ const slice = (
   tid: number,
   [start, end]: readonly [start: number, end: number],
   args?: Record.ReadonlyRecord<string, Schema.Json>
-): TraceEvent => ({ name, ph: "X", pid, tid, ts: start * 1000, dur: Math.max(0, end - start) * 1000, args })
+): TraceEvent => ({ name, ph: "X", pid, tid, ts: start * 1000, dur: (end - start) * 1000, args })
 
 const named = (name: "process_name" | "thread_name", tid: number, value: string): TraceEvent => ({
   name,

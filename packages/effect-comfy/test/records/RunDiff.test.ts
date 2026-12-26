@@ -68,6 +68,12 @@ describe("two runs of a workflow that was changed", () => {
   })
 })
 
+// The sampler has its model from this node.
+const withModel = (source: string) => ({
+  ...workflow(),
+  "3": { class_type: "KSampler", inputs: { steps: 20, model: [source, 0], positive: ["6", 0] } }
+})
+
 describe("the nodes of two runs", () => {
   it("are paired by what they are, and one that only one of the workflows has stands alone", () => {
     const { "8": decode, ...rest } = workflow()
@@ -92,6 +98,18 @@ describe("the nodes of two runs", () => {
     assert.notInclude(
       Array.map(diff.ranAgain, ({ node }) => node),
       "8"
+    )
+  })
+
+  it("ran again for one that was put between them", () => {
+    const lora = { class_type: "LoraLoaderModelOnly", inputs: { model: ["4", 0], lora_name: "fine.safetensors" } }
+    const diff = compare(first({ workflow: withModel("4") }), second({ workflow: { ...withModel("10"), "10": lora } }))
+    assert.deepStrictEqual(
+      Array.filter(guessesOf(diff), ([, guess]) => guess !== "unknown"),
+      [
+        ["3", "changed"],
+        ["8", "upstream", "3", "10"]
+      ]
     )
   })
 
@@ -212,6 +230,21 @@ describe("records that do not tell all", () => {
       { node: "1", classType: "LoadImage", input: "image" },
       { node: "6", classType: "CLIPTextEncode", input: "text" }
     ])
+  })
+
+  it.each<readonly [text: string, before: string, after: string]>([
+    ["was written", "", "~77aa01b2c3d4"],
+    ["was removed", "~3f2a9c01b2c3", ""]
+  ])("of two keys do tell that a text %s", (_, before, after) => {
+    const diff = compare(
+      first({ workflow: workflow({ text: before }) }),
+      second({ key: "77aa01b2", workflow: workflow({ text: after }) })
+    )
+    assert.deepStrictEqual(
+      Array.map(diff.workflow?.changed ?? [], ({ after: node }) => node),
+      ["6"]
+    )
+    assert.deepStrictEqual(diff.notCompared, [{ node: "1", classType: "LoadImage", input: "image" }])
   })
 
   it.each<readonly [which: string, before: RunRecord.RunRecord, after: RunRecord.RunRecord]>([

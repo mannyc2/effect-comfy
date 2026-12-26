@@ -1,6 +1,6 @@
 /** Records kept in a folder of the test's own, for the tests of `effect-comfy/records`. */
 import { NodeServices } from "@effect/platform-node"
-import { Array, ConfigProvider, Effect, FileSystem, Layer, Path, Schedule, Stream } from "effect"
+import { Array, ConfigProvider, Effect, FileSystem, Layer, Path, PlatformError, Schedule, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import type { ComfySchema } from "../../src/index.ts"
 import { RunRecord, RunRecorder, RunRecords } from "../../src/records/index.ts"
@@ -15,17 +15,17 @@ export const folderThatKeeps = (keep?: RunRecords.Keep) =>
   ).pipe(Layer.provideMerge(NodeServices.layer))
 export const Folder = folderThatKeeps()
 
-/** Runs `effect` in what `layer` builds anew, for a test that needs more than one of a kind. */
+/** Builds `layer` anew, for a test that needs more than one of a kind. */
+export const buildNew = <A, E, R>(layer: Layer.Layer<A, E, R>) =>
+  Effect.gen(function* () {
+    return yield* Layer.buildWithMemoMap(layer, yield* Layer.makeMemoMap, yield* Effect.scope)
+  })
+
+/** Runs `effect` in what `layer` builds anew. */
 export const provideNew = <A, E, R, Provided, LayerError, Needed>(
   effect: Effect.Effect<A, E, R>,
   layer: Layer.Layer<Provided, LayerError, Needed>
-) =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const context = yield* Layer.buildWithMemoMap(layer, yield* Layer.makeMemoMap, yield* Effect.scope)
-      return yield* Effect.provide(effect, context)
-    })
-  )
+) => Effect.scoped(Effect.flatMap(buildNew(layer), (context) => Effect.provide(effect, context)))
 
 /**
  * `RunRecords.layer` in an environment of these variables alone. The test's
@@ -40,6 +40,28 @@ export const layerIn = (variables: Readonly<Record<string, string>>) =>
 export const directory = Effect.flatMap(RunRecords.RunRecords, (records) => Effect.fromOption(records.directory)).pipe(
   Effect.orDie
 )
+
+/** The records of the same folder, through a file system that differs in `changes`. */
+export const through = (
+  changes: (fs: FileSystem.FileSystem) => Partial<FileSystem.FileSystem>,
+  keep?: RunRecords.Keep
+) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      return RunRecords.layerWith({ directory: yield* directory, keep }).pipe(
+        Layer.provide(Layer.merge(Layer.succeed(FileSystem.FileSystem, { ...fs, ...changes(fs) }), Path.layer))
+      )
+    })
+  )
+
+/** What a file system fails with when the disk is full. */
+export const full = PlatformError.systemError({
+  _tag: "Unknown",
+  module: "FileSystem",
+  method: "writeFileString",
+  description: "ENOSPC: no space left on device, write"
+})
 
 /** The path of a file in the folder. */
 export const pathOf = (name: string) =>

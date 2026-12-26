@@ -5,7 +5,10 @@ import {
   Array,
   Cause,
   Clock,
+  Context,
   DateTime,
+  Deferred,
+  type Duration,
   Effect,
   Exit,
   Fiber,
@@ -13,7 +16,6 @@ import {
   Layer,
   Option,
   Path,
-  PlatformError,
   Ref,
   Stream
 } from "effect"
@@ -24,7 +26,19 @@ import { RunRecord, RunRecorder, RunRecords } from "../../src/records/index.ts"
 import { FakeComfy, Samples } from "../../src/testing/index.ts"
 import { FakeComfyNode } from "../FakeComfyNode.ts"
 import { promptId } from "../reported.ts"
-import { asTimePasses, endOf, files, Folder, layerIn, newest, provideNew, recordOf, recordWhen } from "./recording.ts"
+import {
+  asTimePasses,
+  buildNew,
+  endOf,
+  files,
+  Folder,
+  full,
+  layerIn,
+  newest,
+  provideNew,
+  recordOf,
+  recordWhen
+} from "./recording.ts"
 
 const { RunEvent } = ComfySchema
 
@@ -35,16 +49,32 @@ const inSampler = [
   RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 4, max: 20 })
 ]
 const succeeded = RunEvent.cases.Succeeded.make({ promptId, outputs: {} })
+const failing = new ComfyError.RunFailed({ promptId, message: "a node failed" })
 
-/** Follows a run that does nothing more after `events`, for as long as `test` takes. */
-const whileFollowed = <A, E, R>(events: ReadonlyArray<ComfySchema.RunEvent>, test: Effect.Effect<A, E, R>) =>
+/** These events, and then nothing more for as long as anyone waits. */
+const thenNothing = (events: ReadonlyArray<ComfySchema.RunEvent>) =>
+  Stream.concat(Stream.fromIterable(events), Stream.never)
+
+/** What `run` gives once the test opens the `gate`. */
+const behind = <A, E>(gate: Deferred.Deferred<void>, run: Stream.Stream<A, E>) =>
+  Stream.concat(Stream.drain(Stream.fromEffect(Deferred.await(gate))), run)
+
+/** Records `run` for as long as `test` takes. */
+const whileRecorded = <A, E, R>(
+  run: Stream.Stream<ComfySchema.RunEvent>,
+  test: Effect.Effect<A, E, R>,
+  options: RunRecorder.Options = {}
+) =>
   Effect.gen(function* () {
-    const run = Stream.concat(Stream.fromIterable(events), Stream.never)
-    const following = yield* Effect.forkChild(Stream.runDrain(RunRecorder.record(run, {})))
+    const following = yield* Effect.forkChild(Stream.runDrain(RunRecorder.record(run, options)))
     const result = yield* test
     yield* Fiber.interrupt(following)
     return result
   })
+
+const isQueued = (record: RunRecord.RunRecord) => record.promptId !== undefined
+const isSampling = ({ nodes }: RunRecord.RunRecord) => nodes["3"] !== undefined
+const isOver = ({ outcome }: RunRecord.RunRecord) => outcome !== undefined
 
 /** How long after the start of its run a record was written. */
 const sinceStart = ({ startedAt, writtenAt }: RunRecord.RunRecord) =>
@@ -53,8 +83,8 @@ const sinceStart = ({ startedAt, writtenAt }: RunRecord.RunRecord) =>
 layer(Folder, { buildPerTest: true })("a record", (it) => {
   it.effect("is written before anything is known of the prompt", () =>
     Effect.gen(function* () {
-      const record = yield* whileFollowed(
-        [],
+      const record = yield* whileRecorded(
+        Stream.never,
         recordWhen(() => true)
       )
       assert.deepStrictEqual([record.promptId, record.queued, record.outcome], [undefined, undefined, undefined])
@@ -74,43 +104,52 @@ layer(Folder, { buildPerTest: true })("a record", (it) => {
     })
   )
 
-  it.effect("is written at once when the prompt is queued, for a program that is killed right after", () =>
-    whileFollowed(
-      [queued],
-      Effect.gen(function* () {
+  // For a program that is killed right after.
+  it.effect.each<
+    readonly [what: string, event: ComfySchema.RunEvent, isWritten: (record: RunRecord.RunRecord) => boolean]
+  >([
+    ["is queued", queued, isQueued],
+    ["has succeeded", succeeded, isOver]
+  ])("is written at once when the prompt %s", ([, event, isWritten]) =>
+    Effect.gen(function* () {
+      const gate = yield* Deferred.make<void>()
+      const run = behind(gate, thenNothing([event]))
+      const written = Effect.gen(function* () {
+        assert.isFalse(isWritten(yield* recordWhen(() => true)))
+        yield* Deferred.succeed(gate, undefined)
         // The test's clock stands still.
-        const record = yield* recordWhen((later) => later.promptId !== undefined)
-        assert.deepStrictEqual([record.queueNumber, record.outcome], [7, undefined])
+        return yield* recordWhen((record) => isWritten(record))
       })
-    )
+      assert.strictEqual((yield* whileRecorded(run, written)).promptId, promptId)
+    })
   )
 
   it.effect("shows within about a second how far the run got", () =>
-    whileFollowed(
-      [queued, started, ...inSampler],
-      Effect.gen(function* () {
-        const record = yield* asTimePasses(recordWhen(({ nodes }) => nodes["3"] !== undefined))
-        assert.deepStrictEqual(record.nodes["3"], {
-          ms: 0,
-          turns: 1,
-          steps: 4,
-          firstStepMs: 0,
-          timedSteps: 0,
-          timedMs: 0,
-          since: 0,
-          bar: { value: 4, max: 20 }
-        })
-        assert.isAtMost(yield* Clock.currentTimeMillis, 1_500)
+    Effect.gen(function* () {
+      const gate = yield* Deferred.make<void>()
+      const run = Stream.concat(Stream.make(queued, started), behind(gate, thenNothing(inSampler)))
+      const passed = Effect.gen(function* () {
+        // Nothing has happened for some time.
+        yield* asTimePasses(recordWhen((record) => sinceStart(record) >= RunRecord.heartbeatMs))
+        const before = yield* Clock.currentTimeMillis
+        yield* Deferred.succeed(gate, undefined)
+        const { nodes } = yield* asTimePasses(recordWhen((record) => isSampling(record)))
+        assert.deepInclude(nodes["3"], { ms: 0, turns: 1, steps: 4, bar: { value: 4, max: 20 } })
+        return (yield* Clock.currentTimeMillis) - before
       })
-    )
+      assert.isAtMost(yield* whileRecorded(run, passed), 2_000)
+    })
   )
 
-  it.effect("says while nothing happens that the run is followed, and that it is lost once nobody writes", () =>
+  it.effect("is written every few seconds while nothing happens, and tells that the run is lost once it is not", () =>
     Effect.gen(function* () {
-      const silent = yield* whileFollowed(
-        [queued, started, ...inSampler],
-        asTimePasses(recordWhen((record) => sinceStart(record) >= RunRecord.heartbeatMs))
-      )
+      const later = Effect.gen(function* () {
+        yield* recordWhen((record) => isQueued(record))
+        // What was still to write of the start is done well within a second.
+        return yield* asTimePasses(recordWhen((record) => sinceStart(record) >= 1_000))
+      })
+      const silent = yield* whileRecorded(thenNothing([queued]), later)
+      assert.isAtLeast(sinceStart(silent), RunRecord.heartbeatMs)
       assert.isAtMost(sinceStart(silent), 2 * RunRecord.heartbeatMs)
       assert.strictEqual(silent.lastEvent, 0)
       const statusAfter = (seconds: number) => RunRecord.statusOf(silent, DateTime.add(silent.writtenAt, { seconds }))
@@ -119,9 +158,34 @@ layer(Folder, { buildPerTest: true })("a record", (it) => {
     })
   )
 
+  it.effect("has its workflow hidden once, however often it is written", () =>
+    Effect.gen(function* () {
+      const records = yield* RunRecords.RunRecords
+      const marks = yield* Ref.make(0)
+      const Counting = Layer.succeed(RunRecords.RunRecords, {
+        ...records,
+        marker: Effect.map(records.marker, ({ id, mark }) => ({
+          id,
+          mark: (text: string) =>
+            Effect.andThen(
+              Ref.update(marks, (count) => count + 1),
+              mark(text)
+            )
+        }))
+      })
+      const test = whileRecorded(
+        thenNothing([queued]),
+        asTimePasses(recordWhen((record) => sinceStart(record) >= RunRecord.heartbeatMs)),
+        { workflow: { "6": { class_type: "CLIPTextEncode", inputs: { text: "a cat" } } } }
+      )
+      assert.isTrue(RunRecord.isHidden((yield* provideNew(test, Counting)).workflow?.["6"]?.inputs.text))
+      assert.strictEqual(yield* Ref.get(marks), 1)
+    })
+  )
+
   it.effect("ends the node that ran when whoever followed the run stopped", () =>
     Effect.gen(function* () {
-      yield* whileFollowed([queued, started, ...inSampler], TestClock.adjust("3 seconds"))
+      yield* whileRecorded(thenNothing([queued, started, ...inSampler]), TestClock.adjust("3 seconds"))
       const { ended, lastEvent, nodes, outcome, turns } = yield* newest
       assert.deepStrictEqual(outcome, { _tag: "Stopped" })
       assert.deepStrictEqual([ended, lastEvent], [3_000, 0])
@@ -186,22 +250,44 @@ layer(Layer.merge(Folder, Fake), { buildPerTest: true })("a run through a client
     }).pipe(Effect.scoped)
   )
 
-  it.effect("does not wait long for a ComfyUI that does not say what it is", () =>
+  it.effect.each<readonly [name: string, answers: Duration.Input, waits: Duration.Input, isKnown: boolean]>([
+    ["waits a moment for a ComfyUI that is slow to say what it is", "200 millis", "200 millis", true],
+    ["does not wait longer for one that does not", "1 hour", "250 millis", false]
+  ])("%s", ([, answers, waits, isKnown]) =>
     Effect.gen(function* () {
       const connection = yield* ComfyConnection.ComfyConnection
-      const http = HttpClient.make(() => Effect.never)
-      const silent = yield* provideNew(
-        ComfyClient.ComfyClient,
-        ComfyClient.layerFromConnection.pipe(
-          Layer.provide(Layer.succeed(ComfyConnection.ComfyConnection, { ...connection, http }))
-        )
+      const http = HttpClient.transform(connection.http, (answer) => Effect.delay(answer, answers))
+      const Slow = ComfyClient.layerFromConnection.pipe(
+        Layer.provide(Layer.succeed(ComfyConnection.ComfyConnection, { ...connection, http }))
       )
-      const following = yield* Effect.forkChild(recordOf(Stream.make(queued, succeeded), { comfy: silent }))
-      // How it ended is written before the wait, which is a quarter of a second.
-      yield* recordWhen(({ outcome }) => outcome !== undefined)
-      yield* TestClock.adjust("250 millis")
+      const comfy = Context.get(yield* buildNew(Slow), ComfyClient.ComfyClient)
+      const gate = yield* Deferred.make<void>()
+      const following = yield* Effect.forkChild(recordOf(behind(gate, Stream.fail(failing)), { comfy }))
+      yield* recordWhen(() => true)
+      yield* Deferred.succeed(gate, undefined)
+      // How it ended is written before that.
+      const early = yield* recordWhen((record) => isOver(record))
+      assert.deepStrictEqual(early.server, {})
+      yield* TestClock.adjust(waits)
       const record = yield* Fiber.join(following)
-      assert.deepStrictEqual([endOf(record), record.server], ["succeeded", {}])
+      assert.strictEqual(endOf(record), "failed")
+      assert.deepStrictEqual(
+        [record.server?.comfyui !== undefined, record.server?.bootId !== undefined],
+        [isKnown, isKnown]
+      )
+    }).pipe(Effect.scoped)
+  )
+})
+
+const NumberedBoots = FakeComfy.layerClientWith({ features: { ...FakeComfy.serverFeatures, server_boot_id: 7 } })
+
+layer(Layer.merge(Folder, NumberedBoots))("a ComfyUI that says when it was started in another form", (it) => {
+  it.effect("is recorded without that", () =>
+    Effect.gen(function* () {
+      const comfy = yield* ComfyClient.ComfyClient
+      const { server } = yield* recordOf(comfy("Run", { workflow }), { comfy })
+      assert.isDefined(server?.comfyui)
+      assert.isUndefined(server?.bootId)
     }).pipe(Effect.scoped)
   )
 })
@@ -218,8 +304,6 @@ layer(Layer.provideMerge(FakeComfyNode, Folder))("a host", (it) => {
   )
 })
 
-const failing = new ComfyError.RunFailed({ promptId, message: "a node failed" })
-
 /** Records a run that fails, and checks that its events and its error come out as they went in. */
 const passedOn = Effect.gen(function* () {
   const run = Stream.concat(Stream.make(queued, started), Stream.fail(failing))
@@ -232,13 +316,6 @@ const passedOn = Effect.gen(function* () {
     Option.flatMap(Exit.getCause(exit), (cause) => Cause.findErrorOption(cause)),
     Option.some(failing)
   )
-})
-
-const full = PlatformError.systemError({
-  _tag: "Unknown",
-  module: "FileSystem",
-  method: "writeFileString",
-  description: "ENOSPC: no space left on device, write"
 })
 
 const inFolderOf = (fileSystem: Partial<FileSystem.FileSystem>) =>
@@ -275,9 +352,12 @@ layer(NodeServices.layer)("a run whose record cannot be written", (it) => {
 
   it.effect("ends within about a second when the disk does not answer", () =>
     Effect.gen(function* () {
-      const stuck = inFolderOf({ makeDirectory: () => Effect.never, readFileString: () => Effect.never })
-      yield* asTimePasses(provideNew(passedOn, stuck))
+      const isToldToStop = yield* Ref.make(false)
+      const stuck = Effect.onInterrupt(Effect.never, () => Ref.set(isToldToStop, true))
+      const Stuck = inFolderOf({ makeDirectory: () => stuck, readFileString: () => stuck })
+      yield* asTimePasses(provideNew(passedOn, Stuck))
       assert.isAtMost(yield* Clock.currentTimeMillis, 1_500)
+      assert.isTrue(yield* Ref.get(isToldToStop))
     })
   )
 
@@ -297,9 +377,9 @@ layer(NodeServices.layer)("a run whose record cannot be written", (it) => {
       const records = RunRecords.layerWith({ directory: yield* fs.makeTempDirectoryScoped() }).pipe(
         Layer.provide(Layer.merge(Layer.succeed(FileSystem.FileSystem, filling), Path.layer))
       )
-      const test = whileFollowed(
-        [queued, started, ...inSampler],
-        asTimePasses(recordWhen(({ nodes }) => nodes["3"] !== undefined))
+      const test = whileRecorded(
+        thenNothing([queued, started, ...inSampler]),
+        asTimePasses(recordWhen((record) => isSampling(record)))
       )
       assert.strictEqual((yield* provideNew(test, records)).promptId, promptId)
       assert.strictEqual(yield* Ref.get(failures), 0)

@@ -41,7 +41,7 @@ layer(Folder, { buildPerTest: true })("the record of a run", (it) => {
         ["100 millis", queued],
         ["2 seconds", started],
         ["3 seconds", executing("3")],
-        ["500 micros", succeeded]
+        ["540 micros", succeeded]
       ])
       assert.deepStrictEqual(
         { ended, id, lastEvent, queued: at, queueNumber, running },
@@ -191,6 +191,27 @@ layer(Folder, { buildPerTest: true })("the nodes in the record of a run", (it) =
       ],
       { "3": { ms: 2_000, turns: 1, steps: 3, firstStepMs: 1_000, timedSteps: 2, timedMs: 1_000 } },
       [["3", 0, 2_000]]
+    ],
+    [
+      "were the ones ComfyUI named, whatever another one reports of itself",
+      [
+        [0, executing("3")],
+        ["1 second", progress("9", 1, 2)],
+        ["1 second", succeeded]
+      ],
+      { "3": { ms: 2_000, turns: 1 } },
+      [["3", 0, 2_000]]
+    ],
+    [
+      "had the steps of a copy that a later report left out",
+      [
+        [0, reported({ [turn(1)]: ["running", "3"] })],
+        [0, reported({ [turn(2)]: ["running", "3"] })],
+        ["1 second", progress(turn(1), 2, 2)],
+        [0, succeeded]
+      ],
+      { "3": { ms: 1_000, turns: 1, steps: 2, firstStepMs: 1_000, timedSteps: 0, timedMs: 0 } },
+      [["3", 0, 1_000]]
     ],
     [
       "are known from their steps when the run was followed late",

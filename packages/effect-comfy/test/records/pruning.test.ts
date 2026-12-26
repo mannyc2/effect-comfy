@@ -2,7 +2,7 @@
 import { assert, layer } from "@effect/vitest"
 import { Array, DateTime, Effect, FileSystem, Stream } from "effect"
 import { type RunRecord, RunRecords } from "../../src/records/index.ts"
-import { files, folderThatKeeps, pathOf, provideNew, recordOf, writeFile } from "./recording.ts"
+import { files, folderThatKeeps, pathOf, provideNew, recordOf, through, writeFile } from "./recording.ts"
 import { begun, idAt } from "./runs.ts"
 
 const kilobyte = 1_000
@@ -40,6 +40,25 @@ layer(folderThatKeeps())("a folder of records", (it) => {
         yield* provideNew(left(sizes), folderThatKeeps(keep)),
         Array.map(seconds, (second) => idAt(second))
       )
+    })
+  )
+
+  it.effect("is pruned though another program removes some of the files first", () =>
+    Effect.gen(function* () {
+      const records = yield* RunRecords.RunRecords
+      yield* Effect.forEach([1, 2, 3], (second) => records.save(begun(idAt(second))))
+      const listing = through(
+        (fs) => ({
+          readDirectory: (at) =>
+            Effect.map(fs.readDirectory(at), (names) => [...names, `${idAt(0)}.json`, `${idAt(9)}.json`])
+        }),
+        { runs: 3, bytes: megabyte }
+      )
+      yield* provideNew(
+        Effect.flatMap(RunRecords.RunRecords, ({ prune }) => prune),
+        listing
+      )
+      assert.sameMembers(yield* files, [`${idAt(2)}.json`, `${idAt(3)}.json`])
     })
   )
 

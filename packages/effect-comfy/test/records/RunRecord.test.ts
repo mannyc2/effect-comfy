@@ -74,6 +74,12 @@ describe("where the time of a run went", () => {
         { preparing: 1_000, waiting: undefined, running: 3_000 }
       ],
       [
+        "rounding makes no time less than none",
+        { turns: [{ node: "3", start: 1_000, end: 5_000.1 }], ended: 5_000 },
+        0,
+        { running: 4_000, outsideNodes: 0 }
+      ],
+      [
         "the turns that a long loop left out are missed",
         { turnsLeftOut: 1, ended: 4_000 },
         0,
@@ -112,6 +118,7 @@ describe("how fast a node was", () => {
   it.each<readonly [name: string, run: Partial<RunRecord.NodeRun>, expected: number | undefined]>([
     ["is counted from its first step on", { steps: 20, timedSteps: 19, timedMs: 2_000 }, 9.5],
     ["is not known of one step", { steps: 1, timedSteps: 0, timedMs: 0 }, undefined],
+    ["is not known when no step came after the first ones", { steps: 4, timedSteps: 0, timedMs: 500 }, undefined],
     ["is not known of steps that took no time", { steps: 4, timedSteps: 3, timedMs: 0 }, undefined],
     ["is not known without steps", {}, undefined]
   ])("%s", (_, run, expected) => {

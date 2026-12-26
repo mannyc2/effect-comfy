@@ -1,9 +1,9 @@
 /** The key of a folder: one for all its records, which nothing replaces, and none that others can read. */
 import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, FileSystem, Layer, Path, PlatformError, String } from "effect"
+import { Array, Effect, FileSystem, Layer, PlatformError, String } from "effect"
 import { RunRecords } from "../../src/records/index.ts"
-import { directory, files, Folder, keyFile, pathOf, provideNew, readFile, writeFile } from "./recording.ts"
+import { directory, files, Folder, keyFile, pathOf, provideNew, readFile, through, writeFile } from "./recording.ts"
 import { begun, idAt } from "./runs.ts"
 
 // The key's id, and the mark of a text: what one key gives, and no other.
@@ -20,17 +20,6 @@ const mode = (path: string) =>
     const info = yield* (yield* FileSystem.FileSystem).stat(path)
     return (info.mode & 0o777).toString(8)
   })
-
-/** The records of the test's folder, through a file system that differs in `changes`. */
-const through = (changes: (fs: FileSystem.FileSystem) => Partial<FileSystem.FileSystem>) =>
-  Layer.unwrap(
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem
-      return RunRecords.layerWith({ directory: yield* directory }).pipe(
-        Layer.provide(Layer.merge(Layer.succeed(FileSystem.FileSystem, { ...fs, ...changes(fs) }), Path.layer))
-      )
-    })
-  )
 
 layer(Folder, { buildPerTest: true })("the marks of a folder", (it) => {
   it.effect("are the same for the same text, in every program that uses the folder", () =>

@@ -186,10 +186,7 @@ const defaultDirectory = (path: Path.Path): Config.Config<Option.Option<string>>
     }),
     ({ appData, chosen, home, state }) =>
       Option.orElse(
-        Option.map(
-          Option.filter(chosen, (at) => String.isNonEmpty(at)),
-          (at) => path.resolve(at)
-        ),
+        Option.map(chosen, (at) => path.resolve(at)),
         () =>
           Option.map(
             Option.firstSomeOf([state, appData, Option.map(home, (at) => path.join(at, ".local", "state"))]),

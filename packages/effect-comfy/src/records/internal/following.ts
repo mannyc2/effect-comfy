@@ -93,15 +93,15 @@ const noTurn: NodeRun = { ms: 0, turns: 0 }
 // What a node did with one more turn, which ended at `at`.
 const withTurn = (before: NodeRun, { since, steps }: Active, at: number): NodeRun => {
   const { first, lastAt } = steps
-  const after = { ...before, ms: before.ms + Math.max(0, at - since), turns: before.turns + 1 }
+  const after = { ...before, ms: before.ms + at - since, turns: before.turns + 1 }
   return first === undefined
     ? after
     : {
         ...after,
         steps: (before.steps ?? 0) + Steps.total(steps),
-        firstStepMs: before.firstStepMs ?? Math.max(0, first.at - since),
+        firstStepMs: before.firstStepMs ?? first.at - since,
         timedSteps: (before.timedSteps ?? 0) + Steps.total(steps) - first.steps,
-        timedMs: (before.timedMs ?? 0) + Math.max(0, lastAt - first.at)
+        timedMs: (before.timedMs ?? 0) + lastAt - first.at
       }
 }
 
