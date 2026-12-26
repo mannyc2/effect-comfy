@@ -21,10 +21,11 @@ import type { Headers } from "effect/http"
 import { RpcClient } from "effect/rpc"
 import type { ComfyClient } from "effect-comfy"
 import type { RpcCli } from "effect-comfy/cli"
-import { EditorWorkflow, NodeSpec, type PngMetadata } from "effect-comfy/workflow"
+import { EditorWorkflow, NodeSpec } from "effect-comfy/workflow"
 import { objectInfoFlag } from "../internal/objectInfo.ts"
 import { isDeclared, printDeclared } from "../internal/printError.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
+import type { Unusable } from "../internal/unusable.ts"
 import { readWorkflowFile } from "../internal/workflows.ts"
 
 const WorkflowJson = Schema.fromJsonString(Schema.Unknown, { space: 2 })
@@ -75,7 +76,7 @@ export const convert = <E, R, EH = never, RH = never>(
   headers?: Effect.Effect<Headers.Headers, EH, RH>
 ): Subcommand<
   "convert",
-  PngMetadata.InvalidPng | Schema.SchemaError | PlatformError.PlatformError | RpcCli.ProcedureFailed | E | EH,
+  Unusable | Schema.SchemaError | PlatformError.PlatformError | RpcCli.ProcedureFailed | E | EH,
   FileSystem.FileSystem | Path.Path | Exclude<R, Scope.Scope> | RH
 > =>
   Command.make(

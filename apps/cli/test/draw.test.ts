@@ -471,7 +471,7 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
       assert.deepStrictEqual(yield* shownOn(image), [0, 1])
       assert.deepStrictEqual(yield* stderr, [])
       // The name of a file in this folder, with a `=` in it.
-      assert.match(yield* refusal(shownOn("seed=6.png")), /^comfy draw: seed=6\.png: There is no such file$/)
+      assert.match(yield* refusal(shownOn("seed=6.png")), /^comfy: seed=6\.png: There is no such file$/)
     })
   )
 
@@ -773,7 +773,7 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
       const says = /font\.ttf is not a TrueType or OpenType font/
       assert.match(yield* refusal(draw([...note, "--font", file("font.ttf")])), says)
       assert.match(yield* refusal(withConfig({ COMFY_DRAW_FONT: file("font.ttf") })(draw(note))), says)
-      const missing = /^comfy draw: .*gone\.ttf: There is no such file$/
+      const missing = /^comfy: .*gone\.ttf: There is no such file$/
       assert.match(yield* refusal(draw([...note, "--font", file("gone.ttf")])), missing)
       assert.match(yield* refusal(withConfig({ COMFY_DRAW_FONT: file("gone.ttf") })(draw(note))), missing)
     })
@@ -846,7 +846,7 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
       )
       assert.instanceOf(error, NotCopied)
       const [said, ...rest] = yield* stderr
-      assert.match(said ?? "", /comfy draw: the image was not copied\. .* with --out instead/)
+      assert.match(said ?? "", /comfy: the image was not copied\. .* with --out instead/)
       assert.deepStrictEqual(rest, [])
     })
   )
@@ -903,15 +903,15 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
       yield* Effect.acquireRelease(fs.chmod(file("mine"), 0o555), () => Effect.orDie(fs.chmod(file("mine"), 0o755)))
       const out = ["--out", file("a.svg")]
       const cases: ReadonlyArray<readonly [args: ReadonlyArray<string>, says: RegExp]> = [
-        [[file("missing.json"), ...out], /^comfy draw: .*missing\.json: There is no such file$/],
-        [[file("mine"), ...out], /^comfy draw: .*mine: This is not a file$/],
+        [[file("missing.json"), ...out], /^comfy: .*missing\.json: There is no such file$/],
+        [[file("mine"), ...out], /^comfy: .*mine: This is not a file$/],
         [[file("corrupt.png"), ...out], /corrupt\.png: The PNG's zTXt chunk "workflow" cannot be read: /],
-        [[file("sampler.json"), "--out", file("mine/a.svg")], /^comfy draw: .*mine\/a\.svg: Permission denied$/],
+        [[file("sampler.json"), "--out", file("mine/a.svg")], /^comfy: .*mine\/a\.svg: Permission denied$/],
         [[file("sampler.json"), "--out", file("mine/new/a.svg")], /mine\/new\/a\.svg: Permission denied$/],
         [[file("broken.json"), ...out], /broken\.json: /],
         [[file("plain.png"), ...out], /plain\.png: This PNG holds no workflow/],
         [[file("photo.jpg"), ...out], /photo\.jpg: This picture is not a PNG/],
-        [["saved:../secrets.json", ...out], /^comfy draw: saved:\.\.\/secrets\.json: /],
+        [["saved:../secrets.json", ...out], /^comfy: saved:\.\.\/secrets\.json: /],
         [["gallery:default", ...out], /gallery:default: Workflows of the gallery cannot be drawn from there/],
         [
           [file("sampler.json"), ...out, "--only", "KSampeler"],
@@ -1044,7 +1044,7 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
     Effect.gen(function* () {
       const file = yield* writeFiles({})
       const out = ["--out", file("a.svg")]
-      assert.match(yield* refusal(draw(["job:last", ...out])), /^comfy draw: job:last: ComfyUI has run no job/)
+      assert.match(yield* refusal(draw(["job:last", ...out])), /^comfy: job:last: ComfyUI has run no job/)
       for (const [reference, tag] of [
         ["job:00000000-0000-4000-8000-000000000000", "PromptNotFound"],
         ["saved:missing.json", "WorkflowNotFound"]
@@ -1367,12 +1367,12 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw --card
       const tried = (...args: ReadonlyArray<string>) =>
         refusal(draw([file("sampler.json"), "--out", file("a.svg"), ...args]))
       assert.match(yield* tried("--card"), /There is no picture for the card\. Give one with --picture/)
-      assert.match(yield* tried("--card", "--bare"), /^comfy draw: --bare: /)
-      assert.match(yield* tried("--card", "--transparent"), /^comfy draw: --transparent: /)
-      assert.match(yield* tried("--card", "--only", "3"), /^comfy draw: --only: /)
-      assert.match(yield* tried("--card", "--subgraph", "3"), /^comfy draw: --subgraph: /)
-      assert.match(yield* tried("--hide", "seed"), /^comfy draw: --hide: .*--card/)
-      assert.match(yield* tried("--card", "--hide", "seed", "--embed"), /^comfy draw: --embed: /)
+      assert.match(yield* tried("--card", "--bare"), /^comfy: --bare: /)
+      assert.match(yield* tried("--card", "--transparent"), /^comfy: --transparent: /)
+      assert.match(yield* tried("--card", "--only", "3"), /^comfy: --only: /)
+      assert.match(yield* tried("--card", "--subgraph", "3"), /^comfy: --subgraph: /)
+      assert.match(yield* tried("--hide", "seed"), /^comfy: --hide: .*--card/)
+      assert.match(yield* tried("--card", "--hide", "seed", "--embed"), /^comfy: --embed: /)
       assert.match(yield* tried("--card", "--picture", file("sampler.json")), /This is not a PNG, JPEG/)
     })
   )
