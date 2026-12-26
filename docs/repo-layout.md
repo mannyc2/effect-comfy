@@ -395,8 +395,8 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   does `src/graph/internal/fingerprint.ts`, which `Graph`'s content ids hash with.
   `examples/src/nodes.ts` stays as a checked-in file, and
   `examples/test/03-build-a-workflow.test.ts` loses its "nodes.ts is what codegen.ts writes today"
-  test. `test/graph/Graph.validate.test.ts` loses its tests against recorded ComfyUIs, which
-  validate against the module generated for each, and their snapshots in `test/graph/__snapshots__/`.
+  test. `test/recorded/GalleryProblems.test.ts` goes, with its `gallery-problems-<version>.txt`
+  snapshots: it validates against the module generated for each recorded ComfyUI.
   `GraphCodegen` and `comfy to-ts` come out alone the same way, leaving `NodeCodegen` and
   `internal/nodeModule.ts`: delete `GraphCodegen.ts` and its test files above and `toTs.ts`, and
   drop its export line, the `to-ts` subcommand and its three tests.
@@ -429,7 +429,7 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `docs/effect-audit.md` that name the recorder, and the `NodeCodegen on ComfyUI <version>` tests
   at the end of `test/graph/NodeCodegen.test.ts` (along with its `Recording` and `Layer` imports),
   which load the module written for each recording, and the tests against recorded ComfyUIs in
-  `test/graph/Graph.validate.test.ts`, `test/ComfyPreflight.test.ts` and `test/testing/DryRun.test.ts`.
+  `test/ComfyPreflight.test.ts` and `test/testing/DryRun.test.ts`.
   `test/pool/BackendMemory.test.ts` reads a recorded `system_stats.json` and `test/testing/png.test.ts` a
   recorded picture, `test/workflow/galleryDiff.ts` compares two recorded galleries, and
   `.github/workflows/fixtures.yml` records them.

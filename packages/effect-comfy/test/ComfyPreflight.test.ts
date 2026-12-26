@@ -185,6 +185,23 @@ layer(FakeComfy.layerClient)("ComfyPreflight.check", (test) => {
     })
   )
 
+  test.effect.each<readonly [what: string, workflow: ApiWorkflow.ApiWorkflow, problems: ReadonlyArray<string>]>([
+    ["a model in a folder, which its list would name", withCheckpoint("pets/cat.ckpt"), ["MissingModel"]],
+    [
+      "a list for an input of one choice, which only a server's definitions tell",
+      {
+        "1": node("LoadImage", { image: "cat.png" }),
+        "2": node("ImageScaleBy", { image: ["1", 0], upscale_method: { __value__: ["area"] }, scale_by: 2 }),
+        "3": node("SaveImage", { images: ["2", 0], filename_prefix: "a" })
+      },
+      ["WrongKind"]
+    ]
+  ])("does not take %s", ([, workflow, problems]) =>
+    Effect.gen(function* () {
+      assert.deepStrictEqual(tagsOf(yield* ComfyPreflight.check(workflow)), problems)
+    })
+  )
+
   test.effect("finds what Graph.validate finds, against the server's definitions", () =>
     Effect.gen(function* () {
       const workflows: ReadonlyArray<ApiWorkflow.ApiWorkflow> = [
