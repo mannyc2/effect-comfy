@@ -855,6 +855,28 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   conversion to the API format and back, `toApi` and `fromApi`, and `withValues`, which writes a
   prompt's values into the workflow it came from), `NodeSpec` (`/object_info` as
   specs), `NodeSuggestions` (what to link to a node, for `SuggestNodes`), `PngMetadata` and `Template`.
+  - **The editor's format.** `EditorWorkflow.ts` has the module's documentation and its exports; the
+    code is in `src/workflow/internal/editor/`. Each file uses only those before it in this list:
+
+    | File                                      | What it does                                                                                      |
+    | ----------------------------------------- | ------------------------------------------------------------------------------------------------- |
+    | `model.ts`                                | the schemas of a workflow, its nodes, links and subgraphs                                         |
+    | `queuedValues.ts`                         | what the editor makes of a value when it queues: wrapped lists, prompt syntax, file name patterns |
+    | `problems.ts`                             | why a workflow cannot be converted, and reading a file and its settings                           |
+    | `virtualNodes.ts`                         | the nodes that only the editor has, and what stands in for each                                   |
+    | `savedGraph.ts`                           | links in either form, modes and types                                                             |
+    | `opening.ts`                              | the ids and links that a workflow has once the editor has opened it                               |
+    | `pick.ts`                                 | a part of a workflow as a workflow of its own                                                     |
+    | `drawnWidgets.ts`                         | the widgets that the editor draws for each input, what each saves and sends                       |
+    | `widgetLayout.ts`                         | a node's widgets in the order that their values are saved in                                      |
+    | `nodeWidgets.ts`                          | the values that a node saved, each with its widget                                                |
+    | `subgraphInputs.ts`                       | the inputs of a subgraph's node, and what each shows of the nodes inside                          |
+    | `listedWidgets.ts`                        | the widgets that an older editor listed on a subgraph's node                                      |
+    | `openNodes.ts`                            | the nodes as the editor has them once it has opened the file (`normalize`)                        |
+    | `flatGraph.ts`                            | a workflow and its subgraphs as one graph                                                         |
+    | `shownWidgets.ts`                         | the widgets that the editor shows (`widgets`)                                                     |
+    | `links.ts`                                | what feeds an input, past muted and bypassed nodes and subgraphs                                  |
+    | `toApi.ts`, `withValues.ts`, `fromApi.ts` | the conversions                                                                                   |
 - `src/graph/Graph.ts`, `src/graph/NodeCodegen.ts`: writing a workflow by calling node classes
   (`Graph.compile`) and changing one with the typed builder (`Graph.build`), with `Graph.validate`, the
   offline check of any API workflow against node classes, `Graph.toSchema`, an Effect Schema of the
