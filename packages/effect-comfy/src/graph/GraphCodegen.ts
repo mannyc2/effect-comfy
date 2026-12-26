@@ -54,9 +54,10 @@
  *
  * @since 0.0.4
  */
-import { Array, Codegen, Data, Effect, Option, Predicate, Record, Result, Schema, String } from "effect"
+import { Array, Codegen, Data, Effect, Equal, Option, Predicate, Record, Result, Schema, String } from "effect"
 import * as ApiGraph from "../internal/apiGraph.ts"
 import { invisible } from "../internal/invisible.ts"
+import { typesMatch } from "../internal/linkTypes.ts"
 import { listed } from "../internal/listed.ts"
 import type { ApiNode } from "../workflow/ApiWorkflow.ts"
 import {
@@ -65,7 +66,8 @@ import {
   type DynamicOption,
   InputSpec,
   type InputSlot,
-  type NodeSpec
+  type NodeSpec,
+  socketType
 } from "../workflow/NodeSpec.ts"
 import {
   commentText,
@@ -77,8 +79,9 @@ import {
   type ComboSpec,
   isFileList,
   isOmittable,
-  literal,
   isPropertyName,
+  isWidget,
+  literal,
   nodeSlots,
   outputNames,
   propertyKey,
@@ -435,6 +438,9 @@ const list = (items: ReadonlyArray<Layout>): List => Layout.List({ items })
 const entries = (properties: ReadonlyArray<Entry>): Entries => Layout.Entries({ entries: properties })
 const entry = (name: string, value: Layout): Entry => ({ name, value })
 
+// The property `key` in a destructuring pattern, bound to `variable`.
+const bound = (key: string, variable: string): string => (key === variable ? key : `${key}: ${variable}`)
+
 // A layout as the value of the input that the workflow calls `key`.
 const valueOf = (key: string, layout: Layout): Layout => ({ ...layout, input: key })
 
@@ -765,34 +771,30 @@ const nothing: Read = { properties: [], used: [] }
 
 const quoted = (key: string): string => literal(key)
 
-// The output types a link into an input may have, as `Graph` types it: a
-// value input takes an output of its own type, and `*` stands for any.
-const linkTypes = (spec: InputSpec): ReadonlyArray<string> =>
-  InputSpec.match(spec, {
-    Link: ({ types }) => types,
-    Int: () => ["INT"],
-    Float: () => ["FLOAT"],
-    String: () => ["STRING"],
-    Boolean: () => ["BOOLEAN"],
-    Combo: () => ["COMBO"],
-    Opaque: () => ["*"],
-    Dynamic: () => ["*"],
-    // A DynamicCombo matches a link against no option, so it takes none.
-    DynamicCombo: () => [],
-    DynamicGroup: () => [],
-    Autogrow: () => []
+// The types of output that link into an input, as `Graph` types it, or `None`
+// for one that takes no link: a DynamicCombo matches a link against none of its
+// options.
+const linkType = (slot: InputSlot): Option.Option<string> =>
+  InputSpec.match(slot.spec, {
+    Link: () => Option.some(socketType(slot)),
+    Int: () => Option.some(socketType(slot)),
+    Float: () => Option.some(socketType(slot)),
+    String: () => Option.some(socketType(slot)),
+    Boolean: () => Option.some(socketType(slot)),
+    Combo: () => Option.some(socketType(slot)),
+    Opaque: () => Option.some("*"),
+    Dynamic: () => Option.some("*"),
+    DynamicCombo: () => Option.none(),
+    DynamicGroup: () => Option.none(),
+    Autogrow: () => Option.none()
   })
 
-// Whether an input takes a link from `source`: an output of type `*`, or of
-// an unchecked node, links to any input that takes a link.
-const takesLink = (spec: InputSpec, source: Source): boolean => {
-  const types = linkTypes(spec)
-  return (
-    Array.isReadonlyArrayNonEmpty(types) &&
-    (Array.contains(types, "*") ||
-      Option.match(source.type, { onNone: () => true, onSome: (type) => type === "*" || Array.contains(types, type) }))
+// Whether an input takes a link from `source`. An output of an unchecked node
+// links to any input that takes a link.
+const takesLink = (slot: InputSlot, source: Source): boolean =>
+  Option.exists(linkType(slot), (expected) =>
+    Option.match(source.type, { onNone: () => true, onSome: (received) => typesMatch(received, expected) })
   )
-}
 
 // Whether a choice input's type takes `value` as one of its choices: any
 // string for a server file.
@@ -801,8 +803,8 @@ const isChoiceOf = (combo: ComboSpec, value: unknown): boolean =>
 
 // Whether an input's type takes a value, as the generated class types it: one
 // choice, or, for an input that takes several, a list of them and not one alone.
-const takesValue = (spec: InputSpec, value: unknown): boolean =>
-  InputSpec.match(spec, {
+const takesValue = (slot: InputSlot, value: unknown): boolean =>
+  InputSpec.match(slot.spec, {
     Int: () => Predicate.isNumber(value),
     Float: () => Predicate.isNumber(value),
     String: () => Predicate.isString(value),
@@ -813,30 +815,31 @@ const takesValue = (spec: InputSpec, value: unknown): boolean =>
         : isChoiceOf(combo, value),
     Opaque: () => true,
     Dynamic: () => true,
-    Link: () => false,
+    Link: () => isWidget(slot),
     DynamicCombo: () => false,
     DynamicGroup: () => false,
     Autogrow: () => false
   })
 
-const typesText = (types: ReadonlyArray<string>): string => Array.join(types, " or ")
+const typesText = (types: string): string => String.replaceAll(types, ",", " or ")
 
 // The code for what `key` holds when the input's type takes it.
-const given = (spec: InputSpec, key: string, value: unknown, reading: Reading): Result.Result<Layout, string> =>
+const given = (slot: InputSlot, key: string, value: unknown, reading: Reading): Result.Result<Layout, string> =>
   Option.match(ApiGraph.asLink(value), {
     onSome: (link) => {
       const source = reading.source(link)
-      return takesLink(spec, source)
+      return takesLink(slot, source)
         ? Result.succeed(valueOf(key, atom(source.code)))
         : Result.fail(
-            Option.match(source.type, {
+            Option.match(Option.all([linkType(slot), source.type]), {
               onNone: () => `${quoted(key)} takes no link`,
-              onSome: (type) => `${quoted(key)} takes ${typesText(linkTypes(spec))}, and its link gives ${type}`
+              onSome: ([expected, received]) =>
+                `${quoted(key)} takes ${typesText(expected)}, and its link gives ${received}`
             })
           )
     },
     onNone: () =>
-      takesValue(spec, value)
+      takesValue(slot, value)
         ? Result.succeed(valueOf(key, valueLayout(value)))
         : Result.fail(`${reading.classType} does not take ${shown(value)} for ${quoted(key)}`)
   })
@@ -848,22 +851,27 @@ const leftOut = (slot: InputSlot, key: string, reading: Reading): Result.Result<
   if (sent !== undefined) {
     return reading.omitDefaults
       ? Result.succeed(nothing)
-      : Result.fail(
-          `the workflow leaves out ${quoted(key)}, which ${reading.classType} would send as ${valueLiteral(sent)}`
-        )
+      : Result.fail(`the workflow leaves out ${quoted(key)}, which ${reading.classType} would send as ${shown(sent)}`)
   }
   return isOmittable(slot)
     ? Result.succeed(nothing)
     : Result.fail(`the workflow leaves out ${quoted(key)}, which ${reading.classType} needs`)
 }
 
+// Whether an input holds what its class sends when it is left out.
+const holdsDefault = (slot: InputSlot, value: unknown): boolean =>
+  Equal.equals(
+    Option.getOrElse(listIn(value), () => value),
+    sentDefault(slot)
+  )
+
 // A value the class sends when it is left out is, unless someone wants to see it.
 const readValue = (slot: InputSlot, key: string, reading: Reading): Result.Result<Read, string> =>
   Option.match(Record.get(reading.inputs, key), {
     onNone: () => leftOut(slot, key, reading),
     onSome: (value) =>
-      Result.map(given(slot.spec, key, value, reading), (layout): Read => ({
-        properties: value === sentDefault(slot) && !reading.keepDefault(key) ? [] : [entry(slot.name, layout)],
+      Result.map(given(slot, key, value, reading), (layout): Read => ({
+        properties: holdsDefault(slot, value) && !reading.keepDefault(key) ? [] : [entry(slot.name, layout)],
         used: [key]
       }))
   })
@@ -925,7 +933,7 @@ const readCopies = (
     )
   )
   return Result.map(
-    Result.all(Array.map(present, (copy) => given(template.spec, copy.key, copy.value, reading))),
+    Result.all(Array.map(present, (copy) => given(template, copy.key, copy.value, reading))),
     (layouts): Read => {
       const used = Array.map(present, (copy) => copy.key)
       if (!Array.isReadonlyArrayNonEmpty(present)) {
@@ -1402,7 +1410,7 @@ const write = (
   if (Array.isReadonlyArrayNonEmpty(statements)) {
     module.add(Codegen.join(statements, "\n"))
   }
-  const binding = `{ ${workflowName.name === "workflow" ? "" : "workflow: "}${workflowName.name}, ${idsName.name} }`
+  const binding = `{ ${bound("workflow", workflowName.name)}, ${bound("ids", idsName.name)} }`
   const record = entries(Array.map(compiled, (name) => entry(name, atom(name))))
   module.add(
     code`${docComment([

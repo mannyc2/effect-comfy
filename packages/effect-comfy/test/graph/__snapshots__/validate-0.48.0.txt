@@ -1,4 +1,4 @@
-ComfyUI 0.48.0: 747 templates, 32 with problems
+ComfyUI 0.48.0: 747 templates, 18 with problems
 
 api_flux_vto: MissingInput: Node 9 (ImageStitch) requires image1, which it neither links nor gives a value. Link it to another node's output or give it a value.
 api_luma_photon_i2i: not an API workflow
@@ -9,8 +9,6 @@ image_anima_lllite_image_inpainting: MissingInput: Node 696 (ResizeImageMaskNode
 image_ming_image_01_design_image_edit: UnknownChoice: Node 80:68 (ModelAttentionBackend)'s attention is "comfy kitchen attention", which is not one of its choices. Its only choice is "pytorch attention".
 image_ming_image_01_design_t2i: UnknownChoice: Node 80:68 (ModelAttentionBackend)'s attention is "comfy kitchen attention", which is not one of its choices. Its only choice is "pytorch attention".
 image_minimax_h3_t2i: UnknownChoice: Node 58:44 (ModelAttentionBackend)'s attention is "comfy kitchen attention", which is not one of its choices. Its only choice is "pytorch attention".
-template_ltx2_3_ic_lora_ingredients: TypeMismatch: Node 129:101 (LTXVEmptyLatentAudio)'s frame_rate takes FLOAT, but is linked to output 0 of node 129:114 (PrimitiveInt), which gives INT. Link it to an output of a type it takes.
-template_ltx2_3_style_transition: TypeMismatch: Node 139:101 (LTXVEmptyLatentAudio)'s frame_rate takes FLOAT, but is linked to output 0 of node 139:114 (PrimitiveInt), which gives INT. Link it to an output of a type it takes.
 template_rob_realistic_2k_images_quick_variations: not an API workflow
 templates_rob_realistic_2k_images_quick_variations.app: not an API workflow
 utility_relayvsr_video_x2_upscale: MissingInput: Node 202 (Video Slice) requires video, which it neither links nor gives a value. Link it to another node's output or give it a value.
@@ -18,19 +16,6 @@ utility_relayvsr_video_x4_upscale: MissingInput: Node 202 (Video Slice) requires
 video_fasth3_ominiref_r2v: UnknownChoice: Node 142 (ModelAttentionBackend)'s attention is "comfy kitchen attention", which is not one of its choices. Its only choice is "pytorch attention".
 video_fastvideo_fasth3_i2v: UnknownChoice: Node 105:128 (ModelAttentionBackend)'s attention is "comfy kitchen attention", which is not one of its choices. Its only choice is "pytorch attention".
 video_fastvideo_fasth3_t2v: UnknownChoice: Node 105:128 (ModelAttentionBackend)'s attention is "comfy kitchen attention", which is not one of its choices. Its only choice is "pytorch attention".
-video_ltx2_3_flf2v: TypeMismatch: Node 129:101 (LTXVEmptyLatentAudio)'s frame_rate takes FLOAT, but is linked to output 0 of node 129:114 (PrimitiveInt), which gives INT. Link it to an output of a type it takes.
-video_ltx2_3_i2v: TypeMismatch: Node 320:305 (LTXVEmptyLatentAudio)'s frame_rate takes FLOAT, but is linked to output 1 of node 320:298 (ComfyMathExpression), which gives INT. Link it to an output of a type it takes.
-video_ltx2_3_ic_lora: TypeMismatch: Node 129:101 (LTXVEmptyLatentAudio)'s frame_rate takes FLOAT, but is linked to output 0 of node 129:114 (PrimitiveInt), which gives INT. Link it to an output of a type it takes.
-video_ltx2_3_id_lora: TypeMismatch: Node 340:348 (LTXVEmptyLatentAudio)'s frame_rate takes FLOAT, but is linked to output 1 of node 340:304 (ComfyMathExpression), which gives INT. Link it to an output of a type it takes.
-video_ltx2_3_t2v: TypeMismatch: Node 267:214 (LTXVEmptyLatentAudio)'s frame_rate takes FLOAT, but is linked to output 1 of node 267:261 (ComfyMathExpression), which gives INT. Link it to an output of a type it takes.
-video_ltx2_5_flf2v: TypeMismatch: Node 251:197 (LTXVEmptyLatentAudio)'s frame_rate takes FLOAT, but is linked to output 0 of node 251:205 (PrimitiveInt), which gives INT. Link it to an output of a type it takes.
-video_ltx2_5_i2v: TypeMismatch: Node 398:366 (LTXVEmptyLatentAudio)'s frame_rate takes FLOAT, but is linked to output 1 of node 398:359 (ComfyMathExpression), which gives INT. Link it to an output of a type it takes.
-video_ltx2_5_t2v: TypeMismatch: Node 405:366 (LTXVEmptyLatentAudio)'s frame_rate takes FLOAT, but is linked to output 1 of node 405:359 (ComfyMathExpression), which gives INT. Link it to an output of a type it takes.
-video_ltx2_canny_to_video: TypeMismatch: Node 143:111 (LTXVEmptyLatentAudio)'s frame_rate takes FLOAT, but is linked to output 0 of node 143:145 (PrimitiveInt), which gives INT. Link it to an output of a type it takes.
-video_ltx2_depth_to_video: TypeMismatch: Node 143:111 (LTXVEmptyLatentAudio)'s frame_rate takes FLOAT, but is linked to output 0 of node 143:145 (PrimitiveInt), which gives INT. Link it to an output of a type it takes.
 video_ltx2_i2v_lora: MissingInput: Node 75 (SaveVideo) requires video, which it neither links nor gives a value. Link it to another node's output or give it a value.
-video_ltx2_i2v_lora: TypeMismatch: Node 92:51 (LTXVEmptyLatentAudio)'s frame_rate takes FLOAT, but is linked to output 0 of node 92:99 (PrimitiveInt), which gives INT. Link it to an output of a type it takes.
-video_ltx2_t2v: TypeMismatch: Node 92:51 (LTXVEmptyLatentAudio)'s frame_rate takes FLOAT, but is linked to output 0 of node 92:103 (PrimitiveInt), which gives INT. Link it to an output of a type it takes.
-video_ltx2_t2v_distilled: TypeMismatch: Node 177:115 (LTXVEmptyLatentAudio)'s frame_rate takes FLOAT, but is linked to output 0 of node 177:106 (PrimitiveInt), which gives INT. Link it to an output of a type it takes.
 video_minimax_h3_i2v: MissingInput: Node 119 (ImageScaleToTotalPixels) requires image, which it neither links nor gives a value. Link it to another node's output or give it a value.
 video_wan_vace_inpainting: MissingInput: Node 306:308 (ImageFromBatch) requires image, which it neither links nor gives a value. Link it to another node's output or give it a value.

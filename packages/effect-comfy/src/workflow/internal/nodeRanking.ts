@@ -10,7 +10,7 @@
 import { Array, Number, Option, Order, pipe, Record, Result, String } from "effect"
 import { isAnyType, typesMatch } from "../../internal/linkTypes.ts"
 import * as NodeSpec from "../NodeSpec.ts"
-import * as EditorInputs from "./editorInputs.ts"
+import * as EditorInputs from "../../internal/editorInputs.ts"
 
 /**
  * How many templates and packs link an output to an input: by the class that

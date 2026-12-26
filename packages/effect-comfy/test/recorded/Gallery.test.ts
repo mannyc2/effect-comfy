@@ -12,7 +12,7 @@ import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import { Array, Effect, Equal, Layer, Option, Order, Predicate, Record, Result, Schema, String } from "effect"
 import { type ApiWorkflow, EditorWorkflow, NodeSpec } from "../../src/workflow/index.ts"
-import * as EditorInputs from "../../src/workflow/internal/editorInputs.ts"
+import * as EditorInputs from "../../src/internal/editorInputs.ts"
 import * as Recording from "./Recording.ts"
 
 /** What the recorder writes for an input the editor's 3D viewer fills (`scripts/fixtures/Record.ts`). */

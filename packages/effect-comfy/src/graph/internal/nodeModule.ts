@@ -5,10 +5,18 @@
  * input sends and whether `Graph` lets it be left out. Both read them
  * here, so the two cannot disagree.
  */
-import { Array, Codegen, Order, Predicate, Record, Result, String } from "effect"
+import { Array, Codegen, Option, Order, Predicate, Record, Result, Schema, String } from "effect"
+import * as EditorInputs from "../../internal/editorInputs.ts"
 import * as FileList from "../../internal/fileList.ts"
 import { escapeInvisible, hasInvisible, invisible } from "../../internal/invisible.ts"
-import { type Choice, InputSpec, inputSlot, type InputSlot, type NodeSpec } from "../../workflow/NodeSpec.ts"
+import {
+  type Choice,
+  InputSpec,
+  inputSlot,
+  type InputSlot,
+  type NodeSpec,
+  socketType
+} from "../../workflow/NodeSpec.ts"
 
 // -----------------------------------------------------------------------------
 // Source text
@@ -33,6 +41,24 @@ export const valueLiteral = (value: string | number | boolean): string =>
 // Codegen.propertyKey writes a name with an invisible character in it bare when
 // it is an identifier, and raw between quotes when it is not.
 export const propertyKey = (name: string): string => (hasInvisible(name) ? literal(name) : Codegen.propertyKey(name))
+
+/** JSON as the code that makes it, on one line. */
+export const jsonLiteral = (value: Schema.Json): string => {
+  if (value === null) {
+    return "null"
+  }
+  if (Predicate.isString(value) || Predicate.isNumber(value) || Predicate.isBoolean(value)) {
+    return valueLiteral(value)
+  }
+  if (Predicate.isIterable(value)) {
+    return `[${Array.join(
+      Array.map(value, (item) => jsonLiteral(item)),
+      ", "
+    )}]`
+  }
+  const fields = Array.map(Record.toEntries(value), ([key, item]) => `${propertyKey(key)}: ${jsonLiteral(item)}`)
+  return Array.isReadonlyArrayNonEmpty(fields) ? `{ ${Array.join(fields, ", ")} }` : "{}"
+}
 
 /** Whether `name` can follow a `.`: an identifier, reserved or not, with no invisible character in it. */
 export const isPropertyName = (name: string): boolean => !hasInvisible(name) && Codegen.propertyKey(name) === name
@@ -158,14 +184,29 @@ export const outputNames = (spec: NodeSpec): ReadonlyArray<string> => {
 // Inputs
 // -----------------------------------------------------------------------------
 
+// A widget that holds no value of its own starts at what the editor sends for it.
+const withFixedValue = (slot: InputSlot): InputSlot => {
+  const { spec } = slot
+  return InputSpec.guards.Link(spec) && spec.default === undefined
+    ? Option.match(Record.get<string, unknown>(EditorInputs.fixedValues, socketType(slot)), {
+        onNone: () => slot,
+        onSome: (value) => ({ ...slot, spec: { ...spec, default: value } })
+      })
+    : slot
+}
+
 /**
  * A node's inputs as the module writes them: each once. An input in both the
  * required and the optional group is written as the required one, which
  * comes first and is the one ComfyUI reads: an object literal with a key
- * twice does not compile.
+ * twice does not compile. One that the editor makes a value for as it queues
+ * (`Load3D`'s picture) has none to start at.
  */
 export const nodeSlots = (spec: NodeSpec): ReadonlyArray<InputSlot> =>
-  Array.dedupeWith(spec.inputs, (slot, other) => slot.name === other.name)
+  Array.map(
+    Array.dedupeWith(spec.inputs, (slot, other) => slot.name === other.name),
+    (slot) => (EditorInputs.givenByEditor(spec.classType, slot.name) ? slot : withFixedValue(slot))
+  )
 
 /**
  * An option's or a row's inputs, the required ones then the optional ones,
@@ -193,6 +234,19 @@ export type ComboSpec = Extract<InputSpec, { readonly _tag: "Combo" }>
 /** Whether a choice list holds the server's files, and is written as any string (`Graph.file`). */
 export const isFileList = (combo: ComboSpec): boolean => FileList.filesOf(combo) !== undefined
 
+/**
+ * Whether an input of a type that is no value type takes a value too, and is
+ * written as `Graph.widget`: the editor draws a widget for it, or the class
+ * has a default for it, as one has whose own editor script draws the widget.
+ * One shown as a socket only takes links.
+ */
+export const isWidget = (slot: InputSlot): boolean =>
+  InputSpec.guards.Link(slot.spec) &&
+  !slot.forceInput &&
+  (Predicate.isNotNullish(slot.spec.default) || EditorInputs.drawsWidget(socketType(slot), slot))
+
+const isJson = Schema.is(Schema.Json)
+
 // The choice the editor starts a combo at: its default, unless that is empty
 // (`""` or `0`), which the editor skips for the first choice. A default that is
 // not one of the choices is none: the server refuses a value not in the list,
@@ -206,10 +260,11 @@ const startingChoice = (combo: ComboSpec): Choice | undefined => {
  * The value `build` sends for an input left out: its default, as the module
  * writes it, or none. A value input shown as a socket has no widget, so the
  * editor sends no default, and neither does the module. A server file, a list
- * of choices (which the editor starts empty), a link, an unreadable input and
- * a dynamic one have none either, and a copy of an Autogrow gets none.
+ * of choices (which the editor starts empty), an input that takes links only,
+ * an unreadable one and a dynamic one have none either, and a copy of an
+ * Autogrow gets none.
  */
-export const sentDefault = (slot: InputSlot): Choice | boolean | undefined =>
+export const sentDefault = (slot: InputSlot): Schema.Json | undefined =>
   slot.forceInput
     ? undefined
     : InputSpec.match(slot.spec, {
@@ -218,7 +273,7 @@ export const sentDefault = (slot: InputSlot): Choice | boolean | undefined =>
         String: (text) => text.default,
         Boolean: (flag) => flag.default,
         Combo: (combo) => (isFileList(combo) || combo.multiselect === true ? undefined : startingChoice(combo)),
-        Link: () => undefined,
+        Link: ({ default: value }) => (value !== null && isWidget(slot) && isJson(value) ? value : undefined),
         DynamicCombo: () => undefined,
         DynamicGroup: () => undefined,
         Autogrow: () => undefined,
@@ -252,7 +307,7 @@ export const isOmittable = (slot: InputSlot): boolean =>
     Autogrow: (grow) => !requiredField(templateSlot(grow)) || grow.min === 0,
     DynamicGroup: (group) => group.min === 0,
     Dynamic: () => true,
-    Link: () => !slot.required,
+    Link: () => !slot.required || sentDefault(slot) !== undefined,
     Int: () => !slot.required || sentDefault(slot) !== undefined,
     Float: () => !slot.required || sentDefault(slot) !== undefined,
     String: () => !slot.required || sentDefault(slot) !== undefined,

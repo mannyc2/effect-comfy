@@ -5,7 +5,7 @@
 import { Array, Option, Order, Predicate, Record, String } from "effect"
 import * as GroupRow from "../../internal/groupRow.ts"
 import * as NodeSpec from "../NodeSpec.ts"
-import * as EditorInputs from "./editorInputs.ts"
+import * as EditorInputs from "../../internal/editorInputs.ts"
 
 type Inputs = Readonly<Record<string, unknown>>
 
