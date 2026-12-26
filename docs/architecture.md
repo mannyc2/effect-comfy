@@ -1066,19 +1066,20 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   and images a cassette holds are the user's own data, so a cassette recorded against a real
   ComfyUI is not one to commit without reading it. `test/testing/dryRun/refusing.test.ts` also checks that
   the dry run refuses each prompt the recorded ComfyUIs refused with the report they gave.
-- `test/ComfyClient.test.ts`: every procedure, the three streams (success, failure, interrupt,
-  previews, a prompt another client queued, a run of a prompt ComfyUI already has, one that was
-  interrupted or failed, one that left the queue without running), the reconnect and the states
-  and hooks that report it, the options the connection refuses, its probes of a silent socket
-  against a ComfyUI in process (one probe or two that find the socket behind, a prompt it missed,
-  a probe left unanswered or answered with a status that means later, answers that say nothing, a
-  socket that speaks meanwhile, probing turned off), runs over a network the test cuts (a socket
-  that drops while the prompt finishes, one that stays down, one a NAT forgot that the probes
-  replace, a ComfyUI that stops answering, holds requests open, or fails them while its socket
-  stays busy; which prompt a failed run cancels or leaves), `QueueStatus` with its socket down,
-  and the host: with and without the token, with a remote client's connection hooks, and with a
-  caller whose connection to it drops (before and after the caller has the prompt's id) or who
-  stops its stream.
+- `test/runs/`: a run against the fake ComfyUI, and what goes with one. `Events.test.ts` has what it
+  sends and how it ends, `PromptIds.test.ts` a run with the id of an earlier prompt, `Stopping.test.ts`
+  which prompt a run that stops cancels or leaves, `Network.test.ts` a network that the test cuts,
+  `WatchPrompt.test.ts` the prompts of others, and `Queue.test.ts` and `Jobs.test.ts` the rest.
+- `test/ComfyConnection.test.ts` and `test/socketProbes.test.ts`: the WebSocket: the options it
+  refuses, when it is tried again, its hooks, and the probes of one that has gone silent.
+- `test/Discovery.test.ts`: what a client learns of ComfyUI's models and node classes, and how it
+  searches these.
+- A host of one ComfyUI: `test/ComfyHost.test.ts` has its procedures and pictures,
+  `HostLogin.test.ts` whom it lets in, `HostLimits.test.ts` what it reads from anyone,
+  `HostHealth.test.ts` its probes, `HostSecrets.test.ts` what it keeps from its callers,
+  `HostCallers.test.ts` what becomes of a run whose caller leaves, and `RemoteClient.test.ts` what a
+  client makes of a refusal, of silence and of a socket that closes. `test/host/` has the same for a
+  host of several.
 - `apps/cli/test/`: `comfy` as a user runs it, by arguments and environment variables, on a fake
   ComfyUI (`comfy.ts`), a file for each command: `run`, `convert` with `to-ts`, `codegen`, `models`,
   `images`, `mcp`, and `serve` (the token, and a browser's login and origins). `commands.test.ts`
