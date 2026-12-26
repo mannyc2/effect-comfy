@@ -343,7 +343,7 @@ node to go by, every node is checked. The problems are:
   class takes any name (a list of LoRAs in `lora_1`, `lora_2`) nor which widgets a script adds to a
   node in the editor, and ComfyUI ignores what a class does not take. So it does with the inputs
   the editor gives some classes itself: the 3D view of `Preview3D` and `SaveGLB`, and a
-  CustomCombo's `index` and `option1`, `option2`, ... (`internal/editorInputs.ts`, which the
+  CustomCombo's `index` and `option1`, `option2`, ... (`src/internal/editorInputs.ts`, which the
   converter reads too). None of these can be set. A CustomCombo's `choice` is not settable
   either: the editor works its `index` out from it when it queues;
 - no output node (ComfyUI's `prompt_no_outputs`), once every entry is a node of a known class:
@@ -616,7 +616,8 @@ reads, so no class needs another. `--check` with the same flags compares just th
 ComfyUI answers `GET /api/object_info/{class}` for a class it lacks with `{}`, so a misspelled class
 would otherwise give an empty module. A class the server or the list lacks, or whose definition
 fails there, fails the command with `MissingNodeClasses` before anything is written, naming each with
-the nearest classes by name or display name. A saved list offers every class it has; asked one class
+the nearest classes by name or display name. A `--module` that no class of the whole list is in
+fails the same way. A saved list offers every class it has; asked one class
 at a time, the server names no others, so there the nearest are among the classes asked for.
 
 The command's steps are library functions, for a build script that writes the module itself, as
@@ -683,7 +684,10 @@ const { workflow, ids } = Graph.compile({
   node there, checked as a call is, and called nodes can be read there too.
 - **Links are typed.** An output is an `Output<"MODEL">`; a `Graph.link("MODEL")` input accepts
   only that, `Graph.link("IMAGE", "MASK")` either, `Graph.link("*")` any. A node with one output
-  can be passed directly; a node with several is not itself an output.
+  can be passed directly; a node with several is not itself an output. A value input takes an output of
+  its type too, or, as ComfyUI declares some, of others: `links: ["FLOAT", "INT"]`. An output of several
+  types (`MESHY_TASK_ID,STRING`) goes into any input as far as the types tell, and `Graph.validate`
+  checks it.
 - **Values are typed loosely and checked at run time.** `int` and `float` are `number` in the
   types; ranges are checked by the same schemas as templates when the workflow is run (or
   described) against the live server, and by `Graph.validate` and `ComfyPreflight` before it is
@@ -701,8 +705,14 @@ const { workflow, ids } = Graph.compile({
   file lists by name: ComfyUI adds `pixel_space` to the VAEs it finds and `[None]` to the LoRAs, so on a
   server without any the list is neither empty nor of file names. A list of folders (the input
   subfolders `LoadImageDataSetFromFolder` offers) cannot be told from a fixed list, so it is typed by
-  the folders the server had. A value input also takes an output of its type, for a value another
-  node computes.
+  the folders the server had.
+- **Values only the editor knows.** For some types of its own (`COLOR`, `CURVE`, `BOUNDING_BOX`,
+  `IMAGECOMPARE`, ...) the editor draws a widget, and so can a node pack's script for one it made up.
+  ComfyUI does not say what their values look like, so such an input
+  (`Graph.widget("COLOR", { default: "#ffffff" })`) takes any JSON, or an output of its type. It is one
+  the editor has a widget for (`src/internal/editorInputs.ts`), one the class says is not for linking
+  (`socketless`), or one with a default. Where a widget holds no value (a comparison, a 3D view), the
+  default is what the editor sends for it.
 - **Defaults.** An input with a default can be left out or given as `undefined`; `Graph`
   sends the default, as the editor would. A default that may be `undefined`
   (`Graph.int({ default: seed })` with a `seed` read from somewhere) is none, in the types too, so
@@ -716,7 +726,8 @@ const { workflow, ids } = Graph.compile({
   and no lone choice, which ComfyUI would hand to the node as text, and must be given: it has no default.
 - **Escape hatch.** `Graph.unchecked("Any Class", inputs, title)` makes a node without generated types
   and returns `.output(slot)`, for a class the generated file doesn't know yet. `graph.node` adds one
-  in `Graph.build`.
+  in `Graph.build`. Their inputs are not checked, but a node of several outputs given whole does not
+  compile there either.
 - **Names.** Class names that aren't identifiers (`Image Save|pysssss`), are reserved words
   (`delete`), or clash with another export, are exported under a sanitized name that no class
   really has and also by their real name (`Nodes["Image Save|pysssss"]`). Class names are unique
@@ -976,6 +987,7 @@ each with the input's path, for a form to show beside it. The schema says what t
 | `int`, `float`                                          | a number, an integer for `int`, between `min` and `max` (each optional)                                           |
 | `string`, `boolean`                                     | a string, a boolean                                                                                               |
 | `combo`                                                 | one of its choices; a `Graph.file()` input (choices the server lists) any string                                  |
+| `widget`                                                | any JSON                                                                                                          |
 | `dynamicCombo`                                          | `{ [key]: values }` for one of its options, or the key alone when none of the values that option adds is required |
 | `link`, `autogrow`, `dynamicGroup`, `dynamic`, `opaque` | `Schema.Never`, with a message saying a link or code sets it; the struct leaves it out                            |
 
@@ -1071,14 +1083,13 @@ or a value given to an input that takes links, not checked. They differ here:
   recording's `source_stats: "nope"`). These report the key.
 - **Stricter: MatchType.** `NodeSpec` reads a `COMFY_MATCHTYPE_V3` input as a link of the types its
   template allows, as the editor does; ComfyUI takes any link there and leaves it to the editor.
-- **Narrowed types: stricter offline.** `NodeSpec` reads an input of several types shown as one
-  widget (`FLOAT,INT` drawn as `FLOAT`) as that widget's kind, and `comfy codegen` writes it so.
-  Offline, then, an `INT` link to `LTXVEmptyLatentAudio`'s `frame_rate` is refused. Live, the
-  input's `socketType` keeps every type, and a link is checked against them, as ComfyUI does.
 - **Looser offline: what the classes leave out.** Whether a class is an output node and a file
   input's choices are not in the generated classes, and one generated before 0.0.12 does not say that
   a combo takes several choices (`multiselect`), so offline a workflow with no output node, a missing
   file and a list given to a single-choice combo pass.
+- **Stricter offline: classes generated before 0.0.12.** They do not say that an input shown as one
+  widget takes links of other types too (`FLOAT,INT` drawn as `FLOAT`), so an `INT` link there is
+  reported until the module is written again.
 - **Either way: a class's own check.** A class whose `VALIDATE_INPUTS` (V1) or `validate_inputs`
   (V3) takes an input skips ComfyUI's checks of it, and one that takes `input_types` skips its link
   types. The server's definitions do not say which, so these check such an input as any other and
@@ -1092,8 +1103,7 @@ or a value given to an input that takes links, not checked. They differ here:
 
 `test/graph/__snapshots__/validate-<version>.txt` records what the offline check finds in each
 gallery template, as the editor converts it, against that version's generated classes: mostly
-model files and backends a CPU-only server without models does not list, the narrowed
-`frame_rate`, nodes no output reads from, and widget values the editor gave to the next widget
+model files and backends a CPU-only server without models does not list, nodes no output reads from, and widget values the editor gave to the next widget
 when a template was out of step with its class.
 
 `Template.make` is the third check, of a workflow as a template: it reads the names and settings

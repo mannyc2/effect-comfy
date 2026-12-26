@@ -1,6 +1,6 @@
 /** The widgets that the editor draws for each input, what each saves and what it sends. */
 import { Array, Data, Option, Predicate, Record } from "effect"
-import * as EditorInputs from "../editorInputs.ts"
+import * as EditorInputs from "../../../internal/editorInputs.ts"
 import * as NodeSpec from "../../NodeSpec.ts"
 
 // A widget's value, with the input it belongs to: one of the class's own
@@ -86,7 +86,7 @@ const atQueue = (reason: string, ...saves: ReadonlyArray<Fill>): Drawn => ({
 // A 3D view: its own value is always empty. For a viewer, the editor sends
 // its camera instead, which ComfyUI's 3D preview and save nodes do without:
 // they start from a view of their own.
-const view3d = fixed("", always(""))
+const view3d = fixed(EditorInputs.fixedValues.LOAD_3D, always(""))
 
 // The upload buttons of Comfy.UploadImage (for images and videos) and
 // Comfy.UploadAudio, which save `"image"` and `""`.
@@ -116,7 +116,7 @@ const typeWidgets: Readonly<Record<(typeof EditorInputs.widgetTypes)[number], Dr
   // The box, then its x, y, width and height fields, saved but not sent.
   BOUNDING_BOX: held(boxField("x", 0), boxField("y", 0), boxField("width", 512), boxField("height", 512)),
   // Filled in only when the node runs.
-  IMAGECOMPARE: fixed(["", ""]),
+  IMAGECOMPARE: fixed(EditorInputs.fixedValues.IMAGECOMPARE),
   RESOLUTION_PREVIEW: unsent(),
   CAMERA_INFO_STATE: unsent(),
   AUDIO_UI: unsent(),
@@ -136,7 +136,7 @@ const typeWidgets: Readonly<Record<(typeof EditorInputs.widgetTypes)[number], Dr
   // The recording, then its record button. A recording is never saved, so
   // the editor sends no file name, which ComfyUI fails on only if the node
   // runs.
-  AUDIO_RECORD: fixed("", always(""), always(""))
+  AUDIO_RECORD: fixed(EditorInputs.fixedValues.AUDIO_RECORD, always(""), always(""))
 }
 
 const editorWidgets: Readonly<Record<string, Drawn>> = typeWidgets
@@ -248,7 +248,7 @@ export const drawnAs = (slot: NodeSpec.InputSlot): Option.Option<Drawn> => {
     if (type === own && NodeSpec.takesValue(slot.spec)) {
       return Option.some(valueWidget(slot.spec))
     }
-    return type !== own || slot.socketless === true ? Option.some(held()) : Option.none()
+    return EditorInputs.drawsWidget(own, slot) ? Option.some(held()) : Option.none()
   })
 }
 

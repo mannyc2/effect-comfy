@@ -2,18 +2,8 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Record } from "effect"
 import { EditorWorkflow } from "../../../src/workflow/index.ts"
-import {
-  classOf,
-  type Inputs,
-  type Node,
-  outside,
-  pack,
-  problemsOf,
-  sent,
-  subgraph,
-  widget,
-  workflowOf
-} from "./graphs.ts"
+import { classOf, type Inputs, pack } from "../../classes.ts"
+import { type Node, outside, problemsOf, sent, subgraph, widget, workflowOf } from "./graphs.ts"
 
 type Values = NonNullable<Node["values"]>
 

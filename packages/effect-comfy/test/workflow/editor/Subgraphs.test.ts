@@ -1,18 +1,8 @@
 /** The nodes inside a subgraph, which run in the place of the node that stands for it. */
 import { assert, describe, it } from "@effect/vitest"
 import { Array, Effect, Record } from "effect"
-import {
-  classOf,
-  type From,
-  type Node,
-  outside,
-  samples,
-  sent,
-  socket,
-  subgraph,
-  widget,
-  workflowOf
-} from "./graphs.ts"
+import { classOf } from "../../classes.ts"
+import { type From, type Node, outside, samples, sent, socket, subgraph, widget, workflowOf } from "./graphs.ts"
 
 const load: Node = { type: "LoadImage", outputs: ["IMAGE"], values: ["cat.png", "image"] }
 const save = (from: From, prefix: string): Node => ({

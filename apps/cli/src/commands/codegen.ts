@@ -160,6 +160,17 @@ export const codegen = <E, R, EH = never, RH = never>(
               ? fromServer
               : Effect.provideServiceEffect(fromServer, RpcClient.CurrentHeaders, headers)
         })
+        // Beside classes someone named, a module keeps those of them that it has,
+        // which can be none.
+        const unknown = picked
+          ? []
+          : Array.filter(input.module, (name) => Record.isEmptyRecord(NodeCodegen.selectModules(specs, [name])))
+        if (Array.isReadonlyArrayNonEmpty(unknown)) {
+          yield* Console.error(
+            `--module ${Array.join(unknown, ", ")}: none of the ${Record.size(specs)} node classes is in it`
+          )
+          return yield* new RpcCli.ProcedureFailed({ tag: "codegen" })
+        }
         const selected = NodeCodegen.selectModules(specs, input.module)
         const classes = Record.size(selected)
         if (!input.check) {

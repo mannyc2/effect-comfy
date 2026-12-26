@@ -18,7 +18,10 @@
  * - a link input takes only outputs of its types (`IMAGE,MASK` takes either,
  *   `*` takes any), and a node with one output can be passed as that output;
  * - a value input takes its type (`number`, `string`, `boolean`, or one of a
- *   fixed choice list) or an output of that type;
+ *   fixed choice list) or an output of that type, and of others when the class
+ *   says so (`links`);
+ * - an input of a type that ComfyUI's editor has a widget of its own for
+ *   (`widget`: a color, a curve) takes any JSON, or an output of that type;
  * - ComfyUI's V3 dynamic inputs take what they expand into, checked the same
  *   way: an Autogrow (`autogrow`) a list of what its template takes, a
  *   DynamicCombo (`dynamicCombo`) one of its options with the inputs that
@@ -130,9 +133,12 @@ const outputAt = (node: string | Call, slot: number): Output<never> => ({ [Outpu
  * - `type`: ComfyUI's type for it, such as `MODEL`, `IMAGE,MASK`, `INT` or
  *   `COMBO`.
  * - `default`: what `build` sends when it is left out; `undefined` is none.
- * - `kind`: `link` for an input that takes links only and `opaque` for one
+ * - `kind`: `link` for an input that takes links only, `widget` for one that
+ *   takes a value the editor has a widget of its own for, and `opaque` for one
  *   that takes anything, which `type` does not tell: a link of `STRING` is no
  *   text.
+ * - `links`: the types of output it takes, when they are not just `type`: an
+ *   `INT` too for a `FLOAT`.
  * - `min`, `max`, `options`, `multiselect`, `upload`, `control`: what the
  *   server said, for reading; `build` does not check them.
  *
@@ -143,10 +149,11 @@ export interface Input<out A = unknown, out Omittable extends boolean = boolean>
   readonly type: string
   readonly required: boolean
   readonly default?: unknown
-  readonly kind?: "link" | "opaque" | undefined
+  readonly kind?: "link" | "widget" | "opaque" | undefined
   // `| undefined`, as Effect writes optional fields: in generic code
   // `Optional<I>` types each one as `I[K]`, which includes undefined, and
   // `exactOptionalPropertyTypes` would not take that as an `Input`.
+  readonly links?: ReadonlyArray<string> | undefined
   readonly min?: number | undefined
   readonly max?: number | undefined
   readonly control?: boolean | undefined
@@ -261,9 +268,29 @@ export interface DynamicGroup<F extends Inputs = Inputs, Omittable extends boole
   readonly max: number
 }
 
-// What a choice input takes: one choice, or a list of them when it takes
-// several.
-type Chosen<C, Several extends boolean> = (Several extends true ? ReadonlyArray<C> : C) | Output<"COMBO">
+type Takes<T extends string> = "*" extends T ? Output : Output<T>
+
+/**
+ * What the options of every input that takes a value can say: `links`, the
+ * types of output it takes, when they are not just its own type. ComfyUI
+ * declares such an input with several types, such as `FLOAT,INT`, and the
+ * editor shows the widget of one. `undefined` is not given.
+ *
+ * @since 0.0.12
+ * @category models
+ */
+export interface LinkOptions {
+  readonly links?: ReadonlyArray<string> | undefined
+}
+
+// The outputs an input of type `T` takes, given its options.
+type Linked<O, T extends string> = [O] extends [{ readonly links: ReadonlyArray<infer L extends string> }]
+  ? Takes<L>
+  : Output<T>
+
+// What a choice input takes as a value: one choice, or a list of them when it
+// takes several.
+type Chosen<C, Several extends boolean> = Several extends true ? ReadonlyArray<C> : C
 
 // Whether the settings of a choice input say that it takes several choices.
 type TakesSeveral<O> = [O] extends [{ readonly multiselect: true }] ? true : false
@@ -273,7 +300,8 @@ type TakesSeveral<O> = [O] extends [{ readonly multiselect: true }] ? true : fal
  * the choices `add` takes for it, so code can read the choices a generated
  * class was made with, such as `Nodes.KSampler.inputs.sampler_name.options`,
  * and decode its own input against exactly those (`Schema.Literals(options)`).
- * `Several` is true for one that takes a list of its choices.
+ * `Several` is true for one that takes a list of its choices, and `L` is the
+ * outputs it takes.
  *
  * @since 0.0.2
  * @category models
@@ -281,8 +309,9 @@ type TakesSeveral<O> = [O] extends [{ readonly multiselect: true }] ? true : fal
 export interface Combo<
   out C extends ReadonlyArray<Choice> = ReadonlyArray<Choice>,
   out Omittable extends boolean = boolean,
-  out Several extends boolean = boolean
-> extends Input<Chosen<C[number], Several>, Omittable> {
+  out Several extends boolean = boolean,
+  out L extends Output = Output<"COMBO">
+> extends Input<Chosen<C[number], Several> | L, Omittable> {
   readonly options: C
 }
 
@@ -293,7 +322,7 @@ export interface Combo<
  * @since 0.0.0
  * @category models
  */
-export interface NumberOptions {
+export interface NumberOptions extends LinkOptions {
   readonly default?: number | undefined
   readonly min?: number | undefined
   readonly max?: number | undefined
@@ -320,8 +349,6 @@ type MayDefault<O> = O extends { readonly default?: infer D }
     ? Exclude<D, undefined>
     : never
   : never
-
-type Takes<T extends string> = "*" extends T ? Output : Output<T>
 
 /**
  * A link from another node's output of one of `types`; `"*"` takes any.
@@ -359,7 +386,7 @@ export const link = <const T extends ReadonlyArray<string>>(...types: T): Input<
  */
 export const int = <const O extends NumberOptions | undefined = undefined>(
   ...args: readonly [] | readonly [options: O]
-): Input<number | Output<"INT">, HasDefault<O>> => ({ type: "INT", required: true, ...args[0] })
+): Input<number | Linked<O, "INT">, HasDefault<O>> => ({ type: "INT", required: true, ...args[0] })
 
 /**
  * A number.
@@ -377,7 +404,7 @@ export const int = <const O extends NumberOptions | undefined = undefined>(
  */
 export const float = <const O extends NumberOptions | undefined = undefined>(
   ...args: readonly [] | readonly [options: O]
-): Input<number | Output<"FLOAT">, HasDefault<O>> => ({ type: "FLOAT", required: true, ...args[0] })
+): Input<number | Linked<O, "FLOAT">, HasDefault<O>> => ({ type: "FLOAT", required: true, ...args[0] })
 
 /**
  * Text.
@@ -393,9 +420,11 @@ export const float = <const O extends NumberOptions | undefined = undefined>(
  * @since 0.0.0
  * @category inputs
  */
-export const string = <const O extends { readonly default?: string | undefined } | undefined = undefined>(
+export const string = <
+  const O extends (LinkOptions & { readonly default?: string | undefined }) | undefined = undefined
+>(
   ...args: readonly [] | readonly [options: O]
-): Input<string | Output<"STRING">, HasDefault<O>> => ({ type: "STRING", required: true, ...args[0] })
+): Input<string | Linked<O, "STRING">, HasDefault<O>> => ({ type: "STRING", required: true, ...args[0] })
 
 /**
  * `true` or `false`.
@@ -411,9 +440,11 @@ export const string = <const O extends { readonly default?: string | undefined }
  * @since 0.0.0
  * @category inputs
  */
-export const boolean = <const O extends { readonly default?: boolean | undefined } | undefined = undefined>(
+export const boolean = <
+  const O extends (LinkOptions & { readonly default?: boolean | undefined }) | undefined = undefined
+>(
   ...args: readonly [] | readonly [options: O]
-): Input<boolean | Output<"BOOLEAN">, HasDefault<O>> => ({ type: "BOOLEAN", required: true, ...args[0] })
+): Input<boolean | Linked<O, "BOOLEAN">, HasDefault<O>> => ({ type: "BOOLEAN", required: true, ...args[0] })
 
 /**
  * One of a fixed list of choices, such as sampler names. The choices keep
@@ -466,13 +497,13 @@ export const boolean = <const O extends { readonly default?: boolean | undefined
 export const combo = <
   const C extends ReadonlyArray<Choice>,
   const O extends
-    | { readonly default?: C[number] | undefined; readonly multiselect?: false | undefined }
-    | { readonly default?: undefined; readonly multiselect: true }
+    | (LinkOptions & { readonly default?: C[number] | undefined; readonly multiselect?: false | undefined })
+    | (LinkOptions & { readonly default?: undefined; readonly multiselect: true })
     | undefined = undefined
 >(
   options: C,
   ...args: readonly [] | readonly [settings: O]
-): Combo<C, HasDefault<O>, TakesSeveral<O>> =>
+): Combo<C, HasDefault<O>, TakesSeveral<O>, Linked<O, "COMBO">> =>
   // `options` last: settings passed as a variable can hold an `options` of
   // their own, which would otherwise replace the list its type promises.
   ({ type: "COMBO", required: true, ...args[0], options })
@@ -495,14 +526,56 @@ export const combo = <
  * @category inputs
  */
 export const file = <
-  const O extends { readonly upload?: UploadKind | undefined; readonly multiselect?: boolean | undefined } | undefined =
-    undefined
+  const O extends
+    | (LinkOptions & { readonly upload?: UploadKind | undefined; readonly multiselect?: boolean | undefined })
+    | undefined = undefined
 >(
   options?: O
-): Input<Chosen<string, TakesSeveral<O>>, false> => ({
+): Input<Chosen<string, TakesSeveral<O>> | Linked<O, "COMBO">, false> => ({
   type: "COMBO",
   required: true,
   ...options
+})
+
+/**
+ * A value of a type of its own, which ComfyUI's editor draws a widget for: a
+ * color (`COLOR`), a curve, a crop. It takes any JSON, as ComfyUI does not say
+ * what such a value looks like (a color is text such as `"#ff8800"`), or a link
+ * from an output of the same type. `default` is what the editor's widget starts
+ * at.
+ *
+ * **Example** (Giving the color of a text, or leaving it at its default)
+ *
+ * ```ts import.meta.vitest
+ * import { Graph } from "effect-comfy/graph"
+ *
+ * const Caption = Graph.node("TextOverlay", {
+ *   inputs: { text: Graph.string(), color: Graph.widget("COLOR", { default: "#ffffff" }) },
+ *   outputs: []
+ * })
+ * const workflow = Graph.build((graph) => {
+ *   graph.add(Caption, { text: "a cat", color: "#ff8800" })
+ *   graph.add(Caption, { text: "a dog" })
+ * })
+ *
+ * workflow["1"]?.inputs // => { text: "a cat", color: "#ff8800" }
+ * workflow["2"]?.inputs // => { text: "a dog", color: "#ffffff" }
+ * ```
+ *
+ * @since 0.0.12
+ * @category inputs
+ */
+export const widget = <
+  const T extends string,
+  const O extends (LinkOptions & { readonly default?: Schema.Json | undefined }) | undefined = undefined
+>(
+  type: T,
+  ...args: readonly [] | readonly [options: O]
+): Input<Schema.Json | Linked<O, T>, HasDefault<O>> & { readonly kind: "widget" } => ({
+  type,
+  required: true,
+  kind: "widget",
+  ...args[0]
 })
 
 /**
@@ -874,6 +947,13 @@ export const node = <const I extends Inputs, const O extends Outputs, const C ex
   return Object.assign(make, described)
 }
 
+// What a node made by class name alone is given: any value but a node that is
+// no output itself, as one with several outputs is, which would be sent as an
+// object of its outputs. A value typed `unknown` is let through.
+type NoNodes<I> = {
+  readonly [K in keyof I]: I[K] extends Output ? I[K] : I[K] extends Called | Added ? never : I[K]
+}
+
 /**
  * Makes a node by class name alone, for a class without generated types, or to
  * send a node as it is given: its inputs are not checked and get no defaults.
@@ -895,12 +975,12 @@ export const node = <const I extends Inputs, const O extends Outputs, const C ex
  * @since 0.0.6
  * @category constructors
  */
-export const unchecked = (
+export const unchecked = <const I extends Readonly<Record<string, unknown>> = {}>(
   classType: string,
-  inputs: Readonly<Record<string, unknown>> = {},
+  inputs?: I & NoNodes<I>,
   title: string = classType
 ): UncheckedNode => {
-  const call: Call<undefined> = { classType, title, inputs: sentAsGiven(inputs), outputs: undefined }
+  const call: Call<undefined> = { classType, title, inputs: sentAsGiven(inputs ?? {}), outputs: undefined }
   return { [CallTypeId]: call, output: (slot) => outputAt(call, slot) }
 }
 
@@ -954,7 +1034,10 @@ export type Values<I extends Inputs, N = unknown> = {
   readonly [K in keyof I as Given<I, K> extends "never" ? `${K & string}.${string}` : never]?: unknown
 }
 
-type OutputOf<T extends string> = T extends "*" ? Output<never> : Output<T>
+// An output of several types (`MESHY_TASK_ID,STRING`) fits an input of any one
+// of them. The types cannot say so, so they let it into every input that takes
+// a link, as they do one of type `*`, and `validate` checks it.
+type OutputOf<T extends string> = T extends "*" | `${string},${string}` ? Output<never> : Output<T>
 
 /**
  * @since 0.0.4
@@ -1226,7 +1309,11 @@ export interface Builder {
     inputs: Values<I, NamesOf<C>>,
     options?: AddOptions
   ) => Handle<O>
-  readonly node: (classType: string, inputs: Readonly<Record<string, unknown>>, options?: AddOptions) => Untyped
+  readonly node: <const I extends Readonly<Record<string, unknown>>>(
+    classType: string,
+    inputs: I & NoNodes<I>,
+    options?: AddOptions
+  ) => Untyped
   readonly scope: <A>(name: string, define: (graph: Builder) => A) => A
   readonly replaceUses: <T extends string>(from: Output<T>, to: Output<NoInfer<T>>) => void
 }
@@ -1840,6 +1927,7 @@ const valueSchema = (input: Input): Option.Option<Schema.Top> => {
           const choice = input.options === undefined ? Schema.String : Schema.Literals(input.options)
           return Option.some(input.multiselect === true ? Schema.Array(choice) : choice)
         }),
+        Match.when("widget", () => Option.some(Schema.Json)),
         Match.orElse(() => Option.none())
       )
   return input.default === undefined
@@ -1885,6 +1973,7 @@ const optionSchema = (branches: Branches): Schema.Top =>
  * - `string` and `boolean`: text, or `true` or `false`.
  * - `combo`: one of its choices; `file`: any text, as the server's files
  *   change. With `multiselect`, a list of them.
+ * - `widget`: any JSON, as ComfyUI does not say what its values look like.
  * - `dynamicCombo`: one of its options, as `add` takes it: the key alone
  *   when the values the option adds can all be left out, or an object of
  *   that key holding them.
@@ -2033,6 +2122,8 @@ const copyNames = (names: CopyNames): ReadonlyArray<string> =>
 const namedInputs = (inputs: Inputs): ReadonlyArray<Validation.Named> =>
   Array.map(Record.toEntries(inputs), ([name, input]) => ({ name, required: input.required, field: fieldOf(input) }))
 
+const linksOf = (input: Input): string => (input.links === undefined ? input.type : Array.join(input.links, ","))
+
 // An input as `Validation` describes one. One that `NodeCodegen` could not read
 // takes anything, a link of any type included.
 const fieldOf = (input: Input): Validation.Field =>
@@ -2058,20 +2149,20 @@ const fieldOf = (input: Input): Validation.Field =>
     : Match.value(input.kind === undefined ? input.type : input.kind).pipe(
         Match.withReturnType<Validation.Field>(),
         Match.when("opaque", () => Validation.Field.Link({ types: "*" })),
-        Match.when("INT", () => Validation.Field.Int({ min: input.min, max: input.max, links: "INT" })),
-        Match.when("FLOAT", () => Validation.Field.Float({ min: input.min, max: input.max, links: "FLOAT" })),
-        Match.when("STRING", () => Validation.Field.String({ links: "STRING" })),
-        Match.when("BOOLEAN", () => Validation.Field.Boolean({ links: "BOOLEAN" })),
+        Match.when("INT", () => Validation.Field.Int({ min: input.min, max: input.max, links: linksOf(input) })),
+        Match.when("FLOAT", () => Validation.Field.Float({ min: input.min, max: input.max, links: linksOf(input) })),
+        Match.when("STRING", () => Validation.Field.String({ links: linksOf(input) })),
+        Match.when("BOOLEAN", () => Validation.Field.Boolean({ links: linksOf(input) })),
         // A `file` input's choices are the server's, so not known here.
         Match.when("COMBO", () =>
           Validation.Field.Combo({
             options: Option.fromUndefinedOr(input.options),
             multiselect: input.multiselect,
             files: input.upload === undefined ? undefined : "upload",
-            links: "COMBO"
+            links: linksOf(input)
           })
         ),
-        Match.orElse(() => Validation.Field.Link({ types: input.type }))
+        Match.orElse(() => Validation.Field.Link({ types: linksOf(input) }))
       )
 
 const classOf = (nodeClass: Node): Validation.Class => ({
@@ -2094,17 +2185,18 @@ const classOf = (nodeClass: Node): Validation.Class => ({
  *
  * What the classes leave out is not checked: a `file()` input's choices are
  * the server's, so any name passes (`ComfyPreflight` checks them against the
- * server), and whether a class is an output node or a combo takes several
- * choices is not in them, so a workflow with no output node passes, and so
- * does a list of choices for any combo. It is stricter than ComfyUI in a few
- * places: it checks every node, where ComfyUI checks the nodes its output
- * nodes read from and queues a workflow when one of those passes; it takes
- * only a value of an input's own kind, where ComfyUI converts one with
- * Python's `int`, `float`, `str` or `bool` (and so cuts `2.5` to `2`); and it
- * checks a DynamicCombo's key, which ComfyUI does not. An input
- * `comfy codegen` wrote as one of its types (`FLOAT,INT` shown as `FLOAT`)
- * takes links of that type only. Like ComfyUI, it does not check a value
- * given to an input that takes links, nor a name the class does not declare.
+ * server), and whether a class is an output node is not in them, nor, for one
+ * `comfy codegen` wrote before 0.0.12, whether a combo takes several choices,
+ * so a workflow with no output node passes, and so does a list for a combo that
+ * does not say. It is stricter than ComfyUI in a few places: it checks every
+ * node, where ComfyUI checks the nodes its output nodes read from and queues a
+ * workflow when one of those passes; it takes only a value of an input's own
+ * kind, where ComfyUI converts one with Python's `int`, `float`, `str` or
+ * `bool` (and so cuts `2.5` to `2`); it checks a DynamicCombo's key, which
+ * ComfyUI does not; and a class written before 0.0.12 does not say that an
+ * input shown as a `FLOAT` takes an `INT` link too. Like ComfyUI, it does not
+ * check a value given to an input that takes links, nor a name the class does
+ * not declare.
  *
  * **Example** (Finding a value past its maximum and a missing link)
  *

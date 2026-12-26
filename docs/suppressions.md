@@ -130,11 +130,26 @@ The list should only shrink.
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a dynamic input it cannot check takes nothing under its own name
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a CLIP the workflow has does not go where a MODEL goes
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: what reads a CLIP does not read a MODEL
+- `packages/effect-comfy/test/graph/LinkTypes.test.ts`, `@ts-expect-error`: text goes into no number, whatever else that takes
+- `packages/effect-comfy/test/graph/LinkTypes.test.ts`, `@ts-expect-error`: nor does text itself
+- `packages/effect-comfy/test/graph/LinkTypes.test.ts`, `@ts-expect-error`: COLOR is not in the list
+- `packages/effect-comfy/test/graph/LinkTypes.test.ts`, `@ts-expect-error`: a file name is no link of another type
+- `packages/effect-comfy/test/graph/LinkTypes.test.ts`, `@ts-expect-error`: only a number goes where no list says more
 - `packages/effect-comfy/test/graph/MultiCombo.test.ts`, `@ts-expect-error`: a list has no default
 - `packages/effect-comfy/test/graph/MultiCombo.test.ts`, `@ts-expect-error`: one choice is no list
 - `packages/effect-comfy/test/graph/MultiCombo.test.ts`, `@ts-expect-error`: it has no wolf
 - `packages/effect-comfy/test/graph/MultiCombo.test.ts`, `@ts-expect-error`: one file is no list
 - `packages/effect-comfy/test/graph/MultiCombo.test.ts`, `@ts-expect-error`: nothing is sent in its place
+- `packages/effect-comfy/test/graph/Unchecked.test.ts`, `@ts-expect-error`: LoadImage gives a picture and a mask, so say which
+- `packages/effect-comfy/test/graph/Unchecked.test.ts`, `@ts-expect-error`: a node without types may have several outputs too
+- `packages/effect-comfy/test/graph/Unchecked.test.ts`, `@ts-expect-error`: a node without an output gives nothing
+- `packages/effect-comfy/test/graph/Unchecked.test.ts`, `@ts-expect-error`: LoadImage gives a picture and a mask, so say which
+- `packages/effect-comfy/test/graph/Unchecked.test.ts`, `@ts-expect-error`: called or added
+- `packages/effect-comfy/test/graph/Unchecked.test.ts`, `@ts-expect-error`: a node without types may have several outputs too
+- `packages/effect-comfy/test/graph/Widgets.test.ts`, `@ts-expect-error`: a CURVE output does not go where COLOR goes
+- `packages/effect-comfy/test/graph/Widgets.test.ts`, `@ts-expect-error`: a node with no output is no value
+- `packages/effect-comfy/test/graph/Widgets.test.ts`, `@ts-expect-error`: `curve` has no default, so it must be given
+- `packages/effect-comfy/test/graph/Widgets.test.ts`, `@ts-expect-error`: a function is no JSON
 - `packages/effect-comfy/test/session/NodeSession.types.test.ts`, `@ts-expect-error`: an IMAGE is no MODEL
 - `packages/effect-comfy/test/session/NodeSession.types.test.ts`, `@ts-expect-error`: a MODEL is no number
 - `packages/effect-comfy/test/session/NodeSession.types.test.ts`, `@ts-expect-error`: a text is no number

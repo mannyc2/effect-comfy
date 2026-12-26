@@ -421,7 +421,7 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `pool/PoolTrace.test.ts` and `apps/cli/test/Cli.test.ts`; the `node-links:update` script; and what
   names it in the READMEs, `docs/workflows.md`, `docs/architecture.md`, `docs/fixtures.md` and
   `docs/effect-audit.md`. `internal/linkTypes.ts` stays for `internal/validation.ts`, `widgetTypes` in
-  `workflow/internal/editorInputs.ts` for `EditorWorkflow`, and what `NodeSpec` reads of a class is its own.
+  `internal/editorInputs.ts` for `EditorWorkflow` and `NodeCodegen`, and what `NodeSpec` reads of a class is its own.
 - **Recorded fixtures (`bun run fixtures:update`).** Delete `scripts/comfyui/`, `scripts/fixtures/`,
   `packages/effect-comfy/test/recorded/`, `packages/effect-comfy/test/fixtures/comfyui/` and
   `docs/fixtures.md`, and `scripts/node-links/`, which counts the recorded templates, with its script.

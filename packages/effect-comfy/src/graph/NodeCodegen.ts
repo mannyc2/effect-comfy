@@ -59,6 +59,8 @@ import {
   exportsRealName,
   fieldSlots,
   isFileList,
+  isWidget,
+  jsonLiteral,
   literal,
   metadataName,
   nodeSlots,
@@ -129,9 +131,9 @@ const property = (name: string, value: Fragment): Fragment => code`${propertyKey
 const documented = (text: string | undefined, fragment: Fragment): Fragment =>
   code`${docComment(commentText(text ?? ""))}${fragment}`
 
-type Field = readonly [name: string, value: string | number | boolean | undefined]
+type Field = readonly [name: string, value: Schema.Json | undefined]
 
-const isSet = (field: Field): field is readonly [string, string | number | boolean] => field[1] !== undefined
+const isSet = (field: Field): field is readonly [string, Schema.Json] => field[1] !== undefined
 
 // `{ default: 20, min: 1 }` with the fields that are set, as the only argument, or none.
 const optionsArgument = (fields: ReadonlyArray<Field>): ReadonlyArray<string> => {
@@ -139,12 +141,18 @@ const optionsArgument = (fields: ReadonlyArray<Field>): ReadonlyArray<string> =>
   return Array.isReadonlyArrayNonEmpty(set)
     ? [
         `{ ${Array.join(
-          Array.map(set, ([key, value]) => `${key}: ${valueLiteral(value)}`),
+          Array.map(set, ([key, value]) => `${key}: ${jsonLiteral(value)}`),
           ", "
         )} }`
       ]
     : []
 }
+
+// The types of output an input takes, when it was declared with more than its own.
+const linksOf = ({ socketType }: InputSlot): Field => [
+  "links",
+  socketType === undefined ? undefined : String.split(socketType, ",")
+]
 
 type NumberSpec = Extract<InputSpec, { readonly _tag: "Int" | "Float" }>
 
@@ -162,7 +170,8 @@ const numberCall = (graph: GraphImport, name: string, slot: InputSlot, spec: Num
       ["default", sentDefault(slot)],
       ["min", spec.min],
       ["max", spec.max],
-      ["control", spec.control || undefined]
+      ["control", spec.control || undefined],
+      linksOf(slot)
     ])
   )
 
@@ -184,34 +193,36 @@ const autogrowNamesCode = (names: AutogrowNames): string =>
 const inputCode = (graph: GraphImport, slot: InputSlot): Fragment => {
   const value = InputSpec.match(slot.spec, {
     Link: ({ types }) =>
-      call(
-        graph,
-        "link",
-        Array.map(types, (type) => literal(type))
-      ),
+      isWidget(slot)
+        ? call(graph, "widget", [
+            literal(Array.join(types, ",")),
+            ...optionsArgument([
+              ["default", sentDefault(slot)],
+              ["links", types.length > 1 ? types : undefined]
+            ])
+          ])
+        : call(
+            graph,
+            "link",
+            Array.map(types, (type) => literal(type))
+          ),
     Int: (int) => numberCall(graph, "int", slot, int),
     Float: (float) => numberCall(graph, "float", slot, float),
-    String: () => call(graph, "string", optionsArgument([["default", sentDefault(slot)]])),
-    Boolean: () => call(graph, "boolean", optionsArgument([["default", sentDefault(slot)]])),
+    String: () => call(graph, "string", optionsArgument([["default", sentDefault(slot)], linksOf(slot)])),
+    Boolean: () => call(graph, "boolean", optionsArgument([["default", sentDefault(slot)], linksOf(slot)])),
     Combo: (combo) =>
       isFileList(combo)
         ? call(
             graph,
             "file",
-            optionsArgument([
-              ["upload", combo.upload],
-              ["multiselect", combo.multiselect]
-            ])
+            optionsArgument([["upload", combo.upload], ["multiselect", combo.multiselect], linksOf(slot)])
           )
         : call(graph, "combo", [
             `[${Array.join(
               Array.map(combo.options, (choice) => valueLiteral(choice)),
               ", "
             )}]`,
-            ...optionsArgument([
-              ["default", sentDefault(slot)],
-              ["multiselect", combo.multiselect]
-            ])
+            ...optionsArgument([["default", sentDefault(slot)], ["multiselect", combo.multiselect], linksOf(slot)])
           ]),
     DynamicCombo: ({ options }) =>
       call(graph, "dynamicCombo", [

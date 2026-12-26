@@ -1,6 +1,6 @@
 /** The values that a node saved, each with the widget it belongs to. */
 import { Array, Effect, Option, Predicate, Record, Result, String } from "effect"
-import * as EditorInputs from "../editorInputs.ts"
+import * as EditorInputs from "../../../internal/editorInputs.ts"
 import * as NodeSpec from "../../NodeSpec.ts"
 import { addedWidgets, type Drawn, drawnIn, Fill, filled, type Widget } from "./drawnWidgets.ts"
 import { type InputSlot, type Node } from "./model.ts"

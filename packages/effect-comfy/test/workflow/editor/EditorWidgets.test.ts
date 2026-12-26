@@ -2,19 +2,8 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Array, Effect, Record } from "effect"
 import { EditorWorkflow, Template } from "../../../src/workflow/index.ts"
-import {
-  classOf,
-  type Declared,
-  type Inputs,
-  type Node,
-  pack,
-  problemsOf,
-  sent,
-  shown,
-  socket,
-  widget,
-  workflowOf
-} from "./graphs.ts"
+import { classOf, type Declared, type Inputs, pack } from "../../classes.ts"
+import { type Node, problemsOf, sent, shown, socket, widget, workflowOf } from "./graphs.ts"
 
 const { Problem } = EditorWorkflow
 
