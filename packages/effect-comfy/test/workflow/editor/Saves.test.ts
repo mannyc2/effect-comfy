@@ -2,17 +2,27 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Record } from "effect"
 import { EditorWorkflow } from "../../../src/workflow/index.ts"
-import { classOf, type Node, outside, problemsOf, sent, subgraph, widget, workflowOf } from "./graphs.ts"
+import {
+  classOf,
+  type Inputs,
+  type Node,
+  outside,
+  pack,
+  problemsOf,
+  sent,
+  subgraph,
+  widget,
+  workflowOf
+} from "./graphs.ts"
 
 type Values = NonNullable<Node["values"]>
-type Inputs = Readonly<Record<string, unknown>>
 
 const forced = (type: string) => [type, { forceInput: true }]
 const byPosition = Effect.provideService(EditorWorkflow.NamedValuesRestore, false)
 
 // What a single node of this class sends for the values that it saved.
 const sentBy = Effect.fnUntraced(function* (required: Inputs, saved: Pick<Node, "inputs" | "named" | "values">) {
-  const Own = yield* classOf("Own", required, [], "custom_nodes.example")
+  const Own = yield* classOf("Own", required, pack)
   const api = yield* sent(workflowOf({ 1: { type: "Own", ...saved } }), { Own })
   return api["1"]
 })
@@ -43,12 +53,7 @@ describe("A list of values", () => {
   it.effect("of a node pack's class is refused when it is longer, unless what is past the widgets is empty", () =>
     Effect.gen(function* () {
       // Its script can make a widget before another, and move its value.
-      const Latent = yield* classOf(
-        "Latent",
-        { width: ["INT", {}], batch_size: ["INT", {}] },
-        [],
-        "custom_nodes.example"
-      )
+      const Latent = yield* classOf("Latent", { width: ["INT", {}], batch_size: ["INT", {}] }, pack)
       assert.deepStrictEqual(yield* problemsOf(latent(640, "preview", 2), { Latent }), [
         EditorWorkflow.Problem.cases.WidgetsMismatch.make({ nodeId: "1", classType: "Latent", expected: 2, actual: 3 })
       ])
@@ -101,7 +106,7 @@ describe("A value saved for an input that is only a socket", () => {
 
   it.effect("is not taken for that of a widget which the class does not tell of", () =>
     Effect.gen(function* () {
-      const Shown = yield* classOf("Shown", { image: ["IMAGE"] }, [], "custom_nodes.example")
+      const Shown = yield* classOf("Shown", { image: ["IMAGE"] }, pack)
       assert.deepStrictEqual(yield* problemsOf(workflowOf({ 1: { type: "Shown", values: ["hello"] } }), { Shown }), [
         EditorWorkflow.Problem.cases.WidgetsMismatch.make({ nodeId: "1", classType: "Shown", expected: 0, actual: 1 })
       ])
@@ -110,7 +115,7 @@ describe("A value saved for an input that is only a socket", () => {
 
   it.effect("is gone once a value is written into the node, as when the editor saves it", () =>
     Effect.gen(function* () {
-      const specs = { Own: yield* classOf("Own", styled, [], "custom_nodes.example") }
+      const specs = { Own: yield* classOf("Own", styled, pack) }
       const editor = yield* EditorWorkflow.decode(workflowOf({ 1: { type: "Own", values: ["", 0.8, "b"] } }))
       const api = yield* EditorWorkflow.toApi(editor, specs)
       const changed = Record.map(api, (node) => ({ ...node, inputs: { ...node.inputs, strength: 0.5 } }))
@@ -250,8 +255,8 @@ describe("Values saved by name", () => {
     Effect.gen(function* () {
       const required = { rate: ["FLOAT", {}], format: [["gif", "mp4"], {}] }
       assert.deepStrictEqual(yield* sentBy(required, node), { rate: 24, format: "mp4", crf: 19 })
-      const Own = yield* classOf("Own", required, [], "custom_nodes.example")
-      const Quality = yield* classOf("Quality", {}, ["INT"])
+      const Own = yield* classOf("Own", required, pack)
+      const Quality = yield* classOf("Quality", {}, { output: ["INT"] })
       const linked = yield* sent(
         workflowOf({
           1: { type: "Quality", outputs: ["INT"] },

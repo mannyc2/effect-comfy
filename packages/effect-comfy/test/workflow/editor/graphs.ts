@@ -2,7 +2,7 @@
  * Workflows in the editor's format, for the tests of `EditorWorkflow`: made
  * from nodes that name what feeds them, so no test numbers its links.
  */
-import { Array, Effect, Record, Schema } from "effect"
+import { Array, Effect, Option, Predicate, Record, Schema } from "effect"
 import { EditorWorkflow, NodeSpec } from "../../../src/workflow/index.ts"
 import { objectInfo } from "../../../src/testing/Samples.ts"
 
@@ -38,7 +38,8 @@ export interface Node {
 export const muted = 2
 export const bypassed = 4
 
-type Nodes = Readonly<Record<number, Node>>
+/** Nodes by id. As a list, for a file whose nodes share an id or are not in the order of their ids. */
+type Nodes = Readonly<Record<number, Node>> | ReadonlyArray<readonly [id: number, node: Node]>
 
 interface SavedLink {
   readonly id: number
@@ -52,9 +53,10 @@ interface SavedLink {
 const saved = (nodes: Nodes, firstLink: number) => {
   const links: Array<SavedLink> = []
   const written = Array.map(
-    Record.toEntries(nodes),
-    ([key, { inputs = {}, mode, named, outputs = [], type, values }]) => {
-      const target = Number(key)
+    Predicate.isIterable(nodes)
+      ? nodes
+      : Array.map(Record.toEntries(nodes), ([id, node]) => [Number(id), node] as const),
+    ([target, { inputs = {}, mode, named, outputs = [], type, values }]) => {
       return {
         id: target,
         type,
@@ -135,21 +137,29 @@ export const samples = Schema.decodeUnknownEffect(NodeSpec.ObjectInfo)(objectInf
   Effect.orDie
 )
 
-/**
- * A class with these inputs, as `/object_info` declares them, and these outputs. It is a node
- * pack's when `python_module` is `custom_nodes.*`: ComfyUI's own have their widgets from the editor alone.
- */
-export const classOf = (
-  classType: string,
-  required: Readonly<Record<string, unknown>>,
-  output: ReadonlyArray<string> = [],
-  python_module?: string
-) =>
+/** Inputs as `/object_info` declares them. */
+export type Inputs = Readonly<Record<string, unknown>>
+
+/** What else a class can declare. */
+export interface Declared {
+  readonly optional?: Inputs
+  readonly output?: ReadonlyArray<string>
+  /** Whether it saves or shows a result, which a template needs. */
+  readonly output_node?: true
+  /** `custom_nodes.*` for a node pack's: ComfyUI's own classes have their widgets from the editor alone. */
+  readonly python_module?: string
+}
+
+/** The class of a node pack. */
+export const pack: Declared = { python_module: "custom_nodes.example" }
+
+/** A class with these required inputs. */
+export const classOf = (classType: string, required: Inputs, { optional = {}, output = [], ...rest }: Declared = {}) =>
   Schema.decodeEffect(NodeSpec.NodeDefinition)({
+    ...rest,
     name: classType,
     output,
-    input: { required },
-    ...(python_module === undefined ? {} : { python_module })
+    input: { required, optional }
   }).pipe(
     Effect.map((definition) => NodeSpec.fromDefinition(classType, definition)),
     Effect.orDie
@@ -167,3 +177,15 @@ export const sent = Effect.fnUntraced(function* (workflow: unknown, specs?: Spec
 /** What is wrong with a workflow that cannot be converted. */
 export const problemsOf = (workflow: unknown, specs?: Specs) =>
   Effect.map(Effect.flip(sent(workflow, specs)), (error) => error.problems)
+
+/** A widget as a node shows it: its name, its value, and what is done to that after each run. */
+export type Shown = readonly [name: string, value: unknown, control: string | null]
+
+/** What each node shows, by its id, when the editor opens the workflow. */
+export const shown = Effect.fnUntraced(function* (workflow: unknown, specs?: Specs) {
+  const editor = yield* EditorWorkflow.decode(workflow)
+  const found = yield* EditorWorkflow.widgets(editor, specs ?? (yield* samples))
+  return Record.map(found, (widgets) =>
+    Array.map(widgets, ({ control, name, value }): Shown => [name, Option.getOrNull(value), Option.getOrNull(control)])
+  )
+})
