@@ -25,6 +25,7 @@ import { Array, Context, Effect, Function, Layer, Option, Schema, type Stream, S
 import { Headers } from "effect/http"
 import { RpcMiddleware } from "effect/rpc"
 import * as ComfyClient from "../ComfyClient.ts"
+import * as CallHeaders from "../internal/callHeaders.ts"
 import { PoolError, UnknownBackend } from "./PoolError.ts"
 import { BackendId } from "./PoolSchema.ts"
 
@@ -34,7 +35,7 @@ import { BackendId } from "./PoolSchema.ts"
  * @since 0.0.3
  * @category constants
  */
-export const backendHeader = "x-comfy-backend"
+export const backendHeader = CallHeaders.backend
 
 /**
  * RPC header naming required backend capability tags (comma-separated).

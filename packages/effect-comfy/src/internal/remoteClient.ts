@@ -7,6 +7,7 @@ import {
   Duration,
   Effect,
   Layer,
+  Match,
   MutableRef,
   Option,
   Predicate,
@@ -19,9 +20,12 @@ import {
 import { FetchHttpClient, Headers, HttpClient, HttpClientError, HttpClientRequest } from "effect/http"
 import { type Rpc, RpcClient, RpcClientError, type RpcSchema, RpcSerialization } from "effect/rpc"
 import { Socket } from "effect/socket"
-import type { ComfyRequestError } from "../ComfyError.ts"
+import { ComfyRequestError, ErrorStatus } from "../ComfyError.ts"
+import type { RateLimited, Unauthorized } from "../RpcGuards.ts"
+import * as CallHeaders from "./callHeaders.ts"
 import { type CallError, erase, flatClient } from "./erasedRpc.ts"
 import { errorStatus, unreachable } from "./http.ts"
+import { adminTokenRefused } from "./tokenAuth.ts"
 
 /** WebSocket transport options shared by remote RPC client layers. */
 export interface SocketProtocolOptions {
@@ -39,10 +43,28 @@ export interface HttpProtocolOptions {
   readonly serialization?: Layer.Layer<RpcSerialization.RpcSerialization> | undefined
 }
 
-const mergedHeaders = (headers: Headers.Input | undefined, token: Redacted.Redacted | undefined): Headers.Headers => {
-  const base = headers === undefined ? Headers.empty : Headers.fromInput(headers)
-  return token === undefined ? base : Headers.set(base, "authorization", `Bearer ${Redacted.value(token)}`)
+const splitHeaders = ({ headers, token }: SocketProtocolOptions | HttpProtocolOptions): CallHeaders.Split => {
+  const given = Headers.fromInput(headers)
+  return CallHeaders.split(
+    token === undefined ? given : Headers.set(given, "authorization", `Bearer ${Redacted.value(token)}`)
+  )
 }
+
+// Gives each call its headers (see `CallHeaders.ofCall`).
+const withCallHeaders = (
+  protocol: RpcClient.Protocol["Service"],
+  headers: CallHeaders.Split
+): RpcClient.Protocol["Service"] => ({
+  ...protocol,
+  send: (clientId, message, transferables) =>
+    protocol.send(
+      clientId,
+      Predicate.isTagged(message, "Request")
+        ? { ...message, headers: Record.toEntries<string, string>(CallHeaders.ofCall(headers, message.headers)) }
+        : message,
+      transferables
+    )
+})
 
 // How long the HTTP request that tells a refused WebSocket from an unreachable
 // host may take.
@@ -251,16 +273,17 @@ const silenceLimit = Duration.seconds(30)
 export const socketProtocolLayer = (
   options: SocketProtocolOptions
 ): Layer.Layer<RpcClient.Protocol, never, Socket.WebSocketConstructor> => {
-  const headers = mergedHeaders(options.headers, options.token)
+  const headers = splitHeaders(options)
+  const { connection } = headers
   const socket = Layer.effect(
     Socket.Socket,
     Effect.gen(function* () {
       const opened = yield* Socket.makeWebSocket(
         options.url,
-        Record.isEmptyReadonlyRecord(headers) ? undefined : { headers }
+        Record.isEmptyReadonlyRecord(connection) ? undefined : { headers: connection }
       )
       const http = yield* Effect.serviceOption(HttpClient.HttpClient)
-      return Option.isSome(http) ? yield* tellingRefusals(opened, http.value, options.url, headers) : opened
+      return Option.isSome(http) ? yield* tellingRefusals(opened, http.value, options.url, connection) : opened
     })
   )
   const protocol = Effect.gen(function* () {
@@ -271,7 +294,7 @@ export const socketProtocolLayer = (
       RpcSerialization.RpcSerialization,
       serialization
     )
-    return tellingTooBig(plain, largest)
+    return withCallHeaders(tellingTooBig(plain, largest), headers)
   })
   return Layer.effect(RpcClient.Protocol, protocol).pipe(
     Layer.provide([socket, options.serialization ?? RpcSerialization.layerJson])
@@ -282,19 +305,22 @@ export const socketProtocolLayer = (
 export const httpProtocolLayer = (
   options: HttpProtocolOptions
 ): Layer.Layer<RpcClient.Protocol, never, HttpClient.HttpClient> => {
-  const headers = mergedHeaders(options.headers, options.token)
-  const hasHeaders = !Record.isEmptyReadonlyRecord(headers)
+  const headers = splitHeaders(options)
   // A status the host answers without an RPC body is a failure the caller can
   // read (see `mapRpcClientError`), not a body that fails to decode.
   const client = Layer.effect(
     HttpClient.HttpClient,
     Effect.map(HttpClient.HttpClient, (base) =>
       HttpClient.filterStatusOk(
-        hasHeaders ? HttpClient.mapRequest(base, (request) => HttpClientRequest.setHeaders(request, headers)) : base
+        HttpClient.mapRequest(base, (request) => HttpClientRequest.setHeaders(request, headers.connection))
       )
     )
   )
-  return RpcClient.layerProtocolHttp({ url: options.url }).pipe(
+  return Layer.effect(
+    RpcClient.Protocol,
+    Effect.map(RpcClient.Protocol, (protocol) => withCallHeaders(protocol, headers))
+  ).pipe(
+    Layer.provide(RpcClient.layerProtocolHttp({ url: options.url })),
     Layer.provide([client, options.serialization ?? RpcSerialization.layerNdjson])
   )
 }
@@ -319,6 +345,31 @@ const answeredStatus = (error: RpcClientError.RpcClientError): number | undefine
   error.reason.cause instanceof HttpClientError.StatusCodeError
     ? error.reason.cause.response.status
     : undefined
+
+/**
+ * What only a host fails with, as the `ComfyRequestError` every procedure
+ * declares, with what the caller can do about it.
+ */
+export const mapGuardError = (error: Unauthorized | RateLimited): ComfyRequestError =>
+  Match.valueTags(error, {
+    Unauthorized: ({ message }) =>
+      errorStatus(
+        401,
+        message === adminTokenRefused
+          ? "The ComfyUI host takes only its admin token for this call; comfy reads it from COMFY_HOST_ADMIN_TOKEN"
+          : statusMessage(401)
+      ),
+    RateLimited: ({ message, retryAfterMs }) =>
+      retryAfterMs === undefined
+        ? errorStatus(429, message)
+        : new ComfyRequestError({
+            reason: new ErrorStatus({
+              status: 429,
+              message: `${message}: try again in ${Duration.format(Duration.millis(retryAfterMs))}`,
+              retryAfterMs
+            })
+          })
+  })
 
 /**
  * Maps an `RpcClientError` to `ComfyUnreachable`, or to `ErrorStatus` when the

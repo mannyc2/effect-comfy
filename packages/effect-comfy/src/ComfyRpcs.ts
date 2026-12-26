@@ -1344,11 +1344,9 @@ export const Events = Rpc.make("Events", {
  * default). What ComfyUI writes while the WebSocket is down is lost.
  *
  * The log holds what ComfyUI prints: the prompts it runs, the paths of its
- * files and models, the errors of custom nodes. A `MultiHost` guards this
- * procedure with `HostGuards.AdminBearerToken`, so with `cluster.adminToken`
- * set only that token reads the log, and a pool of several backends asks for
- * one to be named, as each has a log of its own. A `ComfyHost` has one token,
- * which gives its callers every procedure.
+ * files and models, the errors of custom nodes. On a host with an `adminToken`
+ * only that token reads it, and a pool of several backends asks for one to be
+ * named, as each has a log of its own.
  *
  * @since 0.0.4
  * @category rpcs

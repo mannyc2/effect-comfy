@@ -234,6 +234,8 @@ export const serve = <E, EN, RN>(options: {
       if (Option.isNone(token)) {
         return yield* new MissingToken()
       }
+      // Whatever is served, it keeps ComfyUI's log to the admin.
+      const admin = yield* adminToken
       if (!isLoopback(listen)) {
         yield* Console.error(exposed(listen))
       }
@@ -271,6 +273,7 @@ export const serve = <E, EN, RN>(options: {
               HttpRouter.serve(
                 ComfyHost.layer({
                   token: token.value,
+                  adminToken: Option.getOrUndefined(admin),
                   healthEndpoints: Option.getOrUndefined(healthEndpoints),
                   ...browserAccess(browser, undefined)
                 }),
@@ -291,8 +294,6 @@ export const serve = <E, EN, RN>(options: {
             })
           )
         : Option.none()
-      // Read even with --no-cluster: it also keeps ComfyUI's log to the admin.
-      const admin = yield* adminToken
       const multiLayer = yield* buildMultiHostLayer({
         fileConfig: config,
         cliBackends,

@@ -37,6 +37,8 @@ import {
   Url,
   UrlParams
 } from "effect/http"
+import { Digest } from "effect/crypto"
+import { Base64Url } from "effect/encoding"
 import { type Rpc, type RpcGroup, RpcSchema, RpcSerialization, RpcServer } from "effect/rpc"
 import * as ComfyConnection from "../ComfyConnection.ts"
 import { ComfyRequestError } from "../ComfyError.ts"
@@ -47,7 +49,7 @@ import { ifRunning } from "./ifRunning.ts"
 import { mimeTypeOf } from "./media.ts"
 import type { CachedPreview } from "./previews.ts"
 import * as Prompts from "./prompts.ts"
-import { makeSessionVerifier } from "./tokenAuth.ts"
+import { adminTokenRefused, makeSessionVerifier } from "./tokenAuth.ts"
 import * as RpcGuards from "../RpcGuards.ts"
 
 export { layerCrypto } from "./tokenAuth.ts"
@@ -463,21 +465,31 @@ export const withAuth =
       return yield* handler(request)
     })
 
-/** Builds the `RpcGuards.BearerToken` layer backed by `checkBearer`. */
-export const bearerTokenLayer = (
-  checkBearer: (headers: Headers.Headers) => Effect.Effect<boolean>
-): Layer.Layer<RpcGuards.BearerToken> =>
-  Layer.succeed(
+type HeaderCheck = (headers: Headers.Headers) => Effect.Effect<boolean>
+
+/** RPC middleware that runs a call whose headers pass `check`, and refuses any other with `message`. */
+export const tokenGuard =
+  (check: HeaderCheck, message: string) =>
+  <A, E, R>(call: Effect.Effect<A, E, R>, { headers }: { readonly headers: Headers.Headers }) =>
+    Effect.flatMap(check(headers), (ok): Effect.Effect<A, E | RpcGuards.Unauthorized, R> =>
+      ok ? call : Effect.fail(new RpcGuards.Unauthorized({ message }))
+    )
+
+// `SubscribeLogs` is the admin's: ComfyUI's log holds every prompt's text and
+// the server's paths. `checkAdmin` is `checkRpc` on a host with one token.
+const bearerTokenLayer = (checkRpc: HeaderCheck, checkAdmin: HeaderCheck): Layer.Layer<RpcGuards.BearerToken> => {
+  const anyToken = tokenGuard(checkRpc, "missing or wrong bearer token")
+  const adminToken = tokenGuard(checkAdmin, adminTokenRefused)
+  return Layer.succeed(
     RpcGuards.BearerToken,
-    RpcGuards.BearerToken.of((effect, { headers }) =>
-      Effect.flatMap(checkBearer(headers), (ok) =>
-        ok ? effect : Effect.fail(new RpcGuards.Unauthorized({ message: "missing or wrong bearer token" }))
-      )
+    RpcGuards.BearerToken.of((call, request) =>
+      Predicate.isTagged(request.rpc, "SubscribeLogs") ? adminToken(call, request) : anyToken(call, request)
     )
   )
+}
 
 /** Parses query parameters (`subfolder`, `type`, `channel`) and `filename` into an `ImageRequest`. */
-export const parseImageRef = (
+const parseImageRef = (
   request: HttpServerRequest.HttpServerRequest,
   filename: string
 ): Result.Result<ImageRequest, HttpServerResponse.HttpServerResponse> => {
@@ -503,24 +515,39 @@ export const parseImageRef = (
   })
 }
 
+// Whether the browser says it still has the file with this tag (RFC 9110, section 13.1.2).
+const holds = (request: HttpServerRequest.HttpServerRequest, etag: string): boolean =>
+  Option.exists(Headers.get(request.headers, "if-none-match"), (tags) =>
+    Array.some(String.split(tags, ","), (tag) => String.replace(String.trim(tag), /^W\//, "") === etag)
+  )
+
 /**
- * Builds an immutable image HTTP response with MIME sniffing and nosniff
- * headers. The file may be an HTML page or an SVG that a user stored: opened
- * by its address, `sandbox` lets it run no script and gives it an origin of
- * its own, so it cannot call the host with the reader's session cookie.
+ * An image as its HTTP response. ComfyUI gives a new picture the name of an old
+ * one (after its folder is emptied, or an upload with `overwrite`), so a browser
+ * asks each time, and gets 304 while the bytes are the ones it has.
+ *
+ * The file may be an HTML page or an SVG that a user stored: opened by its
+ * address, `sandbox` lets it run no script and gives it an origin of its own, so
+ * it cannot call the host with the reader's session cookie.
  */
-export const imageSuccessResponse = (bytes: Uint8Array, filename: string): HttpServerResponse.HttpServerResponse =>
-  HttpServerResponse.uint8Array(bytes, {
-    contentType: mimeTypeOf(bytes, filename),
-    headers: {
-      "cache-control": "private, max-age=31536000, immutable",
-      "content-security-policy": "sandbox",
-      "x-content-type-options": "nosniff"
-    }
-  })
+const imageResponse = Effect.fnUntraced(function* (
+  request: HttpServerRequest.HttpServerRequest,
+  bytes: Uint8Array,
+  filename: string
+) {
+  const { digest } = yield* Digest.Digest
+  const etag = `"${Base64Url.encode(yield* digest(Digest.sha256, bytes))}"`
+  const caching = { "cache-control": "private, no-cache", etag }
+  return holds(request, etag)
+    ? HttpServerResponse.empty({ status: HttpStatus.fromLiteral("NotModified"), headers: caching })
+    : HttpServerResponse.uint8Array(bytes, {
+        contentType: mimeTypeOf(bytes, filename),
+        headers: { ...caching, "content-security-policy": "sandbox", "x-content-type-options": "nosniff" }
+      })
+})
 
 /** Maps a `ComfyRequestError` from `/view` to a wire-safe HTTP error response. */
-export const imageErrorResponse = (error: ComfyRequestError): HttpServerResponse.HttpServerResponse =>
+const imageErrorResponse = (error: ComfyRequestError): HttpServerResponse.HttpServerResponse =>
   Match.valueTags(error.reason, {
     ComfyUnreachable: () => textError("ComfyUI unreachable", "BadGateway"),
     InvalidAnswer: () => textError("Bad gateway", "BadGateway"),
@@ -535,36 +562,30 @@ export const imageErrorResponse = (error: ComfyRequestError): HttpServerResponse
 const isComfyRequestError = Schema.is(ComfyRequestError)
 
 /**
- * Runs an image fetch with `KeepErrorBodies = false` at request time and maps
- * bytes or `ComfyRequestError` into an HTTP response.
+ * Answers a request for the image `filename` with what `fetch` gets, which may
+ * also fail with a response of its own.
  */
-export const respondImage: {
-  <R>(
-    fetchBytes: Effect.Effect<Uint8Array, ComfyRequestError, R>,
-    filename: string
-  ): Effect.Effect<HttpServerResponse.HttpServerResponse, never, R>
-  <E, R>(
-    fetchBytes: Effect.Effect<Uint8Array, ComfyRequestError | E, R>,
-    filename: string,
-    onOtherError: (error: E) => HttpServerResponse.HttpServerResponse
-  ): Effect.Effect<HttpServerResponse.HttpServerResponse, never, R>
-} = <E, R>(
-  fetchBytes: Effect.Effect<Uint8Array, ComfyRequestError | E, R>,
+export type RespondImage = (
+  request: HttpServerRequest.HttpServerRequest,
   filename: string,
-  onOtherError?: (error: E) => HttpServerResponse.HttpServerResponse
-): Effect.Effect<HttpServerResponse.HttpServerResponse, never, R> =>
-  fetchBytes.pipe(
-    Effect.provideService(ComfyHttp.KeepErrorBodies, false),
-    Effect.match({
-      onSuccess: (bytes) => imageSuccessResponse(bytes, filename),
-      onFailure: (error) =>
-        isComfyRequestError(error)
-          ? imageErrorResponse(error)
-          : onOtherError !== undefined
-            ? onOtherError(error)
-            : textError("Bad gateway", "BadGateway")
-    })
-  )
+  fetch: (ref: ImageRequest) => Effect.Effect<Uint8Array, ComfyRequestError | HttpServerResponse.HttpServerResponse>
+) => Effect.Effect<HttpServerResponse.HttpServerResponse>
+
+const makeRespondImage = (digest: Digest.Digest["Service"]): RespondImage =>
+  Effect.fnUntraced(function* (request, filename, fetch) {
+    const ref = parseImageRef(request, filename)
+    if (Result.isFailure(ref)) {
+      return ref.failure
+    }
+    return yield* fetch(ref.success).pipe(
+      Effect.provideService(ComfyHttp.KeepErrorBodies, false),
+      Effect.matchEffect({
+        onSuccess: (bytes) => imageResponse(request, bytes, filename),
+        onFailure: (error) => Effect.succeed(isComfyRequestError(error) ? imageErrorResponse(error) : error)
+      }),
+      Effect.provideService(Digest.Digest, digest)
+    )
+  })
 
 /** Builds a live preview HTTP response (or 404 when absent). */
 export const previewResponse = (found: Option.Option<CachedPreview>): HttpServerResponse.HttpServerResponse =>
@@ -619,6 +640,9 @@ export const handlerSafetyLayers = (protocol: "websocket" | "http"): Layer.Layer
 /** Common transport and auth options shared by `ComfyHost` and `MultiHost`. */
 export interface HostTransportOptions {
   readonly token: Redacted.Redacted
+  readonly adminToken?: Redacted.Redacted | undefined
+  /** Where `MultiHost` first took its admin token. */
+  readonly cluster?: boolean | { readonly adminToken?: Redacted.Redacted | undefined } | undefined
   readonly path?: HttpRouter.PathInput | undefined
   readonly imagesPath?: HttpRouter.PathInput | undefined
   readonly previewsPath?: HttpRouter.PathInput | undefined
@@ -631,8 +655,6 @@ export interface HostTransportOptions {
   readonly maxBodySize?: ByteSize.Input | undefined
 }
 
-type HeaderCheck = (headers: Headers.Headers) => Effect.Effect<boolean>
-
 const eitherCheck =
   (first: HeaderCheck, second: HeaderCheck): HeaderCheck =>
   (headers) =>
@@ -643,14 +665,12 @@ const eitherCheck =
  * transport protocol, RPC serialization, optional `RpcGuards.RateLimit` layer,
  * and optional browser cookie session routes for `ComfyHost` and `MultiHost`.
  *
- * `adminToken` (`MultiHost`'s `cluster.adminToken`) is a second credential:
- * accepted wherever the user token is, it alone passes `checkAdminRpc`, and
- * `POST sessionPath` logs it in too.
+ * `adminToken` is a second credential: accepted wherever the user token is, it
+ * alone passes `checkAdminRpc`, and `POST sessionPath` logs it in too.
  */
-export const prepareHostSetup = Effect.fnUntraced(function* (
-  options: HostTransportOptions,
-  adminToken?: Redacted.Redacted
-) {
+export const prepareHostSetup = Effect.fnUntraced(function* (options: HostTransportOptions) {
+  const adminToken =
+    options.adminToken ?? (Predicate.isObject(options.cluster) ? options.cluster.adminToken : undefined)
   const user = yield* makeSessionVerifier(options.token)
   const admin = adminToken === undefined ? undefined : yield* makeSessionVerifier(adminToken)
   const allowedOrigins = yield* normalizeAllowedOrigins(options.allowedOrigins)
@@ -713,9 +733,9 @@ export const prepareHostSetup = Effect.fnUntraced(function* (
     protocol,
     serialization,
     withAuth: withAuth(checkMedia),
-    checkRpc,
     checkAdminRpc,
-    bearerToken: bearerTokenLayer(checkRpc),
+    bearerToken: bearerTokenLayer(checkRpc, checkAdminRpc),
+    respondImage: makeRespondImage(yield* Digest.Digest),
     handlerSafety: handlerSafetyLayers(protocol),
     rateLimit,
     sessionLayer,

@@ -471,8 +471,8 @@ and opt-in `healthEndpoints` on `ComfyHost`):
 - **`effect-comfy/host`** (thin HTTP/WS gateway & cluster control plane over `effect-comfy/pool`):
   - `MultiHostRpcs` wraps `ComfyPool.PooledRpcs` inside `RpcGuards.RateLimit`, `RpcGuards.BearerToken`, and
     `RpcGuards.HideDefects`, except `SubscribeLogs`, which `HostGuards.AdminBearerToken` guards in place of
-    `BearerToken` (the host's token unless `cluster.adminToken` is set, which holds with `cluster.enabled` false
-    too). `MultiHost.layer` mounts `/rpc` (merged with `ClusterRpcs.HostAllClusterRpcs`),
+    `BearerToken` (the host's token unless `adminToken` is set, or `cluster.adminToken`, where it was before
+    0.0.12). `MultiHost.layer` mounts `/rpc` (merged with `ClusterRpcs.HostAllClusterRpcs`),
     pooled `/images/:filename`, `/previews/:promptId`, `/healthz` + `/readyz`, optional `sessionPath`, and
     pinned `/backends/:backend/{rpc,images/:filename}` routes, sharing transport assembly with `ComfyHost` via
     `internal/host.ts`.
@@ -655,7 +655,7 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   whose socket is gone, and every subscription when it restarts; what it wrote meanwhile is lost.
   These are routes ComfyUI keeps for its own frontend and says not to depend on. A pool of several
   asks which backend's log to follow, as interleaving two servers' writes would cut their lines
-  apart, and `MultiHost` serves it only to `cluster.adminToken` when one is set, since the log holds
+  apart, and a host serves it only to its `adminToken` when one is set, since the log holds
   every prompt's text and the server's paths.
   `GetImageStream` is `GetImage` as the bytes arrive, for a file too large to hold whole: the handler
   cuts what the transport gives into chunks of at most 64 KiB, so through a host each is one small
@@ -921,8 +921,10 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   each call forwards the MCP request's `authorization` header via `RpcClient.withHeaders`;
   `headers` replaces that. A `ComfyHost` or `MultiHost` checks its own token on the client's
   connection (the WebSocket upgrade, or each HTTP request's headers), so give the host's token to
-  the client's layer; a forwarded token reaches only the RPC middleware, which over HTTP sees
-  requests up to 64 KiB without one. `TemplateTools` also attaches up to four saved output images as MCP
+  the client's layer. That one then stands for every call, and the agent's is not sent: Effect's
+  server joins a header that is both on the connection and in a call, and `Bearer a, Bearer b` is
+  nobody's token. For the same reason a remote client sends the `x-comfy-*` headers it is given in
+  each call, under the call's own, and not on the connection (`internal/callHeaders.ts`). `TemplateTools` also attaches up to four saved output images as MCP
   `ImageContent` blocks via `Toolkit.HandlerContext.modelOutput` alongside `structuredContent`
   unless `includeImages: false`, and accepts inline `{ filename, bytes }` (base64) uploads on
   upload-capable template inputs.

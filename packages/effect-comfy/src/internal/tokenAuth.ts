@@ -22,6 +22,9 @@ const hasControlChar = (text: string): boolean =>
 // cookie, and does not reveal a token that may be in use elsewhere.
 const sessionLabel = utf8.encode("effect-comfy/host/session")
 
+/** What a host says of a call that carries no admin token, or a wrong one. */
+export const adminTokenRefused = "missing or wrong admin bearer token"
+
 /** Validates `token` and builds timing-safe checks of a bearer header or of the token itself. */
 export const makeVerifier = Effect.fnUntraced(function* (token: Redacted.Redacted) {
   const raw = Redacted.value(token)

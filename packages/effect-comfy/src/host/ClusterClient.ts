@@ -19,17 +19,18 @@
  *
  * @since 0.0.3
  */
-import { Context, Effect, Layer, Match, Schema } from "effect"
+import { Cause, Context, Effect, Layer, Match, Schema, Stream, String } from "effect"
 import type { HttpClient } from "effect/http"
 import { RpcClient, RpcClientError, type RpcGroup } from "effect/rpc"
 import type { Socket } from "effect/socket"
 import * as ComfyClient from "../ComfyClient.ts"
 import type { ComfyRpcs } from "../ComfyRpcs.ts"
-import { errorStatus } from "../internal/http.ts"
+import { type CallError, type Client, erase, flatClient } from "../internal/erasedRpc.ts"
 import * as InProcess from "../internal/inProcess.ts"
 import {
   httpProtocolLayer,
   mapFlatClientErrors,
+  mapGuardError,
   mapRpcClientError,
   socketProtocolLayer
 } from "../internal/remoteClient.ts"
@@ -39,7 +40,6 @@ import { toComfyRequestError } from "../pool/PoolError.ts"
 import { AllClusterRpcs, HostAllClusterRpcs } from "./ClusterRpcs.ts"
 import { makeClusterHandlers } from "./internal/clusterHandlers.ts"
 import { MultiHostRpcs } from "./MultiHost.ts"
-import type { CallError, Client } from "../internal/erasedRpc.ts"
 
 /**
  * Flat RPC client for `MultiHostRpcs` exposing the full typed pool and guard
@@ -67,7 +67,9 @@ export class ClusterClient extends Context.Service<ClusterClient, Client<RpcGrou
  * kept on that error as `reason.cause`, an `HttpClientError.StatusCodeError`:
  * read it from `reason.cause.response.status`. Over the WebSocket the host
  * refuses before the upgrade, and the status is there only when an
- * `HttpClient` is provided as well (see `ComfyClient.layerRemote`).
+ * `HttpClient` is provided as well (see `ComfyClient.layerRemote`). A host
+ * without these procedures (a `ComfyHost`, or a `MultiHost` with `cluster` off)
+ * is an `RpcClientError` too, with an `RpcClientDefect` that says so.
  *
  * @since 0.0.3
  * @category services
@@ -89,8 +91,8 @@ const fromMultiHostTransport = (error: RawMultiHostError): Effect.Effect<never, 
 const toComfyError = (error: MultiHostDeclared): Effect.Effect<never, ComfyDeclared> =>
   Match.value(error).pipe(
     Match.tags({
-      Unauthorized: () => Effect.fail(errorStatus(401, "The ComfyUI host refused the token")),
-      RateLimited: (err) => Effect.fail(errorStatus(429, err.message)),
+      Unauthorized: (err) => Effect.fail(mapGuardError(err)),
+      RateLimited: (err) => Effect.fail(mapGuardError(err)),
       UnknownBackend: (err) => Effect.fail(toComfyRequestError(err)),
       BackendRequired: (err) => Effect.fail(toComfyRequestError(err)),
       NoAvailableBackend: (err) => Effect.fail(toComfyRequestError(err)),
@@ -113,10 +115,40 @@ const makeClusterLayer = <R>(
     )
   ).pipe(Layer.provide(protocol))
 
+// A host without the cluster procedures answers a call of one with a defect, as
+// a server with a bug does.
+const tellingNoCluster = <E>(cause: Cause.Cause<E>): Effect.Effect<never, E | RpcClientError.RpcClientError> => {
+  const defect = Cause.squash(cause)
+  return Cause.hasDies(cause) && String.includes(globalThis.String(defect), "Unknown request tag")
+    ? Effect.fail(
+        new RpcClientError.RpcClientError({
+          reason: new RpcClientError.RpcClientDefect({
+            message:
+              "The ComfyUI host has no cluster procedures: it serves a single ComfyUI (comfy serve without --backend), or was started with --no-cluster",
+            cause: defect
+          })
+        })
+      )
+    : Effect.failCause(cause)
+}
+
 const makeControlLayer = <R>(
   protocol: Layer.Layer<RpcClient.Protocol, never, R>
 ): Layer.Layer<ClusterControl, never, R> =>
-  Layer.effect(ClusterControl, RpcClient.make(HostAllClusterRpcs, { flatten: true })).pipe(Layer.provide(protocol))
+  Layer.effect(
+    ClusterControl,
+    Effect.map(RpcClient.make(HostAllClusterRpcs, { flatten: true }), (client) => {
+      const call = erase(client)
+      return flatClient<RpcGroup.Rpcs<typeof HostAllClusterRpcs>, RpcClientError.RpcClientError>(
+        (tag, payload, options) => {
+          const result = call(tag, payload, options)
+          return Stream.isStream(result)
+            ? Stream.catchCause(result, (cause) => Stream.fromEffect(tellingNoCluster(cause)))
+            : Effect.catchCause(result, (cause) => tellingNoCluster(cause))
+        }
+      )
+    })
+  ).pipe(Layer.provide(protocol))
 
 /**
  * Connects to a `MultiHost` over its WebSocket and exposes the full typed
@@ -206,7 +238,7 @@ export const layerComfyClientHttp = (
  * `ClusterControl`).
  *
  * Pass the admin token in `options.token` when calling admin procedures against
- * a host configured with a separate `cluster.adminToken`.
+ * a host that has a separate `adminToken`.
  *
  * @since 0.0.3
  * @category layers

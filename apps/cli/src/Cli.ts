@@ -142,7 +142,7 @@ import * as Serve from "./commands/serve.ts"
 import { toTs } from "./commands/toTs.ts"
 import { trace, type TraceUnavailable } from "./commands/trace.ts"
 import type { NotCopied } from "./internal/clipboard.ts"
-import { comfyBackend } from "./internal/config.ts"
+import { comfyBackend, type MissingHostUrl, requiredHostUrl } from "./internal/config.ts"
 import type { NotDrawn } from "./internal/drawImage.ts"
 import type { InvalidHostConfig } from "./internal/hostConfig.ts"
 import type { UnsafeOutputPath } from "./internal/outputs.ts"
@@ -327,35 +327,37 @@ const AffinityFlag = GlobalFlag.Setting("affinity")({
 
 const clientRoutingFlags = [BackendFlag, TagsFlag, AffinityFlag] as const
 
+// A header that says which of a host's ComfyUIs a call is for, when `from` gives it a value.
+const route = (from: string, header: string, given: Option.Option<string>) =>
+  Option.map(given, (value) => ({ from, header, value }))
+
+// Without a host there is only the ComfyUI on this computer, which may be
+// another than the one asked for: `comfy clear-queue --backend gpu-2` must not
+// empty the queue here.
 const routingHeaders: Effect.Effect<
   Headers.Headers,
-  Config.ConfigError,
+  Config.ConfigError | MissingHostUrl,
   | GlobalFlag.Setting.Identifier<"backend">
   | GlobalFlag.Setting.Identifier<"tags">
   | GlobalFlag.Setting.Identifier<"affinity">
 > = Effect.gen(function* () {
-  const existing = yield* RpcClient.CurrentHeaders
-  const backendFlag = yield* BackendFlag
-  const tagsFlag = yield* TagsFlag
-  const affinityFlag = yield* AffinityFlag
-  // Only fall back to ambient COMFY_BACKEND when no explicit routing flag was
-  // passed on the CLI, so `--tags` / `--affinity` can route pooled calls even
-  // when COMFY_BACKEND is set in the shell.
-  const targetBackend =
-    Option.isSome(backendFlag) || Option.isSome(tagsFlag) || Option.isSome(affinityFlag)
-      ? backendFlag
-      : yield* comfyBackend
-  let headers = existing
-  if (Option.isSome(targetBackend)) {
-    headers = Headers.set(headers, PoolRouting.backendHeader, targetBackend.value)
+  const tags = Option.map(yield* TagsFlag, (all) => Array.join(all, ","))
+  const flags = Array.getSomes([
+    route("--backend", PoolRouting.backendHeader, yield* BackendFlag),
+    route("--tags", PoolRouting.tagsHeader, tags),
+    route("--affinity", PoolRouting.affinityHeader, yield* AffinityFlag)
+  ])
+  // Any flag stands in place of the variable: with `--tags`, the host chooses.
+  const routes = Array.isReadonlyArrayNonEmpty(flags)
+    ? flags
+    : Option.toArray(route("COMFY_BACKEND", PoolRouting.backendHeader, yield* comfyBackend))
+  if (Array.isReadonlyArrayNonEmpty(routes)) {
+    yield* requiredHostUrl(Array.headNonEmpty(routes).from)
   }
-  if (Option.isSome(tagsFlag)) {
-    headers = Headers.set(headers, PoolRouting.tagsHeader, Array.join(tagsFlag.value, ","))
-  }
-  if (Option.isSome(affinityFlag)) {
-    headers = Headers.set(headers, PoolRouting.affinityHeader, affinityFlag.value)
-  }
-  return headers
+  return Headers.setAll(
+    yield* RpcClient.CurrentHeaders,
+    Array.map(routes, ({ header, value }) => [header, value] as const)
+  )
 })
 
 const withRoutingFlags = <Name extends string, Input, ContextInput, E, R>(
@@ -380,7 +382,7 @@ export type Failure<E> =
   | Serve.MissingToken
   | InvalidHostConfig
   | Local.Failure
-  | Backends.MissingHostUrl
+  | MissingHostUrl
   | UnsafeOutputPath
   | Cause.IllegalArgumentError
   | PlatformError.PlatformError

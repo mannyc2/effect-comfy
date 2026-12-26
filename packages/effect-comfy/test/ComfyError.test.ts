@@ -264,3 +264,24 @@ describe("formatValidationError", () => {
     assert.strictEqual(ComfyError.formatValidationError(rejected({})), "Prompt outputs failed validation")
   })
 })
+
+const answered = (status: number) => new ComfyError.ErrorStatus({ status, message: "no" })
+
+describe("isTransient", () => {
+  const cases: ReadonlyArray<readonly [what: string, reason: ComfyError.ComfyRequestError["reason"], passes: boolean]> =
+    [
+      ["nothing answered", new ComfyError.ComfyUnreachable({}), true],
+      ["408, a request that took too long", answered(408), true],
+      ["429, too many calls", answered(429), true],
+      ["500, a failure of ComfyUI's own", answered(500), true],
+      ["503, too busy", answered(503), true],
+      ["400, a request ComfyUI cannot read", answered(400), false],
+      ["401, a wrong token", answered(401), false],
+      ["404, nothing there", answered(404), false],
+      ["501, nothing ComfyUI does", answered(501), false],
+      ["an answer that cannot be read", new ComfyError.InvalidAnswer({ status: 200, message: "bad json" }), false]
+    ]
+  it.each(cases)("%s", (_, reason, passes) => {
+    assert.strictEqual(ComfyError.isTransient(new ComfyError.ComfyRequestError({ reason })), passes)
+  })
+})

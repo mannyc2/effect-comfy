@@ -2,6 +2,7 @@
  * The environment variables the commands read.
  */
 import { Array, Config, Effect, Option, Record, Result, Schema, SchemaGetter, SchemaIssue, String } from "effect"
+import { CliError } from "effect/cli"
 import { PoolSchema } from "effect-comfy/pool"
 
 // `gpu.lan:8188` parses as a URL whose scheme is `gpu.lan:`, so a URL alone
@@ -130,6 +131,22 @@ export const comfyRecord = Config.map(Config.option(Config.String("COMFY_RECORD"
 
 /** `COMFY_HOST_URL`: optional WebSocket URL of a `comfy serve` host. */
 export const hostUrl = Config.option(Config.schema(WsUrl, "COMFY_HOST_URL"))
+
+/** `needed` was used without `COMFY_HOST_URL`, which says where its host is. */
+export class MissingHostUrl extends Schema.TaggedError<MissingHostUrl, { readonly brand: unique symbol }>()(
+  "MissingHostUrl",
+  { needed: Schema.String }
+) {
+  override get [CliError.userMessage](): string {
+    return `${this.needed}: set COMFY_HOST_URL to the ws:// or wss:// URL of a multi-backend comfy serve host`
+  }
+}
+
+/** `hostUrl` for `needed`, a command or a flag that means nothing without a host. */
+export const requiredHostUrl = Effect.fnUntraced(function* (needed: string) {
+  const url = yield* hostUrl
+  return Option.isSome(url) ? url.value : yield* new MissingHostUrl({ needed })
+})
 
 /**
  * The token `backends` and `subscribe-logs` send to the host: one of the two, or the other
