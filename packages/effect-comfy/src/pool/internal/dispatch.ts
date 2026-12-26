@@ -3,21 +3,7 @@
  * according to `PoolRouting.RoutingContext`, `ComfyRouter`, `PromptDirectory`,
  * `CircuitBreaker`, `ExecutionPlan`, `PoolHooks`, and `StorageMode`.
  */
-import {
-  Array,
-  DateTime,
-  Effect,
-  Exit,
-  Option,
-  Predicate,
-  Record,
-  Ref,
-  Result,
-  Scope,
-  Stream,
-  String,
-  TxRef
-} from "effect"
+import { Array, Effect, Exit, Option, Predicate, Record, Ref, Result, Scope, Stream, String, TxRef } from "effect"
 import type { CircuitBreaker } from "effect/persistence"
 import type { Rpc } from "effect/rpc"
 import { type ComfyRequestError, PromptNotFound } from "../../ComfyError.ts"
@@ -28,7 +14,6 @@ import {
   type AssetId,
   type ImageRef,
   type PromptId,
-  type Queue,
   RunEvent,
   type TagCount,
   TemplateSource
@@ -76,7 +61,6 @@ import {
 import { mergeEventStreams, mergeQueueStatusStreams } from "./dispatchStreams.ts"
 import { canFailoverRead, canFailoverWrite, runEffectWithFailover, runStreamWithFailover } from "./failover.ts"
 import {
-  askAll,
   fanOutRead,
   findAsset,
   findHashHolders,
@@ -87,13 +71,10 @@ import {
   firstScatterFailure,
   hasAssetHash,
   leaseForCall,
-  locateHistory,
   locateImage,
   locateImageStream,
-  locatePrompt,
   nameBackends,
   SCATTER_CONCURRENCY,
-  scatterByPromptIds,
   streamFromBackend,
   withBackend,
   withCallBackend,
@@ -102,6 +83,7 @@ import {
 } from "./scatter.ts"
 import { isReadyBackend } from "./eligibility.ts"
 import { makeCopier } from "./replicate.ts"
+import { makePromptLookup } from "./promptLookup.ts"
 import { reportOnlyRoute } from "./routeReport.ts"
 import { keepsNames, makeUploader, requestedFile, type SendUpload } from "./uploadNames.ts"
 import { canonicalRef, type FileSources, filesNamedBy } from "./uploads.ts"
@@ -240,6 +222,7 @@ export const makeHandlers = (
           Effect.map(directory.get(promptId), (owner) => Option.exists(owner, (entry) => !entry.uncertain))
         )
   const { indexHistoryEntries, indexJob, indexJobPage, indexQueue, recordRunEvent } = makeIndexer(backends, directory)
+  const prompts = makePromptLookup(backends, directory, breaker)
 
   // For a call that goes to one backend or none: one that may fail over is
   // reported by `runEffectWithFailover` and `runStreamWithFailover`.
@@ -314,9 +297,7 @@ export const makeHandlers = (
         return
       }
       // Each backend's write invalidates the same keys: once, when all are done.
-      yield* backends.reactivity.withBatch(
-        scatterByPromptIds(backends, directory, promptIds, (handle, batch) => run(handle, batch), breaker)
-      )
+      yield* backends.reactivity.withBatch(prompts.sendToOwners(promptIds, (handle, batch) => run(handle, batch)))
     })
 
   const runPooledRead = Effect.fnUntraced(function* <A, E>(
@@ -800,25 +781,6 @@ export const makeHandlers = (
       })
     )
 
-  const mergedQueueStatus: Stream.Stream<Queue, ComfyRequestError | NoAvailableBackend> = Stream.unwrap(
-    Effect.gen(function* () {
-      const ids = yield* backends.ids
-      if (!Array.isReadonlyArrayNonEmpty(ids)) {
-        return yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
-      }
-      if (ids.length === 1) {
-        const handle = yield* leaseForCall(backends, ids[0]).pipe(
-          Effect.catchTag("UnknownBackend", () =>
-            Effect.fail(new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) }))
-          )
-        )
-        return handle.procedures.QueueStatus(undefined)
-      }
-      yield* nameBackends(ids)
-      return mergeQueueStatusStreams(backends, ids, (map) => mergeQueueMap(map), Wire.sameQueue)
-    })
-  )
-
   // Backends that share a disk name an upload apart themselves.
   const storeUpload = <E>(id: BackendId, uploading: Uploading, upload: SendUpload<E>): Effect.Effect<ImageRef, E> =>
     options.storage === "local"
@@ -1126,7 +1088,7 @@ export const makeHandlers = (
           yield* withGuardedBackend(backends, breaker, id, (handle) => handle.procedures.Interrupt(target))
           return
         }
-        const owner = yield* locatePrompt(backends, directory, target.promptId, breaker)
+        const owner = yield* prompts.backendOf(target.promptId)
         if (Option.isSome(owner)) {
           yield* withGuardedBackend(backends, breaker, owner.value, (handle) =>
             handle.procedures.Interrupt(target)
@@ -1149,7 +1111,7 @@ export const makeHandlers = (
           const ctx = yield* RoutingContext
           const id = Option.isSome(ctx.backendId)
             ? ctx.backendId.value
-            : yield* Effect.flatMap(locatePrompt(backends, directory, payload.promptId, breaker), (found) =>
+            : yield* Effect.flatMap(prompts.backendOf(payload.promptId), (found) =>
                 Effect.fromOption(found).pipe(Effect.mapError(() => new PromptNotFound({ promptId: payload.promptId })))
               )
           const key = yield* internalsOf(backends).circuitKeyFor(id)
@@ -1170,24 +1132,21 @@ export const makeHandlers = (
             const handle = yield* leaseForCall(backends, ctx.backendId.value)
             return handle.procedures.QueueStatus(undefined)
           }
-          return mergedQueueStatus
+          yield* nameBackends(yield* backends.ids)
+          return mergeQueueStatusStreams(backends, (queues) => mergeQueueMap(queues), Wire.sameQueue)
         })
       ),
 
     Events: (payload: Rpc.Payload<typeof ComfyRpcs.Events>) =>
       Stream.unwrap(
         Effect.gen(function* () {
-          const direct = yield* pinnedOrSole(yield* RoutingContext)
-          if (Option.isSome(direct)) {
-            const handle = yield* leaseForCall(backends, direct.value)
+          const ctx = yield* RoutingContext
+          if (Option.isSome(ctx.backendId)) {
+            const handle = yield* leaseForCall(backends, ctx.backendId.value)
             return handle.procedures.Events(payload)
           }
-          const ids = yield* backends.ids
-          if (!Array.isReadonlyArrayNonEmpty(ids)) {
-            return yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
-          }
-          yield* nameBackends(ids)
-          return mergeEventStreams(backends, ids, payload, (_id, event) => event)
+          yield* nameBackends(yield* backends.ids)
+          return mergeEventStreams(backends, payload, (_id, event) => event)
         })
       ),
 
@@ -1211,15 +1170,19 @@ export const makeHandlers = (
         return yield* runOnSingleAndIndex(
           ctx.backendId.value,
           (handle) => handle.procedures.GetHistory(payload),
-          (id, entries) => Effect.flatMap(DateTime.now, (recordedAt) => indexHistoryEntries(id, entries, recordedAt))
+          (id, entries) => indexHistoryEntries(id, entries)
         )
       }
       if (payload.promptId !== undefined) {
-        return yield* locateHistory(backends, directory, payload.promptId, breaker)
+        const found = yield* prompts.historyOf(payload.promptId)
+        if (Option.isNone(found)) {
+          return []
+        }
+        yield* nameBackends([found.value.backendId])
+        return found.value.value.history
       }
       const all = yield* fanOutRead(backends, (handle) => handle.procedures.GetHistory(payload), breaker)
-      const recordedAt = yield* DateTime.now
-      yield* Effect.forEach(all, ({ id, value }) => indexHistoryEntries(id, value, recordedAt), { discard: true })
+      yield* Effect.forEach(all, ({ id, value }) => indexHistoryEntries(id, value), { discard: true })
       return mergeHistoryFair(
         Array.map(all, (item) => item.value),
         (entry) => entry.promptId,
@@ -1278,39 +1241,19 @@ export const makeHandlers = (
           (id, detail) => indexJob(id, detail)
         )
       }
-      const cached = yield* directory.get(promptId)
-      if (Option.isSome(cached) && (yield* backends.has(cached.value.backendId))) {
-        const cachedId = cached.value.backendId
-        const found = yield* withGuardedBackend(backends, breaker, cachedId, (handle) =>
-          handle.procedures.GetJob({ promptId })
-        ).pipe(
+      const found = yield* prompts.askOwner(promptId, (handle) =>
+        handle.procedures.GetJob({ promptId }).pipe(
           Effect.asSome,
           Effect.catchTag("PromptNotFound", () => Effect.succeedNone)
         )
-        if (Option.isSome(found)) {
-          yield* indexJob(cachedId, found.value)
-          return found.value
-        }
-        if (!cached.value.uncertain) {
-          return yield* new PromptNotFound({ promptId })
-        }
-      }
-      const all = yield* askAll(
-        backends,
-        (handle) =>
-          handle.procedures.GetJob({ promptId }).pipe(
-            Effect.asSome,
-            Effect.catchTag("PromptNotFound", () => Effect.succeedNone)
-          ),
-        breaker
       )
-      const hit = Array.findFirst(all, (item) => Option.map(item.value, (detail) => ({ id: item.id, detail })))
-      if (Option.isSome(hit)) {
-        yield* nameBackends([hit.value.id])
-        yield* indexJob(hit.value.id, hit.value.detail)
-        return hit.value.detail
+      if (Option.isNone(found)) {
+        return yield* new PromptNotFound({ promptId })
       }
-      return yield* new PromptNotFound({ promptId })
+      const { backendId, value: detail } = found.value
+      yield* nameBackends([backendId])
+      yield* indexJob(backendId, detail)
+      return detail
     }),
 
     DeleteHistory: ({ promptIds }: { readonly promptIds: ReadonlyArray<PromptId> }) =>

@@ -443,6 +443,11 @@ const makeDirectory = (
  * Bounded, TTL-expiring in-memory `PromptDirectory` backed by STM
  * (`TxHashMap` + `TxQueue`). Composes atomically inside `Effect.tx`.
  *
+ * It ends with the program. After a restart a pool learns from its backends,
+ * as it checks them, which prompts are in their queues (since 0.0.12). A prompt
+ * that has ended by then, or is sent again before the first check, is made
+ * anew. `layerKeyValueStore` remembers those too.
+ *
  * Dies with `ComfyConnection.InvalidOption` when `capacity`,
  * `artifactCapacity`, or `ttl` is invalid.
  *

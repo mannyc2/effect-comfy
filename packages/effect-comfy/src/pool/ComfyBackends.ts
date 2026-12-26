@@ -328,6 +328,13 @@ export interface Registration {
   readonly undrain: Effect.Effect<void, UnknownBackend>
   /** Removes the backend; does nothing when the registration is gone. */
   readonly deregister: Effect.Effect<void>
+  /**
+   * Removes the backend if it is still draining, and gives whether it did: not
+   * one that `undrain` put back, nor one whose registration is gone.
+   *
+   * @since 0.0.12
+   */
+  readonly deregisterDrained: Effect.Effect<boolean>
 }
 
 /**
@@ -352,6 +359,13 @@ export class DynamicComfyBackends extends Context.Service<
      * work until `undrain`. Gives the registration (since 0.0.4).
      */
     readonly register: (id: BackendId, spec: BackendSpec, options?: RegisterOptions) => Effect.Effect<Registration>
+    /**
+     * The registration a backend has now, which `register` gave or, for one the
+     * pool started with, none did.
+     *
+     * @since 0.0.12
+     */
+    readonly registration: (id: BackendId) => Effect.Effect<Registration, UnknownBackend>
     /** Updates an existing backend's spec, invalidating its cached `LayerMap` entry only if connection options changed. */
     readonly update: (id: BackendId, spec: BackendSpec) => Effect.Effect<void, UnknownBackend>
     /** Removes a backend from routing, stops its health monitor, and invalidates its `LayerMap` entry. */
@@ -416,6 +430,10 @@ const buildPool = Effect.fnUntraced(function* <R>(
 
   const circuitKeyFor = (id: BackendId): Effect.Effect<string> =>
     Effect.map(circuitKeyAndEpoch(id), (entry) => entry.key)
+
+  const servers = Stream.changes(
+    Stream.map(TxSubscriptionRef.changesStream(stateRef), (records) => HashMap.map(records, ({ server }) => server))
+  )
 
   // `askedUnder` is the circuit key the classes were asked for under: an
   // answer of a server the id named before is dropped.
@@ -786,16 +804,27 @@ const buildPool = Effect.fnUntraced(function* <R>(
       })
     )
 
+  const directory = Context.get(yield* Layer.build(PromptDirectory.layerMemory()), PromptDirectory.PromptDirectory)
+
   const monitorHost: MonitorHost = {
     get,
     getBreaker: breakerEffect,
     circuitKeyAndEpoch,
-    // A WebSocket that gave up leaves the backend unhealthy, so no call would
-    // open it again though ComfyUI answers.
     onProbeSuccess: Effect.fnUntraced(function* (id, result, expectedEpoch) {
       yield* onProbeSuccess(id, result, expectedEpoch)
       const record = HashMap.get(yield* TxSubscriptionRef.get(stateRef), id)
-      if (Option.isSome(record) && record.value.gaveUp) {
+      if (Option.isNone(record) || record.value.circuitEpoch !== expectedEpoch) {
+        return
+      }
+      // A pool that starts anew learns here which backend has a prompt sent before.
+      yield* Effect.forEach(
+        result.promptIds,
+        (promptId) => directory.set(promptId, { backendId: id, uncertain: false, recordedAt: result.observedAt }),
+        { discard: true }
+      )
+      // A WebSocket that gave up leaves the backend unhealthy, so no call would
+      // open it again though ComfyUI answers.
+      if (record.value.gaveUp) {
         yield* followQueue(id)
       }
     }),
@@ -846,11 +875,12 @@ const buildPool = Effect.fnUntraced(function* <R>(
     "~effect-comfy/pool/ComfyBackends": {
       startCall,
       countQueued,
+      servers,
       reportQueue,
       reportCapabilities,
       circuitBreaker: breakerEffect,
       circuitKeyFor,
-      directory: Context.get(yield* Layer.build(PromptDirectory.layerMemory()), PromptDirectory.PromptDirectory),
+      directory,
       queueGate: yield* makeGate<ComfySchema.PromptId>(),
       copyGate: yield* makeGate<string>()
     }
@@ -1041,8 +1071,8 @@ export const layerDynamicWithoutReactivity = (
       // two would leave the spec, the record and the monitor at odds.
       const mutate = <A, E>(change: Effect.Effect<A, E>): Effect.Effect<A, E> =>
         mutationLock.withPermits(1)(Effect.uninterruptible(change))
-      const registrations = yield* Ref.make(HashMap.empty<BackendId, number>())
-      const lastRegistration = yield* Ref.make(0)
+      // Numbers for registrations and servers; the initial ones have 0.
+      const lastNumber = yield* Ref.make(0)
       const { monitorConfig, pool } = yield* makeManagedPool(
         Record.toEntries(initial),
         options,
@@ -1065,7 +1095,7 @@ export const layerDynamicWithoutReactivity = (
         id: BackendId,
         spec: BackendSpec,
         prevSpec: Option.Option<ValidatedEntry<BackendSpec>>,
-        draining: boolean | undefined
+        registering?: RegisterOptions
       ) {
         const entry = yield* validateEntry(id, spec)
         const connectionChanged =
@@ -1073,6 +1103,8 @@ export const layerDynamicWithoutReactivity = (
         const eagerChanged = Option.isNone(prevSpec) || prevSpec.value.eagerConnect !== entry.eagerConnect
 
         yield* Ref.update(specsRef, (map) => HashMap.set(map, id, entry))
+        const number = yield* Ref.updateAndGet(lastNumber, (count) => EffectNumber.increment(count))
+        const draining = registering?.draining
 
         const transition = yield* Effect.tx(
           Effect.gen(function* () {
@@ -1085,7 +1117,13 @@ export const layerDynamicWithoutReactivity = (
               yield* pool.bumpGenerationTx(id)
               yield* TxRef.update(pool.capabilitiesRef, (caps) => HashMap.remove(caps, id))
               const nextRecord = finalizeRecord(
-                { ...entry.record, circuitEpoch: floor, draining: draining ?? false },
+                {
+                  ...entry.record,
+                  registration: number,
+                  server: number,
+                  circuitEpoch: floor,
+                  draining: draining ?? false
+                },
                 pool.unhealthyThreshold
               )
               yield* TxSubscriptionRef.set(pool.stateRef, HashMap.set(map, id, nextRecord))
@@ -1093,6 +1131,7 @@ export const layerDynamicWithoutReactivity = (
             }
 
             const old = prev.value
+            const registration = registering === undefined ? old.registration : number
             if (connectionChanged) {
               // The calls in progress on the server the id named before still hold it.
               const nextEpoch = Math.max(old.circuitEpoch, floor) + 1
@@ -1100,7 +1139,16 @@ export const layerDynamicWithoutReactivity = (
               yield* pool.bumpGenerationTx(id)
               yield* TxRef.update(pool.capabilitiesRef, (caps) => HashMap.remove(caps, id))
               const nextRecord = finalizeRecord(
-                withCalls({ ...entry.record, circuitEpoch: nextEpoch, draining: draining ?? old.draining }, old.calls),
+                withCalls(
+                  {
+                    ...entry.record,
+                    registration,
+                    server: number,
+                    circuitEpoch: nextEpoch,
+                    draining: draining ?? old.draining
+                  },
+                  old.calls
+                ),
                 pool.unhealthyThreshold
               )
               yield* TxSubscriptionRef.set(pool.stateRef, HashMap.set(map, id, nextRecord))
@@ -1114,6 +1162,7 @@ export const layerDynamicWithoutReactivity = (
             const nextRecord = finalizeRecord(
               {
                 ...old,
+                registration,
                 draining: draining ?? old.draining,
                 snapshot: {
                   ...restSnapshot,
@@ -1137,15 +1186,19 @@ export const layerDynamicWithoutReactivity = (
         if (connectionChanged || eagerChanged) {
           yield* startBackendMonitor(pool.probeFibers, id, entry.eagerConnect, monitorConfig, pool.monitorHost)
         }
+        return number
       })
 
-      const deregisterLocked = Effect.fnUntraced(function* (id: BackendId): Effect.fn.Return<void, UnknownBackend> {
-        yield* Effect.tx(
+      const recordOf = (id: BackendId) =>
+        Effect.map(TxSubscriptionRef.get(pool.stateRef), (records) => HashMap.get(records, id))
+
+      // Removes a backend if its record is as `holds` says, and gives whether it did.
+      const removeIf = Effect.fnUntraced(function* (id: BackendId, holds: (record: BackendRecord) => boolean) {
+        const isRemoved = yield* Effect.tx(
           Effect.gen(function* () {
-            const map = yield* TxSubscriptionRef.get(pool.stateRef)
-            const found = HashMap.get(map, id)
+            const found = Option.filter(yield* recordOf(id), (record) => holds(record))
             if (Option.isNone(found)) {
-              return yield* new UnknownBackend({ backendId: id })
+              return false
             }
             const floors = yield* TxRef.get(pool.circuitEpochFloorRef)
             const floor = Option.getOrElse(HashMap.get(floors, id), () => 0)
@@ -1153,43 +1206,44 @@ export const layerDynamicWithoutReactivity = (
             yield* TxRef.set(pool.circuitEpochFloorRef, HashMap.set(floors, id, nextFloor))
             yield* pool.bumpGenerationTx(id)
             yield* TxRef.update(pool.capabilitiesRef, (caps) => HashMap.remove(caps, id))
-            yield* TxSubscriptionRef.set(pool.stateRef, HashMap.remove(map, id))
-            return undefined
+            yield* TxSubscriptionRef.update(pool.stateRef, (records) => HashMap.remove(records, id))
+            return true
           })
         )
-        yield* Ref.update(registrations, (map) => HashMap.remove(map, id))
-        yield* Ref.update(specsRef, (map) => HashMap.remove(map, id))
-        yield* FiberMap.remove(pool.probeFibers, id)
-        return yield* pool.layerMap.invalidate(id)
+        if (isRemoved) {
+          yield* Ref.update(specsRef, (map) => HashMap.remove(map, id))
+          yield* FiberMap.remove(pool.probeFibers, id)
+          yield* pool.layerMap.invalidate(id)
+        }
+        return isRemoved
       })
 
-      const registrationOf = (id: BackendId, own: number): Registration => {
-        const isCurrent = Effect.map(Ref.get(registrations), (map) =>
-          Option.exists(HashMap.get(map, id), (current) => current === own)
-        )
-        return {
-          undrain: mutate(
-            Effect.flatMap(isCurrent, (current) =>
-              current ? pool.service.undrain(id) : Effect.fail(new UnknownBackend({ backendId: id }))
-            )
-          ),
-          deregister: mutate(
-            Effect.flatMap(isCurrent, (current) =>
-              current ? Effect.catchTag(deregisterLocked(id), "UnknownBackend", () => Effect.void) : Effect.void
-            )
+      const registrationOf = (id: BackendId, own: number): Registration => ({
+        undrain: mutate(
+          Effect.flatMap(recordOf(id), (record) =>
+            Option.exists(record, ({ registration }) => registration === own)
+              ? pool.service.undrain(id)
+              : Effect.fail(new UnknownBackend({ backendId: id }))
           )
-        }
-      }
+        ),
+        deregister: Effect.asVoid(mutate(removeIf(id, ({ registration }) => registration === own))),
+        deregisterDrained: mutate(removeIf(id, ({ draining, registration }) => draining && registration === own))
+      })
 
       const dynamic = DynamicComfyBackends.of({
         register: (id, spec, registering) =>
           mutate(
             Effect.gen(function* () {
               const prevSpec = HashMap.get(yield* Ref.get(specsRef), id)
-              yield* applyRegistrationLocked(id, spec, prevSpec, registering?.draining)
-              const own = yield* Ref.updateAndGet(lastRegistration, (count) => EffectNumber.increment(count))
-              yield* Ref.update(registrations, (map) => HashMap.set(map, id, own))
-              return registrationOf(id, own)
+              return registrationOf(id, yield* applyRegistrationLocked(id, spec, prevSpec, registering ?? {}))
+            })
+          ),
+
+        registration: (id) =>
+          Effect.flatMap(recordOf(id), (record) =>
+            Option.match(record, {
+              onNone: () => Effect.fail(new UnknownBackend({ backendId: id })),
+              onSome: ({ registration }) => Effect.succeed(registrationOf(id, registration))
             })
           ),
 
@@ -1200,11 +1254,15 @@ export const layerDynamicWithoutReactivity = (
               if (Option.isNone(prevSpec)) {
                 return yield* new UnknownBackend({ backendId: id })
               }
-              return yield* applyRegistrationLocked(id, spec, prevSpec, undefined)
+              yield* applyRegistrationLocked(id, spec, prevSpec)
+              return undefined
             })
           ),
 
-        deregister: (id) => mutate(deregisterLocked(id))
+        deregister: (id) =>
+          Effect.flatMap(mutate(removeIf(id, () => true)), (isRemoved) =>
+            isRemoved ? Effect.void : Effect.fail(new UnknownBackend({ backendId: id }))
+          )
       })
 
       return Context.make(ComfyBackends, pool.service).pipe(Context.add(DynamicComfyBackends, dynamic))

@@ -58,7 +58,7 @@ For a small picture take no id. For a video that takes an hour, wait for its ser
 
 "Once at most" holds as long as both sides remember the prompt:
 
-- The pool does for a day, in memory. When your program starts again, a `Run` with the old id may go to another server. `WatchPrompt` asks all of them and queues nothing. Or keep the list on disk, with `PromptDirectory.layerKeyValueStore`.
+- The pool does for a day, in memory. When your program starts again, the pool looks in the queues of its servers and finds what still waits or runs there. It doesn't know a prompt that has ended by then, so a `Run` with that id may go to another server. `WatchPrompt` asks all of them and queues nothing. Or keep the list on disk, with `PromptDirectory.layerKeyValueStore`.
 - ComfyUI does until it starts again. A try after that queues the prompt anew, on the same server.
 
 ## Let servers come and go
@@ -100,13 +100,13 @@ So tell it. `tags` are words of yours for a server, and `PoolRouting.withTags` s
 ```sh beside
 $? export COMFY_HOST_TOKEN=$(openssl rand -base64 32)
 $? export COMFY_BACKENDS=gpu-0=http://gpu-0:8188,gpu-1=http://gpu-1:8188
-$? comfy serve --port 8200 --prompt-directory auto
+$? comfy serve --port 8200
 $$ comfy serve --port 8200 --backend gpu-0=$COMFYUI_URL --backend gpu-1=$COMFYUI_URL &
 $$ cp $SITE/samples/files/poster.json .
 $ COMFY_HOST_URL=ws://127.0.0.1:8200/rpc comfy run poster.json --out . | tail -n 1
 ```
 
-You don't have to write a program for this. `comfy serve` is a pool that runs on its own, and others call it as if it were one ComfyUI. Do that when several programs use the same servers: then one place knows where every prompt is. `--prompt-directory auto` keeps that on disk, so it knows it after a restart too.
+You don't have to write a program for this. `comfy serve` is a pool that runs on its own, and others call it as if it were one ComfyUI. Do that when several programs use the same servers: then one place knows where every prompt is. It keeps that on disk, so it knows it after a restart too. `--prompt-directory` says where.
 
 `COMFY_HOST_URL` sends every `comfy` command there. In a program of yours, `ClusterClient.layerComfyClient` takes the place of the pool. It wants the same address as `url` and the `token`, and `paint` stays as it is.
 

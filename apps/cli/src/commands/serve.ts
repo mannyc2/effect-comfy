@@ -185,7 +185,9 @@ export const serve = <E, EN, RN>(options: {
       ),
       promptDirectory: Flag.String("prompt-directory").pipe(
         Flag.withSchema(Schema.NonEmptyString),
-        Flag.withDescription('Persist prompt ownership in a directory (or "auto" for platform state dir)'),
+        Flag.withDescription(
+          'Where to keep which backend has which prompt, so that a prompt sent again after a restart is not made twice: a directory, "auto" (in your state directory, the default with several backends) or "memory", which a restart empties'
+        ),
         Flag.optional
       ),
       sessionPath: Flag.String("session-path").pipe(
@@ -308,6 +310,7 @@ export const serve = <E, EN, RN>(options: {
         metrics,
         capabilityFilter,
         promptDirectory,
+        port,
         ...browser,
         token: token.value,
         adminToken: admin

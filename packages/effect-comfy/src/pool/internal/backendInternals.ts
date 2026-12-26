@@ -10,7 +10,7 @@
  * Its key is a string, as Effect's own are (`"~effect/Effect"`): a symbol that
  * is not exported stops a caller's declaration files from naming the service.
  */
-import { type Effect, Option } from "effect"
+import { type Effect, type HashMap, Option, type Stream } from "effect"
 import type { CircuitBreaker } from "effect/persistence"
 import { InvalidOption } from "../../ComfyConnection.ts"
 import type { PromptId } from "../../ComfySchema.ts"
@@ -29,6 +29,11 @@ export interface BackendInternals {
    * then holds a slot in the background.
    */
   readonly countQueued: (id: BackendId) => Effect.Effect<void>
+  /**
+   * The backends in the pool, each with the number of the server its id names:
+   * at once, and whenever one joins, leaves, or comes to name another server.
+   */
+  readonly servers: Stream.Stream<HashMap.HashMap<BackendId, number>>
   /** Updates a backend's cached `queueRunning` and `queuePending` counts from a fresh `/queue` read. */
   readonly reportQueue: (id: BackendId, running: number, pending: number) => Effect.Effect<void>
   /**

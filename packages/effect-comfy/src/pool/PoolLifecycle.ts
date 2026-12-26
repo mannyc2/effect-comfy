@@ -45,7 +45,7 @@ import {
 import type { ApiWorkflow } from "../workflow/ApiWorkflow.ts"
 import { type BackendSpec, ComfyBackends, DynamicComfyBackends } from "./ComfyBackends.ts"
 import { UnknownBackend } from "./PoolError.ts"
-import { BackendId } from "./PoolSchema.ts"
+import { BackendHealth, BackendId } from "./PoolSchema.ts"
 
 /**
  * The backend was not ready within `timeout`. `lastError` is why the last
@@ -76,7 +76,8 @@ export class BackendNotReady extends Schema.TaggedError<BackendNotReady, { reado
 /**
  * The backend was not idle within `timeout`: `inFlight` pooled calls still
  * held it, or its queue (as last read, in `queue`) was not empty. It stays
- * registered and draining.
+ * registered and draining. With `undrained` (since 0.0.12) the wait ended early,
+ * because `undrain` put the backend back in rotation.
  *
  * @since 0.0.4
  * @category errors
@@ -87,7 +88,8 @@ export class BackendNotIdle extends Schema.TaggedError<BackendNotIdle, { readonl
     backendId: BackendId,
     timeout: Schema.Duration,
     inFlight: Schema.Int,
-    queue: Schema.optional(Queue)
+    queue: Schema.optional(Queue),
+    undrained: Schema.optional(Schema.Boolean)
   }
 ) {
   /**
@@ -95,7 +97,9 @@ export class BackendNotIdle extends Schema.TaggedError<BackendNotIdle, { readonl
    */
   override get message(): string {
     const calls = this.inFlight > 0 ? `: ${this.inFlight} pooled calls in progress` : ""
-    return `The ComfyUI backend "${this.backendId}" was not idle within ${Duration.format(this.timeout)}${calls}${queueSummary(this.queue)}`
+    const wait =
+      this.undrained === true ? "was put back in rotation" : `was not idle within ${Duration.format(this.timeout)}`
+    return `The ComfyUI backend "${this.backendId}" ${wait}${calls}${queueSummary(this.queue)}`
   }
 }
 
@@ -206,8 +210,9 @@ export const warmup = Effect.fnUntraced(function* (
  * no pooled call holds it (a call that reserved it before the drain may
  * still queue a prompt) and nothing runs or waits in its queue, for at most
  * `timeout`, then fails with `BackendNotIdle`. The backend stays draining
- * either way: `undrain` puts it back, `deregister` removes it. It fails with
- * `ComfyRequestError` when the backend's ComfyUI stops answering.
+ * either way: `undrain` puts it back, and ends a wait that goes on, and
+ * `deregister` removes it. It fails with `ComfyRequestError` when the backend's
+ * ComfyUI stops answering.
  *
  * @since 0.0.4
  * @category lifecycle
@@ -221,38 +226,33 @@ export const drainWhenIdle = Effect.fnUntraced(function* (
   yield* backends.drain(id)
   const inFlight = yield* Ref.make(0)
   const seen = yield* Ref.make(Option.none<Queue>())
-  const callsDone = Stream.runHead(
-    Stream.filter(
-      Stream.mapEffect(backends.changes, (snapshots) =>
-        Option.match(
-          Array.findFirst(snapshots, (snapshot) => snapshot.id === id),
-          {
-            onNone: () => Effect.fail(new UnknownBackend({ backendId: id })),
-            onSome: (snapshot) => Effect.as(Ref.set(inFlight, snapshot.inFlight), snapshot.inFlight)
-          }
-        )
-      ),
-      (calls) => calls === 0
+  const notIdle = (why: Pick<BackendNotIdle, "undrained">) =>
+    Effect.flatMap(Effect.all([Ref.get(inFlight), Ref.get(seen)]), ([calls, queue]) =>
+      Effect.fail(
+        new BackendNotIdle({
+          backendId: id,
+          timeout,
+          inFlight: calls,
+          ...Option.match(queue, { onNone: () => ({}), onSome: (last) => ({ queue: last }) }),
+          ...why
+        })
+      )
+    )
+  const snapshots = Stream.mapEffect(backends.changes, (all) =>
+    Array.findFirst(all, (each) => each.id === id).pipe(
+      Effect.fromOption,
+      Effect.mapError(() => new UnknownBackend({ backendId: id })),
+      Effect.tap((snapshot) => Ref.set(inFlight, snapshot.inFlight))
     )
   )
+  const callsDone = Stream.runHead(Stream.filter(snapshots, (snapshot) => snapshot.inFlight === 0))
   const queueEmpty = Effect.scoped(
     Effect.flatMap(backends.get(id), (handle) => untilEmpty(handle.procedures.QueueStatus(undefined), seen))
   )
+  const undrained = Stream.runHead(Stream.filter(snapshots, ({ health }) => !BackendHealth.guards.Draining(health)))
   yield* Effect.andThen(callsDone, queueEmpty).pipe(
-    Effect.timeoutOrElse({
-      duration: timeout,
-      orElse: () =>
-        Effect.flatMap(Effect.all([Ref.get(inFlight), Ref.get(seen)]), ([calls, queue]) =>
-          Effect.fail(
-            new BackendNotIdle({
-              backendId: id,
-              timeout,
-              inFlight: calls,
-              ...Option.match(queue, { onNone: () => ({}), onSome: (last) => ({ queue: last }) })
-            })
-          )
-        )
-    })
+    Effect.raceFirst(Effect.andThen(undrained, notIdle({ undrained: true }))),
+    Effect.timeoutOrElse({ duration: timeout, orElse: () => notIdle({}) })
   )
 })
 
@@ -338,6 +338,10 @@ export const join = Effect.fnUntraced(function* (
  * the backend stays registered and draining, for the caller to remove
  * anyway (`deregister`) or put back (`undrain`).
  *
+ * It removes only the backend it was asked to. When someone puts it back
+ * meanwhile, or registers another under the same id, that one stays, and this
+ * fails: with `BackendNotIdle`, whose `undrained` says so, or `UnknownBackend`.
+ *
  * @since 0.0.4
  * @category lifecycle
  */
@@ -346,6 +350,10 @@ export const leave = Effect.fnUntraced(function* (
   options?: DrainOptions
 ): Effect.fn.Return<void, UnknownBackend | BackendNotIdle | ComfyRequestError, ComfyBackends | DynamicComfyBackends> {
   const dynamic = yield* DynamicComfyBackends
+  const registration = yield* dynamic.registration(id)
   yield* drainWhenIdle(id, options)
-  yield* dynamic.deregister(id)
+  if (!(yield* registration.deregisterDrained)) {
+    return yield* new UnknownBackend({ backendId: id })
+  }
+  return undefined
 })

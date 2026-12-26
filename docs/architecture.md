@@ -406,7 +406,17 @@ and opt-in `healthEndpoints` on `ComfyHost`):
     inside `Effect.tx` with the pool's slot reservation and a per-`promptId` queueing gate so retries and
     concurrent duplicates execute at most once across the fleet. The gate and the default in-memory directory
     belong to the `ComfyBackends` service, in its one internal member, so every client of one pool shares
-    them, also one built over a copy of the service, and no two pools do.
+    them, also one built over a copy of the service, and no two pools do. The in-memory directory ends with
+    the program, so a pool also records the prompt ids that each probe reads in a backend's queue: after a
+    restart, a prompt still queued is not made again on another backend. One that ended meanwhile is known
+    only to a durable directory, which `comfy serve` keeps by default when it has several backends.
+  - A call about a prompt (`WatchPrompt`, `GetHistory`, `GetJob`, `CancelQueued`, `Interrupt`) goes to the
+    backend the directory names, or else asks them all (`internal/promptLookup.ts`). A backend that does not
+    answer may have the prompt, so unless another has it, that failure is the answer. "No such prompt" and
+    "cancelled" are said only when every backend has answered: on the first a caller queues the prompt again.
+  - `QueueStatus` and `Events` are the streams of the pool's backends as one (`internal/dispatchStreams.ts`),
+    each from when its backend joins until it leaves. A backend whose stream fails is left out until it is
+    up again, and only when all have failed does the pool's stream fail. An empty pool has an empty queue.
   - Under `storage: "local"`, uploads travel with the writes that load them. A write goes where the router
     puts it, as any other does; before it is queued on a backend (the first candidate, or each one failover
     moves to), every upload it loads that the backend lacks is copied there from a backend holding it: `GET
@@ -479,7 +489,9 @@ and opt-in `healthEndpoints` on `ComfyHost`):
     which `eagerConnect` (a WebSocket opened early) does not. A backend not ready in time, or whose warm-up
     fails, is deregistered, unless the id was registered again meanwhile: a join undoes only its own
     registration. `leave` drains the backend, waits until no pooled call holds it (`inFlight`)
-    and its queue is empty, then deregisters it; a wait that runs out leaves it draining.
+    and its queue is empty, then deregisters it, if it is still the registration it began with and still
+    draining (`Registration.deregisterDrained`); a wait that runs out leaves it draining, and `undrain` ends
+    the wait.
 - **`effect-comfy/host`** (thin HTTP/WS gateway & cluster control plane over `effect-comfy/pool`):
   - `MultiHostRpcs` wraps `ComfyPool.PooledRpcs` inside `RpcGuards.RateLimit`, `RpcGuards.BearerToken`, and
     `RpcGuards.HideDefects`, except `SubscribeLogs`, which `HostGuards.AdminBearerToken` guards in place of

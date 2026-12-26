@@ -38,6 +38,10 @@ export type Calls = HashMap.HashMap<number, "Sent" | "Queued">
 /** Internal per-backend record stored in `ComfyBackends`'s `TxSubscriptionRef`. */
 export interface BackendRecord {
   readonly snapshot: BackendSnapshot
+  /** Which `register` put the backend in the pool. Each has a number of its own. */
+  readonly registration: number
+  /** Which server the id names. It changes with the connection's options. */
+  readonly server: number
   readonly calls: Calls
   readonly draining: boolean
   /** Whether the WebSocket gave up, and has not connected since. */
@@ -203,6 +207,8 @@ export const makeInitialRecord = (
   maxQueueDepth: number | undefined
 ): BackendRecord => ({
   snapshot: initialSnapshot(id, weight, tags, maxQueueDepth),
+  registration: 0,
+  server: 0,
   calls: HashMap.empty(),
   draining: false,
   gaveUp: false,

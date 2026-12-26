@@ -33,7 +33,7 @@ import {
   Stream
 } from "effect"
 import type { CircuitBreaker } from "effect/persistence"
-import type { Queue, SystemStats } from "../../ComfySchema.ts"
+import type { PromptId, Queue, SystemStats } from "../../ComfySchema.ts"
 import * as ComfyHttp from "../../internal/http.ts"
 import type { UnknownBackend } from "../PoolError.ts"
 import type { BackendId, CircuitState } from "../PoolSchema.ts"
@@ -44,6 +44,8 @@ import { backendIdAndEpochFromCircuitKey, executeWithCircuit, isCircuitBreakerEr
 export interface ProbeSuccess {
   readonly queueRunning: number
   readonly queuePending: number
+  /** The prompts in its queue. */
+  readonly promptIds: ReadonlyArray<PromptId>
   /** The memory of its GPUs: 0 without one, `undefined` when ComfyUI reports no device. */
   readonly vramTotal: number | undefined
   readonly vramFree: number | undefined
@@ -99,6 +101,7 @@ const gpuMemory = (devices: SystemStats["devices"]): Pick<ProbeSuccess, "vramTot
 const summarizeStats = (queue: Queue, stats: SystemStats, observedAt: DateTime.Utc): ProbeSuccess => ({
   queueRunning: queue.running.length,
   queuePending: queue.pending.length,
+  promptIds: Array.map([...queue.running, ...queue.pending], ({ promptId }) => promptId),
   ...gpuMemory(stats.devices),
   comfyuiVersion: stats.system.comfyui_version,
   observedAt

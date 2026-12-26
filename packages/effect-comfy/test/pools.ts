@@ -2,9 +2,11 @@
  * A pool of fake ComfyUIs, over a network that a test cuts and restores for
  * each of them.
  */
+import { NodeHttpClient } from "@effect/platform-node"
 import { Array, Context, Effect, Layer, MutableRef, Option, Record, Ref, Stream } from "effect"
 import { HttpClient } from "effect/http"
 import { Socket } from "effect/socket"
+import { ClusterClient } from "../src/host/index.ts"
 import { ComfyConnection } from "../src/index.ts"
 import { ComfyBackends, ComfyPool, PoolHooks, PoolSchema } from "../src/pool/index.ts"
 import { internalsOf } from "../src/pool/internal/backendInternals.ts"
@@ -21,6 +23,8 @@ export interface Gpu extends Omit<ComfyBackends.BackendSpec, "connection"> {
   readonly connection?: Omit<ComfyConnection.Options, "baseUrl">
   readonly fake?: FakeComfy.Options
 }
+
+type Procedures = ComfyBackends.BackendHandle["procedures"]
 
 export interface PoolSetup extends ComfyBackends.PoolOptions {
   /** With a circuit breaker, set so. */
@@ -56,9 +60,10 @@ export const openPool = Effect.fnUntraced(function* (
   gpus: ReadonlyArray<Gpu>,
   { breaker, ...options }: PoolSetup = {}
 ) {
-  const http = yield* HttpClient.HttpClient
   const webSocket = yield* Socket.WebSocketConstructor
   const servers = yield* Effect.forEach(gpus, ({ fake }) => openFake(fake))
+  // Closed before the servers are: they wait for a request that was given up half way.
+  const http = Context.get(yield* Layer.build(NodeHttpClient.layerUndici), HttpClient.HttpClient)
   const networks = MutableRef.make<Readonly<Record<string, Network>>>({})
   const networkOf = (url: string) => Option.getOrElse(Record.get(MutableRef.get(networks), new URL(url).host), () => up)
   const specs = Array.zipWith(gpus, servers, ({ connection, fake: _fake, ...spec }, { baseUrl }) => ({
@@ -67,56 +72,74 @@ export const openPool = Effect.fnUntraced(function* (
   }))
   const changes = yield* Ref.make<ReadonlyArray<readonly [id: string, from: string, to: string]>>([])
 
-  const context = yield* Layer.build(
-    ComfyPool.layerClient().pipe(
-      Layer.provideMerge(
-        ComfyBackends.layerDynamic(
-          Record.fromEntries(Array.map(specs, (spec, index) => [`gpu-${index}`, spec] as const)),
-          { healthCheckInterval: false, initialProbe: false, ...options }
-        )
-      ),
-      Layer.provideMerge(breaker === undefined ? Layer.empty : ComfyBackends.layerCircuitBreaker(breaker)),
-      Layer.provide(
-        Layer.succeed(
-          PoolHooks.PoolHooks,
-          PoolHooks.PoolHooks.of({
-            onBackendHealthChange: ({ backendId, from, to }) =>
-              Ref.update(changes, (all) => Array.append(all, [backendId, nameOf(from), nameOf(to)] as const))
-          })
-        )
-      ),
-      Layer.provide(
-        Layer.succeed(
-          HttpClient.HttpClient,
-          HttpClient.make((request) => routed(http, () => networkOf(request.url).http).execute(request))
-        )
-      ),
-      Layer.provide(
-        Layer.succeed(Socket.WebSocketConstructor, (url, protocols) =>
-          networkOf(url).sockets ? webSocket(url, protocols) : refusedSocket
+  // Another pool of the same ComfyUIs, as when a program starts again.
+  const start = Effect.gen(function* () {
+    const context = yield* Layer.build(
+      Layer.merge(ComfyPool.layerClient(), ClusterClient.layerControl).pipe(
+        Layer.provideMerge(
+          ComfyBackends.layerDynamic(
+            Record.fromEntries(Array.map(specs, (spec, index) => [`gpu-${index}`, spec] as const)),
+            { healthCheckInterval: false, initialProbe: false, ...options }
+          )
+        ),
+        Layer.provideMerge(breaker === undefined ? Layer.empty : ComfyBackends.layerCircuitBreaker(breaker)),
+        Layer.provide(
+          Layer.succeed(
+            PoolHooks.PoolHooks,
+            PoolHooks.PoolHooks.of({
+              onBackendHealthChange: ({ backendId, from, to }) =>
+                Ref.update(changes, (all) => Array.append(all, [backendId, nameOf(from), nameOf(to)] as const))
+            })
+          )
+        ),
+        Layer.provide(
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make((request) => routed(http, () => networkOf(request.url).http).execute(request))
+          )
+        ),
+        Layer.provide(
+          Layer.succeed(Socket.WebSocketConstructor, (url, protocols) =>
+            networkOf(url).sockets ? webSocket(url, protocols) : refusedSocket
+          )
         )
       )
     )
-  )
-  const backends = Context.get(context, ComfyBackends.ComfyBackends)
-  /** Waits, without moving the clock, until the pool's snapshot of a backend is as `holds` says. */
-  const until = (id: PoolSchema.BackendId, holds: (snapshot: PoolSchema.BackendSnapshot) => boolean) =>
-    Effect.asVoid(
-      Stream.runHead(Stream.filter(backends.changes, (all) => Array.some(all, (each) => each.id === id && holds(each))))
-    )
+    const backends = Context.get(context, ComfyBackends.ComfyBackends)
+    /** Waits, without moving the clock, until the pool's snapshot of a backend is as `holds` says. */
+    const until = (id: PoolSchema.BackendId, holds: (snapshot: PoolSchema.BackendSnapshot) => boolean) =>
+      Effect.asVoid(
+        Stream.runHead(
+          Stream.filter(backends.changes, (all) => Array.some(all, (each) => each.id === id && holds(each)))
+        )
+      )
+    return {
+      context,
+      backends,
+      dynamic: Context.get(context, ComfyBackends.DynamicComfyBackends),
+      pool: Context.get(context, ComfyPool.PoolClient),
+      control: Context.get(context, ClusterClient.ClusterControl),
+      /** Does `effect` as a call to a backend, which its circuit counts. */
+      inCircuit: <A, E>(id: PoolSchema.BackendId, effect: Effect.Effect<A, E>) =>
+        Effect.flatMap(internalsOf(backends).circuitBreaker, (service) =>
+          Effect.flatMap(Effect.fromOption(service), (circuits) =>
+            circuits.execute(effect, { key: ComfyBackends.circuitKey(id) })
+          )
+        ),
+      /** Asks one ComfyUI on the pool's own connection to it, which tells the pool nothing of the call. */
+      on: <A, E, R>(id: PoolSchema.BackendId, ask: (procedures: Procedures) => Effect.Effect<A, E, R>) =>
+        Effect.scoped(Effect.flatMap(backends.get(id), ({ procedures }) => ask(procedures))),
+      until,
+      /** `until` its health is called `name`. */
+      untilHealth: (id: PoolSchema.BackendId, name: string) => until(id, ({ health }) => nameOf(health) === name)
+    }
+  })
+
   return {
-    backends,
-    dynamic: Context.get(context, ComfyBackends.DynamicComfyBackends),
-    pool: Context.get(context, ComfyPool.PoolClient),
+    ...(yield* start),
+    start,
     fakes: Array.map(servers, ({ fake }) => fake),
     specs,
-    /** Does `effect` as a call to a backend, which its circuit counts. */
-    inCircuit: <A, E>(id: PoolSchema.BackendId, effect: Effect.Effect<A, E>) =>
-      Effect.flatMap(internalsOf(backends).circuitBreaker, (service) =>
-        Effect.flatMap(Effect.fromOption(service), (circuits) =>
-          circuits.execute(effect, { key: ComfyBackends.circuitKey(id) })
-        )
-      ),
     /** How the health of the backends changed, as `PoolHooks` tells it. */
     healthChanges: Ref.get(changes),
     /** Changes the network between the pool and one backend. */
@@ -125,9 +148,6 @@ export const openPool = Effect.fnUntraced(function* (
         const ofBackend = Array.filter(specs, (_, index) => id === `gpu-${index}`)
         const cut = Record.fromEntries(Array.map(ofBackend, ({ connection }) => [connection.baseUrl.host, network]))
         MutableRef.update(networks, (all) => ({ ...all, ...cut }))
-      }),
-    until,
-    /** `until` its health is called `name`. */
-    untilHealth: (id: PoolSchema.BackendId, name: string) => until(id, ({ health }) => nameOf(health) === name)
+      })
   }
 })

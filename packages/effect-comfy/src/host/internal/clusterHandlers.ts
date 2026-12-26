@@ -2,27 +2,21 @@
  * Handlers for `ClusterRpcs` (read-only cluster telemetry) and
  * `ClusterAdminRpcs` (drain, undrain, reset circuit) mounted on `MultiHost`.
  */
-import { Array, DateTime, Effect, HashMap, Match, Option, Order, Record, Result, Schema, Stream, String } from "effect"
+import { Array, Effect, HashMap, Match, Option, Order, Record, Schema, type Stream, String } from "effect"
 import type { CircuitBreaker } from "effect/persistence"
 import type { Rpc } from "effect/rpc"
 import { ComfyRequestError, PromptNotFound } from "../../ComfyError.ts"
-import { type HistoryEntry, type PromptId, type Queue } from "../../ComfySchema.ts"
+import type { PromptId, Queue } from "../../ComfySchema.ts"
 import * as ComfyHttp from "../../internal/http.ts"
 import { mutates } from "../../internal/operations.ts"
 import type { ComfyBackends } from "../../pool/ComfyBackends.ts"
 import { executeWithCircuit, isCircuitBreakerError } from "../../pool/internal/circuit.ts"
+import { makeIndexer } from "../../pool/internal/dispatchIndex.ts"
 import { mergeHistoryFair } from "../../pool/internal/dispatchMerge.ts"
 import { mergeEventStreams, mergeQueueStatusStreams } from "../../pool/internal/dispatchStreams.ts"
-import {
-  fanOutRead,
-  locateHistoryWithBackend,
-  type ProbeError,
-  recordOutputs,
-  SCATTER_CONCURRENCY,
-  withBackend,
-  withCircuitBackend
-} from "../../pool/internal/scatter.ts"
-import { UnknownBackend } from "../../pool/PoolError.ts"
+import { makePromptLookup } from "../../pool/internal/promptLookup.ts"
+import { fanOutRead, SCATTER_CONCURRENCY, withBackend, withGuardedBackend } from "../../pool/internal/scatter.ts"
+import { NoAvailableBackend, type UnknownBackend } from "../../pool/PoolError.ts"
 import type { BackendId } from "../../pool/PoolSchema.ts"
 import type { PromptDirectory } from "../../pool/PromptDirectory.ts"
 import * as ClusterRpcs from "../ClusterRpcs.ts"
@@ -31,12 +25,12 @@ import {
   type ClusterEvent,
   type ClusterHistoryEntry,
   ClusterQueueEntry,
-  type PromptLocation,
-  type PromptPlace
+  type PromptLocation
 } from "../HostSchema.ts"
 import { internalsOf } from "../../pool/internal/backendInternals.ts"
 
 const isComfyRequestError = Schema.is(ComfyRequestError)
+const isNoAvailableBackend = Schema.is(NoAvailableBackend)
 const sameClusterQueue = Schema.toEquivalence(Schema.Array(ClusterQueueEntry))
 
 const wireSafeStatsReason = (error: ComfyRequestError): string =>
@@ -53,13 +47,13 @@ const circuitStatsReason = (error: CircuitBreaker.CircuitBreakerError): string =
     CircuitBreakerStoreError: () => "Circuit store error"
   })
 
-const toClusterRequestError = (error: ProbeError): ComfyRequestError =>
-  isCircuitBreakerError(error) ? ComfyHttp.unreachable() : error
-
-const firstClusterRequestError = (errors: Array.NonEmptyReadonlyArray<ProbeError>): ComfyRequestError =>
-  Option.getOrElse(
-    Array.findFirst(errors, (error) => isComfyRequestError(error)),
-    () => ComfyHttp.unreachable()
+// The cluster's procedures say of a pool that no backend can answer for what
+// they say of a ComfyUI that does not.
+const orUnreachable = <A, E, R>(asked: Effect.Effect<A, E | NoAvailableBackend, R>) =>
+  Effect.catchIf(
+    asked,
+    (error) => isNoAvailableBackend(error),
+    () => Effect.fail(ComfyHttp.unreachable())
   )
 
 const byBackendIdEntry: Order.Order<readonly [BackendId, Queue]> = Order.mapInput(String.Order, ([id]) => id)
@@ -84,31 +78,6 @@ const flattenClusterQueues = (map: HashMap.HashMap<BackendId, Queue>): ReadonlyA
     queueToClusterEntries(id, queue)
   )
 
-const findPromptPlaceOnBackend = (
-  backends: ComfyBackends["Service"],
-  breaker: Option.Option<CircuitBreaker.CircuitBreaker>,
-  id: BackendId,
-  promptId: PromptId
-): Effect.Effect<
-  Option.Option<Option.Option<{ readonly place: PromptPlace; readonly history: ReadonlyArray<HistoryEntry> }>>,
-  ProbeError
-> =>
-  withCircuitBackend(backends, breaker, id, (handle) =>
-    Effect.gen(function* () {
-      const queue = yield* handle.procedures.GetQueue(undefined)
-      if (Array.some(queue.running, (entry) => entry.promptId === promptId)) {
-        return Option.some({ place: "running" as const, history: Array.empty<HistoryEntry>() })
-      }
-      if (Array.some(queue.pending, (entry) => entry.promptId === promptId)) {
-        return Option.some({ place: "pending" as const, history: Array.empty<HistoryEntry>() })
-      }
-      const history = yield* handle.procedures.GetHistory({ promptId })
-      return Array.isReadonlyArrayNonEmpty(history)
-        ? Option.some({ place: "finished" as const, history })
-        : Option.none()
-    })
-  )
-
 /**
  * Builds the 11 `HostAllClusterRpcs` handlers (8 read-only observability RPCs
  * plus 3 admin control-plane RPCs).
@@ -120,19 +89,8 @@ export const makeClusterHandlers = (
 ) => {
   const changesBackends = mutates(backends.reactivity, [ClusterRpcs.ReactivityKeys.backends])
 
-  const recordHistoryEntries = (id: BackendId, entries: ReadonlyArray<HistoryEntry>): Effect.Effect<void> =>
-    Effect.gen(function* () {
-      if (!Array.isReadonlyArrayNonEmpty(entries)) {
-        return
-      }
-      const recordedAt = yield* DateTime.now
-      yield* Effect.forEach(
-        entries,
-        (entry) => directory.set(entry.promptId, { backendId: id, uncertain: false, recordedAt }),
-        { discard: true }
-      )
-      yield* recordOutputs(directory, id, entries)
-    })
+  const { indexHistoryEntries, indexQueue } = makeIndexer(backends, directory)
+  const prompts = makePromptLookup(backends, directory, breaker)
 
   return {
     ListBackends: () => backends.snapshots,
@@ -145,40 +103,18 @@ export const makeClusterHandlers = (
         if (!Array.isReadonlyArrayNonEmpty(ids)) {
           return []
         }
-        const answered = yield* fanOutRead(backends, (handle) => handle.procedures.GetQueue(undefined), breaker).pipe(
-          Effect.catchTag("NoAvailableBackend", () => Effect.fail(ComfyHttp.unreachable()))
+        const answered = yield* orUnreachable(
+          fanOutRead(backends, (handle) => handle.procedures.GetQueue(undefined), breaker)
         )
-        const recordedAt = yield* DateTime.now
-        yield* Effect.forEach(
-          answered,
-          ({ id, value: queue }) =>
-            Effect.andThen(
-              internalsOf(backends).reportQueue(id, queue.running.length, queue.pending.length),
-              Effect.forEach(
-                [...queue.running, ...queue.pending],
-                (entry) => directory.set(entry.promptId, { backendId: id, uncertain: false, recordedAt }),
-                { discard: true }
-              )
-            ),
-          { discard: true }
-        )
+        yield* Effect.forEach(answered, ({ id, value: queue }) => indexQueue(id, queue), { discard: true })
         return Array.flatMap(answered, ({ id, value: queue }) => queueToClusterEntries(id, queue))
       }),
 
     ClusterQueueStatus: (): Stream.Stream<ReadonlyArray<ClusterQueueEntry>, ComfyRequestError> =>
-      Stream.unwrap(
-        Effect.gen(function* () {
-          const ids = yield* backends.ids
-          if (!Array.isReadonlyArrayNonEmpty(ids)) {
-            return Stream.make(Array.empty<ClusterQueueEntry>())
-          }
-          return mergeQueueStatusStreams(
-            backends,
-            ids,
-            (map) => flattenClusterQueues(map),
-            (a, b) => sameClusterQueue(a, b)
-          )
-        })
+      mergeQueueStatusStreams(
+        backends,
+        (queues) => flattenClusterQueues(queues),
+        (a, b) => sameClusterQueue(a, b)
       ),
 
     GetClusterHistory: (
@@ -187,30 +123,20 @@ export const makeClusterHandlers = (
       Effect.gen(function* () {
         if (payload.backendId !== undefined) {
           const id = payload.backendId
-          if (!(yield* backends.has(id))) {
-            return yield* new UnknownBackend({ backendId: id })
-          }
-          const entries = yield* Effect.flatMap(internalsOf(backends).circuitKeyFor(id), (key) =>
-            executeWithCircuit(
-              breaker,
-              key,
-              withBackend(backends, id, (handle) =>
-                handle.procedures.GetHistory({ promptId: payload.promptId, maxItems: payload.maxItems })
-              )
+          const entries = yield* orUnreachable(
+            withGuardedBackend(backends, breaker, id, (handle) =>
+              handle.procedures.GetHistory({ promptId: payload.promptId, maxItems: payload.maxItems })
             )
-          ).pipe(Effect.catchTag("CircuitBreakerError", () => Effect.fail(ComfyHttp.unreachable())))
-          yield* recordHistoryEntries(id, entries)
+          )
+          yield* indexHistoryEntries(id, entries)
           return Array.map(entries, (entry): ClusterHistoryEntry => ({ backendId: id, entry }))
         }
 
         if (payload.promptId !== undefined) {
-          const found = yield* locateHistoryWithBackend(backends, directory, payload.promptId, breaker).pipe(
-            Effect.catchTag("NoAvailableBackend", () => Effect.fail(ComfyHttp.unreachable()))
-          )
-          return Option.match(found, {
+          return Option.match(yield* orUnreachable(prompts.historyOf(payload.promptId)), {
             onNone: () => Array.empty<ClusterHistoryEntry>(),
-            onSome: ({ backendId, entries }) =>
-              Array.map(entries, (entry): ClusterHistoryEntry => ({ backendId, entry }))
+            onSome: ({ backendId, value }) =>
+              Array.map(value.history, (entry): ClusterHistoryEntry => ({ backendId, entry }))
           })
         }
 
@@ -218,14 +144,10 @@ export const makeClusterHandlers = (
         if (!Array.isReadonlyArrayNonEmpty(ids)) {
           return []
         }
-        const answered = yield* fanOutRead(
-          backends,
-          (handle) => handle.procedures.GetHistory({ maxItems: payload.maxItems }),
-          breaker
-        ).pipe(Effect.catchTag("NoAvailableBackend", () => Effect.fail(ComfyHttp.unreachable())))
-        yield* Effect.forEach(answered, ({ id, value: entries }) => recordHistoryEntries(id, entries), {
-          discard: true
-        })
+        const answered = yield* orUnreachable(
+          fanOutRead(backends, (handle) => handle.procedures.GetHistory({ maxItems: payload.maxItems }), breaker)
+        )
+        yield* Effect.forEach(answered, ({ id, value: entries }) => indexHistoryEntries(id, entries), { discard: true })
         return mergeHistoryFair(
           Array.map(answered, ({ id, value: entries }) =>
             Array.map(entries, (entry): ClusterHistoryEntry => ({ backendId: id, entry }))
@@ -240,66 +162,12 @@ export const makeClusterHandlers = (
     }: {
       readonly promptId: PromptId
     }): Effect.Effect<PromptLocation, PromptNotFound | ComfyRequestError> =>
-      Effect.gen(function* () {
-        const cached = yield* directory.get(promptId)
-        let triedCached: Option.Option<BackendId> = Option.none()
-        let cachedAnswered = false
-        let cachedError: Option.Option<ProbeError> = Option.none()
-
-        if (Option.isSome(cached) && (yield* backends.has(cached.value.backendId))) {
-          const cachedId = cached.value.backendId
-          triedCached = Option.some(cachedId)
-          const probe = yield* Effect.result(findPromptPlaceOnBackend(backends, breaker, cachedId, promptId))
-          if (Result.isSuccess(probe) && Option.isSome(probe.success)) {
-            cachedAnswered = true
-            const match = probe.success.value
-            if (Option.isSome(match)) {
-              yield* directory.set(promptId, { backendId: cachedId, uncertain: false })
-              if (Array.isReadonlyArrayNonEmpty(match.value.history)) {
-                yield* recordOutputs(directory, cachedId, match.value.history)
-              }
-              return { backendId: cachedId, place: match.value.place }
-            }
-          } else if (Result.isFailure(probe)) {
-            cachedError = Option.some(probe.failure)
-          }
-        }
-
-        const remaining = Array.filter(yield* backends.ids, (id) => !Option.exists(triedCached, (seen) => seen === id))
-        const probes = yield* Effect.forEach(
-          remaining,
-          (id) =>
-            findPromptPlaceOnBackend(backends, breaker, id, promptId).pipe(
-              Effect.map((answered) =>
-                Option.map(answered, (found) => Option.map(found, (match) => ({ id, ...match })))
-              ),
-              Effect.result
-            ),
-          { concurrency: SCATTER_CONCURRENCY }
-        )
-
-        const [successes, errors] = Array.separate(probes)
-        const answered = Array.getSomes(successes)
-        const hit = Array.findFirst(answered, (item) => item)
-        if (Option.isSome(hit)) {
-          yield* directory.set(promptId, { backendId: hit.value.id, uncertain: false })
-          if (Array.isReadonlyArrayNonEmpty(hit.value.history)) {
-            yield* recordOutputs(directory, hit.value.id, hit.value.history)
-          }
-          return { backendId: hit.value.id, place: hit.value.place }
-        }
-
-        // If the cached owner failed / had an open circuit (and no other GPU
-        // positively found the prompt), or if zero backends answered at all,
-        // report the request error rather than a false PromptNotFound.
-        if (Option.isSome(cachedError)) {
-          return yield* toClusterRequestError(cachedError.value)
-        }
-        if (!cachedAnswered && Array.isReadonlyArrayEmpty(answered) && Array.isReadonlyArrayNonEmpty(errors)) {
-          return yield* firstClusterRequestError(errors)
-        }
-        return yield* new PromptNotFound({ promptId })
-      }),
+      Effect.flatMap(orUnreachable(prompts.placeOf(promptId)), (found) =>
+        Option.match(found, {
+          onNone: () => Effect.fail(new PromptNotFound({ promptId })),
+          onSome: ({ backendId, value }) => Effect.succeed({ backendId, place: value.place })
+        })
+      ),
 
     GetClusterSystemStats: (): Effect.Effect<Record<BackendId, BackendStatsResult>> =>
       Effect.gen(function* () {
@@ -335,15 +203,7 @@ export const makeClusterHandlers = (
     ClusterEvents: (
       payload: Rpc.Payload<typeof ClusterRpcs.ClusterEvents>
     ): Stream.Stream<ClusterEvent, ComfyRequestError> =>
-      Stream.unwrap(
-        Effect.gen(function* () {
-          const ids = yield* backends.ids
-          if (!Array.isReadonlyArrayNonEmpty(ids)) {
-            return Stream.empty
-          }
-          return mergeEventStreams(backends, ids, payload, (backendId, event): ClusterEvent => ({ backendId, event }))
-        })
-      ),
+      mergeEventStreams(backends, payload, (backendId, event): ClusterEvent => ({ backendId, event })),
 
     DrainBackend: ({ backendId }: { readonly backendId: BackendId }): Effect.Effect<void, UnknownBackend> =>
       backends.drain(backendId).pipe(changesBackends),

@@ -25,19 +25,15 @@ export const makeIndexer = (backends: ComfyBackends["Service"], directory: Promp
     )
   })
 
-  const indexHistoryEntries = (
-    id: BackendId,
-    entries: ReadonlyArray<HistoryEntry>,
-    recordedAt: DateTime.Utc
-  ): Effect.Effect<void> =>
-    Effect.andThen(
-      Effect.forEach(
-        entries,
-        (entry) => directory.set(entry.promptId, { backendId: id, uncertain: false, recordedAt }),
-        { discard: true }
-      ),
-      recordOutputs(directory, id, entries)
+  const indexHistoryEntries = Effect.fnUntraced(function* (id: BackendId, entries: ReadonlyArray<HistoryEntry>) {
+    const recordedAt = yield* DateTime.now
+    yield* Effect.forEach(
+      entries,
+      (entry) => directory.set(entry.promptId, { backendId: id, uncertain: false, recordedAt }),
+      { discard: true }
     )
+    yield* recordOutputs(directory, id, entries)
+  })
 
   const indexJobPage = Effect.fnUntraced(function* (id: BackendId, page: JobsPage) {
     if (!Array.isReadonlyArrayNonEmpty(page.jobs)) {

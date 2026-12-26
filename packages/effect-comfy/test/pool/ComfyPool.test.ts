@@ -377,37 +377,6 @@ const fileOn = (client: ComfyClient.ComfyClient["Service"], ref: ComfySchema.Ima
     onFailure: (error) => (isRequestError(error) ? `status ${error.status}` : Formatter.format(error))
   })
 
-layer(PlatformLayer, { buildPerTest: true })("ComfyPool interrupting", (it) => {
-  const interruptedPool = Effect.gen(function* () {
-    const { fakes, pool } = yield* twoBackendPool(orderedRouter(() => [gpu0, gpu1], []))
-    return {
-      pool,
-      // What each backend was asked to interrupt, gpu-0 first.
-      interrupts: Effect.forEach(fakes, (fake) => fake.posted("/interrupt"))
-    }
-  })
-
-  it.effect("interrupts a prompt on the backend that has it, and asks no other", () =>
-    Effect.gen(function* () {
-      const { interrupts, pool } = yield* interruptedPool
-      const { promptId } = yield* pool("QueuePrompt", { workflow }).pipe(PoolRouting.withBackend("gpu-1"))
-      yield* pool("Interrupt", { promptId })
-      assert.deepStrictEqual(yield* interrupts, [[], [{ prompt_id: promptId }]])
-    })
-  )
-
-  it.effect("interrupts whatever runs only on the backend the caller names", () =>
-    Effect.gen(function* () {
-      const { interrupts, pool } = yield* interruptedPool
-      const error = yield* Effect.flip(pool("Interrupt", { any: true }))
-      assert.instanceOf(error, PoolError.BackendRequired)
-      assert.deepStrictEqual(yield* interrupts, [[], []])
-      yield* pool("Interrupt", { any: true }).pipe(PoolRouting.withBackend("gpu-1"))
-      assert.deepStrictEqual(yield* interrupts, [[], [{}]])
-    })
-  )
-})
-
 layer(PlatformLayer, { buildPerTest: true })("ComfyPool routing by what a run needs", (it) => {
   it.effect("runs a write where the router puts it, copying there the files it loads", () =>
     Effect.gen(function* () {
