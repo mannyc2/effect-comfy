@@ -3,7 +3,6 @@
  * (`ComfyClient.layerRemote` and `effect-comfy/host`'s `ClusterClient`).
  */
 import {
-  Clock,
   Duration,
   Effect,
   Layer,
@@ -23,8 +22,9 @@ import { Socket } from "effect/socket"
 import { ComfyRequestError, ErrorStatus } from "../ComfyError.ts"
 import type { RateLimited, Unauthorized } from "../RpcGuards.ts"
 import * as CallHeaders from "./callHeaders.ts"
+import { now } from "./monotonic.ts"
 import { type CallError, erase, flatClient } from "./erasedRpc.ts"
-import { errorStatus, unreachable } from "./http.ts"
+import { errorStatus, noAnswer } from "./http.ts"
 import { adminTokenRefused } from "./tokenAuth.ts"
 
 /** WebSocket transport options shared by remote RPC client layers. */
@@ -78,8 +78,6 @@ interface RefusalAnswer {
   readonly at: Duration.Duration
   readonly refused: Option.Option<HttpClientError.StatusCodeError>
 }
-
-const now = Effect.map(Clock.monotonicTimeNanos, (nanos) => Duration.nanos(nanos))
 
 // The last answer while it stands, or a new one.
 const freshAnswer = Effect.fnUntraced(function* (
@@ -346,6 +344,15 @@ const answeredStatus = (error: RpcClientError.RpcClientError): number | undefine
     ? error.reason.cause.response.status
     : undefined
 
+// Why nothing answered a call, without the request that an HTTP client's error
+// prints.
+const whyUnanswered = ({ reason }: RpcClientError.RpcClientError): unknown =>
+  !Predicate.isTagged(reason, "HttpError")
+    ? reason
+    : Predicate.hasProperty(reason.cause, "cause")
+      ? reason.cause.cause
+      : undefined
+
 /**
  * What only a host fails with, as the `ComfyRequestError` every procedure
  * declares, with what the caller can do about it.
@@ -392,7 +399,9 @@ export const mapRpcClientError = (error: RpcClientError.RpcClientError): Effect.
     )
   }
   const status = answeredStatus(error)
-  return Effect.fail(status === undefined ? unreachable() : errorStatus(status, statusMessage(status)))
+  return status === undefined
+    ? noAnswer("The ComfyUI host", whyUnanswered(error))
+    : Effect.fail(errorStatus(status, statusMessage(status)))
 }
 
 // Whether a call made with `Out`'s payload can be sent to `In` and `In`'s result

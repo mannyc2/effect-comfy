@@ -21,6 +21,9 @@ const asked = Effect.gen(function* () {
 /** Says on stderr whom a command is waiting for. */
 export const sayWaiting = Effect.flatMap(asked, ({ at }) => Console.error(`waiting for ${at}`)).pipe(Effect.ignore)
 
+// The error has no reason to give: a host passes it on.
+const why = "Add --log-level debug to see why."
+
 const isRequestError = Schema.is(ComfyError.ComfyRequestError)
 const isUnreachable = Schema.is(ComfyError.ComfyUnreachable)
 
@@ -31,8 +34,8 @@ export const sayUnanswered = (error: unknown) =>
         Effect.flatMap(({ at, isHost }) =>
           Console.error(
             isHost
-              ? `No answer from ${at}, or from the ComfyUI behind it. COMFY_HOST_URL names the host.`
-              : `No answer from ${at}. Start it there, or set COMFYUI_URL to the address it runs at.`
+              ? `No answer from ${at}, or from the ComfyUI behind it. COMFY_HOST_URL names the host. ${why}`
+              : `No answer from ${at}. Start it there, or set COMFYUI_URL to the address it runs at. ${why}`
           )
         ),
         Effect.ignore

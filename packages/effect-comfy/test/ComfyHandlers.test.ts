@@ -3,22 +3,10 @@
  * fake ComfyUI: ids and counts, and nothing of the user's data.
  */
 import { assert, layer } from "@effect/vitest"
-import { Array, Cause, Effect, Exit, Formatter, Option, Predicate, Record, Stream, String, Tracer } from "effect"
+import { Array, Cause, Effect, Exit, Formatter, Option, Predicate, Record, Stream, String, type Tracer } from "effect"
 import { ComfyClient, ComfyError, ComfySchema } from "../src/index.ts"
 import { FakeComfy, Samples } from "../src/testing/index.ts"
-
-// A tracer that keeps every span it makes, in the order it made them.
-const recording = () => {
-  const spans: Array<Tracer.NativeSpan> = []
-  const tracer = Tracer.make({
-    span(options) {
-      const span = new Tracer.NativeSpan(options)
-      spans.push(span)
-      return span
-    }
-  })
-  return { spans, tracer }
-}
+import { recording } from "./telemetry.ts"
 
 const served = (spans: ReadonlyArray<Tracer.NativeSpan>, procedure: string): Tracer.NativeSpan =>
   Array.findFirst(spans, (span) => span.name === procedure && span.kind === "server").pipe(

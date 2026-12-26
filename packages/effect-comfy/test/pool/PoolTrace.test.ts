@@ -18,7 +18,7 @@ import {
   Result,
   Stream,
   String,
-  Tracer
+  type Tracer
 } from "effect"
 import {
   FetchHttpClient,
@@ -41,6 +41,7 @@ import {
 } from "../../src/pool/index.ts"
 import { FakeComfy, Samples } from "../../src/testing/index.ts"
 import { nodeHttpServer } from "../FakeComfyNode.ts"
+import { recording } from "../telemetry.ts"
 
 const PlatformLayer = Layer.mergeAll(FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor)
 
@@ -53,19 +54,6 @@ const fakeOptions: FakeComfy.Options = {
   assets: true,
   assetHashing: true,
   modelMetadata: { checkpoints: { [checkpoint]: { "modelspec.architecture": "stable-diffusion-v1" } } }
-}
-
-// A tracer that keeps every span it makes, in the order it made them.
-const recording = () => {
-  const spans: Array<Tracer.NativeSpan> = []
-  const tracer = Tracer.make({
-    span(options) {
-      const span = new Tracer.NativeSpan(options)
-      spans.push(span)
-      return span
-    }
-  })
-  return { spans, tracer }
 }
 
 type Spans = ReadonlyArray<Tracer.NativeSpan>

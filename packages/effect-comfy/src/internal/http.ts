@@ -4,7 +4,7 @@
  * that is down from one that answered with an error. No message names the
  * server's address, so a host can pass them on.
  */
-import { Context, Effect, Layer, Match, Option, Schema, Stream, String } from "effect"
+import { Array, Context, Effect, Layer, Match, Option, Predicate, Schema, Stream, String } from "effect"
 import {
   Headers,
   HttpBody,
@@ -83,6 +83,33 @@ export const invalidAnswer = (status: number, problem: string): ComfyRequestErro
     reason: new InvalidAnswer({ status, message: `ComfyUI's answer could not be read: ${problem}` })
   })
 
+// What an error says, then what each error behind it says: `fetch failed`, then
+// `getaddrinfo ENOTFOUND gpu.lan`. Node gives a refused port a code and no
+// message.
+const messagesOf = (error: unknown): ReadonlyArray<string> => {
+  if (!Predicate.isObject(error)) {
+    return []
+  }
+  const said = Array.findFirst(
+    [error["message"], error["code"]],
+    (text): text is string => Predicate.isString(text) && text !== ""
+  )
+  return [...Option.toArray(said), ...messagesOf(error["cause"])]
+}
+
+/**
+ * Nothing answered, when `cause` is why: no such host, a refused port, a bad
+ * certificate. That goes in the log alone, as the error may pass through a host
+ * to its callers, and the cause can name the address `who` is at. Only its
+ * messages do: Bun's errors hold the request's URL too, which can name a saved
+ * workflow.
+ */
+export const noAnswer = (who: string, cause: unknown): Effect.Effect<never, ComfyRequestError> =>
+  Effect.andThen(
+    Effect.logDebug(Array.join([`${who} could not be reached`, ...messagesOf(cause)], ": ")),
+    Effect.fail(unreachable())
+  )
+
 /**
  * A failed request as a `ComfyRequestError`. The messages are written here
  * rather than taken from the `HttpClientError`, whose messages hold the URL.
@@ -92,10 +119,10 @@ export const invalidAnswer = (status: number, problem: string): ComfyRequestErro
  */
 export const requestError = (error: HttpClientError.HttpClientError): Effect.Effect<never, ComfyRequestError> =>
   Match.valueTags(error.reason, {
-    TransportError: () => Effect.fail(unreachable()),
+    TransportError: ({ cause }) => noAnswer("ComfyUI", cause),
     // Effect's reason for a body that could not be read to its end. What the
     // body says is read by `decodeJson`, which has failures of its own.
-    DecodeError: () => Effect.fail(unreachable()),
+    DecodeError: ({ cause }) => noAnswer("ComfyUI", cause),
     StatusCodeError: ({ response }) => Effect.flatMap(failedAnswer(response), (failed) => Effect.fail(failed.error)),
     EmptyBodyError: ({ response }) => Effect.fail(invalidAnswer(response.status, "it is empty")),
     EncodeError: () => Effect.die(error),

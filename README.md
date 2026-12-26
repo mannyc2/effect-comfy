@@ -51,7 +51,8 @@ bun run comfy mcp portrait.json                  # plus a portrait tool taking i
 COMFY_HOST_TOKEN=... bun run comfy serve         # RPC host on ws://127.0.0.1:8189/rpc
 ```
 
-`COMFYUI_URL` (default `http://127.0.0.1:8188`) picks the ComfyUI server, and `COMFYUI_USER` the
+`COMFYUI_URL` (default `http://127.0.0.1:8188`) picks the ComfyUI server; behind a proxy that asks for a
+login, write it as `https://user:password@comfy.example.com`. `COMFYUI_USER` is the
 user whose saved workflows to read on a server started with `--multi-user`. With `COMFY_HOST_URL` and
 `COMFY_HOST_TOKEN` set, every command except `serve` goes through a `comfy serve` host instead.
 `--backend`, `--tags`, `--affinity` and `COMFY_BACKEND` pick one of the ComfyUIs behind such a host, so a

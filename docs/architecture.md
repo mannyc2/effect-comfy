@@ -205,10 +205,18 @@ How the handlers do it:
   `QueueStatus`, check on ComfyUI (below). The layer dies with `InvalidOption` when any of the
   three durations is not a finite duration longer than zero, or `checkAfter` is not shorter than
   `unreachableAfter`.
-  With `closeAfter` the socket closes once no stream has listened for that long, and the next one opens it
-  again, so that a ComfyUI that stops when nobody is connected can stop.
+  With `closeAfter` the socket closes once no stream has listened for that long (an `RcRef`), and the next
+  one opens it again, so that a ComfyUI that stops when nobody is connected can stop.
+  The socket's fiber has the context of the layer, not of the call that opens it, and no span above it:
+  its log and its hooks belong to no request, and its probes make no span at all.
+  A user name and password in `baseUrl` go out as `Authorization: Basic` (`internal/comfyAddress.ts`), since
+  `fetch` refuses a URL that holds them and other clients drop them. They are in no request's URL, so in no
+  log or span either.
+  A call that nothing answers fails with `ComfyUnreachable`, which has no more to say, as a host passes it on.
+  Why (no such host, a refused port, a bad certificate) is one debug line of the program that made the call,
+  with the messages of the HTTP client's error and nothing else of it.
   ComfyUI's socket has no heartbeat and sends nothing while its queue is still, so a socket a
-  tunnel, proxy or NAT dropped without closing would stay `Connected`. Once the socket has said
+  tunnel, proxy or NAT dropped without closing would stay `Connected` (`internal/socketProbes.ts`). Once the socket has said
   nothing for `probeAfter` (30 s; `false` turns it off), the connection reads `GET /api/prompt`, which
   gives the queue as the `status` message does, and every `probeAfter` while the silence lasts. It
   ends the socket, as Effect's `RpcClient` ends one whose pings go unanswered, and reconnects at
