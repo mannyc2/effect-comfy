@@ -376,6 +376,34 @@ layer(Env, { buildPerTest: true })("TemplateTools calls", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("attaches only the kinds of picture that model providers take", () =>
+    Effect.gen(function* () {
+      const file: ComfySchema.ImageRef = { filename: "drawing.svg", subfolder: "", type: "output" }
+      const drawing = { file, bytes: new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>') }
+      const comfy = FakeComfy.layerClientWith({
+        onPrompt: () =>
+          Effect.succeed(
+            FakeComfy.Outcome.cases.Succeed.make({
+              outputs: { "9": { images: [file, FakeComfy.outputImage] } },
+              files: [drawing]
+            })
+          )
+      })
+      // Fresh, or `Env`'s fake, built already, answers in its place.
+      const session = yield* McpTest.makeClient(TemplateTools.layer([draw]).pipe(Layer.provide(Layer.fresh(comfy))), {
+        protocols: [McpProtocol.v2025_11_25]
+      })
+      const { content } = yield* session.callTool({ name: "draw", arguments: { prompt: "a fox" } })
+      assert.deepStrictEqual(
+        Array.map(
+          Array.filter(content, (block) => block.type === "image"),
+          ({ mimeType }) => mimeType
+        ),
+        ["image/png"]
+      )
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("attaches saved output images as MCP ImageContent blocks alongside structuredContent by default", () =>
     Effect.gen(function* () {
       const session = yield* connect([draw], [])

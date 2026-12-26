@@ -50,6 +50,8 @@ export class ComfyUnreachable extends Schema.TaggedError<ComfyUnreachable, { rea
  * ComfyUI's API documents few of its error answers, so the body is kept as
  * sent rather than read into a shape, up to its first 4096 characters.
  * Through a `ComfyHost` there is no body: it could name ComfyUI's address.
+ * `retryAfterMs` is how long a host's rate limit asks a caller to wait, on a
+ * 429 that says so (since 0.0.12).
  *
  * @since 0.0.0
  * @category errors
@@ -57,7 +59,8 @@ export class ComfyUnreachable extends Schema.TaggedError<ComfyUnreachable, { rea
 export class ErrorStatus extends Schema.TaggedError<ErrorStatus, { readonly brand: unique symbol }>()("ErrorStatus", {
   status: Schema.Int,
   message: Schema.String,
-  body: Schema.optional(Schema.String)
+  body: Schema.optional(Schema.String),
+  retryAfterMs: Schema.optional(Schema.Int)
 }) {}
 
 /**

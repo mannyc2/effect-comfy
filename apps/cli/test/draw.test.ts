@@ -232,7 +232,9 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
       const file = yield* writeFiles({ "sampler.json": Samples.txt2imgEditor, "nodes.json": Samples.objectInfo })
       for (const args of [[file("sampler.json")], ["saved:sampler.json", "--object-info", file("nodes.json")]]) {
         yield* Ref.set(asked, Option.none())
-        yield* routed(["draw", ...args, "--out", file("a.svg"), "--backend", "gpu-1"])
+        yield* routed(["draw", ...args, "--out", file("a.svg"), "--backend", "gpu-1"]).pipe(
+          withConfig({ COMFY_HOST_URL: "ws://comfy.test/rpc" })
+        )
         assert.deepStrictEqual(yield* Ref.get(asked), Option.some("gpu-1"))
       }
     })

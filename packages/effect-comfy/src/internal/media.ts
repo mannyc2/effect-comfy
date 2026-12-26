@@ -53,5 +53,5 @@ export const mimeTypeOf = (bytes: Uint8Array, filename?: string): string =>
     () => "application/octet-stream"
   )
 
-/** Whether a MIME type is an image that MCP image content blocks can carry. */
+/** Whether a MIME type is an image; one `mimeTypeOf` read from the bytes alone is one that model providers take. */
 export const isImageMimeType = (mimeType: string): boolean => String.startsWith(mimeType, "image/")

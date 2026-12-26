@@ -173,7 +173,8 @@ const fetchOutputImages = Effect.fnUntraced(function* (
             if (data.length > MAX_TOOL_IMAGE_BYTES) {
               return Option.none()
             }
-            const mimeType = mimeTypeOf(data, ref.filename)
+            // By its bytes alone: model providers refuse an SVG, TIFF, BMP or AVIF.
+            const mimeType = mimeTypeOf(data)
             return isImageMimeType(mimeType)
               ? Option.some<AttachedImage>({ filename: ref.filename, mimeType, data })
               : Option.none()
@@ -308,9 +309,8 @@ export const layer = <RH = never>(
      * Headers sent with every call, the `DescribeTemplate` calls that build
      * the layer included. By default, the `authorization` header of the MCP
      * request, when it came over HTTP. A `ComfyHost` or `MultiHost` reads its
-     * token from the `ComfyClient`'s connection, not from these: a WebSocket
-     * without it is refused, and over HTTP a call without it in the request's
-     * own headers may send at most 64 KiB.
+     * token from the `ComfyClient`'s connection: give it to that client's
+     * layer, and it stands for every call in place of the agent's.
      */
     readonly headers?: Effect.Effect<Headers.Input, never, RH> | undefined
     /**

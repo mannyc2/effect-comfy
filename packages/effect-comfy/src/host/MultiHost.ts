@@ -26,14 +26,15 @@
  *
  * @since 0.0.3
  */
-import { Array, Effect, Layer, Match, Option, Predicate, type Redacted, Result, Schema } from "effect"
-import { Headers, HttpRouter, type HttpServerRequest, type HttpServerResponse } from "effect/http"
-import type { CircuitBreaker } from "effect/persistence"
+import { Array, Effect, Layer, Option, Predicate, type Redacted, Schema } from "effect"
+import { Headers, HttpRouter, type HttpServerRequest } from "effect/http"
 import { RpcGroup } from "effect/rpc"
 import type * as ComfyHost from "../ComfyHost.ts"
+import type { ComfyRequestError } from "../ComfyError.ts"
 import { SubscribeLogs } from "../ComfyRpcs.ts"
 import * as HostCommon from "../internal/host.ts"
 import { secureRandom } from "../internal/random.ts"
+import { adminTokenRefused } from "../internal/tokenAuth.ts"
 import type { ComfyBackends } from "../pool/ComfyBackends.ts"
 import { PooledRpcs } from "../pool/ComfyPool.ts"
 import { makeHandlers } from "../pool/internal/dispatch.ts"
@@ -41,6 +42,7 @@ import { isReadyBackend } from "../pool/internal/eligibility.ts"
 import { canFailoverRead, runEffectWithFailover } from "../pool/internal/failover.ts"
 import { type PoolDispatchConfig, resolvePoolRuntime } from "../pool/internal/runtime.ts"
 import { locateImage, withCallBackend, withGuardedBackend } from "../pool/internal/scatter.ts"
+import type { BackendRequired, NoAvailableBackend, UnknownBackend } from "../pool/PoolError.ts"
 import * as PoolRouting from "../pool/PoolRouting.ts"
 import { BackendId } from "../pool/PoolSchema.ts"
 import * as RpcGuards from "../RpcGuards.ts"
@@ -54,7 +56,7 @@ import { internalsOf } from "../pool/internal/backendInternals.ts"
  * `RpcGuards.RateLimit`, `RpcGuards.BearerToken`, and `RpcGuards.HideDefects`,
  * except `SubscribeLogs`, which `HostGuards.AdminBearerToken` guards in place
  * of `RpcGuards.BearerToken`: ComfyUI's log holds every prompt's text and the
- * server's paths, so with `cluster.adminToken` set only that token reads it.
+ * server's paths, so with `adminToken` set only that token reads it.
  *
  * Middleware wraps from innermost to outermost, so runtime execution order is:
  * `HideDefects` → `BearerToken` → `RateLimit` → `Routing` → handler.
@@ -110,13 +112,13 @@ export interface Options extends ComfyHost.Options, PoolDispatchConfig {
    *
    * - `true` or omitted (default): mounts both groups; admin RPCs accept the
    *   same bearer `token`.
-   * - `{ adminToken }`: mounts both groups and requires `adminToken` for
-   *   mutating admin procedures (`DrainBackend`, `UndrainBackend`,
-   *   `ResetCircuit`); `adminToken` is also accepted on `/rpc` read procedures
-   *   so a single admin credential can drive `ClusterControl` and `comfy backends`.
    * - `false`: serves only `MultiHostRpcs` on `/rpc`.
-   * - `{ enabled: false, adminToken }`: as `false`, with `SubscribeLogs` still
-   *   kept to `adminToken` (since 0.0.4).
+   * - `{ enabled, adminToken }`: `true` or `false`, with the `adminToken` that
+   *   the option of that name, read first, gives too (since 0.0.12).
+   *
+   * With an admin token, only it opens the mutating procedures (`DrainBackend`,
+   * `UndrainBackend`, `ResetCircuit`). It opens the others too, so a single
+   * admin credential can drive `ClusterControl` and `comfy backends`.
    */
   readonly cluster?:
     | boolean
@@ -140,43 +142,18 @@ const BackendImagePathParams = Schema.Struct({
 })
 const decodeBackendId = Schema.decodeUnknownOption(BackendId)
 
-const adminBearerTokenLayer = (
-  verify: (headers: Headers.Headers) => Effect.Effect<boolean>
-): Layer.Layer<HostGuards.AdminBearerToken> =>
-  Layer.succeed(
-    HostGuards.AdminBearerToken,
-    HostGuards.AdminBearerToken.of((effect, { headers }) =>
-      Effect.flatMap(verify(headers), (ok) =>
-        ok ? effect : Effect.fail(new RpcGuards.Unauthorized({ message: "missing or wrong admin bearer token" }))
-      )
-    )
-  )
-
-const mapPoolImageError = (error: { readonly _tag: "UnknownBackend" | "NoAvailableBackend" | "BackendRequired" }) =>
-  Match.valueTags(error, {
+// A pool's own errors, as the responses of an image's route.
+const respondPoolErrors = (
+  image: Effect.Effect<Uint8Array, ComfyRequestError | UnknownBackend | BackendRequired | NoAvailableBackend>
+) =>
+  Effect.catchTags(image, {
     BackendRequired: () =>
-      HostCommon.textError("Several backends have a file of this name: say which with ?backend=", "BadRequest"),
-    UnknownBackend: () => HostCommon.textError("Not found", "NotFound"),
-    NoAvailableBackend: () => HostCommon.textError("Service unavailable", "ServiceUnavailable")
+      Effect.fail(
+        HostCommon.textError("Several backends have a file of this name: say which with ?backend=", "BadRequest")
+      ),
+    UnknownBackend: () => Effect.fail(HostCommon.textError("Not found", "NotFound")),
+    NoAvailableBackend: () => Effect.fail(HostCommon.textError("Service unavailable", "ServiceUnavailable"))
   })
-
-const serveBackendImage = (
-  backends: ComfyBackends["Service"],
-  breaker: Option.Option<CircuitBreaker.CircuitBreaker>,
-  backendId: BackendId,
-  request: HttpServerRequest.HttpServerRequest,
-  filename: string
-): Effect.Effect<HttpServerResponse.HttpServerResponse> => {
-  const ref = HostCommon.parseImageRef(request, filename)
-  if (Result.isFailure(ref)) {
-    return Effect.succeed(ref.failure)
-  }
-  return HostCommon.respondImage(
-    withGuardedBackend(backends, breaker, backendId, (handle) => handle.procedures.GetImage(ref.success)),
-    ref.success.filename,
-    (error) => mapPoolImageError(error)
-  )
-}
 
 /**
  * Adds the multi-backend `/rpc` route (including `ClusterRpcs` and
@@ -202,9 +179,9 @@ const serveBackendImage = (
  * such as an app's own for its other calls, is ignored. Dies with
  * `ComfyConnection.InvalidOption` when `userdataBackend` names an unregistered
  * backend id, or `allowedOrigins`, `cookieName` or `maxBodySize` is invalid,
- * and with `IllegalArgumentError` when `token` (or `cluster.adminToken`) is.
+ * and with `IllegalArgumentError` when `token` or `adminToken` is.
  *
- * `cluster.adminToken` is accepted wherever `token` is: `/rpc`, the pinned
+ * `adminToken` is accepted wherever `token` is: `/rpc`, the pinned
  * routes, `/images`, `/previews` and `POST sessionPath`, as a bearer token
  * or as the session cookie its login sets. Set, it is the only token that
  * opens `SubscribeLogs` and the mutating cluster procedures, on `/rpc` and
@@ -216,10 +193,10 @@ const serveBackendImage = (
 export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.HttpRouter | ComfyBackends> =>
   Layer.unwrap(
     Effect.gen(function* () {
-      const cluster = Predicate.isObject(options.cluster) ? options.cluster : undefined
-      const clusterEnabled = options.cluster !== false && cluster?.enabled !== false
-      const adminToken = cluster?.adminToken
-      const setup = yield* HostCommon.prepareHostSetup(options, adminToken)
+      const clusterEnabled = Predicate.isObject(options.cluster)
+        ? options.cluster.enabled !== false
+        : options.cluster !== false
+      const setup = yield* HostCommon.prepareHostSetup(options)
       const runtime = yield* resolvePoolRuntime(options)
       const { backends, breaker, directory, hooks, router, storage, userdataBackend } = runtime
 
@@ -232,7 +209,10 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
       })
       const handlersLayer = MultiHostRpcs.toLayer(MultiHostRpcs.of(handlers)).pipe(Layer.provide(setup.handlerSafety))
 
-      const adminBearerToken = adminBearerTokenLayer(setup.checkAdminRpc)
+      const adminBearerToken = Layer.succeed(
+        HostGuards.AdminBearerToken,
+        HostGuards.AdminBearerToken.of(HostCommon.tokenGuard(setup.checkAdminRpc, adminTokenRefused))
+      )
       const baseRpcLayers = Layer.mergeAll(
         handlersLayer,
         PoolRouting.layerRouting({ hasBackend: (id) => backends.has(id) }),
@@ -256,6 +236,22 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
             )
         : setup.rpc(MultiHostRpcs, options.path ?? "/rpc").pipe(Layer.provide(baseRpcLayers))
 
+      const respondBackendImage = Effect.fnUntraced(function* (
+        request: HttpServerRequest.HttpServerRequest,
+        backend: string,
+        filename: string
+      ) {
+        const id = decodeBackendId(backend)
+        if (Option.isNone(id) || !(yield* backends.has(id.value))) {
+          return HostCommon.textError("Not found", "NotFound")
+        }
+        return yield* setup.respondImage(request, filename, (ref) =>
+          withGuardedBackend(backends, breaker, id.value, (handle) => handle.procedures.GetImage(ref)).pipe(
+            respondPoolErrors
+          )
+        )
+      })
+
       const images = HttpRouter.add(
         "GET",
         HostCommon.routePrefix(options.imagesPath ?? "/images", ":filename"),
@@ -269,18 +265,10 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
               Headers.get(request.headers, PoolRouting.backendHeader)
             )
             if (Option.isSome(explicitRaw)) {
-              const decoded = decodeBackendId(explicitRaw.value)
-              if (Option.isNone(decoded) || !(yield* backends.has(decoded.value))) {
-                return HostCommon.textError("Not found", "NotFound")
-              }
-              return yield* serveBackendImage(backends, breaker, decoded.value, request, parsed.value.filename)
+              return yield* respondBackendImage(request, explicitRaw.value, parsed.value.filename)
             }
-            const ref = HostCommon.parseImageRef(request, parsed.value.filename)
-            if (Result.isFailure(ref)) {
-              return ref.failure
-            }
-            const fetchBytes =
-              storage === "shared"
+            return yield* setup.respondImage(request, parsed.value.filename, (ref) =>
+              (storage === "shared"
                 ? Effect.gen(function* () {
                     const candidates = yield* router.route(
                       { procedure: "GetImage", kind: "read" },
@@ -293,12 +281,12 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
                       circuitKeyFor: (id) => internalsOf(backends).circuitKeyFor(id),
                       shouldFailover: (error) => canFailoverRead(error),
                       hooks,
-                      run: (id) => withCallBackend(backends, id, (handle) => handle.procedures.GetImage(ref.success))
+                      run: (id) => withCallBackend(backends, id, (handle) => handle.procedures.GetImage(ref))
                     })
                   })
-                : locateImage(backends, directory, ref.success, breaker)
-
-            return yield* HostCommon.respondImage(fetchBytes, ref.success.filename, (error) => mapPoolImageError(error))
+                : locateImage(backends, directory, ref, breaker)
+              ).pipe(respondPoolErrors)
+            )
           })
         )
       )
@@ -358,11 +346,7 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
             if (Option.isNone(parsed)) {
               return HostCommon.textError("Missing backend or filename", "BadRequest")
             }
-            const decoded = decodeBackendId(parsed.value.backend)
-            if (Option.isNone(decoded) || !(yield* backends.has(decoded.value))) {
-              return HostCommon.textError("Not found", "NotFound")
-            }
-            return yield* serveBackendImage(backends, breaker, decoded.value, request, parsed.value.filename)
+            return yield* respondBackendImage(request, parsed.value.backend, parsed.value.filename)
           })
         )
       )

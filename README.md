@@ -54,6 +54,9 @@ COMFY_HOST_TOKEN=... bun run comfy serve         # RPC host on ws://127.0.0.1:81
 `COMFYUI_URL` (default `http://127.0.0.1:8188`) picks the ComfyUI server, and `COMFYUI_USER` the
 user whose saved workflows to read on a server started with `--multi-user`. With `COMFY_HOST_URL` and
 `COMFY_HOST_TOKEN` set, every command except `serve` goes through a `comfy serve` host instead.
+`--backend`, `--tags`, `--affinity` and `COMFY_BACKEND` pick one of the ComfyUIs behind such a host, so a
+command that has one of them without `COMFY_HOST_URL` stops. With `COMFY_HOST_ADMIN_TOKEN` set as well,
+`comfy serve` gives ComfyUI's log, which holds everyone's prompts, only to that token.
 `serve` needs `COMFY_HOST_TOKEN` too (for example `export COMFY_HOST_TOKEN=$(openssl rand -base64 32)`),
 and never prints it. It listens on 127.0.0.1 and bounds each WebSocket message to 32 MiB by default
 (`--max-payload` or `COMFY_HOST_MAX_PAYLOAD`, in bytes, at least 1); with `--listen 0.0.0.0` other

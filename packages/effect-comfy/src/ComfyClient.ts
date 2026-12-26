@@ -45,13 +45,13 @@ import * as ComfyConnection from "./ComfyConnection.ts"
 import * as ComfyHandlers from "./ComfyHandlers.ts"
 import { HostRpcs } from "./ComfyHost.ts"
 import { ComfyRpcs } from "./ComfyRpcs.ts"
-import { errorStatus } from "./internal/http.ts"
 import { type CallError, type Client, type Handlers, replacing } from "./internal/erasedRpc.ts"
 import * as IfRunning from "./internal/ifRunning.ts"
 import * as InProcess from "./internal/inProcess.ts"
 import {
   httpProtocolLayer,
   mapFlatClientErrors,
+  mapGuardError,
   mapRpcClientError,
   socketProtocolLayer
 } from "./internal/remoteClient.ts"
@@ -235,7 +235,9 @@ export interface RemoteOptions {
   readonly token?: Redacted.Redacted | undefined
   /**
    * Extra HTTP headers sent on the WebSocket upgrade handshake (e.g. reverse
-   * proxy headers or cookies in Node/Bun). Omit in browsers.
+   * proxy headers or cookies in Node/Bun). Omit in browsers. Those that say
+   * where a call goes (`x-comfy-backend`, `x-comfy-tags`, `x-comfy-affinity`)
+   * are sent with each call instead, and stand for a call that sets none.
    *
    * @since 0.0.3
    */
@@ -261,7 +263,7 @@ export interface RemoteHttpOptions {
   readonly url: string
   /** Optional bearer token sent as `authorization: Bearer <token>`. */
   readonly token?: Redacted.Redacted | undefined
-  /** Extra HTTP headers sent on every RPC request. */
+  /** Extra HTTP headers sent on every RPC request, or with each call, as `RemoteOptions.headers` says. */
   readonly headers?: Headers.Input | undefined
   /**
    * RPC serialization layer matching the host's `ComfyHost.Options.serialization`.
@@ -274,18 +276,14 @@ type Declared = CallError<RpcGroup.Rpcs<typeof ComfyRpcs>>
 
 type HostError = Declared | Unauthorized | RateLimited | RpcClientError.RpcClientError
 
-const isUnauthorized = Schema.is(Unauthorized)
-const isRateLimited = Schema.is(RateLimited)
+const isGuardError = Schema.is(Schema.Union([Unauthorized, RateLimited]))
 const isRpcClientError = Schema.is(RpcClientError.RpcClientError)
 
 // What only a host fails with, as the `ComfyRequestError` every procedure
 // declares. A protocol defect is a bug on one side or the other.
 const fromHost = (error: HostError): Effect.Effect<never, Declared> => {
-  if (isUnauthorized(error)) {
-    return Effect.fail(errorStatus(401, "The ComfyUI host refused the token"))
-  }
-  if (isRateLimited(error)) {
-    return Effect.fail(errorStatus(429, error.message))
+  if (isGuardError(error)) {
+    return Effect.fail(mapGuardError(error))
   }
   if (isRpcClientError(error)) {
     return mapRpcClientError(error)
@@ -303,7 +301,8 @@ const fromHost = (error: HostError): Effect.Effect<never, Declared> => {
  * `ComfyHost` or `MultiHost` token: a host refuses a WebSocket whose upgrade
  * request lacks it, and over HTTP reads at most 64 KiB of a request that lacks
  * it in its own headers, so give it as `token` (or in `headers`) to
- * `layerRemote` or `layerRemoteHttp`.
+ * `layerRemote` or `layerRemoteHttp`. A client that has it there sends no
+ * other `authorization` with its calls.
  *
  * **Example** (Attaching a custom RPC header to an effect)
  *

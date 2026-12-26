@@ -3,28 +3,14 @@
  * derived from `ClusterRpcs.HostClusterRpcs` and
  * `ClusterRpcs.HostClusterAdminRpcs` via `RpcCli`.
  */
-import { type Config, Context, Effect, Layer, Option, Schema } from "effect"
-import { CliError, Command } from "effect/cli"
+import { type Config, Context, Effect, Layer, Option, type Schema } from "effect"
+import { type CliError, Command } from "effect/cli"
 import type { RpcGroup } from "effect/rpc"
 import type { Socket } from "effect/socket"
 import { RpcCli } from "effect-comfy/cli"
 import { ClusterClient, ClusterRpcs } from "effect-comfy/host"
-import { clientToken, hostUrl } from "../internal/config.ts"
+import { clientToken, type MissingHostUrl, requiredHostUrl } from "../internal/config.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
-
-/** Message shown when `comfy backends` is called without `COMFY_HOST_URL`. */
-export const missingHostUrl =
-  "comfy backends: set COMFY_HOST_URL to the ws:// or wss:// URL of a multi-backend comfy serve host"
-
-/** `comfy backends` was called without `COMFY_HOST_URL`; it shows `missingHostUrl`. */
-export class MissingHostUrl extends Schema.TaggedError<MissingHostUrl, { readonly brand: unique symbol }>()(
-  "MissingHostUrl",
-  {}
-) {
-  override get [CliError.userMessage](): string {
-    return missingHostUrl
-  }
-}
 
 type ReadTag = RpcGroup.Rpcs<typeof ClusterRpcs.HostClusterRpcs>["_tag"]
 type AdminTag = RpcGroup.Rpcs<typeof ClusterRpcs.HostClusterAdminRpcs>["_tag"]
@@ -44,13 +30,10 @@ const adminCommands = ["DrainBackend", "UndrainBackend", "ResetCircuit"] as cons
 
 const buildControl = (preferAdmin: boolean) =>
   Effect.gen(function* () {
-    const host = yield* hostUrl
-    if (Option.isNone(host)) {
-      return yield* new MissingHostUrl()
-    }
+    const host = yield* requiredHostUrl("comfy backends")
     const chosen = yield* clientToken({ preferAdmin })
     const context = yield* Layer.build(
-      ClusterClient.layerControlRemote({ url: host.value.href, token: Option.getOrUndefined(chosen) })
+      ClusterClient.layerControlRemote({ url: host.href, token: Option.getOrUndefined(chosen) })
     )
     return Context.get(context, ClusterClient.ClusterControl)
   })

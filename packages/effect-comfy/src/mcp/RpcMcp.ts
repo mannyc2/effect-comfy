@@ -33,7 +33,8 @@
  *   HTTP), so the agent's token reaches the server's RPC middleware; pass
  *   `headers` to choose them yourself. A `ComfyHost` or `MultiHost` checks its
  *   token on the client's connection before any call, so give the host's token
- *   to the client's layer.
+ *   to the client's layer: it then stands for every call, and the agent's is
+ *   not sent there.
  * - A streaming procedure is run to the end. Each element is sent as an MCP
  *   progress notification (when the caller asked for progress) whose message
  *   is the element as JSON, but for an element that holds bytes, such as a

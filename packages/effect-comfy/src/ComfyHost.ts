@@ -9,6 +9,8 @@
  * call it happened in. An `ErrorStatus` reaches the caller without ComfyUI's
  * `body`, which can name ComfyUI's address, and validation `nodeErrors` reach
  * the caller without Python `traceback` entries, which carry server paths.
+ * A call for a named backend (`PoolRouting.withBackend`) fails with a 404: it is
+ * for one of several ComfyUIs, and this host has one.
  * Over the WebSocket the header is read from the upgrade request, so a client
  * sends it once, on connect, and an upgrade without it is answered with 401
  * and never opened: a token sent only in a call's own headers does not open
@@ -21,7 +23,9 @@
  * without putting tokens in URLs):
  *
  * - `GET /images/:filename?subfolder=&type=&channel=` proxies ComfyUI's
- *   `/view` (`channel`: `rgb` or `a`, the alpha channel alone).
+ *   `/view` (`channel`: `rgb` or `a`, the alpha channel alone). ComfyUI gives
+ *   the names of old files to new ones, so a browser asks each time it shows
+ *   one, and gets 304 when it has the file already.
  * - `GET /previews/:promptId` serves the latest live preview image seen for a
  *   prompt running through this host.
  *
@@ -73,18 +77,36 @@
  *
  * @since 0.0.0
  */
-import { type ByteSize, Effect, Layer, Option, type Redacted, Result } from "effect"
+import { type ByteSize, Effect, Layer, Option, type Redacted } from "effect"
 import { Headers, HttpRouter, HttpServerResponse } from "effect/http"
-import type { RpcSerialization } from "effect/rpc"
+import { RpcMiddleware, type RpcSerialization } from "effect/rpc"
 import * as ComfyConnection from "./ComfyConnection.ts"
+import { ComfyRequestError } from "./ComfyError.ts"
 import * as ComfyHandlers from "./ComfyHandlers.ts"
 import { ComfyRpcs } from "./ComfyRpcs.ts"
+import * as CallHeaders from "./internal/callHeaders.ts"
 import * as Files from "./internal/files.ts"
 import * as HostCommon from "./internal/host.ts"
 import * as ComfyHttp from "./internal/http.ts"
+import { errorStatus } from "./internal/http.ts"
 import * as IfRunning from "./internal/ifRunning.ts"
 import * as Previews from "./internal/previews.ts"
 import * as RpcGuards from "./RpcGuards.ts"
+
+// A call for a named backend (`PoolRouting.withBackend`, `comfy --backend`) is
+// for one of several ComfyUIs, and must not reach the only one here instead:
+// it may empty a queue.
+class OneComfyUI extends RpcMiddleware.Service<OneComfyUI>()("effect-comfy/ComfyHost/OneComfyUI", {
+  error: ComfyRequestError
+}) {}
+
+const layerOneComfyUI = Layer.succeed(OneComfyUI, (call, { headers }) =>
+  Option.match(Headers.get(headers, CallHeaders.backend), {
+    onNone: () => call,
+    onSome: (id) =>
+      Effect.fail(errorStatus(404, `Unknown ComfyUI backend "${id}": this host serves a single ComfyUI, unnamed`))
+  })
+)
 
 /**
  * `ComfyRpcs` as the host serves it: behind optional `RpcGuards.RateLimit`,
@@ -101,6 +123,14 @@ import * as RpcGuards from "./RpcGuards.ts"
 export class HostRpcs extends ComfyRpcs.middleware(RpcGuards.RateLimit)
   .middleware(RpcGuards.BearerToken)
   .middleware(RpcGuards.HideDefects) {}
+
+// `HostRpcs` as the layer answers it: past the same guards, by what a call's
+// headers ask for, which its clients have no part in.
+const ServedRpcs = ComfyRpcs.middleware(OneComfyUI)
+  .middleware(IfRunning.HonorIfRunning)
+  .middleware(RpcGuards.RateLimit)
+  .middleware(RpcGuards.BearerToken)
+  .middleware(RpcGuards.HideDefects)
 
 /**
  * Default name of the session cookie (`cookieName`).
@@ -121,6 +151,15 @@ export interface Options {
    * contains an ASCII control character.
    */
   readonly token: Redacted.Redacted
+  /**
+   * A second token, accepted wherever `token` is, that alone opens
+   * `SubscribeLogs`: ComfyUI's log holds every prompt's text and the server's
+   * paths. Without it, `token` opens that too. The layer dies on one that
+   * `token` could not be either.
+   *
+   * @since 0.0.12
+   */
+  readonly adminToken?: Redacted.Redacted | undefined
   /** Where the WebSocket is served. Defaults to `/rpc`. */
   readonly path?: HttpRouter.PathInput | undefined
   /**
@@ -237,7 +276,8 @@ export interface Options {
  * Reads optional `RpcGuards.RateLimit` from context via `Effect.serviceOption`
  * (defaulting to no rate limiting when omitted). Dies with
  * `ComfyConnection.InvalidOption` when `allowedOrigins`, `cookieName` or
- * `maxBodySize` is invalid, and with `IllegalArgumentError` when `token` is.
+ * `maxBodySize` is invalid, and with `IllegalArgumentError` when `token` or
+ * `adminToken` is.
  *
  * @since 0.0.0
  * @category layers
@@ -253,10 +293,11 @@ export const layer = (
       const previews = yield* Previews.PreviewStore
 
       const rpc = setup
-        .rpc(HostRpcs.middleware(IfRunning.HonorIfRunning), options.path ?? "/rpc")
+        .rpc(ServedRpcs, options.path ?? "/rpc")
         .pipe(
           Layer.provide([
             ComfyHandlers.layer.pipe(Layer.provide(setup.handlerSafety)),
+            layerOneComfyUI,
             IfRunning.layer,
             setup.rateLimit,
             RpcGuards.layerHideDefects,
@@ -274,11 +315,7 @@ export const layer = (
             if (Option.isNone(parsed)) {
               return HostCommon.textError("Missing filename", "BadRequest")
             }
-            const ref = HostCommon.parseImageRef(request, parsed.value.filename)
-            if (Result.isFailure(ref)) {
-              return ref.failure
-            }
-            return yield* HostCommon.respondImage(files.image(ref.success), ref.success.filename)
+            return yield* setup.respondImage(request, parsed.value.filename, (ref) => files.image(ref))
           })
         )
       )
@@ -301,9 +338,10 @@ export const layer = (
  * It is the check `/images` makes: the token as `authorization: Bearer <token>`,
  * or the session cookie, which `cookieAuth` does not change. A route runs only
  * for a caller that passes; any other gets `refused`, which defaults to a plain
- * 401 and can be a page that logs in with `POST sessionPath`. An answer without
- * a `cache-control` of its own gets `no-store`, so that no cache on the way
- * hands one caller's page to the next.
+ * 401 and can be a page that logs in with `POST sessionPath`. A host's admin
+ * token (`adminToken`, or a `MultiHost`'s `cluster.adminToken`) opens it as
+ * well. An answer without a `cache-control` of its own gets `no-store`, so that
+ * no cache on the way hands one caller's page to the next.
  *
  * ```ts
  * const options = { token, sessionPath: "/session", cookieAuth: true } as const
@@ -315,7 +353,10 @@ export const layer = (
  * @category layers
  */
 export const layerRequireLogin = (
-  options: Pick<Options, "token" | "cookieName">,
+  options: Pick<Options, "token" | "adminToken" | "cookieName"> & {
+    /** Where a `MultiHost` may have its admin token. */
+    readonly cluster?: boolean | { readonly adminToken?: Redacted.Redacted | undefined } | undefined
+  },
   refused?: HttpServerResponse.HttpServerResponse
 ): Layer.Layer<never> =>
   HttpRouter.middleware(
