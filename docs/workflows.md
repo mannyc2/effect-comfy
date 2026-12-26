@@ -86,6 +86,7 @@ An input spec is `[TYPE]` or `[TYPE, options]`:
 | `MODEL`, `IMAGE`, `CLIP`, ...        | a link from another node's output of that type                                      |
 | `IMAGE,MASK`                         | a link from either type                                                             |
 | `*`                                  | a link from any type                                                                |
+| `ARRAY`, `BOUNDING_BOXES`, `COLORS`  | a link, or a list in its place, which ComfyUI hands to the node unchecked           |
 | `COMFY_MATCHTYPE_V3`                 | a link of the types `template.allowed_types` lists; its outputs are `*`             |
 | `COMFY_DYNAMICCOMBO_V3`              | `options`: each a `key` and the `inputs` it adds, named `combo.input`               |
 | `COMFY_DYNAMICGROUP_V3`              | `template`: the fields of each row, named `group.0.field`; `min` and `max` rows     |
@@ -248,8 +249,9 @@ export interface NodeSpec {
   refuses),
   `Float` becomes `Schema.Finite` with range checks, `Combo` becomes `Schema.Literals(options)`
   (with `multiselect`, one of them or a list, decoded as the `{ "__value__": [...] }` a prompt holds;
-  with `unlisted: "any"`, any text or number), and a DynamicCombo takes one of its keys. A `Link`, a DynamicGroup, an Autogrow, another dynamic
-  input and `Opaque` take no value, so it gives none.
+  with `unlisted: "any"`, any text or number), and a DynamicCombo takes one of its keys. An `ARRAY`,
+  `BOUNDING_BOXES` or `COLORS` link takes a list, decoded that way too ("Lists" below). Any other
+  `Link`, a DynamicGroup, an Autogrow, another dynamic input and `Opaque` take no value, so it gives none.
   `Schema.toJsonSchemaDocument` then gives the JSON Schema that MCP and the CLI need.
 - `unlisted` and `files` are what ComfyUI's own classes do that their definitions do not say, from
   one table in `NodeSpec.ts` by class and input (`unsaid`). `CustomCombo`'s `choice`, the `device` of
@@ -345,7 +347,9 @@ node to go by, every node is checked. The problems are:
   the editor gives some classes itself: the 3D view of `Preview3D` and `SaveGLB`, and a
   CustomCombo's `index` and `option1`, `option2`, ... (`src/internal/editorInputs.ts`, which the
   converter reads too). None of these can be set. A CustomCombo's `choice` is not settable
-  either: the editor works its `index` out from it when it queues;
+  either: the editor works its `index` out from it when it queues. Nor are two inputs that a class
+  does declare, for the editor to keep something in: the `last_incoming` of `CreateBoundingBoxes` and
+  the `branch_names` of `BranchNode`;
 - no output node (ComfyUI's `prompt_no_outputs`), once every entry is a node of a known class:
   until then, the one that isn't may be the output node;
 - a settings entry that names no input, an ambiguous title, or a linked input, or a default that
@@ -354,13 +358,15 @@ node to go by, every node is checked. The problems are:
   server; an image that the server can still have, in a folder under the input folder or marked
   `[output]`, passes, as in `ComfyPreflight`), or a DynamicCombo key that none of its options has (ComfyUI would then check none of
   the option's inputs, and the node would fail when it runs);
-- a list that is no link (ComfyUI reads every list among a node's inputs as `[node id, output]`), a
-  link to a node the workflow doesn't have or to an output its class doesn't have, or nodes that
-  feed each other in a loop;
+- a list that is no link (ComfyUI reads every list among a node's inputs as `[node id, output]`), or
+  a list value that reads as one ("Lists" below), a link to a node the workflow doesn't have or to an
+  output its class doesn't have, or nodes that feed each other in a loop;
 - a required link left out, when every output node misses one, on itself or on a node it reads
   from. ComfyUI runs each output node that misses none and reports the others when the workflow
   is queued. A widget only the editor fills, such as a 3D viewer's state, reads as a link too, so
   a workflow converted from a saved one lacks it; export such a workflow from the editor instead.
+  One that takes a list too, such as an `ARRAY`, is a value to set. A run that sets none misses it by
+  the same rule, so a parameter that another output node runs without is not `required`.
 
 Whether a link's output has the type its input takes is not checked.
 
@@ -381,8 +387,12 @@ value (the default) and its `InputSpec`, from which `NodeSpec.valueSchema` gives
 must pass. The inputs a DynamicCombo's option adds are parameters like any other, named under it
 (ResizeImageMaskNode's `resize_type.width`), at any depth (SaveVideo's
 `format.codec.encoding.crf`); a DynamicCombo itself is not, since its option decides which inputs
-the node has. Outputs are the workflow's output nodes, with id and title, every one of them, even
-one that misses a required link while another does not. `Template.describe` drops
+the node has. A link that takes a list too is one while no node is linked to it: the `bboxes` of
+`CreateBoundingBoxes`, say, for what goes where (an empty list, or the one that node last got, leaves the
+boxes drawn on its canvas as they are). Such a list is `required` only when no output node can run without
+it, since ComfyUI runs those that have what they need. Outputs are the workflow's output nodes, with id and
+title, every one of them, even one that misses a required link while another does not. `missing` lists the
+required links, lists and DynamicCombos that the workflow leaves out. `Template.describe` drops it and
 the workflow, which the caller already has, and is what `DescribeTemplate` returns.
 
 ### Setting values and running
@@ -392,7 +402,8 @@ returns a new workflow; a bad value is a `TemplateInvalid` with `BadValue`, or `
 a value missing from a choice list, before anything is queued. A
 required value that neither the workflow nor `params` gives is a `MissingValue` there. The `outputs`
 option names the output nodes the run will ask for; a value is then missed only on the nodes those
-read from.
+read from. A list in a link's place is a `MissingValue`, and a link or a DynamicCombo a `MissingInput`,
+only when none of those output nodes can run.
 
 A name that matches nothing (`UnknownName`, `UnknownOutput`) carries `closest`, the nearest names,
 and its text asks "Did you mean ...?". Each input or output node is offered once, by the nearest of
@@ -437,6 +448,8 @@ Three inputs need more than a value:
   the save. ComfyUI checks only those, and `RunTemplate` passes `outputs` to `Template.make` too
   (`MakeOptions.outputs`), so an unknown output, an empty list (`NoOutputNode`), or a run whose
   every named output node misses a required input fails before any file is uploaded or queued.
+  `DescribeTemplate` takes them too (`comfy run --only` passes them), so a caller can describe a
+  workflow whose other outputs need a model this server lacks.
 
 The procedures, beside `Run` in `ComfyRpcs`:
 
@@ -445,7 +458,8 @@ export const DescribeTemplate = Rpc.make("DescribeTemplate", {
   payload: {
     source: TemplateSource,
     settings: Schema.optional(TemplateSettings),
-    uploading: Schema.optional(Schema.Array(Schema.String)) // inputs a file will be uploaded for
+    uploading: Schema.optional(Schema.Array(Schema.String)), // inputs a file will be uploaded for
+    outputs: Schema.optional(Schema.Array(Schema.String)) // output nodes a run will ask for
   },
   success: Template.Description, // parameters and outputs
   error: Schema.Union([TemplateInvalid, ConversionFailed, WorkflowNotFound, ComfyRequestError])
@@ -487,7 +501,8 @@ It also sends what the editor sends beside a prompt: the workflow itself, as
 - A workflow that cannot hold the values is left out as well, since a file that opens with other values
   than it was made with misleads. The run goes on, and says so in the log at debug level. It happens
   when one saved value feeds two inputs that ran with different ones: with `randomizeSeeds`, which the
-  template tools of `comfy mcp` always use, two samplers that share one seed each get their own.
+  template tools of `comfy mcp` always use, two samplers that share one seed each get their own. It also
+  happens when a run gives a list to an input that is only a socket in the editor, such as that `bboxes`.
 - It is made only when the prompt is queued, after the uploads, so a retry that finds its prompt
   does neither again.
 
@@ -536,7 +551,8 @@ and checks once more before it fails.
   only (`7`, `-3`, `7.5`, `.5`, `1e-4`), the text `Schema.isStringFinite` takes, as an `RpcCli`
   number flag reads it: `0x10`, `1_000`, `5.` and text with spaces around it stay text, and fail
   with `Expected a decimal number, got "0x10"`; `1e999` fails with `Expected a finite number`.
-  JSON-parsing every value would turn the prompt `007` into `7`. A `.png` file is read by
+  JSON-parsing every value would turn the prompt `007` into `7`. Only an input that takes a list and no
+  choices reads JSON (`--set 'Palette.color_palette=["#F4A261"]'`). A `.png` file is read by
   `PngMetadata.workflow`, from its `prompt` chunk.
 
   `--out dir` is made, parents too, before the prompt is queued. When the prompt succeeds, every
@@ -563,7 +579,8 @@ and checks once more before it fails.
   the call leaves out are drawn anew, as the editor does after each run. The tools are passed to
   `McpServer.layerStdio` as `registrations`, so they are listed before the first request;
   registering later would race the client's first `tools/list`. Like `RpcMcp`'s streaming tools, a
-  template tool returns `{ count, last }`, so the agent gets `Succeeded` and its outputs.
+  template tool returns `{ count, last }`, so the agent gets `Succeeded` and its outputs, and with them
+  `nodeErrors` when ComfyUI left an output node out.
 - **Effect UI console:** the Run page in `docs/effect-ui-plan.md` builds its form from
   `DescribeTemplate`'s parameters instead of mapping `/object_info` in app code.
 
@@ -690,7 +707,9 @@ const { workflow, ids } = Graph.compile({
   can be passed directly; a node with several is not itself an output. A value input takes an output of
   its type too, or, as ComfyUI declares some, of others: `links: ["FLOAT", "INT"]`. An output of several
   types (`MESHY_TASK_ID,STRING`) goes into any input as far as the types tell, and `Graph.validate`
-  checks it.
+  checks it. An `ARRAY` input takes a list as well, of any JSON, since each node reads another ("What goes
+  where in a picture" below). A server's definitions don't tell it from an `IMAGE`, which only a node can
+  give, and ComfyUI checks neither (`src/internal/linkValues.ts`).
 - **Values are typed loosely and checked at run time.** `int` and `float` are `number` in the
   types; ranges are checked by the same schemas as templates when the workflow is run (or
   described) against the live server, and by `Graph.validate` and `ComfyPreflight` before it is
@@ -715,7 +734,8 @@ const { workflow, ids } = Graph.compile({
   (`Graph.widget("COLOR", { default: "#ffffff" })`) takes any JSON, or an output of its type. It is one
   the editor has a widget for (`src/internal/editorInputs.ts`), one the class says is not for linking
   (`socketless`), or one with a default. Where a widget holds no value (a comparison, a 3D view), the
-  default is what the editor sends for it.
+  default is what the editor sends for it. Two of these types hold lists, as the nodes that read them
+  show, and take only a list: `BOUNDING_BOXES`, of any JSON, and `COLORS`, of text.
 - **Defaults.** An input with a default can be left out or given as `undefined`; `Graph`
   sends the default, as the editor would. A default that may be `undefined`
   (`Graph.int({ default: seed })` with a `seed` read from somewhere) is none, in the types too, so
@@ -724,7 +744,13 @@ const { workflow, ids } = Graph.compile({
   none: the server refuses a value not in the list, so the input must be given. A value shown as a
   socket (`forceInput`) has no default.
 - **Lists.** A list value (a palette, bounding boxes, a multiselect) is sent as
-  `{ "__value__": [...] }`, as the editor sends it: ComfyUI reads a bare list as a link. A MultiCombo
+  `{ "__value__": [...] }`, as the editor sends it: ComfyUI reads a bare list as a link. One list cannot be
+  sent at all, that of one text and one number, such as `["cat", 2]`. ComfyUI unwraps a list when it checks
+  the prompt, looks for links again when it runs it, and takes this one for output 2 of node `cat`. That
+  output replaces the list without a word, and without such a node ComfyUI's worker ends, and every prompt
+  fails until it is restarted (0.48.0). So a node given one throws `Graph.ListReadsAsLink`, and templates,
+  `Graph.validate`, `ComfyPreflight`, `DryRun` and `comfy to-ts` refuse a workflow that has one. `Run` sends
+  a workflow as it is, so check one from elsewhere before. The number has to be sent as text. A MultiCombo
   (`Graph.combo(options, { multiselect: true })`, or `Graph.file({ multiselect: true })`) takes a list
   and no lone choice, which ComfyUI would hand to the node as text, and must be given: it has no default.
 - **Escape hatch.** `Graph.unchecked("Any Class", inputs, title)` makes a node without generated types
@@ -972,7 +998,8 @@ export const { workflow, ids } = Graph.compile({ saveImage })
 - **What it does not keep.** `_meta` keys other than the title, and the node ids. `Graph` always
   writes a title, so a node without one gets its class's display name.
 - **What it refuses.** A link to a node or output the workflow lacks, a list that is not a link
-  (ComfyUI reads every list as one) and nodes that read from each other in a loop:
+  (ComfyUI reads every list as one), a list value that ComfyUI takes for a link ("Lists" above), and
+  nodes that read from each other in a loop:
   `GraphCodegen.InvalidWorkflow` lists them all (`GraphCodegen.describeProblem` words each), and
   the command prints it as JSON and fails with `RpcCli.ProcedureFailed` (tag `to-ts`).
 
@@ -985,14 +1012,15 @@ of what `steps` takes (an integer from 1 to 10000, its default in the annotation
 titled with the class's display name. Decoding with `{ errors: "all" }` gives an issue per field,
 each with the input's path, for a form to show beside it. The schema says what the inputs say:
 
-| Input                                                   | Schema                                                                                                            |
-| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `int`, `float`                                          | a number, an integer for `int`, between `min` and `max` (each optional)                                           |
-| `string`, `boolean`                                     | a string, a boolean                                                                                               |
-| `combo`                                                 | one of its choices; a `Graph.file()` input (choices the server lists) any string                                  |
-| `widget`                                                | any JSON                                                                                                          |
-| `dynamicCombo`                                          | `{ [key]: values }` for one of its options, or the key alone when none of the values that option adds is required |
-| `link`, `autogrow`, `dynamicGroup`, `dynamic`, `opaque` | `Schema.Never`, with a message saying a link or code sets it; the struct leaves it out                            |
+| Input                                                            | Schema                                                                                                            |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `int`, `float`                                                   | a number, an integer for `int`, between `min` and `max` (each optional)                                           |
+| `string`, `boolean`                                              | a string, a boolean                                                                                               |
+| `combo`                                                          | one of its choices; a `Graph.file()` input (choices the server lists) any string                                  |
+| `dynamicCombo`                                                   | `{ [key]: values }` for one of its options, or the key alone when none of the values that option adds is required |
+| `link` or `widget` of type `ARRAY`, `BOUNDING_BOXES` or `COLORS` | a list, of strings for `COLORS` and otherwise of any JSON, but not one text and one number                        |
+| `widget` of any other type                                       | any JSON, but no list of one text and one number                                                                  |
+| `link`, `autogrow`, `dynamicGroup`, `dynamic`, `opaque`          | `Schema.Never`, with a message saying a link or code sets it; the struct leaves it out                            |
 
 An input that is optional, has a default, or may have one (its type is `number | undefined`), is an
 optional key. A default is an annotation
@@ -1001,9 +1029,36 @@ sends a missing value's default, as ComfyUI's editor does. A key the struct does
 dropped, not refused (Effect's default), so a form's own fields do not fail it. A decoded struct is
 what a call of the class takes for those inputs, links left to the caller, but for a DynamicCombo option
 that adds a required link: the schema takes its key alone, where the call wants the link too. An
-`opaque` input takes no value either, as no schema can tell what it would be. Numbers are checked as `NodeSpec.valueSchema` checks them (both use
+`opaque` input takes no value either, as no schema can tell what it would be. A language model that is to
+fill in an `ARRAY` has to be told more than that it is a list: give that field a schema of its own, such as
+`Schema.Array(PromptElement.PromptElement)` (below). Numbers are checked as `NodeSpec.valueSchema` checks them (both use
 `src/internal/numbers.ts`), but from the generated classes rather than the server's definitions,
 so it runs offline.
+
+### What goes where in a picture: `PromptElement`
+
+ComfyUI has a node for each model that can be told where things go (`Flux3LayoutPrompt`,
+`MOSSImageLayoutPrompt`, `BuildJsonPromptIdeogram`). All three read the same list, one entry for each
+thing and its box, and write it into the prompt the way their model was trained on. The nodes that run
+FLUX 3 on its maker's servers (`Flux3ImageNode`, `Flux31ImageNode`) read it too. So the library has the
+type of an entry, and nothing for each model.
+
+- **Why a schema.** ComfyUI checks no list. "Create Bounding Boxes", where the list comes from in the
+  editor, sorts swapped edges, keeps them on the picture, and writes colors in capitals and five at
+  most. `PromptElement` refuses what breaks these rules, and a box without a size. The keys have
+  descriptions, so that `LanguageModel.generateObject` or a `Tool` tells a model what to fill in, and they
+  come out in the order of Ideogram's guide, which its model was trained on.
+- **Why the inputs don't ask for it.** Their type is `ARRAY`, and other lists go there too:
+  `ConvertArrayToString` writes any list as text, `LayersFromBoundingBoxes` also takes boxes in pixels, and
+  to `Flux31ImageNode` a box without a size is a point. So any list of JSON compiles. Declare its items
+  with `type`: TypeScript takes no `interface` for JSON.
+- **In the editor** a layout node takes its boxes only from another node, so `EditorWorkflow.fromApi`
+  refuses one that has them itself. "Create Bounding Boxes" takes the same list as JSON text, from a
+  `PrimitiveStringMultiline`, and then the workflow opens. Once it has run, the boxes are on that node's
+  canvas, and one that somebody drags there is in the next run's prompt. Only Nodes 2.0 has the canvas
+  (all of it tried in ComfyUI 0.48.0).
+
+ComfyUI marks these nodes as experimental: when it changes the list, this type changes with it.
 
 ### Validating a workflow, offline and live
 
@@ -1035,7 +1090,8 @@ Both find:
 | `WrongKind`, `NotInteger`                      | a value not of its input's kind (`INT`, `FLOAT`, `STRING`, `BOOLEAN`, a combo)        |
 | `BelowMin`, `AboveMax`                         | a number past its bounds                                                              |
 | `UnknownChoice`                                | a value not among a combo's choices, with the nearest, or all when there are few      |
-| `MalformedLink`, `MissingSource`               | a list that is no `[node id, output]`, or a link to a node the workflow lacks         |
+| `MalformedLink`                                | a list that is no `[node id, output]`, or a list value that ComfyUI takes for one     |
+| `MissingSource`                                | a link to a node the workflow lacks                                                   |
 | `MissingOutput`, `TypeMismatch`                | a link to an output the class lacks, or of a type the input does not take             |
 | `Loop`                                         | nodes that feed each other                                                            |
 | `TooFewCopies`                                 | an Autogrow given fewer copies than the first `min` of a required template            |
@@ -1081,6 +1137,9 @@ or a value given to an input that takes links, not checked. They differ here:
 - **Stricter: kinds.** ComfyUI converts a value with Python's `int`, `float`, `str` or `bool`
   before its checks, so `"20"` passes as an `INT` and `2.5` becomes `2`. These take only a value
   of the input's kind.
+- **Stricter: what goes wrong as it runs.** ComfyUI queues a workflow with a list value that it then takes
+  for a link ("Lists" above), and one with a link to a node that is not there on an input that the class does
+  not declare, which ends its worker. These report both.
 - **Stricter: a DynamicCombo's key.** ComfyUI expands an option only when it finds its key, and
   otherwise checks none of its inputs and queues the node, which then fails when it runs (the
   recording's `source_stats: "nope"`). These report the key.

@@ -147,6 +147,21 @@ layer(Env, { buildPerTest: true })("DescribeTemplate", (test) => {
     })
   )
 
+  test.effect("checks only what the outputs asked for need, as a run of them does", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const source = inline({ ...upscale, "8": load("bird.png"), "9": save(["8", 0], "Elsewhere") })
+      assert.deepStrictEqual(yield* problemsOf(comfy("DescribeTemplate", { source })), [
+        "UnknownChoice 8.image (8.image): bird.png, of cat.png, dog.png"
+      ])
+      const { outputs } = yield* comfy("DescribeTemplate", { source, outputs: ["Big"] })
+      assert.deepStrictEqual(
+        Array.map(outputs, ({ nodeId }) => nodeId),
+        ["3", "4", "9"]
+      )
+    })
+  )
+
   test.effect("fails for a template the gallery does not have", () =>
     Effect.gen(function* () {
       const source = Gallery.make({ name: galleryName("nope") })
@@ -426,7 +441,25 @@ layer(Replacing, { buildPerTest: true })("A template with a class ComfyUI has re
 // Running a template
 // -----------------------------------------------------------------------------
 
-layer(Env, { buildPerTest: true })("RunTemplate", (test) => {
+// A ComfyUI with a class that takes a list in a link's place, beside an image.
+const Arranging = ComfyClient.layerFromConnection.pipe(
+  Layer.provideMerge(
+    fakeComfyNodeWith({
+      objectInfo: {
+        ...Samples.objectInfo,
+        Arrange: {
+          name: "Arrange",
+          input: { required: { image: ["IMAGE"], boxes: ["ARRAY", {}] } },
+          output: [],
+          output_node: true
+        }
+      }
+    })
+  )
+)
+const arranging = inline({ "1": load("cat.png", "Photo"), "2": node("Arrange", { image: ["1", 0] }, "Arrange") })
+
+layer(Arranging, { buildPerTest: true })("RunTemplate", (test) => {
   test.effect.each<
     readonly [
       what: string,
@@ -468,6 +501,16 @@ layer(Env, { buildPerTest: true })("RunTemplate", (test) => {
       "an uploaded file in place of one the server lacks",
       { source: inline({ ...upscale, "1": load("bird.png", "Photo") }), uploads: { "Photo.image": file("bird.png") } },
       { "1": { image: "bird.png" } },
+      undefined
+    ],
+    [
+      "a list in a link's place, with an upload too",
+      {
+        source: arranging,
+        params: { "Arrange.boxes": [{ desc: "a cat" }] },
+        uploads: { "Photo.image": file("new.png") }
+      },
+      { "1": { image: "new.png" }, "2": { boxes: { __value__: [{ desc: "a cat" }] } } },
       undefined
     ],
     [
@@ -526,6 +569,7 @@ layer(Env, { buildPerTest: true })("RunTemplate", (test) => {
       { source: inline(unfinished), outputs: ["Big"], uploads: uploading },
       ["MissingInput 2.image"]
     ],
+    ["only an output that misses a list", { source: arranging, uploads: uploading }, ["MissingValue 2.boxes"]],
     ["no output", { source: inline(upscale), outputs: [], uploads: uploading }, ["NoOutputNode"]],
     [
       "an output that is none",

@@ -352,6 +352,23 @@ over `NodeSpec`s in your own code.
 out), with each input's bounds, choices and default, and `Graph.toSchema(Nodes.KSampler.inputs.steps)`
 one input's: for a form, command line flags or an HTTP API whose decoded values a call of the class takes.
 
+FLUX 3, MOSS-Image and Ideogram 4 can be told what goes where in a picture. ComfyUI has a layout node
+for each, and all three take the same list, of `PromptElement`s:
+
+```ts
+import { PromptElement } from "effect-comfy/workflow"
+
+const elements: ReadonlyArray<PromptElement.PromptElement> = [
+  // Top, left, bottom and right, in thousandths of the picture.
+  { type: "obj", bbox: [150, 100, 900, 450], desc: "a white lighthouse" },
+  { type: "text", bbox: [50, 500, 200, 950], text: "OPEN DAY", desc: "hand-painted capitals" }
+]
+const text = Nodes.Flux3LayoutPrompt({ prompt: "a poster at dusk", element: elements })
+```
+
+`PromptElement.PromptElement` is also a `Schema`. It refuses a box that is upside down or off the picture, which
+ComfyUI doesn't, and it tells a language model how to fill in the list (`LanguageModel.generateObject`).
+
 `comfy to-ts workflow.json` goes the other way: it writes a workflow made in the editor (either
 format, or a PNG ComfyUI saved) as such a module, one call per node, which makes the same workflow
 (`GraphCodegen.generate` in your own code).
@@ -857,7 +874,7 @@ What is not in the picture:
 | `effect-comfy`          | The client: `ComfyClient`, `ComfyConnection`, `ComfyRpcs`, `ComfyError`, `ComfyHost`, `ComfyUploads`, `SavedWorkflow`, `RunSse`, `ComfyLifecycle`, ...                                                                           |
 | `effect-comfy/pool`     | In-process multi-backend pooling: `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PromptDirectory`, `PoolRouting`, `PoolAffinity`, `PoolLifecycle`                                                                                 |
 | `effect-comfy/host`     | Multi-backend fleet host & control plane: `MultiHost`, `ClusterClient`, `ClusterRpcs`, `HostObservability`                                                                                                                       |
-| `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `NodeSuggestions`, `PngMetadata`, `Recipe`, `Template`                                                                                       |
+| `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `NodeSuggestions`, `PngMetadata`, `PromptElement`, `Recipe`, `Template`                                                                      |
 | `effect-comfy/draw`     | A workflow as a picture: `WorkflowView`, `WorkflowImage`, `WorkflowGeometry`, `Layout`, `Look`, `Theme`, `Frame`, `Card`, `Backdrop` and `Fonts`, with the packages named under [Drawing a workflow](#drawing-a-workflow)        |
 | `effect-comfy/graph`    | `Graph` (the typed builder), `NodeCodegen` (what `comfy codegen` writes), `ModelCodegen` (what `comfy models` writes), `SavedWorkflowCodegen` (the types of your saved workflows) and `GraphCodegen` (what `comfy to-ts` writes) |
 | `effect-comfy/records`  | A file for each run that says how it went: `RunRecorder` writes them, `RunRecords` keeps and finds them, `RunRecord` is the format, `RunDiff` compares two, and `RunTimeline` exports one                                        |

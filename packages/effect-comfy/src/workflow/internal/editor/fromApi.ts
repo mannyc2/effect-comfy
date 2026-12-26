@@ -316,7 +316,9 @@ const draftNode = (
     if (!link && (socketNames.has(name) || linkOnly(name))) {
       unplaceable(
         name,
-        "it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt"
+        Array.isArray(unwrapList(value))
+          ? "it is a socket in the editor, which takes a link, not a list; link it to a node that outputs the list"
+          : "it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt"
       )
     } else {
       problems.push(Problem.cases.UnknownInput.make({ nodeId: id, classType: spec.classType, input: name }))

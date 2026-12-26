@@ -7,9 +7,10 @@
  * title with its own name (`KSampler.steps`), when no other node has that title,
  * and those the workflow's settings give it. One with no name of its own is
  * written under its address (`6.text`). Its type takes the values `RunTemplate`
- * takes, but for a range, which TypeScript cannot say, the server's files, which
- * come and go: any string stands for one, with the models it has suggested, and
- * the `__value__` around several choices in a prompt, for which a list will do.
+ * takes, but for a range, which TypeScript cannot say, what a list of boxes or
+ * colors holds, the server's files, which come and go: any string stands for one,
+ * with the models it has suggested, and the `__value__` around a list in a
+ * prompt, for which the list will do.
  *
  * @since 0.0.8
  */
@@ -51,8 +52,9 @@ const valueType = (spec: InputSpec): string =>
       const one = choiceType(combo)
       return combo.multiselect === true ? `${one} | ReadonlyArray<${one}>` : one
     },
-    // A workflow's parameters are the inputs that take a value, so none is one of these.
-    Link: () => "never",
+    // The links among a workflow's parameters are those that take a list.
+    Link: () => "ReadonlyArray<unknown>",
+    // The parameters are the inputs that take a value, so none is one of these.
     DynamicCombo: () => "never",
     DynamicGroup: () => "never",
     Autogrow: () => "never",

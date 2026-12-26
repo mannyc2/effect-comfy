@@ -1064,8 +1064,9 @@ const templatePayload = {
 /**
  * Check a workflow against the server's node classes and list what can be set
  * in it, without queueing anything. An input named in `uploading` is not
- * checked against the files the server has, as `RunTemplate` does not check
- * one it is given a file for.
+ * checked against the files the server has, and with `outputs` only what those
+ * output nodes need is checked, as in a `RunTemplate` given the same files and
+ * outputs.
  *
  * @since 0.0.0
  * @category rpcs
@@ -1076,6 +1077,10 @@ export const DescribeTemplate = Rpc.make("DescribeTemplate", {
     uploading: Schema.optional(Schema.Array(Schema.String)).annotate({
       description:
         "Names of the inputs a file will be uploaded for, as RunTemplate's uploads names them; their values are not checked against the files the server has"
+    }),
+    outputs: Schema.optional(Schema.Array(Schema.String)).annotate({
+      description:
+        "The output nodes a run will ask for, as RunTemplate's outputs names them; only what those need is checked. The answer still lists every input and output node"
     })
   },
   success: Template.Description,

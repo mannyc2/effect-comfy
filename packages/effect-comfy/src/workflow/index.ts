@@ -42,6 +42,13 @@ export * as NodeSuggestions from "./NodeSuggestions.ts"
 export * as PngMetadata from "./PngMetadata.ts"
 
 /**
+ * What goes where in a picture, as ComfyUI's layout nodes read it.
+ *
+ * @since 0.0.12
+ */
+export * as PromptElement from "./PromptElement.ts"
+
+/**
  * What made a picture: its prompt, models and settings.
  *
  * @since 0.0.8

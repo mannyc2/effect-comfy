@@ -1272,6 +1272,27 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("run --only lists and sets inputs beside an output the server lacks an image for", () =>
+    Effect.gen(function* () {
+      const elsewhere = {
+        ...Samples.upscale,
+        "8": { class_type: "LoadImage", inputs: { image: "bird.png" } },
+        "9": { class_type: "SaveImage", inputs: { images: ["8", 0], filename_prefix: "bird" } }
+      }
+      const { file } = yield* writeFiles({ "upscale.json": yield* toJson(elsewhere) })
+      const refused = yield* Effect.flip(comfy(["run", file("upscale.json"), "--params"]))
+      assert.instanceOf(refused, RpcCli.ProcedureFailed)
+      yield* comfy(["run", file("upscale.json"), "--only", "Big", "--params"])
+      const description = yield* parseDescription(Array.join(yield* stdoutLines, "\n"))
+      assert.include(
+        Array.map(description.parameters, (parameter) => parameter.address),
+        "2.scale_by"
+      )
+      yield* comfy(["run", file("upscale.json"), "--only", "Big", "--set", "Upscale.scale_by=3"])
+      assert.strictEqual((yield* queuedInputs("2"))["scale_by"], 3)
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("run reads the workflow in a PNG and the settings beside it", () =>
     Effect.gen(function* () {
       const settings: Template.Settings = { params: { prompt: { input: "Positive.text" } } }

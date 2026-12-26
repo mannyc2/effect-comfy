@@ -854,7 +854,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   [workflows.md](workflows.md) describes), `EditorWorkflow` (the editor's format and its
   conversion to the API format and back, `toApi` and `fromApi`, and `withValues`, which writes a
   prompt's values into the workflow it came from), `NodeSpec` (`/object_info` as
-  specs), `NodeSuggestions` (what to link to a node, for `SuggestNodes`), `PngMetadata` and `Template`.
+  specs), `NodeSuggestions` (what to link to a node, for `SuggestNodes`), `PngMetadata`, `PromptElement`
+  (what goes where in a picture, for ComfyUI's layout nodes), `Recipe` and `Template`.
   - **The editor's format.** `EditorWorkflow.ts` has the module's documentation and its exports; the
     code is in `src/workflow/internal/editor/`. Each file uses only those before it in this list:
 

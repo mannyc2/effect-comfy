@@ -245,7 +245,7 @@ export const drawnAs = (slot: NodeSpec.InputSlot): Option.Option<Drawn> => {
   const own = NodeSpec.typeOf(slot.spec)
   const type = slot.widgetType ?? own
   return Option.orElse(Record.get(editorWidgets, type), () => {
-    if (type === own && NodeSpec.takesValue(slot.spec)) {
+    if (type === own && !NodeSpec.InputSpec.guards.Link(slot.spec) && NodeSpec.takesValue(slot.spec)) {
       return Option.some(valueWidget(slot.spec))
     }
     return EditorInputs.drawsWidget(own, slot) ? Option.some(held()) : Option.none()

@@ -99,6 +99,7 @@ export const mishaps: ReadonlyArray<{ readonly title: string; readonly errors: R
       "ComfyConnection.InvalidOption",
       "PoolError.BackendRequired",
       "Graph.NoNodeId",
+      "Graph.ListReadsAsLink",
       "Cassette.NoRecording",
       "RpcCli.DefinitionError"
     ]
@@ -110,7 +111,7 @@ export const mishaps: ReadonlyArray<{ readonly title: string; readonly errors: R
 ]
 
 /** Thrown, or what a program dies with: no type of an effect has these, so there is no code that answers one. */
-const defects = ["ComfyConnection.InvalidOption", "Graph.NoNodeId", "Cassette.NoRecording"]
+const defects = ["ComfyConnection.InvalidOption", "Graph.NoNodeId", "Graph.ListReadsAsLink", "Cassette.NoRecording"]
 
 /** An error by its module, as the lists above have it. */
 const calledIn = ({ module, name }: Entry) => `${module.name}.${name}`

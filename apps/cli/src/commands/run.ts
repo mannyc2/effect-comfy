@@ -85,7 +85,7 @@ export const run: Subcommand<
     set: Flag.String("set").pipe(
       Flag.withMetavar("key=value"),
       Flag.withDescription(
-        'Set an input by address, title or settings name: --set Positive.text="a cat" --set 3.steps=30 (numbers in decimal), or --set Negative.text= to empty it'
+        'Set an input by address, title or settings name: --set Positive.text="a cat" --set 3.steps=30 (numbers in decimal, a list as JSON), or --set Negative.text= to empty it'
       ),
       Flag.filterMap(
         (text) => keyValue(text),
@@ -143,10 +143,11 @@ export const run: Subcommand<
     // An input given a file need not hold one the server has, as RunTemplate
     // does not check it either.
     const uploading = Record.keys(Option.getOrElse(input.upload, () => ({})))
+    const outputs = Array.isReadonlyArrayNonEmpty(input.only) ? input.only : undefined
 
     if (input.params) {
       // Every error DescribeTemplate declares is printed.
-      const description = yield* comfy("DescribeTemplate", { source, settings, uploading }).pipe(
+      const description = yield* comfy("DescribeTemplate", { source, settings, uploading, outputs }).pipe(
         Effect.catch((error) => printDeclared(error, "DescribeTemplate"))
       )
       return yield* Console.log(yield* Schema.encodeEffect(DescriptionJson)(description))
@@ -166,7 +167,7 @@ export const run: Subcommand<
       () =>
         Record.isEmptyRecord(input.set) &&
         Option.isNone(input.upload) &&
-        !Array.isReadonlyArrayNonEmpty(input.only) &&
+        outputs === undefined &&
         !input.randomizeSeeds &&
         settings === undefined
     )
@@ -178,7 +179,7 @@ export const run: Subcommand<
         const params = Record.isEmptyRecord(input.set)
           ? {}
           : Template.valuesFromText(
-              (yield* comfy("DescribeTemplate", { source, settings, uploading })).parameters,
+              (yield* comfy("DescribeTemplate", { source, settings, uploading, outputs })).parameters,
               input.set
             )
         const uploads = yield* Effect.forEach(
@@ -192,7 +193,7 @@ export const run: Subcommand<
           params,
           uploads: Record.fromEntries(uploads),
           randomizeSeeds: input.randomizeSeeds,
-          outputs: Array.isReadonlyArrayNonEmpty(input.only) ? input.only : undefined,
+          outputs,
           front: input.front,
           withWorkflow: Option.isSome(records),
           extraData: input.embed ? undefined : withoutWorkflow

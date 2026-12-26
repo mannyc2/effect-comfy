@@ -108,7 +108,7 @@ packages/
   effect-comfy/           npm "effect-comfy"; peer dependency: effect, and four optional ones for ./draw
     src/
       index.ts            "effect-comfy": ComfyRpcs, ComfyClient, ComfyHandlers, ...
-      workflow/index.ts   "effect-comfy/workflow": the formats, node specs, templates
+      workflow/index.ts   "effect-comfy/workflow": the formats, node specs, templates, what goes where in a picture
       graph/index.ts      "effect-comfy/graph": Graph, NodeCodegen, ModelCodegen, SavedWorkflowCodegen and GraphCodegen
       session/index.ts    "effect-comfy/session": NodeSession, SessionError and ValueInfo
       local/index.ts      "effect-comfy/local": LocalComfy and LocalError, a ComfyUI that starts on demand
@@ -237,7 +237,7 @@ anything. The library now has twelve entry points, chosen by what each one needs
 | Entry point             | Modules                                                                                                                                                                                                                                                                                     | Needs                                                                                       |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
 | `effect-comfy`          | `ComfyClient`, `ComfyConnection`, `ComfyError`, `ComfyEvents`, `ComfyHandlers`, `ComfyHost`, `ComfyLifecycle`, `ComfyPreflight`, `ComfyRpcs`, `ComfySchema`, `ComfyTrace`, `ComfyUploads`, `ImageInfo`, `PromptState`, `QueueState`, `RpcGuards`, `RunSse`, `SavedWorkflow`, `UploadStream` | HTTP, sockets, RPC                                                                          |
-| `effect-comfy/workflow` | `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `NodeSuggestions`, `PngMetadata`, `Recipe`, `Template`                                                                                                                                                                                         | `Schema` only                                                                               |
+| `effect-comfy/workflow` | `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `NodeSuggestions`, `PngMetadata`, `PromptElement`, `Recipe`, `Template`                                                                                                                                                                        | `Schema` only                                                                               |
 | `effect-comfy/graph`    | `Graph`, `GraphCodegen`, `ModelCodegen`, `NodeCodegen`, `SavedWorkflowCodegen`                                                                                                                                                                                                              | `workflow`                                                                                  |
 | `effect-comfy/session`  | `NodeSession`, `SessionError`, `ValueInfo`                                                                                                                                                                                                                                                  | the client, `effect-comfy/graph`, and the `effect-comfy-bridge` add-on in ComfyUI           |
 | `effect-comfy/local`    | `LocalComfy`, `LocalError`                                                                                                                                                                                                                                                                  | the client; `ChildProcessSpawner`, `FileSystem` and `Path`; Docker or a folder with ComfyUI |
@@ -254,7 +254,8 @@ anything. The library now has twelve entry points, chosen by what each one needs
   (`internal/nullAsMissing.ts`; `internal/closest.ts` and `internal/apiGraph.ts`, which
   `Template` shares with `Graph.validate` and `ComfyPreflight`, and `apiGraph.ts` with
   `GraphCodegen` as well; `internal/numbers.ts`, the
-  numbers `NodeSpec.valueSchema` and `Graph.toSchema` both check; `internal/itemsOf.ts` and
+  numbers `NodeSpec.valueSchema` and `Graph.toSchema` both check, and `internal/linkValues.ts`, the
+  lists both take in a link's place; `internal/itemsOf.ts` and
   `internal/png.ts`, how `draw` reads a damaged list and a PNG too; `internal/modelFiles.ts`, how
   `Recipe` and `records` know the file of a model), `graph` and the client only
   `workflow` and those helpers (`internal/validation.ts` is the check `Graph.validate` and
@@ -425,6 +426,14 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   names it in the READMEs, `docs/workflows.md`, `docs/architecture.md`, `docs/fixtures.md` and
   `docs/effect-audit.md`. `internal/linkTypes.ts` stays for `internal/validation.ts`, `widgetTypes` in
   `internal/editorInputs.ts` for `EditorWorkflow` and `NodeCodegen`, and what `NodeSpec` reads of a class is its own.
+- **What goes where in a picture (`PromptElement`).** Delete
+  `packages/effect-comfy/src/workflow/PromptElement.ts` and `test/workflow/PromptElement.test.ts`, the
+  export line in `src/workflow/index.ts`, and the guide `say-what-goes-where` of the docs site
+  (`apps/docs/guides/`, `samples/programs/guides/`, `src/guides/ids.ts` and `src/guides/ideas/`), with
+  `samples/files/boxes.json` and the classes that only this guide uses in `scripts/comfy.ts` and
+  `scripts/nodes.ts`. Then drop its uses in `test/graph/LinkValues.test.ts`, and what names it in the package
+  README, `docs/workflows.md`, `docs/architecture.md`, `docs/effect-audit.md`, `Graph.link`'s doc and a comment in
+  `internal/linkValues.ts`. That file stays, with the lists in place of links: they are `Graph`'s.
 - **Recorded fixtures (`bun run fixtures:update`).** Delete `scripts/comfyui/`, `scripts/fixtures/`,
   `packages/effect-comfy/test/recorded/`, `packages/effect-comfy/test/fixtures/comfyui/` and
   `docs/fixtures.md`, and `scripts/node-links/`, which counts the recorded templates, with its script.

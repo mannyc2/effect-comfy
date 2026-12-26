@@ -4,6 +4,7 @@ export const ids = [
   "run-a-saved-workflow",
   "write-a-workflow",
   "change-a-workflow",
+  "say-what-goes-where",
   "follow-a-run",
   "images-and-files",
   "when-a-run-fails",

@@ -477,6 +477,28 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool routing by what a run ne
     }).pipe(Effect.scoped)
   )
 
+  it.effect("keys a template on its model though an output it leaves out has an image no backend has", () =>
+    Effect.gen(function* () {
+      const seen: Array<ComfyRouter.RoutingRequest> = []
+      const { pool } = yield* twoBackendPool(orderedRouter(() => [gpu0, gpu1], seen, true))
+      const twoOutputs = {
+        ...Samples.txt2img,
+        "20": { class_type: "LoadImage", inputs: { image: "gone.png" } },
+        "21": { class_type: "SaveImage", inputs: { images: ["20", 0], filename_prefix: "gone" } }
+      }
+      yield* Stream.runDrain(
+        pool("RunTemplate", {
+          source: ComfySchema.TemplateSource.cases.Inline.make({ workflow: twoOutputs }),
+          outputs: ["9"]
+        })
+      )
+      assert.deepStrictEqual(
+        Array.map(routed(seen, "RunTemplate"), (request) => request.affinityKey),
+        ["model:v1-5-pruned-emaonly.safetensors"]
+      )
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("works with a PromptDirectory written as a class", () =>
     Effect.gen(function* () {
       const inner = Context.get(yield* Layer.build(PromptDirectory.layerMemory()), PromptDirectory.PromptDirectory)
