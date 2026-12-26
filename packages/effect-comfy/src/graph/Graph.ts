@@ -16,12 +16,16 @@
  * The compiler checks each call:
  *
  * - a link input takes only outputs of its types (`IMAGE,MASK` takes either,
- *   `*` takes any), and a node with one output can be passed as that output;
+ *   `*` takes any), and a node with one output can be passed as that output.
+ *   Where ComfyUI takes a list for a type too, so does the input: the boxes of
+ *   a layout for an `ARRAY`. A list of one text and one number throws
+ *   `ListReadsAsLink`, whatever input it is for, since ComfyUI cannot take one;
  * - a value input takes its type (`number`, `string`, `boolean`, or one of a
  *   fixed choice list) or an output of that type, and of others when the class
  *   says so (`links`);
  * - an input of a type that ComfyUI's editor has a widget of its own for
- *   (`widget`: a color, a curve) takes any JSON, or an output of that type;
+ *   (`widget`: a color, a curve) takes an output of that type or any JSON, but
+ *   only a list where the type's values are lists (a palette's `COLORS`);
  * - ComfyUI's V3 dynamic inputs take what they expand into, checked the same
  *   way: an Autogrow (`autogrow`) a list of what its template takes, a
  *   DynamicCombo (`dynamicCombo`) one of its options with the inputs that
@@ -56,6 +60,7 @@ import * as ApiWorkflow from "../workflow/ApiWorkflow.ts"
 import type { ApiNode } from "../workflow/ApiWorkflow.ts"
 import * as ApiGraph from "../internal/apiGraph.ts"
 import { dependencyOrder } from "../internal/dependencyOrder.ts"
+import { type linkValues, linkValueSchema, widgetValueSchema } from "../internal/linkValues.ts"
 import { byNameAndPosition } from "../internal/nodeOutputs.ts"
 import * as Numbers from "../internal/numbers.ts"
 import * as Validation from "../internal/validation.ts"
@@ -133,10 +138,9 @@ const outputAt = (node: string | Call, slot: number): Output<never> => ({ [Outpu
  * - `type`: ComfyUI's type for it, such as `MODEL`, `IMAGE,MASK`, `INT` or
  *   `COMBO`.
  * - `default`: what `build` sends when it is left out; `undefined` is none.
- * - `kind`: `link` for an input that takes links only, `widget` for one that
- *   takes a value the editor has a widget of its own for, and `opaque` for one
- *   that takes anything, which `type` does not tell: a link of `STRING` is no
- *   text.
+ * - `kind`: `link` for an input that `link` made, `widget` for one that takes a
+ *   value the editor has a widget of its own for, and `opaque` for one that
+ *   takes anything, which `type` does not tell: a link of `STRING` is no text.
  * - `links`: the types of output it takes, when they are not just `type`: an
  *   `INT` too for a `FLOAT`.
  * - `min`, `max`, `options`, `multiselect`, `upload`, `control`: what the
@@ -350,8 +354,24 @@ type MayDefault<O> = O extends { readonly default?: infer D }
     : never
   : never
 
+// The lists that ComfyUI takes for some types. The type is made here and not in
+// `linkValues.ts`: a user's declarations cannot name what an internal file exports.
+type LinkValues = { readonly [T in keyof typeof linkValues]: (typeof linkValues)[T]["Type"] }
+
+// What an input takes in the place of a link of type `T`: a list, or nothing for
+// most types, such as an `IMAGE`, which only another node can give.
+type LinkValue<T extends string> = T extends keyof LinkValues ? LinkValues[T] : never
+
+// What an input with a widget for type `T` takes: that list too, or any JSON.
+type WidgetValue<T extends string> = T extends keyof LinkValues ? LinkValues[T] : Schema.Json
+
 /**
  * A link from another node's output of one of `types`; `"*"` takes any.
+ *
+ * Of three types ComfyUI takes a list as well, and then so does the input: a
+ * list of JSON for an `ARRAY`, such as the boxes of a layout (`PromptElement`),
+ * and for `BOUNDING_BOXES`, and a list of colors for `COLORS`. Which JSON is up
+ * to the node that gets it, so neither the compiler nor ComfyUI checks that.
  *
  * **Example** (Describing an input that takes an image or a mask)
  *
@@ -361,10 +381,28 @@ type MayDefault<O> = O extends { readonly default?: infer D }
  * Graph.link("IMAGE", "MASK") // => { type: "IMAGE,MASK", required: true, kind: "link" }
  * ```
  *
+ * **Example** (Giving a list where the editor has a link)
+ *
+ * ```ts import.meta.vitest
+ * import { Graph } from "effect-comfy/graph"
+ *
+ * // Writes a list as JSON text.
+ * const ToText = Graph.node("ConvertArrayToString", {
+ *   inputs: { array: Graph.link("ARRAY"), indent: Graph.int({ default: 2 }) },
+ *   outputs: [["STRING", "STRING"]]
+ * })
+ * const { workflow } = Graph.compile({ text: ToText({ array: ["cat", "dog"] }) })
+ *
+ * workflow["1"]?.inputs // => { array: { __value__: ["cat", "dog"] }, indent: 2 }
+ * ```
+ *
  * @since 0.0.0
  * @category inputs
  */
-export const link = <const T extends ReadonlyArray<string>>(...types: T): Input<Takes<T[number]>, false> => ({
+export const link = <const T extends ReadonlyArray<string>>(
+  ...types: T
+  // Written out, for a compiler's error to say what the input takes instead of this type's name.
+): Input<("*" extends T[number] ? Output : Output<T[number]>) | LinkValue<T[number]>, false> => ({
   type: Array.join(types, ","),
   required: true,
   kind: "link"
@@ -542,7 +580,8 @@ export const file = <
  * color (`COLOR`), a curve, a crop. It takes any JSON, as ComfyUI does not say
  * what such a value looks like (a color is text such as `"#ff8800"`), or a link
  * from an output of the same type. `default` is what the editor's widget starts
- * at.
+ * at. Of the types that `link` takes a list for, it takes that list: colors for a
+ * palette (`COLORS`), and the boxes drawn on a canvas (`BOUNDING_BOXES`).
  *
  * **Example** (Giving the color of a text, or leaving it at its default)
  *
@@ -567,11 +606,11 @@ export const file = <
  */
 export const widget = <
   const T extends string,
-  const O extends (LinkOptions & { readonly default?: Schema.Json | undefined }) | undefined = undefined
+  const O extends (LinkOptions & { readonly default?: WidgetValue<T> | undefined }) | undefined = undefined
 >(
   type: T,
   ...args: readonly [] | readonly [options: O]
-): Input<Schema.Json | Linked<O, T>, HasDefault<O>> & { readonly kind: "widget" } => ({
+): Input<WidgetValue<T> | Linked<O, T>, HasDefault<O>> & { readonly kind: "widget" } => ({
   type,
   required: true,
   kind: "widget",
@@ -935,7 +974,7 @@ export const node = <const I extends Inputs, const O extends Outputs, const C ex
       const call: Call<O> = {
         classType,
         title: title ?? described.title,
-        inputs: sentAll("", described.inputs, inputs ?? {}),
+        inputs: sentBy(classType, described.inputs, inputs ?? {}),
         outputs: described.outputs
       }
       return Object.assign(outputsOf(described.outputs, call), { [CallTypeId]: call })
@@ -957,6 +996,8 @@ type NoNodes<I> = {
 /**
  * Makes a node by class name alone, for a class without generated types, or to
  * send a node as it is given: its inputs are not checked and get no defaults.
+ * Another node is linked by its output, never by a `["4", 0]` as a workflow has
+ * it, which throws `ListReadsAsLink`.
  *
  * **Example** (Using a node class that has no generated types)
  *
@@ -980,7 +1021,7 @@ export const unchecked = <const I extends Readonly<Record<string, unknown>> = {}
   inputs?: I & NoNodes<I>,
   title: string = classType
 ): UncheckedNode => {
-  const call: Call<undefined> = { classType, title, inputs: sentAsGiven(inputs ?? {}), outputs: undefined }
+  const call: Call<undefined> = { classType, title, inputs: sentBy(classType, {}, inputs ?? {}), outputs: undefined }
   return { [CallTypeId]: call, output: (slot) => outputAt(call, slot) }
 }
 
@@ -1206,6 +1247,28 @@ export class NoNodeId extends Schema.TaggedError<NoNodeId, { readonly brand: uni
    */
   override get message(): string {
     return `This ${this.classType} was made by calling its class, so it has no id of its own. Read the id it has in a workflow from the ids Graph.compile returns.`
+  }
+}
+
+/**
+ * A node was given a list of one text and one number, such as `["cat", 2]`.
+ * ComfyUI reads one as a link to an output of a node, also where it takes a
+ * list, so it cannot be sent: it would give the node that output instead, or,
+ * with no such node, stop ComfyUI. `input` is the name it is sent under.
+ *
+ * @since 0.0.12
+ * @category errors
+ */
+export class ListReadsAsLink extends Schema.TaggedError<ListReadsAsLink, { readonly brand: unique symbol }>()(
+  "ListReadsAsLink",
+  { classType: Schema.String, input: Schema.String, value: ApiGraph.LinkLike }
+) {
+  /**
+   * @since 0.0.12
+   */
+  override get message(): string {
+    const [text, number] = this.value
+    return `${this.classType}'s ${this.input} was given ${Formatter.format(this.value)}, which ComfyUI reads as a link to output ${number} of node ${Formatter.format(text)}, not as a list. To send a list, write its number as text; to link to a node, give one of its outputs.`
   }
 }
 
@@ -1513,6 +1576,21 @@ const sentAll = (prefix: string, inputs: Inputs, values: Readonly<Record<string,
   )
 ]
 
+// What a node of a class sends for `values` given to `inputs`, which are none
+// when nothing describes them.
+const sentBy = (classType: string, inputs: Inputs, values: Readonly<Record<string, unknown>>): ReadonlyArray<Sent> =>
+  Result.getOrThrow(
+    Result.all(
+      Array.map(sentAll("", inputs, values), (sent): Result.Result<Sent, ListReadsAsLink> => {
+        const [input, value] = sent
+        return Option.match(ApiGraph.asMisread(value), {
+          onNone: () => Result.succeed(sent),
+          onSome: (list) => Result.fail(new ListReadsAsLink({ classType, input, value: list }))
+        })
+      })
+    )
+  )
+
 // What makes two nodes the same to `memo`, and what a node's content id hashes:
 // its class and what it sends, links included, by name: names given by hand
 // (an Autogrow's, a dynamic input's, `graph.node`'s) come in any order.
@@ -1531,9 +1609,6 @@ const outputsOf = <O extends Outputs>(outputs: O, source: string | Call): NodeOu
 
 const handleOf = <O extends Outputs>(nodeClass: Node<Inputs, O>, id: string): Handle<O> =>
   Object.assign(outputsOf(nodeClass.outputs, id), { [NodeTypeId]: { id } })
-
-// What a node sends for inputs no class describes.
-const sentAsGiven = (inputs: Readonly<Record<string, unknown>>): ReadonlyArray<Sent> => sentAll("", {}, inputs)
 
 // The calls a call reads from.
 const sourcesOf = (call: Call): ReadonlyArray<Call> =>
@@ -1649,9 +1724,10 @@ export const compile = <const N extends Readonly<Record<string, Called | undefin
  * out, or given as `undefined`, gets its
  * default when it has one, as the editor sends its widget's value. A list
  * value is sent as `{ "__value__": [...] }`, as the editor sends one, since
- * ComfyUI reads a bare list as a link. A node's inputs are sent in its
- * class's order, each dynamic one expanded into the dotted names ComfyUI
- * reads.
+ * ComfyUI reads a bare list as a link. One of a text and a number reads as a
+ * link even then, so giving one throws `ListReadsAsLink`. A node's inputs are
+ * sent in its class's order, each dynamic one expanded into the dotted names
+ * ComfyUI reads.
  *
  * Outputs belong to the workflow they were added to; one passed to another
  * `build` links to whatever node has its id there.
@@ -1824,19 +1900,19 @@ const building = (options: BuildOptions | undefined): Building => {
           nodeClass,
           append(
             nodeClass.classType,
-            linked(sentAll("", nodeClass.inputs, inputs)),
+            linked(sentBy(nodeClass.classType, nodeClass.inputs, inputs)),
             titled(addOptions?.title ?? nodeClass.title)
           )
         ),
       memo: (nodeClass, inputs, addOptions) => {
-        const sent = linked(sentAll("", nodeClass.inputs, inputs))
+        const sent = linked(sentBy(nodeClass.classType, nodeClass.inputs, inputs))
         const id = Option.getOrElse(Option.fromUndefinedOr(memoized.get(identity(nodeClass.classType, sent))), () =>
           append(nodeClass.classType, sent, titled(addOptions?.title ?? nodeClass.title))
         )
         return handleOf(nodeClass, id)
       },
       node: (classType, inputs, addOptions) => {
-        const id = append(classType, linked(sentAsGiven(inputs)), titled(addOptions?.title ?? classType))
+        const id = append(classType, linked(sentBy(classType, {}, inputs)), titled(addOptions?.title ?? classType))
         return { [NodeTypeId]: { id }, output: (slot) => outputAt(id, slot) }
       },
       scope: (name, scoped) => scoped(builder([...scopes, name])),
@@ -1852,9 +1928,9 @@ const building = (options: BuildOptions | undefined): Building => {
 
 // What an input takes as a value, without the outputs it also takes: what a
 // form, a flag or a request gives for it. A DynamicCombo takes one of its
-// options, with the values of the inputs that option adds; a link, an
-// `opaque` input, and a dynamic input other than a DynamicCombo, take none
-// (`never`).
+// options, with the values of the inputs that option adds; a link of most
+// types, an `opaque` input, and a dynamic input other than a DynamicCombo,
+// take none (`never`).
 type ValueOf<I> = I extends { readonly dynamic: "DynamicCombo"; readonly branches: infer O extends Branches }
   ? OptionValue<O>
   : I extends { readonly dynamic: string } | { readonly kind: "opaque" }
@@ -1903,8 +1979,8 @@ const takesNone = (input: Input): string =>
 const omittable = (input: Input): boolean => !input.required || input.default !== undefined
 
 // The schema of the value an input takes, with its default as an
-// annotation, or `None` when it takes no value: a link, one `opaque`
-// describes, or one made by hand whose type is no value type.
+// annotation, or `None` when it takes no value: one `opaque` describes, or a
+// link or one made by hand of a type that ComfyUI takes no value for.
 const valueSchema = (input: Input): Option.Option<Schema.Top> => {
   const schema: Option.Option<Schema.Top> = isExpanding(input)
     ? input.dynamic === "DynamicCombo"
@@ -1919,10 +1995,11 @@ const valueSchema = (input: Input): Option.Option<Schema.Top> => {
         // A `file` input's choices are the server's, so any name is one.
         Match.when("COMBO", () => {
           const choice = input.options === undefined ? Schema.String : Schema.Literals(input.options)
-          return Option.some(input.multiselect === true ? Schema.Array(choice) : choice)
+          return Option.some(input.multiselect === true ? Schema.Array(choice).check(ApiGraph.isNoLink) : choice)
         }),
-        Match.when("widget", () => Option.some(Schema.Json)),
-        Match.orElse(() => Option.none())
+        Match.when("widget", () => Option.some(widgetValueSchema(input.type))),
+        Match.when("opaque", () => Option.none()),
+        Match.orElse(() => linkValueSchema(input.type))
       )
   return input.default === undefined
     ? schema
@@ -1967,14 +2044,19 @@ const optionSchema = (branches: Branches): Schema.Top =>
  * - `string` and `boolean`: text, or `true` or `false`.
  * - `combo`: one of its choices; `file`: any text, as the server's files
  *   change. With `multiselect`, a list of them.
- * - `widget`: any JSON, as ComfyUI does not say what its values look like.
  * - `dynamicCombo`: one of its options, as `add` takes it: the key alone
  *   when the values the option adds can all be left out, or an object of
  *   that key holding them.
- * - A link, and any other dynamic input (`autogrow`, `dynamicGroup`,
- *   `dynamic`), takes no value: its schema is `Schema.Codec<never>`, which
- *   refuses every value with a message saying what the input takes. So does
- *   an input `opaque` describes, whose values no schema can tell.
+ * - `link` and `widget`, of a type whose values are lists: a list of JSON for
+ *   an `ARRAY` or `BOUNDING_BOXES`, and of text for `COLORS`.
+ * - `widget` of any other type: any JSON, as ComfyUI does not say what its
+ *   values look like. No list may be one text and one number
+ *   (`ListReadsAsLink`).
+ * - A link of any other type, and any other dynamic input (`autogrow`,
+ *   `dynamicGroup`, `dynamic`), takes no value: its schema is
+ *   `Schema.Codec<never>`, which refuses every value with a message saying what
+ *   the input takes. So does an input `opaque` describes, whose values no schema
+ *   can tell.
  *
  * An input's default, when it has one, is the schema's `default`
  * annotation, which JSON Schema and forms show.
@@ -2054,7 +2136,8 @@ export function toSchema(described: Node | Input): Schema.Top {
  * - `UnknownChoice`: a value that is not one of a combo's choices; `choices` holds
  *   the nearest, or all of them when none is near and there are few.
  * - `UnknownOption`: a DynamicCombo holds a key that none of its options has.
- * - `MalformedLink`: a list that is no link (ComfyUI reads every list as one).
+ * - `MalformedLink`: a list that is no link (ComfyUI reads every list as one), or
+ *   a list value of one text and one number, which it reads as one too.
  * - `MissingSource`, `MissingOutput`: a link to a node the workflow does not
  *   have, or to an output its class does not have.
  * - `TypeMismatch`: a link to an output of a type the input does not take.
@@ -2190,7 +2273,8 @@ const classOf = (nodeClass: Node): Validation.Class => ({
  * ComfyUI does not; and a class written before 0.0.12 does not say that an
  * input shown as a `FLOAT` takes an `INT` link too. Like ComfyUI, it does not
  * check a value given to an input that takes links, nor a name the class does
- * not declare.
+ * not declare, but for two things that can stop ComfyUI: a list value that it
+ * reads as a link, and, under such a name, a link to a node that is not there.
  *
  * **Example** (Finding a value past its maximum and a missing link)
  *

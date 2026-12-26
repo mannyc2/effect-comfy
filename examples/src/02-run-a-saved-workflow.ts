@@ -36,7 +36,8 @@ const saved = (path: string) =>
 
 // What an input takes, in a few words.
 const describeSpec = NodeSpec.InputSpec.match({
-  Link: ({ types }) => `a link (${Array.join(types, ", ")})`,
+  // A template lists an input for links only when it takes a list in place of one.
+  Link: ({ types }) => `a list (${Array.join(types, ", ")})`,
   Int: ({ min, max }) => `an integer from ${min ?? "-inf"} to ${max ?? "inf"}`,
   Float: ({ min, max }) => `a number from ${min ?? "-inf"} to ${max ?? "inf"}`,
   String: () => "text",

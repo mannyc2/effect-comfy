@@ -391,7 +391,8 @@ const factsOf = (
           UnknownOption: ({ input, value }) => notInList(input, value),
           MalformedLink: ({ input }) => {
             const value = valueOf(input)
-            // A list of two raises as ComfyUI follows it (`raised`).
+            // A list of two raises as ComfyUI follows it (`raised`). One in a `__value__` it takes, and then reads
+            // as a link when it runs it, which can end its worker: here it is refused, to say so in time.
             return Array.isArray(value) && value.length === 2
               ? []
               : issue({

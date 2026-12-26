@@ -20,7 +20,10 @@
  *   required: ComfyUI expands only an option it finds, and says nothing when
  *   it finds none.
  * - It does not check a value given to an input that takes links (ComfyUI
- *   does not), nor any name a class does not declare (ComfyUI ignores them).
+ *   does not), but for a list that ComfyUI takes for a link.
+ * - Of an input that a class does not declare it checks one thing, that a link
+ *   there names a node of the workflow: ComfyUI ignores the input until it runs
+ *   the node, then follows the link, and its worker ends when no node is there.
  */
 import { Array, Data, Formatter, Match, Option, Order, Predicate, Record, Result, Schema, String } from "effect"
 import type { ApiNode } from "../workflow/ApiWorkflow.ts"
@@ -266,13 +269,15 @@ const offer: (choices: Choices) => string = Choices.match({
   Many: ({ count }) => `None of its ${count} choices is near it.`
 })
 
+const DYNAMIC_COMBO = "COMFY_DYNAMICCOMBO_V3"
+
 const kinds: Readonly<Record<string, string>> = {
   INT: "a whole number",
   FLOAT: "a number",
   STRING: "text",
   BOOLEAN: "true or false",
   COMBO: "one of its choices",
-  COMFY_DYNAMICCOMBO_V3: "the key of one of its options"
+  [DYNAMIC_COMBO]: "the key of one of its options"
 }
 
 const kindOf = (type: string): string => Option.getOrElse(Record.get(kinds, type), () => type)
@@ -299,8 +304,11 @@ export const describe =
         })}`,
       MissingInput: ({ classType, input, nodeId }) =>
         `${of(nodeId, classType)} requires ${input}, which it neither links nor gives a value. Link it to another node's output or give it a value.`,
+      // Only a DynamicCombo has a link refused for its kind. What looks like one on another input is a list value.
       WrongKind: ({ classType, input, nodeId, type, value }) =>
-        `${of(nodeId, classType)}'s ${input} is ${ApiGraph.isLink(value) ? `a link to node ${value[0]}` : shown(value)}, but takes ${kindOf(type)} (${type}). Give it that.`,
+        `${of(nodeId, classType)}'s ${input} is ${
+          type === DYNAMIC_COMBO && ApiGraph.isLink(value) ? `a link to node ${value[0]}` : shown(value)
+        }, but takes ${kindOf(type)} (${type}). Give it that.`,
       NotInteger: ({ classType, input, nodeId, value }) =>
         `${of(nodeId, classType)}'s ${input} is ${value}, but takes a whole number: ComfyUI would cut it to ${Math.trunc(value)}. Give it a whole number.`,
       BelowMin: ({ classType, input, min, nodeId, value }) =>
@@ -311,8 +319,7 @@ export const describe =
         `${of(nodeId, classType)}'s ${input} is ${shown(value)}, which is not one of its choices. ${offer(choices)}`,
       UnknownOption: ({ choices, classType, input, nodeId, value }) =>
         `${of(nodeId, classType)}'s ${input} is ${shown(value)}, which is not one of its options. ${offer(choices)}`,
-      MalformedLink: ({ classType, input, nodeId }) =>
-        `${of(nodeId, classType)}'s ${input} holds a list that is not a link, and ComfyUI reads every list as one. A link is the id of a node and the number of one of its outputs, such as ["4", 0]; a list value is sent as { "__value__": [...] }.`,
+      MalformedLink: ({ classType, input, nodeId }) => `${of(nodeId, classType)}'s ${input} ${ApiGraph.malformedLink}`,
       MissingSource: ({ classType, input, nodeId, source }) =>
         `${of(nodeId, classType)}'s ${input} is linked to node ${source}, which the workflow does not have. Link it to a node that is there.`,
       MissingOutput: ({ classType, input, nodeId, outputs, slot, source, sourceClass }) =>
@@ -536,9 +543,14 @@ const checkPlain = <P>(
   if (value === undefined) {
     return required ? [OfflineProblem.cases.MissingInput.make({ ...at, input })] : []
   }
-  return Array.isArray(value)
-    ? checkLink(context, at, input, value, Field.$is("Link")(field) ? field.types : field.links)
-    : checkValue(context, at, input, unwrapped(value), field)
+  if (Array.isArray(value)) {
+    return checkLink(context, at, input, value, Field.$is("Link")(field) ? field.types : field.links)
+  }
+  const problems = checkValue(context, at, input, unwrapped(value), field)
+  // An input that would take this list as a value gets a link in its place all the same.
+  return Array.isReadonlyArrayEmpty(problems) && Option.isSome(ApiGraph.asMisread(value))
+    ? [OfflineProblem.cases.MalformedLink.make({ ...at, input })]
+    : problems
 }
 
 // The rows of a group named `name`, read from the names under it: the
@@ -617,7 +629,7 @@ const checkInputs = <P>(
           return required ? [OfflineProblem.cases.MissingInput.make({ ...at, input: name })] : []
         }
         if (!Predicate.isString(value)) {
-          return [wrongKind(at, name, "COMFY_DYNAMICCOMBO_V3", value)]
+          return [wrongKind(at, name, DYNAMIC_COMBO, value)]
         }
         return Option.match(
           Array.findFirst(options, (option) => option.key === value),
@@ -666,6 +678,22 @@ const checkInputs = <P>(
     })
   })
 
+// The links to no node of the workflow on inputs that `problems` says nothing
+// of: those that the node's class does not declare, or checks no name of.
+const strayLinks = <P>(
+  { workflow }: Context<P>,
+  at: At,
+  values: Readonly<Record<string, unknown>>,
+  problems: ReadonlyArray<OfflineProblem | P>
+): ReadonlyArray<OfflineProblem> =>
+  Array.filterMap(Record.toEntries(values), ([input, value]) =>
+    ApiGraph.readsAsLink(value) &&
+    !Record.has(workflow, value[0]) &&
+    !Array.some(problems, (problem) => Predicate.hasProperty(problem, "input") && problem.input === input)
+      ? Result.succeed(OfflineProblem.cases.MissingSource.make({ ...at, input, source: value[0] }))
+      : Result.failVoid
+  )
+
 /**
  * Every problem with `workflow`, node by node in its order, then its loops.
  * `classOf` describes a node's class, or gives `None` for a class there is
@@ -708,7 +736,11 @@ export const check = <P>(
             closest: suggested.get(classType) ?? []
           })
         ],
-        onSome: (spec) => checkInputs(context, { nodeId, classType }, "", spec.inputs, inputs)
+        onSome: (spec) => {
+          const at = { nodeId, classType }
+          const problems = checkInputs(context, at, "", spec.inputs, inputs)
+          return [...problems, ...strayLinks(context, at, inputs, problems)]
+        }
       })
     ),
     ...Array.map(ApiGraph.loops(ApiGraph.fromNodes(workflow).graph), (nodes) =>

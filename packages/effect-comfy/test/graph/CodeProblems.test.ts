@@ -10,7 +10,7 @@ const load = { class_type: "Load", inputs: {} }
 const showing = (link: unknown) => ({ class_type: "Show", inputs: { it: link } })
 
 const listMessage =
-  'Node 2\'s it holds a list that is not a link ([node, output]). ComfyUI reads every list as a link; send a list value as { "__value__": [...] }.'
+  'Node 2\'s it holds a list that is not a link, and ComfyUI reads it as one. A link is the id of a node and the number of one of its outputs, such as ["4", 0]. A list value is sent as { "__value__": [...] }, but for one text and one number, which ComfyUI reads as a link even there: write that number as text.'
 const malformed = MalformedLink.make({ nodeId: "2", input: "it" })
 
 describe("A workflow is refused, with all that is wrong with it, for", () => {
@@ -49,6 +49,12 @@ describe("A workflow is refused, with all that is wrong with it, for", () => {
     ["a list of three items", { "1": load, "2": showing(["1", 0, 0]) }, [[malformed, listMessage]]],
     ["a link to an output by its name", { "1": load, "2": showing(["1", "IMAGE"]) }, [[malformed, listMessage]]],
     ["a link to an output before the first", { "1": load, "2": showing(["1", -1]) }, [[malformed, listMessage]]],
+    [
+      "a list value that ComfyUI takes for a link",
+      { "2": showing({ __value__: ["cat", 2] }) },
+      [[malformed, listMessage]]
+    ],
+    ["one that names a node", { "1": load, "2": showing({ __value__: ["1", 0] }) }, [[malformed, listMessage]]],
     [
       "one of each at once",
       { "1": showing(["1", 0, 0]), "2": showing(["3", 0]), "3": showing(["2", 0]), "4": showing(["7", 0]) },

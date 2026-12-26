@@ -265,7 +265,17 @@ describe("ApiWorkflow.patch", () => {
     Effect.gen(function* () {
       const patched = ok(
         ApiWorkflow.patch(yield* nodesOf(upscale), {
-          "2": { inputs: { image: ["1", 1], sizes: [1, 2], pair: ["a", "b"], wrapped: { __value__: ["1", 0] } } }
+          "2": {
+            inputs: {
+              image: ["1", 1],
+              sizes: [1, 2],
+              pair: ["a", "b"],
+              wrapped: { __value__: ["1", 0] },
+              // ComfyUI takes these for links, wrapped or not, and checks only one that is not wrapped.
+              half: ["1", 2.5],
+              yes: ["1", true]
+            }
+          }
         })
       )
       assert.deepStrictEqual(patched["2"]?.inputs, {
@@ -274,7 +284,9 @@ describe("ApiWorkflow.patch", () => {
         scale_by: 2,
         sizes: { __value__: [1, 2] },
         pair: { __value__: ["a", "b"] },
-        wrapped: { __value__: ["1", 0] }
+        wrapped: { __value__: ["1", 0] },
+        half: ["1", 2.5],
+        yes: ["1", true]
       })
       const built = Graph.build((graph) => {
         graph.node("Lists", { sizes: [1, 2] })

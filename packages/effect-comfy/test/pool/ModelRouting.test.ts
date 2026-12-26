@@ -27,7 +27,9 @@ const having = (checkpoints: ReadonlyArray<string>) => ({
     objectInfo: {
       ...classOf("CheckpointLoaderSimple", { ckpt_name: [checkpoints] }, ["MODEL"]),
       ...classOf("LoraLoaderModelOnly", { model: ["MODEL"], lora_name: [loras] }, ["MODEL"]),
-      ...classOf("Paint", { model: ["MODEL"] }, [])
+      ...classOf("Paint", { model: ["MODEL"] }, []),
+      ...classOf("LoadImage", { image: [["cat.png"], { image_upload: true }] }, ["IMAGE"]),
+      ...classOf("Show", { image: ["IMAGE"] }, [])
     }
   }
 })
@@ -36,6 +38,12 @@ const painting = (model: string, lora = "lora-0.safetensors") => ({
   "1": node("CheckpointLoaderSimple", { ckpt_name: model }, "Base"),
   "2": node("LoraLoaderModelOnly", { model: ["1", 0], lora_name: lora }, "Style"),
   "3": node("Paint", { model: ["2", 0] })
+})
+
+const alsoShowing = (model: string) => ({
+  ...painting(model),
+  "4": node("LoadImage", { image: "gone.png" }),
+  "5": node("Show", { image: ["4", 0] })
 })
 
 const runTemplate = (
@@ -120,6 +128,21 @@ layer(Platform)("A pool whose router goes by the models a run loads", (test) => 
         yield* Effect.forEach(models, (model) => given[by](pool.comfy, model))
         yield* assertSplit(pool)
       })
+  )
+
+  test.effect("does so for a template that leaves out an output whose image no backend has", () =>
+    Effect.gen(function* () {
+      const pool = yield* openPool([having(models), having(models)], { router: byModel })
+      yield* Effect.forEach([...models, ...models], (model) =>
+        Stream.runDrain(
+          pool.comfy("RunTemplate", {
+            source: ComfySchema.TemplateSource.cases.Inline.make({ workflow: alsoShowing(model) }),
+            outputs: ["3"]
+          })
+        )
+      )
+      yield* assertSplit(pool)
+    })
   )
 
   test.effect("does so among the backends that have a run's classes", () =>

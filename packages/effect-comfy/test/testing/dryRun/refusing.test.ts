@@ -120,6 +120,23 @@ layer(sampleDryRun)("A dry run refuses", (it) => {
       ["7", node("CLIPTextEncode", { text: "blurry", clip: ["4", 1, 2] })],
       ["7", "bad_linked_input", "clip", "clip"]
     ],
+    // ComfyUI itself takes the next three. Its worker ends as it comes to a node that is not there, and the
+    // output of one that is takes the list's place.
+    [
+      "a list that ComfyUI reads as a link to no node",
+      ["6", node("CLIPTextEncode", { text: "a cat", clip: { __value__: ["cat", 2] } })],
+      ["6", "bad_linked_input", "clip", "clip"]
+    ],
+    [
+      "a list that ComfyUI reads as a link to a node",
+      ["6", node("CLIPTextEncode", { text: "a cat", clip: { __value__: ["4", 1] } })],
+      ["6", "bad_linked_input", "clip", "clip"]
+    ],
+    [
+      "a link to no node, on an input that the class lacks",
+      ["6", node("CLIPTextEncode", { text: "a cat", clip: ["4", 1], extra: ["cat", 2] })],
+      ["6", "exception_during_inner_validation", "positive", "'cat'"]
+    ],
     [
       "a link to no node, at an output",
       ["9", node("SaveImage", { images: ["99", 0], filename_prefix: "x" })],

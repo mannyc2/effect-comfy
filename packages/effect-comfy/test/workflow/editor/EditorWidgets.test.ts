@@ -262,7 +262,7 @@ describe("A template of inputs that the editor gives a class", () => {
         Template.Problem.cases.NotSettable.make({
           name: "2.index",
           address: "2.index",
-          reason: "the editor gives the node this input and its value itself"
+          reason: "the editor fills this input of the node itself"
         })
       ])
     })

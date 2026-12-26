@@ -6,6 +6,7 @@ import { followARun } from "./follow-a-run.ts"
 import { getStarted } from "./get-started.ts"
 import { imagesAndFiles } from "./images-and-files.ts"
 import { runASavedWorkflow } from "./run-a-saved-workflow.ts"
+import { sayWhatGoesWhere } from "./say-what-goes-where.ts"
 import { severalGpus } from "./several-gpus.ts"
 import { shareOneComfyui } from "./share-one-comfyui.ts"
 import { stopAndRetry } from "./stop-and-retry.ts"
@@ -18,6 +19,7 @@ export const ideas: Record.ReadonlyRecord<string, Idea> = {
   "run-a-saved-workflow": runASavedWorkflow,
   "write-a-workflow": writeAWorkflow,
   "change-a-workflow": changeAWorkflow,
+  "say-what-goes-where": sayWhatGoesWhere,
   "follow-a-run": followARun,
   "images-and-files": imagesAndFiles,
   "when-a-run-fails": whenARunFails,

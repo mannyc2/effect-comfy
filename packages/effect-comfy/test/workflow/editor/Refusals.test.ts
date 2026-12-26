@@ -135,7 +135,7 @@ describe("The text of a problem", () => {
     ],
     MalformedLink: [
       Problem.cases.MalformedLink.make({ nodeId: "2", input: "image" }),
-      'Node 2\'s image holds a list that is not a link, and ComfyUI reads every list as one. A link is the id of a node and the number of one of its outputs, such as ["4", 0].'
+      'Node 2\'s image holds a list that is not a link, and ComfyUI reads it as one. A link is the id of a node and the number of one of its outputs, such as ["4", 0]. A list value is sent as { "__value__": [...] }, but for one text and one number, which ComfyUI reads as a link even there: write that number as text.'
     ],
     MissingSource: [
       Problem.cases.MissingSource.make({ nodeId: "2", input: "image", source: "7" }),

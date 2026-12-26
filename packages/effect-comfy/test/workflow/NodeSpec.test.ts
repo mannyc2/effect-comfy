@@ -656,7 +656,9 @@ describe("NodeSpec.valueSchema", () => {
 
   // ComfyUI passes a lone choice on as it is, to a class that expects a list.
   it.each<readonly [given: unknown, sent: Option.Option<unknown>]>([
-    [["a", 2], Option.some({ __value__: ["a", 2] })],
+    [["a", "b", 2], Option.some({ __value__: ["a", "b", 2] })],
+    // ComfyUI reads one text and one number as a link.
+    [["a", 2], Option.none()],
     [[], Option.some({ __value__: [] })],
     ["a", Option.some({ __value__: ["a"] })],
     [{ __value__: ["b"] }, Option.some({ __value__: ["b"] })],
@@ -665,6 +667,23 @@ describe("NodeSpec.valueSchema", () => {
   ])("sends %j for a MultiCombo as the list a prompt holds", (given, sent) => {
     const several = InputSpec.cases.Combo.make({ ...combo, multiselect: true })
     const schema = Option.getOrThrow(NodeSpec.valueSchema(several))
+    assert.deepStrictEqual(Schema.decodeUnknownOption(schema)(given), sent)
+  })
+
+  it.each<readonly [types: ReadonlyArray<string>, given: unknown, sent: Option.Option<unknown>]>([
+    [["ARRAY"], [{ type: "obj" }], Option.some({ __value__: [{ type: "obj" }] })],
+    [["ARRAY"], [], Option.some({ __value__: [] })],
+    [["ARRAY"], { __value__: ["cat"] }, Option.some({ __value__: ["cat"] })],
+    [["ARRAY"], ["cat", 2], Option.none()],
+    [["ARRAY"], { __value__: ["cat", 2] }, Option.none()],
+    [["ARRAY"], "[]", Option.none()],
+    [["ARRAY"], { type: "obj" }, Option.none()],
+    [["BOUNDING_BOXES"], [{ x: 1 }], Option.some({ __value__: [{ x: 1 }] })],
+    [["BOUNDING_BOX", "ARRAY", "STRING"], [{ x: 1 }], Option.some({ __value__: [{ x: 1 }] })],
+    [["COLORS"], ["#F5F5F0"], Option.some({ __value__: ["#F5F5F0"] })],
+    [["COLORS"], [1], Option.none()]
+  ])("sends %j for a link where ComfyUI takes a list", (types, given, sent) => {
+    const schema = Option.getOrThrow(NodeSpec.valueSchema(InputSpec.cases.Link.make({ types })))
     assert.deepStrictEqual(Schema.decodeUnknownOption(schema)(given), sent)
   })
 
@@ -700,6 +719,12 @@ describe("NodeSpec.valueSchema", () => {
       "Combo",
       "DynamicCombo"
     ])
+    // A link of a few types takes a list too.
+    const typesOf = (types: ReadonlyArray<string>) => NodeSpec.takesValue(InputSpec.cases.Link.make({ types }))
+    assert.isTrue(typesOf(["ARRAY"]))
+    assert.isTrue(typesOf(["BOUNDING_BOX", "ARRAY"]))
+    assert.isFalse(typesOf(["BOUNDING_BOX"]))
+    assert.isFalse(typesOf(["*"]))
   })
 })
 
@@ -712,9 +737,19 @@ describe("NodeSpec.fromText", () => {
     ["a choice that is a number", InputSpec.cases.Combo.make({ options: [1, 2], control: false }), "2", 2],
     ["a name among the choices", InputSpec.cases.Combo.make({ options: ["euler"], control: false }), "euler", "euler"],
     ["a name not among them", InputSpec.cases.Combo.make({ options: ["euler"], control: false }), "heun", "heun"],
-    ["digits for a text", InputSpec.cases.String.make({ multiline: true, dynamicPrompts: false }), "007", "007"]
+    ["digits for a text", InputSpec.cases.String.make({ multiline: true, dynamicPrompts: false }), "007", "007"],
+    ["a list for a link that takes one", InputSpec.cases.Link.make({ types: ["ARRAY"] }), '[{"a":1}]', [{ a: 1 }]],
+    [
+      "a list as a prompt holds it",
+      InputSpec.cases.Link.make({ types: ["ARRAY"] }),
+      '{"__value__":["a"]}',
+      { __value__: ["a"] }
+    ],
+    ["a list that is not JSON", InputSpec.cases.Link.make({ types: ["COLORS"] }), "#F5F5F0", "#F5F5F0"],
+    ["JSON that is no list, for a link that takes one", InputSpec.cases.Link.make({ types: ["ARRAY"] }), "{}", "{}"],
+    ["a list for a link that takes none", InputSpec.cases.Link.make({ types: ["IMAGE"] }), "[1]", "[1]"]
   ])("reads %s", (_, spec, text, value) => {
-    assert.strictEqual(NodeSpec.fromText(spec, text), value)
+    assert.deepStrictEqual(NodeSpec.fromText(spec, text), value)
   })
 
   it.each<readonly [text: string, value: number]>([

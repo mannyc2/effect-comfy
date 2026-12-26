@@ -11,7 +11,7 @@ import { Option, Predicate, Schema, SchemaGetter } from "effect"
  * `Schema.Unknown` refuses those values, so a call that works with one ComfyUI
  * would fail behind a host, in a recording and in a dry run.
  */
-const JsonValue = Schema.declare((_value: unknown): _value is unknown => true, {
+export const JsonValue = Schema.declare((_value: unknown): _value is unknown => true, {
   toCodecJson: () =>
     Schema.link<unknown>()(Schema.Json, {
       decode: SchemaGetter.passthrough({ strict: false }),
@@ -26,3 +26,8 @@ const JsonValue = Schema.declare((_value: unknown): _value is unknown => true, {
 
 /** Values by name, each of which becomes JSON as `JSON.stringify` writes it. */
 export const JsonRecord = Schema.Record(Schema.String, JsonValue)
+
+const encodeJson = Schema.encodeUnknownOption(Schema.toCodecJson(JsonValue))
+
+/** The JSON that `value` becomes, which a host gets in its place, or `value` when it becomes none. */
+export const asJson = (value: unknown): unknown => Option.getOrElse(encodeJson(value), () => value)
