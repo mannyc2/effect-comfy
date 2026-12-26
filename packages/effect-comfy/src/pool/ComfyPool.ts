@@ -24,6 +24,10 @@
  * that backend's error, since it may have it: "no such prompt" is what they
  * all said.
  *
+ * A call that asks several backends goes by the others once one has not
+ * answered for its `unreachableAfter` (30 seconds by default), as when its
+ * ComfyUI is frozen.
+ *
  * @since 0.0.3
  */
 import { Context, Effect, Layer, Match } from "effect"

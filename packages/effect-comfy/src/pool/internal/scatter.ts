@@ -25,7 +25,7 @@ import {
   type ModelMetadata
 } from "../../ComfySchema.ts"
 import type { ImageRequest } from "../../internal/files.ts"
-import { isNotFound } from "../../internal/http.ts"
+import * as ComfyHttp from "../../internal/http.ts"
 import type * as NodeSuggestions from "../../workflow/NodeSuggestions.ts"
 import type { BackendHandle, ComfyBackends } from "../ComfyBackends.ts"
 import { BackendRequired, NoAvailableBackend, NoBackendReason, UnknownBackend } from "../PoolError.ts"
@@ -136,6 +136,25 @@ export const withCircuitBackend = <A, E>(
     )
   )
 
+/**
+ * `withCircuitBackend` for a question that a call puts to several backends.
+ * One that has not answered it after `unreachableAfter`, such as a ComfyUI that
+ * is frozen while its machine still takes connections, counts as unreachable,
+ * so that it does not hold up what the others say.
+ */
+export const askBackend = <A, E>(
+  backends: BackendsService,
+  breaker: MaybeBreaker,
+  id: BackendId,
+  ask: (handle: BackendHandle) => Effect.Effect<A, E>
+) =>
+  withCircuitBackend(backends, breaker, id, (handle) =>
+    Effect.timeoutOrElse(ask(handle), {
+      duration: handle.connection.unreachableAfter,
+      orElse: () => Effect.fail(ComfyHttp.unreachable())
+    })
+  )
+
 const isComfyRequestError = Schema.is(ComfyRequestError)
 const isAssetRefused = Schema.is(AssetRefused)
 const isAssetsDisabled = Schema.is(AssetsDisabled)
@@ -151,7 +170,7 @@ export const firstScatterFailure = <E>(
 ): E | NoAvailableBackend =>
   toScatterFailure(
     Option.getOrElse(
-      Array.findFirst(errors, (error) => isComfyRequestError(error) && !isNotFound(error)).pipe(
+      Array.findFirst(errors, (error) => isComfyRequestError(error) && !ComfyHttp.isNotFound(error)).pipe(
         Option.orElse(() => Array.findFirst(errors, (error) => isCircuitBreakerError(error))),
         Option.orElse(() => Array.findFirst(errors, (error) => isAssetRefused(error))),
         Option.orElse(() => Array.findFirst(errors, (error) => isAssetsDisabled(error)))
@@ -233,7 +252,7 @@ const askWhoHolds = Effect.fnUntraced(function* (
   const probes = yield* Effect.forEach(
     yield* backends.ids,
     (id) =>
-      withCircuitBackend(backends, breaker, id, (handle) =>
+      askBackend(backends, breaker, id, (handle) =>
         Effect.as(Stream.runHead(handle.procedures.GetImageStream(ref)), id)
       ).pipe(Effect.result),
     { concurrency: SCATTER_CONCURRENCY }
@@ -241,7 +260,7 @@ const askWhoHolds = Effect.fnUntraced(function* (
   const [answers, errors] = Array.separate(probes)
   const holders = Array.getSomes(answers)
   if (Array.isReadonlyArrayNonEmpty(holders)) {
-    if (Array.every(errors, (error) => !isCircuitBreakerError(error) && isNotFound(error))) {
+    if (Array.every(errors, (error) => !isCircuitBreakerError(error) && ComfyHttp.isNotFound(error))) {
       yield* Effect.forEach(holders, (id) => directory.recordArtifact(ref, id), { discard: true })
     }
     return holders
@@ -405,7 +424,7 @@ export const search = Effect.fnUntraced(function* <A, Miss>(
   const [answers, errors] = yield* askUntil(
     ids,
     (id) =>
-      withCircuitBackend(backends, breaker, id, (handle) =>
+      askBackend(backends, breaker, id, (handle) =>
         Effect.map(ask(handle), (answer) => Result.map(answer, (value) => ({ backendId: id, value })))
       ),
     (answer) => Result.isSuccess(answer)
@@ -510,7 +529,7 @@ export const orAssetMiss = <A>(
     Effect.map((found) => Result.succeed(found)),
     Effect.catchTag(["AssetNotFound", "AssetRefused", "AssetsDisabled"], (miss) => Effect.succeed(Result.fail(miss))),
     Effect.catchTag("ComfyRequestError", (error) =>
-      isNotFound(error) ? Effect.succeed(Result.fail(error)) : Effect.fail(error)
+      ComfyHttp.isNotFound(error) ? Effect.succeed(Result.fail(error)) : Effect.fail(error)
     )
   )
 
@@ -543,7 +562,7 @@ const askForHash = Effect.fnUntraced(function* (
   const [answers, errors] = yield* askUntil(
     yield* backends.ids,
     (id) =>
-      withCircuitBackend(backends, breaker, id, (handle) =>
+      askBackend(backends, breaker, id, (handle) =>
         Effect.map(handle.procedures.HasAssetHash({ hash }), (holds) => ({ id, holds }))
       ),
     ({ holds }) => enough(holds)
@@ -632,11 +651,14 @@ export const askAll = Effect.fnUntraced(function* <A, E>(
   backends: BackendsService,
   run: (handle: BackendHandle) => Effect.Effect<A, E>,
   breaker: MaybeBreaker
-): Effect.fn.Return<ReadonlyArray<{ readonly id: BackendId; readonly value: A }>, E | NoAvailableBackend> {
+): Effect.fn.Return<
+  ReadonlyArray<{ readonly id: BackendId; readonly value: A }>,
+  E | ComfyRequestError | NoAvailableBackend
+> {
   const results = yield* Effect.forEach(
     yield* backends.ids,
     (id) =>
-      withCircuitBackend(backends, breaker, id, (handle) => Effect.map(run(handle), (value) => ({ id, value }))).pipe(
+      askBackend(backends, breaker, id, (handle) => Effect.map(run(handle), (value) => ({ id, value }))).pipe(
         Effect.result
       ),
     { concurrency: SCATTER_CONCURRENCY }

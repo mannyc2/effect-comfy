@@ -16,14 +16,14 @@ import type { NoAvailableBackend } from "../PoolError.ts"
 import type { BackendId } from "../PoolSchema.ts"
 import type { PromptDirectory } from "../PromptDirectory.ts"
 import {
+  askBackend,
   emptyPool,
   type Found,
   firstScatterFailure,
   nameBackends,
   recordOutputs,
   SCATTER_CONCURRENCY,
-  search,
-  withCircuitBackend
+  search
 } from "./scatter.ts"
 
 type LookupError = ComfyRequestError | NoAvailableBackend
@@ -158,7 +158,7 @@ export const makePromptLookup = (
     )
     const [, failures] = yield* Effect.partition(
       batches,
-      ({ batch, id }) => withCircuitBackend(backends, breaker, id, (handle) => run(handle, batch)),
+      ({ batch, id }) => askBackend(backends, breaker, id, (handle) => run(handle, batch)),
       { concurrency: SCATTER_CONCURRENCY }
     )
     return Array.isReadonlyArrayNonEmpty(failures) ? yield* firstScatterFailure(failures) : undefined

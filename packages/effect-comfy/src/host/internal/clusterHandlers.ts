@@ -5,17 +5,17 @@
 import { Array, Effect, HashMap, Match, Option, Order, Record, Schema, type Stream, String } from "effect"
 import type { CircuitBreaker } from "effect/persistence"
 import type { Rpc } from "effect/rpc"
-import { ComfyRequestError, PromptNotFound } from "../../ComfyError.ts"
+import { type ComfyRequestError, PromptNotFound } from "../../ComfyError.ts"
 import type { PromptId, Queue } from "../../ComfySchema.ts"
 import * as ComfyHttp from "../../internal/http.ts"
 import { mutates } from "../../internal/operations.ts"
 import type { ComfyBackends } from "../../pool/ComfyBackends.ts"
-import { executeWithCircuit, isCircuitBreakerError } from "../../pool/internal/circuit.ts"
+import { isCircuitBreakerError } from "../../pool/internal/circuit.ts"
 import { makeIndexer } from "../../pool/internal/dispatchIndex.ts"
 import { mergeHistoryFair } from "../../pool/internal/dispatchMerge.ts"
 import { mergeEventStreams, mergeQueueStatusStreams } from "../../pool/internal/dispatchStreams.ts"
 import { makePromptLookup } from "../../pool/internal/promptLookup.ts"
-import { fanOutRead, SCATTER_CONCURRENCY, withBackend, withGuardedBackend } from "../../pool/internal/scatter.ts"
+import { askBackend, fanOutRead, SCATTER_CONCURRENCY, withGuardedBackend } from "../../pool/internal/scatter.ts"
 import { NoAvailableBackend, type UnknownBackend } from "../../pool/PoolError.ts"
 import type { BackendId } from "../../pool/PoolSchema.ts"
 import type { PromptDirectory } from "../../pool/PromptDirectory.ts"
@@ -27,9 +27,7 @@ import {
   ClusterQueueEntry,
   type PromptLocation
 } from "../HostSchema.ts"
-import { internalsOf } from "../../pool/internal/backendInternals.ts"
 
-const isComfyRequestError = Schema.is(ComfyRequestError)
 const isNoAvailableBackend = Schema.is(NoAvailableBackend)
 const sameClusterQueue = Schema.toEquivalence(Schema.Array(ClusterQueueEntry))
 
@@ -168,25 +166,19 @@ export const makeClusterHandlers = (
         const entries = yield* Effect.forEach(
           ids,
           (id) =>
-            Effect.flatMap(internalsOf(backends).circuitKeyFor(id), (key) =>
-              executeWithCircuit(
-                breaker,
-                key,
-                withBackend(backends, id, (handle) => handle.procedures.GetSystemStats(undefined))
-              )
-            ).pipe(
-              Effect.map((stats): readonly [BackendId, BackendStatsResult] => [
-                id,
-                BackendStatsResult.cases.Ok.make({ stats })
-              ]),
-              Effect.catch((error) => {
-                const message = isCircuitBreakerError(error)
-                  ? circuitStatsReason(error)
-                  : isComfyRequestError(error)
-                    ? wireSafeStatsReason(error)
-                    : "Backend removed"
-                return Effect.succeed([id, BackendStatsResult.cases.Unavailable.make({ message })] as const)
-              })
+            askBackend(backends, breaker, id, (handle) => handle.procedures.GetSystemStats(undefined)).pipe(
+              Effect.match({
+                onSuccess: (answer) =>
+                  Option.match(answer, {
+                    onNone: () => BackendStatsResult.cases.Unavailable.make({ message: "Backend removed" }),
+                    onSome: (stats) => BackendStatsResult.cases.Ok.make({ stats })
+                  }),
+                onFailure: (error) =>
+                  BackendStatsResult.cases.Unavailable.make({
+                    message: isCircuitBreakerError(error) ? circuitStatsReason(error) : wireSafeStatsReason(error)
+                  })
+              }),
+              Effect.map((result) => [id, result] as const)
             ),
           { concurrency: SCATTER_CONCURRENCY }
         )

@@ -421,6 +421,9 @@ and opt-in `healthEndpoints` on `ComfyHost`):
     backend the directory names, or else asks them all (`internal/promptLookup.ts`). A backend that does not
     answer may have the prompt, so unless another has it, that failure is the answer. "No such prompt" and
     "cancelled" are said only when every backend has answered: on the first a caller queues the prompt again.
+  - A call that asks several backends (`askBackend` in `internal/scatter.ts`) counts one as unreachable once it
+    has not answered for its connection's `unreachableAfter`. A ComfyUI that is frozen still takes connections,
+    so without that each such call would wait for it, five minutes with undici.
   - `QueueStatus` and `Events` are the streams of the pool's backends as one (`internal/dispatchStreams.ts`),
     each from when its backend joins until it leaves. A backend whose stream fails is left out until it is
     up again, and only when all have failed does the pool's stream fail. An empty pool has an empty queue.
