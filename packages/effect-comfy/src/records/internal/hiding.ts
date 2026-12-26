@@ -156,7 +156,13 @@ export const workflow = (mark: Mark, nodes: ApiWorkflow): Effect.Effect<Record.R
     (entries) => Record.fromEntries(entries)
   )
 
-// A field left undefined is not in the file.
+/** Hides a text that may be missing. A field left undefined is not in the file. */
+export const maybe = (
+  hide: (mark: Mark, text: string) => Effect.Effect<string>,
+  mark: Mark,
+  text: string | undefined
+): Effect.Effect<string | undefined> => (text === undefined ? Effect.undefined : hide(mark, text))
+
 const problem = Effect.fnUntraced(function* (
   mark: Mark,
   found: {
@@ -168,9 +174,9 @@ const problem = Effect.fnUntraced(function* (
 ) {
   const recorded: Problem = {
     code: yield* errorCode(mark, found.code),
-    node: found.nodeId === undefined ? undefined : yield* nodeId(mark, found.nodeId),
-    classType: found.classType === undefined ? undefined : yield* classType(mark, found.classType),
-    input: found.input === undefined ? undefined : yield* inputName(mark, found.input)
+    node: yield* maybe(nodeId, mark, found.nodeId),
+    classType: yield* maybe(classType, mark, found.classType),
+    input: yield* maybe(inputName, mark, found.input)
   }
   return recorded
 })

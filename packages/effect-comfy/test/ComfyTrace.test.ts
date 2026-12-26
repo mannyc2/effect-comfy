@@ -670,8 +670,9 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("ComfyTrace.run on the fake
         [
           "comfy.run",
           "comfy.queue_wait",
-          "comfy.node.CheckpointLoaderSimple",
           "comfy.node.Busy",
+          "comfy.node.CheckpointLoaderSimple",
+          "comfy.node.VAEDecode",
           "comfy.node.SaveImage"
         ]
       )

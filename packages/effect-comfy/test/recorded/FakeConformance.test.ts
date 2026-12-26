@@ -61,8 +61,8 @@ const exchangeLine = Effect.fnUntraced(function* (exchange: Recording.Exchange, 
 
 /**
  * The fake decides how a prompt ends from the class types in it (`Fails`,
- * `Interrupted`); a node of that class, added to the recorded prompt, carries
- * them here.
+ * `Interrupted`); a node of that class, added to the recorded prompt before
+ * its own nodes, ends it here.
  */
 const endings: Readonly<Record<string, string>> = {
   error: "Fails",
@@ -78,14 +78,14 @@ const withEnding = (prompt: unknown, scenario: string): Effect.Effect<unknown> =
     onSome: (classType) =>
       Option.match(decodeObject(prompt), {
         onNone: () => Effect.die(`${scenario}: the recorded prompt is not an object, so no ending node can be added`),
-        onSome: (nodes) => Effect.succeed({ ...nodes, ending: { class_type: classType, inputs: {} } })
+        onSome: (nodes) => Effect.succeed({ "0": { class_type: classType, inputs: {} }, ...nodes })
       })
   })
 
 // Runs the scenario's first prompt on the fake, with what the recorder sent
 // beside it. The fake's run differs from the recorded one in the prompt and
-// client ids, and, for the error and interrupt scenarios, in the `ending` node
-// `withEnding` adds so the fake ends the prompt as ComfyUI did.
+// client ids, and, for the error and interrupt scenarios, in the node
+// `withEnding` adds so that the fake ends the prompt as ComfyUI did.
 const runScenario = Effect.fnUntraced(function* (transcript: Recording.Transcript, base: URL) {
   const promptId = yield* ComfySchema.randomPromptId
   const clientId = "conformance"

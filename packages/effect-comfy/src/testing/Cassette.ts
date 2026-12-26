@@ -453,7 +453,8 @@ const makeRecorder = Effect.gen(function* () {
 
 /**
  * A client that calls the `ComfyClient` it is given and records each call
- * and its answer, which `Recorder` gives as a cassette.
+ * and its answer, which `Recorder` gives as a cassette. Each use of this layer
+ * is a recording of its own, so take the client and its `Recorder` from one.
  *
  * **Example** (Recording calls to a ComfyUI, here the fake one, and replaying them with none)
  *
@@ -482,15 +483,21 @@ const makeRecorder = Effect.gen(function* () {
  * @since 0.0.4
  * @category layers
  */
-export const layerRecord: Layer.Layer<ComfyClient | Recorder, never, ComfyClient> = Layer.effectContext(
-  Effect.map(makeRecorder, ({ client, recorder }) =>
-    Context.make(ComfyClient, client).pipe(Context.add(Recorder, recorder))
+export const layerRecord: Layer.Layer<ComfyClient | Recorder, never, ComfyClient> =
+  // Fresh, or a recording of a second client would call the first one.
+  Layer.fresh(
+    Layer.effectContext(
+      Effect.map(makeRecorder, ({ client, recorder }) =>
+        Context.make(ComfyClient, client).pipe(Context.add(Recorder, recorder))
+      )
+    )
   )
-)
 
 /**
  * `layerRecord`, writing the cassette to `path` as the layer is released,
- * so after every call it served. A write that fails is a defect.
+ * so after every call it served. The file is opened as the layer is built, so
+ * a path that cannot be written, as in a folder that does not exist, is a
+ * defect before the first call. What the file held stays until then.
  *
  * @since 0.0.4
  * @category layers
@@ -502,6 +509,7 @@ export const layerRecordFile = (
     Effect.gen(function* () {
       const { client, recorder } = yield* makeRecorder
       const fs = yield* FileSystem.FileSystem
+      yield* Effect.orDie(fs.writeFileString(path, "", { flag: "a" }))
       yield* Effect.addFinalizer(() =>
         Effect.orDie(Effect.flatMap(recorder.cassette, (cassette) => writeWith(fs, path, cassette)))
       )

@@ -30,6 +30,16 @@ export const spoken = (seconds: number): string => {
     : whole(Math.round(seconds / 3600), "an hour", "hours")
 }
 
+/** A run, or as much of it as someone waited for. */
+interface Lasts {
+  readonly seconds: number
+  /** Nobody waited for its end. */
+  readonly isCut: boolean
+}
+
+/** How long a run takes, in a sentence: `4 minutes`, or `more than 4 minutes`. */
+export const lasting = ({ isCut, seconds }: Lasts): string => `${isCut ? "more than " : ""}${spoken(seconds)}`
+
 /** Beside a picture: `8 s`, `4 min`. The number and its unit stay on one line. */
 export const short = (seconds: number): string =>
   seconds < 9.5
@@ -39,6 +49,9 @@ export const short = (seconds: number): string =>
       : seconds < 5700
         ? `${rounded(seconds / 60)}${apart}min`
         : `${Math.round(seconds / 3600)}${apart}h`
+
+/** How long a run takes, beside a picture: `4 min`, or `over 4 min`. */
+export const lastingShort = ({ isCut, seconds }: Lasts): string => `${isCut ? "over " : ""}${short(seconds)}`
 
 const inMinutes = (seconds: number): string => {
   const all = Math.round(seconds)

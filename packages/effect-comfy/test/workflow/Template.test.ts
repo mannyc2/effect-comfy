@@ -1126,6 +1126,20 @@ describe("an input that takes a link or a list", () => {
     )
   )
 
+  it.effect("is missing too as `undefined`, which JSON leaves out", () =>
+    Effect.gen(function* () {
+      const unset = { ...words, "1": node("ConvertArrayToString", { array: undefined }) }
+      const template = yield* make(unset)
+      assert.deepStrictEqual(template.missing, [{ nodeId: "1", classType: "ConvertArrayToString", input: "array" }])
+      assert.deepStrictEqual(yield* problemsOf(Template.apply(template, { "1.array": undefined })), [
+        "MissingValue 1.array"
+      ])
+      assert.deepStrictEqual(yield* problemsOf(make({ "1": node("SaveImage", { images: undefined }) })), [
+        "MissingInput 1.images"
+      ])
+    })
+  )
+
   it.effect("is not missing with a default, which also replaces a list that ComfyUI takes for a link", () =>
     Effect.gen(function* () {
       const settings = params({ boxes: { input: "1.array", default: boxes } })

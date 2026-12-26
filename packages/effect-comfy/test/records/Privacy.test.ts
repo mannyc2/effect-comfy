@@ -1,15 +1,16 @@
 /**
  * No text that someone wrote gets into a record. A marked text is put in every
- * place a run could carry one, and then looked for in the files.
+ * place a run could carry one, and then looked for in every byte that is
+ * written. What a record shows on purpose is in `shown.test.ts`.
  */
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, FileSystem, Layer, Path, Record, Stream, String } from "effect"
+import { Array, Effect, Layer, Record, Stream, String } from "effect"
 import { ComfyClient, ComfyError, ComfySchema } from "../../src/index.ts"
-import { RunRecord, type RunRecorder, RunRecords } from "../../src/records/index.ts"
+import { RunRecord, type RunRecorder } from "../../src/records/index.ts"
 import { FakeComfy, Samples } from "../../src/testing/index.ts"
 import { EditorWorkflow, Template } from "../../src/workflow/index.ts"
 import { promptId } from "../reported.ts"
-import { directory, Folder, provideNew, recordOf, texts } from "./recording.ts"
+import { files, Folder, recordOf, texts } from "./recording.ts"
 
 const { RunEvent } = ComfySchema
 
@@ -18,24 +19,8 @@ const secret = "Zanzibar"
 const workflow = {
   "3": {
     class_type: "KSampler",
-    inputs: {
-      seed: 1,
-      steps: 20,
-      cfg: 7.5,
-      sampler_name: "euler",
-      scheduler: `${secret} schedule`,
-      denoise: 1,
-      model: ["4", 0],
-      positive: ["6", 0],
-      latent_image: [secret, 0],
-      broken_link: [secret, 0.5]
-    },
+    inputs: { seed: 1, scheduler: `${secret} schedule`, latent_image: [secret, 0], broken_link: [secret, 0.5] },
     _meta: { title: `${secret} sampler`, note: secret }
-  },
-  "4": {
-    class_type: "CheckpointLoaderSimple",
-    inputs: { ckpt_name: "SDXL/base_1.0.safetensors" },
-    _meta: { title: secret }
   },
   "6": {
     class_type: "CLIPTextEncode",
@@ -89,7 +74,9 @@ const nodeErrors: ComfySchema.NodeErrors = {
   }
 }
 
-const events: ReadonlyArray<ComfySchema.RunEvent> = [
+const picture = { filename: `${secret}.png`, subfolder: secret, type: "output" } as const
+
+const events = Stream.fromIterable<ComfySchema.RunEvent>([
   RunEvent.cases.Queued.make({ promptId, queueNumber: 1, nodeErrors, workflow }),
   RunEvent.cases.Started.make({ promptId }),
   RunEvent.cases.Cached.make({ promptId, nodes: ["4", `${secret} cached`] }),
@@ -101,104 +88,72 @@ const events: ReadonlyArray<ComfySchema.RunEvent> = [
   }),
   RunEvent.cases.Executing.make({ promptId, nodeId: secret }),
   RunEvent.cases.Progress.make({ promptId, nodeId: secret, value: 1, max: 2 }),
-  RunEvent.cases.Executed.make({
+  RunEvent.cases.Executed.make({ promptId, nodeId: secret, output: { text: [secret], images: [picture] } })
+])
+
+// How a run can end, with the text in each place that has room for one.
+const errors: Readonly<Record<string, unknown>> = {
+  "a node's error": new ComfyError.RunFailed({
     promptId,
     nodeId: secret,
-    output: { text: [secret], images: [{ filename: `${secret}.png`, subfolder: secret, type: "output" }] }
-  })
-]
-
-const succeeded = RunEvent.cases.Succeeded.make({
-  promptId,
-  outputs: { [secret]: { images: [{ filename: `${secret}.png`, subfolder: secret, type: "output" }] } }
-})
-
-const requestError = (reason: ComfyError.ComfyRequestError["reason"]) => new ComfyError.ComfyRequestError({ reason })
-
-// A node's error of which one part is a wording of PyTorch's, among text of the run.
-const knownFailure = Stream.fail(
-  new ComfyError.RunFailed({
+    classType: `workflow/${secret}`,
+    exceptionType: `${secret} Error`,
+    message: `Cannot draw "${secret}"`
+  }),
+  "a node's error in a known wording": new ComfyError.RunFailed({
     promptId,
     nodeId: "3",
     classType: "KSampler",
     exceptionType: "RuntimeError",
     message: `${secret}: expected scalar type ${secret} but found Float. mat1 and mat2 shapes cannot be multiplied (77x768 and 1024x320) ${secret}`
-  })
-)
+  }),
+  "an interruption": new ComfyError.RunInterrupted({ promptId, nodeId: secret }),
+  "ComfyUI's validation": new ComfyError.PromptValidationError({
+    message: secret,
+    errorType: "prompt_outputs_failed_validation",
+    details: secret,
+    extraInfo: { receivedValue: secret },
+    nodeErrors
+  }),
+  "ComfyUI's validation of the whole workflow": new ComfyError.PromptValidationError({
+    message: secret,
+    errorType: `${secret} error`,
+    nodeErrors: {}
+  }),
+  "the template's check": new Template.TemplateInvalid({
+    problems: [
+      Template.Problem.cases.BadValue.make({
+        name: `${secret}.text`,
+        address: `${secret}.${secret} input`,
+        message: `Expected a number, got "${secret}"`
+      }),
+      Template.Problem.cases.BadSettings.make({ message: secret }),
+      Template.Problem.cases.UnknownNodeClass.make({ nodeId: secret, classType: `workflow>${secret}` }),
+      Template.Problem.cases.AmbiguousName.make({ name: secret, candidates: [secret] })
+    ]
+  }),
+  "the conversion": new EditorWorkflow.ConversionFailed({
+    problems: [
+      EditorWorkflow.Problem.cases.Malformed.make({ message: secret }),
+      EditorWorkflow.Problem.cases.Unresolved.make({ nodeId: secret, input: `${secret} input`, reason: secret })
+    ]
+  }),
+  "a missing workflow": new ComfyError.WorkflowNotFound({ path: ComfySchema.WorkflowPath.make(`${secret}.json`) }),
+  "an answer ComfyUI should not give": new ComfyError.ComfyRequestError({
+    reason: new ComfyError.ErrorStatus({ status: 500, message: secret, body: secret })
+  }),
+  "a missing prompt": new ComfyError.PromptNotFound({ promptId: ComfySchema.PromptId.make(secret) }),
+  "another error": { _tag: `${secret} error`, message: secret },
+  "an error without a tag": secret
+}
 
-// How a run can end, with the text in each place an error has for one.
 const endings: ReadonlyArray<readonly [name: string, ending: Stream.Stream<ComfySchema.RunEvent, unknown>]> = [
-  ["success", Stream.succeed(succeeded)],
   [
-    "a node's error",
-    Stream.fail(
-      new ComfyError.RunFailed({
-        promptId,
-        nodeId: secret,
-        classType: `workflow/${secret}`,
-        exceptionType: `${secret} Error`,
-        message: `Cannot draw "${secret}"`
-      })
-    )
+    "success",
+    Stream.succeed(RunEvent.cases.Succeeded.make({ promptId, outputs: { [secret]: { images: [picture] } } }))
   ],
-  ["a node's error in a known wording", knownFailure],
-  ["an interruption", Stream.fail(new ComfyError.RunInterrupted({ promptId, nodeId: secret }))],
-  [
-    "ComfyUI's validation",
-    Stream.fail(
-      new ComfyError.PromptValidationError({
-        message: secret,
-        errorType: "prompt_outputs_failed_validation",
-        details: secret,
-        extraInfo: { receivedValue: secret },
-        nodeErrors
-      })
-    )
-  ],
-  [
-    "ComfyUI's validation of the whole workflow",
-    Stream.fail(new ComfyError.PromptValidationError({ message: secret, errorType: `${secret} error`, nodeErrors: {} }))
-  ],
-  [
-    "the template's check",
-    Stream.fail(
-      new Template.TemplateInvalid({
-        problems: [
-          Template.Problem.cases.BadValue.make({
-            name: `${secret}.text`,
-            address: `${secret}.${secret} input`,
-            message: `Expected a number, got "${secret}"`
-          }),
-          Template.Problem.cases.BadSettings.make({ message: secret }),
-          Template.Problem.cases.UnknownNodeClass.make({ nodeId: secret, classType: `workflow>${secret}` }),
-          Template.Problem.cases.AmbiguousName.make({ name: secret, candidates: [secret] })
-        ]
-      })
-    )
-  ],
-  [
-    "the conversion",
-    Stream.fail(
-      new EditorWorkflow.ConversionFailed({
-        problems: [
-          EditorWorkflow.Problem.cases.Malformed.make({ message: secret }),
-          EditorWorkflow.Problem.cases.Unresolved.make({ nodeId: secret, input: `${secret} input`, reason: secret })
-        ]
-      })
-    )
-  ],
-  [
-    "a missing workflow",
-    Stream.fail(new ComfyError.WorkflowNotFound({ path: ComfySchema.WorkflowPath.make(`${secret}.json`) }))
-  ],
-  [
-    "an answer ComfyUI should not give",
-    Stream.fail(requestError(new ComfyError.ErrorStatus({ status: 500, message: secret, body: secret })))
-  ],
-  ["a missing prompt", Stream.fail(new ComfyError.PromptNotFound({ promptId: ComfySchema.PromptId.make(secret) }))],
-  ["another error", Stream.fail({ _tag: `${secret} error`, message: secret })],
-  ["an error without a tag", Stream.fail(secret)],
-  ["a defect", Stream.die(secret)]
+  ["a defect", Stream.die(secret)],
+  ...Array.map(Record.toEntries(errors), ([name, error]) => [name, Stream.fail(error)] as const)
 ]
 
 const options: RunRecorder.Options = {
@@ -207,157 +162,44 @@ const options: RunRecorder.Options = {
   url: `http://${secret}:${secret}@127.0.0.1:8188/${secret}?token=${secret}#${secret}`
 }
 
-// Where in `text` the marked one is, with what is around it.
-const found = (text: string): ReadonlyArray<string> =>
-  Array.map(Array.fromIterable(String.matchAll(String.toLowerCase(text), /.{0,40}zanzibar.{0,10}/g)), ([part]) => part)
-
-// The mark of a prompt in the record of a run, and the key it was made with.
-const markOf = (text: string) =>
-  Effect.map(
-    recordOf(Stream.empty, { workflow: { "6": { class_type: "CLIPTextEncode", inputs: { text } } } }),
-    (record) => [record.key, record.workflow?.["6"]?.inputs.text] as const
+/** Where the marked text is in the folder, with what is around it. */
+const found = Effect.gen(function* () {
+  const written = [...(yield* texts), ...(yield* files)]
+  return Array.flatMap(written, (text) =>
+    Array.map(Array.fromIterable(String.matchAll(text, /.{0,40}zanzibar.{0,10}/gi)), ([part]) => part)
   )
+})
 
 layer(Folder, { buildPerTest: true })("a text someone wrote", (it) => {
-  for (const [name, ending] of endings) {
-    it.effect(`stays out of the record of a run that ends with ${name}`, () =>
-      Effect.gen(function* () {
-        const record = yield* recordOf(Stream.concat(Stream.fromIterable(events), ending), options)
-        assert.isDefined(record.outcome)
-        const written = yield* texts
-        assert.isNotEmpty(written)
-        assert.deepStrictEqual(
-          Array.flatMap(written, (text) => found(text)),
-          []
-        )
-      })
-    )
-
-    it.effect(`stays out when nothing was queued before ${name}`, () =>
-      Effect.gen(function* () {
-        yield* recordOf(ending, options)
-        assert.deepStrictEqual(
-          Array.flatMap(yield* texts, (text) => found(text)),
-          []
-        )
-      })
-    )
-  }
-
-  it.effect("stays out as a file's name and a prompt id", () =>
+  it.effect.each(endings)("stays out of the record of a run that ends with %s", ([, ending]) =>
     Effect.gen(function* () {
-      yield* recordOf(Stream.make(RunEvent.cases.Started.make({ promptId: ComfySchema.PromptId.make(secret) })), {
-        source: { kind: "gallery", name: `someones-pack/${secret}` }
-      })
-      yield* recordOf(Stream.empty, { source: { kind: "saved", name: secret } })
-      const written = yield* texts
-      assert.lengthOf(written, 2)
-      assert.deepStrictEqual(
-        Array.flatMap(written, (text) => found(text)),
-        []
-      )
-      const fs = yield* FileSystem.FileSystem
-      assert.deepStrictEqual(
-        Array.flatMap(yield* fs.readDirectory(yield* directory), (file) => found(file)),
-        []
-      )
+      const { nodes, outcome } = yield* recordOf(Stream.concat(events, ending), options)
+      assert.isDefined(outcome)
+      assert.lengthOf(Record.keys(nodes), 1)
+      // And of one that was never queued.
+      yield* recordOf(ending, options)
+      assert.deepStrictEqual(yield* found, [])
     })
   )
 
-  it.effect("leaves what is a setting, a model's name or a part of the graph", () =>
+  it.effect.each<readonly [source: RunRecord.Source]>([
+    [{ kind: "gallery", name: `someones-pack/${secret}` }],
+    [{ kind: "saved", name: secret }],
+    [{ kind: "file", name: secret }]
+  ])("stays out as the name of %j", ([source]) =>
     Effect.gen(function* () {
-      const record = yield* recordOf(Stream.fromIterable(events), options)
-      const { "3": sampler, "4": loader, "7": flux, "8": other } = record.workflow ?? {}
-      const { broken_link, latent_image, scheduler, ...shown } = sampler?.inputs ?? {}
-      assert.deepStrictEqual(shown, {
-        seed: 1,
-        steps: 20,
-        cfg: 7.5,
-        sampler_name: "euler",
-        denoise: 1,
-        model: ["4", 0],
-        positive: ["6", 0]
-      })
-      const mark = /^~[0-9a-f]{12}$/
-      assert.match(String.String(scheduler), mark)
-      assert.match(String.String(broken_link), mark)
-      // A link still shows that it is one.
-      const [source, output] = Array.isArray(latent_image) ? latent_image : []
-      assert.match(String.String(source), mark)
-      assert.strictEqual(output, 0)
-      assert.deepStrictEqual(loader, {
-        class_type: "CheckpointLoaderSimple",
-        inputs: { ckpt_name: "SDXL/base_1.0.safetensors" }
-      })
-      assert.strictEqual(flux?.inputs.guidance, 3.5)
-      // Every input of the custom node is there, so that a change of one shows.
-      assert.deepStrictEqual(Record.keys(other?.inputs ?? {}), Record.keys(workflow["8"].inputs))
-      assert.deepStrictEqual(
-        Record.filter(other?.inputs ?? {}, (value) => !RunRecord.isHidden(value)),
-        {}
-      )
-      assert.strictEqual(record.server?.url, "http://127.0.0.1:8188")
+      const record = yield* recordOf(Stream.empty, { source })
+      assert.strictEqual(record.source?.kind, source.kind)
+      assert.deepStrictEqual(yield* found, [])
     })
   )
 
-  it.effect("shows the rows of a LoRA list, lists of numbers and a template that ComfyUI ships", () =>
+  it.effect("stays out as the id of a prompt", () =>
     Effect.gen(function* () {
-      const rows = {
-        lora_1: { on: true, lora: "ink/fine.safetensors", strength: 0.8 },
-        lora_2: { on: false, lora: null, strength: 1, strengthTwo: 0.5 },
-        sigmas: [14.6, 7.1, 0],
-        empty: ""
-      }
-      const record = yield* recordOf(Stream.empty, {
-        workflow: { "1": { class_type: "Power Lora Loader (rgthree)", inputs: rows } },
-        source: { kind: "gallery", name: "flux_dev_example" }
-      })
-      assert.deepStrictEqual(record.workflow?.["1"]?.inputs, rows)
-      assert.deepStrictEqual(record.source, { kind: "gallery", name: "flux_dev_example" })
-    })
-  )
-
-  it.effect("keeps only the known wording of an error", () =>
-    Effect.gen(function* () {
-      const { outcome } = yield* recordOf(knownFailure)
-      assert.deepStrictEqual(outcome, {
-        _tag: "Failed",
-        node: "3",
-        classType: "KSampler",
-        exceptionType: "RuntimeError",
-        outOfMemory: false,
-        message: "mat1 and mat2 shapes cannot be multiplied (77x768 and 1024x320)"
-      })
-    })
-  )
-
-  it.effect("has the same mark in each record of a folder, and another in another folder", () =>
-    Effect.gen(function* () {
-      const before = yield* markOf("a cat")
-      assert.deepStrictEqual(yield* markOf("a cat"), before)
-      const [key, changed] = yield* markOf("a dog")
-      assert.strictEqual(key, before[0])
-      assert.notStrictEqual(changed, before[1])
-      const fs = yield* FileSystem.FileSystem
-      const [otherKey, other] = yield* provideNew(
-        markOf("a cat"),
-        RunRecords.layerWith({ directory: yield* fs.makeTempDirectoryScoped() })
-      )
-      assert.notStrictEqual(otherKey, key)
-      assert.notStrictEqual(other, before[1])
-    })
-  )
-
-  it.effect("cannot be read by others on the machine, and neither can the key", () =>
-    Effect.gen(function* () {
-      yield* recordOf(Stream.empty)
-      const fs = yield* FileSystem.FileSystem
-      const path = yield* Path.Path
-      const at = yield* directory
-      const modes = yield* Effect.forEach(yield* fs.readDirectory(at), (file) =>
-        Effect.map(fs.stat(path.join(at, file)), ({ mode }) => (mode & 0o777).toString(8))
-      )
-      assert.deepStrictEqual(modes, ["600", "600"])
+      const event = RunEvent.cases.Started.make({ promptId: ComfySchema.PromptId.make(secret) })
+      const record = yield* recordOf(Stream.make(event))
+      assert.isTrue(RunRecord.isHidden(record.promptId))
+      assert.deepStrictEqual(yield* found, [])
     })
   )
 })
@@ -385,11 +227,8 @@ layer(Layer.merge(Folder, Fake), { buildPerTest: true })("a prompt run through a
         withWorkflow: true
       })
       const record = yield* recordOf(run, { comfy })
-      assert.deepStrictEqual(
-        Array.flatMap(yield* texts, (text) => found(text)),
-        []
-      )
       assert.isTrue(RunRecord.isHidden(record.workflow?.["6"]?.inputs.text))
+      assert.deepStrictEqual(yield* found, [])
     }).pipe(Effect.scoped)
   )
 })

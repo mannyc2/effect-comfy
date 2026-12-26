@@ -45,6 +45,7 @@ import * as ComfyConnection from "./ComfyConnection.ts"
 import * as ComfyHandlers from "./ComfyHandlers.ts"
 import { HostRpcs } from "./ComfyHost.ts"
 import { ComfyRpcs } from "./ComfyRpcs.ts"
+import { whileOpen } from "./internal/clientClosed.ts"
 import { type CallError, type Client, type Handlers, replacing } from "./internal/erasedRpc.ts"
 import * as IfRunning from "./internal/ifRunning.ts"
 import * as InProcess from "./internal/inProcess.ts"
@@ -56,6 +57,20 @@ import {
   socketProtocolLayer
 } from "./internal/remoteClient.ts"
 import { RateLimited, Unauthorized } from "./RpcGuards.ts"
+
+export {
+  /**
+   * What a call dies with when the layer or the scope that made its client had
+   * closed. It is a defect, not an error of the call: the program takes the
+   * client out of what keeps it open, as with `Effect.scoped` around only the
+   * making of it. Without it the call would end as if its caller had been
+   * interrupted, and say nothing.
+   *
+   * @since 0.0.12
+   * @category errors
+   */
+  ClientClosed
+} from "./internal/clientClosed.ts"
 
 /**
  * One function for every procedure in `ComfyRpcs`, called by name:
@@ -369,7 +384,7 @@ export const ifRunning: <A, E, R, Self extends Effect.Effect<A, E, R> | Stream.S
 const makeRemoteLayer = <R>(protocol: Layer.Layer<RpcClient.Protocol, never, R>): Layer.Layer<ComfyClient, never, R> =>
   Layer.effect(
     ComfyClient,
-    Effect.map(RpcClient.make(HostRpcs, { flatten: true }), (client) =>
+    Effect.map(whileOpen(RpcClient.make(HostRpcs, { flatten: true })), (client) =>
       mapFlatClientErrors<
         RpcGroup.Rpcs<typeof HostRpcs>,
         RpcClientError.RpcClientError,

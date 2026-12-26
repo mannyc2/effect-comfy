@@ -9,7 +9,7 @@ import { ComfyClient, ComfyConnection, ComfyHost } from "../src/index.ts"
 import { ClusterClient, MultiHost } from "../src/host/index.ts"
 import { ComfyBackends } from "../src/pool/index.ts"
 import { FakeComfy } from "../src/testing/index.ts"
-import { nodeHttpServer } from "./FakeComfyNode.ts"
+import { fakeComfyNodeWith, nodeHttpServer } from "./FakeComfyNode.ts"
 
 export const adminToken = Redacted.make("admin-s3cret")
 
@@ -101,13 +101,10 @@ export const openHost = Effect.fnUntraced(function* (
   }
 })
 
-// Fresh, or its parts would be those of the test's own fake.
-const named = (name: string) => {
-  const fake = Layer.fresh(FakeComfy.layerWith({ features: { name } }).pipe(Layer.provide(nodeHttpServer)))
-  return Effect.map(Layer.build(fake), (built) => ({
+const named = (name: string) =>
+  Effect.map(Layer.build(fakeComfyNodeWith({ features: { name } })), (built) => ({
     connection: { baseUrl: Context.get(built, ComfyConnection.ComfyConnection).baseUrl }
   }))
-}
 
 /** A host of two ComfyUIs, `a` and `b`, each of which gives its name as a feature. */
 export const openMultiHost = Effect.fnUntraced(function* (options: Partial<MultiHost.Options> = {}) {

@@ -185,10 +185,9 @@ layer(Env, { buildPerTest: true })("A run that asks for its prompt just as it fi
         const network = yield* Network.cuttable
         const seen = yield* network.connection.events
         const run = yield* inBackground(network.comfy("Run", { workflow: workflow("Busy") }))
-        assert.deepStrictEqual(names(yield* Queue.takeN(run, 7)), [
+        assert.deepStrictEqual(names(yield* Queue.takeN(run, 6)), [
           "Queued 0",
           "Started",
-          "Cached",
           "ProgressState 1",
           "Executing 3",
           "ProgressState 1",

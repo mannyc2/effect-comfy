@@ -15,16 +15,13 @@
  */
 import {
   Array,
-  Clock,
   Config,
   Context,
-  DateTime,
   Effect,
-  FileSystem,
+  type FileSystem,
   Layer,
   Number,
   Option,
-  Order,
   Path,
   type PlatformError,
   Result,
@@ -32,9 +29,8 @@ import {
   String
 } from "effect"
 import { Mac, SecureRandom } from "effect/crypto"
-import { Hex } from "effect/encoding"
-import { secureRandom } from "../internal/random.ts"
-import { type Mark, markPrefix } from "./internal/hiding.ts"
+import { makeFiles } from "./internal/files.ts"
+import { makeMarker } from "./internal/key.ts"
 import * as RunRecord from "./RunRecord.ts"
 
 /**
@@ -190,10 +186,7 @@ const defaultDirectory = (path: Path.Path): Config.Config<Option.Option<string>>
     }),
     ({ appData, chosen, home, state }) =>
       Option.orElse(
-        Option.map(
-          Option.filter(chosen, (at) => String.isNonEmpty(at)),
-          (at) => path.resolve(at)
-        ),
+        Option.map(chosen, (at) => path.resolve(at)),
         () =>
           Option.map(
             Option.firstSomeOf([state, appData, Option.map(home, (at) => path.join(at, ".local", "state"))]),
@@ -202,46 +195,10 @@ const defaultDirectory = (path: Path.Path): Config.Config<Option.Option<string>>
       )
   )
 
-const extension = ".json"
-const isRunId = Schema.is(RunRecord.RunId)
-
-// The run whose file this is. Any other file in the folder is not ours.
-const runOf = (file: string): Option.Option<RunRecord.RunId> =>
-  String.endsWith(file, extension)
-    ? Option.liftPredicate(String.slice(file, 0, -extension.length), (name) => isRunId(name))
-    : Option.none()
-
-const keyFile = "run-records.key"
-
-// What a file is called until it is whole. Other programs use such names too.
-const temporary = (name: string): string => `.${name}.tmp`
-const isTemporary = (file: string): boolean =>
-  Option.exists(
-    String.match(file, /^\.(.+)\.tmp$/),
-    ([, name = ""]) => Option.isSome(runOf(name)) || /^run-records\.key-[0-9a-f]{8}$/.test(name)
-  )
-
-// Longer than any write takes.
-const abandonedAfterMs = 3_600_000
-
-const keyBytes = 32
-const keyId = new TextEncoder().encode("effect-comfy/records/key")
-
-const markerOf = Effect.fnUntraced(function* (mac: Mac.Mac["Service"], bytes: Uint8Array) {
-  const key = yield* Mac.key(Mac.hmacSha256, bytes)
-  const digits = (data: Uint8Array, count: number) =>
-    Effect.map(mac.sign(key, data), (signed) => String.slice(Hex.encode(signed), 0, count))
-  const mark: Mark = (text) =>
-    Effect.map(Effect.orDie(digits(new TextEncoder().encode(text), 12)), (marked) => `${markPrefix}${marked}`)
-  return { id: yield* digits(keyId, 8), mark }
-}, Effect.orDie)
-
 const make = Effect.fnUntraced(function* (options: { readonly directory: Option.Option<string>; readonly keep: Keep }) {
-  const fs = yield* FileSystem.FileSystem
-  const path = yield* Path.Path
-  const mac = yield* Mac.Mac
-  const random = yield* secureRandom
   const { directory, keep } = options
+  const files = yield* makeFiles
+  const { marker } = yield* makeMarker(directory, files.makeFolder)
 
   const onDisk = <A>(effect: Effect.Effect<A, PlatformError.PlatformError>): Effect.Effect<A, RecordsUnavailable> =>
     Effect.mapError(
@@ -257,168 +214,18 @@ const make = Effect.fnUntraced(function* (options: { readonly directory: Option.
       onSome: (at) => use(at)
     })
 
-  // The folder and its files are for their owner alone.
-  const makeFolder = (at: string) => fs.makeDirectory(at, { recursive: true, mode: 0o700 })
-
-  const writeWhole = (at: string, name: string, text: string) => {
-    const unfinished = path.join(at, temporary(name))
-    return Effect.onError(
-      Effect.andThen(fs.writeFileString(unfinished, text, { mode: 0o600 }), fs.rename(unfinished, path.join(at, name))),
-      () => Effect.ignore(fs.remove(unfinished, { force: true }))
-    )
-  }
-
-  // None when there is no such file, or an empty one, as a full disk can leave
-  // one. It fails for one that cannot be read or holds something else: that may
-  // be someone's own, or a key that other records are marked with.
-  const readKey = (at: string) =>
-    fs.readFileString(path.join(at, keyFile)).pipe(
-      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("")),
-      Effect.flatMap((text) =>
-        String.isEmpty(text)
-          ? Effect.succeedNone
-          : Effect.asSome(
-              Effect.fromOption(
-                Option.filter(Result.getSuccess(Hex.decode(String.trim(text))), (bytes) => bytes.length === keyBytes)
-              )
-            )
-      )
-    )
-
-  // Several runs can be the first at once: `link` lets one of them make the
-  // key, since it never replaces a file, and the others read that one. An empty
-  // file is replaced, and so is none at all, in a file system without links.
-  const makeKey = Effect.fnUntraced(function* (at: string) {
-    const bytes = yield* random.randomBytes(keyBytes)
-    const unfinished = path.join(at, temporary(`${keyFile}-${Hex.encode(yield* random.randomBytes(4))}`))
-    const file = path.join(at, keyFile)
-    yield* makeFolder(at)
-    return yield* Effect.gen(function* () {
-      yield* fs.writeFileString(unfinished, Hex.encode(bytes), { mode: 0o600 })
-      yield* Effect.ignore(fs.link(unfinished, file))
-      if (Option.isNone(yield* readKey(at))) {
-        yield* fs.rename(unfinished, file)
-      }
-      return Option.getOrElse(yield* readKey(at), () => bytes)
-    }).pipe(Effect.ensuring(Effect.ignore(fs.remove(unfinished, { force: true }))))
-  })
-
-  const key = Effect.gen(function* () {
-    const kept = yield* Effect.option(
-      inFolder((at) =>
-        Effect.flatMap(readKey(at), (found) =>
-          Option.match(found, { onNone: () => makeKey(at), onSome: (bytes) => Effect.succeed(bytes) })
-        )
-      )
-    )
-    return Option.isSome(kept) ? kept.value : yield* random.randomBytes(keyBytes)
-  })
-
-  const ids = (at: string) =>
-    Effect.map(fs.readDirectory(at), (files) =>
-      Array.sort(Array.getSomes(Array.map(files, (file) => runOf(file))), Order.flip(Order.String))
-    ).pipe(
-      // Nothing has been recorded yet.
-      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(Array.empty<RunRecord.RunId>()))
-    )
-
-  const fileOf = (at: string, id: RunRecord.RunId): string => path.join(at, `${id}${extension}`)
-
-  // None for a file that was pruned after it was listed. One that cannot be
-  // opened, as `sudo comfy run` can leave one, keeps nobody from the others.
-  const read = Effect.fnUntraced(function* (at: string, id: RunRecord.RunId) {
-    const text = yield* Effect.asSome(fs.readFileString(fileOf(at, id))).pipe(
-      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeedNone),
-      Effect.result
-    )
-    if (Result.isFailure(text)) {
-      const unavailable = new RunRecord.UnreadableRecord({ reason: "unavailable" })
-      return Option.some<Listed>({ id, record: Result.fail(unavailable) })
-    }
-    if (Option.isNone(text.success)) {
-      return Option.none<Listed>()
-    }
-    return Option.some<Listed>({ id, record: yield* Effect.result(RunRecord.decode(text.success.value)) })
-  })
-
-  const readAll = (at: string, of: ReadonlyArray<RunRecord.RunId>) =>
-    Effect.map(
-      Effect.forEach(of, (id) => read(at, id), { concurrency: 8 }),
-      (listed) => Array.getSomes(listed)
-    )
-
-  const prune = Effect.fnUntraced(function* (at: string) {
-    const [kept, extra] = Array.splitAt(yield* ids(at), Math.max(1, keep.runs))
-    const sizes = yield* Effect.forEach(
-      kept,
-      (id) =>
-        Effect.map(Effect.option(fs.stat(fileOf(at, id))), (info) => ({
-          id,
-          size: Option.match(info, { onNone: () => 0, onSome: ({ size }) => globalThis.Number(size) })
-        })),
-      { concurrency: 8 }
-    )
-    const totals = Array.scan(sizes, 0, (total, { size }) => total + size)
-    const tooLarge = Array.filter(sizes, (_, index) => index > 0 && (totals[index + 1] ?? 0) > keep.bytes)
-    const old = yield* Effect.map(Clock.currentTimeMillis, (now) => now - abandonedAfterMs)
-    const abandoned = yield* Effect.filter(
-      Array.filter(yield* fs.readDirectory(at), (file) => isTemporary(file)),
-      (file) =>
-        Effect.map(Effect.option(fs.stat(path.join(at, file))), (info) =>
-          Option.exists(
-            Option.flatMap(info, ({ mtime }) => mtime),
-            (written) => written.getTime() < old
-          )
-        )
-    )
-    yield* Effect.forEach(
-      [
-        ...Array.map([...extra, ...Array.map(tooLarge, ({ id }) => id)], (id) => fileOf(at, id)),
-        ...Array.map(abandoned, (file) => path.join(at, file))
-      ],
-      // Another run may have removed it first.
-      (file) => fs.remove(file, { force: true }),
-      { concurrency: 8, discard: true }
-    )
-  })
-
-  const inProgress = Effect.fnUntraced(function* (at: string) {
-    const now = yield* DateTime.now
-    const since = DateTime.toEpochMillis(now) - RunRecord.silentAfterMs
-    const fresh = yield* Effect.filter(
-      yield* ids(at),
-      (id) =>
-        Effect.map(Effect.option(fs.stat(fileOf(at, id))), (info) =>
-          Option.exists(
-            Option.flatMap(info, ({ mtime }) => mtime),
-            (written) => written.getTime() >= since
-          )
-        ),
-      { concurrency: 8 }
-    )
-    const listed = yield* readAll(at, fresh)
-    return Array.filter(
-      Array.getSomes(Array.map(listed, ({ record }) => Result.getSuccess(record))),
-      (record) => RunRecord.statusOf(record, now) === "running"
-    )
-  })
-
-  const find = Effect.fnUntraced(function* (at: string, run: string) {
-    const all = yield* onDisk(ids(at))
+  const find = Effect.fnUntraced(function* (at: string, run: string): Effect.fn.Return<RunRecord.RunRecord, FindError> {
     const missing = new RunNotFound({ run, directory: at })
-    const readOne = (id: RunRecord.RunId) =>
-      Effect.flatMap(onDisk(read(at, id)), (listed) =>
-        Option.match(listed, {
-          onNone: (): Effect.Effect<RunRecord.RunRecord, FindError> => Effect.fail(missing),
-          onSome: ({ record }) => Effect.fromResult(record)
-        })
+    const readOne = (id: Option.Option<RunRecord.RunId>) =>
+      Effect.fromOption(id, () => missing).pipe(
+        Effect.flatMap((known) => files.read(at, known)),
+        Effect.flatMap((listed) => Effect.fromOption(listed, () => missing)),
+        Effect.flatMap(({ record }) => Effect.fromResult(record))
       )
+    const all = yield* onDisk(files.ids(at))
     const back = Option.flatMap(String.match(run, /^last(?:-(\d+))?$/), ([, count = "0"]) => Number.parse(count))
     if (Option.isSome(back)) {
-      return yield* Option.match(Array.get(all, back.value), {
-        onNone: () => Effect.fail(missing),
-        onSome: (id) => readOne(id)
-      })
+      return yield* readOne(Array.get(all, back.value))
     }
     if (String.isEmpty(run)) {
       return yield* missing
@@ -427,11 +234,10 @@ const make = Effect.fnUntraced(function* (options: { readonly directory: Option.
     if (matches.length > 1) {
       return yield* new AmbiguousRun({ run, matches })
     }
-    const [match] = matches
-    if (match !== undefined) {
-      return yield* readOne(match)
+    if (Array.isReadonlyArrayNonEmpty(matches)) {
+      return yield* readOne(Array.head(matches))
     }
-    const listed = yield* onDisk(readAll(at, all))
+    const listed = yield* files.readAll(at, all)
     return yield* Effect.fromOption(
       Array.findFirst(
         Array.getSomes(Array.map(listed, ({ record }) => Result.getSuccess(record))),
@@ -443,16 +249,15 @@ const make = Effect.fnUntraced(function* (options: { readonly directory: Option.
 
   return RunRecords.of({
     directory,
-    marker: Effect.flatMap(key, (bytes) => markerOf(mac, bytes)),
+    marker,
     save: (record) =>
       inFolder((at) =>
-        Effect.flatMap(Effect.orDie(RunRecord.encode(record)), (text) =>
-          onDisk(Effect.andThen(makeFolder(at), writeWhole(at, `${record.id}${extension}`, text)))
-        )
+        Effect.flatMap(Effect.orDie(RunRecord.encode(record)), (text) => onDisk(files.write(at, record.id, text)))
       ),
-    prune: inFolder((at) => onDisk(prune(at))),
-    recent: (limit) => inFolder((at) => onDisk(Effect.flatMap(ids(at), (all) => readAll(at, Array.take(all, limit))))),
-    inProgress: inFolder((at) => onDisk(inProgress(at))),
+    prune: inFolder((at) => onDisk(files.prune(at, keep))),
+    recent: (limit) =>
+      inFolder((at) => Effect.flatMap(onDisk(files.ids(at)), (all) => files.readAll(at, Array.take(all, limit)))),
+    inProgress: inFolder((at) => onDisk(files.inProgress(at))),
     find: (run) => inFolder((at) => find(at, run))
   })
 })

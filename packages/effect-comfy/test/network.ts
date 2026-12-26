@@ -80,9 +80,9 @@ export const signInPage: Route = {
 }
 
 /** ComfyUI answers with `body`, whatever it has. */
-export const answers = (body: unknown): Route => ({
+export const answers = (body: unknown, status = 200): Route => ({
   isCut: false,
-  answer: (request) => Effect.sync(() => HttpClientResponse.fromWeb(request, Response.json(body)))
+  answer: (request) => Effect.sync(() => HttpClientResponse.fromWeb(request, Response.json(body, { status })))
 })
 
 /** The client has a bug that this request meets. */
@@ -101,13 +101,20 @@ export const answersAfter = (effect: Effect.Effect<unknown>): Route => ({
 })
 
 /** Where each request goes, by its method and path. */
-export type Routes = Route | ((request: { readonly method: string; readonly path: string }) => Route)
+export type Router = (request: { readonly method: string; readonly path: string }) => Route
+export type Routes = Route | Router
 
 /** `route` for the requests whose path starts with `path`; the others pass. */
 export const only =
-  (path: string, route: Route): Routes =>
+  (path: string, route: Route): Router =>
   (request) =>
     String.startsWith(request.path, path) ? route : passes
+
+/** `route` for the first request whose path starts with `path`; the others pass. */
+export const first = (path: string, route: Route): Router => {
+  const isPast = MutableRef.make(false)
+  return (request) => (String.startsWith(request.path, path) && !MutableRef.getAndSet(isPast, true) ? route : passes)
+}
 
 export interface Network {
   readonly http: Routes

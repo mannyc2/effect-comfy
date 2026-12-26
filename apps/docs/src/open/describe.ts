@@ -3,9 +3,9 @@
  * is for, what it loads, and what of the collection is like it. How long it
  * takes goes by that.
  */
-import { Array, DateTime, Option, Record } from "effect"
+import { Array, DateTime, Option, Record, Struct } from "effect"
 import type { EditorWorkflow } from "effect-comfy/workflow"
-import type { Collection, Cost, Recipe, Task, Usage } from "../data/Collection.ts"
+import type { Collection, Cost, Recipe, Settings, Task, Usage } from "../data/Collection.ts"
 import type { Doc } from "../data/Doc.ts"
 import type { RecipePage } from "../data/RecipePage.ts"
 import { changesBetween } from "../describe/differences.ts"
@@ -82,6 +82,10 @@ const alikeIn = (close: ReadonlyArray<Close>, family: string | undefined, task: 
 
 const nothing: Cost = { load: 1, once: 1, step: 0.1, steps: 1, memory: 2 }
 
+/** What a workflow costs that is like another. What someone measured of that one, nobody has of this one. */
+export const costLike = ({ cost, settings, task }: Pick<Recipe, "cost" | "settings" | "task">, own: Settings): Cost =>
+  Struct.omit(costWith(cost, task, settings, own), ["measured"])
+
 export const describe = (options: {
   readonly id: string
   /** The name of its file. */
@@ -112,7 +116,7 @@ export const describe = (options: {
   const like = alikeIn(close, Option.getOrUndefined(family), task)
   const cost = Option.match(like, {
     onNone: () => nothing,
-    onSome: (other) => costWith(other.cost, other.task, other.settings, settings)
+    onSome: (other) => costLike(other, settings)
   })
   const near = Array.take(
     Array.filter(close, ({ likeness }) => likeness >= least),

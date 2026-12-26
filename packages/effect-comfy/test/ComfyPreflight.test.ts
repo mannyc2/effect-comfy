@@ -409,6 +409,7 @@ layer(FakeComfy.layerClient)("ComfyPreflight.checkAll", (test) => {
         "GetObjectInfo KSamplr",
         "ListModelFolders",
         "ListModels checkpoints",
+        "ListModels embeddings",
         "ListModels loras",
         "ListModels vae",
         "SearchNodes"

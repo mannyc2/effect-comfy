@@ -20,7 +20,7 @@
  *
  * @since 0.0.7
  */
-import { Array, Clock, DateTime, Effect, Fiber, Function, Predicate, Queue, Ref, Stream, String } from "effect"
+import { Array, Cache, Clock, DateTime, Effect, Fiber, Function, Predicate, Queue, Ref, Stream, String } from "effect"
 import { Hex } from "effect/encoding"
 import type { ComfyClient } from "../ComfyClient.ts"
 import { RunEvent } from "../ComfySchema.ts"
@@ -103,6 +103,13 @@ const secondMs = 1_000
 const notWritten = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.catchCause(effect, (cause) => Effect.logDebug("A run record was not written", cause))
 
+// A workflow is far larger than the rest of its record, and is hidden only once.
+const hiddenOnce = (mark: Hiding.Mark) =>
+  Effect.map(
+    Cache.make({ capacity: 1, lookup: (workflow: ApiWorkflow) => Hiding.workflow(mark, workflow) }),
+    (hidden) => (workflow: ApiWorkflow) => Cache.get(hidden, workflow)
+  )
+
 // Writes the record until the run has ended. Each write is done before the
 // next begins, so an older one never replaces a newer one.
 const keepWriting = Effect.fnUntraced(function* (
@@ -117,19 +124,7 @@ const keepWriting = Effect.fnUntraced(function* (
   const address = url === undefined ? undefined : Hiding.address(url)
   const shownSource =
     source === undefined ? undefined : { kind: source.kind, name: yield* Hiding.sourceName(mark, source) }
-  // Hidden once, since a workflow is far larger than the rest of its record.
-  const workflows = yield* Ref.make<Pick<RunRecord.RunRecord, "workflow"> & { readonly of?: ApiWorkflow | undefined }>(
-    {}
-  )
-  const workflowOf = Effect.fnUntraced(function* (of: ApiWorkflow) {
-    const hidden = yield* Ref.get(workflows)
-    if (hidden.of === of) {
-      return hidden.workflow
-    }
-    const workflow = yield* Hiding.workflow(mark, of)
-    yield* Ref.set(workflows, { of, workflow })
-    return workflow
-  })
+  const hideWorkflow = yield* hiddenOnce(mark)
   const write = Effect.fnUntraced(
     function* ({ following, server }: State) {
       const { workflow } = following
@@ -141,7 +136,7 @@ const keepWriting = Effect.fnUntraced(function* (
         key,
         source: shownSource,
         server: { url: address, backend, ...server },
-        workflow: workflow === undefined ? undefined : yield* workflowOf(workflow),
+        workflow: workflow === undefined ? undefined : yield* hideWorkflow(workflow),
         ...(yield* Following.written(mark, following))
       })
     },

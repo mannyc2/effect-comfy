@@ -53,9 +53,10 @@ export class BridgeMismatch extends Schema.TaggedError<BridgeMismatch, { readonl
 }
 
 /**
- * ComfyUI let go of the session and everything it held: ComfyUI restarted, or
- * it did not hear from this program for as long as the session's lease. The
- * values are gone, so go on from a new session.
+ * The session is over, and ComfyUI let go of everything it held: ComfyUI
+ * restarted, it did not hear from this program for as long as the session's
+ * lease, or the scope or the layer that opened the session closed. The values
+ * are gone, so go on from a new session.
  *
  * @since 0.0.7
  * @category errors
@@ -68,7 +69,7 @@ export class SessionEnded extends Schema.TaggedError<SessionEnded, { readonly br
    * @since 0.0.7
    */
   override get message(): string {
-    return "ComfyUI no longer has this session or its values: ComfyUI restarted, or did not hear from this program for as long as the lease"
+    return "ComfyUI no longer has this session or its values: ComfyUI restarted, did not hear from this program for as long as the lease, or the scope or layer that opened the session closed"
   }
 }
 

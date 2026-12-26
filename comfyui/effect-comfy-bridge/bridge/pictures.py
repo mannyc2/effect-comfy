@@ -57,7 +57,7 @@ def read(values: list[Any], index: int) -> tuple[bytes, int]:
 
 
 def give(kind: str, file: bytes) -> torch.Tensor:
-    """A file as the IMAGE that ComfyUI's LoadImage gives, or as a MASK of its light: white is 1.
+    """A file as the IMAGE that ComfyUI's LoadImage gives, or as the MASK that LoadImageMask gives of its red channel.
 
     Transparency is dropped, and of a moving picture only the first is read.
     """
@@ -74,9 +74,10 @@ def give(kind: str, file: bytes) -> torch.Tensor:
     return torch.from_numpy(levels).unsqueeze(0)
 
 
-def _levels(picture: Image.Image, gray: bool) -> numpy.ndarray:
+def _levels(picture: Image.Image, mask: bool) -> numpy.ndarray:
     if picture.mode.startswith("I"):
         # Gray of 16 bits, which `convert` would cut to its lowest 8.
         light = numpy.asarray(picture).astype(numpy.float32) / 65535
-        return light if gray else numpy.stack([light] * 3, axis=-1)
-    return numpy.asarray(picture.convert("L" if gray else "RGB")).astype(numpy.float32) / 255
+        return light if mask else numpy.stack([light] * 3, axis=-1)
+    colors = picture.convert("RGB")
+    return numpy.asarray(colors.getchannel("R") if mask else colors).astype(numpy.float32) / 255

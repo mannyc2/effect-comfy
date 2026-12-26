@@ -1,9 +1,9 @@
 /**
- * What a run of each recipe costs.
+ * What a run costs of a recipe that nobody measured.
  *
- * **None of this is measured.** It is worked out from the size of the models,
- * the steps and the pixels, so that the pages have numbers of the right size to
- * be designed with. A benchmark replaces this file.
+ * **An estimate**, from the size of the models, the steps and the pixels. For
+ * the workflows in `workflows/measured.json` it was off by a factor of 2.3 on
+ * average, and by 16 at worst.
  */
 import { Array, Number } from "effect"
 import type { Cost, Recipe } from "../../src/data/Collection.ts"

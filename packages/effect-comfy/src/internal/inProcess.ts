@@ -9,6 +9,7 @@
  */
 import { Deferred, Effect, type Scope } from "effect"
 import { type Rpc, RpcClient, type RpcGroup, type RpcMessage, RpcServer } from "effect/rpc"
+import { whileOpen } from "./clientClosed.ts"
 
 /** A flat client for `group`, served by the handlers in the context. */
 export const makeClient = Effect.fnUntraced(function* <Rpcs extends Rpc.Any>(
@@ -33,5 +34,5 @@ export const makeClient = Effect.fnUntraced(function* <Rpcs extends Rpc.Any>(
     onFromClient: ({ message }) => server.write(0, message)
   })
   yield* Deferred.succeed(toClient, write)
-  return client
+  return yield* whileOpen(Effect.succeed(client))
 })

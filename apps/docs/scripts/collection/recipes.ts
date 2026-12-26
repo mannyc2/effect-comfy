@@ -2,6 +2,7 @@
 import { Array, Effect, Option, Record, Schema } from "effect"
 import type { Neighbor, Recipe } from "../../src/data/Collection.ts"
 import { costsOf } from "./costs.ts"
+import { checked, costOf, type Run, runs } from "./measured.ts"
 import { places } from "./places.ts"
 import { changesBetween } from "../../src/describe/differences.ts"
 import { knownFiles } from "../../src/describe/family.ts"
@@ -26,6 +27,8 @@ export interface Entry {
   /** The files that show it, `/collection/<id>.webp` and those beside it. */
   readonly pictures: Effect.Success<ReturnType<typeof picturesOf>>
   readonly near: ReadonlyArray<Neighbor>
+  /** What it took, if someone measured it. */
+  readonly measured: Option.Option<Run>
 }
 
 export const recipes = Effect.fnUntraced(function* (sources: ReadonlyArray<Source>) {
@@ -52,7 +55,15 @@ export const recipes = Effect.fnUntraced(function* (sources: ReadonlyArray<Sourc
     })
   )
   const all = Array.zipWith(sources, described, (source, about) => ({ ...source, ...about }))
-  const costs = costsOf(all)
+  const known = yield* runs
+  const measured = yield* Effect.forEach(sources, ({ template, workflow }) =>
+    Effect.transposeOption(
+      Option.flatMap(template, (name) => Option.map(Record.get(known, name), (run) => checked(name, run, workflow)))
+    )
+  )
+  const costs = Array.zipWith(costsOf(all), measured, (estimated, run) =>
+    Option.match(run, { onNone: () => estimated, onSome: (each) => costOf(each) })
+  )
   const closest = comparedWith(Array.map(all, ({ features }) => features))
   const near = Array.map(all, ({ features }, index) => closest(features, 7, (other) => other !== index))
   const map = places(near)
@@ -104,7 +115,13 @@ export const recipes = Effect.fnUntraced(function* (sources: ReadonlyArray<Sourc
             )
         )
       )
-      const entry: Entry = { source, recipe, pictures, near: others }
+      const entry: Entry = {
+        source,
+        recipe,
+        pictures,
+        near: others,
+        measured: Option.flatten(Array.get(measured, index))
+      }
       return entry
     }),
     { concurrency: 8 }

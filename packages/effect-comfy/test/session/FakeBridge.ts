@@ -1,545 +1,476 @@
 /**
- * A ComfyUI with the `effect-comfy-bridge` add-on and a few nodes, for the
- * tests of `effect-comfy/session`. `FakeComfy` queues and reports the prompts.
- * This answers the add-on's routes, lets steps in as the add-on's
- * `Sessions.admit` does, and runs the nodes with ComfyUI's cache in front of
- * them: a node equal to one in the last prompt, or in the same one, does not
- * run.
+ * A ComfyUI with the `effect-comfy-bridge` add-on, for the tests of
+ * `effect-comfy/session`. `FakeComfy` queues and reports the prompts, with the
+ * nodes of `nodes.ts` behind ComfyUI's cache (`cachingRunner.ts`). This is the
+ * add-on: it answers its routes, and lets a step in once, as `Sessions.admit`
+ * of `bridge/sessions.py` does.
  */
 import {
   Array,
   Context,
-  Duration,
   Effect,
-  Formatter,
+  Latch,
   Layer,
+  MutableRef,
   Option,
-  Order,
   Predicate,
   Record,
   Schema,
-  String
+  Stream,
+  String,
+  SubscriptionRef
 } from "effect"
-import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
+import { TestClock } from "effect/testing"
 import { ComfyConnection } from "../../src/index.ts"
-import { Graph } from "../../src/graph/index.ts"
+import { IfRunning } from "../../src/internal/ifRunning.ts"
+import { NodeSession } from "../../src/session/index.ts"
 import { FakeComfy } from "../../src/testing/index.ts"
+import { passes, routed, type Routes } from "../network.ts"
+import { make as makeRunner, Node, type Workflow } from "./cachingRunner.ts"
+import {
+  type Given,
+  NodeError,
+  nodeReplacements,
+  objectInfo,
+  type Ran,
+  runNode,
+  tensor,
+  text,
+  textOf,
+  type Value
+} from "./nodes.ts"
 
-// -----------------------------------------------------------------------------
-// The nodes
-// -----------------------------------------------------------------------------
-
-export const Loader = Graph.node("Loader", {
-  inputs: { name: Graph.file() },
-  outputs: [
-    ["MODEL", "MODEL"],
-    ["CLIP", "CLIP"],
-    ["VAE", "VAE"]
-  ]
-})
-/** Gives how many nodes with this label have run, so that running twice shows. */
-export const Count = Graph.node("Count", { inputs: { label: Graph.string() }, outputs: [["count", "INT"]] })
-export const Add = Graph.node("Add", {
-  inputs: { a: Graph.int(), b: Graph.int({ default: 0 }) },
-  outputs: [["sum", "INT"]]
-})
-export const Sample = Graph.node("Sample", {
-  inputs: { model: Graph.link("MODEL"), seed: Graph.int({ default: 1 }) },
-  outputs: [["LATENT", "LATENT"]]
-})
-export const Decode = Graph.node("Decode", {
-  inputs: { latent: Graph.link("LATENT") },
-  outputs: [["IMAGE", "IMAGE"]]
-})
-export const Describe = Graph.node("Describe", {
-  inputs: { image: Graph.link("IMAGE") },
-  outputs: [
-    ["width", "INT"],
-    ["scale", "FLOAT"],
-    ["caption", "STRING"],
-    ["is_wide", "BOOLEAN"],
-    ["image", "IMAGE"]
-  ]
-})
-export const Paint = Graph.node("Paint", { inputs: { width: Graph.int() }, outputs: [["IMAGE", "IMAGE"]] })
-/** Gives what `gives` says for an `INT`: `several`, `nothing`, `text` or `large`. */
-export const Odd = Graph.node("Odd", { inputs: { gives: Graph.string() }, outputs: [["odd", "INT"]] })
-export const Fail = Graph.node("Fail", {
-  inputs: { after: Graph.opaque("*"), message: Graph.string({ default: "The node failed" }) },
-  outputs: [["INT", "INT"]]
-})
-/** Saves a picture and has no outputs, as `SaveImage` had none. */
-export const Save = Graph.node("Save", { inputs: { image: Graph.link("IMAGE") }, outputs: [] })
-/** Saves a picture and gives it on, as `SaveImage` does now. */
-export const SaveOn = Graph.node("SaveOn", {
-  inputs: { image: Graph.link("IMAGE") },
-  outputs: [["IMAGE", "IMAGE"]]
-})
-
-// ComfyUI runs a node that nothing reads only when its class is one of these,
-// and leaves any other out without a word.
-const outputNodes = ["Save", "SaveOn", "EffectComfyStep"]
-// What `GET /object_info/{class}` says of two of the classes.
-const renaming = (from: string, to: string, input: string) => ({
-  new_node_id: to,
-  old_node_id: from,
-  old_widget_ids: null,
-  input_mapping: [{ new_id: input, old_id: input }],
-  output_mapping: null
-})
-
-// `GET /node_replacements`: two classes that ComfyUI has under another name.
-const nodeReplacements = {
-  OldSave: [renaming("OldSave", "Save", "image")],
-  OldPaint: [renaming("OldPaint", "Paint", "width")]
+interface Step {
+  /** The slots it held a value of. */
+  readonly kept: ReadonlyArray<string>
+  readonly finished: boolean
+  readonly closed: boolean
 }
 
-const objectInfo = Record.fromEntries(
-  Array.map(["Paint", "Save"], (name) => [
-    name,
-    { name, output_node: Array.contains(outputNodes, name), input: {}, output: name === "Paint" ? ["IMAGE"] : [] }
-  ])
-)
-
-/** A value of a node, as the add-on describes it. */
-type Value = Readonly<Record<string, unknown>> & { readonly kind: string }
-
-const integer = (value: bigint | number): Value => ({ kind: "integer", integer: `${value}` })
-const text = (value: string): Value => ({ kind: "text", text: value })
-const network = (type: string): Value => ({
-  kind: "object",
-  type,
-  holds: { model: { kind: "network", type: "Net", parameters: 9, dtypes: ["float16"] } },
-  more: 0
-})
-const tensor = (shape: ReadonlyArray<number>, nan = false): Value => ({
-  kind: "tensor",
-  type: "torch.Tensor",
-  shape,
-  dtype: "float32",
-  device: "cpu",
-  range: { min: 0, max: 1 },
-  nan,
-  infinite: false
-})
-
-type Slot = ReadonlyArray<Value> | undefined
-interface Ran {
-  /** What each output gives; `undefined` for one that is blocked. */
-  readonly outputs: ReadonlyArray<Slot>
-  readonly report?: Readonly<Record<string, ReadonlyArray<unknown>>>
-}
-class NodeError extends Schema.TaggedError<NodeError, { readonly brand: unique symbol }>()("NodeError", {
-  nodeId: Schema.String,
-  exceptionType: Schema.String,
-  message: Schema.String
-}) {}
-
-type Given = (name: string) => ReadonlyArray<Value>
-
-const numberOf = (values: ReadonlyArray<Value>): number => Number(values[0]?.["integer"])
-const textOf = (values: ReadonlyArray<Value>): string =>
-  Option.getOrElse(Schema.decodeUnknownOption(Schema.String)(values[0]?.["text"]), () => "")
-
-const odd: Readonly<Record<string, Slot>> = {
-  several: [integer(1), integer(2)],
-  nothing: undefined,
-  text: [text("seven")],
-  large: [integer(2n ** 60n)]
+interface Session {
+  readonly values: Readonly<Record<string, ReadonlyArray<Value>>>
+  readonly steps: Readonly<Record<string, Step>>
 }
 
-const running = (runs: ReadonlyMap<string, number>): Readonly<Record<string, (given: Given) => Ran>> => ({
-  Loader: () => ({ outputs: [[network("ModelPatcher")], [network("CLIP")], [network("VAE")]] }),
-  Count: (given) => ({ outputs: [[integer(runs.get(textOf(given("label"))) ?? 0)]] }),
-  Decode: () => ({ outputs: [[tensor([1, 64, 64, 3])]] }),
-  Add: (given) => ({ outputs: [[integer(numberOf(given("a")) + numberOf(given("b")))]] }),
-  Sample: (given) => ({
-    outputs: [
-      [
-        {
-          kind: "record",
-          type: "dict",
-          entries: { samples: tensor([1, 4, 8, 8], numberOf(given("seed")) === 13) },
-          more: 0
-        }
-      ]
-    ]
-  }),
-  Describe: (given) => ({
-    outputs: [
-      [integer(512)],
-      [{ kind: "number", number: 0.5 }],
-      [text("a hill")],
-      [{ kind: "boolean", boolean: true }],
-      given("image")
-    ]
-  }),
-  Paint: (given) => ({ outputs: [[tensor([1, 8, numberOf(given("width")), 3])]] }),
-  Odd: (given) => ({ outputs: [Option.getOrUndefined(Record.get(odd, textOf(given("gives"))))] }),
-  Save: () => ({ outputs: [], report: { images: [FakeComfy.outputImage] } }),
-  SaveOn: (given) => ({ outputs: [given("image")], report: { images: [FakeComfy.outputImage] } })
-})
+/** What is in the fake, and what happened to it. */
+interface State {
+  /** The open sessions, by their keys. */
+  readonly sessions: Readonly<Record<string, Session>>
+  /** How often nodes of each class ran. */
+  readonly runs: Readonly<Record<string, number>>
+  /** The workflows that were let in. */
+  readonly workflows: ReadonlyArray<Workflow>
+  /** What came with each of them as `extra_data`, beside what is for the add-on. */
+  readonly extras: ReadonlyArray<Readonly<Record<string, unknown>>>
+  /** The path of each request that starts a ComfyUI on demand (`effect-comfy/local`), when there is none. */
+  readonly starting: ReadonlyArray<string>
+  /** The lease, in seconds, that each session was opened with. */
+  readonly leases: ReadonlyArray<number>
+  /** How often a program said that it is still there. */
+  readonly renewals: number
+}
+
+/** The names of the values held, for each session that is open. */
+export const held = ({ sessions }: State): ReadonlyArray<ReadonlyArray<string>> =>
+  Array.map(Record.values(sessions), ({ values }) => Record.keys(values))
+
+/** How many values are held, in all sessions. */
+export const heldCount = (state: State): number => Array.flatten(held(state)).length
+
+/** Whether the last of a step's nodes ran. */
+export const hasFinished = ({ sessions }: State, step: string): boolean =>
+  Record.some(sessions, ({ steps }) => Option.exists(Record.get(steps, step), ({ finished }) => finished))
+
+export class FakeBridge extends Context.Service<
+  FakeBridge,
+  {
+    readonly state: Effect.Effect<State>
+    /** Waits until the state is as `holds` says. */
+    readonly until: (holds: (state: State) => boolean) => Effect.Effect<void>
+    /** Forgets every session, as a ComfyUI that restarts does. */
+    readonly restart: Effect.Effect<void>
+    /** What each `Wait` waits for. */
+    readonly gate: Latch.Latch
+    /** Changes the network between the program and ComfyUI. */
+    readonly reach: (routes: Routes) => Effect.Effect<void>
+  }
+>()("test/FakeBridge") {}
+
+const newStep: Step = { kept: [], finished: false, closed: false }
 
 // -----------------------------------------------------------------------------
-// The add-on
+// The add-on's nodes
 // -----------------------------------------------------------------------------
+
+const ownerOf = ({ sessions }: State, step: string) =>
+  Record.findFirst(sessions, ({ steps }) => Record.has(steps, step))
+
+const withSession = (state: State, key: string, change: (session: Session) => Session): State => ({
+  ...state,
+  sessions: Record.map(state.sessions, (session, each) => (each === key ? change(session) : session))
+})
+
+const withStep = (session: Session, name: string, change: (step: Step) => Step): Session => ({
+  ...session,
+  steps: Record.set(session.steps, name, change(Option.getOrElse(Record.get(session.steps, name), () => newStep)))
+})
+
+const nothing: Ran = { outputs: [], report: Option.none() }
+
+const ours: Readonly<
+  Record<
+    string,
+    (options: {
+      readonly state: State
+      readonly key: string
+      readonly session: Session
+      readonly step: string
+      readonly given: Given
+    }) => Option.Option<readonly [Ran, State]>
+  >
+> = {
+  EffectComfyValue: ({ given, session, state }) =>
+    Option.map(Record.get(session.values, textOf(given("value"))), (value) => [
+      { ...nothing, outputs: [Option.some(value)] },
+      state
+    ]),
+  EffectComfyKeep: ({ given, key, state, step }) => {
+    const slot = textOf(given("slot"))
+    const kept = Option.match(given("value"), {
+      onNone: () => state,
+      onSome: (value) =>
+        withSession(state, key, (session) => ({
+          ...withStep(session, step, (each) => ({ ...each, kept: Array.append(each.kept, slot) })),
+          values: Record.set(session.values, `${step}.${slot}`, value)
+        }))
+    })
+    return Option.some([{ ...nothing, outputs: [Option.some([text("kept")])] }, kept])
+  },
+  EffectComfyStep: ({ key, state, step }) =>
+    Option.some([
+      nothing,
+      withSession(state, key, (session) => withStep(session, step, (each) => ({ ...each, finished: true })))
+    ])
+}
+
+// -----------------------------------------------------------------------------
+// The add-on's routes
+// -----------------------------------------------------------------------------
+
+type Request = HttpClientRequest.HttpClientRequest
+type Answer = readonly [status: number, body: unknown] | Response
+
+const refusal = (status: number, type: string): Answer => [
+  status,
+  { error: { type, message: `The fake add-on refused: ${type}` } }
+]
+const done: Answer = [200, {}]
+
+const bytesOf = ({ body }: Request): Uint8Array =>
+  Predicate.isTagged(body, "Uint8Array") ? body.body : new Uint8Array()
+const bodyOf = (request: Request): string => new TextDecoder().decode(bytesOf(request))
+
+interface Asked {
+  readonly state: State
+  readonly key: string
+  readonly session: Session
+  readonly request: Request
+  readonly url: URL
+}
+type Route = (asked: Asked) => readonly [Answer, State]
+
+/** A route that takes a JSON body. */
+const taking = <A>(
+  body: Schema.ConstraintDecoder<A>,
+  answer: (given: A, asked: Asked) => readonly [Answer, State]
+): Route => {
+  const decode = Schema.decodeUnknownOption(Schema.fromJsonString(body))
+  return (asked) => answer(Option.getOrThrow(decode(bodyOf(asked.request))), asked)
+}
 
 // A value as `steps/collect` tells it: itself when it is plain, or its type.
 const summaryOf = (value: Value): unknown =>
   Array.contains(["integer", "text", "number", "boolean"], value.kind) ? value : { kind: "other", type: value["type"] }
 
-interface Step {
-  readonly kept: Set<string>
-  finished: boolean
-  closed: boolean
-}
-interface Session {
-  readonly values: Map<string, ReadonlyArray<Value>>
-  readonly steps: Map<string, Step>
-}
+const valueNamed = (session: Session, name: string, answer: (value: ReadonlyArray<Value>) => Answer): Answer =>
+  Option.match(Record.get(session.values, name), {
+    onNone: () => refusal(404, "unknown_value"),
+    onSome: (value) => answer(value)
+  })
 
-/** A request on its way to ComfyUI, and what sends it there. */
-export type Network = (path: string, answer: Answer) => Answer
-type Answer = Effect.Effect<HttpClientResponse.HttpClientResponse, HttpClientError.HttpClientError>
-
-export const lost = (path: string): Answer =>
-  Effect.fail(
-    new HttpClientError.HttpClientError({
-      reason: new HttpClientError.TransportError({
-        request: HttpClientRequest.post(path),
-        description: "connection reset"
+const pictureOf = ([value]: ReadonlyArray<Value>, index: number): Answer => {
+  const shape = value?.["shape"]
+  const count = Array.isArray(shape) ? Number(shape[0]) : 0
+  return index < count
+    ? new Response(new Uint8Array([0x89, index]), {
+        headers: { "content-type": "image/png", "x-effect-comfy-count": `${count}` }
       })
-    })
-  )
+    : refusal(415, "not_a_picture")
+}
 
-/** What a test looks at, and changes. */
-export class FakeBridge extends Context.Service<
-  FakeBridge,
-  {
-    /** How often a node ran: a `Count` by its label, any other by its class. */
-    readonly runs: (name: string) => number
-    /** The workflows that were let in. */
-    readonly workflows: Array<Readonly<Record<string, Node>>>
-    /** The names of the values held, for every session that is open. */
-    readonly held: () => ReadonlyArray<ReadonlyArray<string>>
-    /** Forgets every session, as a restart of ComfyUI does. */
-    readonly restart: () => void
-    /** What stands between the program and ComfyUI. */
-    network: Network
-    /** What the add-on answers when a session opens, in place of its own. */
-    opening: Option.Option<{ readonly status: number; readonly body: unknown }>
-    /** The leases that were asked for, and how often a session was heard from. */
-    readonly leases: Array<unknown>
-    renewed: number
-  }
->()("test/FakeBridge") {}
-
-const Node = Schema.Struct({ class_type: Schema.String, inputs: Schema.Record(Schema.String, Schema.Unknown) })
-type Node = typeof Node.Type
-const Body = Schema.fromJsonString(
-  Schema.StructWithRest(
-    Schema.Struct({
-      prompt: Schema.Record(Schema.String, Node),
-      extra_data: Schema.StructWithRest(
-        Schema.Struct({ effect_comfy: Schema.Struct({ key: Schema.String, step: Schema.String }) }),
-        [Schema.Record(Schema.String, Schema.Unknown)]
+const routes: Readonly<Record<string, Route>> = {
+  "sessions/renew": ({ state }) => [done, { ...state, renewals: state.renewals + 1 }],
+  "sessions/close": ({ key, state }) => [done, { ...state, sessions: Record.remove(state.sessions, key) }],
+  "steps/collect": taking(Schema.Struct({ step: Schema.String }), ({ step }, { session, state }) => {
+    const { closed, finished, kept } = Option.getOrElse(Record.get(session.steps, step), () => newStep)
+    const values = Array.flatMap(kept, (slot) =>
+      Option.toArray(
+        Option.map(
+          Record.get(session.values, `${step}.${slot}`),
+          (items) => [slot, { items: Array.map(items, (item) => summaryOf(item)), more: 0 }] as const
+        )
       )
+    )
+    const arrived = Record.has(session.steps, step)
+    return [[200, { arrived, finished, closed, values: Record.fromEntries(values) }], state]
+  }),
+  "values/release": taking(
+    Schema.Struct({
+      values: Schema.optional(Schema.Array(Schema.String)),
+      steps: Schema.optional(Schema.Array(Schema.String))
     }),
+    ({ steps = [], values = [] }, { key, state }) => [
+      done,
+      withSession(state, key, (session) => ({
+        values: Record.filter(
+          session.values,
+          (_, name) =>
+            !Array.contains(values, name) && !Array.some(steps, (step) => String.startsWith(name, `${step}.`))
+        ),
+        steps: Array.reduce(steps, session, (each, step) =>
+          withStep(each, step, (known) => ({ ...known, kept: [], closed: true }))
+        ).steps
+      }))
+    ]
+  ),
+  "values/describe": taking(Schema.Struct({ value: Schema.String }), ({ value }, { session, state }) => [
+    valueNamed(session, value, (items) => [200, { items, more: 0 }]),
+    state
+  ]),
+  "pictures/read": taking(
+    Schema.Struct({ value: Schema.String, index: Schema.Finite }),
+    ({ index, value }, { session, state }) => [valueNamed(session, value, (items) => pictureOf(items, index)), state]
+  ),
+  "pictures/give": ({ key, request, state, url }) => {
+    const shape = url.searchParams.get("type") === "MASK" ? [1, 2, 2] : [1, 2, 2, 3]
+    const name = url.searchParams.get("value") ?? ""
+    return bytesOf(request)[0] === 0x89
+      ? [
+          [200, { shape }],
+          withSession(state, key, (session) => ({
+            ...session,
+            values: Record.set(session.values, name, [tensor(shape)])
+          }))
+        ]
+      : [refusal(415, "not_a_picture"), state]
+  }
+}
+
+const Opening = Schema.Struct({ protocol: Schema.Finite, lease: Schema.Finite })
+const decodeOpening = Schema.decodeUnknownOption(Schema.fromJsonString(Opening))
+
+const open = (request: Request, state: State): readonly [Answer, State] => {
+  const { lease, protocol } = Option.getOrThrow(decodeOpening(bodyOf(request)))
+  const key = `key-${state.leases.length + 1}`
+  return [
+    [200, { version: "0.0.0", protocol, key, lease }],
+    {
+      ...state,
+      leases: Array.append(state.leases, lease),
+      sessions: Record.set(state.sessions, key, { values: {}, steps: {} })
+    }
+  ]
+}
+
+/** What the add-on answers at `url`, and the state after it. */
+const answer = (request: Request, url: URL, state: State): readonly [Answer, State] => {
+  const path = String.replace(url.pathname, "/api/effect_comfy/", "")
+  if (path === "sessions/open") {
+    return open(request, state)
+  }
+  const key = request.headers["x-effect-comfy-key"] ?? ""
+  return Option.match(Option.all({ route: Record.get(routes, path), session: Record.get(state.sessions, key) }), {
+    onNone: () => [refusal(401, "unknown_session"), state],
+    onSome: ({ route, session }) => route({ state, key, session, request, url })
+  })
+}
+
+// -----------------------------------------------------------------------------
+// The two in one
+// -----------------------------------------------------------------------------
+
+const Prompt = Schema.Struct({
+  prompt: Schema.Record(Schema.String, Node),
+  extra_data: Schema.StructWithRest(
+    Schema.Struct({ effect_comfy: Schema.Struct({ key: Schema.String, step: Schema.String }) }),
     [Schema.Record(Schema.String, Schema.Unknown)]
   )
-)
-const Asking = Schema.fromJsonString(
-  Schema.Struct({
-    protocol: Schema.optional(Schema.Finite),
-    lease: Schema.optional(Schema.Unknown),
-    step: Schema.optional(Schema.String),
-    value: Schema.optional(Schema.String),
-    index: Schema.optional(Schema.Finite),
-    values: Schema.optional(Schema.Array(Schema.String)),
-    steps: Schema.optional(Schema.Array(Schema.String))
-  })
-)
-const decodeNode = Schema.decodeUnknownOption(Node)
-const decodeBody = Schema.decodeUnknownOption(Body)
-const decodeAsking = Schema.decodeUnknownOption(Asking)
+})
+const decodePrompt = Schema.decodeUnknownOption(Schema.fromJsonString(Prompt))
 
-const isLink = Schema.is(Schema.Tuple([Schema.String, Schema.Finite]))
-const literal = (value: unknown): Value =>
-  Predicate.isNumber(value) ? integer(value) : text(Predicate.isString(value) ? value : "")
+/** The state once a step got in, or none for one that is turned away: a step gets in once. */
+const admit = (request: Request, state: State): Option.Option<State> =>
+  Option.flatMap(decodePrompt(bodyOf(request)), ({ extra_data: { effect_comfy: ticket, ...extra }, prompt }) =>
+    Record.has(state.sessions, ticket.key) && Option.isNone(ownerOf(state, ticket.step))
+      ? Option.some({
+          ...withSession(state, ticket.key, (session) => withStep(session, ticket.step, (step) => step)),
+          workflows: Array.append(state.workflows, prompt),
+          extras: Array.append(state.extras, extra)
+        })
+      : Option.none()
+  )
 
-const reply = (request: HttpClientRequest.HttpClientRequest, status: number, body: unknown) =>
-  HttpClientResponse.fromWeb(request, Response.json(body, { status }))
-const refusal = (request: HttpClientRequest.HttpClientRequest, status: number, type: string, more = {}) =>
-  reply(request, status, { error: { type, message: `The fake add-on refused: ${type}`, ...more } })
-const noPrompt = (request: HttpClientRequest.HttpClientRequest) =>
-  reply(request, 400, {
+const noPrompt: Answer = [
+  400,
+  {
     error: { type: "no_prompt", message: "No prompt provided", details: "No prompt provided", extra_info: {} },
     node_errors: {}
+  }
+]
+
+const start: State = { sessions: {}, runs: {}, workflows: [], extras: [], starting: [], leases: [], renewals: 0 }
+
+const web = (request: Request, given: Answer) =>
+  HttpClientResponse.fromWeb(request, given instanceof Response ? given : Response.json(given[1], { status: given[0] }))
+
+/** The HTTP client of a ComfyUI that has the add-on, over `http`, that of one without it. */
+const withAddOn = (http: HttpClient.HttpClient, state: SubscriptionRef.SubscriptionRef<State>) =>
+  HttpClient.make((sent, url) => {
+    const request = HttpClientRequest.setUrl(sent, `${url.pathname}${url.search}`)
+    return Effect.andThen(noteStart(state, url.pathname), respond(http, state, request, url))
   })
 
-const bytesOf = ({ body }: HttpClientRequest.HttpClientRequest): Uint8Array =>
-  Predicate.isTagged(body, "Uint8Array") ? body.body : new Uint8Array()
-const bodyText = (request: HttpClientRequest.HttpClientRequest): string => new TextDecoder().decode(bytesOf(request))
+/** Keeps the path of a request that is not only for a ComfyUI which runs already. */
+const noteStart = (state: SubscriptionRef.SubscriptionRef<State>, path: string) =>
+  Effect.flatMap(IfRunning, (only) =>
+    only
+      ? Effect.void
+      : SubscriptionRef.update(state, (now) => ({ ...now, starting: Array.append(now.starting, path) }))
+  )
 
-const makeFake = () => {
-  const sessions = new Map<string, Session>()
-  const owners = new Map<string, Session>()
-  const runs = new Map<string, number>()
-  let cache = new Map<string, Ran>()
-  const fake: FakeBridge["Service"] = {
-    runs: (name) => runs.get(name) ?? 0,
-    workflows: [],
-    held: () => Array.map([...sessions.values()], ({ values }) => [...values.keys()]),
-    restart: () => {
-      sessions.clear()
-      owners.clear()
-    },
-    network: (_, answer) => answer,
-    opening: Option.none(),
-    leases: [],
-    renewed: 0
+const respond = (
+  http: HttpClient.HttpClient,
+  state: SubscriptionRef.SubscriptionRef<State>,
+  request: Request,
+  url: URL
+) => {
+  if (String.startsWith(url.pathname, "/api/effect_comfy/")) {
+    return Effect.map(
+      SubscriptionRef.modify(state, (now) => answer(request, url, now)),
+      (given) => web(request, given)
+    )
   }
-
-  // Runs what the prompt asks for and what that reads, as ComfyUI does when
-  // the prompt's turn comes.
-  const play = (workflow: Readonly<Record<string, Node>>, outputs: ReadonlyArray<string>) =>
-    Effect.gen(function* () {
-      const before = cache
-      cache = new Map()
-      const done = new Map<string, { readonly key: string; readonly ran: Ran }>()
-      const reports: Record<string, Readonly<Record<string, ReadonlyArray<unknown>>>> = {}
-      const visit = (id: string): Effect.Effect<{ readonly key: string; readonly ran: Ran }, NodeError> =>
-        Effect.gen(function* () {
-          const known = done.get(id)
-          if (known !== undefined) {
-            return known
-          }
-          const node = workflow[id] ?? { class_type: "", inputs: {} }
-          const reads = new Map<string, Slot>()
-          const parts: Array<unknown> = [node.class_type]
-          const inputs = Array.sort(
-            Record.toEntries(node.inputs),
-            Order.mapInput(Order.String, ([name]: readonly [string, unknown]) => name)
-          )
-          for (const [name, value] of inputs) {
-            if (isLink(value)) {
-              const source = yield* visit(value[0])
-              reads.set(name, source.ran.outputs[value[1]])
-              parts.push([name, source.key, value[1]])
-            } else {
-              reads.set(name, [literal(value)])
-              parts.push([name, value])
-            }
-          }
-          const key = Formatter.formatJson(parts)
-          const cached = cache.get(key) ?? before.get(key)
-          const ran = cached ?? (yield* runNode(id, node, reads))
-          cache.set(key, ran)
-          const result = { key, ran }
-          done.set(id, result)
-          if (ran.report !== undefined) {
-            reports[id] = ran.report
-          }
-          return result
-        })
-      for (const id of outputs) {
-        if (Array.contains(outputNodes, workflow[id]?.class_type)) {
-          yield* visit(id)
-        }
-      }
-      return reports
-    })
-  const runNode = (id: string, node: Node, reads: ReadonlyMap<string, Slot>): Effect.Effect<Ran, NodeError> => {
-    const given: Given = (name) => reads.get(name) ?? []
-    const step = textOf(given("step"))
-    const owner = owners.get(step)
-    const state = owner?.steps.get(step)
-    const raise = (message: string) => Effect.fail(new NodeError({ nodeId: id, exceptionType: "StepRefused", message }))
-    if (Array.contains(["EffectComfyValue", "EffectComfyKeep", "EffectComfyStep"], node.class_type)) {
-      if (owner === undefined || state === undefined || state.closed) {
-        return raise("The program that queued this step has ended, or has given it up.")
-      }
-      if (node.class_type === "EffectComfyValue") {
-        const value = owner.values.get(textOf(given("value")))
-        return value === undefined ? raise("The program released this value") : Effect.succeed({ outputs: [value] })
-      }
-      if (node.class_type === "EffectComfyKeep") {
-        const slot = textOf(given("slot"))
-        const value = reads.get("value")
-        if (value !== undefined) {
-          owner.values.set(`${step}.${slot}`, value)
-          state.kept.add(slot)
-        }
-        return Effect.succeed({ outputs: [[text("kept")]] })
-      }
-      state.finished = true
-      return Effect.succeed({ outputs: [] })
-    }
-    const counted = node.class_type === "Count" ? textOf(given("label")) : node.class_type
-    runs.set(counted, (runs.get(counted) ?? 0) + 1)
-    if (node.class_type === "Fail") {
-      return Effect.fail(
-        new NodeError({ nodeId: id, exceptionType: "RuntimeError", message: textOf(given("message")) })
-      )
-    }
-    return Option.match(Record.get(running(runs), node.class_type), {
-      onNone: () => raise(`The fake has no class ${node.class_type}`),
-      onSome: (run) => Effect.succeed(run((name) => given(name)))
-    })
+  if (url.pathname !== "/api/prompt" || request.method !== "POST") {
+    return http.execute(request)
   }
-
-  const answer = (request: HttpClientRequest.HttpClientRequest, url: URL): HttpClientResponse.HttpClientResponse => {
-    const path = String.replace(url.pathname, "/api/effect_comfy/", "")
-    const asking = Option.getOrElse(decodeAsking(bodyText(request)), (): typeof Asking.Type => ({}))
-    if (path === "sessions/open") {
-      fake.leases.push(asking.lease)
-      if (Option.isSome(fake.opening)) {
-        return reply(request, fake.opening.value.status, fake.opening.value.body)
-      }
-      const key = `key-${fake.leases.length}`
-      sessions.set(key, { values: new Map(), steps: new Map() })
-      return reply(request, 200, { version: "0.1.0", protocol: asking.protocol, key, lease: asking.lease })
-    }
-    const key = request.headers["x-effect-comfy-key"] ?? ""
-    if (path === "sessions/close") {
-      sessions.delete(key)
-      return reply(request, 200, {})
-    }
-    const session = sessions.get(key)
-    if (session === undefined) {
-      return refusal(request, 401, "unknown_session")
-    }
-    if (path === "sessions/renew") {
-      fake.renewed += 1
-      return reply(request, 200, {})
-    }
-    if (path === "steps/collect") {
-      const step = asking.step ?? ""
-      const found = session.steps.get(step)
-      const kept = Array.flatMap([...(found?.kept ?? [])], (slot) => {
-        const items = session.values.get(`${step}.${slot}`)
-        return items === undefined
-          ? []
-          : [[slot, { items: Array.map(items, (item) => summaryOf(item)), more: 0 }] as const]
+  return Effect.flatMap(
+    SubscriptionRef.modify(state, (now) =>
+      Option.match(admit(request, now), {
+        onNone: () => [false, now] as const,
+        onSome: (next) => [true, next] as const
       })
-      return reply(request, 200, {
-        arrived: found !== undefined,
-        finished: found?.finished ?? false,
-        closed: found?.closed ?? false,
-        values: Record.fromEntries(kept)
-      })
-    }
-    if (path === "values/release") {
-      for (const value of asking.values ?? []) {
-        session.values.delete(value)
-      }
-      for (const name of asking.steps ?? []) {
-        const step = session.steps.get(name) ?? { kept: new Set<string>(), finished: false, closed: false }
-        step.closed = true
-        owners.set(name, session)
-        session.steps.set(name, step)
-        for (const slot of step.kept) {
-          session.values.delete(`${name}.${slot}`)
-        }
-        step.kept.clear()
-      }
-      return reply(request, 200, {})
-    }
-    if (path === "pictures/give") {
-      if (bytesOf(request)[0] !== 0x89) {
-        return refusal(request, 415, "not_a_picture")
-      }
-      session.values.set(url.searchParams.get("value") ?? "", [tensor([1, 2, 2, 3])])
-      return reply(request, 200, { shape: [1, 2, 2, 3] })
-    }
-    const values = session.values.get(asking.value ?? "")
-    if (values === undefined) {
-      return refusal(request, 404, "unknown_value")
-    }
-    if (path === "values/describe") {
-      return reply(request, 200, { items: values, more: 0 })
-    }
-    const shape = values[0]?.["shape"]
-    const count = Array.isArray(shape) ? Number(shape[0]) : 0
-    return (asking.index ?? 0) < count
-      ? HttpClientResponse.fromWeb(
-          request,
-          new Response(new Uint8Array([0x89, asking.index ?? 0]), {
-            headers: { "content-type": "image/png", "x-effect-comfy-count": `${count}` }
-          })
-        )
-      : refusal(request, 415, "not_a_picture")
-  }
-  // The add-on's look at a prompt: the key comes out, and a step gets in once.
-  const admit = (request: HttpClientRequest.HttpClientRequest): Option.Option<HttpClientRequest.HttpClientRequest> =>
-    Option.flatMap(decodeBody(bodyText(request)), (body) => {
-      const { effect_comfy: ticket, ...extra } = body.extra_data
-      const session = sessions.get(ticket.key)
-      if (session === undefined || owners.has(ticket.step)) {
-        return Option.none()
-      }
-      owners.set(ticket.step, session)
-      session.steps.set(ticket.step, { kept: new Set(), finished: false, closed: false })
-      fake.workflows.push(body.prompt)
-      return Option.some(HttpClientRequest.bodyJsonUnsafe(request, { ...body, extra_data: extra }))
-    })
-
-  const behind = ({ baseUrl, http }: ComfyConnection.ComfyConnection["Service"]): HttpClient.HttpClient => {
-    const client = HttpClient.make((sent, url) => {
-      const request = HttpClientRequest.setUrl(sent, `${url.pathname}${url.search}`)
-      const respond = (): Answer => {
-        if (String.startsWith(url.pathname, "/api/effect_comfy/")) {
-          return Effect.sync(() => answer(request, url))
-        }
-        return url.pathname === "/api/prompt" && request.method === "POST"
-          ? Effect.suspend(() =>
-              Option.match(admit(request), {
-                onNone: () => Effect.succeed(noPrompt(request)),
-                onSome: (admitted) => http.execute(admitted)
-              })
-            )
-          : http.execute(request)
-      }
-      return Effect.suspend(() =>
-        fake.network(
-          url.pathname,
-          Effect.suspend(() => respond())
-        )
-      )
-    })
-    return HttpClient.mapRequest(client, (request) => HttpClientRequest.prependUrl(request, baseUrl.origin))
-  }
-
-  return { behind, fake, play }
+    ),
+    (isIn) => (isIn ? http.execute(request) : Effect.succeed(web(request, noPrompt)))
+  )
 }
 
-const { Fail: Failed, Succeed } = FakeComfy.Outcome.cases
+/** What happens to the add-on as a node of some classes runs. */
+const meanwhile: Readonly<Record<string, (state: State) => State>> = {
+  Expire: (state) => ({ ...state, sessions: {} }),
+  GiveUp: (state) => ({
+    ...state,
+    sessions: Record.map(state.sessions, (session) => ({
+      ...session,
+      steps: Record.map(session.steps, (step) => ({ ...step, closed: true }))
+    }))
+  })
+}
 
-/** A `ComfyConnection` to the fake, with `FakeBridge` to look inside. */
+/** Runs one node: the add-on's own, or one of `nodes.ts`. */
+const runIn = (state: SubscriptionRef.SubscriptionRef<State>, gate: Latch.Latch) =>
+  Effect.fnUntraced(function* (nodeId: string, classType: string, given: Given) {
+    const now = yield* SubscriptionRef.get(state)
+    const runs = Option.getOrElse(Record.get(now.runs, classType), () => 0) + 1
+    if (!Record.has(ours, classType)) {
+      const change = Option.getOrElse(Record.get(meanwhile, classType), () => (same: State) => same)
+      yield* SubscriptionRef.set(state, change({ ...now, runs: Record.set(now.runs, classType, runs) }))
+      if (classType === "Wait") {
+        yield* gate.await
+      }
+      return yield* runNode({ nodeId, classType, given, runs })
+    }
+    const step = textOf(given("step"))
+    const played = Option.gen(function* () {
+      const [key, session] = yield* ownerOf(now, step)
+      const { closed } = yield* Record.get(session.steps, step)
+      const play = yield* Record.get(ours, classType)
+      return yield* closed ? Option.none() : play({ state: now, key, session, step, given })
+    })
+    const [ran, next] = yield* Effect.mapError(
+      Effect.fromOption(played),
+      () => new NodeError({ nodeId, exceptionType: "StepRefused", message: "The add-on refused this node" })
+    )
+    yield* SubscriptionRef.set(state, next)
+    return ran
+  })
+
+const { Fail: Failed, Succeed } = FakeComfy.Outcome.cases
+const decodeWorkflow = Schema.decodeUnknownEffect(Schema.Record(Schema.String, Node))
+
+/** A `ComfyConnection` to the fake, and `FakeBridge` to look inside. */
 export const layer: Layer.Layer<ComfyConnection.ComfyConnection | FakeBridge> = Layer.unwrap(
-  Effect.sync(() => {
-    const { behind, fake, play } = makeFake()
+  Effect.gen(function* () {
+    const state = yield* SubscriptionRef.make(start)
+    const network = MutableRef.make<Routes>(passes)
+    const gate = yield* Latch.make()
+    const run = yield* makeRunner(runIn(state, gate))
     const Comfy = FakeComfy.layerClientWith({
       objectInfo,
       nodeReplacements,
       onPrompt: ({ outputs, workflow }) =>
-        Effect.match(play(Record.getSomes(Record.map(workflow, (node) => decodeNode(node))), outputs ?? []), {
-          onFailure: ({ exceptionType, message, nodeId }) => Failed.make({ nodeId, exceptionType, message }),
-          onSuccess: (reports) => Succeed.make({ outputs: reports })
-        })
+        Effect.flatMap(Effect.orDie(decodeWorkflow(workflow)), (nodes) =>
+          Effect.match(run(nodes, outputs ?? []), {
+            onFailure: ({ exceptionType, message, nodeId }) => Failed.make({ nodeId, exceptionType, message }),
+            onSuccess: (reports) => Succeed.make({ outputs: reports })
+          })
+        )
     })
     const Connection = Layer.effect(
       ComfyConnection.ComfyConnection,
-      Effect.map(ComfyConnection.ComfyConnection, (connection) =>
-        ComfyConnection.ComfyConnection.of({
+      Effect.map(ComfyConnection.ComfyConnection, (connection) => {
+        const http = routed(withAddOn(connection.http, state), () => MutableRef.get(network))
+        return ComfyConnection.ComfyConnection.of({
           ...connection,
-          http: behind(connection),
-          // Short, for the tests in which ComfyUI does not answer.
-          checkAfter: Duration.millis(50),
-          unreachableAfter: Duration.millis(600)
+          http: HttpClient.mapRequest(http, (request) =>
+            HttpClientRequest.prependUrl(request, connection.baseUrl.origin)
+          )
+        })
+      })
+    )
+    return Layer.merge(
+      Connection.pipe(Layer.provide(Comfy)),
+      Layer.succeed(
+        FakeBridge,
+        FakeBridge.of({
+          state: SubscriptionRef.get(state),
+          until: (holds) => Effect.asVoid(Stream.runHead(Stream.filter(SubscriptionRef.changes(state), holds))),
+          restart: SubscriptionRef.update(state, (now) => ({ ...now, sessions: {} })),
+          gate,
+          reach: (next) => Effect.sync(() => MutableRef.set(network, next))
         })
       )
     )
-    return Layer.merge(Connection.pipe(Layer.provide(Comfy)), Layer.succeed(FakeBridge, fake))
   })
 )
+
+/** A session with a fake of its own. `another` opens one more with the same ComfyUI. */
+export const openSession = Effect.fnUntraced(function* (options?: NodeSession.Options) {
+  const context = yield* Layer.build(layer)
+  const another = (more?: NodeSession.Options) => Effect.provideContext(NodeSession.make(more), context)
+  return { fake: Context.get(context, FakeBridge), session: yield* another(options), another }
+})
+
+/** Does `effect` while time passes, for what is tried again a little later. */
+export const inTime = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.raceFirst(effect, Effect.forever(TestClock.adjust("100 millis")))

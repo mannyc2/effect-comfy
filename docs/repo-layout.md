@@ -439,7 +439,7 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `docs/fixtures.md`, and `scripts/node-links/`, which counts the recorded templates, with its script.
   Then drop the `fixtures:update` script from the root `package.json`, the lines in
   `docs/effect-audit.md` that name the recorder, and the tests against recorded ComfyUIs in
-  `test/ComfyPreflight.test.ts` and `test/testing/DryRun.test.ts`.
+  `test/ComfyPreflight.test.ts` and `test/testing/dryRun/refusing.test.ts`.
   `test/pool/BackendMemory.test.ts` reads a recorded `system_stats.json` and `test/testing/png.test.ts` a
   recorded picture, `test/workflow/galleryDiff.ts` compares two recorded galleries, and
   `.github/workflows/fixtures.yml` records them.
@@ -488,11 +488,13 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   of `describe` go with it (`DryRun` checks prompts with `fromSpec`, which keeps `looksLikeFile`).
   `src/internal/replaceNodes.ts` stays for `FakeComfy`.
 - **Dry runs and cassettes (`DryRun`, `Cassette`).** Delete
-  `packages/effect-comfy/src/testing/DryRun.ts`, `Cassette.ts` and `internal/validatePrompt.ts`,
+  `packages/effect-comfy/src/testing/DryRun.ts`, `Cassette.ts`, `internal/dryRunPrompt.ts` and
+  `internal/validatePrompt.ts`,
   their tests in `packages/effect-comfy/test/testing/`, `examples/src/12-dry-run.ts` and its
   test, their two lines in `src/testing/index.ts` and the example's row in `examples/README.md`.
   `Cassette` comes out alone only with `DryRun`, whose call log it records; `DryRun` comes out
-  alone by deleting it, `internal/validatePrompt.ts`, its test and the example, with their lines.
+  alone by deleting it, those two internal files, its tests (`test/testing/dryRun/`) and the example,
+  with their lines, and what only it sets of the fake (`FakeOptions` in `internal/fake.ts`).
   `FakeComfy`'s `files` option, `Prompt.outputs` and `Prompt.missingFiles` stay, as do
   `internal/fileLoaders.ts` and `internal/replaceNodes.ts`: they are the fake's own.
 - **Streamed uploads (`UploadStream`).** Delete `packages/effect-comfy/src/UploadStream.ts`,

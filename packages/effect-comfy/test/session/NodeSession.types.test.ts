@@ -3,7 +3,7 @@ import type { Effect, Layer } from "effect"
 import type { ComfyClient, ComfyConnection } from "../../src/index.ts"
 import { Graph } from "../../src/graph/index.ts"
 import type { NodeSession } from "../../src/session/index.ts"
-import { Add, Describe, Loader, Odd, Paint, Sample, Save } from "./FakeBridge.ts"
+import { Add, Describe, Loader, Odd, Paint, Sample, Save } from "./nodes.ts"
 
 declare const session: NodeSession.NodeSession["Service"]
 declare const model: NodeSession.Held<"MODEL">

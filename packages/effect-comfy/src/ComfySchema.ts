@@ -1325,7 +1325,7 @@ export type GalleryEntry = typeof GalleryEntry.Type
  * @category models
  */
 export const TemplateSource = Schema.TaggedUnion({
-  Inline: { workflow: Schema.Record(Schema.String, Schema.Unknown) },
+  Inline: { workflow: ApiWorkflow },
   Saved: { path: WorkflowPath },
   Gallery: { name: GalleryName, module: Schema.optional(GalleryName) }
 })

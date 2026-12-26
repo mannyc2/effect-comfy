@@ -3,7 +3,7 @@ import { Array, Predicate, Result } from "effect"
 import { Graph } from "../../src/graph/index.ts"
 import { ValueNotHeld } from "../../src/session/SessionError.ts"
 import { assemble, Source } from "../../src/session/internal/assemble.ts"
-import { Add, Loader, Sample, Save } from "./FakeBridge.ts"
+import { Add, Loader, Sample, Save } from "./nodes.ts"
 
 const run = (called: Graph.Called) => Source.Run({ call: called[Graph.CallTypeId] })
 const nothingHeld = (output: Graph.Output): Source => {
@@ -60,7 +60,6 @@ it("writes a step as the add-on reads it", () => {
   })
   assert.deepStrictEqual(step.outputs, ["step", "4"])
   assert.deepStrictEqual(step.ids, ["2", "3", "4"])
-  assert.deepStrictEqual([step.isOurs("value-1"), step.isOurs("3")], [true, false])
 })
 
 it("tells equal nodes apart, and only those", () => {
@@ -70,6 +69,22 @@ it("tells equal nodes apart, and only those", () => {
   assert.deepStrictEqual(
     Array.map(["1", "2", "3"], (id) => step.workflow[id]?.inputs["effect_comfy_call"]),
     [undefined, "s1:2", "s1:3"]
+  )
+})
+
+it("tells nodes apart that are equal to ComfyUI, which reads their inputs by name", () => {
+  const model = { [Graph.OutputTypeId]: { node: "earlier.0.0", slot: 0 } }
+  const nodes = [Graph.unchecked("Custom", { model, seed: 1 }), Graph.unchecked("Custom", { seed: 1, model })]
+  const step = Result.getOrThrow(
+    assemble(
+      "s1",
+      Array.map(nodes, (node) => ({ source: run(node), slots: [0] })),
+      (output) => nothingHeld(output)
+    )
+  )
+  assert.deepStrictEqual(
+    Array.map(["1", "2"], (id) => step.workflow[id]?.inputs["effect_comfy_call"]),
+    [undefined, "s1:2"]
   )
 })
 

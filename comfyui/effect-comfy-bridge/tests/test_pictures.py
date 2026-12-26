@@ -50,10 +50,12 @@ def test_what_is_not_a_picture_is_refused(value):
         read([value], 0)
 
 
-def test_a_mask_is_the_light_of_the_file():
-    picture = Image.new("RGB", (2, 1), "black")
-    picture.putpixel((1, 0), (255, 255, 255))
-    assert give("MASK", file(picture)).tolist() == [[[0.0, 1.0]]]
+@pytest.mark.parametrize(
+    "color, level",
+    [("black", 0.0), ("white", 1.0), ("red", 1.0), ("lime", 0.0), ("blue", 0.0), ((51, 200, 9), 0.2)],
+)
+def test_a_mask_is_the_red_of_the_file_as_load_image_mask_reads_it(color, level):
+    assert give("MASK", file(Image.new("RGB", (1, 1), color))).item() == pytest.approx(level)
 
 
 def test_the_ways_a_file_can_store_a_picture():

@@ -182,3 +182,6 @@ export const make = (connection: ComfyConnection["Service"]) => {
 
   return { open, session }
 }
+
+/** The routes of an open session. */
+export type Routes = ReturnType<ReturnType<typeof make>["session"]>

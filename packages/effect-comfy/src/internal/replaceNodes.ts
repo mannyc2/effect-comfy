@@ -34,7 +34,7 @@ const replaced = (node: Node, { inputs, newClass }: NodeReplacement): Node => ({
 })
 
 // The replacement ComfyUI uses for a class it lacks: the first there is.
-const replacementFor = (replacements: NodeReplacements, classType: string): Option.Option<NodeReplacement> =>
+export const replacementFor = (replacements: NodeReplacements, classType: string): Option.Option<NodeReplacement> =>
   Option.flatMap(Record.get(replacements, classType), (all) => Array.head(all))
 
 /**

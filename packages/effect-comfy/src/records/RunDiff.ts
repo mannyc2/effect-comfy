@@ -8,7 +8,7 @@
  * @since 0.0.7
  */
 import { Array, type DateTime, HashSet, Option, Order, Record, Schema } from "effect"
-import { isLink } from "../internal/apiGraph.ts"
+import * as ApiGraph from "../internal/apiGraph.ts"
 import * as ApiWorkflow from "../workflow/ApiWorkflow.ts"
 import { markPrefix } from "./internal/hiding.ts"
 import {
@@ -216,21 +216,6 @@ const serverChanges = (before: Server = {}, after: Server = {}): ReadonlyArray<S
     (change) => change.before !== change.after
   )
 
-// The nodes that `id` reads from, directly or through others.
-const upstreamOf = (workflow: Workflow, id: string): HashSet.HashSet<string> => {
-  let found = HashSet.empty<string>()
-  const waiting = [id]
-  for (let next = waiting.pop(); next !== undefined; next = waiting.pop()) {
-    for (const value of Record.values(get(workflow, next)?.inputs ?? {})) {
-      if (isLink(value) && !HashSet.has(found, value[0])) {
-        found = HashSet.add(found, value[0])
-        waiting.push(value[0])
-      }
-    }
-  }
-  return found
-}
-
 interface Compared {
   readonly before: RunRecord
   readonly after: RunRecord
@@ -272,6 +257,7 @@ const ranAgain = ({ after, before, now, server, workflow }: Compared): ReadonlyA
     return []
   }
   const nodes = after.workflow ?? {}
+  const { graph } = ApiGraph.fromNodes(nodes)
   const had = resultsOf(before, now)
   const changed = [...Array.map(workflow.changed, (change) => change.after), ...workflow.added]
   const isElsewhere = Array.some(server, ({ what }) => what === "url" || what === "backend")
@@ -280,12 +266,11 @@ const ranAgain = ({ after, before, now, server, workflow }: Compared): ReadonlyA
   return Array.map(
     Array.filter(workflow.paired, (pair) => HashSet.has(had, pair.before) && Record.has(after.nodes, pair.after)),
     ({ after: node }): RanAgain => {
-      const above = upstreamOf(nodes, node)
-      const from = Array.filter(changed, (id) => HashSet.has(above, id))
       const again = { node, classType: classIn(nodes, node) }
       if (Array.contains(changed, node)) {
         return { ...again, guess: "changed" }
       }
+      const from = Array.intersection(changed, ApiGraph.upstream(graph, [node]))
       return Array.isReadonlyArrayNonEmpty(from)
         ? { ...again, guess: "upstream", from }
         : { ...again, guess: isElsewhere ? "otherServer" : isRestarted ? "restarted" : "unknown" }

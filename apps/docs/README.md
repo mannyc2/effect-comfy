@@ -39,8 +39,15 @@ template gallery, at the commit in `scripts/gallery.ts`.
 - `src/viewer` shows code and graph side by side, `src/program` runs a program in the page, and
   `src/comfy` talks to the reader's own ComfyUI.
 
-## What isn't true yet
+## Which times are measured
 
-How long a workflow takes and how much memory it needs are made up (`scripts/collection/costs.ts` and
-`src/estimate/cost.ts`), and the pages say so. They are there so that the pages could be designed with
-numbers of the right size. A benchmark is to replace them.
+`workflows/measured.json` has the time and the memory of 23 workflows, measured on a rented RTX 4090 on 25
+December 2026, and of four of them on six other cards. `scripts/collection/measured.ts` says how.
+
+The rest is estimated, and the pages say so:
+
+- How long any other workflow takes and how much memory it uses (`scripts/collection/costs.ts`). For the
+  23, these estimates were off by a factor of 2.3 on average.
+- What a card makes of it (`src/data/Gpus.ts`), and what another setting does to it (`src/estimate/cost.ts`).
+
+A measured workflow that changes in the gallery, so that it has other nodes, stops the build.

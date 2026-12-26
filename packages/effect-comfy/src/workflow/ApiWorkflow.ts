@@ -13,6 +13,7 @@
  */
 import { Array, Equal, HashMap, HashSet, Option, Order, Predicate, Record, Result, Schema } from "effect"
 import * as ApiGraph from "../internal/apiGraph.ts"
+import { JsonRecord } from "../internal/jsonValue.ts"
 
 const Rest = [Schema.Record(Schema.String, Schema.Unknown)] as const
 
@@ -21,10 +22,13 @@ const Rest = [Schema.Record(Schema.String, Schema.Unknown)] as const
  * Kept open on purpose: ComfyUI validates it, and `Template.make` reads its
  * nodes with `ApiNode` and reports each one that does not fit.
  *
+ * A value that JSON has no word for is sent as `JSON.stringify` writes it: an
+ * input whose value is `undefined` is left out, and `NaN` is `null`.
+ *
  * @since 0.0.0
  * @category models
  */
-export const ApiWorkflow = Schema.Record(Schema.String, Schema.Unknown)
+export const ApiWorkflow = JsonRecord
 
 /**
  * @since 0.0.0
