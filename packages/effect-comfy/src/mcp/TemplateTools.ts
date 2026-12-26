@@ -10,6 +10,10 @@
  * - A template whose settings declare `params` takes those names as its
  *   inputs; one without takes every settable input, by its `title.input`
  *   name where that means one input alone and by its address otherwise.
+ * - The tool calls an input by its name, or, where Claude's API would refuse
+ *   that (`Load Checkpoint.ckpt_name` has a space), by one made of it,
+ *   `Load_Checkpoint.ckpt_name`, with the name as its description if none is
+ *   declared.
  * - An input is optional when it has a value (in the workflow or as a
  *   declared default) or ComfyUI does not require it; its description is the
  *   declared one. An optional input left out or sent as `null` keeps its
@@ -36,7 +40,7 @@
  *
  * @since 0.0.0
  */
-import { Array, Context, Effect, Layer, Option, Predicate, Record, Result, Schema } from "effect"
+import { Array, Effect, Layer, Option, Predicate, Record, Result, Schema } from "effect"
 import { McpSchema, McpServer, Prompt as AiPrompt, Tool, Toolkit } from "effect/ai"
 import type { Headers } from "effect/http"
 import { Rpc, RpcClient } from "effect/rpc"
@@ -50,8 +54,9 @@ import type * as EditorWorkflow from "../workflow/EditorWorkflow.ts"
 import * as NodeSpec from "../workflow/NodeSpec.ts"
 import type * as Template from "../workflow/Template.ts"
 import {
+  callHeaders,
+  isInputName,
   parametersOf,
-  requestHeaders,
   streamSummary,
   summarize,
   toolName,
@@ -130,7 +135,7 @@ const makeRunHandler = (
         source: template.source,
         settings: template.settings,
         params,
-        ...(Record.isEmptyRecord(uploads) ? {} : { uploads }),
+        uploads,
         randomizeSeeds: true,
         extraData: template.extraData
       }),
@@ -139,15 +144,13 @@ const makeRunHandler = (
     const summary = yield* summarize(server, stream, (event) => encodeEvent(event))
     if (includeImages) {
       const images = yield* fetchOutputImages(comfy, summary, sent)
-      if (Array.isReadonlyArrayNonEmpty(images)) {
-        const text = yield* Effect.orDie(encodeSummary(summary))
-        yield* context.modelOutput([
-          AiPrompt.makePart("text", { text }),
-          ...Array.map(images, ({ data, filename, mimeType }) =>
-            AiPrompt.makePart("file", { data, mediaType: mimeType, fileName: filename })
-          )
-        ])
-      }
+      const text = yield* Effect.orDie(encodeSummary(summary))
+      yield* context.modelOutput([
+        AiPrompt.makePart("text", { text }),
+        ...Array.map(images, ({ data, filename, mimeType }) =>
+          AiPrompt.makePart("file", { data, mediaType: mimeType, fileName: filename })
+        )
+      ])
     }
     return summary
   })
@@ -227,17 +230,19 @@ const valueOf = (spec: NodeSpec.InputSpec): Option.Option<Value> => {
   return Option.some(spec.upload === undefined ? base : Schema.Union([base, uploadValue]))
 }
 
-// The schema of one input, optional when it can be left out.
-const fieldOf = (parameter: Template.Parameter): Option.Option<Field> =>
+// The schema of one input, optional when it can be left out. The description is
+// the whole input's, `null` included: a client shows the one at the top.
+const fieldOf = (parameter: Template.Parameter, description: string | undefined): Option.Option<Field> =>
   Option.map(valueOf(parameter.spec), (schema) => {
-    const described =
-      parameter.description === undefined ? schema : schema.annotate({ description: parameter.description })
-    return parameter.required && parameter.value === undefined ? described : Schema.optional(described)
+    const annotations = description === undefined ? {} : { description }
+    return parameter.required && parameter.value === undefined
+      ? schema.annotate(annotations)
+      : Schema.optionalKey(Schema.UndefinedOr(schema).annotate(annotations))
   })
 
 /**
- * The input fields of a template's tool: the declared names when its
- * settings declare any, otherwise every settable input.
+ * The input fields of a template's tool, by the names `RunTemplate` takes: the
+ * declared ones when its settings declare any, otherwise every settable input's.
  *
  * **Example** (The fields of a template, with and without declared names)
  *
@@ -274,7 +279,10 @@ export const fields = (description: Template.Description): Record<string, Field>
     : Array.map(description.parameters, (parameter) => [parameter.names[0] ?? parameter.address, parameter] as const)
   return Record.fromEntries(
     Array.getSomes(
-      Array.map(named, ([name, parameter]) => Option.map(fieldOf(parameter), (field) => [name, field] as const))
+      Array.map(named, ([name, parameter]) => {
+        const described = parameter.description ?? (isInputName(name) ? undefined : name)
+        return Option.map(fieldOf(parameter, described), (field) => [name, field] as const)
+      })
     )
   )
 }
@@ -339,11 +347,7 @@ export const layer = <RH = never>(
       }
       const comfy = yield* ComfyClient
       const server = yield* McpServer.McpServer
-      const headersContext = yield* Effect.context<RH>()
-      const headers: Effect.Effect<Headers.Input> =
-        options?.headers === undefined
-          ? requestHeaders
-          : Effect.updateContext(options.headers, (current) => Context.merge(headersContext, current))
+      const headers = yield* callHeaders(options?.headers)
       const includeImages = options?.includeImages ?? true
       // Describing a template is a call too: RPC middleware that checks a
       // token on each call refuses it without the headers.

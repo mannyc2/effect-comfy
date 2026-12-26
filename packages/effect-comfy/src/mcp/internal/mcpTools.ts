@@ -3,18 +3,10 @@
  * and how a streaming tool reports. `RpcMcp` uses it for procedures and
  * `TemplateTools` for templates, so both behave the same to an agent.
  */
-import { Array, Effect, Option, Predicate, Record, Result, Schema, Stream, String } from "effect"
+import { Array, Context, Effect, Option, Predicate, Record, Result, Schema, Stream, String } from "effect"
 import { McpSchema, type McpServer, Tool } from "effect/ai"
 import { Headers, HttpServerRequest } from "effect/http"
 import { clashes } from "../../internal/erasedRpc.ts"
-
-/**
- * The parameters of a tool that takes `fields`. MCP requires a tool's input
- * schema to be an object, and a struct without fields is not one in JSON
- * Schema, so a tool that takes nothing takes `Tool.EmptyParams`.
- */
-export const parametersOf = <Fields extends Schema.Struct.Fields>(fields: Fields) =>
-  Record.isEmptyRecord(fields) ? Tool.EmptyParams : Schema.Struct(fields)
 
 /**
  * The tool name for a procedure tag or template name: each character other
@@ -25,6 +17,46 @@ export const toolName = (name: string): string => String.replace(name, /[^A-Za-z
 
 /** The longest tool name MCP clients and model providers accept. */
 export const MAX_TOOL_NAME = 64
+
+/** Whether Claude's API takes a tool with an input of this name. */
+export const isInputName = Schema.is(Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_.-]{1,64}$/)))
+
+/**
+ * What a tool calls the inputs of these names, by those names. Claude's API
+ * refuses a tool with an input whose name is not 1 to 64 ASCII letters, digits,
+ * `_`, `.` or `-`, and Claude Code leaves such a tool out. A name it takes stays
+ * as it is. In any other, each run of other characters becomes one `_`; one too
+ * long keeps its end, which tells the inputs of a node apart; and one already
+ * taken gets a number.
+ */
+export const inputNames = (names: ReadonlyArray<string>): Record<string, string> => {
+  const taken = new Set(Array.filter(names, (name) => isInputName(name)))
+  return Record.fromEntries(
+    Array.map(names, (name) => {
+      if (isInputName(name)) {
+        return [name, name] as const
+      }
+      const clean = String.replace(name, /[^A-Za-z0-9_.-]+/gu, "_")
+      let given = String.takeRight(clean, 64)
+      for (let n = 2; taken.has(given) || String.isEmpty(given); n++) {
+        given = `${String.takeRight(clean, 64 - `_${n}`.length)}_${n}`
+      }
+      taken.add(given)
+      return [name, given] as const
+    })
+  )
+}
+
+/**
+ * The parameters of a tool that takes `fields`, which its callers give by their
+ * `inputNames`. MCP requires a tool's input schema to be an object, and a struct
+ * without fields is not one in JSON Schema, so a tool that takes nothing takes
+ * `Tool.EmptyParams`.
+ */
+export const parametersOf = <Fields extends Schema.Struct.Fields>(fields: Fields) =>
+  Record.isEmptyRecord(fields)
+    ? Tool.EmptyParams
+    : Schema.Struct(fields).pipe(Schema.encodeKeys(inputNames(Record.keys(fields))))
 
 /**
  * What a tool is named after: a procedure tag or a template name, and the
@@ -60,8 +92,8 @@ export const toolNameProblems = (names: ReadonlyArray<Named>): ReadonlyArray<str
   ]
 }
 
-/** The `authorization` header of the MCP request, when it came over HTTP. */
-export const requestHeaders: Effect.Effect<Headers.Input> = Effect.map(
+// The `authorization` header of the MCP request, when it came over HTTP.
+const requestHeaders: Effect.Effect<Headers.Input> = Effect.map(
   Effect.serviceOption(HttpServerRequest.HttpServerRequest),
   (request) =>
     Option.match(
@@ -72,6 +104,20 @@ export const requestHeaders: Effect.Effect<Headers.Input> = Effect.map(
       }
     )
 )
+
+/**
+ * What gives the headers of each call: `headers`, with the services it needs
+ * from where the tools are made and those of the call itself, or, without it,
+ * the `authorization` header of the MCP request when that came over HTTP.
+ */
+export const callHeaders = <R = never>(
+  headers: Effect.Effect<Headers.Input, never, R> | undefined
+): Effect.Effect<Effect.Effect<Headers.Input>, never, R> =>
+  headers === undefined
+    ? Effect.succeed(requestHeaders)
+    : Effect.map(Effect.context<R>(), (made) =>
+        Effect.updateContext(headers, (call: Context.Context<never>) => Context.merge(made, call))
+      )
 
 /** What a streaming tool returns: how many elements arrived and the last one. */
 export const streamSummary = <S extends Schema.Top>(element: S) =>
