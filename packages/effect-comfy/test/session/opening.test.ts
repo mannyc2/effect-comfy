@@ -1,6 +1,7 @@
 /** How a session opens, stays open and closes. */
 import { assert, describe, it } from "@effect/vitest"
-import { Cause, Context, Duration, Effect, Exit, Fiber, Formatter, Layer, Ref, Tracer } from "effect"
+import { Cause, Context, Duration, Effect, Exit, Fiber, Formatter, Layer, Ref, Stream, Tracer } from "effect"
+import { HttpClient } from "effect/http"
 import type { ComfyConnection } from "../../src/index.ts"
 import { NodeSession } from "../../src/session/index.ts"
 import { answers, first, only, proxyError, refused, type Route, type Router, silent } from "../network.ts"
@@ -14,32 +15,40 @@ const speaks = (protocol: number) =>
   answers({ error: { type: "wrong_protocol", message: "", version: "9.9.9", protocol } }, 409)
 
 describe("opening a session", () => {
-  it.effect.each<readonly [when: string, routes: Router, error: string, says: string]>([
-    ["has no add-on", opening(proxyError(404)), "BridgeMissing", "effect-comfy-bridge"],
-    ["has no such route to post to", opening(proxyError(405)), "BridgeMissing", "effect-comfy-bridge"],
-    ["has an older add-on", opening(speaks(0)), "BridgeMismatch", "custom_nodes"],
-    ["has a newer add-on", opening(speaks(2)), "BridgeMismatch", "Install a newer effect-comfy"],
+  it.effect.each<readonly [when: string, routes: Router, error: string, says: ReadonlyArray<string>]>([
+    ["has no add-on", opening(proxyError(404)), "BridgeMissing", ["effect-comfy-bridge"]],
+    ["has no such route to post to", opening(proxyError(405)), "BridgeMissing", ["effect-comfy-bridge"]],
+    ["has an older add-on", opening(speaks(0)), "BridgeMismatch", ["9.9.9", "protocol 0", "custom_nodes"]],
+    [
+      "has a newer add-on",
+      opening(speaks(2)),
+      "BridgeMismatch",
+      ["9.9.9", "protocol 2", "Install a newer effect-comfy"]
+    ],
     [
       "has too many sessions",
       opening(answers({ error: { type: "too_many_sessions", message: "Too many sessions" } }, 503)),
       "ComfyRequestError",
-      "Too many sessions"
+      ["Too many sessions"]
     ],
-    ["is not there", () => refused, "ComfyRequestError", ""],
-    // Another server at this address, which has neither the add-on nor ComfyUI's own routes.
+    ["is behind a proxy that fails", opening(proxyError(502)), "ComfyRequestError", ["502"]],
+    ["is not there", () => refused, "ComfyRequestError", []],
     [
-      "is not a ComfyUI",
+      "goes away meanwhile",
       ({ path }) => (path === "/api/system_stats" ? refused : proxyError(404)),
       "ComfyRequestError",
-      ""
-    ]
+      []
+    ],
+    ["is a server that has none of its paths", () => proxyError(404), "ComfyRequestError", ["404"]]
   ])("says what is wrong when ComfyUI %s", ([_when, routes, name, says]) =>
     Effect.gen(function* () {
       const context = yield* Layer.build(layer)
       yield* Context.get(context, FakeBridge).reach(routes)
       const error = yield* inTime(Effect.flip(Effect.provideContext(NodeSession.make(), context)))
       assert.strictEqual(error.name, name)
-      assert.include(error.message, says)
+      for (const part of says) {
+        assert.include(error.message, part)
+      }
     })
   )
 
@@ -69,9 +78,14 @@ describe("opening a session", () => {
       yield* Effect.gen(function* () {
         const { session } = yield* openSession()
         yield* session.run(Count())
-      }).pipe(Effect.withTracer(tracer))
+      }).pipe(
+        Effect.withTracer(tracer),
+        // A program can have every header recorded.
+        Effect.provideService(HttpClient.TracerHeaderFilter, () => true)
+      )
       const attributes = Formatter.format(seen)
       assert.include(attributes, "/api/effect_comfy/steps/collect")
+      assert.include(attributes, "x-effect-comfy-key")
       assert.notInclude(attributes, "key-1")
     })
   )
@@ -85,6 +99,32 @@ describe("an open session", () => {
       yield* fake.reach(first("/api/effect_comfy/sessions/renew", refused))
       const [took] = yield* inTime(Effect.timed(fake.until(({ renewals }) => renewals === 2)))
       assert.strictEqual(Math.floor(Duration.toSeconds(took)), 90)
+    })
+  )
+})
+
+describe("a session", () => {
+  it.effect("sends its `extraData` with each step", () =>
+    Effect.gen(function* () {
+      const extraData = { api_key_comfy_org: "not a key" }
+      const { fake, session } = yield* openSession({ extraData })
+      yield* session.run(Count())
+      yield* session.report({ painted: Paint() })
+      assert.deepStrictEqual((yield* fake.state).extras, [extraData, extraData])
+    })
+  )
+
+  // Another ComfyUI than the one it opened in would not have its values.
+  it.effect("starts a ComfyUI on demand only to open", () =>
+    Effect.gen(function* () {
+      const { fake, session } = yield* openSession()
+      const image = yield* session.give("IMAGE", new Uint8Array([0x89]))
+      yield* session.report({ saved: Save({ image }) })
+      yield* session.inspect(image)
+      yield* Stream.runDrain(session.pictures(image))
+      yield* session.release(image)
+      yield* session.run(Count())
+      assert.deepStrictEqual((yield* fake.state).starting, ["/api/effect_comfy/sessions/open"])
     })
   )
 })

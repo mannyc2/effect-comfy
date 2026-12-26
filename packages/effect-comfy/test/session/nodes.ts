@@ -56,6 +56,13 @@ export const SaveOn = Graph.node("SaveOn", {
   outputs: [["IMAGE", "IMAGE"]]
 })
 
+/** Runs until the test opens the `gate` of `FakeBridge`. */
+export const Wait = Graph.node("Wait", { inputs: {}, outputs: [["count", "INT"]] })
+/** As it runs, the add-on forgets every session, as when their leases end. */
+export const Expire = Graph.node("Expire", { inputs: {}, outputs: [["count", "INT"]] })
+/** As it runs, the add-on takes every step for one that its program gave up. */
+export const GiveUp = Graph.node("GiveUp", { inputs: {}, outputs: [["count", "INT"]] })
+
 /** What `Save` and `SaveOn` report. */
 export const saved = { images: [FakeComfy.outputImage] }
 
@@ -123,6 +130,9 @@ const gives = (...values: ReadonlyArray<Value>): Ran => ({
 const behaviours: Readonly<Record<string, (given: Given, runs: number) => Ran>> = {
   Loader: () => gives(loaded("ModelPatcher"), loaded("CLIP"), loaded("VAE")),
   Count: (_, runs) => gives(integer(runs)),
+  Wait: (_, runs) => gives(integer(runs)),
+  Expire: (_, runs) => gives(integer(runs)),
+  GiveUp: (_, runs) => gives(integer(runs)),
   Add: (given) => gives(integer(numberOf(given("a")) + numberOf(given("b")))),
   Sample: (given) =>
     gives({

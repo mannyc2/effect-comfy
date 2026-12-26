@@ -60,7 +60,6 @@ import type {
 } from "../ComfyError.ts"
 import type { NodeOutput, PromptId } from "../ComfySchema.ts"
 import { type Call, type Called, isOutput, type NoSuchOutput, type Output, type Outputs } from "../graph/Graph.ts"
-import { hasClosed } from "../internal/hasClosed.ts"
 import { secureRandom } from "../internal/random.ts"
 import * as Bridge from "./internal/bridge.ts"
 import { type Held, makeLedger } from "./internal/held.ts"
@@ -72,7 +71,7 @@ import {
   type NotAnOutputNode,
   type NotAPicture,
   type PromptIdUsed,
-  SessionEnded,
+  type SessionEnded,
   type UnexpectedValue,
   type ValueNotHeld
 } from "./SessionError.ts"
@@ -387,13 +386,8 @@ export const make = Effect.fnUntraced(function* (
     Effect.forkScoped
   )
 
-  const isOver = yield* hasClosed
-  /** Does `call`, unless the scope closed: a program can take the session out of it. */
-  const whileOpen = <A, E>(call: Effect.Effect<A, E>): Effect.Effect<A, E | SessionEnded> =>
-    Effect.suspend((): Effect.Effect<A, E | SessionEnded> => (isOver() ? Effect.fail(new SessionEnded({})) : call))
-
   const ledger = makeLedger(yield* random.uuidV4())
-  const steps = yield* makeSteps({
+  const runStep = yield* makeSteps({
     comfy,
     routes,
     ledger,
@@ -401,7 +395,6 @@ export const make = Effect.fnUntraced(function* (
     extraData: options.extraData,
     unreachableAfter: connection.unreachableAfter
   })
-  const runStep: typeof steps = (nodes, purpose, promptId) => whileOpen(steps(nodes, purpose, promptId))
 
   const askAll = (
     mode: Mode,
@@ -444,7 +437,7 @@ export const make = Effect.fnUntraced(function* (
   })
 
   const release = Effect.fnUntraced(function* (
-    held: ReadonlyArray<Held>
+    ...held: ReadonlyArray<Held>
   ): Effect.fn.Return<void, AskError | ValueNotHeld> {
     const names = yield* Effect.fromResult(Result.all(Array.map(held, (value) => ledger.ownNameOf(value))))
     yield* routes.release({ values: names })
@@ -454,8 +447,7 @@ export const make = Effect.fnUntraced(function* (
   const withName = <A, E>(
     held: Held,
     look: (name: string) => Effect.Effect<A, E>
-  ): Effect.Effect<A, E | SessionEnded | ValueNotHeld> =>
-    whileOpen(Effect.flatMap(Effect.fromResult(ledger.nameOf(held)), (name) => look(name)))
+  ): Effect.Effect<A, E | ValueNotHeld> => Effect.flatMap(Effect.fromResult(ledger.nameOf(held)), (name) => look(name))
 
   return NodeSession.of({
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- `resultsOf` gives what Results says for each node, which TypeScript cannot follow through a mapped tuple
@@ -472,8 +464,8 @@ export const make = Effect.fnUntraced(function* (
           ({ count, png }) => [[png], index + 1 < count ? Option.some(index + 1) : Option.none()] as const
         )
       ),
-    give: (type, file, giveOptions) => whileOpen(give(type, file, giveOptions)),
-    release: (...held) => whileOpen(release(held))
+    give,
+    release
   })
 })
 

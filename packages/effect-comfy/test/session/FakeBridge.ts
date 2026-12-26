@@ -9,6 +9,7 @@ import {
   Array,
   Context,
   Effect,
+  Latch,
   Layer,
   MutableRef,
   Option,
@@ -22,6 +23,7 @@ import {
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { TestClock } from "effect/testing"
 import { ComfyConnection } from "../../src/index.ts"
+import { IfRunning } from "../../src/internal/ifRunning.ts"
 import { NodeSession } from "../../src/session/index.ts"
 import { FakeComfy } from "../../src/testing/index.ts"
 import { passes, routed, type Routes } from "../network.ts"
@@ -59,6 +61,10 @@ interface State {
   readonly runs: Readonly<Record<string, number>>
   /** The workflows that were let in. */
   readonly workflows: ReadonlyArray<Workflow>
+  /** What came with each of them as `extra_data`, beside what is for the add-on. */
+  readonly extras: ReadonlyArray<Readonly<Record<string, unknown>>>
+  /** The path of each request that starts a ComfyUI on demand (`effect-comfy/local`), when there is none. */
+  readonly starting: ReadonlyArray<string>
   /** The lease, in seconds, that each session was opened with. */
   readonly leases: ReadonlyArray<number>
   /** How often a program said that it is still there. */
@@ -72,6 +78,10 @@ export const held = ({ sessions }: State): ReadonlyArray<ReadonlyArray<string>> 
 /** How many values are held, in all sessions. */
 export const heldCount = (state: State): number => Array.flatten(held(state)).length
 
+/** Whether the last of a step's nodes ran. */
+export const hasFinished = ({ sessions }: State, step: string): boolean =>
+  Record.some(sessions, ({ steps }) => Option.exists(Record.get(steps, step), ({ finished }) => finished))
+
 export class FakeBridge extends Context.Service<
   FakeBridge,
   {
@@ -80,6 +90,8 @@ export class FakeBridge extends Context.Service<
     readonly until: (holds: (state: State) => boolean) => Effect.Effect<void>
     /** Forgets every session, as a ComfyUI that restarts does. */
     readonly restart: Effect.Effect<void>
+    /** What each `Wait` waits for. */
+    readonly gate: Latch.Latch
     /** Changes the network between the program and ComfyUI. */
     readonly reach: (routes: Routes) => Effect.Effect<void>
   }
@@ -290,17 +302,21 @@ const answer = (request: Request, url: URL, state: State): readonly [Answer, Sta
 
 const Prompt = Schema.Struct({
   prompt: Schema.Record(Schema.String, Node),
-  extra_data: Schema.Struct({ effect_comfy: Schema.Struct({ key: Schema.String, step: Schema.String }) })
+  extra_data: Schema.StructWithRest(
+    Schema.Struct({ effect_comfy: Schema.Struct({ key: Schema.String, step: Schema.String }) }),
+    [Schema.Record(Schema.String, Schema.Unknown)]
+  )
 })
 const decodePrompt = Schema.decodeUnknownOption(Schema.fromJsonString(Prompt))
 
 /** The state once a step got in, or none for one that is turned away: a step gets in once. */
 const admit = (request: Request, state: State): Option.Option<State> =>
-  Option.flatMap(decodePrompt(bodyOf(request)), ({ extra_data: { effect_comfy: ticket }, prompt }) =>
+  Option.flatMap(decodePrompt(bodyOf(request)), ({ extra_data: { effect_comfy: ticket, ...extra }, prompt }) =>
     Record.has(state.sessions, ticket.key) && Option.isNone(ownerOf(state, ticket.step))
       ? Option.some({
           ...withSession(state, ticket.key, (session) => withStep(session, ticket.step, (step) => step)),
-          workflows: Array.append(state.workflows, prompt)
+          workflows: Array.append(state.workflows, prompt),
+          extras: Array.append(state.extras, extra)
         })
       : Option.none()
   )
@@ -313,7 +329,7 @@ const noPrompt: Answer = [
   }
 ]
 
-const start: State = { sessions: {}, runs: {}, workflows: [], leases: [], renewals: 0 }
+const start: State = { sessions: {}, runs: {}, workflows: [], extras: [], starting: [], leases: [], renewals: 0 }
 
 const web = (request: Request, given: Answer) =>
   HttpClientResponse.fromWeb(request, given instanceof Response ? given : Response.json(given[1], { status: given[0] }))
@@ -322,33 +338,66 @@ const web = (request: Request, given: Answer) =>
 const withAddOn = (http: HttpClient.HttpClient, state: SubscriptionRef.SubscriptionRef<State>) =>
   HttpClient.make((sent, url) => {
     const request = HttpClientRequest.setUrl(sent, `${url.pathname}${url.search}`)
-    if (String.startsWith(url.pathname, "/api/effect_comfy/")) {
-      return Effect.map(
-        SubscriptionRef.modify(state, (now) => answer(request, url, now)),
-        (given) => web(request, given)
-      )
-    }
-    if (url.pathname !== "/api/prompt" || request.method !== "POST") {
-      return http.execute(request)
-    }
-    return Effect.flatMap(
-      SubscriptionRef.modify(state, (now) =>
-        Option.match(admit(request, now), {
-          onNone: () => [false, now] as const,
-          onSome: (next) => [true, next] as const
-        })
-      ),
-      (isIn) => (isIn ? http.execute(request) : Effect.succeed(web(request, noPrompt)))
-    )
+    return Effect.andThen(noteStart(state, url.pathname), respond(http, state, request, url))
   })
 
+/** Keeps the path of a request that is not only for a ComfyUI which runs already. */
+const noteStart = (state: SubscriptionRef.SubscriptionRef<State>, path: string) =>
+  Effect.flatMap(IfRunning, (only) =>
+    only
+      ? Effect.void
+      : SubscriptionRef.update(state, (now) => ({ ...now, starting: Array.append(now.starting, path) }))
+  )
+
+const respond = (
+  http: HttpClient.HttpClient,
+  state: SubscriptionRef.SubscriptionRef<State>,
+  request: Request,
+  url: URL
+) => {
+  if (String.startsWith(url.pathname, "/api/effect_comfy/")) {
+    return Effect.map(
+      SubscriptionRef.modify(state, (now) => answer(request, url, now)),
+      (given) => web(request, given)
+    )
+  }
+  if (url.pathname !== "/api/prompt" || request.method !== "POST") {
+    return http.execute(request)
+  }
+  return Effect.flatMap(
+    SubscriptionRef.modify(state, (now) =>
+      Option.match(admit(request, now), {
+        onNone: () => [false, now] as const,
+        onSome: (next) => [true, next] as const
+      })
+    ),
+    (isIn) => (isIn ? http.execute(request) : Effect.succeed(web(request, noPrompt)))
+  )
+}
+
+/** What happens to the add-on as a node of some classes runs. */
+const meanwhile: Readonly<Record<string, (state: State) => State>> = {
+  Expire: (state) => ({ ...state, sessions: {} }),
+  GiveUp: (state) => ({
+    ...state,
+    sessions: Record.map(state.sessions, (session) => ({
+      ...session,
+      steps: Record.map(session.steps, (step) => ({ ...step, closed: true }))
+    }))
+  })
+}
+
 /** Runs one node: the add-on's own, or one of `nodes.ts`. */
-const runIn = (state: SubscriptionRef.SubscriptionRef<State>) =>
+const runIn = (state: SubscriptionRef.SubscriptionRef<State>, gate: Latch.Latch) =>
   Effect.fnUntraced(function* (nodeId: string, classType: string, given: Given) {
     const now = yield* SubscriptionRef.get(state)
     const runs = Option.getOrElse(Record.get(now.runs, classType), () => 0) + 1
     if (!Record.has(ours, classType)) {
-      yield* SubscriptionRef.set(state, { ...now, runs: Record.set(now.runs, classType, runs) })
+      const change = Option.getOrElse(Record.get(meanwhile, classType), () => (same: State) => same)
+      yield* SubscriptionRef.set(state, change({ ...now, runs: Record.set(now.runs, classType, runs) }))
+      if (classType === "Wait") {
+        yield* gate.await
+      }
       return yield* runNode({ nodeId, classType, given, runs })
     }
     const step = textOf(given("step"))
@@ -374,7 +423,8 @@ export const layer: Layer.Layer<ComfyConnection.ComfyConnection | FakeBridge> = 
   Effect.gen(function* () {
     const state = yield* SubscriptionRef.make(start)
     const network = MutableRef.make<Routes>(passes)
-    const run = yield* makeRunner(runIn(state))
+    const gate = yield* Latch.make()
+    const run = yield* makeRunner(runIn(state, gate))
     const Comfy = FakeComfy.layerClientWith({
       objectInfo,
       nodeReplacements,
@@ -406,6 +456,7 @@ export const layer: Layer.Layer<ComfyConnection.ComfyConnection | FakeBridge> = 
           state: SubscriptionRef.get(state),
           until: (holds) => Effect.asVoid(Stream.runHead(Stream.filter(SubscriptionRef.changes(state), holds))),
           restart: SubscriptionRef.update(state, (now) => ({ ...now, sessions: {} })),
+          gate,
           reach: (next) => Effect.sync(() => MutableRef.set(network, next))
         })
       )

@@ -65,6 +65,17 @@ describe("give", () => {
     })
   )
 
+  it.effect("has a name of its own for each picture that was given none", () =>
+    Effect.gen(function* () {
+      const { session } = yield* openSession()
+      const [one, two] = [yield* session.give("IMAGE", png), yield* session.give("IMAGE", png)]
+      const { workflow } = Graph.compile({ one: Save({ image: one }), two: Save({ image: two }) })
+      const names = Array.map(["1", "3"], (id) => workflow[id]?.inputs["image"])
+      assert.notStrictEqual(names[0], names[1])
+      assert.match(String(names[0]), /^[0-9a-f-]{36}\.png$/)
+    })
+  )
+
   it.effect("refuses a file that is no picture", () =>
     Effect.gen(function* () {
       const { session } = yield* openSession()

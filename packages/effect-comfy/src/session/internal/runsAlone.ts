@@ -36,7 +36,7 @@ const missing = (classType: string, nodeId: string) =>
     nodeErrors: {}
   })
 
-/** Asks the ComfyUI of `comfy`, and remembers the classes of which it said yes. */
+/** Asks the ComfyUI of `comfy`, and remembers what it said of each class it has. */
 export const makeRunsAlone = (comfy: ComfyClient["Service"]) =>
   Effect.map(
     Cache.makeWith(
@@ -44,8 +44,8 @@ export const makeRunsAlone = (comfy: ComfyClient["Service"]) =>
         Effect.map(ifRunning(specThatRuns(comfy, classType)), (spec) => Option.map(spec, (found) => found.outputNode)),
       {
         capacity: CAPACITY,
-        timeToLive: (exit) =>
-          Exit.isSuccess(exit) && Option.contains(exit.value, true) ? Duration.infinity : Duration.zero
+        // A definition that fails can work the next time.
+        timeToLive: (exit) => (Exit.isSuccess(exit) && Option.isSome(exit.value) ? Duration.infinity : Duration.zero)
       }
     ),
     (answers) =>

@@ -5,7 +5,7 @@ import { Graph } from "../../src/graph/index.ts"
 import { ComfyError, ComfySchema } from "../../src/index.ts"
 import { NodeSession, SessionError, ValueInfo } from "../../src/session/index.ts"
 import { FakeComfy } from "../../src/testing/index.ts"
-import { only, proxyError, passes } from "../network.ts"
+import { answers, only, passes, proxyError } from "../network.ts"
 import { heldCount, openSession } from "./FakeBridge.ts"
 import { Add, Count, Describe, Loader, Odd, Paint, Sample, Save, saved, SaveOn } from "./nodes.ts"
 
@@ -105,6 +105,17 @@ describe("report", () => {
     })
   )
 
+  it.effect("holds no more than one output of a node meanwhile", () =>
+    Effect.gen(function* () {
+      const { fake, session } = yield* openSession()
+      yield* session.report({ loader: Loader({ name: "a.safetensors" }) })
+      const classes = Array.flatMap((yield* fake.state).workflows, (workflow) =>
+        Array.map(Record.values(workflow), (node) => node.class_type)
+      )
+      assert.sameMembers(classes, ["Loader", "EffectComfyKeep", "EffectComfyStep"])
+    })
+  )
+
   it.effect("leaves what an earlier step holds of the node", () =>
     Effect.gen(function* () {
       const { session } = yield* openSession()
@@ -154,7 +165,23 @@ describe("report", () => {
       const error = yield* Effect.flip(session.report({ seen: Paint(), unread: Graph.unchecked(classType) }))
       assert.isTrue(Predicate.isTagged(error, "PromptValidationError") && ComfyError.isMissingNodeClass(error))
       assert.include(error.message, classType)
+      assert.deepStrictEqual(
+        Predicate.isTagged(error, "PromptValidationError") ? error.extraInfo : {},
+        // The second node of the step.
+        { nodeId: "2", classType }
+      )
       assert.deepStrictEqual((yield* fake.state).workflows, [])
+    })
+  )
+
+  it.effect("asks again for a class that was missing", () =>
+    Effect.gen(function* () {
+      const { fake, session } = yield* openSession()
+      const report = session.report({ late: Graph.unchecked("Late") })
+      assert.strictEqual((yield* Effect.flip(report)).name, "PromptValidationError")
+      const definition = { name: "Late", output_node: true, input: {}, output: [] }
+      yield* fake.reach(only("/api/object_info/Late", answers({ Late: definition })))
+      assert.deepStrictEqual(yield* report, { late: {} })
     })
   )
 

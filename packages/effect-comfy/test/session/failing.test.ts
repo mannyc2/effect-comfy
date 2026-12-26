@@ -1,12 +1,13 @@
 /** What is left when a step fails, and what a session says of values and steps it does not have. */
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Effect, Exit, Fiber, Latch, Predicate, Schema, Scope, Stream } from "effect"
+import { Array, Duration, Effect, Exit, Fiber, Latch, Predicate, Schema, Scope, Stream } from "effect"
 import { HttpClientResponse } from "effect/http"
 import { Graph } from "../../src/graph/index.ts"
+import { ComfySchema } from "../../src/index.ts"
 import { type NodeSession, SessionError } from "../../src/session/index.ts"
-import { only, passesAfter, type Route } from "../network.ts"
-import { type FakeBridge, heldCount, openSession } from "./FakeBridge.ts"
-import { Add, Count, Fail, Odd, Paint, Save } from "./nodes.ts"
+import { only, passes, passesAfter, proxyError, refused, type Route, type Router, silent } from "../network.ts"
+import { type FakeBridge, heldCount, inTime, openSession } from "./FakeBridge.ts"
+import { Add, Count, Expire, Fail, GiveUp, Odd, Paint, Save } from "./nodes.ts"
 
 type Session = NodeSession.NodeSession["Service"]
 type Failure = NodeSession.StepError | SessionError.NotAPicture | SessionError.UnexpectedValue
@@ -22,6 +23,32 @@ describe("a step that fails", () => {
       assert.deepStrictEqual([error.name, error.message], ["RunFailed", "No such sampler"])
       yield* fake.until((state) => heldCount(state) === 1)
       assert.strictEqual(yield* session.run(earlier), 1)
+    })
+  )
+
+  it.effect.each<readonly [how: string, routes: Router, error: string]>([
+    ["a node raises", () => passes, "RunFailed"],
+    ["a proxy refuses it once it ran", only("/api/prompt", proxyError(403, { reaches: true })), "ComfyRequestError"]
+  ])("lets go of what it held though it has a prompt id, when %s", ([_how, routes, name]) =>
+    Effect.gen(function* () {
+      const { fake, session } = yield* openSession()
+      const promptId = yield* ComfySchema.randomPromptId
+      const nodes = name === "RunFailed" ? { kept: Count(), failed: Fail({ after: 1 }) } : { kept: Count() }
+      yield* fake.reach(routes)
+      const error = yield* Effect.flip(session.run(nodes, { promptId }))
+      assert.strictEqual(error.name, name)
+      yield* fake.until((state) => state.runs["Count"] === 1 && heldCount(state) === 0)
+    })
+  )
+
+  it.effect.each<readonly [when: string, node: Graph.Called<Graph.Outputs>, error: string]>([
+    ["its session ends", Expire(), "SessionEnded"],
+    ["the add-on takes it for one that was given up", GiveUp(), "RunFailed"]
+  ])("says so when %s as it runs", ([_when, node, name]) =>
+    Effect.gen(function* () {
+      const { session } = yield* openSession()
+      const error = yield* Effect.flip(session.run({ node }))
+      assert.strictEqual(error.name, name)
     })
   )
 
@@ -77,6 +104,21 @@ describe("a value that the session does not hold", () => {
     })
   )
 
+  it.effect("is not given for its node either, once it was released", () =>
+    Effect.gen(function* () {
+      const { fake, session } = yield* openSession()
+      const count = Count()
+      const held = yield* session.hold(count)
+      // To run a reference holds another one, which is not the node's.
+      yield* session.hold(held)
+      yield* session.release(held)
+      const error = yield* Effect.flip(session.run(Add({ a: count })))
+      assert.deepStrictEqual(error, new SessionError.ValueNotHeld({ reason: "Released" }))
+      // Only the two that hold something were queued.
+      assert.strictEqual((yield* fake.state).workflows.length, 2)
+    })
+  )
+
   it.effect("can be neither looked at nor released when it is another session's, which keeps it", () =>
     Effect.gen(function* () {
       const { another, session } = yield* openSession()
@@ -87,8 +129,8 @@ describe("a value that the session does not hold", () => {
         Effect.flip(Stream.runDrain(session.pictures(theirs))),
         Effect.flip(session.release(theirs))
       ])
-      const refused = new SessionError.ValueNotHeld({ reason: "OtherSession" })
-      assert.deepStrictEqual(errors, [refused, refused, refused])
+      const notOurs = new SessionError.ValueNotHeld({ reason: "OtherSession" })
+      assert.deepStrictEqual(errors, [notOurs, notOurs, notOurs])
       assert.strictEqual((yield* Stream.runCollect(other.pictures(theirs))).length, 1)
     })
   )
@@ -104,6 +146,35 @@ describe("a value that the session does not hold", () => {
       yield* session.release(held)
       yield* latch.open
       assert.deepStrictEqual(yield* Fiber.join(waiting), new SessionError.ValueNotHeld({ reason: "Released" }))
+    })
+  )
+})
+
+describe("a ComfyUI that does not answer", () => {
+  it.effect.each<readonly [when: string, route: Route, seconds: readonly [least: number, most: number]]>([
+    ["is silent", silent, [29, 32]],
+    ["is not there", refused, [29, 32]],
+    // The add-on's own error, which would come again.
+    ["has an error in the add-on", proxyError(500), [0, 1]]
+  ])("is asked again for a while when it %s", ([_when, route, [least, most]]) =>
+    Effect.gen(function* () {
+      const { fake, session } = yield* openSession()
+      yield* fake.reach(only("/api/effect_comfy/steps/collect", route))
+      const [took, error] = yield* inTime(Effect.timed(Effect.flip(session.run(Count()))))
+      assert.strictEqual(error.name, "ComfyRequestError")
+      const seconds = Duration.toSeconds(took)
+      assert.isTrue(seconds >= least && seconds <= most, `${seconds} seconds`)
+    })
+  )
+
+  it.effect("is asked again as long to look at a value", () =>
+    Effect.gen(function* () {
+      const { fake, session } = yield* openSession()
+      const image = yield* session.run(Paint())
+      yield* fake.reach(refused)
+      const [took, error] = yield* inTime(Effect.timed(Effect.flip(session.inspect(image))))
+      assert.strictEqual(error.name, "ComfyRequestError")
+      assert.isBelow(Duration.toSeconds(took), 40)
     })
   )
 })

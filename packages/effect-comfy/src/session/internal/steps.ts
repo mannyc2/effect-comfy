@@ -8,9 +8,10 @@ import type { ComfyConnection } from "../../ComfyConnection.ts"
 import { ComfyRequestError, isTransient, PromptNotFound, PromptValidationError } from "../../ComfyError.ts"
 import { type Outputs as Reported, outputsOf, type PromptId, randomPromptId, RunEvent } from "../../ComfySchema.ts"
 import type { Called, Output } from "../../graph/Graph.ts"
+import { hasClosed } from "../../internal/hasClosed.ts"
 import type { Options, StepError } from "../NodeSession.ts"
-import { NotAnOutputNode, PromptIdUsed, ValueNotHeld } from "../SessionError.ts"
-import { assemble, type Assembled, Source } from "./assemble.ts"
+import { NotAnOutputNode, PromptIdUsed, SessionEnded, ValueNotHeld } from "../SessionError.ts"
+import { addOnClasses, assemble, type Assembled, Source, valueClass } from "./assemble.ts"
 import type { Routes } from "./bridge.ts"
 import type { Ledger } from "./held.ts"
 import { askedOf, type Done, type Purpose } from "./results.ts"
@@ -34,6 +35,7 @@ export const makeSteps = Effect.fnUntraced(function* (options: {
 }) {
   const { comfy, key, ledger, routes } = options
   const scope = yield* Effect.scope
+  const isOver = yield* hasClosed
   const runsAlone = yield* makeRunsAlone(comfy)
 
   // How many calls wait for each step: a program can give two the same prompt id.
@@ -89,7 +91,7 @@ export const makeSteps = Effect.fnUntraced(function* (options: {
     // ComfyUI queues the nodes that passed its check without the others. As
     // this stops following the prompt, the client cancels it.
     const whole = Stream.tap(events, (event) =>
-      RunEvent.guards.Queued(event) && event.nodeErrors !== undefined && !Record.isEmptyReadonlyRecord(event.nodeErrors)
+      RunEvent.guards.Queued(event) && event.nodeErrors !== undefined
         ? Effect.fail(
             new PromptValidationError({
               message: "Prompt outputs failed validation",
@@ -109,10 +111,11 @@ export const makeSteps = Effect.fnUntraced(function* (options: {
       // does not know its nodes.
       Effect.catchTag("PromptValidationError", (error) =>
         Effect.flatMap(routes.collect(step), (found): Effect.Effect<Reported, StepError> => {
-          if (error.errorType !== "no_prompt" || !found.arrived) {
+          if (error.errorType !== "no_prompt") {
             return Effect.fail(error)
           }
-          if (found.closed) {
+          // One that did not arrive in this session did in another.
+          if (found.closed || !found.arrived) {
             return Effect.fail(new PromptIdUsed({ promptId: step }))
           }
           return found.finished && isAllHeld ? Effect.succeed({}) : follow(step)
@@ -127,10 +130,10 @@ export const makeSteps = Effect.fnUntraced(function* (options: {
         // The add-on's own nodes fail when the session is over, which `collect`
         // then says, or when a value was released meanwhile.
         RunFailed: (error) =>
-          error.nodeId !== undefined && assembled.isOurs(error.nodeId)
+          error.classType !== undefined && Array.contains(addOnClasses, error.classType)
             ? Effect.andThen(
                 routes.collect(step),
-                Effect.fail(error.classType === "EffectComfyValue" ? new ValueNotHeld({ reason: "Released" }) : error)
+                Effect.fail(error.classType === valueClass ? new ValueNotHeld({ reason: "Released" }) : error)
               )
             : Effect.fail(error)
       })
@@ -143,6 +146,11 @@ export const makeSteps = Effect.fnUntraced(function* (options: {
     purpose: Purpose,
     promptId: PromptId | undefined
   ): Effect.fn.Return<Done, StepError> {
+    // A program can take the session out of its scope. The add-on says to every
+    // other call that the session is over, but `comfy` has closed as well.
+    if (isOver()) {
+      return yield* new SessionEnded({})
+    }
     const step = promptId ?? (yield* randomPromptId)
     const { asked, sourceOf } = askedOf(ledger, nodes, purpose)
     const targets = Array.map(asked, ({ target }) => target)
