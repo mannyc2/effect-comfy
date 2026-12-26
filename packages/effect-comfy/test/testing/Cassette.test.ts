@@ -458,6 +458,33 @@ layer(NodeServices.layer)("Cassette files", (platform) => {
     }).pipe(Effect.scoped)
   )
 
+  platform.effect("dies before the first call when the recording has nowhere to go", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path
+      const fs = yield* FileSystem.FileSystem
+      const file = path.join(yield* fs.makeTempDirectoryScoped(), "missing", "calls.json")
+      const recording = Cassette.layerRecordFile(file).pipe(Layer.provideMerge(FakeComfy.layerClient))
+      const exit = yield* Effect.exit(Layer.build(recording))
+      assert.isTrue(Exit.hasDies(exit))
+    })
+  )
+
+  platform.effect("leaves an earlier recording as it is until the new one is over", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path
+      const fs = yield* FileSystem.FileSystem
+      const file = path.join(yield* fs.makeTempDirectoryScoped(), "calls.json")
+      yield* Cassette.write(file, { calls: [] })
+      const before = yield* fs.readFileString(file)
+      const during = yield* within(
+        Effect.andThen(program, fs.readFileString(file)),
+        Cassette.layerRecordFile(file).pipe(Layer.provide(FakeComfy.layerClient))
+      )
+      assert.strictEqual(during, before)
+      assert.notStrictEqual(yield* fs.readFileString(file), before)
+    })
+  )
+
   platform.effect("fails with InvalidCassette for a file that holds none", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
