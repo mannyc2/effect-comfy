@@ -6,18 +6,19 @@
  * nodes' ids.
  *
  * The report, `__snapshots__/gallery-code-<version>.txt`, has a line per
- * template: its nodes, and each one written with `graph.node` and why, or why
+ * template: its nodes, and each one written with `Graph.unchecked` and why, or why
  * there is no code. A change to what the generator checks shows up there,
  * template by template, so it is reviewed rather than missed; `vitest -u`
  * writes the new report.
  */
 import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, Equal, FileSystem, Layer, Option, Path, Record, Result, Schema, Stream } from "effect"
-import { ChildProcess, ChildProcessSpawner } from "effect/process"
+import { Array, Effect, Equal, Layer, Option, Path, Record, Result, Schema } from "effect"
 import { GraphCodegen, NodeCodegen } from "../../src/graph/index.ts"
-import { ApiWorkflow, NodeSpec } from "../../src/workflow/index.ts"
+import { ApiWorkflow, type NodeSpec } from "../../src/workflow/index.ts"
+import { classesOf } from "../classes.ts"
 import { canonical, titleOf } from "../graph/canonical.ts"
+import * as Project from "../graph/project.ts"
 import * as Recording from "./Recording.ts"
 
 const decodeWorkflow = Schema.decodeUnknownOption(Schema.Record(Schema.String, ApiWorkflow.ApiNode))
@@ -26,11 +27,9 @@ const decodeBuilt = Schema.decodeUnknownEffect(
   Schema.Struct({ workflow: Schema.Record(Schema.String, ApiWorkflow.ApiNode) })
 )
 
-const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))
-
 // A node the editor gives no title gets its class's from `Graph.build`: the
-// class's own title when the code adds it with `add`, its name when with
-// `graph.node`. Given that title, the code gives it the same.
+// class's own title when the code calls the class, its name when it calls
+// `Graph.unchecked`. Given that title, the code gives it the same.
 const titled = (
   workflow: Readonly<Record<string, ApiWorkflow.ApiNode>>,
   specs: Readonly<Record<string, NodeSpec.NodeSpec>>
@@ -49,20 +48,6 @@ const titled = (
         }
   )
 
-// Runs a tool from the repository's node_modules in `cwd`, for its exit code
-// and what it printed.
-const run = Effect.fnUntraced(function* (tool: string, args: ReadonlyArray<string>, cwd: string) {
-  const path = yield* Path.Path
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  const root = yield* Effect.orDie(path.fromFileUrl(new URL("../../../../", import.meta.url)))
-  const handle = yield* spawner.spawn(
-    ChildProcess.make(path.join(root, "node_modules", ".bin", tool), args, { cwd, forceKillAfter: "5 seconds" })
-  )
-  const output = yield* Stream.mkString(Stream.decodeText(handle.all))
-  const exitCode = yield* handle.exitCode
-  return { exitCode, output }
-}, Effect.scoped)
-
 interface Written {
   readonly name: string
   readonly file: string
@@ -77,43 +62,15 @@ for (const version of Recording.recorded) {
         "writes every template the editor converts as code that compiles, is formatted and builds it again",
         ({ expect }) =>
           Effect.gen(function* () {
-            const fs = yield* FileSystem.FileSystem
             const path = yield* Path.Path
             const recording = yield* Recording.Recording
-            const objectInfo = yield* Schema.decodeUnknownEffect(NodeSpec.ObjectInfo)(yield* recording.objectInfo)
-            const specs = NodeSpec.fromObjectInfo(objectInfo)
-            const root = yield* Effect.orDie(path.fromFileUrl(new URL("../../../../", import.meta.url)))
-            const graph = yield* Effect.orDie(path.fromFileUrl(new URL("../../src/graph/index.ts", import.meta.url)))
+            const specs = yield* classesOf(yield* recording.objectInfo)
+            const graph = yield* Project.graphPath
 
             // The modules, as a user's project holds them: the node module,
             // and beside it the templates' code, which imports it.
-            const directory = yield* fs.makeTempDirectoryScoped()
-            const code = path.join(directory, "code")
-            yield* fs.makeDirectory(code)
-            yield* fs.writeFileString(path.join(directory, "package.json"), '{ "type": "module" }')
-            yield* fs.writeFileString(
-              path.join(directory, "tsconfig.json"),
-              yield* encodeJson({
-                extends: path.join(root, "tsconfig.base.json"),
-                compilerOptions: {
-                  composite: false,
-                  declaration: false,
-                  declarationMap: false,
-                  incremental: false,
-                  noEmit: true,
-                  rootDir: "/",
-                  allowImportingTsExtensions: true,
-                  rewriteRelativeImportExtensions: false,
-                  types: [],
-                  plugins: []
-                },
-                include: ["code/*.ts"]
-              })
-            )
-            yield* fs.writeFileString(
-              path.join(directory, "nodes.ts"),
-              NodeCodegen.generate(specs, { importFrom: graph }).source
-            )
+            const project = yield* Project.make
+            yield* project.write("nodes.ts", NodeCodegen.generate(specs, { importFrom: graph }).source)
 
             const templates = yield* recording.templates
             const results = yield* Effect.forEach(templates, (template, index) =>
@@ -134,8 +91,7 @@ for (const version of Recording.recorded) {
                   return Result.fail(`${name}: refused: ${generated.failure.message}`)
                 }
                 const { source, unchecked } = generated.success
-                const file = path.join(code, `${index}.ts`)
-                yield* fs.writeFileString(file, source)
+                const file = yield* project.write(`code/${index}.ts`, source)
                 const nodes = `${Record.size(workflow)} node${Record.size(workflow) === 1 ? "" : "s"}`
                 const notes = Array.map(unchecked, (node) => `${node.nodeId} ${node.classType} (${node.reason})`)
                 const line = Array.isReadonlyArrayNonEmpty(notes)
@@ -150,17 +106,8 @@ for (const version of Recording.recorded) {
             )
 
             const written = Array.getSuccesses(results)
-            const compiled = yield* run(
-              "tsc",
-              ["--project", path.join(directory, "tsconfig.json"), "--pretty", "false"],
-              directory
-            )
-            assert.deepStrictEqual(compiled, { exitCode: 0, output: "" })
-            const formatted = yield* run(
-              "oxfmt",
-              ["--config", path.join(root, ".oxfmtrc.json"), "--check", code],
-              directory
-            )
+            assert.deepStrictEqual(yield* project.compile, Project.nothingWrong)
+            const formatted = yield* project.checkFormat("code")
             assert.strictEqual(formatted.exitCode, 0, formatted.output)
 
             // Each module run, against the template it was written from.

@@ -381,8 +381,11 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
 - **Code generation (`NodeCodegen`, `GraphCodegen`, `comfy codegen`, `comfy to-ts`).** Remove live types
   above first, then delete
   `packages/effect-comfy/src/graph/NodeCodegen.ts`, `GraphCodegen.ts` and `internal/nodeModule.ts`,
-  their tests (`GraphCodegen`'s with `test/graph/canonical.ts`, `test/fixtures/decompiled/`, and
-  `test/recorded/GalleryCode.test.ts` with its `gallery-code-*.txt` snapshots),
+  their tests (`test/graph/Module*.test.ts` for `NodeCodegen`; `test/graph/Code*.test.ts` and
+  `test/fixtures/decompiled/` for `GraphCodegen`; `test/recorded/GeneratedNodes.test.ts`, and
+  `test/recorded/GalleryCode.test.ts` with its `gallery-code-*.txt` snapshots; `test/graph/project.ts`
+  and `written.ts`, with the cases of `LinkTypes`, `MultiCombo`, `Unchecked` and `Widgets` there that
+  read generated code; `canonical.ts` stays for the builder's tests),
   `apps/cli/src/commands/codegen.ts`, `apps/cli/src/commands/toTs.ts` and `examples/src/codegen.ts`
   (`apps/cli/src/internal/nodeClasses.ts` stays for `comfy draw`). Then drop the two export lines in
   `src/graph/index.ts`, the `codegen` and `to-ts` subcommands in `apps/cli/src/Cli.ts`,
@@ -426,9 +429,7 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `packages/effect-comfy/test/recorded/`, `packages/effect-comfy/test/fixtures/comfyui/` and
   `docs/fixtures.md`, and `scripts/node-links/`, which counts the recorded templates, with its script.
   Then drop the `fixtures:update` script from the root `package.json`, the lines in
-  `docs/effect-audit.md` that name the recorder, and the `NodeCodegen on ComfyUI <version>` tests
-  at the end of `test/graph/NodeCodegen.test.ts` (along with its `Recording` and `Layer` imports),
-  which load the module written for each recording, and the tests against recorded ComfyUIs in
+  `docs/effect-audit.md` that name the recorder, and the tests against recorded ComfyUIs in
   `test/ComfyPreflight.test.ts` and `test/testing/DryRun.test.ts`.
   `test/pool/BackendMemory.test.ts` reads a recorded `system_stats.json` and `test/testing/png.test.ts` a
   recorded picture, `test/workflow/galleryDiff.ts` compares two recorded galleries, and

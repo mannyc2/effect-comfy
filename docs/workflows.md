@@ -955,9 +955,9 @@ export const { workflow, ids } = Graph.compile({ saveImage })
   instead of `vae`).
 - **The same workflow.** The module makes the workflow it was written from, up to the ids,
   which `Graph.compile` numbers from 1: the same classes, inputs and titles. A
-  title the class would give is left out. `GraphCodegen.test.ts` checks this against every
-  template in the recorded galleries (`test/recorded/GalleryCode.test.ts`), whose modules also
-  type-check against the full node module and are as oxfmt lays them out.
+  title the class would give is left out. `test/recorded/GalleryCode.test.ts` checks this against
+  every template in the recorded galleries, whose modules also type-check against the full node
+  module and are as oxfmt lays them out.
 - **Nodes it cannot check.** A node is written as a call of its class only when the class takes and
   sends exactly what the node holds. Otherwise it is written with `Graph.unchecked("Class", { ... })`, which
   checks nothing, under a comment saying why, and the command prints a line for it on stderr: a

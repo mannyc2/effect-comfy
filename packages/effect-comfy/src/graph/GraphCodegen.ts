@@ -358,7 +358,7 @@ const longest = 40
 // `longest` characters are kept, or the start of the first. Empty when it has
 // no words.
 const camelCase = (text: string): string => {
-  const visible = String.replaceAll(String.toWellFormed(text), invisible, " ")
+  const visible = String.replaceAll(text, invisible, " ")
   const words = Array.map(Array.fromIterable(String.matchAll(visible, word)), ([found], index) =>
     index === 0 ? lowerHead(found) : upperFirst(found)
   )
@@ -516,7 +516,7 @@ const memberCode = (name: string): string => (isPropertyName(name) ? `.${name}` 
 // A property's name, quoted as the formatter quotes it.
 const keyCode = (name: string): string => {
   const key = propertyKey(name)
-  return String.startsWith(key, '"') ? stringCode(name) : String.startsWith(key, "[") ? `[${stringCode(name)}]` : key
+  return String.startsWith(key, '"') ? stringCode(name) : key
 }
 
 // The values written bare that are not variables: a property `null: null`
@@ -602,7 +602,7 @@ const alwaysBreaks = (layout: Layout): boolean =>
 
 // A list of numbers, which the formatter fills lines with.
 const isNumbers = (items: ReadonlyArray<Layout>): boolean =>
-  items.length > 1 && Array.every(items, (item) => Layout.$is("Atom")(item) && item.kind === "number")
+  Array.every(items, (item) => Layout.$is("Atom")(item) && item.kind === "number")
 
 // Where a layout stands on lines of `width` columns: it starts at `column`, on
 // a line indented by `indent`, and `after` columns follow on its last line (a
@@ -771,30 +771,8 @@ const nothing: Read = { properties: [], used: [] }
 
 const quoted = (key: string): string => literal(key)
 
-// The types of output that link into an input, as `Graph` types it, or `None`
-// for one that takes no link: a DynamicCombo matches a link against none of its
-// options.
-const linkType = (slot: InputSlot): Option.Option<string> =>
-  InputSpec.match(slot.spec, {
-    Link: () => Option.some(socketType(slot)),
-    Int: () => Option.some(socketType(slot)),
-    Float: () => Option.some(socketType(slot)),
-    String: () => Option.some(socketType(slot)),
-    Boolean: () => Option.some(socketType(slot)),
-    Combo: () => Option.some(socketType(slot)),
-    Opaque: () => Option.some("*"),
-    Dynamic: () => Option.some("*"),
-    DynamicCombo: () => Option.none(),
-    DynamicGroup: () => Option.none(),
-    Autogrow: () => Option.none()
-  })
-
-// Whether an input takes a link from `source`. An output of an unchecked node
-// links to any input that takes a link.
-const takesLink = (slot: InputSlot, source: Source): boolean =>
-  Option.exists(linkType(slot), (expected) =>
-    Option.match(source.type, { onNone: () => true, onSome: (received) => typesMatch(received, expected) })
-  )
+// The types of output that link into an input, as `Graph` types it.
+const linkType = (slot: InputSlot): string => (InputSpec.guards.Opaque(slot.spec) ? "*" : socketType(slot))
 
 // Whether a choice input's type takes `value` as one of its choices: any
 // string for a server file.
@@ -828,15 +806,15 @@ const given = (slot: InputSlot, key: string, value: unknown, reading: Reading): 
   Option.match(ApiGraph.asLink(value), {
     onSome: (link) => {
       const source = reading.source(link)
-      return takesLink(slot, source)
-        ? Result.succeed(valueOf(key, atom(source.code)))
-        : Result.fail(
-            Option.match(Option.all([linkType(slot), source.type]), {
-              onNone: () => `${quoted(key)} takes no link`,
-              onSome: ([expected, received]) =>
-                `${quoted(key)} takes ${typesText(expected)}, and its link gives ${received}`
-            })
-          )
+      const expected = linkType(slot)
+      return Option.match(
+        Option.filter(source.type, (received) => !typesMatch(received, expected)),
+        {
+          onNone: () => Result.succeed(valueOf(key, atom(source.code))),
+          onSome: (received) =>
+            Result.fail(`${quoted(key)} takes ${typesText(expected)}, and its link gives ${received}`)
+        }
+      )
     },
     onNone: () =>
       takesValue(slot, value)
@@ -943,7 +921,10 @@ const readCopies = (
       }
       const value = byName(grow.names)
         ? entries(Array.zipWith(present, layouts, (copy, layout) => entry(copy.name, layout)))
-        : copyList(present, layouts)
+        : copyList(
+            Array.lastNonEmpty(present).index + 1,
+            new Map(Array.zipWith(present, layouts, (copy, layout) => [copy.index, layout]))
+          )
       return { properties: [entry(slot.name, value)], used }
     }
   )
@@ -952,11 +933,8 @@ const readCopies = (
 const byName = (names: AutogrowNames): boolean => AutogrowNames.guards.Names(names)
 
 // Numbered copies as a list, `undefined` where one is left out.
-const copyList = (present: ReadonlyArray<{ readonly index: number }>, layouts: ReadonlyArray<Layout>): List => {
-  const last = Array.reduce(present, -1, (most, copy) => Math.max(most, copy.index))
-  const at = new Map(Array.zipWith(present, layouts, (copy, layout) => [copy.index, layout] as const))
-  return list(Array.makeBy(last + 1, (index) => at.get(index) ?? atom("undefined")))
-}
+const copyList = (count: number, copies: ReadonlyMap<number, Layout>): List =>
+  list(Array.makeBy(count, (index) => copies.get(index) ?? atom("undefined")))
 
 // A row index as `Graph` writes it: a whole number in decimal, below
 // the most rows the group takes.
@@ -1108,18 +1086,27 @@ interface Head {
 
 // When it and the parenthesis have no room on a line, the formatter breaks a call
 // with arguments inside the brackets around its class's name, if it has those,
-// and any other call after the `=`.
+// and any other call after the `=`, and then inside the brackets if need be.
 const statementHead = ({ binding, member }: Statement, object: string, hasArguments: boolean, width: number): Head => {
   const declared = `${declares}${bindingCode(binding)} =`
+  const parentheses = hasArguments ? 1 : 2
   const line = `${declared} ${object}${member}`
-  if (textWidth(line) + (hasArguments ? 1 : 2) <= width) {
+  if (textWidth(line) + parentheses <= width) {
     return { text: line, column: textWidth(line), indent: 0 }
   }
-  if (hasArguments && String.startsWith(member, "[")) {
-    return { text: `${declared} ${object}[\n  ${String.slice(member, 1, -1)}\n]`, column: 1, indent: 0 }
+  const hasBrackets = String.startsWith(member, "[")
+  const inBrackets = (before: string, indent: number): Head => ({
+    text: `${before}${object}[\n${spaces(indent + 2)}${String.slice(member, 1, -1)}\n${spaces(indent)}]`,
+    column: indent + 1,
+    indent
+  })
+  if (hasArguments && hasBrackets && textWidth(`${declared} ${object}[`) <= width) {
+    return inBrackets(`${declared} `, 0)
   }
   const moved = `  ${object}${member}`
-  return { text: `${declared}\n${moved}`, column: textWidth(moved), indent: 2 }
+  return hasBrackets && textWidth(moved) + parentheses > width
+    ? inBrackets(`${declared}\n  `, 2)
+    : { text: `${declared}\n${moved}`, column: textWidth(moved), indent: 2 }
 }
 
 // A statement as the formatter lays out a call: its arguments on one line when
@@ -1151,7 +1138,7 @@ const statementPiece = (statement: Statement, object: string, width: number): Pi
     Array.map(leading, (arg) => `${arg.text}, `),
     ""
   )}`
-  const endsInInputs = !Array.isReadonlyArrayNonEmpty(title) && !isUnbreakable(inputs)
+  const endsInInputs = !Array.isReadonlyArrayNonEmpty(title)
   if (endsInInputs && column + textWidth(before) + 1 <= width) {
     return concat([plain(`${text}${before}`), broken(inputs, indent, width), plain(")")])
   }
@@ -1407,9 +1394,7 @@ const write = (
     })
   }
 
-  if (Array.isReadonlyArrayNonEmpty(statements)) {
-    module.add(Codegen.join(statements, "\n"))
-  }
+  module.add(Codegen.join(statements, "\n"))
   const binding = `{ ${bound("workflow", workflowName.name)}, ${bound("ids", idsName.name)} }`
   const record = entries(Array.map(compiled, (name) => entry(name, atom(name))))
   module.add(
