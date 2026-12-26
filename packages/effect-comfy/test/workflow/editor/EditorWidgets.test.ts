@@ -53,13 +53,6 @@ describe("The widgets that the editor adds to a class", () => {
       customCombo,
       ["gone", 1, "a", "b"],
       { choice: "gone", index: -1, option1: "a", option2: "b", option3: "" }
-    ],
-    [
-      "RecordAudio",
-      "a button, and it opens without a recording",
-      { audio: ["AUDIO_RECORD", {}] },
-      ["", ""],
-      { audio: "" }
     ]
   ])("%s: %s", ([classType, , required, values, sends]) =>
     Effect.gen(function* () {
@@ -73,17 +66,27 @@ describe("The widgets that the editor adds to a class", () => {
   // Its three buttons come before the viewer.
   it.effect("are refused for Load3D, whose picture only the editor can render", () =>
     Effect.gen(function* () {
+      const specs = { Load3D: yield* classOf("Load3D", load3d) }
       const values = ["3d/toy.glb", "upload3dmodel", "uploadExtraResources", "clear", "", 512, 256]
-      assert.deepStrictEqual(
-        yield* problemsOf(workflowOf({ 3: { type: "Load3D", values } }), { Load3D: yield* classOf("Load3D", load3d) }),
-        [
-          Problem.cases.QueueTimeValue.make({
-            nodeId: "3",
-            input: "image",
-            reason: "the editor renders the scene in its 3D viewer for this when it queues, which only it can do"
-          })
+      const workflow = workflowOf({ 3: { type: "Load3D", values } })
+      assert.deepStrictEqual(yield* problemsOf(workflow, specs), [
+        Problem.cases.QueueTimeValue.make({
+          nodeId: "3",
+          input: "image",
+          reason: "the editor renders the scene in its 3D viewer for this when it queues, which only it can do"
+        })
+      ])
+      assert.deepStrictEqual(yield* shown(workflow, specs), {
+        "3": [
+          ["model_file", "3d/toy.glb", null],
+          ["upload 3d model", "upload3dmodel", null],
+          ["upload extra resources", "uploadExtraResources", null],
+          ["clear", "clear", null],
+          ["image", "", null],
+          ["width", 512, null],
+          ["height", 256, null]
         ]
-      )
+      })
     })
   )
 })
@@ -111,6 +114,7 @@ describe("A widget that the editor draws for a type", () => {
       ["mask.png [input]"],
       "mask.png [input]"
     ],
+    ["a recording is gone once the file is opened (RecordAudio)", ["AUDIO_RECORD", {}], ["old.wav", ""], ""],
     ["a color (Painter)", ["COLOR", { default: "#000000", socketless: true }], ["#ff0000"], "#ff0000"],
     [
       "a camera's view is saved and never sent (CameraAngle)",

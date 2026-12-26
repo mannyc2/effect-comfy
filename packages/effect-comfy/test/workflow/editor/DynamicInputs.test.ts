@@ -184,7 +184,7 @@ describe("A DynamicGroup", () => {
     {
       template: {
         required: {
-          lora_name: ["COMBO", { multiselect: false, options: [] }],
+          lora_name: ["COMBO", { multiselect: false, options: ["a.safetensors"] }],
           strength: ["FLOAT", { default: 1, min: -100, max: 100, step: 0.01 }],
           enabled: ["BOOLEAN", { default: true }]
         }
@@ -226,6 +226,20 @@ describe("A DynamicGroup", () => {
       }
       const api = yield* sent(workflowOf({ 1: { type: "LoadLoraModel", ...node }, 4: { type: "Name" } }), specs)
       assert.deepStrictEqual(api["1"], sends)
+    })
+  )
+
+  it.effect("starts with as many rows as it must have", () =>
+    Effect.gen(function* () {
+      const specs = { LoadLoraModel: yield* classOf("LoadLoraModel", { loras }) }
+      assert.deepStrictEqual(yield* shown(workflowOf({ 1: { type: "LoadLoraModel" } }), specs), {
+        "1": [
+          ["loras", 1, null],
+          ["loras.0.lora_name", "a.safetensors", null],
+          ["loras.0.strength", 1, null],
+          ["loras.0.enabled", true, null]
+        ]
+      })
     })
   )
 })

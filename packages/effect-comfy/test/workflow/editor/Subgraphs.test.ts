@@ -1,6 +1,6 @@
 /** The nodes inside a subgraph, which run in the place of the node that stands for it. */
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Record } from "effect"
+import { Array, Effect, Record } from "effect"
 import {
   classOf,
   type From,
@@ -181,27 +181,37 @@ describe("An id that is taken", () => {
     })
   )
 
-  it.effect("in the root graph does not give way to one inside a subgraph", () =>
+  it.effect("in the root graph gives way to one that no subgraph has, after the last that the file counts", () =>
     Effect.gen(function* () {
       const workflow = workflowOf(
         [
           [1, load],
-          [3, save([1, 0], "first")],
-          [3, save([1, 0], "again")],
-          [6, instance("a", [1, 0])]
+          [6, save([1, 0], "first")],
+          [6, save([1, 0], "again")],
+          [9, instance("a", [1, 0])]
         ],
-        [subgraph("a", { image: "IMAGE" }, { IMAGE: ["IMAGE", [4, 0]] }, { 4: scale([outside, 0], 3) })]
+        [subgraph("a", { image: "IMAGE" }, { IMAGE: ["IMAGE", [7, 0]] }, { 7: scale([outside, 0], 3) })]
       )
       const api = yield* sent({ ...workflow, version: 0.4, last_node_id: 2 })
-      assert.deepStrictEqual(Record.keys(api), ["1", "3", "5", "6:4"])
+      assert.deepStrictEqual(Record.keys(api), ["1", "6", "8", "9:7"])
     })
   )
 
-  it.effect("of a link is the first's", () =>
+  it.effect("of a link is the first's, and an input that names it for another is not linked", () =>
     Effect.gen(function* () {
-      const workflow = workflowOf({ 1: load, 2: load, 9: save([1, 0], "out") })
-      const api = yield* sent({ ...workflow, links: [...workflow.links, [1, 2, 0, 9, 0, "IMAGE"]] })
-      assert.deepStrictEqual(api["9"], savedAs("1", "out"))
+      const workflow = workflowOf({ 1: load, 2: load, 8: save([2, 0], "other"), 9: save([1, 0], "out") })
+      const api = yield* sent({
+        ...workflow,
+        nodes: Array.map(workflow.nodes, (node) => ({
+          ...node,
+          inputs: Array.map(node.inputs, (input) => ({ ...input, link: 1 }))
+        })),
+        links: [
+          [1, 1, 0, 9, 0, "IMAGE"],
+          [1, 2, 0, 8, 0, "IMAGE"]
+        ]
+      })
+      assert.deepStrictEqual([api["8"], api["9"]], [{ filename_prefix: "other" }, savedAs("1", "out")])
     })
   )
 })
