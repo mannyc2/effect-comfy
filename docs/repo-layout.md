@@ -45,17 +45,17 @@ page).
 
 ## How we compared before PR #3
 
-| Convention                                           | effect-comfy today                                     |
-| ---------------------------------------------------- | ------------------------------------------------------ |
-| One PascalCase module per file, `export * as` barrel | yes (`src/index.ts`, written by hand)                  |
-| `src/internal/` never exported                       | yes (`src/internal/erasedRpc.ts`)                      |
-| `test/<Module>.test.ts` mirroring `src/`             | mostly; `test/RpcSurfaces.test.ts` covers four modules |
-| `@since` and `@category` JSDoc                       | yes                                                    |
-| `packages/*` workspace                               | no: one package at the root                            |
-| Separate package only for extra runtime deps         | n/a yet; `@effect/platform-*` are dev dependencies     |
-| `exports` to source in the workspace, `dist` on npm  | no: `exports` points at `dist`                         |
-| `typetest/` with TSTyche                             | no                                                     |
-| Changesets                                           | no: Alchemy publishes the root package                 |
+| Convention                                           | effect-comfy today                                 |
+| ---------------------------------------------------- | -------------------------------------------------- |
+| One PascalCase module per file, `export * as` barrel | yes (`src/index.ts`, written by hand)              |
+| `src/internal/` never exported                       | yes (`src/internal/erasedRpc.ts`)                  |
+| `test/<Module>.test.ts` mirroring `src/`             | mostly; one test file covers four modules          |
+| `@since` and `@category` JSDoc                       | yes                                                |
+| `packages/*` workspace                               | no: one package at the root                        |
+| Separate package only for extra runtime deps         | n/a yet; `@effect/platform-*` are dev dependencies |
+| `exports` to source in the workspace, `dist` on npm  | no: `exports` points at `dist`                     |
+| `typetest/` with TSTyche                             | no                                                 |
+| Changesets                                           | no: Alchemy publishes the root package             |
 
 So inside the package we followed Effect; the difference was the root, a single package. PR #3 moved
 it to a workspace.

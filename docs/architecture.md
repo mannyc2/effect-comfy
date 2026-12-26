@@ -1082,7 +1082,7 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   streaming procedure through both.
 - `test/internal/prompts.test.ts`: queueing against a model of ComfyUI over generated lost
   requests, lost answers, busy answers and prompts finishing between calls, with the caller
-  retrying: each prompt id is queued at most once. `test/internal/http.test.ts`: each way a request
+  retrying: each prompt id is queued at most once. `test/Answers.test.ts`: each way a request
   ends maps to its `reason`, and no message names the server. `test/Properties.test.ts`: properties
   for values, paths, editor conversion, the queue, codegen and every unary procedure, each seen to
   catch a planted bug.
