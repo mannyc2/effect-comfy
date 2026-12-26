@@ -1840,7 +1840,7 @@ const runCases: ReadonlyArray<RunCase> = [
               node_id: "3",
               node_type: "KSampler",
               executed: ["4", "6", "7", "5"],
-              exception_message: "CUDA out of memory. Tried to allocate 2.00 GiB",
+              exception_message: "CUDA out of memory. Tried to allocate 2.00 GiB\n",
               exception_type: "torch.OutOfMemoryError",
               traceback: ['  File "/comfyui/execution.py", line 568, in execute\n'],
               current_inputs: {

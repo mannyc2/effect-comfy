@@ -1,7 +1,7 @@
 /**
  * Queueing checked against a model of ComfyUI over generated histories of
- * lost requests, lost answers, busy answers and prompts that finish between
- * calls. The real code must agree with the model on one thing: whatever goes
+ * lost requests, answers that are lost or break off, busy answers and prompts
+ * that finish between calls. The real code must agree with the model on one thing: whatever goes
  * wrong, and however often the caller retries with the same prompt id,
  * ComfyUI queues each prompt id at most once, and a call that succeeds
  * reports where ComfyUI has it.
@@ -37,13 +37,14 @@ import { TestClock } from "effect/testing"
 import { ComfyConnection, ComfyError, ComfyEvents, ComfySchema } from "../../src/index.ts"
 import * as ComfyHttp from "../../src/internal/http.ts"
 import * as Prompts from "../../src/internal/prompts.ts"
+import * as Network from "../network.ts"
 
 // What happens to one request: it arrives and is answered, it is lost on
-// the way, its answer is lost after ComfyUI acted on it, or ComfyUI answers
-// 503 without acting. `finishes` moves the oldest queued prompt to the
+// the way, its answer is lost or breaks off after ComfyUI acted on it, or
+// ComfyUI answers 503 without acting. `finishes` moves the oldest queued prompt to the
 // history before the request arrives.
 const Step = Schema.Struct({
-  fault: Schema.Literals(["none", "lostRequest", "lostAnswer", "busy"]),
+  fault: Schema.Literals(["none", "lostRequest", "lostAnswer", "cutAnswer", "busy"]),
   finishes: Schema.Boolean
 })
 type Step = typeof Step.Type
@@ -133,6 +134,9 @@ const modelServer = (model: Ref.Ref<Model>) =>
       }
       const [after, response] = yield* serve(now, request)
       yield* Ref.set(model, after)
+      if (fault === "cutAnswer") {
+        return yield* Network.cutShort.answer(request, Effect.succeed(response))
+      }
       return fault === "lostAnswer" ? yield* lost(request) : response
     })
   )
