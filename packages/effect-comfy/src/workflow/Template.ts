@@ -511,6 +511,10 @@ type Specs = Readonly<Record<string, NodeSpec.NodeSpec>>
 
 const decodeNode = Schema.decodeUnknownResult(ApiNode)
 
+// The entries that JSON keeps: a host gets no key whose value is `undefined`.
+const present = (record: Readonly<Record<string, unknown>>) =>
+  Record.toEntries(Record.filter(record, (value) => Predicate.isNotUndefined(value)))
+
 // A node whose class the server has, and the inputs it has with the values it
 // holds.
 interface KnownNode {
@@ -530,7 +534,7 @@ interface Reading {
 
 const read = (workflow: ApiWorkflow, specs: Specs): Reading => {
   const [entries, malformed] = Array.separate(
-    Array.map(Record.toEntries(workflow), ([nodeId, entry]) =>
+    Array.map(present(workflow), ([nodeId, entry]) =>
       Result.mapBoth(decodeNode(entry), {
         onFailure: ({ message }) => Problem.cases.MalformedNode.make({ nodeId, message }),
         onSuccess: (node) => [nodeId, node] as const
@@ -1151,7 +1155,7 @@ const randomSeed = (spec: { readonly min?: number | undefined; readonly max?: nu
 
 /**
  * Sets values by name and returns the workflow to queue. The template is not
- * changed.
+ * changed. A value of `undefined` counts as left out.
  *
  * Each value is checked against its input; it fails with every problem it
  * finds: names that match no input or several, connected inputs, values that
@@ -1198,7 +1202,7 @@ export const apply: (
 ) => Effect.Effect<Record<string, ApiNode>, TemplateInvalid> = Effect.fnUntraced(function* (template, values, options) {
   const { outputs, parameters, workflow } = template
   const meant = resolver(workflow, InputNames.make(workflow, parameters), parameters)
-  const given = Array.map(Record.toEntries(values), ([name, value]) =>
+  const given = Array.map(present(values), ([name, value]) =>
     Result.flatMap(meant(name), (parameter) =>
       Result.map(decodeValue(parameter, name, value), (decoded): Given => ({ name, parameter, value: decoded }))
     )

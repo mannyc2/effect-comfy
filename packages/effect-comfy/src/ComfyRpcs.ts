@@ -71,6 +71,7 @@ import {
   WorkflowNotFound
 } from "./ComfyError.ts"
 import { ServerEvent } from "./ComfyEvents.ts"
+import { JsonRecord } from "./internal/jsonValue.ts"
 import { ObjectInfo } from "./workflow/NodeSpec.ts"
 import { ApiWorkflow } from "./workflow/ApiWorkflow.ts"
 import * as EditorWorkflow from "./workflow/EditorWorkflow.ts"
@@ -308,7 +309,7 @@ const promptOptions = {
     description:
       "Explicit queue priority number (lower numbers run sooner). ComfyUI ignores front when queueNumber is given"
   }),
-  extraData: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)).annotate({
+  extraData: Schema.optional(JsonRecord).annotate({
     description:
       "Extra data passed as ComfyUI's extra_data (for example api_key_comfy_org for partner API nodes, or extra_pnginfo for what ComfyUI writes into the files it saves: RunTemplate gives it the workflow, unless extra_pnginfo is given)"
   }),
@@ -677,7 +678,7 @@ const changedTags = Schema.NonEmptyArray(AssetTag)
 
 // How a caller describes an asset it makes or changes.
 const describing = {
-  userMetadata: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)).annotate({
+  userMetadata: Schema.optional(JsonRecord).annotate({
     description: "A JSON object of your own to keep with the asset"
   }),
   previewId: Schema.optional(AssetId).annotate({ description: "The asset to show as this one's preview" })
@@ -1114,7 +1115,7 @@ export const DescribeTemplate = Rpc.make("DescribeTemplate", {
 export const RunTemplate = Rpc.make("RunTemplate", {
   payload: {
     ...templatePayload,
-    params: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)).annotate({
+    params: Schema.optional(JsonRecord).annotate({
       description: 'Values by input name: an address ("6.text"), a title ("Positive.text") or a name from settings'
     }),
     uploads: Schema.optional(Schema.Record(Schema.String, Upload)).annotate({
