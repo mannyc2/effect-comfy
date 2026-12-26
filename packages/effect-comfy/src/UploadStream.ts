@@ -33,6 +33,7 @@ import type { FolderType, ImageRef } from "./ComfySchema.ts"
 import { splitName } from "./internal/files.ts"
 import * as ComfyHttp from "./internal/http.ts"
 import * as Multipart from "./internal/multipart.ts"
+import { storing } from "./internal/operations.ts"
 import { secureRandom } from "./internal/random.ts"
 import * as Wire from "./internal/wire.ts"
 
@@ -60,8 +61,8 @@ export interface Upload<E> {
  * Streams `upload` to ComfyUI's `POST /api/upload/image` over the `ComfyConnection`,
  * holding no more than one of its chunks at a time. A stream that fails
  * fails the upload with its own error, or its own defect, and ComfyUI stores
- * nothing.
- * Interrupting the upload closes the request.
+ * nothing. Interrupting the upload closes the request. One that is stored
+ * invalidates the `ReactivityKeys` that `UploadImage` does.
  *
  * **Example** (Uploading a file as it is read)
  *
@@ -106,14 +107,16 @@ export const direct = Effect.fnUntraced(function* <E>(
     fields.push(["overwrite", upload.overwrite ? "true" : "false"])
   }
   const body = Multipart.body(boundary, { fields, file: { name: "image", filename, content } })
-  const client = ComfyHttp.statusOkClient((yield* ComfyConnection.ComfyConnection).http)
+  const { http, reactivity } = yield* ComfyConnection.ComfyConnection
+  const client = ComfyHttp.statusOkClient(http)
   return yield* client.post("/api/upload/image", { body: HttpBody.stream(body, Multipart.contentType(boundary)) }).pipe(
     Effect.flatMap((response) => ComfyHttp.decodeJson(response, Wire.Uploaded)),
     Effect.catchCause((cause) =>
       Effect.flatMap(Ref.get(failure), (failed) =>
         Effect.failCause<E | ComfyRequestError>(Option.getOrElse(failed, () => cause))
       )
-    )
+    ),
+    storing(reactivity)
   )
 })
 

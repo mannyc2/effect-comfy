@@ -292,19 +292,24 @@ How the handlers do it:
   connection's client id with `POST /api/prompt`. It subscribes and drops stale events _before_ the
   POST, so no event of the new prompt is lost and none of an older one is mistaken for it.
 - The prompt id is chosen before sending, so a POST whose answer is lost is retried only after
-  checking the queue and the history for that id: the workflow is queued once. A caller's own
-  prompt id is looked up the same way before the first POST, since ComfyUI queues an id it already
-  has again; a caller that retries with the same id gets the prompt it queued before. Calls at once
-  with one id take turns (`internal/gate.ts`), from the look-up until the post is answered, so the
-  second finds the prompt the first queued; two processes on one ComfyUI cannot, and may still queue
-  it twice. `Run` follows
-  that prompt where it is: queued, running, or finished, to how it ended. One that was interrupted
-  (as a `Run` that stops early interrupts its own) is queued again under the same id, which
-  ComfyUI accepts, and a lost answer to that post is looked up ignoring the earlier run's history
-  entry, told apart by its queue number. One that failed is reported as it failed; running it
-  again takes a new id. The workflow is made, and a template's files uploaded, only when it is
-  queued, so a retry of a `RunTemplate` that finds its prompt uploads nothing again. The workflow it
-  sends for the files ComfyUI saves is made there too, since it names the uploaded files.
+  checking the queue and the history for that id: the workflow is queued once. A caller's own prompt
+  id is looked up the same way before the first POST, since ComfyUI queues an id it already has
+  again; a caller that retries with the same id gets the prompt it queued before. Calls at once with
+  one id take turns (`internal/gate.ts`), from the look-up until the post is answered, so the second
+  finds the prompt the first queued; two processes on one ComfyUI cannot, and may still queue it
+  twice. `Run` follows that prompt where it is: queued, running, or finished, to how it ended. One
+  that was interrupted (as a `Run` that stops early interrupts its own) is queued again under the
+  same id, which ComfyUI accepts. The history keeps the interrupted run until the new one ends, so a
+  lost answer to that post is looked up ignoring that entry, and nothing in the history is believed
+  while the queue has the id: a caller may give both runs one `queueNumber`. A stopped `Run` does
+  not wait for ComfyUI, whose node only looks for the interrupt at its next step (a whole model load
+  later at worst). So a `Run` made again at once waits for the cancel under way (`cancelGate` in
+  `internal/prompts.ts`), and then for the prompt last interrupted from here, by a stopped `Run` or
+  by `Interrupt`, to leave the queue, before it looks the id up. One that failed is reported as it
+  failed; running it again takes a new id. The workflow is made, and a template's files uploaded,
+  only when it is queued, so a retry of a `RunTemplate` that finds its prompt uploads nothing again.
+  The workflow it sends for the files ComfyUI saves is made there too, since it names the uploaded
+  files.
 - Events are read in batches, through a `Queue` (`Stream.toQueue`): a take that times out
   consumes nothing, where one from the `PubSub` subscription would lose what it had taken.
   `executing` with no node (the end of a prompt), a reconnect, and, for prompts another client
@@ -313,9 +318,9 @@ How the handlers do it:
   already ended, which is how `WatchPrompt` learns that a prompt it cannot see the events of has
   finished. A stream that goes `checkAfter` (5 s) without news of its prompt (a step, or a check)
   checks as well, so a prompt still ends while the socket is down, or while it is busy with other
-  prompts. A check reads the history, then the queue, then the history again: a prompt in neither
-  left the queue without running (deleted, or ComfyUI restarted), and the stream fails with
-  `PromptNotFound`; the second read catches one that finished between the first two. When a check
+  prompts. A check (`internal/checks.ts`) reads the queue, then the history when the prompt is not in
+  it. ComfyUI moves a prompt from one to the other in one step, so one in neither left the queue
+  without running (deleted, or ComfyUI restarted), and the stream fails with `PromptNotFound`. When a check
   finds the end, the events already queued are taken without waiting and their steps emitted
   first, so no `executed` before the end is dropped. `QueueStatus` reads the queue on a
   `status` message or a reconnect, and whenever `checkAfter` passes without a read, whatever

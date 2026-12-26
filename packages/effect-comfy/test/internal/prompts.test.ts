@@ -522,7 +522,7 @@ const makeClock = Effect.gen(function* () {
 
 // A run on a ComfyUI that runs its prompt until `finish`. `reach` says whether
 // requests get through: refused, or left without an answer. `checks` counts
-// those for the history, and `posts` lists every path that something was posted to.
+// those for the queue, which each check starts with, and `posts` lists every path that something was posted to.
 const runOver = Effect.gen(function* () {
   const { clock, standStill } = yield* makeClock
   const reach = yield* Ref.make<"answers" | "refuses" | "silent">("answers")
@@ -537,7 +537,7 @@ const runOver = Effect.gen(function* () {
         yield* Ref.update(posts, (paths) => Array.append(paths, path))
         return answer(request, 200, { prompt_id: promptId, number: 1 })
       }
-      const isCheck = String.startsWith(path, "/api/history/")
+      const isCheck = path === "/api/queue"
       if (isCheck) {
         yield* Ref.update(checks, (count) => count + 1)
       }
@@ -550,10 +550,8 @@ const runOver = Effect.gen(function* () {
         request,
         200,
         isCheck
-          ? done
-            ? { [promptId]: { prompt: item, outputs: {}, status: { status_str: "success" } } }
-            : {}
-          : { queue_running: done ? [] : [item], queue_pending: [] }
+          ? { queue_running: done ? [] : [item], queue_pending: [] }
+          : { [promptId]: { prompt: item, outputs: {}, status: { status_str: "success" } } }
       )
     })
   )

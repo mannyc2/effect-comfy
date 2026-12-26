@@ -1009,7 +1009,9 @@ const queueing = {
  *
  * Retrying with the same `promptId` queues the workflow at most once: a
  * prompt ComfyUI already has with that id is followed instead, unless it was
- * interrupted, when it is queued again under the id. A prompt that failed
+ * interrupted, when it is queued again under the id. Made again right after it
+ * was stopped, a run first waits until ComfyUI has let go of the old prompt,
+ * which can take as long as loading a model. A prompt that failed
  * fails again, so a failed run needs a new id to run again. That holds for
  * calls made at once through one client, `ComfyHost` or pool too: the second
  * follows the prompt the first queued, and ends with it if the first is

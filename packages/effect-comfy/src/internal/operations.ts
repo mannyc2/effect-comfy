@@ -84,6 +84,10 @@ export const mutates =
   <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
     reactivity.mutation(changed, effect)
 
+/** `mutates`, for an upload to one of ComfyUI's folders: `LoadImage` and its like list it, and it is an asset too. */
+export const storing = (reactivity: Reactivity.Reactivity) =>
+  mutates(reactivity, [ReactivityKeys.objectInfo, ReactivityKeys.assets, ReactivityKeys.assetTags])
+
 // A new asset can be a file `LoadImage` and its like list, and a model.
 const createdWith = (tags: ReadonlyArray<string> | undefined): ReadonlyArray<string> => [
   ReactivityKeys.assets,
@@ -130,9 +134,6 @@ export const makeProcedures = (services: BackendServices): BackendProcedures => 
       )
     )
 
-  // `/upload/image` and `/upload/mask` record an asset too.
-  const storing = mutating([ReactivityKeys.objectInfo, ReactivityKeys.assets, ReactivityKeys.assetTags])
-
   return {
     GetSystemStats: () => getJson("/api/system_stats", SystemStats),
     GetFeatures: () => getJson("/api/features", RawServerFeatures),
@@ -163,9 +164,7 @@ export const makeProcedures = (services: BackendServices): BackendProcedures => 
       postJson("/api/queue", { delete: promptIds }).pipe(mutating([ReactivityKeys.queue])),
     ClearQueue: () => postJson("/api/queue", { clear: true }).pipe(mutating([ReactivityKeys.queue])),
     Interrupt: ({ promptId }) =>
-      postJson("/api/interrupt", { prompt_id: promptId }).pipe(
-        mutating([ReactivityKeys.queue, ReactivityKeys.history])
-      ),
+      prompts.interrupt(promptId).pipe(mutating([ReactivityKeys.queue, ReactivityKeys.history])),
     FreeMemory: ({ freeMemory, unloadModels }) =>
       postJson("/api/free", { unload_models: unloadModels ?? true, free_memory: freeMemory ?? true }).pipe(
         mutating([ReactivityKeys.systemStats, ReactivityKeys.vram])
@@ -178,8 +177,8 @@ export const makeProcedures = (services: BackendServices): BackendProcedures => 
     ClearHistory: () => postJson("/api/history", { clear: true }).pipe(mutating([ReactivityKeys.history])),
     GetImage: (ref) => files.image(ref),
     GetImageStream: (ref) => files.imageStream(ref),
-    UploadImage: (uploading) => files.upload(uploading).pipe(storing),
-    UploadMask: (uploading) => files.uploadMask(uploading).pipe(storing),
+    UploadImage: (uploading) => files.upload(uploading).pipe(storing(reactivity)),
+    UploadMask: (uploading) => files.uploadMask(uploading).pipe(storing(reactivity)),
     Run: ({ extraData, workflow, ...queueing }) =>
       Stream.unwrap(
         Effect.as(
