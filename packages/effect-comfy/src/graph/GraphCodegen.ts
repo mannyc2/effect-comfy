@@ -1404,8 +1404,8 @@ const write = (
   return { source: printed, unchecked, nodes: placed(printed, written) }
 }
 
-// The list values that ComfyUI takes for links, also on an input where it does not (a `STRING`, or one the class
-// does not declare): `Graph` refuses to send one, so there is no code to write for it.
+// The list values that ComfyUI takes for links, also on an input where it does not (a `STRING`, a `BOOLEAN`, or one the
+// class does not declare): `Graph` refuses to send one, so there is no code to write for it.
 const misreadLists = (workflow: Readonly<Record<string, ApiNode>>): ReadonlyArray<ApiGraph.Malformed> =>
   Array.flatMap(Record.toEntries(workflow), ([nodeId, { inputs }]) =>
     Array.filterMap(Record.toEntries(inputs), ([input, value]) =>

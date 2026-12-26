@@ -392,7 +392,7 @@ the node has. A link that takes a list too is one while no node is linked to it:
 boxes drawn on its canvas as they are). Such a list is `required` only when no output node can run without
 it, since ComfyUI runs those that have what they need. Outputs are the workflow's output nodes, with id and
 title, every one of them, even one that misses a required link while another does not. `missing` lists the
-required links and lists that the workflow leaves out. `Template.describe` drops it and
+required links, lists and DynamicCombos that the workflow leaves out. `Template.describe` drops it and
 the workflow, which the caller already has, and is what `DescribeTemplate` returns.
 
 ### Setting values and running
@@ -402,10 +402,11 @@ returns a new workflow; a bad value is a `TemplateInvalid` with `BadValue`, or `
 a value missing from a choice list, before anything is queued. A
 required value that neither the workflow nor `params` gives is a `MissingValue` there. The `outputs`
 option names the output nodes the run will ask for; a value is then missed only on the nodes those
-read from. A list in a link's place is a `MissingValue`, and a link a `MissingInput`, only when none of
-those output nodes can run. `make` reports a DynamicCombo left out on any node they read from, since ComfyUI
-runs that node, which then fails and ends the run of the others too. A template made for some of the output
-nodes has only those checked: name the same ones to `apply`, and when the workflow is queued.
+read from. A list in a link's place is a `MissingValue`, and a link or a DynamicCombo a `MissingInput`,
+only when none of those output nodes can run. ComfyUI itself never misses a DynamicCombo: it runs the node
+without, which then fails and ends the run of the others too, unless the node has a default of its own, as
+`SaveVideo` has for `format.codec`. A template made for some of the output nodes has only those checked: name
+the same ones to `apply`, and when the workflow is queued.
 
 A name that matches nothing (`UnknownName`, `UnknownOutput`) carries `closest`, the nearest names,
 and its text asks "Did you mean ...?". Each input or output node is offered once, by the nearest of
@@ -753,8 +754,8 @@ const { workflow, ids } = Graph.compile({
   fails until it is restarted (0.48.0). So a node given one throws `Graph.ListReadsAsLink`, and templates,
   `Graph.validate`, `ComfyPreflight`, `DryRun` and `comfy to-ts` refuse a workflow that has one. `Run` sends
   a workflow as it is, so check one from elsewhere before. The number has to be sent as text. `Graph` and
-  `comfy to-ts` refuse the list on any input, also where ComfyUI does no harm with it: on a `STRING`, which it
-  writes the list into as text, and on an input the class does not declare, which it passes over. A MultiCombo
+  `comfy to-ts` refuse the list on any input, also where ComfyUI does no harm with it: a `STRING` becomes the
+  list's text and a `BOOLEAN` true, and an input the class does not declare is passed over. A MultiCombo
   (`Graph.combo(options, { multiselect: true })`, or `Graph.file({ multiselect: true })`) takes a list
   and no lone choice, which ComfyUI would hand to the node as text, and must be given: it has no default.
 - **Escape hatch.** `Graph.unchecked("Any Class", inputs, title)` makes a node without generated types

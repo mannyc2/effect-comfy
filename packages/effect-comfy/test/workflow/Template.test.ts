@@ -4,7 +4,7 @@
  * made up for the form of input a test is about.
  */
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Effect, Formatter, Option, Random, Record, Result, Schema, String } from "effect"
+import { Array, Effect, Formatter, Option, Random, Record, Redacted, Result, Schema, String } from "effect"
 import { Samples } from "../../src/testing/index.ts"
 import { type ApiWorkflow, NodeSpec, Template } from "../../src/workflow/index.ts"
 import { brief, load, node, problemsOf, save, scale } from "../templates.ts"
@@ -321,17 +321,23 @@ describe("Template.make", () => {
       { "1": load("cat.png"), "2": save(["1", 0]), "3": scale({}), "4": save(["3", 0]) },
       []
     ],
-    // It misses no DynamicCombo, though: it runs the node, which fails and takes the run along.
+    // It runs a node without its DynamicCombo, which has a default for it (`SaveVideo` for `format.codec`) or fails.
     [
-      "each option left out, though another output node has all of its own",
+      "no option left out when another output node has all of its own",
       {
         "1": load("cat.png"),
         "2": save(["1", 0]),
         "3": node("Pick", { extra: undefined }),
         "4": node("Pick", { mode: "encode" })
       },
+      []
+    ],
+    [
+      "each option left out when every output node misses one",
+      { "3": node("Pick", { extra: undefined }), "4": node("Pick", { mode: "encode" }) },
       ["MissingInput 3.mode", "MissingInput 4.mode.codec"]
     ],
+    ["no option that is linked", { "1": load("cat.png"), "3": node("Pick", { mode: ["1", 0] }) }, []],
     [
       "each link left out when every output node misses one",
       { "2": save(undefined), "3": scale({}), "4": save(["3", 0]) },
@@ -420,11 +426,10 @@ describe("Template.make", () => {
     ["the output node that has its links", ["Whole"], []],
     ["the one that misses one", ["Scaled"], ["MissingInput 3.image"]],
     ["both, as ComfyUI runs the one", ["Whole", "Scaled"], []],
-    ["one that misses its option", ["Whole", "Picked"], ["MissingInput 5.mode"]],
+    ["one that misses its option", ["Picked"], ["MissingInput 5.mode"]],
     ["one by its id", ["2"], []],
-    // Without one to go by, what any output node reads is checked.
-    ["none", [], ["MissingInput 5.mode", "NoOutputNode"]],
-    ["one that is not there", ["Whol"], ["MissingInput 5.mode", "UnknownOutput Whol, near Whole"]]
+    ["none", [], ["NoOutputNode"]],
+    ["one that is not there", ["Whol"], ["UnknownOutput Whol, near Whole"]]
   ])("checks a run of %s, and lists every output node", ([, outputs, problems]) =>
     Effect.gen(function* () {
       const workflow = {
@@ -665,6 +670,14 @@ describe("a template's settings", () => {
     })
   )
 
+  it.effect("reach a host with their defaults as JSON.stringify writes them", () =>
+    Effect.gen(function* () {
+      const settings = params({ boxes: { input: "1.array", default: [{ color: undefined, weight: Number.NaN }] } })
+      const sent: unknown = yield* Schema.encodeEffect(Schema.toCodecJson(Template.Settings))(settings)
+      assert.deepStrictEqual(sent, params({ boxes: { input: "1.array", default: [{ weight: null }] } }))
+    })
+  )
+
   it.effect.each<
     readonly [what: string, params: NonNullable<Template.Settings["params"]>, problems: ReadonlyArray<string>]
   >([
@@ -898,6 +911,9 @@ describe("Template.apply", () => {
       ["UnknownChoice 3.sampler_name (3.sampler_name): ddim, of euler, euler_ancestral, dpmpp_2m"]
     ],
     ["text for a number", { "3.steps": "12" }, ["BadValue 3.steps (3.steps): Expected number"]],
+    ["what is no number", { "3.cfg": Number.NaN }, ["BadValue 3.cfg (3.cfg): Expected a finite number"]],
+    // As JSON it is the text "<redacted>", which would be drawn.
+    ["a secret for a text", { "6.text": Redacted.make("key") }, ["BadValue 6.text (6.text): Expected string"]],
     [
       "text that reads as no number, and why",
       { "3.steps": "0x10", "3.cfg": " 8 " },
@@ -1126,6 +1142,13 @@ describe("an input that takes a link or a list", () => {
       { "1.array": 7 },
       ["BadValue 1.array (1.array): Expected a list"]
     ],
+    [
+      "the other one, beside a value that is refused",
+      both,
+      undefined,
+      { "1.array": 7 },
+      ["BadValue 1.array (1.array): Expected a list", "MissingValue 2.element"]
+    ],
     ["only what a value can mend", { ...words, ...unlinked }, undefined, {}, ["MissingValue 1.array"]],
     [
       "the links of what runs when no value mends it",
@@ -1349,7 +1372,7 @@ const examples: { readonly [Tag in Template.Problem["_tag"]]: readonly [Template
   ],
   MissingInput: [
     Problem.cases.MissingInput.make({ nodeId: "9", classType: "SaveImage", input: "images" }),
-    "Node 9 (SaveImage) requires images, which the workflow neither links nor gives a value. Link it to another node's output, or, when the editor fills it (a 3D viewer's state, say), export the workflow from the editor with File > Export (API)."
+    "Node 9 (SaveImage) requires images, which the workflow neither links nor gives a value. Link it to another node's output, or, when it has options, give it the key of one. When the editor fills it (a 3D viewer's state, say), export the workflow from the editor with File > Export (API)."
   ],
   Loop: [
     Problem.cases.Loop.make({ nodes: ["2", "3"] }),
