@@ -17,7 +17,6 @@ import {
   Predicate,
   PubSub,
   Queue,
-  Result,
   Schedule,
   Scope,
   Stream
@@ -30,6 +29,7 @@ import { FakeComfyNode } from "./FakeComfyNode.ts"
 import * as Network from "./network.ts"
 import * as ScriptedComfy from "./scriptedComfy.ts"
 import { keepingLog, recording } from "./telemetry.ts"
+import { defectOf } from "./defects.ts"
 
 const { Idle, Connecting, Connected, Reconnecting, GaveUp } = ComfyConnection.ConnectionState.cases
 const idle = Idle.make({})
@@ -120,10 +120,7 @@ describe("The address of a ComfyUI", () => {
   )
 })
 
-const defectOf = (options: Partial<ComfyConnection.Options>) =>
-  Effect.map(Effect.exit(Effect.scoped(ScriptedComfy.make(options))), (exit) =>
-    Result.getOrUndefined(Exit.findDefect(exit))
-  )
+const refusalOf = (options: Partial<ComfyConnection.Options>) => defectOf(Effect.scoped(ScriptedComfy.make(options)))
 
 describe("An option that a connection cannot take", () => {
   const longerThanZero = "a finite duration longer than zero"
@@ -160,15 +157,15 @@ describe("An option that a connection cannot take", () => {
     [{ checkAfter: "1 minute" }, "checkAfter", '"1 minute"', "shorter than unreachableAfter (30s)"] as const
   ])("%o", ([options, option, value, expected]) =>
     Effect.gen(function* () {
-      assert.deepStrictEqual(yield* defectOf(options), new ComfyConnection.InvalidOption({ option, value, expected }))
+      assert.deepStrictEqual(yield* refusalOf(options), new ComfyConnection.InvalidOption({ option, value, expected }))
     })
   )
 
   it.effect("is none of these", () =>
     Effect.gen(function* () {
-      assert.isUndefined(yield* defectOf({ checkAfter: "1 second", unreachableAfter: "2 seconds" }))
-      assert.isUndefined(yield* defectOf({ probeAfter: "1 second", closeAfter: "1 second" }))
-      assert.isUndefined(yield* defectOf({ probeAfter: false }))
+      assert.isUndefined(yield* refusalOf({ checkAfter: "1 second", unreachableAfter: "2 seconds" }))
+      assert.isUndefined(yield* refusalOf({ probeAfter: "1 second", closeAfter: "1 second" }))
+      assert.isUndefined(yield* refusalOf({ probeAfter: false }))
     })
   )
 })

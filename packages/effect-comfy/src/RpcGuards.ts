@@ -26,12 +26,12 @@
  *
  * @since 0.0.0
  */
-import { Cause, Duration, Effect, Formatter, HashSet, Layer, Option, type Redacted, Schema, String } from "effect"
+import { Cause, Duration, Effect, HashSet, Layer, Option, type Redacted, Schema, String } from "effect"
 import { Digest } from "effect/crypto"
 import type { Headers } from "effect/http"
 import { RateLimiter } from "effect/persistence"
 import { RpcMiddleware } from "effect/rpc"
-import * as ComfyConnection from "./ComfyConnection.ts"
+import * as CheckOption from "./internal/checkOption.ts"
 import { makeVerifier } from "./internal/tokenAuth.ts"
 
 /**
@@ -138,9 +138,6 @@ export class RateLimit extends RpcMiddleware.Service<RateLimit>()("effect-comfy/
  */
 export const layerRateLimitDisabled: Layer.Layer<RateLimit> = Layer.succeed(RateLimit, (effect) => effect)
 
-const invalidOption = (option: string, input: unknown, expected: string) =>
-  Effect.die(new ComfyConnection.InvalidOption({ option, value: Formatter.format(input), expected }))
-
 /**
  * Provides `RpcGuards.RateLimit` backed by `effect/persistence/RateLimiter`.
  *
@@ -157,18 +154,8 @@ const invalidOption = (option: string, input: unknown, expected: string) =>
 export const layerRateLimit = (options: RateLimitOptions): Layer.Layer<RateLimit> =>
   Layer.unwrap(
     Effect.gen(function* () {
-      if (!globalThis.Number.isInteger(options.limit) || options.limit <= 0) {
-        return yield* invalidOption("limit", options.limit, "a positive integer")
-      }
-      const parsedWindow = Duration.fromInput(options.window)
-      if (
-        Option.isNone(parsedWindow) ||
-        !Duration.isFinite(parsedWindow.value) ||
-        !Duration.isPositive(parsedWindow.value)
-      ) {
-        return yield* invalidOption("window", options.window, "a positive finite duration")
-      }
-      const window = parsedWindow.value
+      const limit = yield* CheckOption.positiveInteger("limit", options.limit)
+      const window = yield* CheckOption.positiveDuration("window", options.window)
       const procedureSet =
         options.procedures === undefined ? Option.none() : Option.some(HashSet.fromIterable(options.procedures))
 
@@ -202,7 +189,7 @@ export const layerRateLimit = (options: RateLimitOptions): Layer.Layer<RateLimit
             return limiter
               .consume({
                 key,
-                limit: options.limit,
+                limit,
                 window,
                 algorithm: options.algorithm ?? "token-bucket",
                 onExceeded: "fail"

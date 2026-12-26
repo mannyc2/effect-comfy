@@ -14,6 +14,7 @@ import { FakeComfy } from "../src/testing/index.ts"
 import { FakeComfyNode } from "./FakeComfyNode.ts"
 import { bearer, openHost } from "./hosts.ts"
 import * as RawHttp from "./rawHttp.ts"
+import { defectOf } from "./defects.ts"
 
 const saving = (classType: string) => ({
   "3": { class_type: classType, inputs: { seed: 1 } },
@@ -207,10 +208,7 @@ layer(FakeComfyNode)("A host that is built wrong", (test) => {
     ["allowedOrigins", { allowedOrigins: ["studio.example"] }]
   ] satisfies ReadonlyArray<readonly [string, Partial<ComfyHost.Options>]>)("does not start: %s", ([option, options]) =>
     Effect.gen(function* () {
-      const died = yield* openHost(options).pipe(
-        Effect.scoped,
-        Effect.catchDefect((defect) => Effect.succeed(defect))
-      )
+      const died = yield* defectOf(openHost(options))
       assert.instanceOf(died, ComfyConnection.InvalidOption)
       assert.strictEqual(died.option, option)
     })

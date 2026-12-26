@@ -5,10 +5,10 @@
  * node classes a caller needs, and until its queue is empty. Each caller
  * turns what a wait found into an error of its own.
  */
-import { Array, Duration, Effect, Formatter, Option, Ref, Schedule, Schema, Stream } from "effect"
-import { InvalidOption } from "../ComfyConnection.ts"
+import { Array, Duration, Effect, Option, Ref, Schedule, Schema, Stream } from "effect"
 import { ComfyRequestError } from "../ComfyError.ts"
 import type { Queue } from "../ComfySchema.ts"
+import * as CheckOption from "./checkOption.ts"
 
 /** How long, how often, and for which node classes `untilReady` checks. */
 export interface ReadySettings {
@@ -24,18 +24,6 @@ const defaultReadyTimeout = Duration.minutes(5)
 const defaultInterval = Duration.seconds(1)
 const defaultDrainTimeout = Duration.minutes(5)
 
-const positive = (option: string, input: Duration.Input): Effect.Effect<Duration.Duration> =>
-  Option.match(Duration.fromInput(input), {
-    onNone: () => invalid(option, input),
-    onSome: (duration) =>
-      Duration.isFinite(duration) && Duration.isPositive(duration) ? Effect.succeed(duration) : invalid(option, input)
-  })
-
-const invalid = (option: string, input: unknown) =>
-  Effect.die(
-    new InvalidOption({ option, value: Formatter.format(input), expected: "a finite duration longer than zero" })
-  )
-
 /** The settings `options` give, with the defaults; dies with `InvalidOption` for a duration it cannot take. */
 export const readySettings = Effect.fnUntraced(function* (
   options:
@@ -47,15 +35,15 @@ export const readySettings = Effect.fnUntraced(function* (
     | undefined
 ): Effect.fn.Return<ReadySettings> {
   return {
-    timeout: yield* positive("timeout", options?.timeout ?? defaultReadyTimeout),
-    interval: yield* positive("interval", options?.interval ?? defaultInterval),
+    timeout: yield* CheckOption.positiveDuration("timeout", options?.timeout ?? defaultReadyTimeout),
+    interval: yield* CheckOption.positiveDuration("interval", options?.interval ?? defaultInterval),
     nodeClasses: options?.nodeClasses ?? []
   }
 })
 
 /** How long `drainWhenIdle` waits, with the default; dies with `InvalidOption` for one it cannot take. */
 export const drainTimeout = (options: { readonly timeout?: Duration.Input | undefined } | undefined) =>
-  positive("timeout", options?.timeout ?? defaultDrainTimeout)
+  CheckOption.positiveDuration("timeout", options?.timeout ?? defaultDrainTimeout)
 
 /**
  * What the last check found when ComfyUI was not ready: the error of a

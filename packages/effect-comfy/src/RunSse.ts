@@ -49,10 +49,9 @@
  *
  * @since 0.0.4
  */
-import { Array, Duration, Effect, Formatter, Option, Predicate, Record, Schema, Stream, Struct } from "effect"
+import { Array, Duration, Effect, Option, Predicate, Record, Schema, Stream, Struct } from "effect"
 import { Sse } from "effect/encoding"
 import { HttpServerResponse } from "effect/http"
-import { InvalidOption } from "./ComfyConnection.ts"
 import {
   ComfyRequestError,
   ErrorStatus,
@@ -63,6 +62,7 @@ import {
   WorkflowNotFound
 } from "./ComfyError.ts"
 import { ExtraInfo, type NodeErrors, RunEvent } from "./ComfySchema.ts"
+import * as CheckOption from "./internal/checkOption.ts"
 import { withoutTracebacks } from "./internal/wire.ts"
 import * as PromptState from "./PromptState.ts"
 import { ConversionFailed } from "./workflow/EditorWorkflow.ts"
@@ -112,28 +112,12 @@ const keepAliveComment = ": keepalive\n\n"
 
 const headers = { "cache-control": "no-cache, no-transform", "x-accel-buffering": "no" }
 
+// `none` sends no comments to keep the connection open.
 const keepAliveOf = (options: Options | undefined): Effect.Effect<Option.Option<Duration.Duration>> => {
-  const input = options?.keepAlive ?? defaultKeepAlive
-  if (input === false) {
-    return Effect.succeedNone
-  }
-  return Option.match(
-    Option.filter(
-      Duration.fromInput(input),
-      (duration) => Duration.isFinite(duration) && Duration.isPositive(duration)
-    ),
-    {
-      onNone: () =>
-        Effect.die(
-          new InvalidOption({
-            option: "keepAlive",
-            value: Formatter.format(input),
-            expected: "a finite duration longer than zero, or false"
-          })
-        ),
-      onSome: (duration) => Effect.succeedSome(duration)
-    }
-  )
+  const keepAlive = options?.keepAlive ?? defaultKeepAlive
+  return keepAlive === false
+    ? Effect.succeedNone
+    : Effect.asSome(CheckOption.positiveDuration("keepAlive", keepAlive, ", or false"))
 }
 
 const encodeEvent = Schema.encodeEffect(Schema.fromJsonString(Schema.toCodecJson(RunEvent)))

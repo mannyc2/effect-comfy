@@ -18,7 +18,6 @@ import {
   Boolean as EffectBoolean,
   Context,
   Effect,
-  Formatter,
   Hash,
   HashMap,
   HashRing,
@@ -32,7 +31,7 @@ import {
   String,
   TxRef
 } from "effect"
-import * as ComfyConnection from "../ComfyConnection.ts"
+import * as CheckOption from "../internal/checkOption.ts"
 import type { ApiWorkflow } from "../workflow/ApiWorkflow.ts"
 import { ComfyBackends } from "./ComfyBackends.ts"
 import { NoAvailableBackend, NoBackendReason } from "./PoolError.ts"
@@ -469,9 +468,6 @@ const rankConsistentHash = (
   )
 }
 
-const invalidRouterOption = (option: string, input: unknown, expected: string) =>
-  Effect.die(new ComfyConnection.InvalidOption({ option, value: Formatter.format(input), expected }))
-
 /**
  * Consistent-hashing router with bounded loads (`effect/HashRing` +
  * `effect/PrimaryKey`) for VRAM checkpoint/model locality.
@@ -496,16 +492,10 @@ export const layerConsistentHash = (options?: ConsistentHashOptions): Layer.Laye
   Layer.effect(
     ComfyRouter,
     Effect.gen(function* () {
-      const baseWeight = options?.baseWeight ?? 128
-      if (!globalThis.Number.isInteger(baseWeight) || baseWeight <= 0) {
-        return yield* invalidRouterOption("baseWeight", baseWeight, "a positive integer")
-      }
+      const baseWeight = yield* CheckOption.positiveInteger("baseWeight", options?.baseWeight ?? 128)
       const maxLoadFactor = options?.maxLoadFactor ?? 1.25
-      if (
-        maxLoadFactor !== globalThis.Number.POSITIVE_INFINITY &&
-        (!globalThis.Number.isFinite(maxLoadFactor) || maxLoadFactor < 1)
-      ) {
-        return yield* invalidRouterOption("maxLoadFactor", maxLoadFactor, "a finite number >= 1 or Infinity")
+      if (!(maxLoadFactor >= 1)) {
+        return yield* CheckOption.invalid("maxLoadFactor", maxLoadFactor, "a finite number >= 1 or Infinity")
       }
       const extractKey = options?.extractKey
       const cacheRef = yield* TxRef.make<Option.Option<CachedRing>>(Option.none())

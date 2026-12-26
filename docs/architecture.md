@@ -407,7 +407,8 @@ and opt-in `healthEndpoints` on `ComfyHost`):
     `PoolHooks.PoolHooks` observes health transitions, route decisions, failovers, and which backend took each
     call in the end (`onRouteSettled`) via `Effect.serviceOption`.
   - `PromptDirectory` tracks `PromptId -> BackendId`, and each file the pool knows of with every backend
-    holding it, in bounded TTL STM maps (`TxHashMap` + `TxQueue`, or durable `layerKeyValueStore`), composing
+    holding it, in memory, for so long and so many (`internal/boundedTxMap.ts`), with a copy in a
+    `KeyValueStore` when it is to outlive the program (`internal/persistedTxMap.ts`), composing
     inside `Effect.tx` with the pool's slot reservation and a per-`promptId` queueing gate so retries and
     concurrent duplicates execute at most once across the fleet. The gate and the default in-memory directory
     belong to the `ComfyBackends` service, in its one internal member, so every client of one pool shares

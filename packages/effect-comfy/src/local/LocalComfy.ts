@@ -27,14 +27,14 @@
  *
  * @since 0.0.10
  */
-import { Duration, Effect, Exit, type FileSystem, Formatter, Layer, Option, type Path, Schedule } from "effect"
+import { Duration, Effect, Exit, type FileSystem, Layer, Option, type Path, Schedule } from "effect"
 import { HttpClient, HttpClientError } from "effect/http"
 import type { ChildProcessSpawner } from "effect/process"
 import type { Socket } from "effect/socket"
 import * as ComfyConnection from "../ComfyConnection.ts"
-import { InvalidOption } from "../ComfyConnection.ts"
 import { ComfyRequestError, ComfyUnreachable } from "../ComfyError.ts"
 import { IfRunning } from "../internal/ifRunning.ts"
+import * as CheckOption from "../internal/checkOption.ts"
 import * as AddOn from "./internal/addOn.ts"
 import * as Engine from "./internal/engine.ts"
 import { ComfyNotStarted, type LauncherFailed } from "./LocalError.ts"
@@ -148,18 +148,6 @@ export const docker = ({ args, image, options, ...rest }: DockerOptions): LocalC
 export const folder = ({ args, path, python, ...rest }: FolderOptions): LocalComfy =>
   make(rest, (port) => Engine.folder({ path, python: Option.fromNullishOr(python), args: args ?? [] }, port))
 
-const timeOf = (option: string, value: Duration.Input) =>
-  Option.match(
-    Option.filter(Duration.fromInput(value), (time) => Duration.isFinite(time) && Duration.isPositive(time)),
-    {
-      onNone: () =>
-        Effect.die(
-          new InvalidOption({ option, value: Formatter.format(value), expected: "a finite duration above zero" })
-        ),
-      onSome: (time) => Effect.succeed(time)
-    }
-  )
-
 const defaultStopAfter = Duration.minutes(30)
 
 const root = (self: LocalComfy): string => `http://127.0.0.1:${self.port}`
@@ -179,9 +167,9 @@ export const start: (
 ) => Effect.Effect<boolean, ComfyNotStarted | LauncherFailed, HttpClient.HttpClient | Platform> = Effect.fnUntraced(
   function* (self) {
     const { engine, options, port } = self
-    const unloadAfter = yield* timeOf("unloadAfter", options.unloadAfter ?? "5 minutes")
-    const stopAfter = yield* timeOf("stopAfter", options.stopAfter ?? defaultStopAfter)
-    const startTimeout = yield* timeOf("startTimeout", options.startTimeout ?? "5 minutes")
+    const unloadAfter = yield* CheckOption.positiveDuration("unloadAfter", options.unloadAfter ?? "5 minutes")
+    const stopAfter = yield* CheckOption.positiveDuration("stopAfter", options.stopAfter ?? defaultStopAfter)
+    const startTimeout = yield* CheckOption.positiveDuration("startTimeout", options.startTimeout ?? "5 minutes")
     const failed = (reason: ComfyNotStarted["reason"], log = "") => new ComfyNotStarted({ reason, port, log })
     const greeting = AddOn.greet(root(self))
 
@@ -246,7 +234,7 @@ export const stop = (self: LocalComfy): Effect.Effect<boolean, LauncherFailed, P
 // How long an answer of ComfyUI's stands for its being there. It stays for at
 // least `stopAfter` once it has answered.
 const standsFor = (self: LocalComfy) =>
-  Effect.map(timeOf("stopAfter", self.options.stopAfter ?? defaultStopAfter), (stopAfter) =>
+  Effect.map(CheckOption.positiveDuration("stopAfter", self.options.stopAfter ?? defaultStopAfter), (stopAfter) =>
     Duration.min(Duration.seconds(5), Duration.times(stopAfter, 0.5))
   )
 

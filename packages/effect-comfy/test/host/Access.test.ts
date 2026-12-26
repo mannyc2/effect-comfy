@@ -157,6 +157,9 @@ layer(Platform)("A host of several ComfyUIs", (test) => {
         const refused = yield* Effect.flip(stranger("GetSystemStats"))
         assert.instanceOf(refused, ComfyError.ComfyRequestError)
         assert.strictEqual(refused.status, 401, id)
+        const asking = yield* host.typedClient({})
+        const unasked = yield* Effect.flip(PoolRouting.withBackend(asking("GetSystemStats"), id))
+        assert.isTrue(isRefused(unasked), id)
       }
       assert.strictEqual((yield* host.send("GET", `/backends/${gpu9}/${image}`, bearer(token))).status, 404)
       const known = yield* host.typedClient({ token }, rpcOf(gpu9))
