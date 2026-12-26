@@ -1,56 +1,70 @@
 /**
- * Directory and queue-depth indexing helpers recording observed prompt owners
- * and output artifacts during pooled dispatch.
+ * What the pool learns of its prompts and files from what a backend answers:
+ * the reads whose answers it takes note of, and the events of a run.
  */
 import { Array, DateTime, Effect } from "effect"
-import { filesOf, type HistoryEntry, type JobDetail, type JobsPage, type Queue, RunEvent } from "../../ComfySchema.ts"
-import type { ComfyBackends } from "../ComfyBackends.ts"
+import type { Rpc } from "effect/rpc"
+import type * as ComfyRpcs from "../../ComfyRpcs.ts"
+import { type PromptId, RunEvent } from "../../ComfySchema.ts"
+import type { BackendHandle, ComfyBackends } from "../ComfyBackends.ts"
 import type { BackendId } from "../PoolSchema.ts"
 import type { PromptDirectory } from "../PromptDirectory.ts"
-import { recordOutputs } from "./scatter.ts"
 import { internalsOf } from "./backendInternals.ts"
+import { recordFiles, recordOutputs } from "./scatter.ts"
 
 export const makeIndexer = (backends: ComfyBackends["Service"], directory: PromptDirectory["Service"]) => {
-  const indexQueue = Effect.fnUntraced(function* (id: BackendId, queue: Queue) {
-    yield* internalsOf(backends).reportQueue(id, queue.running.length, queue.pending.length)
-    const entries = [...queue.running, ...queue.pending]
-    if (!Array.isReadonlyArrayNonEmpty(entries)) {
-      return
-    }
+  const recordPrompts = Effect.fnUntraced(function* (backendId: BackendId, promptIds: ReadonlyArray<PromptId>) {
     const recordedAt = yield* DateTime.now
     yield* Effect.forEach(
-      entries,
-      (entry) => directory.set(entry.promptId, { backendId: id, uncertain: false, recordedAt }),
+      promptIds,
+      (promptId) => directory.set(promptId, { backendId, uncertain: false, recordedAt }),
       { discard: true }
     )
   })
 
-  const indexHistoryEntries = Effect.fnUntraced(function* (id: BackendId, entries: ReadonlyArray<HistoryEntry>) {
-    const recordedAt = yield* DateTime.now
-    yield* Effect.forEach(
-      entries,
-      (entry) => directory.set(entry.promptId, { backendId: id, uncertain: false, recordedAt }),
-      { discard: true }
+  const readQueue = Effect.fnUntraced(function* ({ id, procedures }: BackendHandle) {
+    const queue = yield* procedures.GetQueue(undefined)
+    yield* internalsOf(backends).reportQueue(id, queue.running.length, queue.pending.length)
+    yield* recordPrompts(
+      id,
+      Array.map([...queue.running, ...queue.pending], ({ promptId }) => promptId)
+    )
+    return queue
+  })
+
+  const readHistory = Effect.fnUntraced(function* (
+    { id, procedures }: BackendHandle,
+    asked: Rpc.Payload<typeof ComfyRpcs.GetHistory>
+  ) {
+    const entries = yield* procedures.GetHistory(asked)
+    yield* recordPrompts(
+      id,
+      Array.map(entries, ({ promptId }) => promptId)
     )
     yield* recordOutputs(directory, id, entries)
+    return entries
   })
 
-  const indexJobPage = Effect.fnUntraced(function* (id: BackendId, page: JobsPage) {
-    if (!Array.isReadonlyArrayNonEmpty(page.jobs)) {
-      return
-    }
-    const recordedAt = yield* DateTime.now
-    yield* Effect.forEach(page.jobs, (job) => directory.set(job.id, { backendId: id, uncertain: false, recordedAt }), {
-      discard: true
-    })
+  const readJobs = Effect.fnUntraced(function* (
+    { id, procedures }: BackendHandle,
+    asked: Rpc.Payload<typeof ComfyRpcs.ListJobs>
+  ) {
+    const page = yield* procedures.ListJobs(asked)
+    yield* recordPrompts(
+      id,
+      Array.map(page.jobs, (job) => job.id)
+    )
+    return page
   })
 
-  const indexJob = Effect.fnUntraced(function* (id: BackendId, detail: JobDetail) {
-    const recordedAt = yield* DateTime.now
-    yield* directory.set(detail.id, { backendId: id, uncertain: false, recordedAt })
-    if (detail.outputs !== undefined) {
-      yield* Effect.forEach(filesOf(detail.outputs), (ref) => directory.recordArtifact(ref, id), { discard: true })
-    }
+  const readJob = Effect.fnUntraced(function* (
+    { id, procedures }: BackendHandle,
+    asked: Rpc.Payload<typeof ComfyRpcs.GetJob>
+  ) {
+    const job = yield* procedures.GetJob(asked)
+    yield* recordPrompts(id, [job.id])
+    yield* recordFiles(directory, id, job.outputs ?? {})
+    return job
   })
 
   const recordRunEvent = (
@@ -58,24 +72,18 @@ export const makeIndexer = (backends: ComfyBackends["Service"], directory: Promp
     event: RunEvent,
     preserveExistingOwner = false
   ): Effect.Effect<void> => {
+    const recordOwner = (promptId: PromptId) =>
+      preserveExistingOwner ? Effect.void : directory.set(promptId, { backendId, uncertain: false })
     if (RunEvent.guards.Queued(event)) {
-      return preserveExistingOwner ? Effect.void : directory.set(event.promptId, { backendId, uncertain: false })
+      return recordOwner(event.promptId)
     }
     if (RunEvent.guards.Executed(event)) {
-      return Effect.forEach(
-        filesOf({ [event.nodeId]: event.output }),
-        (ref) => directory.recordArtifact(ref, backendId),
-        { discard: true }
-      )
+      return recordFiles(directory, backendId, { [event.nodeId]: event.output })
     }
-    if (RunEvent.guards.Succeeded(event)) {
-      return Effect.andThen(
-        preserveExistingOwner ? Effect.void : directory.set(event.promptId, { backendId, uncertain: false }),
-        Effect.forEach(filesOf(event.outputs), (ref) => directory.recordArtifact(ref, backendId), { discard: true })
-      )
-    }
-    return Effect.void
+    return RunEvent.guards.Succeeded(event)
+      ? Effect.andThen(recordOwner(event.promptId), recordFiles(directory, backendId, event.outputs))
+      : Effect.void
   }
 
-  return { indexQueue, indexHistoryEntries, indexJobPage, indexJob, recordRunEvent }
+  return { readHistory, readJob, readJobs, readQueue, recordRunEvent }
 }

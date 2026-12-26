@@ -6,8 +6,10 @@ import {
   mergeAssets,
   mergeAssetTags,
   mergeHistoryFair,
-  mergeRefinedAssetTags,
-  orderJobs
+  mergeJobs,
+  mergeNames,
+  mergeNodeSummaries,
+  mergeRefinedAssetTags
 } from "../../../src/pool/internal/dispatchMerge.ts"
 
 const at = (seconds: number) => DateTime.makeUnsafe(seconds * 1000)
@@ -38,10 +40,57 @@ describe("the jobs of several backends", () => {
     ["execution_duration", undefined, [4, 1, 5, 2, 3]],
     ["execution_duration", "asc", [3, 2, 5, 1, 4]]
   ])("are sorted by %s, %s", (sortBy, sortOrder, order) => {
+    const pages = Array.map(Array.chunksOf(jobs, 3), (some) => ({
+      jobs: some,
+      pagination: { offset: 0, total: some.length, hasMore: false }
+    }))
     assert.deepStrictEqual(
-      Array.map(Array.sort(jobs, orderJobs(sortBy, sortOrder)), ({ id }): string => id),
+      Array.map(mergeJobs(pages, { sortBy, sortOrder }).jobs, ({ id }): string => id),
       Array.map(order, (n) => ofId(n))
     )
+  })
+
+  it.each<readonly [what: string, limit: number | undefined, another: boolean, hasMore: boolean]>([
+    ["all of them", undefined, false, false],
+    ["no more than are asked for", 1, false, true],
+    ["as many as there are", 2, false, false],
+    ["what a backend gave, which has more", undefined, true, true]
+  ])("are one page of %s, that says whether there are more", (_, limit, another, hasMore) => {
+    const pages = Array.map([job(1, {}), job(2, {})], (only, n) => ({
+      jobs: [only],
+      pagination: { offset: 0, total: 3, hasMore: another && n === 1 }
+    }))
+    const { jobs: page, pagination } = mergeJobs(pages, { limit })
+    assert.lengthOf(page, limit ?? 2)
+    assert.deepStrictEqual(pagination, { offset: 0, total: 6, hasMore, ...(limit === undefined ? {} : { limit }) })
+  })
+})
+
+const found = (...names: ReadonlyArray<string>): ComfySchema.NodeSearchResult => ({
+  total: names.length,
+  nodes: Array.map(names, (name) => ({
+    name,
+    displayName: name,
+    category: "",
+    inputs: [],
+    outputs: [],
+    outputNode: false,
+    deprecated: false,
+    experimental: false
+  }))
+})
+
+describe("the names and classes of several backends", () => {
+  it("are each there once, in order", () => {
+    assert.deepStrictEqual(mergeNames([["b", "c"], ["a", "b"], []]), ["a", "b", "c"])
+    const { nodes, total } = mergeNodeSummaries([found("b", "c"), found("a", "b")], { limit: 2 })
+    assert.deepStrictEqual([total, Array.map(nodes, ({ name }) => name)], [3, ["a", "b"]])
+  })
+
+  it("are 50 classes at most, unless more are asked for", () => {
+    const many = [found(...Array.makeBy(60, (n) => `class ${n}`))]
+    assert.lengthOf(mergeNodeSummaries(many, {}).nodes, 50)
+    assert.lengthOf(mergeNodeSummaries(many, { limit: 60 }).nodes, 60)
   })
 })
 

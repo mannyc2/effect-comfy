@@ -419,7 +419,7 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `SuggestNodes` from `ComfyRpcs.ts`, `internal/operations.ts`, `internal/callDetails.ts`, and the
   `commands` and `tools` of `apps/cli/src/Cli.ts`; `NodeSlotNotFound` from `ComfyError.ts`;
   `findSuggestions` and `nearestSlot` in `src/pool/internal/scatter.ts` with their handler in
-  `dispatch.ts`; the tests that call it in `ComfyClient.test.ts`, `pool/Media.test.ts`,
+  `dispatch.ts`; the tests that call it in `ComfyClient.test.ts`, `pool/Finding.test.ts`,
   `pool/Spans.test.ts` and `apps/cli/test/commands.test.ts`; the `node-links:update` script; and what
   names it in the READMEs, `docs/workflows.md`, `docs/architecture.md`, `docs/fixtures.md` and
   `docs/effect-audit.md`. `internal/linkTypes.ts` stays for `internal/validation.ts`, `widgetTypes` in

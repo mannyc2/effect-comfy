@@ -85,6 +85,13 @@ export const answers = (body: unknown, status = 200): Route => ({
   answer: (request) => Effect.sync(() => HttpClientResponse.fromWeb(request, Response.json(body, { status })))
 })
 
+/** ComfyUI answers with a file as `body` gives it, whatever it has. */
+export const streams = (body: Stream.Stream<Uint8Array>): Route => ({
+  isCut: false,
+  answer: (request) =>
+    Effect.sync(() => HttpClientResponse.fromWeb(request, new Response(Stream.toReadableStream(body))))
+})
+
 /** The client has a bug that this request meets. */
 export const dies = (defect: unknown): Route => ({ isCut: true, answer: () => Effect.die(defect) })
 
