@@ -1,19 +1,18 @@
 /** What a prompt does that no `onPrompt` decides: what its own nodes say. */
 import { assert, layer } from "@effect/vitest"
 import { Array, Effect, Queue, Record, Stream } from "effect"
-import { ComfyClient, ComfyError, ComfySchema } from "../../src/index.ts"
-import { FakeComfy, Samples } from "../../src/testing/index.ts"
+import { ComfyClient, ComfyError, ComfySchema } from "../../../src/index.ts"
+import { FakeComfy, Samples } from "../../../src/testing/index.ts"
+import { load, node, save } from "../nodes.ts"
 
 const { guards } = ComfySchema.RunEvent
 
-const node = (class_type: string, inputs: Readonly<Record<string, unknown>> = {}) => ({ class_type, inputs })
-
 // Two savers of one picture, listed before what they read, under names of their own.
 const twoSavers = {
-  small: node("SaveImage", { images: ["photo", 0], filename_prefix: "small" }),
-  big: node("SaveImage", { images: ["scaled", 0], filename_prefix: "big" }),
+  small: save("photo", "small"),
+  big: save("scaled", "big"),
   scaled: node("ImageScaleBy", { image: ["photo", 0], upscale_method: "area", scale_by: 2 }),
-  photo: node("LoadImage", { image: "cat.png" })
+  photo: load("cat.png")
 }
 
 // The nodes that ran, in order, the nodes that were cached, and what the run gave.

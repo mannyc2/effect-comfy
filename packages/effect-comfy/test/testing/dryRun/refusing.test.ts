@@ -6,7 +6,8 @@ import { ComfyClient, ComfyError } from "../../../src/index.ts"
 import * as Wire from "../../../src/internal/wire.ts"
 import { DryRun, Samples } from "../../../src/testing/index.ts"
 import * as Recording from "../../recorded/Recording.ts"
-import { type Request, changed, decodeObjectInfo, node, refusal, sampleDryRun } from "./workflows.ts"
+import { node } from "../nodes.ts"
+import { type Request, changed, decodeObjectInfo, refusal, sampleDryRun } from "./workflows.ts"
 
 const { txt2img } = Samples
 

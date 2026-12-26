@@ -1017,8 +1017,9 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   memory, with real BLAKE3 digests (`internal/blake3.ts`), and makes an asset of each file a run writes;
   `POST /api/prompt` writes `got prompt` first, and `Fake.log` writes any line. `Fake` lists the
   workflows it queued (`submittedWorkflows`), the files uploaded (`uploads`,
-  `clearUploads`) and the client ids subscribed to the log (`logSubscribers`). `test/testing/FakeComfy.test.ts` runs each outcome over TCP and in memory and
-  checks the two hear the same events and keep the same history. The module itself holds only its
+  `clearUploads`) and the client ids subscribed to the log (`logSubscribers`). Its tests are in `test/testing/fake/`, a file for each part;
+  `transports.test.ts` runs each outcome over TCP and in memory and checks the two hear the same
+  events and keep the same history. The module itself holds only its
   documentation and its layers; the parts are in `src/testing/internal/`: `state.ts` (what the fake
   holds), `worker.ts` (its queue's worker) and `runPrompt.ts` (how a prompt runs), `sockets.ts` and `log.ts`, a file for each group of routes
   (`promptRoutes.ts`, `jobRoutes.ts`, `fileRoutes.ts`, `userData.ts`, `serverRoutes.ts`), and
