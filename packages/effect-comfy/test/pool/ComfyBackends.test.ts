@@ -1,17 +1,14 @@
 import { assert, layer } from "@effect/vitest"
-import { Array, Cause, Context, Duration, Effect, Exit, Fiber, Latch, Layer, Schema, type Scope, Stream } from "effect"
+import { Array, Context, Duration, Effect, Fiber, Latch, Layer, Schema, type Scope, Stream } from "effect"
 import { CircuitBreaker } from "effect/persistence"
 import { ComfyConnection, type ComfyError, ComfySchema } from "../../src/index.ts"
 import { ComfyBackends, PoolError, PoolSchema } from "../../src/pool/index.ts"
 import { down, up } from "../network.ts"
 import { gpu0, gpu1, nameOf, openFake, openPool, Platform } from "../pools.ts"
 import { workflow } from "../runs.ts"
+import { defectOf } from "../defects.ts"
 
 const connection = { baseUrl: new URL("http://127.0.0.1:8188") }
-
-/** What a pool that cannot be built dies with. */
-const defectOf = <A, E, R>(pool: Layer.Layer<A, E, R>) =>
-  Effect.map(Effect.exit(Layer.build(pool)), (exit) => (Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined))
 
 const encodeSnapshots = Schema.encodeEffect(
   Schema.fromJsonString(Schema.toCodecJson(Schema.Array(PoolSchema.BackendSnapshot)))
@@ -47,7 +44,7 @@ layer(Platform)("ComfyBackends", (test) => {
     ["an idle time below nothing", "idleTimeToLive", { "gpu-0": { connection } }, { idleTimeToLive: -1 }]
   ])("cannot be made with %s", ([, option, backends, options]) =>
     Effect.gen(function* () {
-      const defect = yield* defectOf(ComfyBackends.layer(backends, options))
+      const defect = yield* defectOf(Layer.build(ComfyBackends.layer(backends, options)))
       assert.instanceOf(defect, ComfyConnection.InvalidOption)
       assert.strictEqual(defect.option, option)
     })
@@ -234,7 +231,8 @@ layer(Platform)("ComfyBackends", (test) => {
       const one = yield* openFake()
       const defect = yield* defectOf(
         ComfyBackends.layerFromConnection({ id: "UPPER-BAD" }).pipe(
-          Layer.provide(Layer.succeed(ComfyConnection.ComfyConnection, one.connection))
+          Layer.provide(Layer.succeed(ComfyConnection.ComfyConnection, one.connection)),
+          Layer.build
         )
       )
       assert.instanceOf(defect, ComfyConnection.InvalidOption)

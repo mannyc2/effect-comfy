@@ -1,11 +1,13 @@
 import { assert, layer } from "@effect/vitest"
 import { Array, Effect, Exit, Fiber, Latch, Number, Result, Scope, Stream } from "effect"
+import { CircuitBreaker } from "effect/persistence"
 import { TestClock } from "effect/testing"
 import { ComfySchema } from "../../src/index.ts"
 import { internalsOf } from "../../src/pool/internal/backendInternals.ts"
 import { PoolError } from "../../src/pool/index.ts"
-import { up } from "../network.ts"
+import { only, passesAfter, up } from "../network.ts"
 import { gpu0, gpu1, gpu2, openPool, queueOf, Platform } from "../pools.ts"
+import { queuedOn } from "../uploads.ts"
 
 type Pool = Effect.Success<ReturnType<typeof openPool>>
 
@@ -178,6 +180,38 @@ layer(Platform)("The load of a pool's backends", (test) => {
         })
       )
       assert.deepStrictEqual(yield* inFlight, [0, 0, 0])
+    })
+  )
+
+  test.effect.each<readonly [call: string, send: (pool: Pool["pool"]) => Effect.Effect<boolean>]>([
+    ["QueuePrompt", (pool) => Effect.isSuccess(pool("QueuePrompt", { workflow: waiting }))],
+    ["Run", (pool) => Effect.isSuccess(Stream.runHead(pool("Run", { workflow: waiting })))]
+  ])("has nothing left of a prompt on a backend that refused it, while %s has it queued on the next", ([, send]) =>
+    Effect.gen(function* () {
+      const openDuration = "60 seconds"
+      const opened = yield* openPool([{}, {}], {
+        breaker: { tripPolicy: CircuitBreaker.consecutive(1), openDuration },
+        order: [gpu0, gpu1]
+      })
+      // A circuit that is half open is offered prompts, and refuses them while its one trial goes on.
+      yield* Effect.flip(opened.inCircuit(gpu0, Effect.fail("down")))
+      yield* TestClock.adjust(openDuration)
+      yield* Effect.forkScoped(opened.inCircuit(gpu0, Effect.never))
+      yield* opened.until(gpu0, ({ circuit }) => circuit === "HalfOpen")
+
+      const asked = yield* Latch.make(false)
+      const answers = yield* Latch.make(false)
+      const held = passesAfter(Effect.andThen(asked.open, answers.await))
+      yield* opened.reach(gpu1, { ...up, http: only("/api/prompt", held) })
+      const sending = yield* Effect.forkScoped(send(opened.pool))
+      yield* asked.await
+      assert.deepStrictEqual(
+        Array.map(yield* opened.backends.snapshots, ({ inFlight }) => inFlight),
+        [0, 1]
+      )
+      yield* answers.open
+      assert.isTrue(yield* Fiber.join(sending))
+      assert.deepStrictEqual(yield* queuedOn(opened), [0, 1])
     })
   )
 

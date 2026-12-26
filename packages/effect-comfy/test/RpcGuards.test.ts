@@ -4,6 +4,7 @@ import { RateLimiter } from "effect/persistence"
 import { Rpc, RpcGroup, RpcTest } from "effect/rpc"
 import { ComfyConnection, RpcGuards } from "../src/index.ts"
 import { authorization, Env, guardedClient } from "./ComfyRpcEnv.ts"
+import { defectOf } from "./defects.ts"
 
 layer(Env, { buildPerTest: true })("RpcGuards", (it) => {
   it.effect("the in-process client runs the bearer token check", () =>
@@ -111,8 +112,7 @@ layer(Layer.empty)("RpcGuards.layerRateLimit", (it) => {
     "dies when its %s is none: %j",
     ([option, options]) =>
       Effect.gen(function* () {
-        const exit = yield* Effect.exit(Layer.build(RpcGuards.layerRateLimit(options)))
-        const defect = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined
+        const defect = yield* defectOf(Layer.build(RpcGuards.layerRateLimit(options)))
         assert.instanceOf(defect, ComfyConnection.InvalidOption)
         assert.strictEqual(defect.option, option)
       }).pipe(Effect.scoped)

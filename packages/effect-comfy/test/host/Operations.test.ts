@@ -1,8 +1,9 @@
 /** What a host of several ComfyUIs tells those who run it, without a login: its probes and its metrics. */
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, Layer, Metric, String } from "effect"
+import { Array, Effect, Layer, Metric, Ref, String } from "effect"
 import { CircuitBreaker } from "effect/persistence"
 import { HostObservability } from "../../src/host/index.ts"
+import { PoolRouting } from "../../src/pool/index.ts"
 import { FakeComfy } from "../../src/testing/index.ts"
 import { openPoolHost } from "../hosts.ts"
 import { answers, down, only, up } from "../network.ts"
@@ -81,7 +82,12 @@ layer(Platform)("The metrics of a host of several ComfyUIs", (test) => {
   test.effect("tell of each backend while the pool has it, and of what the pool did with it", () =>
     Effect.gen(function* () {
       yield* Effect.gen(function* () {
-        const pool = yield* openPool([{}, {}], { metrics: true, order: [gpu0, gpu1] })
+        const taken = yield* Ref.make<ReadonlyArray<string>>([])
+        const pool = yield* openPool([{}, {}], {
+          metrics: true,
+          order: [gpu0, gpu1],
+          hooks: { onRouteSettled: ({ backendId }) => Ref.update(taken, (all) => Array.append(all, backendId)) }
+        })
         const host = yield* openPoolHost(pool, {}, { pages: HostObservability.layerPrometheus() })
         // The lines of the page that tell of a backend, once `holds` is true of them.
         const linesOf = (id: string, holds: (lines: ReadonlyArray<string>) => boolean) =>
@@ -92,6 +98,7 @@ layer(Platform)("The metrics of a host of several ComfyUIs", (test) => {
           )
         yield* pool.reach(gpu0, down)
         yield* (yield* host.typedClient())("GetObjectInfo", {})
+        yield* PoolRouting.withBackend(pool.pool("GetSystemStats"), gpu1)
         yield* pool.on(gpu1, ({ QueuePrompt }) => QueuePrompt({ workflow: workflow("Busy") }))
         yield* pool.backends.probe(gpu1)
         yield* pool.backends.drain(gpu1)
@@ -103,10 +110,17 @@ layer(Platform)("The metrics of a host of several ComfyUIs", (test) => {
           'comfy_backend_vram_free_bytes{backend="gpu-1"} 20000000000',
           'comfy_host_failovers_total{from="gpu-0",to="gpu-1",reason="ComfyUnreachable"} 1',
           'comfy_host_routes_total{backend="gpu-1",procedure="GetObjectInfo",pinned="false"} 1',
+          'comfy_host_routes_total{backend="gpu-1",procedure="GetSystemStats",pinned="true"} 1',
           'comfy_host_health_transitions_total{backend="gpu-1",from="Unknown",to="Healthy"} 1',
           'comfy_host_health_transitions_total{backend="gpu-1",from="Healthy",to="Draining"} 1'
         ])
         // The program's own hooks still hear of it.
+        assert.deepStrictEqual(yield* pool.decisions, [
+          ["GetObjectInfo", gpu0, false],
+          ["GetSystemStats", gpu1, true]
+        ])
+        assert.deepStrictEqual(yield* pool.failovers, [["GetObjectInfo", gpu0, gpu1, "ComfyUnreachable"]])
+        assert.deepStrictEqual(yield* Ref.get(taken), [gpu1, gpu1])
         assert.deepStrictEqual(yield* pool.healthChanges, [
           [gpu1, "Unknown", "Healthy"],
           [gpu1, "Healthy", "Draining"]

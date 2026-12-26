@@ -13,10 +13,10 @@ import { bearer, openPoolHost, rpcOf } from "../hosts.ts"
 import { answers, down, only, up } from "../network.ts"
 import { gpu0, gpu1, openPool, Platform } from "../pools.ts"
 import { workflow } from "../runs.ts"
+import { refusal, type Report, reported, traceback } from "../traced.ts"
 
 const login = bearer(FakeComfy.token)
 const failing = PoolRouting.withBackend("gpu-1")
-const traceback = ['  File "/srv/comfyui/custom_nodes/x.py", line 42, in validate\n']
 
 const firstCustom = <E>(events: Stream.Stream<ComfyEvents.ServerEvent, E>) =>
   Stream.runHead(Stream.filter(events, (event) => ComfyEvents.ServerEvent.guards.Other(event)))
@@ -60,48 +60,12 @@ layer(Platform)("A host of several ComfyUIs", (test) => {
   test.effect.each(["/rpc", rpcOf(gpu0)])("drops the tracebacks from why ComfyUI refused a workflow at %s", (path) =>
     Effect.gen(function* () {
       const pool = yield* openPool([{}])
-      const refusal = {
-        error: {
-          type: "prompt_outputs_failed_validation",
-          message: "Prompt outputs failed validation",
-          details: "",
-          extra_info: { exception_type: "ValueError", traceback }
-        },
-        node_errors: {
-          "3": {
-            class_type: "KSampler",
-            dependent_outputs: ["9"],
-            errors: [
-              {
-                type: "exception_during_inner_validation",
-                message: "Exception when validating inner node",
-                details: "seed: invalid",
-                // One where ComfyUI puts it, and one under a key that a custom node chose.
-                extra_info: { input_name: "seed", traceback, cause: { kind: "lookup", traceback } }
-              }
-            ]
-          }
-        }
-      }
       yield* pool.reach(gpu0, { ...up, http: only("/api/prompt", answers(refusal, 400)) })
       const comfy = yield* (yield* openPoolHost(pool)).typedClient({ token: FakeComfy.token }, path)
       const error = yield* Effect.flip(comfy("QueuePrompt", { workflow: workflow("KSampler") }))
       assert.instanceOf(error, ComfyError.PromptValidationError)
-      assert.deepStrictEqual(error.extraInfo, { exceptionType: "ValueError" })
-      assert.deepStrictEqual(error.nodeErrors, {
-        "3": {
-          classType: "KSampler",
-          dependentOutputs: ["9"],
-          errors: [
-            {
-              type: "exception_during_inner_validation",
-              message: "Exception when validating inner node",
-              details: "seed: invalid",
-              extraInfo: { inputName: "seed", cause: { kind: "lookup" } }
-            }
-          ]
-        }
-      })
+      const report: Report = { extraInfo: error.extraInfo, nodeErrors: error.nodeErrors }
+      assert.deepStrictEqual(report, reported({}))
     }).pipe(Effect.scoped)
   )
 

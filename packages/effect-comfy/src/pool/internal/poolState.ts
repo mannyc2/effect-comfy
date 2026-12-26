@@ -2,21 +2,10 @@
  * Option validation, record types, health derivation, and snapshot ordering
  * helpers for `ComfyBackends`.
  */
-import {
-  Array,
-  Duration,
-  Effect,
-  Equal,
-  Formatter,
-  HashMap,
-  Number as EffectNumber,
-  Option,
-  Order,
-  Schema,
-  String
-} from "effect"
+import { Array, Duration, Effect, Equal, HashMap, Number as EffectNumber, Option, Order, Schema, String } from "effect"
 import { Headers } from "effect/http"
 import * as ComfyConnection from "../../ComfyConnection.ts"
+import * as CheckOption from "../../internal/checkOption.ts"
 import { BackendHealth, BackendId, type BackendSnapshot, BackendTag, type CircuitState } from "../PoolSchema.ts"
 import { effectiveLoad, healthRank } from "./eligibility.ts"
 
@@ -67,83 +56,43 @@ export const decodeBackendId = Schema.decodeUnknownOption(BackendId)
 const decodeBackendTag = Schema.decodeUnknownOption(BackendTag)
 const sameHealth = Schema.toEquivalence(BackendHealth)
 
-export const invalidOption = (option: string, input: unknown, expected: string) =>
-  Effect.die(new ComfyConnection.InvalidOption({ option, value: Formatter.format(input), expected }))
+const validateWeight = (id: string, weight = 1): Effect.Effect<number> =>
+  globalThis.Number.isFinite(weight) && weight > 0
+    ? Effect.succeed(weight)
+    : CheckOption.invalid(`backends["${id}"].weight`, weight, "a finite number greater than zero")
 
-const validateWeight = (id: string, weight: number | undefined): Effect.Effect<number> => {
-  const value = weight ?? 1
-  return globalThis.Number.isFinite(value) && value > 0
-    ? Effect.succeed(value)
-    : invalidOption(`backends["${id}"].weight`, value, "a finite number greater than zero")
-}
+const validateMaxQueueDepth = (id: string, depth: number | undefined): Effect.Effect<number | undefined> =>
+  depth === undefined ? Effect.undefined : CheckOption.positiveInteger(`backends["${id}"].maxQueueDepth`, depth)
 
-const validateMaxQueueDepth = (id: string, depth: number | undefined): Effect.Effect<number | undefined> => {
-  if (depth === undefined) {
-    return Effect.undefined
-  }
-  return globalThis.Number.isInteger(depth) && depth > 0
-    ? Effect.succeed(depth)
-    : invalidOption(`backends["${id}"].maxQueueDepth`, depth, "a positive integer")
-}
+const validateTags = (id: string, tags: ReadonlyArray<string> = []): Effect.Effect<ReadonlyArray<BackendTag>> =>
+  Effect.map(
+    Effect.forEach(tags, (tag) =>
+      Option.match(decodeBackendTag(tag), {
+        onNone: () => CheckOption.invalid(`backends["${id}"].tags`, tag, "a valid BackendTag"),
+        onSome: (valid) => Effect.succeed(valid)
+      })
+    ),
+    (valid) => Array.dedupe(valid)
+  )
 
-const validateTags = (
-  id: string,
-  tags: ReadonlyArray<string> | undefined
-): Effect.Effect<ReadonlyArray<BackendTag>> => {
-  if (tags === undefined) {
-    return Effect.succeed([])
-  }
-  return Effect.forEach(tags, (tag) =>
-    Option.match(decodeBackendTag(tag), {
-      onNone: () => invalidOption(`backends["${id}"].tags`, tag, "a valid BackendTag"),
-      onSome: (valid) => Effect.succeed(valid)
-    })
-  ).pipe(Effect.map((valid) => Array.dedupe(valid)))
-}
+export const validateIdleTtl = (input: Duration.Input = Duration.infinity): Effect.Effect<Duration.Duration> =>
+  Option.match(
+    Option.filter(Duration.fromInput(input), (idle) => Duration.isPositive(idle) || Duration.isZero(idle)),
+    {
+      onNone: () => CheckOption.invalid("idleTimeToLive", input, "a non-negative duration"),
+      onSome: (idle) => Effect.succeed(idle)
+    }
+  )
 
-export const validateIdleTtl = (input: Duration.Input | undefined): Effect.Effect<Duration.Duration> => {
-  if (input === undefined) {
-    return Effect.succeed(Duration.infinity)
-  }
-  return Option.match(Duration.fromInput(input), {
-    onNone: () => invalidOption("idleTimeToLive", input, "a duration"),
-    onSome: (duration) =>
-      Duration.isPositive(duration) || Duration.isZero(duration)
-        ? Effect.succeed(duration)
-        : invalidOption("idleTimeToLive", input, "a non-negative duration")
-  })
-}
-
-export const validatePositiveFiniteDuration = (
-  option: string,
-  input: Duration.Input
-): Effect.Effect<Duration.Duration> =>
-  Option.match(Duration.fromInput(input), {
-    onNone: () => invalidOption(option, input, "a positive finite duration"),
-    onSome: (duration) =>
-      Duration.isFinite(duration) && Duration.isPositive(duration)
-        ? Effect.succeed(duration)
-        : invalidOption(option, input, "a positive finite duration")
-  })
-
+/** `false` for a pool that does not check its backends. `input` left out, one checks them when `byDefault`. */
 export const validateHealthCheckInterval = (
   input: Duration.Input | false | undefined,
-  defaultEnabled: boolean
+  byDefault: boolean
 ): Effect.Effect<Duration.Duration | false> => {
-  if (input === false) {
-    return Effect.succeed(false as const)
-  }
-  if (input === undefined) {
-    return Effect.succeed(defaultEnabled ? Duration.seconds(15) : (false as const))
-  }
-  return validatePositiveFiniteDuration("healthCheckInterval", input)
-}
-
-export const validateUnhealthyThreshold = (input: number | undefined): Effect.Effect<number> => {
-  const value = input ?? 2
-  return globalThis.Number.isInteger(value) && value >= 1
-    ? Effect.succeed(value)
-    : invalidOption("unhealthyThreshold", value, "a positive integer")
+  const interval = input ?? (byDefault ? Duration.seconds(15) : false)
+  return interval === false
+    ? Effect.succeed(false)
+    : CheckOption.positiveDuration("healthCheckInterval", interval, ", or false")
 }
 
 const sameDurationInput = (a: Duration.Input | undefined, b: Duration.Input | undefined): boolean => {
@@ -224,7 +173,7 @@ export const validateEntry = Effect.fnUntraced(function* <Spec extends BackendSp
 ): Effect.fn.Return<ValidatedEntry<Spec>> {
   const decoded = decodeBackendId(rawId)
   if (Option.isNone(decoded)) {
-    return yield* invalidOption(`backends["${rawId}"]`, rawId, "a valid BackendId")
+    return yield* CheckOption.invalid(`backends["${rawId}"]`, rawId, "a valid BackendId")
   }
   const weight = yield* validateWeight(rawId, spec.weight)
   const maxQueueDepth = yield* validateMaxQueueDepth(rawId, spec.maxQueueDepth)

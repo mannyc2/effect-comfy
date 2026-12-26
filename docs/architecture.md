@@ -401,13 +401,15 @@ and opt-in `healthEndpoints` on `ComfyHost`):
     class whose definition fails is a workflow error too: ComfyUI answers 500 for it each time, but it counts as
     missing (`internal/nodeClasses.ts`), so `GetObjectInfo` for that class and a run of a template go on to a
     backend that has it, and the first one stays in use. When no backend has the class and one did not
-    answer, `GetObjectInfo` fails with that one's error, since it may have it.
+    answer, or is not asked while its circuit is open, `GetObjectInfo` fails with that one's error, since it may
+    have it.
     The 500 for a model folder that ComfyUI cannot read does not count either: `ListModels` gives what the
     other backends have.
     `PoolHooks.PoolHooks` observes health transitions, route decisions, failovers, and which backend took each
     call in the end (`onRouteSettled`) via `Effect.serviceOption`.
   - `PromptDirectory` tracks `PromptId -> BackendId`, and each file the pool knows of with every backend
-    holding it, in bounded TTL STM maps (`TxHashMap` + `TxQueue`, or durable `layerKeyValueStore`), composing
+    holding it, in memory, for so long and so many (`internal/boundedTxMap.ts`), with a copy in a
+    `KeyValueStore` when it is to outlive the program (`internal/persistedTxMap.ts`), composing
     inside `Effect.tx` with the pool's slot reservation and a per-`promptId` queueing gate so retries and
     concurrent duplicates execute at most once across the fleet. The gate and the default in-memory directory
     belong to the `ComfyBackends` service, in its one internal member, so every client of one pool shares
@@ -914,9 +916,10 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   the backend that runs it, failing over when a copy fails and failing with `UploadNotCopied` when no
   backend is left. `test/pool/PoolAffinity.test.ts`, `test/pool/Copies.test.ts`, `test/pool/Names.test.ts`
   (files of one name) and `test/pool/Masks.test.ts` test them over fake backends, and `test/recorded/PoolAffinity.test.ts` checks `builtinLoaders` against the node
-  classes of a clean ComfyUI 0.46.4. `test/pool/Media.test.ts` tests model metadata and streamed
-  downloads over two fake backends, the file on one, and `test/pool/ServerInfo.test.ts` the
-  features, node replacements and log of two. `PoolLifecycle` joins a backend once it is ready
+  classes of a clean ComfyUI 0.46.4. `test/pool/Finding.test.ts` tests what
+  one of two fake backends has: a model's metadata, a node class, an asset, an upload, `test/pool/OneBackend.test.ts` what
+  one backend answers for all, its features and log among them, and `test/pool/Merged.test.ts` what the
+  answers of all are put together from, such as node replacements. `PoolLifecycle` joins a backend once it is ready
   and warm and has it leave once idle; `test/pool/PoolLifecycle.test.ts` tests it over two fake
   backends, one refusing connections while it boots.
 - `apps/cli`: `comfy`. `src/Cli.ts` builds the command tree from the derived subcommands and one
@@ -1064,19 +1067,20 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   and images a cassette holds are the user's own data, so a cassette recorded against a real
   ComfyUI is not one to commit without reading it. `test/testing/dryRun/refusing.test.ts` also checks that
   the dry run refuses each prompt the recorded ComfyUIs refused with the report they gave.
-- `test/ComfyClient.test.ts`: every procedure, the three streams (success, failure, interrupt,
-  previews, a prompt another client queued, a run of a prompt ComfyUI already has, one that was
-  interrupted or failed, one that left the queue without running), the reconnect and the states
-  and hooks that report it, the options the connection refuses, its probes of a silent socket
-  against a ComfyUI in process (one probe or two that find the socket behind, a prompt it missed,
-  a probe left unanswered or answered with a status that means later, answers that say nothing, a
-  socket that speaks meanwhile, probing turned off), runs over a network the test cuts (a socket
-  that drops while the prompt finishes, one that stays down, one a NAT forgot that the probes
-  replace, a ComfyUI that stops answering, holds requests open, or fails them while its socket
-  stays busy; which prompt a failed run cancels or leaves), `QueueStatus` with its socket down,
-  and the host: with and without the token, with a remote client's connection hooks, and with a
-  caller whose connection to it drops (before and after the caller has the prompt's id) or who
-  stops its stream.
+- `test/runs/`: a run against the fake ComfyUI, and what goes with one. `Events.test.ts` has what it
+  sends and how it ends, `PromptIds.test.ts` a run with the id of an earlier prompt, `Stopping.test.ts`
+  which prompt a run that stops cancels or leaves, `Network.test.ts` a network that the test cuts,
+  `WatchPrompt.test.ts` the prompts of others, and `Queue.test.ts` and `Jobs.test.ts` the rest.
+- `test/ComfyConnection.test.ts` and `test/socketProbes.test.ts`: the WebSocket: the options it
+  refuses, when it is tried again, its hooks, and the probes of one that has gone silent.
+- `test/Discovery.test.ts`: what a client learns of ComfyUI's models and node classes, and how it
+  searches these.
+- A host of one ComfyUI: `test/ComfyHost.test.ts` has its procedures and pictures,
+  `HostLogin.test.ts` whom it lets in, `HostLimits.test.ts` what it reads from anyone,
+  `HostHealth.test.ts` its probes, `HostSecrets.test.ts` what it keeps from its callers,
+  `HostCallers.test.ts` what becomes of a run whose caller leaves, and `RemoteClient.test.ts` what a
+  client makes of a refusal, of silence and of a socket that closes. `test/host/` has the same for a
+  host of several.
 - `apps/cli/test/`: `comfy` as a user runs it, by arguments and environment variables, on a fake
   ComfyUI (`comfy.ts`), a file for each command: `run`, `convert` with `to-ts`, `codegen`, `models`,
   `images`, `mcp`, and `serve` (the token, and a browser's login and origins). `commands.test.ts`

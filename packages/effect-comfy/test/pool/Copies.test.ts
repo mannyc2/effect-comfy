@@ -1,9 +1,9 @@
 import { NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Context, Effect, Fiber, Latch, Layer, MutableRef, Stream } from "effect"
+import { Array, Effect, Fiber, Latch, MutableRef, Stream } from "effect"
 import { CircuitBreaker } from "effect/persistence"
-import { ComfyClient, ComfyError, ComfySchema } from "../../src/index.ts"
-import { ComfyPool, PoolError, PoolRouting, type PoolSchema } from "../../src/pool/index.ts"
+import { ComfyError, ComfySchema } from "../../src/index.ts"
+import { PoolError, PoolRouting, type PoolSchema } from "../../src/pool/index.ts"
 import { Samples } from "../../src/testing/index.ts"
 import { down, type Network, passes, passesAfter, refused, type Route, up } from "../network.ts"
 import { gpu0, gpu1, gpu2, openPool } from "../pools.ts"
@@ -111,17 +111,17 @@ layer(NodeSocket.layerWebSocketConstructor)("A run on another ComfyUI than its u
       why: string,
       reach: readonly [PoolSchema.BackendId, Network],
       queued: ReadonlyArray<number>,
-      tried: ReadonlyArray<readonly [from: string, to: string]>
+      tried: ReadonlyArray<readonly [from: string, to: string, failedStep: string]>
     ]
   >([
-    ["the first can't be given the file", [gpu0, unwritable], [0, 0, 1], [["gpu-0", "gpu-2"]]],
+    ["the first can't be given the file", [gpu0, unwritable], [0, 0, 1], [["gpu-0", "gpu-2", "upload"]]],
     [
       "the file can't be read",
       [gpu1, unreadable],
       [0, 1, 0],
       [
-        ["gpu-0", "gpu-2"],
-        ["gpu-2", "gpu-1"]
+        ["gpu-0", "gpu-2", "download"],
+        ["gpu-2", "gpu-1", "download"]
       ]
     ]
   ])("goes on to the next backend when %s", ([, reach, queued, tried]) =>
@@ -133,7 +133,7 @@ layer(NodeSocket.layerWebSocketConstructor)("A run on another ComfyUI than its u
       assert.deepStrictEqual(yield* queuedOn(opened), queued)
       assert.deepStrictEqual(
         yield* opened.failovers,
-        Array.map(tried, ([from, to]) => ["QueuePrompt", from, to] as const)
+        Array.map(tried, ([from, to, step]) => ["QueuePrompt", from, to, `UploadNotCopied(${step})`] as const)
       )
     })
   )
@@ -169,19 +169,6 @@ layer(NodeSocket.layerWebSocketConstructor)("A run on another ComfyUI than its u
       yield* opened.backends.resetCircuit(failing)
       yield* run
       assert.deepStrictEqual(yield* queuedOn(opened), [1, 0])
-    })
-  )
-
-  test.effect("fails with status 502 through a ComfyClient", () =>
-    Effect.gen(function* () {
-      const opened = yield* openPool([{}, {}])
-      yield* uploadTo(opened, gpu1, "photo.png", "a photo")
-      yield* opened.reach(gpu1, unreadable)
-      const client = yield* Effect.provide(Layer.build(ComfyPool.toComfyClient), opened.context)
-      const run = Context.get(client, ComfyClient.ComfyClient)("QueuePrompt", loadsPhoto)
-      const error = yield* Effect.flip(PoolRouting.withBackend(run, gpu0))
-      assert.instanceOf(error, ComfyError.ComfyRequestError)
-      assert.strictEqual(error.status, 502)
     })
   )
 })

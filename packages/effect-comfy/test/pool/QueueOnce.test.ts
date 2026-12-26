@@ -1,317 +1,192 @@
-// What a retry of a prompt under its own id relies on: the pool sends it to
-// the backend that may have it, and to no other. Each case runs for
-// `QueuePrompt` and `Run`, which the pool dispatches in code of their own.
-import { NodeSocket } from "@effect/platform-node"
+/**
+ * A prompt with an id of its own, which a caller may send again when it doesn't
+ * know what became of it: a pool never has it made twice.
+ */
 import { assert, layer } from "@effect/vitest"
-import { Array, Cause, Context, Deferred, Effect, Exit, Fiber, Layer, MutableRef, Option, Record, Stream } from "effect"
-import { FetchHttpClient, HttpClient, HttpClientError, type HttpClientRequest, HttpClientResponse } from "effect/http"
+import { Array, Context, Effect, Layer, Option, Record, Stream } from "effect"
 import { CircuitBreaker } from "effect/persistence"
 import { TestClock } from "effect/testing"
 import { ComfyConnection, ComfyError, ComfySchema } from "../../src/index.ts"
-import {
-  ComfyBackends,
-  ComfyPool,
-  ComfyRouter,
-  PoolError,
-  PoolRouting,
-  PoolSchema,
-  PromptDirectory
-} from "../../src/pool/index.ts"
-import { FakeComfy, Samples } from "../../src/testing/index.ts"
-import { nodeHttpServer } from "../FakeComfyNode.ts"
-import { internalsOf } from "../../src/pool/internal/backendInternals.ts"
+import { ComfyBackends, ComfyPool, PoolError, PoolRouting, PoolSchema, PromptDirectory } from "../../src/pool/index.ts"
+import { Samples } from "../../src/testing/index.ts"
+import { defectOf } from "../defects.ts"
+import { answers, down, first, lost, only, up } from "../network.ts"
+import { gpu0, gpu1, gpu2, openPool, Platform } from "../pools.ts"
+import { queuedOn } from "../uploads.ts"
 
-const PlatformLayer = Layer.mergeAll(FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor)
+type Client = ComfyPool.PoolClient["Service"]
 
-const gpu0 = PoolSchema.BackendId.make("gpu-0")
-const gpu1 = PoolSchema.BackendId.make("gpu-1")
+const promptId = ComfySchema.PromptId.make("00000000-0000-4000-8000-000000000001")
+const sent = { workflow: Samples.txt2img, promptId }
+const source = ComfySchema.TemplateSource.cases.Inline.make({ workflow: Samples.txt2img })
 
-const promptId = ComfySchema.NewPromptId.make("00000000-0000-4000-8000-000000000001")
-
-type Pool = ComfyPool.PoolClient["Service"]
-
-const procedures = [
-  {
-    procedure: "QueuePrompt",
-    send: (pool: Pool) => Effect.asVoid(pool("QueuePrompt", { workflow: Samples.txt2img, promptId }))
-  },
-  {
-    procedure: "Run",
-    send: (pool: Pool) => Stream.runDrain(pool("Run", { workflow: Samples.txt2img, promptId }))
-  }
-]
-
-type Answer = Effect.Effect<HttpClientResponse.HttpClientResponse, HttpClientError.HttpClientError>
-
-/** A request the pool sends a backend. */
-interface Sent {
-  readonly backend: PoolSchema.BackendId
-  readonly path: string
-  readonly request: HttpClientRequest.HttpClientRequest
+const sends = {
+  QueuePrompt: (pool: Client) => Effect.asVoid(pool("QueuePrompt", sent)),
+  Run: (pool: Client) => Stream.runDrain(pool("Run", sent)),
+  RunTemplate: (pool: Client) => Stream.runDrain(pool("RunTemplate", { source, promptId }))
 }
+const calls = Record.keys(sends)
 
-const isQueue = ({ path, request }: Sent) => request.method === "POST" && path === "/api/prompt"
+// A prompt with no backend yet goes to the first.
+const order = [gpu0, gpu1]
 
-const unreachable = ({ request }: Sent): Answer =>
-  Effect.fail(
-    new HttpClientError.HttpClientError({
-      reason: new HttpClientError.TransportError({ request, description: "connection reset" })
-    })
-  )
-
-const answered = ({ request }: Sent, response: Response): Answer =>
-  Effect.succeed(HttpClientResponse.fromWeb(request, response))
-
-const openDuration = "60 seconds"
-
-const makeFakeBackend = Layer.build(FakeComfy.layer.pipe(Layer.provide(nodeHttpServer))).pipe(
-  Effect.map((context) => ({
-    fake: Context.get(context, FakeComfy.Fake),
-    baseUrl: Context.get(context, ComfyConnection.ComfyConnection).baseUrl
-  }))
+/** As a ComfyUI answers that has not loaded a node pack yet. */
+const lacksItsNodes = answers(
+  { error: { type: "missing_node_type", message: "Node not found", details: "", extra_info: {} }, node_errors: {} },
+  400
 )
 
-const timesQueued = (fake: FakeComfy.Fake["Service"]) => Effect.map(fake.posted("/prompt"), (posts) => posts.length)
-
-// Two backends, gpu-0 ranked first for every new prompt, whose circuits open
-// at the first failure. `network` stands between them and the pool: `answer`
-// sends the request on.
-const poolOf = (network: (sent: Sent, answer: Answer) => Answer) =>
-  Effect.gen(function* () {
-    const first = yield* makeFakeBackend
-    const second = yield* makeFakeBackend
-    const throughNetwork = Layer.effect(
-      HttpClient.HttpClient,
-      Effect.map(HttpClient.HttpClient, (client) =>
-        HttpClient.transform(client, (answer, request) => {
-          const url = new URL(request.url)
-          const backend = url.origin === first.baseUrl.origin ? gpu0 : gpu1
-          return network({ backend, path: url.pathname, request }, answer)
-        })
-      )
-    )
-    const router = Layer.succeed(
-      ComfyRouter.ComfyRouter,
-      ComfyRouter.ComfyRouter.of({ route: () => Effect.succeed([gpu0, gpu1]) })
-    )
-    const backendsLayer = ComfyBackends.layer(
-      { "gpu-0": { connection: { baseUrl: first.baseUrl } }, "gpu-1": { connection: { baseUrl: second.baseUrl } } },
-      { healthCheckInterval: false, initialProbe: false }
-    ).pipe(
-      Layer.provide(throughNetwork),
-      Layer.provide(ComfyBackends.layerCircuitBreaker({ tripPolicy: CircuitBreaker.consecutive(1), openDuration }))
-    )
-    const context = yield* Layer.build(
-      ComfyPool.layerClient().pipe(
-        Layer.provideMerge(Layer.mergeAll(backendsLayer, PromptDirectory.layerMemory(), router))
-      )
-    )
-    const backends = Context.get(context, ComfyBackends.ComfyBackends)
-    return {
-      pool: Context.get(context, ComfyPool.PoolClient),
-      backends,
-      /** How many prompts each backend was sent. */
-      queuedOn: Effect.all({ "gpu-0": timesQueued(first.fake), "gpu-1": timesQueued(second.fake) }),
-      /** How many of the pool's writes hold a slot on each backend. */
-      inFlight: Effect.map(backends.snapshots, (snapshots) =>
-        Array.map(snapshots, (snapshot) => [snapshot.id, snapshot.inFlight] as const)
-      )
-    }
-  })
-
-// A client of a pool, built on its own.
-const clientOf = (service: ComfyBackends.ComfyBackends["Service"]) =>
+/** A client of a pool that shares nothing with its other clients but the pool. */
+const clientOf = (backends: ComfyBackends.ComfyBackends["Service"]) =>
   Effect.map(
-    Layer.build(ComfyPool.layerClient().pipe(Layer.provide(Layer.succeed(ComfyBackends.ComfyBackends, service)))),
+    Layer.build(ComfyPool.layerClient().pipe(Layer.provide(Layer.succeed(ComfyBackends.ComfyBackends, backends)))),
     (context) => Context.get(context, ComfyPool.PoolClient)
   )
 
-layer(PlatformLayer, { buildPerTest: true })("ComfyPool queueing a prompt once", (it) => {
-  it.effect.each(procedures)(
-    "$procedure sends a prompt whose answer was lost to no other backend, however often its open circuit refuses the retry",
-    ({ send }) =>
-      Effect.gen(function* () {
-        const gpu0Link = MutableRef.make<"up" | "losing the answer" | "down">("losing the answer")
-        const { pool, queuedOn } = yield* poolOf((sent, answer) => {
-          const link = MutableRef.get(gpu0Link)
-          if (sent.backend === gpu1 || link === "up") {
-            return answer
-          }
-          if (link === "down") {
-            return unreachable(sent)
-          }
-          // gpu-0 goes away as it takes the prompt, so the pool can neither
-          // read the answer nor look the prompt up.
-          return isQueue(sent)
-            ? Effect.andThen(
-                answer,
-                Effect.suspend(() => {
-                  MutableRef.set(gpu0Link, "down")
-                  return unreachable(sent)
-                })
-              )
-            : answer
+layer(Platform)("A prompt with an id of its own", (test) => {
+  test.effect.each(calls)("is queued once by %s, whichever clients of the pool send it, and however often", (call) =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([{}, {}], { order })
+      const clients = [
+        opened.pool,
+        yield* clientOf(opened.backends),
+        yield* clientOf({ ...opened.backends, drain: () => Effect.void })
+      ]
+      // The first to send it goes on to the next backend, where the others must follow it.
+      yield* opened.reach(gpu0, { ...up, http: first("/api/prompt", lacksItsNodes) })
+      yield* Effect.forEach(clients, (client) => sends[call](client), { concurrency: 3 })
+      yield* Effect.forEach(clients, (client) => sends[call](client))
+      assert.deepStrictEqual(yield* queuedOn(opened), [0, 1])
+    })
+  )
+
+  test.effect("is queued once among many that are sent at once, and holds no place afterwards", () =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([{}, {}, {}])
+      const ids = Array.makeBy(5, (n) => ComfySchema.PromptId.make(`00000000-0000-4000-8000-00000000000${n}`))
+      yield* Effect.forEach(
+        Array.flatten(Array.replicate(ids, 4)),
+        (id) => opened.pool("QueuePrompt", { workflow: Samples.txt2img, promptId: id }),
+        { concurrency: 20 }
+      )
+      const queued = Array.flatten(yield* Effect.forEach(opened.fakes, (fake) => fake.posted("/prompt")))
+      assert.lengthOf(queued, ids.length)
+      // Until the pool has read the queue, it counts what it sent there itself.
+      yield* Effect.forEach([gpu0, gpu1, gpu2], (id) => opened.until(id, ({ inFlight }) => inFlight === 0))
+    })
+  )
+
+  test.effect.each(calls)("is not queued elsewhere by %s while the backend that may have it can't be asked", (call) =>
+    Effect.gen(function* () {
+      const openDuration = "60 seconds"
+      const opened = yield* openPool([{}, {}], {
+        breaker: { tripPolicy: CircuitBreaker.consecutive(1), openDuration },
+        order
+      })
+      const send = sends[call](opened.pool)
+      // Gone as it takes the prompt, so its answer is lost and the prompt can't be looked up.
+      yield* opened.reach(gpu0, {
+        ...up,
+        http: only("/api/prompt", {
+          ...lost,
+          answer: (request, passed) =>
+            lost.answer(
+              request,
+              Effect.tap(passed, () => opened.reach(gpu0, down))
+            )
         })
-        const onlyOnGpu0 = { "gpu-0": 1, "gpu-1": 0 }
-
-        assert.instanceOf(yield* Effect.flip(send(pool)), ComfyError.ComfyRequestError)
-        assert.deepStrictEqual(yield* queuedOn, onlyOnGpu0)
-
-        assert.instanceOf(yield* Effect.flip(send(pool)), PoolError.NoAvailableBackend)
-        // A pool that forgot gpu-0 at that refusal would place the prompt anew.
-        const again = yield* Effect.exit(send(pool))
-        assert.deepStrictEqual(yield* queuedOn, onlyOnGpu0)
-        assert.isTrue(Exit.isFailure(again))
-
-        MutableRef.set(gpu0Link, "up")
-        yield* TestClock.adjust(openDuration)
-        yield* send(pool)
-        assert.deepStrictEqual(yield* queuedOn, onlyOnGpu0, "the retry finds the prompt gpu-0 took")
       })
-  )
+      assert.instanceOf(yield* Effect.flip(send), ComfyError.ComfyRequestError)
+      // A pool that forgot its backend when the circuit refuses it would place it anew the next time.
+      assert.instanceOf(yield* Effect.flip(send), PoolError.NoAvailableBackend)
+      assert.instanceOf(yield* Effect.flip(send), PoolError.NoAvailableBackend)
+      assert.deepStrictEqual(yield* queuedOn(opened), [1, 0])
 
-  // When a class's definition fails, ComfyUI answers 500 about it, and leaves it out of the list of all classes.
-  it.effect("GetObjectInfo and RunTemplate go on to the backend where a class works, and leave the first in use", () =>
-    Effect.gen(function* () {
-      const { pool, queuedOn } = yield* poolOf((sent, answer) => {
-        if (sent.backend === gpu0 && sent.path === "/api/object_info/KSampler") {
-          return answered(sent, new Response("Server got itself in trouble", { status: 500 }))
-        }
-        return sent.backend === gpu0 && sent.path === "/api/object_info"
-          ? answered(sent, Response.json(Record.remove(Samples.objectInfo, "KSampler")))
-          : answer
-      })
-      const definition = pool("GetObjectInfo", { nodeClass: "KSampler" })
-      assert.deepStrictEqual(Record.keys(yield* definition), ["KSampler"])
-      assert.deepStrictEqual(yield* PoolRouting.withBackend(definition, "gpu-0"), {})
-      const source = ComfySchema.TemplateSource.cases.Inline.make({ workflow: Samples.txt2img })
-      yield* Stream.runDrain(pool("RunTemplate", { source, promptId }))
-      assert.deepStrictEqual(yield* queuedOn, { "gpu-0": 0, "gpu-1": 1 })
-      // One failure would have opened its circuit, which refuses every call.
-      yield* PoolRouting.withBackend(pool("GetSystemStats"), "gpu-0")
+      yield* opened.reach(gpu0, up)
+      yield* TestClock.adjust(openDuration)
+      yield* send
+      assert.deepStrictEqual(yield* queuedOn(opened), [1, 0])
     })
   )
 
-  it.effect("GetObjectInfo does not call a class missing that a backend may have which does not answer", () =>
+  test.effect.each(calls)("goes back by %s to its backend, though that takes no new ones", (call) =>
     Effect.gen(function* () {
-      const { pool } = yield* poolOf((sent, answer) =>
-        sent.backend === gpu1 && sent.path === "/api/object_info/NotOnGpu0" ? unreachable(sent) : answer
-      )
-      const definition = pool("GetObjectInfo", { nodeClass: "NotOnGpu0" })
-      assert.deepStrictEqual(yield* PoolRouting.withBackend(definition, "gpu-0"), {})
+      const opened = yield* openPool([{}, {}], { order })
+      yield* PoolRouting.withBackend(opened.pool("QueuePrompt", sent), gpu1)
+      yield* opened.backends.drain(gpu1)
+      yield* sends[call](opened.pool)
+      assert.deepStrictEqual(yield* queuedOn(opened), [0, 1])
+    })
+  )
+})
+
+/** As a program may write its own: a class, whose methods need their `this`. */
+class OwnDirectory {
+  readonly #inner: PromptDirectory.PromptDirectory["Service"]
+  constructor(inner: PromptDirectory.PromptDirectory["Service"]) {
+    this.#inner = inner
+  }
+  getOrReserve<E, R>(id: ComfySchema.PromptId, choose: Effect.Effect<PoolSchema.BackendId, E, R>) {
+    return this.#inner.getOrReserve(id, choose)
+  }
+  get(id: ComfySchema.PromptId) {
+    return this.#inner.get(id)
+  }
+  set(id: ComfySchema.PromptId, owner: PromptDirectory.PromptOwnerInput) {
+    return this.#inner.set(id, owner)
+  }
+  release(id: ComfySchema.PromptId, backendId: PoolSchema.BackendId) {
+    return this.#inner.release(id, backendId)
+  }
+  evict(id: ComfySchema.PromptId, backendId: PoolSchema.BackendId) {
+    return this.#inner.evict(id, backendId)
+  }
+  recordArtifact(ref: ComfySchema.ImageRef, backendId: PoolSchema.BackendId) {
+    return this.#inner.recordArtifact(ref, backendId)
+  }
+  recordCopy(ref: ComfySchema.ImageRef, version: number, to: PoolSchema.BackendId) {
+    return this.#inner.recordCopy(ref, version, to)
+  }
+  getArtifact(ref: ComfySchema.ImageRef) {
+    return this.#inner.getArtifact(ref)
+  }
+  locateArtifact(ref: ComfySchema.ImageRef) {
+    return this.#inner.locateArtifact(ref)
+  }
+}
+
+layer(Platform)("A pool with a directory of the program's own", (test) => {
+  test.effect.each(calls)("places a prompt anew by %s when it is on a backend the pool has no more", (call) =>
+    Effect.gen(function* () {
+      const memory = Context.get(yield* Layer.build(PromptDirectory.layerMemory()), PromptDirectory.PromptDirectory)
+      const directory = new OwnDirectory(memory)
+      const opened = yield* openPool([{}, {}], {
+        order,
+        directory: Layer.succeed(PromptDirectory.PromptDirectory, PromptDirectory.PromptDirectory.of(directory))
+      })
+      yield* memory.set(promptId, { backendId: PoolSchema.BackendId.make("gpu-9"), uncertain: false })
+      const send = sends[call](opened.pool)
+      // As a new prompt, it goes where its caller asks for, or nowhere.
+      assert.instanceOf(yield* Effect.flip(PoolRouting.withTags(send, ["big"])), PoolError.NoAvailableBackend)
+      yield* send
+      assert.deepStrictEqual(yield* queuedOn(opened), [1, 0])
+      assert.isTrue(Option.exists(yield* memory.get(promptId), ({ backendId }) => backendId === gpu0))
+    })
+  )
+})
+
+layer(Platform)("A pool made by hand", (test) => {
+  test.effect("gets no client, which could not tell what another queues", () =>
+    Effect.gen(function* () {
+      const { "~effect-comfy/pool/ComfyBackends": _, ...byHand } = (yield* openPool([{}])).backends
       assert.deepStrictEqual(
-        yield* Effect.flip(definition),
-        new ComfyError.ComfyRequestError({ reason: new ComfyError.ComfyUnreachable({}) })
+        yield* defectOf(clientOf(byHand)),
+        new ComfyConnection.InvalidOption({
+          option: "ComfyBackends",
+          value: "a service made by hand",
+          expected: "one that a layer of ComfyBackends makes, or a copy of all its members"
+        })
       )
-      // Its circuit is open now, so it is not asked.
-      assert.instanceOf(yield* Effect.flip(definition), PoolError.NoAvailableBackend)
     })
-  )
-
-  it.effect("a backend that cannot read a model folder stays in use, and the others say what theirs has", () =>
-    Effect.gen(function* () {
-      const { pool } = yield* poolOf((sent, answer) =>
-        sent.backend === gpu0 && sent.path === "/api/models/checkpoints"
-          ? answered(sent, new Response("Server got itself in trouble", { status: 500 }))
-          : answer
-      )
-      const list = pool("ListModels", { folder: "checkpoints" })
-      assert.include(yield* list, "v1-5-pruned-emaonly.safetensors")
-      const error = yield* Effect.flip(PoolRouting.withBackend(list, "gpu-0"))
-      assert.instanceOf(error, ComfyError.ComfyRequestError)
-      assert.strictEqual(error.status, 500)
-      // One failure would have opened its circuit, which refuses every call.
-      yield* PoolRouting.withBackend(pool("GetSystemStats"), "gpu-0")
-    })
-  )
-
-  // Each client is built on its own, so all they share is what the service carries.
-  it.effect.each(procedures)(
-    "$procedure sent through two clients at once is queued once, on a pool that was passed on or copied",
-    ({ send }) =>
-      Effect.gen(function* () {
-        const reached = yield* Deferred.make<void>()
-        const answers = yield* Deferred.make<void>()
-        const { backends, queuedOn } = yield* poolOf((sent, answer) =>
-          isQueue(sent)
-            ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(answers)), Effect.andThen(answer))
-            : answer
-        )
-        const passedOn = yield* clientOf(backends)
-        const copied = yield* clientOf({ ...backends, drain: () => Effect.void })
-
-        const first = yield* Effect.forkChild(send(passedOn))
-        yield* Deferred.await(reached)
-        const second = yield* Effect.forkChild(send(copied))
-        yield* Effect.forEach(Array.range(1, 50), () => Effect.yieldNow, { discard: true })
-        yield* Deferred.succeed(answers, undefined)
-        yield* Fiber.join(first)
-        yield* Fiber.join(second)
-        const { "gpu-0": onGpu0, "gpu-1": onGpu1 } = yield* queuedOn
-        assert.strictEqual(onGpu0 + onGpu1, 1)
-      })
-  )
-
-  it.effect(
-    "a client of a pool made by hand, without what keeps a prompt from being queued twice, does not start",
-    () =>
-      Effect.gen(function* () {
-        const { backends } = yield* poolOf((_, answer) => answer)
-        const { "~effect-comfy/pool/ComfyBackends": _, ...byHand } = backends
-        const exit = yield* Effect.exit(
-          Layer.build(ComfyPool.layerClient().pipe(Layer.provide(Layer.succeed(ComfyBackends.ComfyBackends, byHand))))
-        )
-        assert.isTrue(Exit.isFailure(exit))
-        if (Exit.isFailure(exit)) {
-          assert.instanceOf(Cause.squash(exit.cause), ComfyConnection.InvalidOption)
-        }
-      })
-  )
-
-  it.effect.each(procedures)(
-    "$procedure gives back its slot on a backend whose circuit refused it before it queues on the next",
-    ({ send }) =>
-      Effect.gen(function* () {
-        const reachedGpu1 = yield* Deferred.make<void>()
-        const gpu1Answers = yield* Deferred.make<void>()
-        const { backends, inFlight, pool, queuedOn } = yield* poolOf((sent, answer) =>
-          sent.backend === gpu1 && isQueue(sent)
-            ? Deferred.succeed(reachedGpu1, undefined).pipe(
-                Effect.andThen(Deferred.await(gpu1Answers)),
-                Effect.andThen(answer)
-              )
-            : answer
-        )
-
-        // The pool offers no prompt to a backend whose circuit is open. One
-        // half open it does, and the circuit refuses it while its probe runs.
-        const breaker = yield* Effect.fromOption(yield* internalsOf(backends).circuitBreaker)
-        const key = ComfyBackends.circuitKey(gpu0)
-        yield* Effect.flip(breaker.execute(Effect.fail("down"), { key }))
-        yield* TestClock.adjust(openDuration)
-        const probing = yield* Deferred.make<void>()
-        yield* Effect.forkScoped(
-          breaker.execute(Effect.andThen(Deferred.succeed(probing, undefined), Effect.never), { key })
-        )
-        yield* Deferred.await(probing)
-        const halfOpen = yield* backends.changes.pipe(
-          Stream.filter((snapshots) =>
-            Array.some(snapshots, (snapshot) => snapshot.id === gpu0 && snapshot.circuit === "HalfOpen")
-          ),
-          Stream.runHead
-        )
-        assert.isTrue(Option.isSome(halfOpen))
-
-        const sending = yield* Effect.forkChild(send(pool))
-        yield* Deferred.await(reachedGpu1)
-        assert.deepStrictEqual(yield* inFlight, [
-          [gpu0, 0],
-          [gpu1, 1]
-        ])
-
-        yield* Deferred.succeed(gpu1Answers, undefined)
-        yield* Fiber.join(sending)
-        assert.deepStrictEqual(yield* queuedOn, { "gpu-0": 0, "gpu-1": 1 })
-      })
   )
 })

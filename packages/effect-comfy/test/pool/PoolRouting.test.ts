@@ -1,179 +1,100 @@
-import { assert, layer } from "@effect/vitest"
-import { Array, Effect, Layer, Option, Redacted, Schema, String } from "effect"
+/** What the headers of a pooled call come to, as `PoolRouting.Routing` hands them to the call. */
+import { assert, describe, it } from "@effect/vitest"
+import { Array, Effect, Layer, Option, Schema, String } from "effect"
 import { Rpc, RpcGroup, RpcTest } from "effect/rpc"
-import { RpcGuards } from "../../src/index.ts"
 import { PoolError, PoolRouting, PoolSchema } from "../../src/pool/index.ts"
+import { gpu0 } from "../pools.ts"
 
-const token = Redacted.make("guard-secret")
-const gpu0 = PoolSchema.BackendId.make("gpu-0")
-const known = new Set<string>([gpu0])
+type Sent = Readonly<Record<string, string>>
 
-const InspectResult = Schema.Struct({
-  backendId: Schema.optional(PoolSchema.BackendId),
+const { affinityHeader, backendHeader, tagsHeader } = PoolRouting
+const pinnedHeader = "x-pinned"
+
+// Two UTF-16 code units, so a cut at a length can fall between them.
+const rocket = "\u{1F680}"
+
+const Told = Schema.Struct({
+  backendId: Schema.Option(PoolSchema.BackendId),
   tags: Schema.Array(Schema.String),
-  affinityKey: Schema.optional(Schema.String)
+  affinityKey: Schema.Option(Schema.String)
 })
 
-class ProbeRpcs extends RpcGroup.make(Rpc.make("Inspect", { success: InspectResult }))
-  .middleware(PoolRouting.Routing)
-  .middleware(RpcGuards.RateLimit)
-  .middleware(RpcGuards.BearerToken)
-  .middleware(RpcGuards.HideDefects) {}
+class Calls extends RpcGroup.make(Rpc.make("Told", { success: Told })).middleware(PoolRouting.Routing) {}
 
-const ProbeHandlers = ProbeRpcs.toLayer({
-  Inspect: () =>
-    Effect.map(PoolRouting.RoutingContext, (ctx) => ({
-      ...(Option.isSome(ctx.backendId) ? { backendId: ctx.backendId.value } : {}),
-      tags: ctx.tags,
-      ...(Option.isSome(ctx.affinityKey) ? { affinityKey: ctx.affinityKey.value } : {})
-    }))
-})
+// What a call with these headers is told of its routing, in a pool of `gpu-0` alone.
+const told = (headers: Sent, options?: { readonly pinnedHeader: string }) =>
+  Effect.gen(function* () {
+    const services = yield* Layer.build(
+      Layer.merge(
+        Calls.toLayer({ Told: () => PoolRouting.RoutingContext }),
+        PoolRouting.layerRouting({ hasBackend: (id) => Effect.succeed(id === gpu0), ...options })
+      )
+    )
+    const calls = yield* Effect.provideContext(RpcTest.makeClient(Calls), services)
+    return yield* calls.Told(undefined, { headers })
+  })
 
-const authHeader = { authorization: `Bearer ${Redacted.value(token)}` }
+const nothing = { backendId: Option.none(), tags: [], affinityKey: Option.none() }
 
-layer(
-  Layer.mergeAll(
-    ProbeHandlers,
-    PoolRouting.layerRouting({ hasBackend: (id) => Effect.succeed(known.has(id)) }),
-    RpcGuards.layerRateLimitDisabled,
-    RpcGuards.layerBearerToken(token),
-    RpcGuards.layerHideDefects
-  )
-)("PoolRouting.Routing", (it) => {
-  it.effect("parses valid backend, tags, and affinity headers into RoutingContext", () =>
-    Effect.gen(function* () {
-      const client = yield* RpcTest.makeClient(ProbeRpcs, { flatten: true })
-      const pooled = yield* client("Inspect", undefined, { headers: authHeader })
-      assert.isUndefined(pooled.backendId)
-      assert.deepStrictEqual(pooled.tags, [])
-      assert.isUndefined(pooled.affinityKey)
-
-      const targeted = yield* client("Inspect", undefined, {
-        headers: {
-          ...authHeader,
-          [PoolRouting.backendHeader]: "gpu-0",
-          [PoolRouting.tagsHeader]: " flux , 80gb, flux , ",
-          [PoolRouting.affinityHeader]: " flux-dev.safetensors "
-        }
-      })
-      assert.strictEqual(targeted.backendId, gpu0)
-      assert.deepStrictEqual(targeted.tags, ["flux", "80gb"])
-      assert.strictEqual(targeted.affinityKey, "flux-dev.safetensors")
-    }).pipe(Effect.scoped)
-  )
-
-  it.effect("rejects invalid or unregistered x-comfy-backend with UnknownBackend and bounds echoed length", () =>
-    Effect.gen(function* () {
-      const client = yield* RpcTest.makeClient(ProbeRpcs, { flatten: true })
-      for (const raw of ["", "gpu-99", "../escape", "UPPER"]) {
-        const err = yield* Effect.flip(
-          client("Inspect", undefined, { headers: { ...authHeader, [PoolRouting.backendHeader]: raw } })
+describe("a pooled call", () => {
+  it.effect.each<readonly [what: string, headers: Sent, routing: Partial<typeof Told.Type>]>([
+    ["no headers", {}, {}],
+    ["a backend", { [backendHeader]: "gpu-0" }, { backendId: Option.some(gpu0) }],
+    ["tags, once each", { [tagsHeader]: " flux , 80gb,flux ,, " }, { tags: ["flux", "80gb"] }],
+    ["empty tags", { [tagsHeader]: " , " }, {}],
+    [
+      "more tags than a call may have",
+      {
+        [tagsHeader]: Array.join(
+          Array.makeBy(40, (at) => `t${at}`),
+          ","
         )
-        assert.instanceOf(err, PoolError.UnknownBackend)
-        assert.strictEqual(err.backendId, raw)
+      },
+      { tags: Array.makeBy(32, (at) => `t${at}`) }
+    ],
+    [
+      "tags too long, which are cut",
+      { [tagsHeader]: `${String.repeat("z", 80)},${String.repeat("a", 63)}${rocket}` },
+      { tags: [String.repeat("z", 64), `${String.repeat("a", 63)}\u{FFFD}`] }
+    ],
+    ["an affinity key", { [affinityHeader]: " flux-dev " }, { affinityKey: Option.some("flux-dev") }],
+    ["a blank affinity key", { [affinityHeader]: "  " }, {}],
+    [
+      "an affinity key too long, which is cut",
+      { [affinityHeader]: `${String.repeat("m", 255)}${rocket}` },
+      { affinityKey: Option.some(`${String.repeat("m", 255)}\u{FFFD}`) }
+    ]
+  ])("with %s", ([, headers, routing]) =>
+    Effect.map(told(headers), (context) => assert.deepStrictEqual(context, { ...nothing, ...routing }))
+  )
+
+  it.effect.each<readonly [what: string, sent: string, named: string]>([
+    ["that is not there", "gpu-99", "gpu-99"],
+    ["of no name", "", ""],
+    ["of a name no backend can have", "../GPU", "../GPU"],
+    ["of a long name, whose start is given back", String.repeat("x", 500), String.repeat("x", 128)],
+    [
+      "of a long name that is cut in a character",
+      `${String.repeat("a", 127)}${rocket}`,
+      `${String.repeat("a", 127)}\u{FFFD}`
+    ]
+  ])("for a backend %s fails", ([, sent, named]) =>
+    Effect.map(Effect.flip(told({ [backendHeader]: sent })), (error) =>
+      assert.deepStrictEqual(error, new PoolError.UnknownBackend({ backendId: named }))
+    )
+  )
+
+  it.effect("at the address of one backend goes there, whatever its other headers say", () =>
+    Effect.gen(function* () {
+      const others = { [backendHeader]: "gpu-99", [tagsHeader]: "flux", [affinityHeader]: "flux-dev" }
+      const pinned = (headers: Sent) => told({ ...headers, ...others }, { pinnedHeader })
+      assert.deepStrictEqual(yield* pinned({ [pinnedHeader]: "gpu-0" }), { ...nothing, backendId: Option.some(gpu0) })
+      for (const [headers, backendId] of [
+        [{ [pinnedHeader]: "gpu-1" }, "gpu-1"],
+        [{}, ""]
+      ] as const) {
+        assert.deepStrictEqual(yield* Effect.flip(pinned(headers)), new PoolError.UnknownBackend({ backendId }))
       }
-      const huge = String.repeat("x", 500)
-      const bounded = yield* Effect.flip(
-        client("Inspect", undefined, { headers: { ...authHeader, [PoolRouting.backendHeader]: huge } })
-      )
-      assert.instanceOf(bounded, PoolError.UnknownBackend)
-      assert.isAtMost(bounded.backendId.length, 128)
-
-      // Slicing at 128 UTF-16 code units never leaves a lone surrogate behind.
-      const emojiPrefix = `${String.repeat("a", 127)}\u{1F680}tail`
-      const wellFormedErr = yield* Effect.flip(
-        client("Inspect", undefined, { headers: { ...authHeader, [PoolRouting.backendHeader]: emojiPrefix } })
-      )
-      assert.instanceOf(wellFormedErr, PoolError.UnknownBackend)
-      assert.isTrue(String.isWellFormed(wellFormedErr.backendId))
-
-      // Tags and affinity headers are bounded and well-formed too.
-      const manyTags = Array.join(
-        Array.map(Array.range(1, 50), (n) => `tag-${n}-${String.repeat("z", 100)}`),
-        ","
-      )
-      const longAffinity = `${String.repeat("m", 255)}\u{1F680}rest`
-      const boundedMeta = yield* client("Inspect", undefined, {
-        headers: {
-          ...authHeader,
-          [PoolRouting.tagsHeader]: manyTags,
-          [PoolRouting.affinityHeader]: longAffinity
-        }
-      })
-      assert.strictEqual(boundedMeta.tags.length, 32)
-      assert.isTrue(Array.every(boundedMeta.tags, (tag) => tag.length <= 64 && String.isWellFormed(tag)))
-      assert.isDefined(boundedMeta.affinityKey)
-      if (boundedMeta.affinityKey !== undefined) {
-        assert.isAtMost(boundedMeta.affinityKey.length, 256)
-        assert.isTrue(String.isWellFormed(boundedMeta.affinityKey))
-      }
-    }).pipe(Effect.scoped)
-  )
-
-  it.effect("checks BearerToken BEFORE Routing so unauthenticated callers cannot enumerate backends", () =>
-    Effect.gen(function* () {
-      const client = yield* RpcTest.makeClient(ProbeRpcs, { flatten: true })
-      const validBackendNoAuth = yield* Effect.flip(
-        client("Inspect", undefined, { headers: { [PoolRouting.backendHeader]: "gpu-0" } })
-      )
-      const invalidBackendNoAuth = yield* Effect.flip(
-        client("Inspect", undefined, { headers: { [PoolRouting.backendHeader]: "does-not-exist" } })
-      )
-      assert.instanceOf(validBackendNoAuth, RpcGuards.Unauthorized)
-      assert.instanceOf(invalidBackendNoAuth, RpcGuards.Unauthorized)
-    }).pipe(Effect.scoped)
-  )
-})
-
-layer(
-  Layer.mergeAll(
-    ProbeHandlers,
-    PoolRouting.layerRouting({
-      hasBackend: (id) => Effect.succeed(known.has(id)),
-      pinnedHeader: "x-comfy-internal-pin"
-    }),
-    RpcGuards.layerRateLimitDisabled,
-    RpcGuards.layerBearerToken(token),
-    RpcGuards.layerHideDefects
-  )
-)("PoolRouting.Routing (pinnedHeader)", (it) => {
-  it.effect("ignores client x-comfy-backend and enforces the pinned backend", () =>
-    Effect.gen(function* () {
-      const client = yield* RpcTest.makeClient(ProbeRpcs, { flatten: true })
-      const result = yield* client("Inspect", undefined, {
-        headers: {
-          ...authHeader,
-          "x-comfy-internal-pin": "gpu-0",
-          [PoolRouting.backendHeader]: "gpu-99"
-        }
-      })
-      assert.strictEqual(result.backendId, gpu0)
-    }).pipe(Effect.scoped)
-  )
-})
-
-layer(
-  Layer.mergeAll(
-    ProbeHandlers,
-    PoolRouting.layerRouting({ hasBackend: (id) => Effect.succeed(known.has(id)) }),
-    RpcGuards.layerRateLimit({ limit: 1, window: "1 minute", procedures: ["Inspect"] }),
-    RpcGuards.layerBearerToken(token),
-    RpcGuards.layerHideDefects
-  )
-)("RpcGuards.RateLimit (ordered outside Routing, inside BearerToken)", (it) => {
-  it.effect("rejects unauthenticated callers first, then enforces RateLimit before backend lookup", () =>
-    Effect.gen(function* () {
-      const client = yield* RpcTest.makeClient(ProbeRpcs, { flatten: true })
-      const unauth = yield* Effect.flip(client("Inspect", undefined))
-      assert.instanceOf(unauth, RpcGuards.Unauthorized)
-
-      const first = yield* client("Inspect", undefined, { headers: authHeader })
-      assert.isUndefined(first.backendId)
-
-      const second = yield* Effect.flip(
-        client("Inspect", undefined, { headers: { ...authHeader, [PoolRouting.backendHeader]: "does-not-exist" } })
-      )
-      assert.instanceOf(second, RpcGuards.RateLimited)
-    }).pipe(Effect.scoped)
+    })
   )
 })

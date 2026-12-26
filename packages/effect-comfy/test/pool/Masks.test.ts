@@ -28,6 +28,7 @@ layer(NodeSocket.layerWebSocketConstructor)("A mask", (test) => {
       yield* opened.on(gpu1, (comfy) => comfy.UploadImage(photo))
       yield* opened.pool("UploadMask", maskOf(photoRef))
       assert.deepStrictEqual(yield* namesOn(opened), [[], ["photo.png", "mask.png"]])
+      assert.deepStrictEqual(yield* opened.decisions, [["UploadMask", gpu1, false]])
     })
   )
 

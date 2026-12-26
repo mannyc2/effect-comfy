@@ -219,7 +219,6 @@ export const layerBackendMetrics: Layer.Layer<never, never, ComfyBackends> = Lay
         Effect.forEach(activeIds, (id) => removeBackendGauges(id), { discard: true })
       )
     )
-    yield* syncBackendGauges(trackedRef, yield* backends.snapshots)
     yield* backends.changes.pipe(
       Stream.runForEach((snapshots) => syncBackendGauges(trackedRef, snapshots)),
       Effect.forkScoped({ startImmediately: true })

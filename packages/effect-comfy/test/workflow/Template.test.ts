@@ -126,7 +126,10 @@ const specs = Schema.decodeUnknownEffect(NodeSpec.ObjectInfo)({
       }),
       ConvertArrayToString: { input: { required: { array: ["ARRAY", {}] } }, output: ["STRING"] },
       // An input whose definition is none.
-      Odd: showing({ optional: { odd: 42 } })
+      Odd: showing({ optional: { odd: 42 } }),
+      Pair: showing({
+        required: { items: ["COMFY_DYNAMICGROUP_V3", { min: 2, template: { required: { label: ["STRING", {}] } } }] }
+      })
     },
     (definition, name) => ({ name, ...definition })
   )
@@ -547,6 +550,43 @@ describe("the inputs a dynamic input expands into", () => {
       ]
     ],
     ["no row of one that needs none", "Labels", {}, []],
+    // ComfyUI takes a group with a row left out, and ignores a count.
+    [
+      "only the rows of one that a node sets",
+      "Labels",
+      { items: 5, "items.0.label": "first", "items.2.label": "third" },
+      [
+        ["1.items.0.label", true],
+        ["1.items.2.label", true]
+      ]
+    ],
+    [
+      "the first row of one that needs a row and has none",
+      "Loras",
+      {},
+      [
+        ["1.loras.0.name", true],
+        ["1.loras.0.strength", true]
+      ]
+    ],
+    [
+      "the second row of one that needs two and has the first",
+      "Pair",
+      { "items.0.label": "first" },
+      [
+        ["1.items.0.label", true],
+        ["1.items.1.label", true]
+      ]
+    ],
+    [
+      "no first row of one that needs a row and has another",
+      "Loras",
+      { "loras.1.name": "a.safetensors", "loras.1.strength": 1 },
+      [
+        ["1.loras.1.name", true],
+        ["1.loras.1.strength", true]
+      ]
+    ],
     [
       "the rows of one that needs none",
       "Labels",

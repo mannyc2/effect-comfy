@@ -1,6 +1,6 @@
 /**
- * What the clients of a host of several ComfyUIs are told when a call can't be
- * done there, as one that knows a single ComfyUI understands it.
+ * What a client that knows a single ComfyUI is told when several can't do its
+ * call, by a host of them and by a pool in its own process.
  */
 import { assert, layer } from "@effect/vitest"
 import { Effect, Record, Stream } from "effect"
@@ -28,23 +28,28 @@ const failures = {
     Effect.flip(PoolRouting.withBackend(comfy("QueuePrompt", { workflow: loading("photo.png") }), gpu0))
 }
 
-layer(Platform)("A ComfyClient of a host of several ComfyUIs", (test) => {
-  test.effect.each<readonly [error: keyof typeof failures, status: number]>([
-    ["Unauthorized", 401],
-    ["UnknownBackend", 404],
-    ["BackendRequired", 400],
-    ["NoAvailableBackend", 503],
-    ["UploadNotCopied", 502]
-  ])("is given the pool's %s as an answer of status %s", ([error, status]) =>
+const statuses = {
+  Unauthorized: 401,
+  UnknownBackend: 404,
+  BackendRequired: 400,
+  NoAvailableBackend: 503,
+  UploadNotCopied: 502
+}
+
+layer(Platform)("A ComfyClient of several ComfyUIs", (test) => {
+  test.effect.each(Record.keys(failures))("is given a pool's %s as an answer with a status", (error) =>
     Effect.gen(function* () {
       const pool = yield* openPool([{}, {}, {}])
       yield* uploadTo(pool, gpu1, "photo.png", "a photo")
       yield* pool.reach(gpu0, { ...up, http: only("/api/upload/image", refused) })
       yield* pool.backends.drain(gpu2)
-      const comfy = yield* (yield* openPoolHost(pool, { adminToken })).poolClient()
-      const failed = yield* failures[error](comfy)
-      assert.instanceOf(failed, ComfyError.ComfyRequestError)
-      assert.strictEqual(failed.status, status)
+      const ofHost = yield* (yield* openPoolHost(pool, { adminToken })).poolClient()
+      // Only a host asks who its caller is.
+      for (const comfy of error === "Unauthorized" ? [ofHost] : [ofHost, pool.comfy]) {
+        const failed = yield* failures[error](comfy)
+        assert.instanceOf(failed, ComfyError.ComfyRequestError)
+        assert.strictEqual(failed.status, statuses[error])
+      }
     }).pipe(Effect.scoped)
   )
 })

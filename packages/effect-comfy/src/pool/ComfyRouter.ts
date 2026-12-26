@@ -18,7 +18,6 @@ import {
   Boolean as EffectBoolean,
   Context,
   Effect,
-  Formatter,
   Hash,
   HashMap,
   HashRing,
@@ -32,7 +31,7 @@ import {
   String,
   TxRef
 } from "effect"
-import * as ComfyConnection from "../ComfyConnection.ts"
+import * as CheckOption from "../internal/checkOption.ts"
 import type { ApiWorkflow } from "../workflow/ApiWorkflow.ts"
 import { ComfyBackends } from "./ComfyBackends.ts"
 import { NoAvailableBackend, NoBackendReason } from "./PoolError.ts"
@@ -209,73 +208,50 @@ export const filterEligible = (
 ): Effect.Effect<Array.NonEmptyReadonlyArray<BackendSnapshot>, NoAvailableBackend> =>
   Effect.fromResult(eligibleAmong(candidates, request))
 
-interface ScoredCandidate {
-  readonly snapshot: BackendSnapshot
-  readonly rank: number
-  readonly load: number
-  readonly tieBreak: number
-}
-
-// Strict total order: health rank -> effective load -> a GPU, or one not ruled out yet -> higher known VRAM (unknown
-// after known) -> random tieBreak -> id.
-const byScoredOrder: Order.Order<ScoredCandidate> = Order.combineAll([
-  Order.mapInput(EffectNumber.Order, (candidate: ScoredCandidate) => candidate.rank),
-  Order.mapInput(EffectNumber.Order, (candidate: ScoredCandidate) => candidate.load),
-  Order.mapInput(EffectBoolean.Order, (candidate: ScoredCandidate) => isWithoutGpu(candidate.snapshot)),
-  Order.mapInput(Order.flip(Option.makeOrder(EffectNumber.Order)), (candidate: ScoredCandidate) =>
-    Option.fromUndefinedOr(candidate.snapshot.vramFree)
-  ),
-  Order.mapInput(EffectNumber.Order, (candidate: ScoredCandidate) => candidate.tieBreak),
-  Order.mapInput(String.Order, (candidate: ScoredCandidate) => candidate.snapshot.id)
+// The healthier, then the one with less to do, then one with a GPU, or not ruled out yet, then the one with more free
+// VRAM, known before unknown.
+const byLoad: Order.Order<BackendSnapshot> = Order.combineAll([
+  Order.mapInput(EffectNumber.Order, (snapshot: BackendSnapshot) => healthRank(snapshot)),
+  Order.mapInput(EffectNumber.Order, (snapshot: BackendSnapshot) => effectiveLoad(snapshot)),
+  Order.mapInput(EffectBoolean.Order, (snapshot: BackendSnapshot) => isWithoutGpu(snapshot)),
+  Order.mapInput(Order.flip(Option.makeOrder(EffectNumber.Order)), (snapshot: BackendSnapshot) =>
+    Option.fromUndefinedOr(snapshot.vramFree)
+  )
 ])
 
-interface WeightedCandidate {
+const byLoadThenLot = Order.Struct({ snapshot: byLoad, lot: EffectNumber.Order })
+
+interface Turn {
   readonly snapshot: BackendSnapshot
-  readonly effectiveWeight: number
+  readonly weight: number
 }
 
-const byWeightDesc: Order.Order<WeightedCandidate> = Order.combineAll([
-  Order.mapInput(Order.flip(EffectNumber.Order), (candidate: WeightedCandidate) => candidate.effectiveWeight),
-  Order.mapInput(EffectNumber.Order, (candidate: WeightedCandidate) => healthRank(candidate.snapshot)),
-  Order.mapInput(String.Order, (candidate: WeightedCandidate) => candidate.snapshot.id)
+const byTurn: Order.Order<Turn> = Order.combineAll([
+  Order.mapInput(Order.flip(EffectNumber.Order), ({ weight }: Turn) => weight),
+  Order.mapInput(EffectNumber.Order, ({ snapshot }: Turn) => healthRank(snapshot)),
+  Order.mapInput(String.Order, ({ snapshot }: Turn) => snapshot.id)
 ])
 
-const rankLeastLoaded = (
+const rankLeastLoaded = Effect.fnUntraced(function* (
   eligible: Array.NonEmptyReadonlyArray<BackendSnapshot>,
   powerOfTwoChoices: boolean
-): Effect.Effect<Array.NonEmptyReadonlyArray<BackendId>> =>
-  Effect.gen(function* () {
-    const scored = yield* Effect.forEach(eligible, (snapshot) =>
-      Effect.map(Random.next, (tieBreak): ScoredCandidate => ({
-        snapshot,
-        rank: healthRank(snapshot),
-        load: effectiveLoad(snapshot),
-        tieBreak
-      }))
-    )
-    const sorted = Array.sort(scored, byScoredOrder)
-    const rankedIds = Array.map(sorted, (item) => item.snapshot.id)
-    if (!Array.isReadonlyArrayNonEmpty(rankedIds)) {
-      return [eligible[0].id]
+): Effect.fn.Return<Array.NonEmptyReadonlyArray<BackendId>> {
+  // Lots decide between equals.
+  const drawn = yield* Effect.forEach(eligible, (snapshot) => Effect.map(Random.next, (lot) => ({ snapshot, lot })))
+  const ranked = Array.map(Array.sort(drawn, byLoadThenLot), ({ snapshot }) => snapshot.id)
+  if (!powerOfTwoChoices) {
+    return ranked
+  }
+  // Only the better of the two goes first: the rest, which a failover tries, stay in order.
+  const two = Array.take(yield* Random.shuffle(ranked), 2)
+  return Option.match(
+    Array.findFirst(ranked, (id) => Array.contains(two, id)),
+    {
+      onNone: () => ranked,
+      onSome: (better) => [better, ...Array.filter(ranked, (id) => id !== better)]
     }
-    if (!powerOfTwoChoices || eligible.length <= 2) {
-      return rankedIds
-    }
-    // Sample two distinct eligible backends and promote ONLY the winner to first,
-    // leaving the remaining failover order strictly sorted by load.
-    const i = yield* Random.nextIntBetween(0, scored.length, { halfOpen: true })
-    const offset = yield* Random.nextIntBetween(1, scored.length, { halfOpen: true })
-    const j = (i + offset) % scored.length
-    const firstOpt = Array.get(scored, i)
-    const secondOpt = Array.get(scored, j)
-    if (Option.isNone(firstOpt) || Option.isNone(secondOpt)) {
-      return rankedIds
-    }
-    const winner =
-      byScoredOrder(firstOpt.value, secondOpt.value) <= 0 ? firstOpt.value.snapshot.id : secondOpt.value.snapshot.id
-    const rest = Array.filter(rankedIds, (id) => id !== winner)
-    return [winner, ...rest]
-  })
+  )
+})
 
 /**
  * Least-loaded routing strategy (default for `MultiHost`).
@@ -323,36 +299,26 @@ export const layerRoundRobin: Layer.Layer<ComfyRouter> = Layer.effect(
     ComfyRouter.of({
       route: (request, candidates) =>
         Effect.flatMap(filterEligible(request, candidates), (eligible) =>
-          Effect.tx(
-            Effect.gen(function* () {
-              const current = yield* TxRef.get(weightsRef)
-              let totalWeight = 0
-              const updated: Array<WeightedCandidate> = []
-              for (const snapshot of eligible) {
-                totalWeight += snapshot.weight
-                const prev = Option.getOrElse(HashMap.get(current, snapshot.id), () => 0)
-                updated.push({ snapshot, effectiveWeight: prev + snapshot.weight })
-              }
-
-              const ordered = Array.sort(updated, byWeightDesc)
-              if (!Array.isReadonlyArrayNonEmpty(ordered)) {
-                return [eligible[0].id]
-              }
-              const winner = ordered[0]
-              // A backend left out of this call (not eligible now, or not
-              // offered, as when the pool asks about the one backend holding
-              // a write's files) keeps its weight, as NGINX keeps a down
-              // peer's, so a call that offers a few backends resets no other.
-              let nextMap = current
-              for (const entry of ordered) {
-                const nextWeight =
-                  entry.snapshot.id === winner.snapshot.id ? entry.effectiveWeight - totalWeight : entry.effectiveWeight
-                nextMap = HashMap.set(nextMap, entry.snapshot.id, nextWeight)
-              }
-              yield* TxRef.set(weightsRef, nextMap)
-              return Array.map(ordered, (entry) => entry.snapshot.id)
-            })
-          )
+          TxRef.modify(weightsRef, (weights) => {
+            const turns = Array.map(eligible, (snapshot): Turn => ({
+              snapshot,
+              weight: Option.getOrElse(HashMap.get(weights, snapshot.id), () => 0) + snapshot.weight
+            }))
+            const order = Array.map(Array.sort(turns, byTurn), ({ snapshot }) => snapshot.id)
+            const total = EffectNumber.sumAll(Array.map(eligible, ({ weight }) => weight))
+            // A backend left out of this call (not eligible now, or not
+            // offered, as when the pool asks about the one backend holding
+            // a write's files) keeps its weight, as NGINX keeps a down
+            // peer's, so a call that offers a few backends resets no other.
+            const left = HashMap.setMany(
+              weights,
+              Array.map(
+                turns,
+                ({ snapshot: { id }, weight }) => [id, id === order[0] ? weight - total : weight] as const
+              )
+            )
+            return [order, left]
+          })
         )
     })
   )
@@ -369,13 +335,14 @@ export const layerPinned = (backendId: BackendId): Layer.Layer<ComfyRouter> =>
   Layer.succeed(
     ComfyRouter,
     ComfyRouter.of({
-      route: (request, candidates) => {
-        const match = Array.findFirst(candidates, (item) => item.id === backendId)
-        if (Option.isNone(match)) {
-          return Effect.fail(new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) }))
-        }
-        return Effect.map(filterEligible(request, [match.value]), () => [backendId] as const)
-      }
+      route: (request, candidates) =>
+        Effect.map(
+          filterEligible(
+            request,
+            Array.filter(candidates, ({ id }) => id === backendId)
+          ),
+          () => [backendId] as const
+        )
     })
   )
 
@@ -437,32 +404,22 @@ const findStartIndex = (points: ReadonlyArray<readonly [number, string]>, hash: 
   return Math.abs(entryA.value[0] - hash) <= Math.abs(entryB.value[0] - hash) ? a : b
 }
 
-const normalizeAffinityKey = (key: string): Option.Option<string> => {
-  const trimmed = String.trim(key)
-  return String.isEmpty(trimmed) ? Option.none() : Option.some(trimmed)
-}
+const normalizeAffinityKey = (key: string): Option.Option<string> =>
+  Option.liftPredicate(String.trim(key), (trimmed) => String.isNonEmpty(trimmed))
 
 // The workflow's own key is made by the `PoolAffinity` of the call, the one
 // the pool makes a template's key by.
 const resolveAffinityKey = (
   request: RoutingRequest,
-  extractKey?: (request: RoutingRequest) => Option.Option<string>
+  extractKey: (request: RoutingRequest) => Option.Option<string> = () => Option.none()
 ): Effect.Effect<Option.Option<string>> => {
-  if (extractKey !== undefined) {
-    const custom = Option.flatMap(extractKey(request), (key) => normalizeAffinityKey(key))
-    if (Option.isSome(custom)) {
-      return Effect.succeed(custom)
-    }
-  }
-  if (request.affinityKey !== undefined) {
-    const explicit = normalizeAffinityKey(request.affinityKey)
-    if (Option.isSome(explicit)) {
-      return Effect.succeed(explicit)
-    }
-  }
-  const workflow = request.workflow
-  return workflow === undefined
-    ? Effect.succeedNone
+  const { affinityKey, workflow } = request
+  const given = Option.orElse(
+    Option.flatMap(extractKey(request), (key) => normalizeAffinityKey(key)),
+    () => Option.flatMap(Option.fromUndefinedOr(affinityKey), (key) => normalizeAffinityKey(key))
+  )
+  return Option.isSome(given) || workflow === undefined
+    ? Effect.succeed(given)
     : Effect.map(Effect.service(PoolAffinity), (config) => extractWorkflowAffinity(config, workflow))
 }
 
@@ -496,34 +453,20 @@ const rankConsistentHash = (
     return [eligible[0].id]
   }
 
-  if (!globalThis.Number.isFinite(maxLoadFactor) || ordered.length <= 1) {
-    return Array.map(ordered, (item) => item.id)
-  }
-
-  // Consistent hashing with bounded loads: spill over when a candidate's load
-  // reaches ceil(maxLoadFactor * (totalLoad + 1) * weight / totalWeight).
-  let totalLoad = 0
-  let totalWeight = 0
-  for (const snapshot of ordered) {
-    totalLoad += loadOf(snapshot)
-    totalWeight += snapshot.weight
-  }
-  const underCap: Array<BackendId> = []
-  const overCap: Array<BackendId> = []
-  for (const snapshot of ordered) {
-    const limit = Math.max(1, Math.ceil((maxLoadFactor * (totalLoad + 1) * snapshot.weight) / totalWeight))
-    if (loadOf(snapshot) < limit) {
-      underCap.push(snapshot.id)
-    } else {
-      overCap.push(snapshot.id)
-    }
-  }
-  const combined = [...underCap, ...overCap]
-  return Array.isReadonlyArrayNonEmpty(combined) ? combined : [ordered[0].id]
+  // Consistent hashing with bounded loads: a backend whose load has reached its
+  // share, `ceil(maxLoadFactor * (totalLoad + 1) * weight / totalWeight)`, comes after the others.
+  const totalLoad = EffectNumber.sumAll(Array.map(ordered, (snapshot) => loadOf(snapshot)))
+  const totalWeight = EffectNumber.sumAll(Array.map(ordered, ({ weight }) => weight))
+  const isFull = (snapshot: BackendSnapshot) =>
+    loadOf(snapshot) >= Math.max(1, Math.ceil((maxLoadFactor * (totalLoad + 1) * snapshot.weight) / totalWeight))
+  return Array.map(
+    Array.sort(
+      ordered,
+      Order.mapInput(EffectBoolean.Order, (snapshot: BackendSnapshot) => isFull(snapshot))
+    ),
+    ({ id }) => id
+  )
 }
-
-const invalidRouterOption = (option: string, input: unknown, expected: string) =>
-  Effect.die(new ComfyConnection.InvalidOption({ option, value: Formatter.format(input), expected }))
 
 /**
  * Consistent-hashing router with bounded loads (`effect/HashRing` +
@@ -549,16 +492,10 @@ export const layerConsistentHash = (options?: ConsistentHashOptions): Layer.Laye
   Layer.effect(
     ComfyRouter,
     Effect.gen(function* () {
-      const baseWeight = options?.baseWeight ?? 128
-      if (!globalThis.Number.isInteger(baseWeight) || baseWeight <= 0) {
-        return yield* invalidRouterOption("baseWeight", baseWeight, "a positive integer")
-      }
+      const baseWeight = yield* CheckOption.positiveInteger("baseWeight", options?.baseWeight ?? 128)
       const maxLoadFactor = options?.maxLoadFactor ?? 1.25
-      if (
-        maxLoadFactor !== globalThis.Number.POSITIVE_INFINITY &&
-        (!globalThis.Number.isFinite(maxLoadFactor) || maxLoadFactor < 1)
-      ) {
-        return yield* invalidRouterOption("maxLoadFactor", maxLoadFactor, "a finite number >= 1 or Infinity")
+      if (!(maxLoadFactor >= 1)) {
+        return yield* CheckOption.invalid("maxLoadFactor", maxLoadFactor, "a finite number >= 1 or Infinity")
       }
       const extractKey = options?.extractKey
       const cacheRef = yield* TxRef.make<Option.Option<CachedRing>>(Option.none())

@@ -85,6 +85,13 @@ export const answers = (body: unknown, status = 200): Route => ({
   answer: (request) => Effect.sync(() => HttpClientResponse.fromWeb(request, Response.json(body, { status })))
 })
 
+/** ComfyUI answers with a file as `body` gives it, whatever it has. */
+export const streams = (body: Stream.Stream<Uint8Array>): Route => ({
+  isCut: false,
+  answer: (request) =>
+    Effect.sync(() => HttpClientResponse.fromWeb(request, new Response(Stream.toReadableStream(body))))
+})
+
 /** The client has a bug that this request meets. */
 export const dies = (defect: unknown): Route => ({ isCut: true, answer: () => Effect.die(defect) })
 
@@ -153,16 +160,19 @@ export const refusedSocket: Socket.WebSocketLike = {
 }
 
 /**
- * The platform's WebSockets. Those open at `deafen` hear nothing more, and
- * nothing reports them closed, as when a NAT forgets them.
+ * The platform's WebSockets, for a test to break. Those open at `deafen` hear
+ * nothing more, and nothing reports them closed, as when a NAT forgets them.
+ * Those open at `cut` close, as when a network fails.
  */
-export const deafenedSockets = Effect.gen(function* () {
+export const breakableSockets = Effect.gen(function* () {
   const webSocket = yield* Socket.WebSocketConstructor
-  const opened = MutableRef.make<ReadonlyArray<MutableRef.MutableRef<boolean>>>([])
+  const opened = MutableRef.make<
+    ReadonlyArray<{ readonly socket: Socket.WebSocketLike; readonly isDeaf: MutableRef.MutableRef<boolean> }>
+  >([])
   const constructor: Socket.WebSocketConstructor["Service"] = (url, options) => {
     const socket = webSocket(url, options)
     const isDeaf = MutableRef.make(false)
-    MutableRef.update(opened, (all) => Array.append(all, isDeaf))
+    MutableRef.update(opened, (all) => Array.append(all, { socket, isDeaf }))
     const heard = new Map<(event: Socket.WebSocketEvent) => void, (event: Socket.WebSocketEvent) => void>()
     return {
       get readyState() {
@@ -187,7 +197,8 @@ export const deafenedSockets = Effect.gen(function* () {
   }
   return {
     constructor,
-    deafen: Effect.sync(() => Array.forEach(MutableRef.get(opened), (isDeaf) => MutableRef.set(isDeaf, true)))
+    deafen: Effect.sync(() => Array.forEach(MutableRef.get(opened), ({ isDeaf }) => MutableRef.set(isDeaf, true))),
+    cut: Effect.sync(() => Array.forEach(MutableRef.get(opened), ({ socket }) => socket.close(4000, "cut")))
   }
 })
 

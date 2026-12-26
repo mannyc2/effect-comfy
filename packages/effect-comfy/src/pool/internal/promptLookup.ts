@@ -12,10 +12,11 @@ import type { CircuitBreaker } from "effect/persistence"
 import type { ComfyRequestError } from "../../ComfyError.ts"
 import type { HistoryEntry, PromptId } from "../../ComfySchema.ts"
 import type { BackendHandle, ComfyBackends } from "../ComfyBackends.ts"
-import { NoAvailableBackend, NoBackendReason } from "../PoolError.ts"
+import type { NoAvailableBackend } from "../PoolError.ts"
 import type { BackendId } from "../PoolSchema.ts"
 import type { PromptDirectory } from "../PromptDirectory.ts"
 import {
+  emptyPool,
   type Found,
   firstScatterFailure,
   nameBackends,
@@ -32,8 +33,6 @@ export interface PromptOnBackend {
   readonly place: "running" | "pending" | "finished"
   readonly history: ReadonlyArray<HistoryEntry>
 }
-
-const emptyPool = () => new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
 
 const placeOn = (handle: BackendHandle, promptId: PromptId) =>
   Effect.gen(function* () {

@@ -137,6 +137,8 @@ layer(Platform)("A host with a limit on calls", (test) => {
       const refused = yield* Effect.flip(queue)
       assert.instanceOf(refused, RpcGuards.RateLimited)
       assert.isAbove(refused.retryAfterMs ?? 0, 0)
+      const elsewhere = yield* Effect.flip(PoolRouting.withBackend(queue, "gpu-9"))
+      assert.instanceOf(elsewhere, RpcGuards.RateLimited, "nor is it told that there is no such backend")
       const asStatus = yield* Effect.flip((yield* host.poolClient())("QueuePrompt", { workflow: render }))
       assert.instanceOf(asStatus, ComfyError.ComfyRequestError)
       assert.strictEqual(asStatus.status, 429)

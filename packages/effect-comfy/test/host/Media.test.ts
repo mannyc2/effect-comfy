@@ -88,7 +88,7 @@ layer(Platform)("A file asked of a host of several ComfyUIs", (test) => {
       const answer = yield* send("GET", `/images/${FakeComfy.outputImage.filename}`, login)
       assert.strictEqual(answer.status, 200)
       assert.isTrue(Bytes.Equivalence(new Uint8Array(yield* answer.arrayBuffer), FakeComfy.imageBytes))
-      assert.deepStrictEqual(yield* pool.failovers, [["GetImage", gpu0, gpu1]])
+      assert.deepStrictEqual(yield* pool.failovers, [["GetImage", gpu0, gpu1, "ComfyUnreachable"]])
     }).pipe(Effect.scoped)
   )
 })

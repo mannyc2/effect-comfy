@@ -160,18 +160,65 @@ export const firstScatterFailure = <E>(
     )
   )
 
-/** Records every output `ImageRef` of `entries` under `backendId` in `directory`. */
+/** Why a pool without backends answers nothing. */
+export const emptyPool = () => new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
+
+// How a call fails that no backend answered, with the `errors` of all that were asked.
+const failWith = <E>(
+  errors: ReadonlyArray<E | CircuitBreaker.CircuitBreakerError>
+): Effect.Effect<never, E | NoAvailableBackend> =>
+  Array.match(errors, {
+    onEmpty: () => Effect.fail(emptyPool()),
+    onNonEmpty: (failed) => Effect.fail(firstScatterFailure(failed))
+  })
+
+/** What a backend that was asked for it has. */
+export interface Found<A> {
+  readonly backendId: BackendId
+  readonly value: A
+}
+
+/** What was found, as the answer of a call, whose span then names the backend that has it. */
+export const answerFrom = <A>({ backendId, value }: Found<A>): Effect.Effect<A> =>
+  Effect.as(nameBackends([backendId]), value)
+
+// Asks `ids`, at most `concurrency` at a time, up to the first answer that is
+// `enough`: gives the answers until then, in the order they came, and the
+// errors. The backends not done by then are interrupted. `ask` gives `None`
+// for one that has left the pool.
+const askUntil = <A, E>(
+  ids: ReadonlyArray<BackendId>,
+  ask: (id: BackendId) => Effect.Effect<Option.Option<A>, E>,
+  enough: (answer: A) => boolean,
+  concurrency = SCATTER_CONCURRENCY
+): Effect.Effect<readonly [answers: ReadonlyArray<A>, errors: ReadonlyArray<E>]> =>
+  Stream.fromIterable(ids).pipe(
+    Stream.mapEffect((id) => Effect.result(ask(id)), { concurrency, unordered: true }),
+    Stream.takeUntil(
+      (attempt) => Result.isSuccess(attempt) && Option.exists(attempt.success, (answer) => enough(answer))
+    ),
+    Stream.runCollect,
+    Effect.map((attempts) => {
+      const [answered, errors] = Array.separate(attempts)
+      return [Array.getSomes(answered), errors]
+    })
+  )
+
+/** Records that `backendId` has every file of `outputs`. */
+export const recordFiles = (
+  directory: DirectoryService,
+  backendId: BackendId,
+  outputs: HistoryEntry["outputs"]
+): Effect.Effect<void> =>
+  Effect.forEach(filesOf(outputs), (ref) => directory.recordArtifact(ref, backendId), { discard: true })
+
+/** Records that `backendId` has every file that the prompts of `entries` made. */
 export const recordOutputs = (
   directory: DirectoryService,
   backendId: BackendId,
-  entries: ReadonlyArray<HistoryEntry>
+  entries: ReadonlyArray<Pick<HistoryEntry, "outputs">>
 ): Effect.Effect<void> =>
-  Effect.forEach(
-    entries,
-    (entry) =>
-      Effect.forEach(filesOf(entry.outputs), (ref) => directory.recordArtifact(ref, backendId), { discard: true }),
-    { discard: true }
-  )
+  Effect.forEach(entries, ({ outputs }) => recordFiles(directory, backendId, outputs), { discard: true })
 
 // The backends that have a file at `ref`: each is asked for its first bytes.
 // One that cannot answer may have one too; it is left out when another does, so
@@ -199,9 +246,7 @@ const askWhoHolds = Effect.fnUntraced(function* (
     }
     return holders
   }
-  return yield* Array.isReadonlyArrayNonEmpty(errors)
-    ? firstScatterFailure(errors)
-    : new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
+  return yield* failWith(errors)
 })
 
 /**
@@ -239,61 +284,28 @@ export const findMaker = Effect.fnUntraced(function* (
 const findHolder = Effect.fnUntraced(function* <A>(
   backends: BackendsService,
   directory: DirectoryService,
-  ref: ImageRequest,
+  { filename, subfolder, type }: ImageRequest,
   probe: (id: BackendId) => Effect.Effect<Option.Option<A>, ProbeError>
-): Effect.fn.Return<{ readonly backendId: BackendId; readonly value: A }, ComfyRequestError | NoAvailableBackend> {
-  const artifact: ImageRef = { filename: ref.filename, subfolder: ref.subfolder, type: ref.type }
-  const cached = yield* Effect.filter(yield* directory.locateArtifact(artifact), (id) => backends.has(id))
-  const cachedErrors: Array<ProbeError> = []
-
-  for (const id of cached) {
-    const attempt = yield* Effect.result(probe(id))
-    if (Result.isSuccess(attempt) && Option.isSome(attempt.success)) {
-      return { backendId: id, value: attempt.success.value }
-    }
-    if (Result.isFailure(attempt)) {
-      cachedErrors.push(attempt.failure)
-    }
+): Effect.fn.Return<Found<A>, ComfyRequestError | NoAvailableBackend> {
+  const file: ImageRef = { filename, subfolder, type }
+  const firstOf = (ids: ReadonlyArray<BackendId>, concurrency?: number) =>
+    askUntil(
+      ids,
+      (backendId) => Effect.map(probe(backendId), (found) => Option.map(found, (value) => ({ backendId, value }))),
+      () => true,
+      concurrency
+    )
+  const known = yield* Effect.filter(yield* directory.locateArtifact(file), (id) => backends.has(id))
+  const [atKnown, knownErrors] = yield* firstOf(known, 1)
+  if (Array.isReadonlyArrayNonEmpty(atKnown)) {
+    return atKnown[0]
   }
-
-  const remaining = Array.filter(yield* backends.ids, (id) => !Array.contains(cached, id))
-
-  // Probes are taken as they finish, up to the first backend that has the
-  // file; the others are interrupted, so at most the probes in flight then
-  // download it.
-  const probes = yield* Stream.fromIterable(remaining).pipe(
-    Stream.mapEffect(
-      (id) => Effect.result(Effect.map(probe(id), (found) => Option.map(found, (value) => ({ id, value })))),
-      {
-        concurrency: SCATTER_CONCURRENCY,
-        unordered: true
-      }
-    ),
-    Stream.takeUntil((attempt) => Result.isSuccess(attempt) && Option.isSome(attempt.success)),
-    Stream.runCollect
-  )
-
-  const [successes, errors] = Array.separate(probes)
-  const hit = Array.findFirst(successes, (item) => item)
-  if (Option.isSome(hit)) {
-    yield* directory.recordArtifact(artifact, hit.value.id)
-    return { backendId: hit.value.id, value: hit.value.value }
+  const [elsewhere, errors] = yield* firstOf(Array.difference(yield* backends.ids, known))
+  if (Array.isReadonlyArrayNonEmpty(elsewhere)) {
+    yield* directory.recordArtifact(file, elsewhere[0].backendId)
+    return elsewhere[0]
   }
-
-  const allErrors = [...cachedErrors, ...errors]
-  // Only surface 404 when NO backend failed with a transport/5xx error or open circuit.
-  const nonNotFoundRequest = Array.findFirst(allErrors, (error) => !isCircuitBreakerError(error) && !isNotFound(error))
-  if (Option.isSome(nonNotFoundRequest)) {
-    return yield* toScatterFailure(nonNotFoundRequest.value)
-  }
-  const circuitFailure = Array.findFirst(allErrors, (error) => isCircuitBreakerError(error))
-  if (Option.isSome(circuitFailure)) {
-    return yield* toScatterFailure(circuitFailure.value)
-  }
-  if (Array.isReadonlyArrayNonEmpty(allErrors)) {
-    return yield* toScatterFailure(allErrors[0])
-  }
-  return yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
+  return yield* failWith([...knownErrors, ...errors])
 })
 
 /** Streams `ref` from `id`, whose circuit guards the read up to its first chunk. */
@@ -325,15 +337,9 @@ export const findImage = (
   directory: DirectoryService,
   ref: ImageRequest,
   breaker: MaybeBreaker
-): Effect.Effect<
-  { readonly backendId: BackendId; readonly bytes: Uint8Array },
-  ComfyRequestError | NoAvailableBackend
-> =>
-  Effect.map(
-    findHolder(backends, directory, ref, (id) =>
-      withCircuitBackend(backends, breaker, id, (handle) => handle.procedures.GetImage(ref))
-    ),
-    ({ backendId, value }) => ({ backendId, bytes: value })
+): Effect.Effect<Found<Uint8Array>, ComfyRequestError | NoAvailableBackend> =>
+  findHolder(backends, directory, ref, (id) =>
+    withCircuitBackend(backends, breaker, id, (handle) => handle.procedures.GetImage(ref))
   )
 
 /**
@@ -375,21 +381,13 @@ const streamUpload = (
         Effect.flatMap(internalsOf(backends).circuitKeyFor(id), (key) =>
           executeWithCircuit(breaker, key, openAndClaim(id))
         ).pipe(Effect.catchTag("UnknownBackend", () => Effect.succeedNone))
-      const { backendId, value } = yield* findHolder(backends, directory, ref, (id) => probe(id))
-      yield* nameBackends([backendId])
-      return value
+      return yield* answerFrom(yield* findHolder(backends, directory, ref, (id) => probe(id)))
     })
   )
 
 // How much a `ModelMetadataNotFound` found, most first: the file without
 // metadata, then the folder without the file.
 const foundRank: Readonly<Record<ModelMetadataNotFound["missing"], number>> = { metadata: 0, file: 1, folder: 2 }
-
-/** What a backend that was asked for it has. */
-export interface Found<A> {
-  readonly backendId: BackendId
-  readonly value: A
-}
 
 /**
  * Asks the backends `ids`, at most `SCATTER_CONCURRENCY` at a time, up to the
@@ -402,27 +400,21 @@ export const search = Effect.fnUntraced(function* <A, Miss>(
   backends: BackendsService,
   breaker: MaybeBreaker,
   ids: ReadonlyArray<BackendId>,
-  ask: (handle: BackendHandle) => Effect.Effect<Result.Result<A, Miss>, ComfyRequestError>
+  ask: (handle: BackendHandle) => Effect.Effect<Result.Result<A, Miss>, ComfyRequestError | NoAvailableBackend>
 ): Effect.fn.Return<Result.Result<Found<A>, ReadonlyArray<Miss>>, ComfyRequestError | NoAvailableBackend> {
-  const probes = yield* Stream.fromIterable(ids).pipe(
-    Stream.mapEffect(
-      (id) =>
-        withCircuitBackend(backends, breaker, id, (handle) =>
-          Effect.map(ask(handle), (answer) => Result.map(answer, (value) => ({ backendId: id, value })))
-        ).pipe(Effect.result),
-      { concurrency: SCATTER_CONCURRENCY, unordered: true }
-    ),
-    Stream.takeUntil(
-      (probe) => Result.isSuccess(probe) && Option.exists(probe.success, (answer) => Result.isSuccess(answer))
-    ),
-    Stream.runCollect
+  const [answers, errors] = yield* askUntil(
+    ids,
+    (id) =>
+      withCircuitBackend(backends, breaker, id, (handle) =>
+        Effect.map(ask(handle), (answer) => Result.map(answer, (value) => ({ backendId: id, value })))
+      ),
+    (answer) => Result.isSuccess(answer)
   )
-  const [answered, errors] = Array.separate(probes)
-  const [found, misses] = Array.separate(Array.getSomes(answered))
+  const [found, misses] = Array.separate(answers)
   if (Array.isReadonlyArrayNonEmpty(found)) {
     return Result.succeed(found[0])
   }
-  return Array.isReadonlyArrayNonEmpty(errors) ? yield* firstScatterFailure(errors) : Result.fail(misses)
+  return Array.isReadonlyArrayNonEmpty(errors) ? yield* failWith(errors) : Result.fail(misses)
 })
 
 // `search` over the whole pool, which fails with the first of the misses by
@@ -430,7 +422,7 @@ export const search = Effect.fnUntraced(function* <A, Miss>(
 const findFirst = Effect.fnUntraced(function* <A, Miss>(
   backends: BackendsService,
   breaker: MaybeBreaker,
-  ask: (handle: BackendHandle) => Effect.Effect<Result.Result<A, Miss>, ComfyRequestError>,
+  ask: (handle: BackendHandle) => Effect.Effect<Result.Result<A, Miss>, ComfyRequestError | NoAvailableBackend>,
   missOrder: Order.Order<Miss>
 ): Effect.fn.Return<Found<A>, Miss | ComfyRequestError | NoAvailableBackend> {
   const found = yield* search(backends, breaker, yield* backends.ids, (handle) => ask(handle))
@@ -438,9 +430,7 @@ const findFirst = Effect.fnUntraced(function* <A, Miss>(
     return found.success
   }
   const misses = found.failure
-  return yield* Array.isReadonlyArrayNonEmpty(misses)
-    ? Effect.fail(Array.min(misses, missOrder))
-    : new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
+  return yield* Effect.fail(Array.isReadonlyArrayNonEmpty(misses) ? Array.min(misses, missOrder) : emptyPool())
 })
 
 /**
@@ -465,7 +455,7 @@ export const findModelMetadata = (
         ),
       Order.mapInput(Number.Order, (error: ModelMetadataNotFound) => foundRank[error.missing])
     ),
-    ({ backendId, value }) => Effect.as(nameBackends([backendId]), value)
+    (found) => answerFrom(found)
   )
 
 // How much a `NodeSlotNotFound` found, most first: the class without the input
@@ -497,7 +487,7 @@ export const findSuggestions = (
         ),
       nearestSlot
     ),
-    ({ backendId, value }) => Effect.as(nameBackends([backendId]), value)
+    (found) => answerFrom(found)
   )
 
 type AssetMiss = AssetNotFound | AssetRefused | AssetsDisabled | ComfyRequestError
@@ -512,6 +502,18 @@ const missRank = (miss: AssetMiss): number =>
     ComfyRequestError: () => 3
   })
 
+/** Takes it for an answer that there is no such asset, however ComfyUI says so. */
+export const orAssetMiss = <A>(
+  asked: Effect.Effect<A, AssetMiss | NoAvailableBackend>
+): Effect.Effect<Result.Result<A, AssetMiss>, ComfyRequestError | NoAvailableBackend> =>
+  asked.pipe(
+    Effect.map((found) => Result.succeed(found)),
+    Effect.catchTag(["AssetNotFound", "AssetRefused", "AssetsDisabled"], (miss) => Effect.succeed(Result.fail(miss))),
+    Effect.catchTag("ComfyRequestError", (error) =>
+      isNotFound(error) ? Effect.succeed(Result.fail(error)) : Effect.fail(error)
+    )
+  )
+
 /**
  * Finds the backend with an asset's record, and the record. Each backend has
  * a database of its own, whatever the pool's storage, so this asks them all;
@@ -521,20 +523,11 @@ export const findAsset = (
   backends: BackendsService,
   id: AssetId,
   breaker: MaybeBreaker
-): Effect.Effect<{ readonly backendId: BackendId; readonly value: Asset }, AssetMiss | NoAvailableBackend> =>
+): Effect.Effect<Found<Asset>, AssetMiss | NoAvailableBackend> =>
   findFirst(
     backends,
     breaker,
-    (handle) =>
-      handle.procedures.GetAsset({ id }).pipe(
-        Effect.map((asset) => Result.succeed(asset)),
-        Effect.catchTag(["AssetNotFound", "AssetRefused", "AssetsDisabled"], (miss) =>
-          Effect.succeed(Result.fail<AssetMiss>(miss))
-        ),
-        Effect.catchTag("ComfyRequestError", (error) =>
-          isNotFound(error) ? Effect.succeed(Result.fail<AssetMiss>(error)) : Effect.fail(error)
-        )
-      ),
+    (handle) => orAssetMiss(handle.procedures.GetAsset({ id })),
     Order.mapInput(Number.Order, (miss: AssetMiss) => missRank(miss))
   )
 
@@ -547,19 +540,14 @@ const askForHash = Effect.fnUntraced(function* (
   breaker: MaybeBreaker,
   enough: (holds: boolean) => boolean
 ): Effect.fn.Return<ReadonlyArray<BackendId>, AssetsDisabled | AssetRefused | ComfyRequestError | NoAvailableBackend> {
-  const probes = yield* Stream.fromIterable(yield* backends.ids).pipe(
-    Stream.mapEffect(
-      (id) =>
-        withCircuitBackend(backends, breaker, id, (handle) =>
-          Effect.map(handle.procedures.HasAssetHash({ hash }), (holds) => ({ id, holds }))
-        ).pipe(Effect.result),
-      { concurrency: SCATTER_CONCURRENCY, unordered: true }
-    ),
-    Stream.takeUntil((probe) => Result.isSuccess(probe) && Option.exists(probe.success, ({ holds }) => enough(holds))),
-    Stream.runCollect
+  const [answers, errors] = yield* askUntil(
+    yield* backends.ids,
+    (id) =>
+      withCircuitBackend(backends, breaker, id, (handle) =>
+        Effect.map(handle.procedures.HasAssetHash({ hash }), (holds) => ({ id, holds }))
+      ),
+    ({ holds }) => enough(holds)
   )
-  const [found, errors] = Array.separate(probes)
-  const answers = Array.getSomes(found)
   const holders = Array.filter(answers, ({ holds }) => holds)
   if (Array.isReadonlyArrayNonEmpty(holders)) {
     return Array.map(holders, ({ id }) => id)
@@ -567,14 +555,9 @@ const askForHash = Effect.fnUntraced(function* (
   // A backend whose Assets API is off holds no asset.
   const unsure = Array.filter(errors, (error) => !isAssetsDisabled(error))
   if (Array.isReadonlyArrayNonEmpty(unsure)) {
-    return yield* firstScatterFailure(unsure)
+    return yield* failWith(unsure)
   }
-  if (Array.isReadonlyArrayNonEmpty(answers)) {
-    return []
-  }
-  return yield* Array.isReadonlyArrayNonEmpty(errors)
-    ? firstScatterFailure(errors)
-    : new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
+  return Array.isReadonlyArrayNonEmpty(answers) ? [] : yield* failWith(errors)
 })
 
 /** Whether a backend of the pool holds the bytes of `hash`, asking up to the first that does. */
@@ -618,9 +601,7 @@ export const locateImage = (
   breaker: MaybeBreaker
 ): Effect.Effect<Uint8Array, ComfyRequestError | UnknownBackend | NoAvailableBackend | BackendRequired> =>
   isOnAnyHolder(ref)
-    ? Effect.flatMap(findImage(backends, directory, ref, breaker), ({ backendId, bytes }) =>
-        Effect.as(nameBackends([backendId]), bytes)
-      )
+    ? Effect.flatMap(findImage(backends, directory, ref, breaker), (found) => answerFrom(found))
     : Effect.flatMap(findMaker(backends, directory, "GetImage", ref, breaker), (id) =>
         withGuardedBackend(backends, breaker, id, (handle) => handle.procedures.GetImage(ref))
       )
@@ -652,12 +633,8 @@ export const askAll = Effect.fnUntraced(function* <A, E>(
   run: (handle: BackendHandle) => Effect.Effect<A, E>,
   breaker: MaybeBreaker
 ): Effect.fn.Return<ReadonlyArray<{ readonly id: BackendId; readonly value: A }>, E | NoAvailableBackend> {
-  const ids = yield* backends.ids
-  if (!Array.isReadonlyArrayNonEmpty(ids)) {
-    return yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
-  }
   const results = yield* Effect.forEach(
-    ids,
+    yield* backends.ids,
     (id) =>
       withCircuitBackend(backends, breaker, id, (handle) => Effect.map(run(handle), (value) => ({ id, value }))).pipe(
         Effect.result
@@ -666,13 +643,7 @@ export const askAll = Effect.fnUntraced(function* <A, E>(
   )
   const [successes, errors] = Array.separate(results)
   const present = Array.getSomes(successes)
-  if (Array.isReadonlyArrayNonEmpty(present)) {
-    return present
-  }
-  if (Array.isReadonlyArrayNonEmpty(errors)) {
-    return yield* Effect.fail(firstScatterFailure(errors))
-  }
-  return yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
+  return Array.isReadonlyArrayNonEmpty(present) ? present : yield* failWith(errors)
 })
 
 /** `askAll` for a call that merges the answers, whose span names the backends that gave one. */

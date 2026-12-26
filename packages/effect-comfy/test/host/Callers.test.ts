@@ -1,32 +1,16 @@
 /** What becomes of a prompt when the one who asked a host of several ComfyUIs for it goes away. */
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, Fiber, MutableRef, Stream } from "effect"
+import { Effect, Fiber, Stream } from "effect"
 import { Socket } from "effect/socket"
 import { ComfyError, ComfySchema } from "../../src/index.ts"
 import { PoolRouting } from "../../src/pool/index.ts"
 import { openPoolHost } from "../hosts.ts"
+import { breakableSockets } from "../network.ts"
 import { gpu1, openPool, Platform } from "../pools.ts"
 import { stoppedOnceStarted, workflow } from "../runs.ts"
 
 const promptId = ComfySchema.PromptId.make("6a1f0f5e-8c4e-4d0a-9d3c-0e7a5b1c2d3e")
 const run = { workflow: workflow("Busy"), promptId }
-
-// A client whose sockets a test closes, as a network that fails does.
-const cuttableClient = Effect.fnUntraced(function* (host: Effect.Success<ReturnType<typeof openPoolHost>>) {
-  const open = yield* Socket.WebSocketConstructor
-  const sockets = MutableRef.make<ReadonlyArray<Socket.WebSocketLike>>([])
-  const comfy = yield* host.typedClient().pipe(
-    Effect.provideService(Socket.WebSocketConstructor, (url, options) => {
-      const socket = open(url, options)
-      MutableRef.update(sockets, (all) => Array.append(all, socket))
-      return socket
-    })
-  )
-  const cut = Effect.sync(() => {
-    Array.forEach(MutableRef.get(sockets), (socket) => socket.close(4000, "cut"))
-  })
-  return { comfy, cut }
-})
 
 layer(Platform)("A run whose caller goes away", (test) => {
   test.effect.each([
@@ -36,12 +20,13 @@ layer(Platform)("A run whose caller goes away", (test) => {
     Effect.gen(function* () {
       const pool = yield* openPool([{}, {}], setup)
       const host = yield* openPoolHost(pool)
-      const { comfy, cut } = yield* cuttableClient(host)
+      const sockets = yield* breakableSockets
+      const comfy = yield* Effect.provideService(host.typedClient(), Socket.WebSocketConstructor, sockets.constructor)
       const following = yield* Effect.forkScoped(
         Effect.exit(Stream.runDrain(comfy("Run", run).pipe(PoolRouting.withBackend("gpu-1"))))
       )
       yield* pool.until(gpu1, ({ queueRunning }) => queueRunning === 1)
-      yield* cut
+      yield* sockets.cut
       yield* Fiber.join(following)
       yield* pool.fakes[1]!.release
       const made = yield* ComfySchema.outputsOf((yield* host.typedClient())("WatchPrompt", { promptId }))

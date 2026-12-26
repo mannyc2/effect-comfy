@@ -11,8 +11,10 @@ import {
   GalleryEntry,
   type JobEntry,
   type JobSortBy,
+  type JobsPage,
   type NodeReplacement,
   type NodeReplacements,
+  type NodeSearchResult,
   type NodeSummary,
   type PromptId,
   type Queue,
@@ -20,6 +22,8 @@ import {
   type TagCount,
   type TagSortBy
 } from "../../ComfySchema.ts"
+import type { Rpc } from "effect/rpc"
+import type * as ComfyRpcs from "../../ComfyRpcs.ts"
 import { byTagUse } from "../../internal/wire.ts"
 import type { ApiWorkflow } from "../../workflow/ApiWorkflow.ts"
 import type { RoutingRequest } from "../ComfyRouter.ts"
@@ -39,47 +43,7 @@ export const isPreQueueFailure = (error: unknown): boolean =>
   Predicate.isTagged(error, "ConversionFailed") ||
   Predicate.isTagged(error, "WorkflowNotFound")
 
-const galleryKey = (entry: GalleryEntry): string =>
-  GalleryEntry.match(entry, {
-    Builtin: ({ name }) => `b\0${name}`,
-    Custom: ({ module, name }) => `c\0${module}\0${name}`
-  })
-
-const byGalleryKey: Order.Order<GalleryEntry> = Order.mapInput(String.Order, (entry) => galleryKey(entry))
-
-export const dedupeGallery = (entries: ReadonlyArray<GalleryEntry>): ReadonlyArray<GalleryEntry> => {
-  let seen = HashMap.empty<string, GalleryEntry>()
-  for (const entry of entries) {
-    const key = galleryKey(entry)
-    if (!HashMap.has(seen, key)) {
-      seen = HashMap.set(seen, key, entry)
-    }
-  }
-  return Array.sort(Array.fromIterable(HashMap.values(seen)), byGalleryKey)
-}
-
-export const byNodeSummaryName: Order.Order<NodeSummary> = Order.mapInput(String.Order, (node) => node.name)
-
-// As ComfyUI sorts: a job that has not both started and ended takes 0, and
-// one with no creation time was created at 0.
-const jobDuration = (job: JobEntry): number =>
-  job.executionStartTime !== undefined && job.executionEndTime !== undefined
-    ? DateTime.toEpochMillis(job.executionEndTime) - DateTime.toEpochMillis(job.executionStartTime)
-    : 0
-
-/** The order `GET /api/jobs` sorts by, with the job id breaking ties across backends. */
-export const orderJobs = (sortBy: JobSortBy | undefined, sortOrder: SortOrder | undefined): Order.Order<JobEntry> => {
-  const asc: Order.Order<JobEntry> = Order.combine(
-    sortBy === "execution_duration"
-      ? Order.mapInput(Order.Number, (job: JobEntry) => jobDuration(job))
-      : Order.mapInput(Order.Number, (job: JobEntry) =>
-          job.createTime === undefined ? 0 : DateTime.toEpochMillis(job.createTime)
-        ),
-    Order.mapInput(String.Order, (job) => job.id)
-  )
-  return sortOrder === "asc" ? asc : Order.flip(asc)
-}
-
+/** `items` without those that have the key of an earlier one. */
 export const dedupeByKey = <A>(items: ReadonlyArray<A>, keyOf: (item: A) => string): ReadonlyArray<A> => {
   let seen = HashSet.empty<string>()
   const out: Array<A> = []
@@ -91,6 +55,80 @@ export const dedupeByKey = <A>(items: ReadonlyArray<A>, keyOf: (item: A) => stri
     }
   }
   return out
+}
+
+const galleryKey = (entry: GalleryEntry): string =>
+  GalleryEntry.match(entry, {
+    Builtin: ({ name }) => `b\0${name}`,
+    Custom: ({ module, name }) => `c\0${module}\0${name}`
+  })
+
+const byGalleryKey: Order.Order<GalleryEntry> = Order.mapInput(String.Order, (entry) => galleryKey(entry))
+
+export const dedupeGallery = (entries: ReadonlyArray<GalleryEntry>): ReadonlyArray<GalleryEntry> =>
+  Array.sort(
+    dedupeByKey(entries, (entry) => galleryKey(entry)),
+    byGalleryKey
+  )
+
+/** Every name any backend has, once and in order. */
+export const mergeNames = <Name extends string>(all: ReadonlyArray<ReadonlyArray<Name>>): ReadonlyArray<Name> =>
+  Array.sort(Array.dedupe(Array.flatten(all)), String.Order)
+
+const byNodeName: Order.Order<NodeSummary> = Order.mapInput(String.Order, (node) => node.name)
+
+/** The node classes found on several backends, each once, from all that each of them found. */
+export const mergeNodeSummaries = (
+  all: ReadonlyArray<NodeSearchResult>,
+  { limit = 50 }: { readonly limit?: number | undefined }
+): NodeSearchResult => {
+  const found = dedupeByKey(
+    Array.flatMap(all, ({ nodes }) => nodes),
+    ({ name }) => name
+  )
+  return { total: found.length, nodes: Array.take(Array.sort(found, byNodeName), limit) }
+}
+
+// As ComfyUI sorts: a job that has not both started and ended takes 0, and
+// one with no creation time was created at 0.
+const jobDuration = (job: JobEntry): number =>
+  job.executionStartTime !== undefined && job.executionEndTime !== undefined
+    ? DateTime.toEpochMillis(job.executionEndTime) - DateTime.toEpochMillis(job.executionStartTime)
+    : 0
+
+// The order `GET /api/jobs` sorts by, with the job id breaking ties across backends.
+const orderJobs = (sortBy: JobSortBy | undefined, sortOrder: SortOrder | undefined): Order.Order<JobEntry> => {
+  const asc: Order.Order<JobEntry> = Order.combine(
+    sortBy === "execution_duration"
+      ? Order.mapInput(Order.Number, (job: JobEntry) => jobDuration(job))
+      : Order.mapInput(Order.Number, (job: JobEntry) =>
+          job.createTime === undefined ? 0 : DateTime.toEpochMillis(job.createTime)
+        ),
+    Order.mapInput(String.Order, (job) => job.id)
+  )
+  return sortOrder === "asc" ? asc : Order.flip(asc)
+}
+
+/** The first page over several backends, from the first page of each. */
+export const mergeJobs = (
+  pages: ReadonlyArray<JobsPage>,
+  { limit, sortBy, sortOrder }: Pick<Rpc.Payload<typeof ComfyRpcs.ListJobs>, "limit" | "sortBy" | "sortOrder">
+): JobsPage => {
+  const known = dedupeByKey(
+    Array.flatMap(pages, (page) => page.jobs),
+    (job) => job.id
+  )
+  const sorted = Array.sort(known, orderJobs(sortBy, sortOrder))
+  const jobs = limit === undefined ? sorted : Array.take(sorted, limit)
+  return {
+    jobs,
+    pagination: {
+      offset: 0,
+      ...(limit === undefined ? {} : { limit }),
+      total: Array.reduce(pages, 0, (sum, { pagination }) => sum + pagination.total),
+      hasMore: jobs.length < sorted.length || Array.some(pages, ({ pagination }) => pagination.hasMore)
+    }
+  }
 }
 
 // What `GET /api/assets` sorts by. ComfyUI's SQLite puts a missing value first.
@@ -185,57 +223,27 @@ export const mergeQueueMap = (map: HashMap.HashMap<BackendId, Queue>): Queue =>
   mergeQueues(Array.map(Array.sort(Array.fromIterable(HashMap.entries(map)), byBackendIdEntry), ([, queue]) => queue))
 
 /**
- * Merges history from multiple backends without starving earlier backends when
- * `maxItems` is set: round-robins from the tail (newest) of each backend and
- * reverses back to oldest-first order.
+ * The histories of several backends, each oldest first, as one: each prompt
+ * once, and with `maxItems` the newest of each backend before the second newest
+ * of any, so that a busy one doesn't take the place of the others.
  */
 export const mergeHistoryFair = <T>(
   perBackend: ReadonlyArray<ReadonlyArray<T>>,
   promptIdOf: (item: T) => PromptId,
   maxItems?: number
 ): ReadonlyArray<T> => {
-  let seen = HashSet.empty<PromptId>()
   if (maxItems === undefined) {
-    const ordered: Array<T> = []
-    for (const entries of perBackend) {
-      for (const entry of entries) {
-        const pid = promptIdOf(entry)
-        if (!HashSet.has(seen, pid)) {
-          seen = HashSet.add(seen, pid)
-          ordered.push(entry)
-        }
-      }
-    }
-    return ordered
+    return dedupeByKey(Array.flatten(perBackend), (entry) => promptIdOf(entry))
   }
-  if (maxItems <= 0) {
-    return []
-  }
-  const buckets = Array.map(perBackend, (entries) => ({ entries, cursor: entries.length - 1 }))
-  const picked: Array<T> = []
-  let progressed = true
-  while (picked.length < maxItems && progressed) {
-    progressed = false
-    for (const bucket of buckets) {
-      while (bucket.cursor >= 0) {
-        const entry = Array.get(bucket.entries, bucket.cursor)
-        bucket.cursor -= 1
-        if (Option.isSome(entry)) {
-          const pid = promptIdOf(entry.value)
-          if (!HashSet.has(seen, pid)) {
-            seen = HashSet.add(seen, pid)
-            picked.push(entry.value)
-            progressed = true
-            break
-          }
-        }
-      }
-      if (picked.length >= maxItems) {
-        break
-      }
-    }
-  }
-  return Array.reverse(picked)
+  const byAge = Array.sort(
+    Array.flatMap(perBackend, (entries) => Array.map(Array.reverse(entries), (entry, age) => ({ entry, age }))),
+    Order.mapInput(Order.Number, ({ age }: { readonly age: number }) => age)
+  )
+  const newest = dedupeByKey(
+    Array.map(byAge, ({ entry }) => entry),
+    (entry) => promptIdOf(entry)
+  )
+  return Array.reverse(Array.take(newest, maxItems))
 }
 
 // `x-comfy-affinity` wins over `derivedAffinity`, a key the pool worked out

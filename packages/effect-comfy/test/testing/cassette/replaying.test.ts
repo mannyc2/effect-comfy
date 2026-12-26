@@ -1,8 +1,9 @@
 /** Which recorded call a replayed one plays, what comes of one that has none, and the cassettes a replay refuses. */
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Effect, Equal, Exit, Formatter, Layer, Result, Schema } from "effect"
+import { Array, Effect, Equal, Formatter, Layer } from "effect"
 import { Cassette } from "../../../src/testing/index.ts"
 import { answered, call, ended, failed, listModels, type Program, replayed, stopped } from "./calls.ts"
+import { defectOf } from "../../defects.ts"
 
 const workflow = { "1": { class_type: "SaveImage", inputs: {} } }
 
@@ -114,7 +115,7 @@ describe("A call dies when the cassette has", () => {
     ]
   ])("%s", ([, calls, asked, died, message]) =>
     Effect.gen(function* () {
-      const defect = Result.getOrUndefined(Exit.findDefect(yield* Effect.exit(replayed(asked, calls))))
+      const defect = yield* defectOf(replayed(asked, calls))
       assert.isTrue(Equal.equals(defect, died), Formatter.format(defect))
       assert.strictEqual(died.message, message)
     })
@@ -122,11 +123,8 @@ describe("A call dies when the cassette has", () => {
 
   it.effect("no answer, as it was discarded", () =>
     Effect.gen(function* () {
-      const exit = yield* Effect.exit(replayed(models("vae"), [listModels("vae", ended())]))
-      assert.deepStrictEqual(
-        Result.map(Exit.findDefect(exit), (defect) => Schema.is(Cassette.InvalidCassette)(defect)),
-        Result.succeed(true)
-      )
+      const defect = yield* defectOf(replayed(models("vae"), [listModels("vae", ended())]))
+      assert.instanceOf(defect, Cassette.InvalidCassette)
     })
   )
 })

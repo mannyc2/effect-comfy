@@ -6,14 +6,16 @@
  */
 import { NodeHttpClient } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Bytes, Context, DateTime, Effect, Formatter, Layer, Option, Stream, String } from "effect"
+import { Array, Bytes, Context, DateTime, Effect, Equal, Formatter, Layer, Option, Queue, Stream, String } from "effect"
 import { RpcSerialization } from "effect/rpc"
-import { ComfyConnection, ComfyError, type ComfyHost, ComfySchema, RpcGuards } from "../src/index.ts"
+import { ComfyConnection, ComfyError, ComfyEvents, type ComfyHost, ComfySchema, RpcGuards } from "../src/index.ts"
 import * as Png from "../src/testing/internal/png.ts"
 import { FakeComfy } from "../src/testing/index.ts"
 import { FakeComfyNode } from "./FakeComfyNode.ts"
 import { bearer, openHost } from "./hosts.ts"
 import * as RawHttp from "./rawHttp.ts"
+import { inBackground } from "./runs.ts"
+import { defectOf } from "./defects.ts"
 
 const saving = (classType: string) => ({
   "3": { class_type: classType, inputs: { seed: 1 } },
@@ -57,6 +59,34 @@ layer(FakeComfyNode, { buildPerTest: true })("A host's procedures", (test) => {
       const { jobs } = yield* comfy("ListJobs", { status: ["failed"] })
       assert.lengthOf(jobs, 1)
       assert.notInclude(Formatter.formatJson([job, jobs]), "File ...")
+    }).pipe(Effect.scoped)
+  )
+
+  test.effect("tell each caller of the prompts of the others, and of the text these make", () =>
+    Effect.gen(function* () {
+      const fake = yield* FakeComfy.Fake
+      const host = yield* openHost()
+      const promptId = yield* ComfySchema.randomPromptId
+      const { ChatOutput, ExecutionStart, ProgressText } = ComfyEvents.ServerEvent.cases
+      const listener = yield* host.client()
+      const heard = yield* inBackground(listener("Events", {}))
+      yield* Queue.take(heard)
+      yield* Stream.runDrain((yield* host.client())("Run", { workflow: saving("KSampler"), promptId }))
+      yield* fake.sendProgressText("9", "Dear Alice,", promptId)
+      const message = { kind: "assistant", text: "Dear Alice, no.", replacements: [] } as const
+      const from = { prompt_id: promptId, node_id: "9", message_id: "m1", media_tags: [] }
+      yield* fake.send("chat.output", { ...message, ...from })
+      const started = ExecutionStart.make({ promptId })
+      const progress = ProgressText.make({ promptId, nodeId: "9", text: "Dear Alice," })
+      const chat = ChatOutput.make({ promptId, nodeId: "9", message: { ...message, messageId: "m1", mediaTags: [] } })
+      const events = yield* Stream.runCollect(
+        Stream.takeUntil(Stream.fromQueue(heard), (event) => ComfyEvents.ServerEvent.guards.ChatOutput(event))
+      )
+      const expected = [started, progress, chat]
+      assert.deepStrictEqual(
+        Array.filter(events, (event) => Array.some(expected, (one) => Equal.equals(one, event))),
+        expected
+      )
     }).pipe(Effect.scoped)
   )
 
@@ -207,10 +237,7 @@ layer(FakeComfyNode)("A host that is built wrong", (test) => {
     ["allowedOrigins", { allowedOrigins: ["studio.example"] }]
   ] satisfies ReadonlyArray<readonly [string, Partial<ComfyHost.Options>]>)("does not start: %s", ([option, options]) =>
     Effect.gen(function* () {
-      const died = yield* openHost(options).pipe(
-        Effect.scoped,
-        Effect.catchDefect((defect) => Effect.succeed(defect))
-      )
+      const died = yield* defectOf(openHost(options))
       assert.instanceOf(died, ComfyConnection.InvalidOption)
       assert.strictEqual(died.option, option)
     })

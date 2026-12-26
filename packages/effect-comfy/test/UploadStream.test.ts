@@ -28,6 +28,7 @@ import { ComfyClient, ComfyConnection, ComfyError, ComfyRpcs, UploadStream } fro
 import { FakeComfy } from "../src/testing/index.ts"
 import { nodeHttpServer } from "./FakeComfyNode.ts"
 import { listen } from "./listen.ts"
+import { defectOf } from "./defects.ts"
 
 // `size` bytes that differ from one place to the next, so pieces out of order show.
 const patterned = (size: number) => new Uint8Array(Array.makeBy(size, (index) => index % 251))
@@ -155,9 +156,9 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("UploadStream", (it) => {
   it.effect("buffered dies with InvalidOption for a maxBytes that is no number of bytes", () =>
     Effect.gen(function* () {
       for (const maxBytes of [Number.NaN, -1, 1.5, Number.POSITIVE_INFINITY]) {
-        const exit = yield* Effect.exit(UploadStream.buffered({ image: Stream.empty, filename: "a.png", maxBytes }))
-        const defect = Result.getOrUndefined(Exit.findDefect(exit))
-        assert.isTrue(Schema.is(ComfyConnection.InvalidOption)(defect) && defect.option === "maxBytes")
+        const defect = yield* defectOf(UploadStream.buffered({ image: Stream.empty, filename: "a.png", maxBytes }))
+        assert.instanceOf(defect, ComfyConnection.InvalidOption)
+        assert.strictEqual(defect.option, "maxBytes")
       }
     })
   )
