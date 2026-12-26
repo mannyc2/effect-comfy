@@ -293,7 +293,7 @@ export const makeHandlers = (
   const askEach = <A, B, E>(
     ask: (handle: BackendHandle) => Effect.Effect<A, E>,
     merge: (answers: ReadonlyArray<A>) => B
-  ): Effect.Effect<B, E | NoAvailableBackend> =>
+  ): Effect.Effect<B, E | ComfyRequestError | NoAvailableBackend> =>
     Effect.map(
       fanOutRead(backends, (handle) => ask(handle), breaker),
       (answers) => merge(Array.map(answers, ({ value }) => value))
