@@ -4,6 +4,10 @@ import type * as ApiWorkflow from "../../workflow/ApiWorkflow.ts"
 
 export const decodeObject = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))
 
+/** The nodes of what a request sent as its workflow: none when that is no object. */
+export const workflowOf = (prompt: unknown): ApiWorkflow.ApiWorkflow =>
+  Option.getOrElse(decodeObject(prompt), () => ({}))
+
 const decodeClassType = Schema.decodeUnknownOption(Schema.Struct({ class_type: Schema.String }))
 
 const decodeInputs = Schema.decodeUnknownOption(Schema.Struct({ inputs: Schema.Record(Schema.String, Schema.Unknown) }))

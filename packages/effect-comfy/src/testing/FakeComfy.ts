@@ -37,16 +37,24 @@
  *
  * What a prompt does is what `Options.onPrompt` decides (an `Outcome`), as
  * `layerWith` and `layerClientWith` take it. Left to the fake, as `layer` and
- * `layerClient` leave it, it depends on the class types in its workflow:
+ * `layerClient` leave it, the nodes its outputs need run, each after those it
+ * reads; a sampler (`KSampler`, `SamplerCustom` and those named like them)
+ * takes two steps, with a preview at the second; and each output node that
+ * takes an image gives `outputImage`, the same one at every node, whatever its
+ * `filename_prefix`. A workflow with no output node, which ComfyUI refuses,
+ * runs whole and gives the image at a node `"9"`. For files named as ComfyUI
+ * names them, and a workflow checked as ComfyUI checks it, take
+ * `DryRun.layer`. These class types change what the prompt does:
  *
- * - `Fails`: a node raises (`execution_error`).
- * - `Interrupted`: the prompt is interrupted (`execution_interrupted`).
+ * - `Fails`: that node raises, as one out of memory (`execution_error`).
+ * - `Interrupted`: the prompt is interrupted at that node, after its first
+ *   step (`execution_interrupted`).
  * - `Waits`: the prompt, and those due to run after it, stay queued until the
  *   test calls `release`, or until the prompt is deleted from the queue. One
  *   due to run before it, such as a `front` one, still runs.
- * - `Busy`: the prompt starts, then runs until the test calls `release`
- *   (and succeeds) or ComfyUI is asked to interrupt it, at any time after it
- *   started.
+ * - `Busy`: that node takes its first step, then works until the test calls
+ *   `release` (and the prompt goes on) or ComfyUI is asked to interrupt the
+ *   prompt, at any time after it started.
  * - `BadNode`: `POST /prompt` rejects the workflow with a 400. Of the rest
  *   of the workflow the fake checks only the files its loaders name
  *   (below); of the rest of the body, it checks what ComfyUI does before it
@@ -59,7 +67,6 @@
  *   names none. Sent again, the request goes through.
  * - `DropsReply`: that connection queues the prompt, then loses the reply,
  *   every time.
- * - anything else: the prompt succeeds.
  *
  * Only a node's `class_type` counts: the same words in an input, a title or a
  * file name change nothing.

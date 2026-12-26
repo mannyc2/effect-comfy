@@ -1,5 +1,5 @@
 /** ComfyUI's queue and its history: what queues, stops and forgets a prompt. */
-import { Array, Effect, HashSet, Layer, Option, Predicate, Record, Ref, Schema, SubscriptionRef } from "effect"
+import { Array, Effect, Layer, Option, Predicate, Record, Ref, Schema, SubscriptionRef } from "effect"
 import { HttpRouter, HttpServerRequest } from "effect/http"
 import * as ComfySchema from "../../ComfySchema.ts"
 import * as Wire from "../../internal/wire.ts"
@@ -11,11 +11,12 @@ import { nodeReplacements } from "./fixtures.ts"
 import { statusFrame } from "./frames.ts"
 import { gotPrompt, writeLog } from "./log.ts"
 import { nodeClasses } from "./nodeClasses.ts"
-import { decodeObject } from "./nodes.ts"
+import { definitionGivesImage } from "./imageOutputs.ts"
+import { classTypeOf, decodeObject, workflowOf } from "./nodes.ts"
 import { Outcome } from "./outcome.ts"
 import { PromptBody, decodeWorkflow, isJobId, promptExtraData, refused, workflowMetadata } from "./promptBody.ts"
 import { recordPost } from "./recordPost.ts"
-import { type Scenario, picks, scenarios } from "./scenarios.ts"
+import { picks } from "./scenarios.ts"
 import { sendTo } from "./sockets.ts"
 import { FakeState, type History, type HistoryRecord, type Job, queueItem, remainingIn } from "./state.ts"
 
@@ -157,8 +158,7 @@ export const PromptRoutes = Layer.mergeAll(
         )
       }
       const played = Outcome.guards.Default(outcome) ? Option.none() : Option.some(outcome)
-      const picked = Option.isNone(played) ? scenarios(body.prompt) : HashSet.empty<Scenario>()
-      if (picks(picked, "BadNode")) {
+      if (Option.isNone(played) && picks(body.prompt, "BadNode")) {
         return json(
           {
             error: {
@@ -192,16 +192,21 @@ export const PromptRoutes = Layer.mergeAll(
           400
         )
       }
+      const prompt = Option.getOrElse(workflow, () => body.prompt)
+      const outputsToExecute = Option.match(files, { onNone: () => [], onSome: (each) => each.good })
       const job: Job = {
         number: number.value,
         promptId,
         clientId: body.client_id,
-        prompt: Option.getOrElse(workflow, () => body.prompt),
-        scenarios: picked,
+        prompt,
         played,
         workflow: Option.getOrElse(workflowMetadata(body), () => ({})),
         extraData,
-        outputsToExecute: Option.match(files, { onNone: () => [], onSome: (each) => each.good }),
+        outputsToExecute,
+        imageOutputs: Array.filter(outputsToExecute, (node) => {
+          const classType = classTypeOf(workflowOf(prompt), node)
+          return Option.exists(Record.get(classes, classType), (each) => definitionGivesImage(classType, each))
+        }),
         failedOutputs: Option.match(files, { onNone: () => [], onSome: (each) => each.failed }),
         createTime
       }

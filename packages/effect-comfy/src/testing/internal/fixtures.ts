@@ -35,7 +35,8 @@ export const imageBytes = new Uint8Array([
 ])
 
 /**
- * The image every prompt that succeeds outputs.
+ * The image that a prompt left to the fake gives at each output node that
+ * takes one, and which the output folder holds from the start.
  *
  * @since 0.0.0
  * @category fixtures

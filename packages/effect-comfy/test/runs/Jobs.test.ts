@@ -78,7 +78,7 @@ layer(Env, { buildPerTest: true })("ListJobs", (it) => {
         })),
         [
           { status: "pending", workflowId: undefined, outputs: [0, 0], preview: undefined, error: undefined },
-          { status: "failed", workflowId: undefined, outputs: [0, 0], preview: undefined, error: "KSampler" },
+          { status: "failed", workflowId: undefined, outputs: [0, 0], preview: undefined, error: "Fails" },
           {
             status: "completed",
             workflowId: "editor-1",

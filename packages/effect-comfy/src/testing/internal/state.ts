@@ -9,7 +9,6 @@ import { type Options, type Post } from "./fake.ts"
 import { imageBytes, modelFolders, outputImage, savedWorkflows, serverFeatures } from "./fixtures.ts"
 import { inputFolder, outputFolder, pathOf, refPath } from "./folders.ts"
 import { type Played } from "./outcome.ts"
-import { type Scenario } from "./scenarios.ts"
 
 export interface Job {
   /** ComfyUI's, which orders the queue: a float, which a client may choose. */
@@ -17,12 +16,7 @@ export interface Job {
   readonly promptId: string
   readonly clientId: string | undefined
   readonly prompt: unknown
-  /**
-   * The scenarios the prompt's nodes pick, which say what a `Default` prompt
-   * does. A prompt that `onPrompt` gave another outcome picks none.
-   */
-  readonly scenarios: HashSet.HashSet<Scenario>
-  /** What `onPrompt` said the prompt does as it runs, unless that was `Default`. */
+  /** What `onPrompt` said the prompt does as it runs, unless it left that to the fake (`Default`). */
   readonly played: Option.Option<Played>
   /** What ComfyUI adds to the data of each of the prompt's messages. */
   readonly workflow: Readonly<Record<string, unknown>>
@@ -30,6 +24,8 @@ export interface Job {
   readonly extraData: Readonly<Record<string, unknown>>
   /** The output nodes ComfyUI runs: none when the fake queued a prompt that has none. */
   readonly outputsToExecute: ReadonlyArray<string>
+  /** Those of them that give an image when the prompt is left to the fake. */
+  readonly imageOutputs: ReadonlyArray<string>
   /** The output nodes it does not run, since they failed its check. */
   readonly failedOutputs: ReadonlyArray<string>
   readonly createTime: number

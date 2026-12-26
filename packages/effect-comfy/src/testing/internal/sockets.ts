@@ -21,6 +21,12 @@ export const sendTo = Effect.fnUntraced(function* (
   )
 })
 
+/** Tells every client how many prompts are left. */
+export const broadcastStatus = (state: State) =>
+  Effect.flatMap(SubscriptionRef.get(state.prompts), (prompts) =>
+    sendTo(state, undefined, statusFrame(remainingIn(prompts)))
+  )
+
 // Sends a newly upgraded socket its initial `status` and, when a prompt of
 // its client is running a node, the reconnect `executing` frame.
 const greet = Effect.fnUntraced(function* (state: State, writer: Socket.Writer, clientId: string) {

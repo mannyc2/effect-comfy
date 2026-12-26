@@ -43,6 +43,7 @@ import * as NodeSpec from "../workflow/NodeSpec.ts"
 import * as Cassette from "./Cassette.ts"
 import * as FakeComfy from "./FakeComfy.ts"
 import * as FileLoaders from "./internal/fileLoaders.ts"
+import { givesImage } from "./internal/imageOutputs.ts"
 import * as ValidatePrompt from "./internal/validatePrompt.ts"
 
 /**
@@ -161,14 +162,9 @@ interface ImageOutput {
   readonly saves: boolean
 }
 
-// The output nodes that give images: those that take an image.
 const imageOutputs = (specs: Readonly<Record<string, NodeSpec.NodeSpec>>): Readonly<Record<string, ImageOutput>> =>
   Record.filterMap(specs, (spec) =>
-    spec.outputNode &&
-    Array.some(
-      spec.inputs,
-      (slot) => NodeSpec.InputSpec.guards.Link(slot.spec) && Array.contains(slot.spec.types, "IMAGE")
-    )
+    givesImage(spec)
       ? Result.succeed({ saves: Array.some(spec.inputs, (slot) => slot.name === "filename_prefix") })
       : Result.failVoid
   )

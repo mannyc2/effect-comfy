@@ -91,7 +91,7 @@ export interface UploadOptions {
  *       const workflow = { ...Samples.upscale, "1": { class_type: "LoadImage", inputs: { image: ComfySchema.filePath(ref) } } }
  *       return ComfySchema.outputsOf(comfy("Run", { workflow }))
  *     })
- *     return ComfySchema.imagesOf(yield* uploads.retryStale(run))
+ *     return ComfySchema.imagesOf(yield* uploads.retryStale(run), { nodeId: "3" })
  *   })
  *
  * const program = Effect.gen(function* () {

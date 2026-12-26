@@ -19,7 +19,6 @@ layer(Env, { buildPerTest: true })("A run", (it) => {
       assert.deepStrictEqual(names(events), [
         "Queued 0",
         "Started",
-        "Cached",
         "ProgressState 1",
         "Executing 3",
         "ProgressState 1",
@@ -74,7 +73,7 @@ layer(Env, { buildPerTest: true })("A run", (it) => {
       const { classType, exceptionType, message, nodeId } = failed
       assert.deepStrictEqual(
         { classType, exceptionType, message, nodeId },
-        { classType: "KSampler", exceptionType: "torch.OutOfMemoryError", message: "CUDA out of memory", nodeId: "3" }
+        { classType: "Fails", exceptionType: "torch.OutOfMemoryError", message: "CUDA out of memory", nodeId: "3" }
       )
       assert.isTrue(ComfyError.isOutOfMemory(failed))
       const entries = Array.filter(yield* comfy("GetHistory", { promptId }), (entry) => guards.Failed(entry))

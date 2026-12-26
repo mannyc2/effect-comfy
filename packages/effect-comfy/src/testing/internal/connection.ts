@@ -19,7 +19,7 @@ import type * as AssetRoutes from "./assetRoutes.ts"
 import * as MemorySocket from "./memorySocket.ts"
 import { type Fake } from "./fake.ts"
 import { Routes } from "./routes.ts"
-import { type Scenario, picks, scenarios } from "./scenarios.ts"
+import { type Scenario, picks } from "./scenarios.ts"
 import { clientIdOf, serveSocket } from "./sockets.ts"
 import { type FakeState } from "./state.ts"
 
@@ -51,19 +51,16 @@ const losing = Effect.fnUntraced(function* (client: HttpClient.HttpClient) {
       const body = request.body
       const text = body instanceof HttpBody.Uint8Array ? new TextDecoder().decode(body.body) : ""
       const queued = queuesPrompt(request) ? decodePromptRequest(text) : Option.none()
-      const picked = Option.match(queued, {
-        onNone: () => HashSet.empty<Scenario>(),
-        onSome: (prompt) => scenarios(prompt.prompt)
-      })
+      const loses = (scenario: Scenario) => Option.exists(queued, ({ prompt }) => picks(prompt, scenario))
       const transportError = new HttpClientError.HttpClientError({
         reason: new HttpClientError.TransportError({ request, description: "connection reset" })
       })
       const key = Option.match(queued, { onNone: () => text, onSome: (prompt) => prompt.prompt_id ?? text })
-      if (picks(picked, "DropsRequest") && (yield* dropsFirstTime(key))) {
+      if (loses("DropsRequest") && (yield* dropsFirstTime(key))) {
         return yield* transportError
       }
       const response = yield* client.execute(request)
-      if (picks(picked, "DropsReply")) {
+      if (loses("DropsReply")) {
         return yield* transportError
       }
       return response

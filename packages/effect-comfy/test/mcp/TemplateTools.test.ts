@@ -387,7 +387,7 @@ describe("what a call answers", () => {
           ]
         }
       ],
-      ["a run that failed", { ...pick({ subject: "x" }), "10": node("Fails") }, {}, { _tag: "RunFailed", nodeId: "3" }]
+      ["a run that failed", { ...pick({ subject: "x" }), "10": node("Fails") }, {}, { _tag: "RunFailed", nodeId: "10" }]
     ])("with the whole error for %s", ([_what, workflow, given, error]) =>
       Effect.gen(function* () {
         const result = yield* (yield* serving(workflow)).callTool({ name: "run", arguments: given })

@@ -30,7 +30,7 @@ layer(Env, { buildPerTest: true })("06-watch-the-queue", (it) => {
       yield* fake.release
       yield* Fiber.join(watching)
       const seen = yield* Queue.takeAll(lines)
-      assert.includeMembers(seen, ["  started", "  running node 3", "  done"])
+      assert.includeMembers(seen, ["  started", "  running node 1", "  done"])
     }).pipe(Effect.scoped)
   )
 
