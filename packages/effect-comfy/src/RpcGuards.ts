@@ -10,9 +10,9 @@
  *   calls `ComfyRpcs` without it: it serves the program that holds the
  *   connection, which needs no token.
  * - `RateLimit` enforces bounded per-key / per-procedure request rates backed
- *   by `effect/persistence/RateLimiter`, failing with `RateLimited`. Both
- *   `ComfyHost` and `MultiHost` accept an optional `RateLimit` layer from
- *   context and default to `layerRateLimitDisabled` when none is provided.
+ *   by `effect/persistence/RateLimiter`, failing with `RateLimited`. It is the
+ *   `rateLimit` option of `ComfyHost` and `MultiHost`; `layerRateLimit` is for
+ *   procedures of your own.
  * - `HideDefects` keeps defect messages off the wire: it logs a defect with
  *   its full cause on the server and sends the caller "Internal error". Effect
  *   RPC otherwise encodes a defect's name and message for the client, and a
@@ -27,7 +27,7 @@
  *
  * @since 0.0.0
  */
-import { Cause, Duration, Effect, HashSet, Layer, Option, type Redacted, Schema, String } from "effect"
+import { Cause, Context, Duration, Effect, HashSet, Layer, Option, type Redacted, Schema, String } from "effect"
 import { Digest } from "effect/crypto"
 import type { Headers } from "effect/http"
 import { RateLimiter } from "effect/persistence"
@@ -99,7 +99,7 @@ export const layerBearerToken = (
   ).pipe(Layer.provide(Digest.layerWebCrypto))
 
 /**
- * Options for `RpcGuards.layerRateLimit`.
+ * Options for `RpcGuards.layerRateLimit`, and for the `rateLimit` of a host.
  *
  * @since 0.0.3
  * @category models
@@ -136,9 +136,25 @@ export class RateLimit extends RpcMiddleware.Service<RateLimit>()("effect-comfy/
   error: RateLimited
 }) {}
 
+// The program's limiter, or one with the program's store. Without either, one
+// that counts for itself: the layers of `RateLimiter` are shared in a program, and
+// with the default key two limits in one store count each other's calls.
+const currentLimiter = Effect.gen(function* () {
+  const limiter = yield* Effect.serviceOption(RateLimiter.RateLimiter)
+  if (Option.isSome(limiter)) {
+    return limiter.value
+  }
+  const given = yield* Effect.serviceOption(RateLimiter.RateLimiterStore)
+  const store = Option.isSome(given)
+    ? given.value
+    : Context.get(yield* Layer.build(Layer.fresh(RateLimiter.layerStoreMemory)), RateLimiter.RateLimiterStore)
+  return yield* Effect.provideService(RateLimiter.make, RateLimiter.RateLimiterStore, store)
+})
+
 /**
- * Pass-through `RateLimit` middleware performing no throttling (used by default
- * when a host has no `RateLimit` layer provided in context).
+ * Pass-through `RateLimit` middleware performing no throttling, as a host has
+ * without `rateLimit`. Provided around such a host, it says that no limit is
+ * meant, whatever `RateLimit` is around both.
  *
  * @since 0.0.3
  * @category layers
@@ -150,7 +166,8 @@ export const layerRateLimitDisabled: Layer.Layer<RateLimit> = Layer.succeed(Rate
  *
  * Uses an outer `RateLimiter.RateLimiter` from context when provided, else an
  * outer `RateLimiter.RateLimiterStore` (for example Redis-backed across host
- * replicas), else an in-memory store.
+ * replicas), else an in-memory store of its own. Limits that share a store
+ * count together where their keys are equal, as the default ones are.
  *
  * Dies with `ComfyConnection.InvalidOption` when `limit` is not a positive
  * integer or `window` is not a positive finite duration.
@@ -159,70 +176,53 @@ export const layerRateLimitDisabled: Layer.Layer<RateLimit> = Layer.succeed(Rate
  * @category layers
  */
 export const layerRateLimit = (options: RateLimitOptions): Layer.Layer<RateLimit> =>
-  Layer.unwrap(
+  Layer.effect(
+    RateLimit,
     Effect.gen(function* () {
       const limit = yield* CheckOption.positiveInteger("limit", options.limit)
       const window = yield* CheckOption.positiveDuration("window", options.window)
       const procedureSet =
         options.procedures === undefined ? Option.none() : Option.some(HashSet.fromIterable(options.procedures))
 
-      const existingLimiter = yield* Effect.serviceOption(RateLimiter.RateLimiter)
-      const existingStore = yield* Effect.serviceOption(RateLimiter.RateLimiterStore)
-      const limiterLayer = Option.match(existingLimiter, {
-        onSome: (limiter) => Layer.succeed(RateLimiter.RateLimiter, limiter),
-        onNone: () =>
-          RateLimiter.layer.pipe(
-            Layer.provide(
-              Option.match(existingStore, {
-                onSome: (store) => Layer.succeed(RateLimiter.RateLimiterStore, store),
-                onNone: () => RateLimiter.layerStoreMemory
-              })
-            )
+      const limiter = yield* currentLimiter
+
+      return RateLimit.of((effect, { headers, rpc }) => {
+        const procedure = String.replace(rpc.key, "effect/rpc/Rpc/", "")
+        if (Option.isSome(procedureSet) && !HashSet.has(procedureSet.value, procedure)) {
+          return effect
+        }
+        const key = options.key === undefined ? "host" : options.key({ procedure, headers })
+        if (key === undefined) {
+          return effect
+        }
+        return limiter
+          .consume({
+            key,
+            limit,
+            window,
+            algorithm: options.algorithm ?? "token-bucket",
+            onExceeded: "fail"
+          })
+          .pipe(
+            Effect.asVoid,
+            Effect.catchReasons("RateLimiterError", {
+              RateLimitExceeded: (reason) => {
+                const rawMs = Duration.toMillis(reason.retryAfter)
+                const retryAfterMs = globalThis.Number.isFinite(rawMs) ? Math.max(0, Math.ceil(rawMs)) : undefined
+                return Effect.fail(
+                  new RateLimited({
+                    message: "Rate limit exceeded",
+                    ...(retryAfterMs === undefined ? {} : { retryAfterMs })
+                  })
+                )
+              },
+              // Fail open on transient store errors after logging so an
+              // outage in the rate-limit store does not blackhole GPUs.
+              RateLimitStoreError: (_reason, error) => Effect.logWarning("RateLimiter store error", error)
+            }),
+            Effect.andThen(effect)
           )
       })
-
-      return Layer.effect(
-        RateLimit,
-        Effect.map(RateLimiter.RateLimiter, (limiter) =>
-          RateLimit.of((effect, { headers, rpc }) => {
-            const procedure = String.replace(rpc.key, "effect/rpc/Rpc/", "")
-            if (Option.isSome(procedureSet) && !HashSet.has(procedureSet.value, procedure)) {
-              return effect
-            }
-            const key = options.key === undefined ? "host" : options.key({ procedure, headers })
-            if (key === undefined) {
-              return effect
-            }
-            return limiter
-              .consume({
-                key,
-                limit,
-                window,
-                algorithm: options.algorithm ?? "token-bucket",
-                onExceeded: "fail"
-              })
-              .pipe(
-                Effect.asVoid,
-                Effect.catchReasons("RateLimiterError", {
-                  RateLimitExceeded: (reason) => {
-                    const rawMs = Duration.toMillis(reason.retryAfter)
-                    const retryAfterMs = globalThis.Number.isFinite(rawMs) ? Math.max(0, Math.ceil(rawMs)) : undefined
-                    return Effect.fail(
-                      new RateLimited({
-                        message: "Rate limit exceeded",
-                        ...(retryAfterMs === undefined ? {} : { retryAfterMs })
-                      })
-                    )
-                  },
-                  // Fail open on transient store errors after logging so an
-                  // outage in the rate-limit store does not blackhole GPUs.
-                  RateLimitStoreError: (_reason, error) => Effect.logWarning("RateLimiter store error", error)
-                }),
-                Effect.andThen(effect)
-              )
-          })
-        )
-      ).pipe(Layer.provide(limiterLayer))
     })
   )
 

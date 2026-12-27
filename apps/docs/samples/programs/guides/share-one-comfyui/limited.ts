@@ -10,20 +10,26 @@ import {
 } from "@effect/platform-node"
 import { Config, Effect, Layer, Option } from "effect"
 import { FetchHttpClient, Headers, HttpRouter } from "effect/http"
-import { ComfyConnection, ComfyHost, RpcGuards } from "effect-comfy"
+import { ComfyConnection, ComfyHost } from "effect-comfy"
 
 const Host = Layer.unwrap(
   Effect.map(Config.Redacted("COMFY_HOST_TOKEN"), (token) =>
-    ComfyHost.layer({ token, healthEndpoints: true })
+    ComfyHost.layer({
+      token,
+      healthEndpoints: true,
+      rateLimit: {
+        limit: 2,
+        window: "1 minute",
+        procedures: ["Run", "RunTemplate", "QueuePrompt"],
+        key: ({ headers }) =>
+          Option.getOrElse(
+            Headers.get(headers, "x-user"),
+            () => "someone"
+          )
+      }
+    })
   )
 )
-const Limit = RpcGuards.layerRateLimit({
-  limit: 2,
-  window: "1 minute",
-  procedures: ["Run", "RunTemplate", "QueuePrompt"],
-  key: ({ headers }) =>
-    Option.getOrElse(Headers.get(headers, "x-user"), () => "someone")
-})
 const Connection = ComfyConnection.layer({
   baseUrl: new URL("http://127.0.0.1:8188")
 })
@@ -33,7 +39,7 @@ const Server = NodeHttpServer.layer(createServer, {
 })
 
 HttpRouter.serve(Host).pipe(
-  Layer.provide([Limit, Connection, Server]),
+  Layer.provide([Connection, Server]),
   Layer.provide([
     FetchHttpClient.layer,
     NodeSocket.layerWebSocketConstructor

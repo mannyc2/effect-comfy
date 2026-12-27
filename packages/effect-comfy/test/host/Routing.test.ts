@@ -125,11 +125,10 @@ layer(Platform)("A host with a limit on calls", (test) => {
   test.effect.each(protocols)("refuses those above it, over %s, and says when to try again", (protocol) =>
     Effect.gen(function* () {
       const pool = yield* openPool([{}])
-      const host = yield* openPoolHost(
-        pool,
-        { protocol },
-        { limit: { limit: 2, window: "1 minute", procedures: ["QueuePrompt"] } }
-      )
+      const host = yield* openPoolHost(pool, {
+        protocol,
+        rateLimit: { limit: 2, window: "1 minute", procedures: ["QueuePrompt"] }
+      })
       const comfy = yield* host.poolClient()
       const queue = comfy("QueuePrompt", { workflow: render })
       yield* queue
@@ -147,6 +146,8 @@ layer(Platform)("A host with a limit on calls", (test) => {
       assert.deepStrictEqual(elsewhere, tooMany, "nor is it told that there is no such backend")
       const toComfy = yield* Effect.flip((yield* host.client())("QueuePrompt", { workflow: render }))
       assert.deepStrictEqual(toComfy, tooMany)
+      const pinned = yield* host.poolClient(undefined, rpcOf(gpu0))
+      assert.deepStrictEqual(yield* Effect.flip(pinned("QueuePrompt", { workflow: render })), tooMany)
       // Only the procedures it lists are counted.
       yield* comfy("GetSystemStats")
       assert.deepStrictEqual(yield* queuedOn(pool), [2])

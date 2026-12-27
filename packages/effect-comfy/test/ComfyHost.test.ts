@@ -8,7 +8,7 @@ import { NodeHttpClient } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import { Array, Bytes, Context, DateTime, Effect, Equal, Formatter, Layer, Option, Queue, Stream, String } from "effect"
 import { RpcSerialization } from "effect/rpc"
-import { ComfyConnection, ComfyError, ComfyEvents, type ComfyHost, ComfySchema, RpcGuards } from "../src/index.ts"
+import { ComfyConnection, ComfyError, ComfyEvents, type ComfyHost, ComfySchema } from "../src/index.ts"
 import * as Png from "../src/testing/internal/png.ts"
 import { FakeComfy } from "../src/testing/index.ts"
 import { FakeComfyNode } from "./FakeComfyNode.ts"
@@ -131,10 +131,8 @@ layer(FakeComfyNode, { buildPerTest: true })("A host's procedures", (test) => {
 
   test.effect("over their rate limit say how long to wait", () =>
     Effect.gen(function* () {
-      const limit = yield* Layer.build(
-        RpcGuards.layerRateLimit({ limit: 1, window: "1 minute", procedures: ["GetSystemStats"] })
-      )
-      const comfy = yield* (yield* openHost().pipe(Effect.provide(limit))).client()
+      const rateLimit = { limit: 1, window: "1 minute", procedures: ["GetSystemStats"] } as const
+      const comfy = yield* (yield* openHost({ rateLimit })).client()
       yield* comfy("GetSystemStats")
       const limited = yield* Effect.flip(comfy("GetSystemStats"))
       assert.isTrue(ComfyError.isTransient(limited))

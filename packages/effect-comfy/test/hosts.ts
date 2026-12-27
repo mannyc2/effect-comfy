@@ -5,7 +5,7 @@
 import { Context, Effect, Layer, Redacted, String } from "effect"
 import { Cookies, type Headers, HttpClient, HttpClientRequest, HttpRouter } from "effect/http"
 import type { Socket } from "effect/socket"
-import { ComfyClient, ComfyConnection, ComfyHost, RpcGuards } from "../src/index.ts"
+import { ComfyClient, ComfyConnection, ComfyHost } from "../src/index.ts"
 import { ClusterControl, MultiHost } from "../src/host/index.ts"
 import { type ComfyBackends, ComfyPool, type PoolSchema } from "../src/pool/index.ts"
 import { FakeComfy } from "../src/testing/index.ts"
@@ -119,20 +119,17 @@ export const rpcOf = (id: PoolSchema.BackendId) => `/backends/${id}/rpc`
 
 /**
  * A host of the pool that `openPool` opened, with `FakeComfy.token` unless
- * `options` have another, the app's own `pages` beside it, and `limit` as its
- * limit on calls.
+ * `options` have another, and the app's own `pages` beside it.
  */
 export const openPoolHost = (
   { context }: Pick<Effect.Success<ReturnType<typeof openPool>>, "context">,
   options: Partial<MultiHost.Options> = {},
   around: {
-    readonly limit?: RpcGuards.RateLimitOptions
     readonly pages?: Pages<ComfyBackends.ComfyBackends>
   } = {}
 ) =>
   serve(
     Layer.merge(MultiHost.layer({ token: FakeComfy.token, ...options }), around.pages ?? Layer.empty).pipe(
-      Layer.provide(around.limit === undefined ? Layer.empty : RpcGuards.layerRateLimit(around.limit)),
       Layer.provide(Layer.succeedContext(context))
     ),
     options.protocol
