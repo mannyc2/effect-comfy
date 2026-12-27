@@ -4,7 +4,7 @@
  *
  * Hundreds of classes take an `IMAGE`, so the order is what matters. It comes
  * from how often ComfyUI's templates and node packs link the two
- * (`nodeLinks.ts`) and, where they never do, from the definitions.
+ * (`nodeLinks.json`) and, where they never do, from the definitions.
  * `docs/workflows.md`, "What to link to a node", says how it was tried.
  */
 import { Array, Number, Option, Order, pipe, Record, Result, String } from "effect"

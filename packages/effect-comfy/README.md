@@ -359,7 +359,7 @@ comfy("SuggestNodes", { nodeClass: "KSampler", output: "LATENT" }) // VAEDecode'
 It offers only classes that the server has and that take the link. The likeliest come first: those that
 ComfyUI's templates and the examples of popular custom nodes link there, by how many of them do (`seen`).
 `localOnly` leaves out partner nodes here too. `NodeSuggestions` (from `effect-comfy/workflow`) does the same
-over `NodeSpec`s in your own code.
+over `NodeSpec`s in your own code, by the counts that its `defaultLinks` loads.
 
 `Graph.toSchema(Nodes.KSampler)` is an Effect `Schema` of the values a class takes (its links left
 out), with each input's bounds, choices and default, and `Graph.toSchema(Nodes.KSampler.inputs.steps)`
@@ -901,7 +901,7 @@ What is not in the picture:
 | `effect-comfy/testing`  | `FakeComfy`, a fake ComfyUI to test against, on your server or in memory, `Samples`, the data it serves, `DryRun`, your code run without a GPU, and `Cassette`, a ComfyUI's answers recorded and replayed                        |
 
 `effect-comfy/workflow` and `effect-comfy/graph` need no HTTP client or socket, so they suit a
-browser bundle or a build script.
+browser bundle or a build script. To bundle the library with Rollup, add `@rollup/plugin-json`; Vite has it.
 
 ## What it promises
 

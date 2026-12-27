@@ -1,6 +1,6 @@
 /** What the tests of the export draw. */
 import { NodeServices } from "@effect/platform-node"
-import { Array, Layer, Option, Schema } from "effect"
+import { Array, Effect, Layer, Option, Schema } from "effect"
 import { Fonts } from "effect-comfy/draw"
 import { Samples } from "effect-comfy/testing"
 import { NodeSpec } from "effect-comfy/workflow"
@@ -10,7 +10,13 @@ export const specs = NodeSpec.fromObjectInfo(
   Option.getOrThrow(Schema.decodeUnknownOption(NodeSpec.ObjectInfo)(Samples.objectInfo))
 )
 
-export const fonts = Fonts.layer.pipe(Layer.provide(NodeServices.layer))
+/**
+ * Read before the tests start. The test host waits for a command, but not for a
+ * file that the command needs, so on a busy machine the panel had no answer yet.
+ */
+export const fonts = Layer.succeedContext(
+  await Effect.runPromise(Effect.scoped(Layer.build(Fonts.layer.pipe(Layer.provide(NodeServices.layer)))))
+)
 
 /** What answers for the worker, in memory. */
 export const handlers = drawingLayer.pipe(Layer.provide(fonts))

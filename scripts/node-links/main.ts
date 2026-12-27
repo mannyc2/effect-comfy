@@ -8,7 +8,7 @@
  * each: those of the 1,000 packs people download most whose license lets their
  * files be passed on. It fetches the examples from GitHub into a temporary
  * folder, and nothing of them stays but the counts, in
- * `packages/effect-comfy/src/workflow/internal/nodeLinks.ts`.
+ * `packages/effect-comfy/src/workflow/internal/nodeLinks.json`.
  *
  * It needs git, and takes about half a minute. A pack that cannot be read stops
  * it before it writes, or the table would lose that pack's counts unnoticed:
@@ -21,7 +21,7 @@ import { layer, recorded, Recording } from "../../packages/effect-comfy/test/rec
 import { EditorWorkflow } from "../../packages/effect-comfy/src/workflow/index.ts"
 import { type Linked, linked, tableOf } from "./Count.ts"
 
-const table = new URL("../../packages/effect-comfy/src/workflow/internal/nodeLinks.ts", import.meta.url)
+const table = new URL("../../packages/effect-comfy/src/workflow/internal/nodeLinks.json", import.meta.url)
 
 const Packs = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String))
 
@@ -142,16 +142,6 @@ const linkedByPack = (repository: string, commit: string) =>
     Effect.mapError(({ message }) => new PackError({ repository, reason: message }))
   )
 
-const header = `/**
- * How many of ComfyUI's templates, and of the packs in
- * \`scripts/node-links/packs.json\`, link an output of one node class to an
- * input of another: by the class that the link comes from, the number of its
- * output, the class that it goes to, and the name of its input.
- * Written by \`bun run node-links:update\`.
- */
-import type { NodeLinks } from "./nodeRanking.ts"
-`
-
 const encodeTable = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))
 
 // What the examples of every pack link, each pack's apart.
@@ -186,7 +176,7 @@ const program = Effect.gen(function* () {
   const byPack = yield* linkedByPacks
   const sources = [...byTemplate, ...byPack]
   const links = yield* encodeTable(tableOf(Array.map(sources, (source) => source.links)))
-  yield* fs.writeFileString(yield* path.fromFileUrl(table), `${header}\nexport const nodeLinks: NodeLinks = ${links}\n`)
+  yield* fs.writeFileString(yield* path.fromFileUrl(table), links)
   yield* Console.log(`Counted ${byTemplate.length} templates and ${byPack.length} packs`)
   // Group nodes, which older editors had, and files that are damaged or not saved by ComfyUI.
   const unread = Array.filter(sources, (source) => source.unread > 0)
