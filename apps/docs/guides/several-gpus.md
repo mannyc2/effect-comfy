@@ -58,7 +58,7 @@ For a small picture take no id. For a video that takes an hour, wait for its ser
 
 "Once at most" holds as long as both sides remember the prompt:
 
-- The pool does for a day, in memory. When your program starts again, the pool looks in the queues of its servers and finds what still waits or runs there. It doesn't know a prompt that has ended by then, so a `Run` with that id may go to another server. `WatchPrompt` asks all of them and queues nothing. Or keep the list on disk, with `PromptDirectory.layerKeyValueStore`.
+- The pool does for a day, in memory. When your program starts again, the pool looks in the queues of its servers and finds what still waits or runs there. It doesn't know a prompt that has ended by then, so a `Run` with that id may go to another server. `WatchPrompt` asks all of them and queues nothing. Or keep the list on disk: give the pool `PromptDirectory.keyValueStore()` as its `promptDirectory`.
 - ComfyUI does until it starts again. A try after that queues the prompt anew, on the same server.
 
 ## Let servers come and go
@@ -79,7 +79,7 @@ Before you turn a machine off, call `PoolLifecycle.leave`. The server gets nothi
 
 Loading a model often takes longer than making a picture with it. The server with the least to do may be one that has to load it first.
 
-`ComfyRouter.layerConsistentHash` sends all prompts with the same model to the same server. Below the code you see that each server loads one model, once.
+`ComfyRouter.consistentHash` sends all prompts with the same model to the same server. Below the code you see that each server loads one model, once.
 
 It doesn't look into the memory of the servers. It works out a server from the names of the model and its text encoders in the workflow, and always comes to the same one. A LoRA or a VAE changes nothing. When that server has clearly more to do than the others, the prompt goes to another one after all, which then loads the model too.
 

@@ -72,7 +72,7 @@ export interface CircuitStateOptions {
 /** Callbacks through which `BackendMonitor` reads backends and updates pool state. */
 export interface MonitorHost {
   readonly get: (id: BackendId) => Effect.Effect<BackendHandle, UnknownBackend, Scope.Scope>
-  readonly getBreaker: Effect.Effect<Option.Option<CircuitBreaker.CircuitBreaker>>
+  readonly breaker: Option.Option<CircuitBreaker.CircuitBreaker>
   readonly circuitKeyAndEpoch: (id: BackendId) => Effect.Effect<{ readonly key: string; readonly epoch: number }>
   readonly onProbeSuccess: (id: BackendId, result: ProbeSuccess, expectedEpoch: number) => Effect.Effect<void>
   readonly onProbeFailure: (id: BackendId, expectedEpoch: number) => Effect.Effect<void>
@@ -124,7 +124,6 @@ export const probeBackend = (
   probeCapabilities: boolean
 ): Effect.Effect<void> =>
   Effect.gen(function* () {
-    const breaker = yield* host.getBreaker
     const { epoch, key } = yield* host.circuitKeyAndEpoch(id)
     const call = Effect.scoped(
       Effect.flatMap(host.get(id), (handle) =>
@@ -140,7 +139,7 @@ export const probeBackend = (
       })
     )
 
-    const result = yield* executeWithCircuit(breaker, key, call).pipe(Effect.result)
+    const result = yield* executeWithCircuit(host.breaker, key, call).pipe(Effect.result)
     if (Result.isSuccess(result)) {
       const [queue, stats] = result.success
       const now = yield* DateTime.now

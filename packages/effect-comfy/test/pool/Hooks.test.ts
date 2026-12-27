@@ -4,10 +4,10 @@
  * `host/Operations.test.ts` has the metrics made of it.
  */
 import { assert, layer } from "@effect/vitest"
-import { Array, Deferred, Effect, Exit, Fiber, Latch, Layer, Option, Record, Ref, Stream, String } from "effect"
+import { Array, Deferred, Effect, Exit, Fiber, Latch, Option, Record, Ref, Stream, String } from "effect"
 import { CircuitBreaker } from "effect/persistence"
 import { ComfyError, ComfySchema } from "../../src/index.ts"
-import { ComfyRouter, type PoolHooks, PoolRouting, type PoolSchema } from "../../src/pool/index.ts"
+import { type PoolHooks, PoolRouting, type PoolSchema } from "../../src/pool/index.ts"
 import { Samples } from "../../src/testing/index.ts"
 import { answers, cutShort, type Network, only, passesAfter, proxyError, refused, signInPage, up } from "../network.ts"
 import { gpu0, gpu1, gpu2, openPool, Platform, type PoolSetup } from "../pools.ts"
@@ -136,11 +136,8 @@ layer(Platform)("The hooks of a pool", (test) => {
   ])("are told why a read goes on: %s", ([reason, first, network]) =>
     Effect.gen(function* () {
       const { opened, told } = yield* listening({
-        router: Layer.succeed(
-          ComfyRouter.ComfyRouter,
-          ComfyRouter.ComfyRouter.of({ route: () => Effect.succeed([first, gpu1]) })
-        ),
-        breaker: { tripPolicy: CircuitBreaker.consecutive(1) }
+        router: Effect.succeed({ route: () => Effect.succeed([first, gpu1]) }),
+        circuitBreaker: { tripPolicy: CircuitBreaker.consecutive(1) }
       })
       yield* opened.reach(gpu0, network)
       yield* Effect.when(calls.GetObjectInfo(opened), Effect.succeed(reason === "CircuitOpen"))

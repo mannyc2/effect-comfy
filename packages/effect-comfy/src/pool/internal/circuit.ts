@@ -20,6 +20,7 @@
  */
 import {
   Cause,
+  Context,
   Duration,
   Effect,
   Exit,
@@ -57,7 +58,7 @@ const defaultOpenDuration: Schedule.Schedule<Duration.Duration> = Schedule.min([
 ]).pipe(Schedule.jittered)
 
 /**
- * Options for `ComfyBackends.layerCircuitBreaker`.
+ * How a pool's circuit breaker opens a backend's circuit, and for how long.
  */
 export interface CircuitBreakerOptions {
   /** Policy deciding when a closed circuit opens. Default: `CircuitBreaker.consecutive(3)`. */
@@ -67,11 +68,22 @@ export interface CircuitBreakerOptions {
    * Default: capped jittered exponential backoff (`5s` up to `60s`).
    */
   readonly openDuration?: Duration.Input | Schedule.Schedule<unknown, number> | undefined
+  /**
+   * What a call does while the `CircuitBreakerStore` fails: runs without being
+   * counted (`"allow"`, default), or fails with `NoAvailableBackend` (`"fail"`).
+   *
+   * @since 0.0.13
+   */
+  readonly onStoreError?: "allow" | "fail" | undefined
   /** Idle TTL for entries in the default in-memory `CircuitBreakerStore`. */
   readonly idleTimeToLive?: Duration.Input | undefined
 }
 
-/** Stable `CircuitBreaker` key for a backend at reset `epoch` (default `0`). */
+/**
+ * Stable `CircuitBreaker` key for a backend at reset `epoch` (default `0`). A
+ * breaker of your own, over the `CircuitBreakerStore` that is around the pool
+ * too, runs a call through the backend's circuit with it.
+ */
 export const circuitKey = (id: BackendId, epoch = 0): string =>
   epoch === 0 ? `${CIRCUIT_PREFIX}${id}` : `${CIRCUIT_PREFIX}${id}@${epoch}`
 
@@ -151,23 +163,29 @@ export const withoutCircuitError = <E>(error: E | CircuitBreaker.CircuitBreakerE
   isCircuitBreakerError(error) ? circuitErrorToNoAvailableBackend(error) : error
 
 /**
- * Provides a `CircuitBreaker` configured with ComfyUI-friendly defaults
+ * A `CircuitBreaker` configured with ComfyUI-friendly defaults
  * (`consecutive(3)` + capped jittered exponential backoff). Uses an outer
  * `CircuitBreakerStore` from context if provided (e.g. Redis), or an in-memory
  * store otherwise.
  */
-export const layerCircuitBreaker = (options?: CircuitBreakerOptions): Layer.Layer<CircuitBreaker.CircuitBreaker> =>
-  Layer.unwrap(
-    Effect.map(Effect.serviceOption(CircuitBreaker.CircuitBreakerStore), (existingStore) => {
-      const base = CircuitBreaker.layer({
-        tripPolicy: options?.tripPolicy ?? CircuitBreaker.consecutive(3),
-        openDuration: options?.openDuration ?? defaultOpenDuration
-      })
-      return Option.isSome(existingStore)
-        ? base.pipe(Layer.provide(Layer.succeed(CircuitBreaker.CircuitBreakerStore, existingStore.value)))
-        : base.pipe(Layer.provide(CircuitBreaker.layerStoreMemory({ idleTimeToLive: options?.idleTimeToLive })))
-    })
+export const makeCircuitBreaker = Effect.fnUntraced(function* (options: CircuitBreakerOptions) {
+  const around = yield* Effect.serviceOption(CircuitBreaker.CircuitBreakerStore)
+  const store = Option.isSome(around)
+    ? around.value
+    : Context.get(
+        yield* Layer.build(CircuitBreaker.layerStoreMemory({ idleTimeToLive: options.idleTimeToLive })),
+        CircuitBreaker.CircuitBreakerStore
+      )
+  return yield* Effect.provideService(
+    CircuitBreaker.make({
+      tripPolicy: options.tripPolicy ?? CircuitBreaker.consecutive(3),
+      openDuration: options.openDuration ?? defaultOpenDuration,
+      onStoreError: options.onStoreError
+    }),
+    CircuitBreaker.CircuitBreakerStore,
+    store
   )
+})
 
 /** Runs an `Effect` through `breaker` (when present) using the backend exit classifier. */
 export const executeWithCircuit = <A, E, R>(

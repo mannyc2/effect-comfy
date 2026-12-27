@@ -7,17 +7,20 @@
  * backend, and an upload a write loads is copied to the backend that runs it
  * only when that backend lacks it.
  *
- * - `layerMemory` keeps it in memory. Each call is a transaction, so
+ * It is the `promptDirectory` option of a pool (`ComfyBackends.layer`), whose
+ * health checks and clients all go by the one:
+ *
+ * - `memory`, the default, keeps it in memory. Each call is a transaction, so
  *   `getOrReserve` composes inside `Effect.tx` with the pool's slot
  *   reservation: whether a prompt is a repeat, and the slot of one that is
  *   not, are settled at once.
- * - `layerKeyValueStore` does the same, and keeps a copy in any
+ * - `keyValueStore` does the same, and keeps a copy in any
  *   `effect/persistence/KeyValueStore` (files, SQL, memory), so what it knows
  *   outlives a restart of the host.
  *
  * @since 0.0.3
  */
-import { Array, Context, DateTime, Duration, Effect, Layer, Option, Schema, TxRef } from "effect"
+import { Array, DateTime, Duration, Effect, Layer, Option, Schema, type Scope, TxRef } from "effect"
 import { Digest } from "effect/crypto"
 import { KeyValueStore } from "effect/persistence"
 import { type ImageRef, PromptId } from "../ComfySchema.ts"
@@ -65,71 +68,68 @@ export interface ArtifactRecord {
 }
 
 /**
- * Service mapping `PromptId`s to their owning `BackendId`, and `ImageRef`s to
- * the backends that hold them.
+ * Maps `PromptId`s to their owning `BackendId`, and `ImageRef`s to the backends
+ * that hold them.
  *
  * @since 0.0.3
- * @category services
+ * @category models
  */
-export class PromptDirectory extends Context.Service<
-  PromptDirectory,
-  {
-    /**
-     * Atomically returns the existing owner for `promptId`, or runs `choose`
-     * and records `promptId -> backendId` with `uncertain: true`.
-     */
-    readonly getOrReserve: <E, R>(
-      promptId: PromptId,
-      choose: Effect.Effect<BackendId, E, R>
-    ) => Effect.Effect<PromptReservation, E, R>
-    /** Looks up the recorded owner of `promptId`, if present and unexpired. */
-    readonly get: (promptId: PromptId) => Effect.Effect<Option.Option<PromptOwner>>
-    /** Records or updates the owner of `promptId` (`recordedAt` defaults to `DateTime.now`). */
-    readonly set: (promptId: PromptId, owner: PromptOwnerInput) => Effect.Effect<void>
-    /**
-     * Releases a reservation ONLY when `promptId` is still owned by `backendId`
-     * and marked `uncertain: true` (for definite pre-dispatch failures such as
-     * `PromptValidationError` or `TemplateInvalid`).
-     */
-    readonly release: (promptId: PromptId, backendId: BackendId) => Effect.Effect<void>
-    /**
-     * Removes ownership of `promptId` when still owned by `backendId`,
-     * regardless of `uncertain` (used when `backendId` is no longer in the pool).
-     */
-    readonly evict: (promptId: PromptId, backendId: BackendId) => Effect.Effect<void>
-    /**
-     * Records that `backendId` holds a new file at `ref`: an upload, or an
-     * output a run made. An upload is the one file its name means in the pool,
-     * so any other backend recorded for it is forgotten. An output or temp file
-     * is not: each backend numbers its own from 1, so every backend that made
-     * one of the name stays recorded, each for a file of its own. The pool
-     * passes each ref with its subfolder written one way (`pets/cats`, never
-     * `pets/cats/` or `./pets//cats`), so one file has one key.
-     */
-    readonly recordArtifact: (ref: ImageRef, backendId: BackendId) => Effect.Effect<void>
-    /**
-     * Records that `to` holds a copy of the file at `ref`, besides the
-     * backends already recorded for it. `version` is the one `getArtifact`
-     * gave before the copy was read. Nothing is recorded when the file has
-     * another by now: it was recorded anew while the copy was made, so `to`
-     * holds an older file.
-     */
-    readonly recordCopy: (ref: ImageRef, version: number, to: BackendId) => Effect.Effect<void>
-    /** The backends `locateArtifact` gives for `ref`, with the version of the file they hold. */
-    readonly getArtifact: (ref: ImageRef) => Effect.Effect<Option.Option<ArtifactRecord>>
-    /**
-     * The backends known to hold `ref`, unexpired: the one it was recorded on
-     * last, then those it was copied to, in the order they were. Those of an
-     * output or temp file hold different files (`recordArtifact`). Empty when
-     * none is known. The pool asks with the subfolder written as `recordArtifact` got
-     * it; a caller asking directly should write it the same way.
-     */
-    readonly locateArtifact: (ref: ImageRef) => Effect.Effect<ReadonlyArray<BackendId>>
-  }
->()("effect-comfy/pool/PromptDirectory") {}
+export interface PromptDirectory {
+  /**
+   * Atomically returns the existing owner for `promptId`, or runs `choose`
+   * and records `promptId -> backendId` with `uncertain: true`.
+   */
+  readonly getOrReserve: <E, R>(
+    promptId: PromptId,
+    choose: Effect.Effect<BackendId, E, R>
+  ) => Effect.Effect<PromptReservation, E, R>
+  /** Looks up the recorded owner of `promptId`, if present and unexpired. */
+  readonly get: (promptId: PromptId) => Effect.Effect<Option.Option<PromptOwner>>
+  /** Records or updates the owner of `promptId` (`recordedAt` defaults to `DateTime.now`). */
+  readonly set: (promptId: PromptId, owner: PromptOwnerInput) => Effect.Effect<void>
+  /**
+   * Releases a reservation ONLY when `promptId` is still owned by `backendId`
+   * and marked `uncertain: true` (for definite pre-dispatch failures such as
+   * `PromptValidationError` or `TemplateInvalid`).
+   */
+  readonly release: (promptId: PromptId, backendId: BackendId) => Effect.Effect<void>
+  /**
+   * Removes ownership of `promptId` when still owned by `backendId`,
+   * regardless of `uncertain` (used when `backendId` is no longer in the pool).
+   */
+  readonly evict: (promptId: PromptId, backendId: BackendId) => Effect.Effect<void>
+  /**
+   * Records that `backendId` holds a new file at `ref`: an upload, or an
+   * output a run made. An upload is the one file its name means in the pool,
+   * so any other backend recorded for it is forgotten. An output or temp file
+   * is not: each backend numbers its own from 1, so every backend that made
+   * one of the name stays recorded, each for a file of its own. The pool
+   * passes each ref with its subfolder written one way (`pets/cats`, never
+   * `pets/cats/` or `./pets//cats`), so one file has one key.
+   */
+  readonly recordArtifact: (ref: ImageRef, backendId: BackendId) => Effect.Effect<void>
+  /**
+   * Records that `to` holds a copy of the file at `ref`, besides the
+   * backends already recorded for it. `version` is the one `getArtifact`
+   * gave before the copy was read. Nothing is recorded when the file has
+   * another by now: it was recorded anew while the copy was made, so `to`
+   * holds an older file.
+   */
+  readonly recordCopy: (ref: ImageRef, version: number, to: BackendId) => Effect.Effect<void>
+  /** The backends `locateArtifact` gives for `ref`, with the version of the file they hold. */
+  readonly getArtifact: (ref: ImageRef) => Effect.Effect<Option.Option<ArtifactRecord>>
+  /**
+   * The backends known to hold `ref`, unexpired: the one it was recorded on
+   * last, then those it was copied to, in the order they were. Those of an
+   * output or temp file hold different files (`recordArtifact`). Empty when
+   * none is known. The pool asks with the subfolder written as `recordArtifact` got
+   * it; a caller asking directly should write it the same way.
+   */
+  readonly locateArtifact: (ref: ImageRef) => Effect.Effect<ReadonlyArray<BackendId>>
+}
 
 /**
- * Options for `PromptDirectory.layerMemory`.
+ * Options for `PromptDirectory.memory`.
  *
  * @since 0.0.3
  * @category models
@@ -139,12 +139,16 @@ export interface MemoryOptions {
   readonly capacity?: number | undefined
   /** Maximum number of artifact affinity entries kept in memory. Default: `50_000`. */
   readonly artifactCapacity?: number | undefined
-  /** How long each entry stays valid (measured on the monotonic clock). Default: 24 hours. */
+  /**
+   * How long each entry stays valid (measured on the monotonic clock). Default:
+   * 24 hours. Keep it well over five minutes, which is how often a pool records
+   * a prompt that stays in a queue: one whose entry expired can run twice.
+   */
   readonly ttl?: Duration.Input | undefined
 }
 
 /**
- * Options for `PromptDirectory.layerKeyValueStore`.
+ * Options for `PromptDirectory.keyValueStore`.
  *
  * @since 0.0.3
  * @category models
@@ -178,7 +182,7 @@ const artifactKey = (ref: ImageRef): string => `${ref.type}\0${ref.subfolder}\0$
 const make = Effect.fnUntraced(function* (
   prompts: BoundedTxMap.BoundedTxMap<PromptId, PromptOwner>,
   artifacts: BoundedTxMap.BoundedTxMap<string, ArtifactRecord>
-) {
+): Effect.fn.Return<PromptDirectory> {
   // The version of the last file recorded, of any name.
   const versions = yield* TxRef.make(storedVersion)
 
@@ -188,7 +192,7 @@ const make = Effect.fnUntraced(function* (
       Option.match(found, { onNone: () => Array.empty<BackendId>(), onSome: ({ holders }) => holders })
     )
 
-  return PromptDirectory.of({
+  return {
     getOrReserve: (promptId, choose) =>
       Effect.tx(
         Effect.gen(function* () {
@@ -229,7 +233,7 @@ const make = Effect.fnUntraced(function* (
       ),
     getArtifact,
     locateArtifact
-  })
+  }
 })
 
 /**
@@ -239,25 +243,21 @@ const make = Effect.fnUntraced(function* (
  * It ends with the program. After a restart a pool learns from its backends,
  * as it checks them, which prompts are in their queues (since 0.0.12). A prompt
  * that has ended by then, or is sent again before the first check, is made
- * anew. `layerKeyValueStore` remembers those too.
+ * anew. `keyValueStore` remembers those too.
  *
  * Dies with `ComfyConnection.InvalidOption` when `capacity`,
  * `artifactCapacity`, or `ttl` is invalid.
  *
- * @since 0.0.3
- * @category layers
+ * @since 0.0.13
+ * @category constructors
  */
-export const layerMemory = (options?: MemoryOptions): Layer.Layer<PromptDirectory> =>
-  Layer.effect(
-    PromptDirectory,
-    Effect.gen(function* () {
-      const { artifactCapacity, capacity, timeToLive } = yield* limitsOf(options)
-      return yield* make(
-        yield* BoundedTxMap.make<PromptId, PromptOwner>({ capacity, timeToLive }),
-        yield* BoundedTxMap.make<string, ArtifactRecord>({ capacity: artifactCapacity, timeToLive })
-      )
-    })
+export const memory = Effect.fnUntraced(function* (options?: MemoryOptions): Effect.fn.Return<PromptDirectory> {
+  const { artifactCapacity, capacity, timeToLive } = yield* limitsOf(options)
+  return yield* make(
+    yield* BoundedTxMap.make<PromptId, PromptOwner>({ capacity, timeToLive }),
+    yield* BoundedTxMap.make<string, ArtifactRecord>({ capacity: artifactCapacity, timeToLive })
   )
+})
 
 const PersistedPrompt = Schema.Struct({
   promptId: PromptId,
@@ -276,53 +276,52 @@ const PersistedArtifact = Schema.Struct({
  * (filesystem, SQL, or memory) via `KeyValueStore.toSchemaStore`.
  *
  * It takes up what the store holds and has not expired, then answers from memory
- * as `layerMemory` does. Changes are written in the background, in the order
- * they were made, and the last of them before the layer's scope closes. An
- * entry it cannot read, such as a file that 0.0.3 stored with one backend, is
- * removed.
+ * as `memory` does. Changes are written in the background, in the order they
+ * were made, and the last of them before the pool closes. An entry it cannot
+ * read, such as a file that 0.0.3 stored with one backend, is removed.
+ *
+ * Provide the `KeyValueStore` around the pool, not to this effect: the store
+ * must stay open as long as the pool is.
  *
  * Dies with `ComfyConnection.InvalidOption` when `capacity`,
  * `artifactCapacity`, or `ttl` is invalid.
  *
- * @since 0.0.3
- * @category layers
+ * @since 0.0.13
+ * @category constructors
  */
-export const layerKeyValueStore = (
+export const keyValueStore = (
   options?: KeyValueStoreOptions
-): Layer.Layer<PromptDirectory, never, KeyValueStore.KeyValueStore> =>
-  Layer.effect(
-    PromptDirectory,
-    Effect.gen(function* () {
-      const { artifactCapacity, capacity, timeToLive } = yield* limitsOf(options)
-      const store = KeyValueStore.prefix(yield* KeyValueStore.KeyValueStore, options?.prefix ?? defaultKvsPrefix)
-      const write = yield* PersistedTxMap.makeWriter
-      return yield* make(
-        yield* PersistedTxMap.make({
-          label: "prompts",
-          capacity,
-          timeToLive,
-          write,
-          store: KeyValueStore.prefix(store, "p-"),
-          schema: PersistedPrompt,
-          nameOf: (promptId: PromptId) => promptId,
-          stored: (promptId, owner: PromptOwner, expiresAtMs) => ({ promptId, owner, expiresAtMs }),
-          restored: ({ owner, promptId }) => [promptId, owner]
+): Effect.Effect<PromptDirectory, never, KeyValueStore.KeyValueStore | Scope.Scope> =>
+  Effect.gen(function* () {
+    const { artifactCapacity, capacity, timeToLive } = yield* limitsOf(options)
+    const store = KeyValueStore.prefix(yield* KeyValueStore.KeyValueStore, options?.prefix ?? defaultKvsPrefix)
+    const write = yield* PersistedTxMap.makeWriter
+    return yield* make(
+      yield* PersistedTxMap.make({
+        label: "prompts",
+        capacity,
+        timeToLive,
+        write,
+        store: KeyValueStore.prefix(store, "p-"),
+        schema: PersistedPrompt,
+        nameOf: (promptId: PromptId) => promptId,
+        stored: (promptId, owner: PromptOwner, expiresAtMs) => ({ promptId, owner, expiresAtMs }),
+        restored: ({ owner, promptId }) => [promptId, owner]
+      }),
+      yield* PersistedTxMap.make({
+        label: "files",
+        capacity: artifactCapacity,
+        timeToLive,
+        write,
+        store: KeyValueStore.prefix(store, "a-"),
+        schema: PersistedArtifact,
+        nameOf: (key: string) => key,
+        stored: (key, { holders }: ArtifactRecord, expiresAtMs) => ({
+          artifactKey: key,
+          backendIds: holders,
+          expiresAtMs
         }),
-        yield* PersistedTxMap.make({
-          label: "files",
-          capacity: artifactCapacity,
-          timeToLive,
-          write,
-          store: KeyValueStore.prefix(store, "a-"),
-          schema: PersistedArtifact,
-          nameOf: (key: string) => key,
-          stored: (key, { holders }: ArtifactRecord, expiresAtMs) => ({
-            artifactKey: key,
-            backendIds: holders,
-            expiresAtMs
-          }),
-          restored: (entry) => [entry.artifactKey, { holders: entry.backendIds, version: storedVersion }]
-        })
-      )
-    })
-  ).pipe(Layer.provide(Digest.layerWebCrypto))
+        restored: (entry) => [entry.artifactKey, { holders: entry.backendIds, version: storedVersion }]
+      })
+    )
+  }).pipe((made) => Effect.flatMap(Layer.build(Digest.layerWebCrypto), (digest) => Effect.provide(made, digest)))

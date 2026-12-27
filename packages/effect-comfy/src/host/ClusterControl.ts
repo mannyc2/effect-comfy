@@ -114,11 +114,9 @@ export const layerRemoteHttp = (
 ): Layer.Layer<ClusterControl, never, HttpClient.HttpClient> => makeControlLayer(httpProtocolLayer(options))
 
 /**
- * In-process `ClusterControl` wired directly to `ComfyBackends` (plus an
- * optional `PromptDirectory`) with no network hop or bearer token.
- * Without a `PromptDirectory` it reads the one `ComfyBackends` holds, where
- * the pool's other clients (`ComfyPool.layerClient`, `MultiHost.layer`)
- * record prompts too.
+ * In-process `ClusterControl` wired directly to `ComfyBackends` with no network
+ * hop or bearer token. It goes by the pool's `PromptDirectory`, where the pool's
+ * other clients (`ComfyPool.layerClient`, `MultiHost.layer`) record prompts too.
  *
  * @since 0.0.13
  * @category layers

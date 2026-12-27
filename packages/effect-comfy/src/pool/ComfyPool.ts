@@ -32,7 +32,7 @@
  *
  * @since 0.0.3
  */
-import { Context, Effect, Layer, Schema } from "effect"
+import { Context, Effect, Layer, Schema, type Scope } from "effect"
 import type { HttpClient } from "effect/http"
 import { type Rpc, RpcClient, type RpcClientError, type RpcGroup } from "effect/rpc"
 import type { Socket } from "effect/socket"
@@ -66,13 +66,13 @@ import * as PoolRouting from "./PoolRouting.ts"
 export class PooledRpcs extends ComfyRpcs.middleware(PoolRouting.Routing) {}
 
 /**
- * Storage and userdata routing options for `ComfyPool` handler and client
+ * Routing, storage and userdata options for `ComfyPool` handler and client
  * layers.
  *
  * @since 0.0.3
  * @category models
  */
-export interface Options extends PoolDispatchConfig {}
+export interface Options<E = never, R = never> extends PoolDispatchConfig<E, R> {}
 
 /**
  * Flat RPC client for `PooledRpcs`, of a pool in this process or behind a
@@ -92,27 +92,21 @@ const isPoolError = Schema.is(PoolError)
 /**
  * Implements `PooledRpcs` against the provided `ComfyBackends` pool.
  *
- * Reads optional services via `Effect.serviceOption`:
- * - `PromptDirectory` (defaults to `PromptDirectory.layerMemory()`)
- * - `ComfyRouter` (defaults to `ComfyRouter.layerLeastLoaded()`)
- * - `PoolHooks` (opt-in observability callbacks)
+ * It goes by the pool's own `PromptDirectory` and circuit breaker
+ * (`ComfyBackends.PoolOptions`), and queues a prompt id through the pool's own
+ * gate, so every client of one pool (`ComfyPool.layerClient`,
+ * `ComfyPool.layerComfyClient`, `MultiHost.layer`, `ClusterControl.layer`)
+ * sends a prompt id to one backend, once, whichever of them sends it.
  *
- * Without a `PromptDirectory`, it uses the one `ComfyBackends` holds, and it
- * queues a prompt id through the pool's own gate, so every client of one
- * pool (`ComfyPool.layerClient`, `ComfyPool.layerComfyClient`,
- * `MultiHost.layer`, `ClusterControl.layer`) sends a prompt id to one
- * backend, once, whichever of them sends it.
- *
- * Also reads the `CircuitBreaker` configured on `ComfyBackends` when present.
- * Writes invalidate `ComfyRpcs.ReactivityKeys` in the pool's
- * `ComfyBackends.reactivity`.
+ * Reads optional `PoolHooks` via `Effect.serviceOption`. Writes invalidate
+ * `ComfyRpcs.ReactivityKeys` in the pool's `ComfyBackends.reactivity`.
  *
  * Dies with `ComfyConnection.InvalidOption` when `userdataBackend` names an
  * unregistered backend id.
  *
  * A write that runs a prompt (`QueuePrompt`, `Run`, `RunTemplate`) goes to the
  * first of: the backend `x-comfy-backend` names; under `storage: "local"`, the
- * backend holding the saved template it runs; else the backend `ComfyRouter`
+ * backend holding the saved template it runs; else the backend its `router`
  * ranks first, failing over down its ranking. A backend chosen for its
  * template still goes past the router alone, which can refuse it
  * (`x-comfy-tags`, health, capabilities): a new prompt then fails with the
@@ -134,7 +128,7 @@ const isPoolError = Schema.is(PoolError)
  * and of a template's params, read as ComfyUI reads a file name; a request
  * with more than 10,000 values copies nothing.
  *
- * When the router ranks by affinity (`ComfyRouter.layerConsistentHash`) and
+ * When the router ranks by affinity (`ComfyRouter.consistentHash`) and
  * the call carries no `x-comfy-affinity`, a `RunTemplate` is described on one
  * backend first, so it gets the key its model loaders make
  * (`PoolAffinity`), as `Run` gets one from its workflow.
@@ -156,9 +150,9 @@ const isPoolError = Schema.is(PoolError)
  * @since 0.0.3
  * @category layers
  */
-export const layerHandlers = (
-  options?: Options
-): Layer.Layer<Rpc.ToHandler<RpcGroup.Rpcs<typeof PooledRpcs>>, never, ComfyBackends> =>
+export const layerHandlers = <E = never, R = never>(
+  options?: Options<E, R>
+): Layer.Layer<Rpc.ToHandler<RpcGroup.Rpcs<typeof PooledRpcs>>, E, ComfyBackends | Exclude<R, Scope.Scope>> =>
   Layer.unwrap(
     Effect.gen(function* () {
       const runtime = yield* resolvePoolRuntime(options)
@@ -184,7 +178,9 @@ export const layerHandlers = (
  * @since 0.0.3
  * @category layers
  */
-export const layerClient = (options?: Options): Layer.Layer<PoolClient, never, ComfyBackends> =>
+export const layerClient = <E = never, R = never>(
+  options?: Options<E, R>
+): Layer.Layer<PoolClient, E, ComfyBackends | Exclude<R, Scope.Scope>> =>
   Layer.unwrap(
     Effect.map(ComfyBackends, (backends) =>
       Layer.effect(PoolClient, InProcess.makeClient(PooledRpcs)).pipe(
@@ -254,5 +250,7 @@ export const toComfyClient: Layer.Layer<ComfyClient.ComfyClient, never, PoolClie
  * @since 0.0.3
  * @category layers
  */
-export const layerComfyClient = (options?: Options): Layer.Layer<ComfyClient.ComfyClient, never, ComfyBackends> =>
+export const layerComfyClient = <E = never, R = never>(
+  options?: Options<E, R>
+): Layer.Layer<ComfyClient.ComfyClient, E, ComfyBackends | Exclude<R, Scope.Scope>> =>
   toComfyClient.pipe(Layer.provide(layerClient(options)))

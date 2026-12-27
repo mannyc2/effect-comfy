@@ -59,7 +59,7 @@ layer(Platform)("The probes of a host of several ComfyUIs", (test) => {
 
   test.effect("count out a backend with its circuit open", () =>
     Effect.gen(function* () {
-      const pool = yield* openPool([{}], { breaker: { tripPolicy: CircuitBreaker.consecutive(1) } })
+      const pool = yield* openPool([{}], { circuitBreaker: { tripPolicy: CircuitBreaker.consecutive(1) } })
       const { send } = yield* openPoolHost(pool)
       yield* pool.reach(gpu0, down)
       yield* pool.backends.probe(gpu0)

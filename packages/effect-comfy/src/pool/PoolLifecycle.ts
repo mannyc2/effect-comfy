@@ -8,7 +8,7 @@
  * - `waitUntilReady` asks for the backend's node classes as the pool's
  *   capability discovery does (`ComfyBackends.refreshCapabilities`, outside
  *   the circuit breaker), until it answers with those a caller names, which
- *   also fills the cache `ComfyRouter.layerCapabilityFilter` reads, and
+ *   also fills the cache `ComfyRouter.capabilityFilter` reads, and
  *   answers what a health probe reads (its queue and its stats). Then it
  *   forgets the health probes that failed while the backend started
  *   (`resetCircuit`) and probes it once (`probe`), so its snapshot is

@@ -31,7 +31,7 @@ import type { ComfyRouter } from "../ComfyRouter.ts"
 import { BackendRequired, type NoAvailableBackend, type PoolError, UnknownBackend } from "../PoolError.ts"
 import type { PoolHooks } from "../PoolHooks.ts"
 import { RoutingContext } from "../PoolRouting.ts"
-import { PoolAffinity } from "../PoolAffinity.ts"
+import type * as PoolAffinity from "../PoolAffinity.ts"
 import type { BackendId, BackendSnapshot, StorageMode } from "../PoolSchema.ts"
 import type { PromptDirectory } from "../PromptDirectory.ts"
 import { extractTemplateAffinity } from "./affinity.ts"
@@ -78,7 +78,7 @@ export { mergeEventStreams, mergeHistoryFair, mergeQueueStatusStreams }
 export interface DispatchOptions {
   readonly storage: StorageMode
   readonly userdataBackend: BackendId | "shared" | undefined
-  readonly router: ComfyRouter["Service"]
+  readonly router: ComfyRouter
   readonly breaker: Option.Option<CircuitBreaker.CircuitBreaker>
   readonly hooks: Option.Option<PoolHooks["Service"]>
 }
@@ -137,7 +137,9 @@ interface WriteHints {
    */
   readonly files?: FileSources | undefined
   /** Works out an affinity key, asked only when the request has none and the router ranks by one. */
-  readonly affinity?: Effect.Effect<Option.Option<string>, never, RoutingContext> | undefined
+  readonly affinity?:
+    | ((config: PoolAffinity.Config) => Effect.Effect<Option.Option<string>, never, RoutingContext>)
+    | undefined
 }
 
 /** What limits where a write goes, besides the router. */
@@ -198,7 +200,7 @@ const allTags = (
  */
 export const makeHandlers = (
   backends: ComfyBackends["Service"],
-  directory: PromptDirectory["Service"],
+  directory: PromptDirectory,
   { breaker, hooks, router, storage, userdataBackend }: DispatchOptions
 ) => {
   const internals = internalsOf(backends)
@@ -485,7 +487,7 @@ export const makeHandlers = (
   // nothing to choose. A backend without the template's model or uploaded
   // image cannot describe it, so the others are asked in turn. Best effort:
   // when none can, the backend that runs the template reports the problem.
-  const describedAffinity = (payload: Rpc.Payload<typeof ComfyRpcs.RunTemplate>) =>
+  const describedAffinity = (payload: Rpc.Payload<typeof ComfyRpcs.RunTemplate>, config: PoolAffinity.Config) =>
     Effect.gen(function* () {
       if ((yield* backends.ids).length < 2) {
         return Option.none<string>()
@@ -505,7 +507,7 @@ export const makeHandlers = (
             })
           )
       })
-      return extractTemplateAffinity(yield* PoolAffinity, description, payload.params ?? {})
+      return extractTemplateAffinity(config, description, payload.params ?? {})
     }).pipe(
       Effect.catch(({ _tag: reason }) =>
         Effect.as(
@@ -557,8 +559,8 @@ export const makeHandlers = (
       )
     }
     const derived =
-      !isPlaced && Option.isNone(ctx.affinityKey) && router.usesAffinity === true && affinity !== undefined
-        ? yield* affinity
+      !isPlaced && Option.isNone(ctx.affinityKey) && router.affinity !== undefined && affinity !== undefined
+        ? yield* affinity(router.affinity)
         : Option.none<string>()
     const request = routingRequestOf(procedure, "write", ctx, workflow, Option.getOrUndefined(derived))
     // No other backend has those outputs, so the router's refusal of every
@@ -1024,7 +1026,7 @@ export const makeHandlers = (
               params: payload.params,
               workflow: TemplateSource.guards.Inline(payload.source) ? payload.source.workflow : undefined
             },
-            affinity: describedAffinity(payload)
+            affinity: (config) => describedAffinity(payload, config)
           })
         })
       ),

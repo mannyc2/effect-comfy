@@ -190,7 +190,7 @@ layer(Platform)("The load of a pool's backends", (test) => {
     Effect.gen(function* () {
       const openDuration = "60 seconds"
       const opened = yield* openPool([{}, {}], {
-        breaker: { tripPolicy: CircuitBreaker.consecutive(1), openDuration },
+        circuitBreaker: { tripPolicy: CircuitBreaker.consecutive(1), openDuration },
         order: [gpu0, gpu1]
       })
       // A circuit that is half open is offered prompts, and refuses them while its one trial goes on.

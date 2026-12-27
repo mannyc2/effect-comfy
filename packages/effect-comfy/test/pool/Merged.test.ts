@@ -179,7 +179,7 @@ const crash = answers("Server got itself in trouble", 500)
 /** Two backends, of which the first is reached by `http`, and is out of use after a single failure. */
 const withFirst = Effect.fnUntraced(function* (http: Router) {
   const opened = yield* openPool([{}, {}], {
-    breaker: { tripPolicy: CircuitBreaker.consecutive(1), openDuration: "60 seconds" },
+    circuitBreaker: { tripPolicy: CircuitBreaker.consecutive(1), openDuration: "60 seconds" },
     order: [gpu0, gpu1]
   })
   yield* opened.reach(gpu0, { ...up, http })
@@ -237,7 +237,7 @@ layer(Platform)("What a pool's backends have, when one lacks something or can't 
   ])("are not said to lack a class that %s may have", ([, id, isOpen]) =>
     Effect.gen(function* () {
       const opened = yield* openPool([{}, {}], {
-        breaker: { tripPolicy: CircuitBreaker.consecutive(3), openDuration: "60 seconds" },
+        circuitBreaker: { tripPolicy: CircuitBreaker.consecutive(3), openDuration: "60 seconds" },
         order: [gpu0, gpu1]
       })
       yield* opened.reach(id, down)

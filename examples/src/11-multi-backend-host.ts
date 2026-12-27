@@ -23,8 +23,8 @@ import type { ApiWorkflow } from "effect-comfy/workflow"
 /**
  * Builds the multi-backend host router:
  * - `ComfyBackends.layer`: isolated per-GPU pools with weights and tags, each GPU asked every 15 seconds how it is
- * - `ComfyBackends.layerCircuitBreaker()`: fast-fail on unhealthy GPUs
- * - `ComfyRouter.layerConsistentHash()`: keeps checkpoints warm on the same GPU
+ * - `circuitBreaker`: fast-fail on unhealthy GPUs
+ * - `router: ComfyRouter.consistentHash()`: keeps checkpoints warm on the same GPU
  * - `HostObservability.layerMetrics` + `layerPrometheus()`: `/metrics`
  * - `MultiHost.layer`: `/rpc` (ComfyRpcs + ClusterRpcs), `/healthz`, `/readyz`
  */
@@ -32,15 +32,11 @@ export const multiHostRoutes = (
   backends: Readonly<Record<string, ComfyBackends.BackendSpec>>,
   token: Redacted.Redacted
 ) => {
-  const pool = ComfyBackends.layer(backends).pipe(
-    Layer.provideMerge(ComfyBackends.layerCircuitBreaker()),
+  const pool = ComfyBackends.layer(backends, { circuitBreaker: {} }).pipe(
     Layer.provideMerge(HostObservability.layerMetrics)
   )
   return HttpRouter.serve(
-    Layer.merge(
-      MultiHost.layer({ token }).pipe(Layer.provide(ComfyRouter.layerConsistentHash())),
-      HostObservability.layerPrometheus()
-    ),
+    Layer.merge(MultiHost.layer({ token, router: ComfyRouter.consistentHash() }), HostObservability.layerPrometheus()),
     { disableListenLog: true, disableLogger: true }
   ).pipe(Layer.provide(pool))
 }

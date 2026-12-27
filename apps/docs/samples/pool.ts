@@ -9,15 +9,16 @@ const server = (name: string) => ({
   }
 })
 
-const Comfy = ComfyPool.layerComfyClient().pipe(
-  Layer.provide([
-    ComfyRouter.layerLeastLoaded(),
+const Comfy = ComfyPool.layerComfyClient({
+  router: ComfyRouter.leastLoaded()
+}).pipe(
+  Layer.provide(
     ComfyBackends.layer({
       "gpu-0": server("gpu-0"),
       "gpu-1": server("gpu-1"),
       "gpu-2": server("gpu-2")
     })
-  ])
+  )
 )
 // ---cut-after---
 

@@ -18,14 +18,15 @@ const server = (name: string): ComfyBackends.BackendSpec => ({
   connection: { baseUrl: new URL(`http://${name}:8188`) }
 })
 
-const Comfy = ComfyPool.layerComfyClient().pipe(
-  Layer.provide([
-    ComfyRouter.layerConsistentHash(),
+const Comfy = ComfyPool.layerComfyClient({
+  router: ComfyRouter.consistentHash()
+}).pipe(
+  Layer.provide(
     ComfyBackends.layer({
       "gpu-0": server("gpu-0"),
       "gpu-1": server("gpu-1")
     })
-  ]),
+  ),
   Layer.provide([
     FetchHttpClient.layer,
     NodeSocket.layerWebSocketConstructor

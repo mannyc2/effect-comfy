@@ -12,7 +12,7 @@ import type { PromptDirectory } from "../PromptDirectory.ts"
 import { internalsOf } from "./backendInternals.ts"
 import { recordFiles, recordOutputs } from "./scatter.ts"
 
-export const makeIndexer = (backends: ComfyBackends["Service"], directory: PromptDirectory["Service"]) => {
+export const makeIndexer = (backends: ComfyBackends["Service"], directory: PromptDirectory) => {
   const recordPrompts = Effect.fnUntraced(function* (backendId: BackendId, promptIds: ReadonlyArray<PromptId>) {
     const recordedAt = yield* DateTime.now
     yield* Effect.forEach(

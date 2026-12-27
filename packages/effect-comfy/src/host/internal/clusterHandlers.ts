@@ -70,7 +70,7 @@ const historyEntries = ({ backendId, value }: Found<ReadonlyArray<HistoryEntry>>
  */
 export const makeClusterHandlers = (
   backends: ComfyBackends["Service"],
-  directory: PromptDirectory["Service"],
+  directory: PromptDirectory,
   breaker: Option.Option<CircuitBreaker.CircuitBreaker>
 ) => {
   const changesBackends = mutates(backends.reactivity, [ClusterRpcs.ReactivityKeys.backends])

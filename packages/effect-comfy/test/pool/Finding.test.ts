@@ -103,7 +103,7 @@ const calls = {
   GetImageStream: (pool: Client) => saysOf(Stream.mkString(Stream.decodeText(pool("GetImageStream", cat))))
 }
 
-const breaker = { tripPolicy: CircuitBreaker.consecutive(1), openDuration: "60 seconds" } as const
+const circuitBreaker = { tripPolicy: CircuitBreaker.consecutive(1), openDuration: "60 seconds" } as const
 
 /** What a call says when `gpu-1` has what it is about, or neither has, while one is `down` or `out` of use. */
 const ask = Effect.fnUntraced(function* (
@@ -118,7 +118,7 @@ const ask = Effect.fnUntraced(function* (
     readonly isOut?: PoolSchema.BackendId
   }
 ) {
-  const opened = yield* openPool([plain, isThere ? special : plain], { breaker })
+  const opened = yield* openPool([plain, isThere ? special : plain], { circuitBreaker })
   const named = isThere ? yield* giveCat(opened, gpu1) : nobody
   yield* isDown === undefined ? Effect.void : opened.reach(isDown, down)
   yield* isOut === undefined ? Effect.void : Effect.flip(opened.inCircuit(isOut, Effect.fail("down")))

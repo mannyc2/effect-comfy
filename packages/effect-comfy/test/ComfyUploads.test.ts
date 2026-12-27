@@ -354,26 +354,20 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyUploads over a pool", (it) =>
         )
       )
       // Uploads go to gpu-0, runs to gpu-1, so every run needs a copy.
-      const router = Layer.succeed(
-        ComfyRouter.ComfyRouter,
-        ComfyRouter.ComfyRouter.of({
-          route: (request, candidates) =>
-            Effect.map(ComfyRouter.filterEligible(request, candidates), (eligible) => {
-              const wanted = request.procedure === "UploadImage" ? gpu0 : gpu1
-              const offered = Array.map(eligible, (snapshot) => snapshot.id)
-              return Array.contains(offered, wanted) ? Array.of(wanted) : offered
-            })
-        })
-      )
+      const router: Effect.Effect<ComfyRouter.ComfyRouter> = Effect.succeed({
+        route: (request, candidates) =>
+          Effect.map(ComfyRouter.filterEligible(request, candidates), (eligible) => {
+            const wanted = request.procedure === "UploadImage" ? gpu0 : gpu1
+            const offered = Array.map(eligible, (snapshot) => snapshot.id)
+            return Array.contains(offered, wanted) ? Array.of(wanted) : offered
+          })
+      })
       const pool = ComfyBackends.layer(
         { [gpu0]: { connection: { baseUrl: backends[0].url } }, [gpu1]: { connection: { baseUrl: backends[1].url } } },
         { healthCheckInterval: false }
       ).pipe(Layer.provide(counting))
       const context = yield* Layer.build(
-        ComfyUploads.layer.pipe(
-          Layer.provideMerge(ComfyPool.layerComfyClient()),
-          Layer.provide(Layer.mergeAll(pool, router))
-        )
+        ComfyUploads.layer.pipe(Layer.provideMerge(ComfyPool.layerComfyClient({ router })), Layer.provide(pool))
       )
       const uploads = Context.get(context, ComfyUploads.ComfyUploads)
       const runs = yield* Ref.make(0)

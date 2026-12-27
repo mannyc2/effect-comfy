@@ -1,6 +1,6 @@
 /**
  * Which model files make a workflow's affinity key: the key
- * `ComfyRouter.layerConsistentHash` places a write by, so that workflows
+ * `ComfyRouter.consistentHash` places a write by, so that workflows
  * loading the same models go to the GPU that already holds them.
  *
  * Each loader input that names a model file has a tier, by how heavy the
@@ -13,16 +13,14 @@
  * upscaler is.
  *
  * `builtinLoaders` describes ComfyUI's own loaders and those of ComfyUI-GGUF.
- * Configure the tiers, and add loaders of custom nodes, with `layer`: provide
- * it where the pool's handlers are built (`ComfyPool.layerClient`,
- * `ComfyPool.layerComfyClient`, `ComfyPool.layerHandlers`, `MultiHost.layer`),
- * as you provide the router. The router and the pool read it each time they
- * work out a key, from the same place, so a `Run` and a `RunTemplate` of one
+ * To choose the tiers, or add loaders of custom nodes, give the router a
+ * `Config` of your own: `ComfyRouter.consistentHash({ affinity: make({ … }) })`.
+ * The pool reads it from the router, so a `Run` and a `RunTemplate` of one
  * workflow get the same key.
  *
  * @since 0.0.4
  */
-import { Context, Effect, Layer, type Option, Schema } from "effect"
+import { type Option, Schema } from "effect"
 import type { ApiWorkflow } from "../workflow/ApiWorkflow.ts"
 import { extractWorkflowAffinity, tierOrder } from "./internal/affinity.ts"
 
@@ -166,18 +164,7 @@ export const defaults: Config = {
 }
 
 /**
- * The `Config` the pool and its router make affinity keys with:
- * `defaults` unless a `layer` sets another.
- *
- * @since 0.0.4
- * @category references
- */
-export class PoolAffinity extends Context.Reference<Config>("effect-comfy/pool/PoolAffinity", {
-  defaultValue: () => defaults
-}) {}
-
-/**
- * Options for `make` and `layer`.
+ * Options for `make`.
  *
  * @since 0.0.4
  * @category models
@@ -196,6 +183,21 @@ export interface Options {
 /**
  * A `Config` of `options` over `defaults`.
  *
+ * **Example** (Keying on the diffusion model alone, with a custom loader)
+ *
+ * ```ts import.meta.vitest
+ * import { Option } from "effect"
+ * import { PoolAffinity } from "effect-comfy/pool"
+ *
+ * const workflow = {
+ *   "1": { class_type: "MyTurboLoader", inputs: { weights: "turbo.safetensors" } },
+ *   "2": { class_type: "CLIPLoader", inputs: { clip_name: "t5xxl.safetensors", type: "flux" } }
+ * }
+ *
+ * const affinity = PoolAffinity.make({ loaders: { MyTurboLoader: { weights: "model" } }, tiers: ["model"] })
+ * PoolAffinity.workflowKey(workflow, affinity) // => Option.some("model:turbo.safetensors")
+ * ```
+ *
  * @since 0.0.4
  * @category constructors
  */
@@ -205,43 +207,17 @@ export const make = (options?: Options): Config => ({
 })
 
 /**
- * Sets the `PoolAffinity` the pool and its router read, `make(options)`.
- * Provide it to the layer that builds the pool's handlers.
- *
- * **Example** (Keying on the diffusion model alone, with a custom loader)
- *
- * ```ts import.meta.vitest
- * import { Effect, Option } from "effect"
- * import { PoolAffinity } from "effect-comfy/pool"
- *
- * const workflow = {
- *   "1": { class_type: "MyTurboLoader", inputs: { weights: "turbo.safetensors" } },
- *   "2": { class_type: "CLIPLoader", inputs: { clip_name: "t5xxl.safetensors", type: "flux" } }
- * }
- *
- * const key = PoolAffinity.workflowKey(workflow).pipe(
- *   Effect.provide(PoolAffinity.layer({ loaders: { MyTurboLoader: { weights: "model" } }, tiers: ["model"] }))
- * )
- * Effect.runSync(key) // => Option.some("model:turbo.safetensors")
- * ```
- *
- * @since 0.0.4
- * @category layers
- */
-export const layer = (options?: Options): Layer.Layer<never> => Layer.succeed(PoolAffinity, make(options))
-
-/**
- * The affinity key of `workflow`, by the `PoolAffinity` in context: each file
+ * The affinity key of `workflow`, by `config`: each file
  * a loader names in a tier the key is made of, as `<tier>:<file>`, sorted and
  * joined with `|`. The same models give the same key, whatever node ids or
  * loader classes the workflow uses. None when no loader it knows names a
- * file. `ComfyRouter.layerConsistentHash` places a write by this key when the
+ * file. `ComfyRouter.consistentHash` places a write by this key when the
  * call carries none of its own.
  *
  * **Example** (A LoRA and a VAE leave the key of a Flux workflow alone)
  *
  * ```ts import.meta.vitest
- * import { Effect, Option } from "effect"
+ * import { Option } from "effect"
  * import { PoolAffinity } from "effect-comfy/pool"
  *
  * const workflow = {
@@ -251,11 +227,11 @@ export const layer = (options?: Options): Layer.Layer<never> => Layer.succeed(Po
  *   "4": { class_type: "VAELoader", inputs: { vae_name: "ae.st" } }
  * }
  *
- * Effect.runSync(PoolAffinity.workflowKey(workflow)) // => Option.some("encoder:clip_l.st|encoder:t5.st|model:flux.gguf")
+ * PoolAffinity.workflowKey(workflow) // => Option.some("encoder:clip_l.st|encoder:t5.st|model:flux.gguf")
  * ```
  *
  * @since 0.0.4
  * @category keys
  */
-export const workflowKey = (workflow: ApiWorkflow): Effect.Effect<Option.Option<string>> =>
-  Effect.map(Effect.service(PoolAffinity), (config) => extractWorkflowAffinity(config, workflow))
+export const workflowKey = (workflow: ApiWorkflow, config: Config = defaults): Option.Option<string> =>
+  extractWorkflowAffinity(config, workflow)

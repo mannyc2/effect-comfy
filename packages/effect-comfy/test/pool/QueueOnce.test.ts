@@ -80,7 +80,7 @@ layer(Platform)("A prompt with an id of its own", (test) => {
     Effect.gen(function* () {
       const openDuration = "60 seconds"
       const opened = yield* openPool([{}, {}], {
-        breaker: { tripPolicy: CircuitBreaker.consecutive(1), openDuration },
+        circuitBreaker: { tripPolicy: CircuitBreaker.consecutive(1), openDuration },
         order
       })
       const send = sends[call](opened.pool)
@@ -156,8 +156,8 @@ layer(Platform)("A prompt with an id of its own", (test) => {
 
 /** As a program may write its own: a class, whose methods need their `this`. */
 class OwnDirectory {
-  readonly #inner: PromptDirectory.PromptDirectory["Service"]
-  constructor(inner: PromptDirectory.PromptDirectory["Service"]) {
+  readonly #inner: PromptDirectory.PromptDirectory
+  constructor(inner: PromptDirectory.PromptDirectory) {
     this.#inner = inner
   }
   getOrReserve<E, R>(id: ComfySchema.PromptId, choose: Effect.Effect<PoolSchema.BackendId, E, R>) {
@@ -192,12 +192,8 @@ class OwnDirectory {
 layer(Platform)("A pool with a directory of the program's own", (test) => {
   test.effect.each(calls)("places a prompt anew by %s when it is on a backend the pool has no more", (call) =>
     Effect.gen(function* () {
-      const memory = Context.get(yield* Layer.build(PromptDirectory.layerMemory()), PromptDirectory.PromptDirectory)
-      const directory = new OwnDirectory(memory)
-      const opened = yield* openPool([{}, {}], {
-        order,
-        directory: Layer.succeed(PromptDirectory.PromptDirectory, PromptDirectory.PromptDirectory.of(directory))
-      })
+      const memory = yield* PromptDirectory.memory()
+      const opened = yield* openPool([{}, {}], { order, promptDirectory: Effect.succeed(new OwnDirectory(memory)) })
       yield* memory.set(promptId, { backendId: PoolSchema.BackendId.make("gpu-9"), uncertain: false })
       const send = sends[call](opened.pool)
       // As a new prompt, it goes where its caller asks for, or nowhere.

@@ -118,18 +118,19 @@ export const logIn = (host: Pick<Effect.Success<ReturnType<typeof openHost>>, "s
 export const rpcOf = (id: PoolSchema.BackendId) => `/backends/${id}/rpc`
 
 /**
- * A host of the pool that `openPool` opened, with `FakeComfy.token` unless
- * `options` have another, and the app's own `pages` beside it.
+ * A host of the pool that `openPool` opened, with `FakeComfy.token` and the
+ * router of that pool unless `options` have others, and the app's own `pages`
+ * beside it.
  */
 export const openPoolHost = (
-  { context }: Pick<Effect.Success<ReturnType<typeof openPool>>, "context">,
+  { context, router }: Pick<Effect.Success<ReturnType<typeof openPool>>, "context" | "router">,
   options: Partial<MultiHost.Options> = {},
   around: {
     readonly pages?: Pages<ComfyBackends.ComfyBackends>
   } = {}
 ) =>
   serve(
-    Layer.merge(MultiHost.layer({ token: FakeComfy.token, ...options }), around.pages ?? Layer.empty).pipe(
+    Layer.merge(MultiHost.layer({ token: FakeComfy.token, router, ...options }), around.pages ?? Layer.empty).pipe(
       Layer.provide(Layer.succeedContext(context))
     ),
     options.protocol

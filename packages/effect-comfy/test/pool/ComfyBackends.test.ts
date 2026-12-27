@@ -167,7 +167,7 @@ layer(Platform)("ComfyBackends", (test) => {
   test.effect("keeps what it knows of a backend while its server stays the same, and of a new one nothing", () =>
     Effect.gen(function* () {
       const opened = yield* openPool([{ maxQueueDepth: 2, tags: ["big"] }], {
-        breaker: { tripPolicy: CircuitBreaker.consecutive(1), openDuration: "1 hour" }
+        circuitBreaker: { tripPolicy: CircuitBreaker.consecutive(1), openDuration: "1 hour" }
       })
       const { backends, dynamic, reach } = opened
       const [spec] = opened.specs

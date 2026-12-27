@@ -3,7 +3,7 @@
  * what a caller is told when the host doesn't take it.
  */
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, Equal, Formatter, Layer, Order, Record, Stream } from "effect"
+import { Array, Effect, Equal, Formatter, Order, Record, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { ComfyError, ComfySchema } from "../../src/index.ts"
 import { ComfyRouter, PoolError, PoolRouting, PoolSchema } from "../../src/pool/index.ts"
@@ -17,19 +17,16 @@ const protocols = ["websocket", "http"] as const
 const render = workflow("KSampler")
 
 // Prefers the backend that an affinity names, and `gpu-0` without one.
-const byAffinity = Layer.succeed(
-  ComfyRouter.ComfyRouter,
-  ComfyRouter.ComfyRouter.of({
-    route: (request, candidates) =>
-      Effect.map(ComfyRouter.filterEligible(request, candidates), (eligible) =>
-        Array.sortWith(
-          Array.map(eligible, ({ id }) => id),
-          (id) => id !== (request.affinityKey ?? gpu0),
-          Order.Boolean
-        )
+const byAffinity: Effect.Effect<ComfyRouter.ComfyRouter> = Effect.succeed({
+  route: (request, candidates) =>
+    Effect.map(ComfyRouter.filterEligible(request, candidates), (eligible) =>
+      Array.sortWith(
+        Array.map(eligible, ({ id }) => id),
+        (id) => id !== (request.affinityKey ?? gpu0),
+        Order.Boolean
       )
-  })
-)
+    )
+})
 
 const ways = {
   names: PoolRouting.withBackend("gpu-1"),

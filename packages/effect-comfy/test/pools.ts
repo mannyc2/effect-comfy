@@ -8,15 +8,7 @@ import { FetchHttpClient, HttpClient } from "effect/http"
 import { Socket } from "effect/socket"
 import { ClusterControl, HostObservability } from "../src/host/index.ts"
 import { ComfyClient, ComfyConnection } from "../src/index.ts"
-import {
-  ComfyBackends,
-  ComfyPool,
-  ComfyRouter,
-  PoolAffinity,
-  PoolHooks,
-  PoolSchema,
-  type PromptDirectory
-} from "../src/pool/index.ts"
+import { ComfyBackends, ComfyPool, ComfyRouter, PoolHooks, PoolSchema } from "../src/pool/index.ts"
 import { internalsOf } from "../src/pool/internal/backendInternals.ts"
 import { FakeComfy } from "../src/testing/index.ts"
 import { nodeHttpServer } from "./FakeComfyNode.ts"
@@ -38,8 +30,6 @@ export interface Gpu extends Omit<ComfyBackends.BackendSpec, "connection"> {
 type Procedures = ComfyBackends.BackendHandle["procedures"]
 
 export interface PoolSetup extends ComfyBackends.PoolOptions {
-  /** With a circuit breaker, set so. */
-  readonly breaker?: ComfyBackends.CircuitBreakerOptions
   readonly storage?: PoolSchema.StorageMode
   /** Whose saved workflows its clients read and write. */
   readonly userdataBackend?: PoolSchema.BackendId | "shared"
@@ -49,27 +39,20 @@ export interface PoolSetup extends ComfyBackends.PoolOptions {
   readonly http?: Layer.Layer<HttpClient.HttpClient>
   /** Counts what it does in the program's metrics. */
   readonly metrics?: boolean
-  /** With this router, unless `order` is given. */
-  readonly router?: Layer.Layer<ComfyRouter.ComfyRouter, never, ComfyBackends.ComfyBackends>
+  /** With this router, whatever `order` says. */
+  readonly router?: Effect.Effect<ComfyRouter.ComfyRouter, never, ComfyBackends.ComfyBackends>
   /** Told of what the pool does, in place of what `healthChanges`, `decisions` and `failovers` are told. */
   readonly hooks?: PoolHooks.PoolHooks["Service"]
-  /** Which of the models that a run loads a router goes by. */
-  readonly affinity?: PoolAffinity.Options
-  /** With this directory of prompts, rather than one of its own. */
-  readonly directory?: Layer.Layer<PromptDirectory.PromptDirectory>
 }
 
-const routerInOrder = (order: ReadonlyArray<PoolSchema.BackendId>) =>
-  Layer.succeed(
-    ComfyRouter.ComfyRouter,
-    ComfyRouter.ComfyRouter.of({
-      route: (request, candidates) =>
-        Effect.map(ComfyRouter.filterEligible(request, candidates), (eligible) => {
-          const ranked = Array.filter(order, (id) => Array.some(eligible, (each) => each.id === id))
-          return Array.isReadonlyArrayNonEmpty(ranked) ? ranked : Array.map(eligible, ({ id }) => id)
-        })
-    })
-  )
+const routerInOrder = (order: ReadonlyArray<PoolSchema.BackendId>): Effect.Effect<ComfyRouter.ComfyRouter> =>
+  Effect.succeed({
+    route: (request, candidates) =>
+      Effect.map(ComfyRouter.filterEligible(request, candidates), (eligible) => {
+        const ranked = Array.filter(order, (id) => Array.some(eligible, (each) => each.id === id))
+        return Array.isReadonlyArrayNonEmpty(ranked) ? ranked : Array.map(eligible, ({ id }) => id)
+      })
+  })
 
 /** A fake ComfyUI, and where it is. */
 export const openFake = (options: FakeComfy.Options = {}) =>
@@ -99,14 +82,11 @@ export const queueOf = ({ queuePending, queueRunning }: PoolSchema.BackendSnapsh
 export const openPool = Effect.fnUntraced(function* (
   gpus: ReadonlyArray<Gpu>,
   {
-    affinity,
-    breaker,
-    directory,
     hooks,
     http: client = NodeHttpClient.layerUndici,
     metrics = false,
     order,
-    router,
+    router = order === undefined ? undefined : routerInOrder(order),
     storage,
     userdataBackend,
     ...options
@@ -132,19 +112,15 @@ export const openPool = Effect.fnUntraced(function* (
   const start = Effect.gen(function* () {
     const context = yield* Layer.build(
       Layer.merge(
-        Layer.provideMerge(ComfyPool.toComfyClient, ComfyPool.layerClient({ storage, userdataBackend })),
+        Layer.provideMerge(ComfyPool.toComfyClient, ComfyPool.layerClient({ router, storage, userdataBackend })),
         ClusterControl.layer
       ).pipe(
-        Layer.provide(PoolAffinity.layer(affinity)),
-        Layer.provideMerge(directory ?? Layer.empty),
-        Layer.provideMerge(order === undefined ? (router ?? Layer.empty) : routerInOrder(order)),
         Layer.provideMerge(
           ComfyBackends.layerDynamic(
             Record.fromEntries(Array.map(specs, (spec, index) => [`gpu-${index}`, spec] as const)),
             { healthCheckInterval: false, initialProbe: false, ...options }
           )
         ),
-        Layer.provideMerge(breaker === undefined ? Layer.empty : ComfyBackends.layerCircuitBreaker(breaker)),
         Layer.provideMerge(metrics ? HostObservability.layerMetrics : Layer.empty),
         Layer.provideMerge(
           Layer.succeed(
@@ -191,10 +167,8 @@ export const openPool = Effect.fnUntraced(function* (
       control: Context.get(context, ClusterControl.ClusterControl),
       /** Does `effect` as a call to a backend, which its circuit counts. */
       inCircuit: <A, E>(id: PoolSchema.BackendId, effect: Effect.Effect<A, E>) =>
-        Effect.flatMap(internalsOf(backends).circuitBreaker, (service) =>
-          Effect.flatMap(Effect.fromOption(service), (circuits) =>
-            circuits.execute(effect, { key: ComfyBackends.circuitKey(id) })
-          )
+        Effect.flatMap(Effect.fromOption(internalsOf(backends).breaker), (circuits) =>
+          circuits.execute(effect, { key: ComfyBackends.circuitKey(id) })
         ),
       /** Asks one ComfyUI on the pool's own connection to it, which tells the pool nothing of the call. */
       on: <A, E, R>(id: PoolSchema.BackendId, ask: (procedures: Procedures) => Effect.Effect<A, E, R>) =>
@@ -208,6 +182,7 @@ export const openPool = Effect.fnUntraced(function* (
   return {
     ...(yield* start),
     start,
+    router,
     fakes: Array.map(servers, ({ fake }) => fake),
     specs,
     /** How the health of the backends changed, as `PoolHooks` tells it. */

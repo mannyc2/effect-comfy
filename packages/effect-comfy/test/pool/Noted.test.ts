@@ -1,6 +1,7 @@
 /** What a pool notes of a prompt that it did not send, from what a ComfyUI answers about it. */
 import { assert, layer } from "@effect/vitest"
-import { Array, Context, Effect, Layer, Option, Stream } from "effect"
+import { Array, DateTime, Effect, Option, Stream } from "effect"
+import { TestClock } from "effect/testing"
 import { ComfySchema } from "../../src/index.ts"
 import { PoolRouting, type PoolSchema, PromptDirectory } from "../../src/pool/index.ts"
 import { FakeComfy } from "../../src/testing/index.ts"
@@ -11,14 +12,18 @@ const promptId = ComfySchema.PromptId.make("6a1f0f5e-8c4e-4d0a-9d3c-0e7a5b1c2d3e
 const nextId = ComfySchema.PromptId.make("6a1f0f5e-8c4e-4d0a-9d3c-0e7a5b1c2d3f")
 
 const openNoting = Effect.gen(function* () {
-  const directory = Context.get(yield* Layer.build(PromptDirectory.layerMemory()), PromptDirectory.PromptDirectory)
-  const opened = yield* openPool([{}, {}], { directory: Layer.succeed(PromptDirectory.PromptDirectory, directory) })
+  const directory = yield* PromptDirectory.memory()
+  const opened = yield* openPool([{}, {}], { promptDirectory: Effect.succeed(directory) })
   const ownerOf = (id: ComfySchema.PromptId) =>
     Effect.map(directory.get(id), (owner) => Option.getOrUndefined(owner)?.backendId)
   return {
     ...opened,
     /** The backend the prompt is noted to be on, and those its picture is. */
     noted: Effect.all({ prompt: ownerOf(promptId), picture: directory.locateArtifact(FakeComfy.outputImage) }),
+    /** When it was noted where the prompt is. */
+    notedAt: Effect.map(directory.get(promptId), (owner) =>
+      Option.map(owner, ({ recordedAt }) => DateTime.toEpochMillis(recordedAt))
+    ),
     ownerOf
   }
 })
@@ -62,7 +67,8 @@ layer(Platform)("A pool", (test) => {
   >([
     ["GetQueue", ({ pool }) => pool("GetQueue")],
     ["GetQueue of one backend", ({ pool }) => PoolRouting.withBackend(pool("GetQueue"), gpu1)],
-    ["GetClusterQueue", ({ control }) => control("GetClusterQueue")]
+    ["GetClusterQueue", ({ control }) => control("GetClusterQueue")],
+    ["a check of the backend", ({ backends }) => backends.probe(gpu1)]
   ])("notes from %s where the prompts are that run and wait, and how many", ([, call]) =>
     Effect.gen(function* () {
       const opened = yield* openNoting
@@ -79,6 +85,18 @@ layer(Platform)("A pool", (test) => {
         Array.map(snapshots, (snapshot) => queueOf(snapshot)),
         [0, 2]
       )
+    })
+  )
+
+  // A directory may write each note to a disk.
+  test.effect("notes a prompt that stays in a queue every five minutes, not on each check", () =>
+    Effect.gen(function* () {
+      const { backends, notedAt, on } = yield* openNoting
+      yield* on(gpu1, ({ QueuePrompt }) => QueuePrompt({ workflow: workflow("Busy"), promptId }))
+      const times = yield* Effect.forEach(["0 minutes", "4 minutes", "1 minute"] as const, (wait) =>
+        TestClock.adjust(wait).pipe(Effect.andThen(backends.probe(gpu1)), Effect.andThen(notedAt))
+      )
+      assert.deepStrictEqual(times, [Option.some(0), Option.some(0), Option.some(300_000)])
     })
   )
 

@@ -389,13 +389,16 @@ and opt-in `healthEndpoints` on `ComfyHost`):
     backend registered anew under the same id. A `Run` whose prompt is in ComfyUI's queue is marked so
     (`inFlightQueued`), since the queue counts it too. A `QueuePrompt` holds its slot until the pool reads
     the backend's queue over its WebSocket, which it opens for that.
-  - `ComfyRouter` ranks eligible backends in preference order via pluggable layers (`layerLeastLoaded` with
-    optional Power of Two Choices, smooth weighted `layerRoundRobin` over `TxRef`, `layerConsistentHash`,
-    `layerCapabilityFilter`, `layerPinned`, or custom), composing atomically inside `Effect.tx` as
-    the pool reserves a slot.
-  - Opt-in `CircuitBreaker` (`ComfyBackends.layerCircuitBreaker` or any `effect/persistence` `CircuitBreaker`
-    layer provided to `ComfyBackends`) classifies only transient failures (`ComfyError.isTransient`, but not a
-    500, which says that one of ComfyUI's handlers raised, and no user workflow errors). A call goes on to the
+  - `ComfyRouter` ranks eligible backends in preference order by the `router` option of the pool's client or host
+    (`leastLoaded` with optional Power of Two Choices, smooth weighted `roundRobin` over `TxRef`, `consistentHash`,
+    `capabilityFilter`, `pinned`, or custom), composing atomically inside `Effect.tx` as the pool reserves a slot.
+  - What sets a pool or a host up is an option of the layer that uses it: `router`, `promptDirectory`,
+    `circuitBreaker` and `rateLimit`. They were layers once, and one provided in the wrong place did nothing and
+    said nothing. A router and a directory are given as the effect that makes them, so what one needs (a
+    `KeyValueStore`) is in the type of the pool's layer.
+  - Opt-in circuit breakers (the `circuitBreaker` option of `ComfyBackends`, over `effect/persistence`) classify
+    only transient failures (`ComfyError.isTransient`, but not a 500, which says that one of ComfyUI's handlers
+    raised, and no user workflow errors). A call goes on to the
     next backend that the router ranked (`internal/failover.ts`): a read after any transient failure, a 500
     too, and a prompt only after one that surely did not queue it (never after a `POST /api/prompt` whose
     outcome is unknown). A stream goes on only until its first element, as its caller has the start of it then.
@@ -414,10 +417,11 @@ and opt-in `healthEndpoints` on `ComfyHost`):
     inside `Effect.tx` with the pool's slot reservation and a per-`promptId` queueing gate so retries and
     concurrent duplicates execute at most once across the fleet. `promptWrite` in `internal/dispatch.ts` has
     all that keeps a prompt from running twice, for `QueuePrompt`, `Run` and `RunTemplate`: the gate, the claim
-    of a backend with the prompt's owner, and what a failed attempt gives back. The gate and the default
-    in-memory directory belong to the `ComfyBackends` service, in its one internal member, so every client of one pool shares
+    of a backend with the prompt's owner, and what a failed attempt gives back. The gate and the
+    directory belong to the `ComfyBackends` service, in its one internal member, so every client of one pool shares
     them, also one built over a copy of the service, and no two pools do. The in-memory directory ends with
-    the program, so a pool also records the prompt ids that each probe reads in a backend's queue: after a
+    the program, so a pool also records the prompt ids that each probe reads in a backend's queue (in any
+    directory, but a prompt it has there already only every five minutes, as a store writes each to disk): after a
     restart, a prompt still queued is not made again on another backend. One that ended meanwhile is known
     only to a durable directory, which `comfy serve` keeps by default when it has several backends.
   - A call about a prompt (`WatchPrompt`, `GetHistory`, `GetJob`, `CancelQueued`, `Interrupt`) goes to the
@@ -473,20 +477,18 @@ and opt-in `healthEndpoints` on `ComfyHost`):
       have only the uploads it was given since, unless no other backend has the file
       (`internal/fileHolders.ts`). A re-upload under the same name on the
       same backend during a copy is not seen; an artifact entry 0.0.3 persisted with one backend is dropped
-      when `layerKeyValueStore` hydrates.
-  - `PoolAffinity` decides the affinity key `layerConsistentHash` places a write by. Each loader input that
+      when `PromptDirectory.keyValueStore` hydrates.
+  - `PoolAffinity` decides the affinity key `ComfyRouter.consistentHash` places a write by. Each loader input that
     names a model file has a tier (`model`, `encoder`, `vae`, `processor`, `adapter`, heaviest first);
     `builtinLoaders` covers ComfyUI 0.46.4's loaders, DynamicGroup rows such as `loras.*.lora_name` included,
     and ComfyUI-GGUF's. By default only `model` and `encoder` files make the key, so a workflow that changes
     its LoRA, VAE or ControlNet stays on the GPU holding its base model; a workflow loading neither keys on
     the heaviest tier it loads. The key is `<tier>:<file>` parts, sorted and joined, so node ids and loader
-    classes play no part. `PoolAffinity` is a `Context.Reference` with these defaults; `PoolAffinity.layer`
-    sets the tiers and adds a custom node's loaders. Provided to the pool's handlers layer, it reaches both
-    readers, which read it per call in the handler's fiber: the router, for a `Run`'s workflow, and the pool,
-    for a `RunTemplate`.
-  - A `RunTemplate` without `x-comfy-affinity`, under a router that ranks by affinity (`ComfyRouter.usesAffinity`,
-    set by `layerConsistentHash`), is described on one backend before it is routed, so its model loaders give it
-    the key a `Run` of the same workflow gets.
+    classes play no part. The router's `affinity` option sets the tiers and adds a custom node's loaders
+    (`PoolAffinity.make`). The router reads it for a `Run`'s workflow, and has it as its own `affinity`, by which
+    the pool makes the key of a `RunTemplate`.
+  - A `RunTemplate` without `x-comfy-affinity`, under a router that has an `affinity`, is described on one
+    backend before it is routed, so its model loaders give it the key a `Run` of the same workflow gets.
   - `PoolRouting` defines `x-comfy-backend`, `x-comfy-tags`, and `x-comfy-affinity` header helpers
     (`withBackend`, `withTags`, `withAffinity` built over `ComfyClient.withHeaders`) and the `Routing` RPC
     middleware carrying typed `PoolError`s (`UnknownBackend`, `NoAvailableBackend`, `BackendRequired`,
@@ -498,7 +500,7 @@ and opt-in `healthEndpoints` on `ComfyHost`):
     `join` registers it draining (`DynamicComfyBackends.register` with `draining: true`, so its record
     is draining from the start and no write reaches it before it is ready), waits until
     `refreshCapabilities` (outside the circuit breaker) answers with the node classes asked for, which
-    also fills the cache `layerCapabilityFilter` reads, then resets its circuit and probes it, so it enters
+    also fills the cache `capabilityFilter` reads, then resets its circuit and probes it, so it enters
     rotation `Healthy` rather than `Unhealthy` from the probes that failed while it booted. Its warm-up
     runs on the backend's own connection, not through the router, and loads the models the workflows use,
     which `eagerConnect` (a WebSocket opened early) does not. A backend not ready in time, or whose warm-up
@@ -921,7 +923,7 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   says how. `test/session/FakeBridge.ts` is the fake add-on its tests run against.
 - `src/pool/` (`effect-comfy/pool`) and `src/host/` (`effect-comfy/host`): several ComfyUI servers
   as one, in process or served, as "Multiple ComfyUI servers" describes. `PoolAffinity` makes the key
-  `layerConsistentHash` places a write by from the tiers of model files its loaders name, configurable and
+  `ComfyRouter.consistentHash` places a write by from the tiers of model files its loaders name, configurable and
   extensible with custom loaders; under `storage: "local"` the pool copies the uploads a write loads to
   the backend that runs it, failing over when a copy fails and failing with `UploadNotCopied` when no
   backend is left. `test/pool/PoolAffinity.test.ts`, `test/pool/Copies.test.ts`, `test/pool/Names.test.ts`
