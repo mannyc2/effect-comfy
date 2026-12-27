@@ -338,8 +338,8 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `**/draw/**` groups in `.oxlintrc.json`; the example's row in `examples/README.md`; the sections on
   drawing in the three READMEs; and what names `effect-comfy/draw` in `docs/effect-audit.md` and
   `GalleryDrawing` and `Sheets` in `docs/fixtures.md`.
-  What it added to `effect-comfy/workflow` stays, `Recipe` included, as do `internal/itemsOf.ts` and `internal/png.ts`:
-  the converter and `PngMetadata` use them.
+  What it added to `effect-comfy/workflow` stays, `Recipe` included, as do `internal/itemsOf.ts`, `internal/png.ts`
+  and `internal/exif.ts`: the converter, `PngMetadata` and `ImageInfo` use them.
 - **Single nodes (`effect-comfy/session`: `NodeSession`, `SessionError`, `ValueInfo`; the `effect-comfy-bridge` add-on).**
   Delete `packages/effect-comfy/src/session/`, `packages/effect-comfy/test/session/`, `docs/single-nodes.md`,
   and `comfyui/`, of which `effect-comfy/local` needs `bridge/idle.py`, `bridge/install.py`, the greeting in
