@@ -212,7 +212,14 @@ export const mergeRefinedAssetTags = (
   return Array.take(Array.sort(summedTags(all), byTagUse), asked.limit ?? 100)
 }
 
-const byBackendIdEntry: Order.Order<readonly [BackendId, Queue]> = Order.mapInput(String.Order, ([id]) => id)
+/** The queues of several backends, in the order of their ids. */
+export const queuesById = (
+  queues: HashMap.HashMap<BackendId, Queue>
+): ReadonlyArray<readonly [id: BackendId, queue: Queue]> =>
+  Array.sort(
+    HashMap.entries(queues),
+    Order.mapInput(String.Order, ([id]: readonly [BackendId, Queue]) => id)
+  )
 
 export const mergeQueues = (queues: ReadonlyArray<Queue>): Queue => ({
   running: Array.flatMap(queues, (queue) => queue.running),
@@ -220,7 +227,7 @@ export const mergeQueues = (queues: ReadonlyArray<Queue>): Queue => ({
 })
 
 export const mergeQueueMap = (map: HashMap.HashMap<BackendId, Queue>): Queue =>
-  mergeQueues(Array.map(Array.sort(Array.fromIterable(HashMap.entries(map)), byBackendIdEntry), ([, queue]) => queue))
+  mergeQueues(Array.map(queuesById(map), ([, queue]) => queue))
 
 /**
  * The histories of several backends, each oldest first, as one: each prompt

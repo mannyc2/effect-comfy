@@ -81,7 +81,7 @@ export class PoolHooks extends Context.Service<
      * @since 0.0.6
      */
     readonly onRouteSettled?: (decision: RouteDecision) => Effect.Effect<void>
-    /** Fired when an `ExecutionPlan` moves from a failed candidate backend to the next one. */
+    /** Fired when a call moves from a failed candidate backend to the next one. */
     readonly onFailover?: (failover: Failover) => Effect.Effect<void>
   }
 >()("effect-comfy/pool/PoolHooks") {}

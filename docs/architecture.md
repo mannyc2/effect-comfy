@@ -395,10 +395,11 @@ and opt-in `healthEndpoints` on `ComfyHost`):
     the pool reserves a slot.
   - Opt-in `CircuitBreaker` (`ComfyBackends.layerCircuitBreaker` or any `effect/persistence` `CircuitBreaker`
     layer provided to `ComfyBackends`) classifies only transient failures (`ComfyError.isTransient`, but not a
-    500, which says that one of ComfyUI's handlers raised, and no user workflow errors) and pairs with `ExecutionPlan` (`Effect.withExecutionPlan` /
-    `Stream.withExecutionPlan({ preventFallbackOnPartialStream: true })`) for safe read failover and strictly
-    pre-dispatch write failover (never failing over after an outcome-unknown `POST /api/prompt` failure). A node
-    class whose definition fails is a workflow error too: ComfyUI answers 500 for it each time, but it counts as
+    500, which says that one of ComfyUI's handlers raised, and no user workflow errors). A call goes on to the
+    next backend that the router ranked (`internal/failover.ts`): a read after any transient failure, a 500
+    too, and a prompt only after one that surely did not queue it (never after a `POST /api/prompt` whose
+    outcome is unknown). A stream goes on only until its first element, as its caller has the start of it then.
+    A node class whose definition fails is a workflow error too: ComfyUI answers 500 for it each time, but it counts as
     missing (`internal/nodeClasses.ts`), so `GetObjectInfo` for that class and a run of a template go on to a
     backend that has it, and the first one stays in use. When no backend has the class and one did not
     answer, or is not asked while its circuit is open, `GetObjectInfo` fails with that one's error, since it may
@@ -411,8 +412,10 @@ and opt-in `healthEndpoints` on `ComfyHost`):
     holding it, in memory, for so long and so many (`internal/boundedTxMap.ts`), with a copy in a
     `KeyValueStore` when it is to outlive the program (`internal/persistedTxMap.ts`), composing
     inside `Effect.tx` with the pool's slot reservation and a per-`promptId` queueing gate so retries and
-    concurrent duplicates execute at most once across the fleet. The gate and the default in-memory directory
-    belong to the `ComfyBackends` service, in its one internal member, so every client of one pool shares
+    concurrent duplicates execute at most once across the fleet. `promptWrite` in `internal/dispatch.ts` has
+    all that keeps a prompt from running twice, for `QueuePrompt`, `Run` and `RunTemplate`: the gate, the claim
+    of a backend with the prompt's owner, and what a failed attempt gives back. The gate and the default
+    in-memory directory belong to the `ComfyBackends` service, in its one internal member, so every client of one pool shares
     them, also one built over a copy of the service, and no two pools do. The in-memory directory ends with
     the program, so a pool also records the prompt ids that each probe reads in a backend's queue: after a
     restart, a prompt still queued is not made again on another backend. One that ended meanwhile is known

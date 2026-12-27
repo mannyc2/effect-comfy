@@ -257,6 +257,15 @@ layer(NodeSocket.layerWebSocketConstructor)("Uploads of one name", (test) => {
     })
   )
 
+  test.effect("are sent to the backend that has the file, whichever the router prefers", () =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([{}, {}], { order: [gpu0, gpu1] })
+      yield* uploadTo(opened, gpu1, "logo.png", "a logo")
+      yield* opened.pool("UploadImage", { image: bytesOf("a logo"), filename: "logo.png" })
+      assert.deepStrictEqual(yield* filesOf(opened), [[], ["logo.png: a logo"]])
+    })
+  )
+
   test.effect("replace each other with `overwrite`, on every backend", () =>
     Effect.gen(function* () {
       const opened = yield* openPool([{}, {}])

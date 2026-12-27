@@ -3,10 +3,11 @@
  * and nothing is ever answered. What the others say does not wait for it.
  */
 import { assert, layer } from "@effect/vitest"
-import { Effect, Fiber, Predicate, Queue, Record, String } from "effect"
+import { Array, Effect, Fiber, Option, Predicate, Queue, Record, Stream, String } from "effect"
 import { TestClock } from "effect/testing"
 import { ComfySchema } from "../../src/index.ts"
 import { HostSchema } from "../../src/host/index.ts"
+import { PoolSchema } from "../../src/pool/index.ts"
 import { passesAfter, up } from "../network.ts"
 import { gpu0, gpu1, openPool, Platform } from "../pools.ts"
 
@@ -81,6 +82,31 @@ layer(Platform)("A pool of which one ComfyUI is frozen", (test) => {
   test.effect.each(Record.keys(lookups))("cannot say for sure on %s when no other has it", (call) =>
     Effect.gen(function* () {
       assert.strictEqual(yield* waited(lookups[call]), unreachable)
+    })
+  )
+
+  test.effect.each(["GetQueue", "CancelQueued"] as const)("asks every other for %s at once, however many", (call) =>
+    Effect.gen(function* () {
+      const ids = Array.makeBy(10, (n) => PoolSchema.BackendId.make(`gpu-${n}`))
+      const opened = yield* openPool(Array.map(ids, () => ({})))
+      const asked = yield* Queue.unbounded<PoolSchema.BackendId>()
+      yield* Effect.forEach(ids, (each) =>
+        opened.reach(each, {
+          ...up,
+          http: passesAfter(Effect.andThen(Queue.offer(asked, each), each === gpu0 ? Effect.never : Effect.void))
+        })
+      )
+      yield* Effect.forkChild({ ...merged, ...lookups }[call](opened))
+      // The clock stands still, so `gpu-0` never counts as unreachable.
+      const all = yield* Stream.fromQueue(asked).pipe(
+        Stream.scan(
+          () => Array.empty<PoolSchema.BackendId>(),
+          (before, each) => Array.union(before, [each])
+        ),
+        Stream.filter((before) => before.length === ids.length),
+        Stream.runHead
+      )
+      assert.isTrue(Option.isSome(all))
     })
   )
 

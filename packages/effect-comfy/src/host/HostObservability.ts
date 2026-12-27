@@ -46,7 +46,7 @@ export const metrics = {
     incremental: true
   }),
   failoversTotal: Metric.counter("comfy_host_failovers_total", {
-    description: "Total ExecutionPlan failovers between ComfyUI backends",
+    description: "Total moves of a call from a ComfyUI backend that failed to the next one",
     incremental: true
   }),
   healthTransitionsTotal: Metric.counter("comfy_host_health_transitions_total", {
