@@ -23,7 +23,7 @@ import { McpProtocol, McpServer } from "effect/ai"
 import { FetchHttpClient } from "effect/http"
 import { ComfyClient, ComfyRpcs, ComfySchema } from "effect-comfy"
 import { RpcMcp, TemplateTools } from "effect-comfy/mcp"
-import { Template } from "effect-comfy/workflow"
+import { WorkflowProblem } from "effect-comfy/workflow"
 
 /**
  * The procedures an agent may call. Nothing else becomes a tool, so adding a
@@ -107,7 +107,7 @@ export const program = Effect.gen(function* () {
     SchemaError: (error) => Console.error(`Not a saved workflow path: ${error.message}`),
     WorkflowNotFound: (error) => Console.error(error.message),
     TemplateInvalid: (error) =>
-      Effect.forEach(error.problems, (problem) => Console.error(`- ${Template.describeProblem(problem)}`), {
+      Effect.forEach(error.problems, (problem) => Console.error(`- ${WorkflowProblem.describe(problem)}`), {
         discard: true
       })
   })

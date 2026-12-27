@@ -26,7 +26,7 @@ import { Argument, Command, Flag } from "effect/cli"
 import { FetchHttpClient } from "effect/http"
 import { ComfyClient, ComfyError, ComfyRpcs, ComfySchema } from "effect-comfy"
 import { RpcCli } from "effect-comfy/cli"
-import { Template } from "effect-comfy/workflow"
+import { Template, WorkflowProblem } from "effect-comfy/workflow"
 
 /**
  * The procedures that become commands, named in kebab case (`GetQueue` is
@@ -86,7 +86,7 @@ const paint = Command.make(
     Effect.catchTags({
       WorkflowNotFound: (error) => Console.error(error.message),
       TemplateInvalid: (error) =>
-        Effect.forEach(error.problems, (problem) => Console.error(`- ${Template.describeProblem(problem)}`), {
+        Effect.forEach(error.problems, (problem) => Console.error(`- ${WorkflowProblem.describe(problem)}`), {
           discard: true
         }),
       PromptValidationError: (error) =>

@@ -111,12 +111,25 @@ layer(layerWith({}), { buildPerTest: true })("comfy run", (it) => {
       assert.deepStrictEqual(problems, [
         {
           _tag: "BadValue",
-          name: "3.steps",
-          address: "3.steps",
+          nodeId: "3",
+          classType: "KSampler",
+          input: "steps",
           message: "Expected a value greater than or equal to 1"
         },
-        { _tag: "BadValue", name: "3.seed", address: "3.seed", message: 'Expected a decimal number, got "0x10"' },
-        { _tag: "BadValue", name: "3.cfg", address: "3.cfg", message: 'Expected a finite number, got "1e999"' },
+        {
+          _tag: "BadValue",
+          nodeId: "3",
+          classType: "KSampler",
+          input: "seed",
+          message: 'Expected a decimal number, got "0x10"'
+        },
+        {
+          _tag: "BadValue",
+          nodeId: "3",
+          classType: "KSampler",
+          input: "cfg",
+          message: 'Expected a finite number, got "1e999"'
+        },
         { _tag: "UnknownName", name: "Nowhere.x", closest: [] }
       ])
       assert.deepStrictEqual(yield* queued, [])

@@ -52,7 +52,7 @@ import { RpcClient } from "effect/rpc"
 import { type ComfyClient, ComfyError } from "effect-comfy"
 import type { RpcCli } from "effect-comfy/cli"
 import { Backdrop, Card, Fonts, Frame, Layout, Look, Theme, WorkflowView } from "effect-comfy/draw"
-import { EditorWorkflow, NodeSpec, Workflow } from "effect-comfy/workflow"
+import { type EditorWorkflow, NodeSpec, Workflow, WorkflowProblem } from "effect-comfy/workflow"
 import * as Clipboard from "../internal/clipboard.ts"
 import * as CardOf from "../internal/drawCard.ts"
 import * as Image from "../internal/drawImage.ts"
@@ -337,9 +337,9 @@ const readTheme = Effect.fnUntraced(function* (name: string) {
   })
 })
 
-const warnOfLosses = Effect.fnUntraced(function* (lost: ReadonlyArray<EditorWorkflow.Problem>) {
+const warnOfLosses = Effect.fnUntraced(function* (lost: ReadonlyArray<WorkflowProblem.WorkflowProblem>) {
   if (Array.isReadonlyArrayNonEmpty(lost)) {
-    const lines = Array.map(lost, (problem) => safe(EditorWorkflow.describeProblem(problem)))
+    const lines = Array.map(lost, (problem) => safe(WorkflowProblem.describe(problem)))
     yield* Console.error(
       `The picture is without some of this workflow, which the editor has no place for:\n${Array.join(lines, "\n")}`
     )

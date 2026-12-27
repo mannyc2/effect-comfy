@@ -428,8 +428,8 @@ image_boogu_image_0_1_turbo_t2i: same
 image_chroma1_radiance_text_to_image: same
 image_chroma_text_to_image: same
 image_chrono_edit_14B: same
-image_ernie_image: refused: Node 88:92's source: it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt. Node 88:93's source: it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt.
-image_ernie_image_turbo: refused: Node 88:100's source: it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt. Node 88:99's source: it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt.
+image_ernie_image: refused: Node 88:92 (PreviewAny)'s source: it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt. Node 88:93 (PreviewAny)'s source: it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt.
+image_ernie_image_turbo: refused: Node 88:100 (PreviewAny)'s source: it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt. Node 88:99 (PreviewAny)'s source: it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt.
 image_fibo2_edit_dev_pe: same
 image_fibo2_edit_turbo_pe: same
 image_firered_image_edit1_1: same
@@ -493,10 +493,10 @@ image_qwen_Image_2512_controlnet: same
 image_qwen_image: same
 image_qwen_image_2512_with_2steps_lora: same
 image_qwen_image_2_1_background_removal: same
-image_qwen_image_2_1_image_edit: refused: Node 459:484's on_false: it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt.
-image_qwen_image_2_1_t2i: refused: Node 459:474's on_false: it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt.
-image_qwen_image_2_1_turbo_image_edit: refused: Node 459:484's on_false: it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt.
-image_qwen_image_2_1_turbo_t2i: refused: Node 459:474's on_false: it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt.
+image_qwen_image_2_1_image_edit: refused: Node 459:484 (ComfySwitchNode)'s on_false: it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt.
+image_qwen_image_2_1_t2i: refused: Node 459:474 (ComfySwitchNode)'s on_false: it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt.
+image_qwen_image_2_1_turbo_image_edit: refused: Node 459:484 (ComfySwitchNode)'s on_false: it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt.
+image_qwen_image_2_1_turbo_t2i: refused: Node 459:474 (ComfySwitchNode)'s on_false: it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt.
 image_qwen_image_controlnet_patch: same
 image_qwen_image_edit: same
 image_qwen_image_edit_2509: same
@@ -538,7 +538,7 @@ template_eric_exploded_view: same
 template_eric_seedance_5_subject_and_outfit_combine: same
 template_eric_thumbnail_generator: same
 template_image_speech_to_video: same
-template_ltx2_3_ic_lora_ingredients: refused: Node 129:211's on_false: it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt.
+template_ltx2_3_ic_lora_ingredients: refused: Node 129:211 (ComfySwitchNode)'s on_false: it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt.
 template_ltx2_3_style_transition: same
 template_product_placement: same
 template_qwen_Image_2512_360_lora: same
@@ -632,7 +632,7 @@ video_kandinsky5_t2v: same
 video_ltx2_3_flf2v: same
 video_ltx2_3_i2v: same
 video_ltx2_3_ia2v: same
-video_ltx2_3_ic_lora: refused: Node 129:211's on_false: it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt.
+video_ltx2_3_ic_lora: refused: Node 129:211 (ComfySwitchNode)'s on_false: it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt.
 video_ltx2_3_id_lora: same
 video_ltx2_3_t2v: same
 video_ltx2_5_flf2v: same
@@ -657,8 +657,8 @@ video_pika_h3_flex_t2v: same
 video_wan2.1_alpha_t2v_14B: same
 video_wan2.1_fun_camera_v1.1_1.3B: same
 video_wan2.1_fun_camera_v1.1_14B: same
-video_wan21_scail2_character_replacement: refused: Node 213:184's values.b: it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt. Node 213:184's values.c: it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt. Node 262:241's values.b: it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt. Node 262:241's values.c: it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt.
-video_wan21_scail2_character_replacement_int8: refused: Node 213:184's values.b: it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt. Node 213:184's values.c: it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt. Node 262:241's values.b: it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt. Node 262:241's values.c: it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt.
+video_wan21_scail2_character_replacement: refused: Node 213:184 (ComfyMathExpression)'s values.b: it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt. Node 213:184 (ComfyMathExpression)'s values.c: it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt. Node 262:241 (ComfyMathExpression)'s values.b: it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt. Node 262:241 (ComfyMathExpression)'s values.c: it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt.
+video_wan21_scail2_character_replacement_int8: refused: Node 213:184 (ComfyMathExpression)'s values.b: it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt. Node 213:184 (ComfyMathExpression)'s values.c: it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt. Node 262:241 (ComfyMathExpression)'s values.b: it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt. Node 262:241 (ComfyMathExpression)'s values.c: it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt.
 video_wan2_1_infinitetalk: same
 video_wan2_2_14B_flf2v: same
 video_wan2_2_14B_fun_camera: same

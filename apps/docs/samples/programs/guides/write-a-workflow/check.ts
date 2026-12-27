@@ -4,6 +4,7 @@ import { NodeRuntime } from "@effect/platform-node"
 import { Console, Effect } from "effect"
 import { ComfyPreflight } from "effect-comfy"
 import { Graph } from "effect-comfy/graph"
+import { WorkflowProblem } from "effect-comfy/workflow"
 import { Comfy } from "./comfy.ts"
 import * as Nodes from "./nodes.ts"
 
@@ -31,7 +32,7 @@ const program = Effect.gen(function* () {
   const { workflow } = picture("a cabin in the snow")
   const { problems } = yield* ComfyPreflight.check(workflow)
   for (const problem of problems) {
-    yield* Console.log(ComfyPreflight.describeProblem(problem))
+    yield* Console.log(WorkflowProblem.describe(problem))
   }
 })
 

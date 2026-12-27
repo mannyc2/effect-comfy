@@ -864,8 +864,9 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   conversion to the API format and back, `toApi` and `fromApi`, and `withValues`, which writes a
   prompt's values into the workflow it came from), `NodeSpec` (`/object_info` as
   specs), `NodeSuggestions` (what to link to a node, for `SuggestNodes`), `PngMetadata`, `PromptElement`
-  (what goes where in a picture, for ComfyUI's layout nodes), `Recipe`, `Template` and `Workflow`
-  (either format, and reading one from a file). A call's workflow is checked once, where the call is
+  (what goes where in a picture, for ComfyUI's layout nodes), `Recipe`, `Template`, `Workflow`
+  (either format, and reading one from a file) and `WorkflowProblem` (what can be wrong with one, for every
+  check, and its words). A call's workflow is checked once, where the call is
   handled (`src/internal/checkWorkflow.ts`), so it fails alike in process, through a pool and over the network.
   - **The editor's format.** `EditorWorkflow.ts` has the module's documentation and its exports; the
     code is in `src/workflow/internal/editor/`. Each file uses only those before it in this list:
@@ -874,7 +875,7 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
     | ----------------------------------------- | ------------------------------------------------------------------------------------------------- |
     | `model.ts`                                | the schemas of a workflow, its nodes, links and subgraphs                                         |
     | `queuedValues.ts`                         | what the editor makes of a value when it queues: wrapped lists, prompt syntax, file name patterns |
-    | `problems.ts`                             | why a workflow cannot be converted, and reading a file and its settings                           |
+    | `problems.ts`                             | the error of a conversion, and reading a file and its settings                                    |
     | `virtualNodes.ts`                         | the nodes that only the editor has, and what stands in for each                                   |
     | `savedGraph.ts`                           | links in either form, modes and types                                                             |
     | `opening.ts`                              | the ids and links that a workflow has once the editor has opened it                               |

@@ -4,7 +4,7 @@
  */
 import { assert, describe, it } from "@effect/vitest"
 import { Array, Effect, Record } from "effect"
-import { EditorWorkflow } from "../../../src/workflow/index.ts"
+import { EditorWorkflow, WorkflowProblem } from "../../../src/workflow/index.ts"
 import { classOf } from "../../classes.ts"
 import {
   bypassed,
@@ -20,6 +20,8 @@ import {
   widget,
   workflowOf
 } from "./graphs.ts"
+
+const Problem = WorkflowProblem.WorkflowProblem
 
 const load: Node = { type: "LoadImage", outputs: ["IMAGE", "MASK"], values: ["cat.png", "image"] }
 const save = (from?: From): Node => ({
@@ -442,8 +444,9 @@ describe("A Reroute", () => {
       assert.deepStrictEqual(
         yield* problemsOf(workflowOf({ 2: reroute([3, 0]), 3: reroute([2, 0]), 9: save([3, 0]) })),
         [
-          EditorWorkflow.Problem.cases.Unresolved.make({
+          Problem.cases.Unresolved.make({
             nodeId: "9",
+            classType: "SaveImage",
             input: "images",
             reason: "its links form a loop"
           })
@@ -534,7 +537,7 @@ describe("A class that only the editor has", () => {
   it.effect("is unknown until VirtualNodes says what it does", () =>
     Effect.gen(function* () {
       assert.deepStrictEqual(yield* problemsOf(relay), [
-        EditorWorkflow.Problem.cases.UnknownNodeClass.make({ nodeId: "2", classType: "Relay" })
+        Problem.cases.UnknownNodeClass.make({ nodeId: "2", classType: "Relay" })
       ])
       const api = yield* Effect.provideService(sent(relay), EditorWorkflow.VirtualNodes, {
         ...EditorWorkflow.builtinVirtualNodes,

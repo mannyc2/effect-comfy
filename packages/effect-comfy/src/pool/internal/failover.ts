@@ -24,6 +24,7 @@ import {
 } from "../../ComfyError.ts"
 import * as EditorWorkflow from "../../workflow/EditorWorkflow.ts"
 import * as Template from "../../workflow/Template.ts"
+import { WorkflowProblem } from "../../workflow/WorkflowProblem.ts"
 import { type NoAvailableBackend, UploadNotCopied } from "../PoolError.ts"
 import { type Failover as FailoverEvent, type PoolHooks, runHook } from "../PoolHooks.ts"
 import type { BackendId } from "../PoolSchema.ts"
@@ -38,15 +39,9 @@ const isConversionFailed = Schema.is(EditorWorkflow.ConversionFailed)
 const isUploadNotCopied = Schema.is(UploadNotCopied)
 const isAssetsDisabled = Schema.is(AssetsDisabled)
 
-const hasUnknownNodeClass = (error: unknown): boolean => {
-  if (isTemplateInvalid(error)) {
-    return Array.some(error.problems, (problem) => Template.Problem.guards.UnknownNodeClass(problem))
-  }
-  if (isConversionFailed(error)) {
-    return Array.some(error.problems, (problem) => EditorWorkflow.Problem.guards.UnknownNodeClass(problem))
-  }
-  return false
-}
+const hasUnknownNodeClass = (error: unknown): boolean =>
+  (isTemplateInvalid(error) || isConversionFailed(error)) &&
+  Array.some(error.problems, (problem) => WorkflowProblem.guards.UnknownNodeClass(problem))
 
 /** True when an idempotent read may safely fail over to the next candidate backend. */
 export const canFailoverRead = (error: unknown): boolean => {

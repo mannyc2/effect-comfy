@@ -409,8 +409,10 @@ describe("what a call answers", () => {
           problems: [
             {
               _tag: "UnknownChoice",
+              nodeId: "4",
+              classType: "CheckpointLoaderSimple",
+              input: "ckpt_name",
               name: "Load Checkpoint.ckpt_name",
-              address: "4.ckpt_name",
               value: "flux1-dev.safetensors",
               choices: {
                 _tag: "All",

@@ -2,13 +2,15 @@
 import { Array, Effect, Equal, Graph, HashSet, Option, Order, Predicate, Record, Result, String } from "effect"
 import type { ApiNode } from "../../ApiWorkflow.ts"
 import * as ApiGraph from "../../../internal/apiGraph.ts"
+import { linkProblems } from "../../../internal/validation.ts"
 import * as NodeSpec from "../../NodeSpec.ts"
 import { restoredValue } from "../restoredValue.ts"
 import { drawnIn, filled, hasNoSocket, Sends } from "./drawnWidgets.ts"
 import { orProblems } from "./flatGraph.ts"
 import { type EditorWorkflow, type InputSlot, type Link, type Node, type NodeId } from "./model.ts"
 import { decodeCountedId, freeAfter, type Taken } from "./opening.ts"
-import { ConversionFailed, Problem } from "./problems.ts"
+import { ConversionFailed } from "./problems.ts"
+import { WorkflowProblem } from "../../WorkflowProblem.ts"
 import { holdingFor, queued, unwrapCurve, unwrapList, wrapList } from "./queuedValues.ts"
 import { type VirtualNode, VirtualNodes } from "./virtualNodes.ts"
 import { type Placed, Saved, valueAt, widgetLayout, widgetsOf } from "./widgetLayout.ts"
@@ -159,7 +161,7 @@ const draftNode = (
   node: ApiNode,
   spec: NodeSpec.NodeSpec,
   control: NodeSpec.ControlMode
-): readonly [draft: Draft, problems: ReadonlyArray<Problem>] => {
+): readonly [draft: Draft, problems: ReadonlyArray<WorkflowProblem>] => {
   const inputs = Array.map(Record.toEntries(node.inputs), ([name, value]) => [name, unwrapCurve(value)] as const)
   const links = new Map(
     Array.filterMap(inputs, ([name, value]) =>
@@ -178,11 +180,11 @@ const draftNode = (
   })
   const drawn = drawnIn(spec)
   const layout = widgetLayout(spec, saved)
-  const problems: Array<Problem> = []
+  const problems: Array<WorkflowProblem> = []
   const misplaced = new Set<string>()
   const unplaceable = (input: string, reason: string) => {
     misplaced.add(input)
-    problems.push(Problem.cases.Unplaceable.make({ nodeId: id, input, reason }))
+    problems.push(WorkflowProblem.cases.Unplaceable.make({ nodeId: id, classType: spec.classType, input, reason }))
   }
 
   const socket = (name: string, type: string, widget: boolean, label = Option.none<string>()): Socket => ({
@@ -252,7 +254,9 @@ const draftNode = (
     }
     const heldFor = (input: NodeSpec.InputSlot, given: unknown): unknown =>
       Result.getOrElse(holdingFor(spec.classType, input, given), (reason) => {
-        problems.push(Problem.cases.QueueTimeValue.make({ nodeId: id, input: name, reason }))
+        problems.push(
+          WorkflowProblem.cases.QueueTimeValue.make({ nodeId: id, classType: spec.classType, input: name, reason })
+        )
         return unwrapList(given)
       })
     const holds = Sends.$match(widget.drawn.sends, {
@@ -297,7 +301,9 @@ const draftNode = (
       },
       QueueTime: ({ reason }) => {
         if (!linked) {
-          problems.push(Problem.cases.QueueTimeValue.make({ nodeId: id, input: name, reason }))
+          problems.push(
+            WorkflowProblem.cases.QueueTimeValue.make({ nodeId: id, classType: spec.classType, input: name, reason })
+          )
         }
         return startsAt(slot)
       }
@@ -321,7 +327,7 @@ const draftNode = (
           : "it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt"
       )
     } else {
-      problems.push(Problem.cases.UnknownInput.make({ nodeId: id, classType: spec.classType, input: name }))
+      problems.push(WorkflowProblem.cases.UnknownInput.make({ nodeId: id, classType: spec.classType, input: name }))
     }
   }
 
@@ -345,21 +351,6 @@ const draftNode = (
   }
   return [draft, problems]
 }
-
-// What ComfyUI refuses in a workflow's links: lists that are no link, links
-// to a node or an output that is not there, and loops.
-const linkProblems = (
-  workflow: Readonly<Record<string, ApiNode>>,
-  specs: Readonly<Record<string, NodeSpec.NodeSpec>>,
-  links: ApiGraph.ApiGraph
-): ReadonlyArray<Problem> => [
-  ...Array.map(links.malformed, (malformed) => Problem.cases.MalformedLink.make(malformed)),
-  ...Array.map(links.missing, (missing) => Problem.cases.MissingSource.make(missing)),
-  ...Array.map(ApiGraph.missingOutputs(workflow, specs, links.links), (missing) =>
-    Problem.cases.MissingOutput.make(missing)
-  ),
-  ...Array.map(ApiGraph.loops(links.graph), (nodes) => Problem.cases.Loop.make({ nodes }))
-]
 
 // How far each node is from a node that reads no other: the longest path of
 // links to it, by API id. The links form no loop.
@@ -490,16 +481,16 @@ const editorOf = (
   specs: Readonly<Record<string, NodeSpec.NodeSpec>>,
   virtual: Readonly<Record<string, VirtualNode>>,
   { controlMode: control = "fixed", nodeIds = "number", unplaceable = "refuse" }: FromApiOptions
-): Result.Result<EditorWorkflow, Array.NonEmptyReadonlyArray<Problem>> => {
+): Result.Result<EditorWorkflow, Array.NonEmptyReadonlyArray<WorkflowProblem>> => {
   const links = ApiGraph.fromNodes(workflow)
   const nodes = Array.map(
     Record.toEntries(workflow),
-    ([id, node]): readonly [draft: Option.Option<Draft>, problems: ReadonlyArray<Problem>] => {
+    ([id, node]): readonly [draft: Option.Option<Draft>, problems: ReadonlyArray<WorkflowProblem>] => {
       const { class_type: classType } = node
       return Record.has(virtual, classType)
-        ? [Option.none(), [Problem.cases.EditorOnlyClass.make({ nodeId: id, classType })]]
+        ? [Option.none(), [WorkflowProblem.cases.EditorOnlyClass.make({ nodeId: id, classType })]]
         : Option.match(Record.get(specs, classType), {
-            onNone: () => [Option.none(), [Problem.cases.UnknownNodeClass.make({ nodeId: id, classType })]],
+            onNone: () => [Option.none(), [WorkflowProblem.cases.UnknownNodeClass.make({ nodeId: id, classType })]],
             onSome: (spec) => {
               const [draft, problems] = draftNode(id, node, spec, control)
               return [Option.some(draft), problems]

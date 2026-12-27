@@ -59,7 +59,9 @@ import * as ApiGraph from "../internal/apiGraph.ts"
 import { invisible } from "../internal/invisible.ts"
 import { typesMatch } from "../internal/linkTypes.ts"
 import { listed } from "../internal/listed.ts"
+import { linkProblems } from "../internal/validation.ts"
 import type { ApiNode } from "../workflow/ApiWorkflow.ts"
+import { ConversionFailed } from "../workflow/internal/editor/problems.ts"
 import { titleOf } from "../workflow/internal/inputNames.ts"
 import {
   AutogrowNames,
@@ -70,6 +72,7 @@ import {
   type NodeSpec,
   socketType
 } from "../workflow/NodeSpec.ts"
+import { WorkflowProblem } from "../workflow/WorkflowProblem.ts"
 import {
   commentText,
   declareClasses,
@@ -211,95 +214,6 @@ export interface Generated {
   readonly source: string
   readonly unchecked: ReadonlyArray<Unchecked>
   readonly nodes: ReadonlyArray<NodeSpan>
-}
-
-// -----------------------------------------------------------------------------
-// Errors
-// -----------------------------------------------------------------------------
-
-/**
- * One reason a workflow cannot be written as code. `nodeId` is the id of the
- * node whose `input` is at fault.
- *
- * - `MissingSource`: the input links to `source`, which the workflow lacks.
- * - `MissingOutput`: the input links to output `slot` of `source`, whose
- *   class (`sourceClass`) has only `outputs` of them.
- * - `MalformedLink`: the input holds a list that is not a link, `[node, slot]`,
- *   and ComfyUI reads it as one: any list, or one of one text and one number in a
- *   `{ "__value__": [...] }`, as which any other list value is sent.
- * - `Loop`: `nodes` read from each other in a loop, so none can come first.
- *
- * @since 0.0.4
- * @category errors
- */
-export const Problem = Schema.TaggedUnion({
-  MissingSource: { nodeId: Schema.String, input: Schema.String, source: Schema.String },
-  MissingOutput: {
-    nodeId: Schema.String,
-    input: Schema.String,
-    source: Schema.String,
-    sourceClass: Schema.String,
-    slot: Schema.Int,
-    outputs: Schema.Int
-  },
-  MalformedLink: { nodeId: Schema.String, input: Schema.String },
-  Loop: { nodes: Schema.NonEmptyArray(Schema.String) }
-})
-
-/**
- * @since 0.0.4
- * @category errors
- */
-export type Problem = typeof Problem.Type
-
-/**
- * What is wrong, and what to do about it.
- *
- * **Example** (Explaining a link to a node the workflow lacks)
- *
- * ```ts import.meta.vitest
- * import { GraphCodegen } from "effect-comfy/graph"
- *
- * const problem = GraphCodegen.Problem.cases.MissingSource.make({ nodeId: "3", input: "model", source: "4" })
- *
- * GraphCodegen.describeProblem(problem) // => "Node 3's model links to node 4, which the workflow does not have. Link it to a node it has."
- * ```
- *
- * @since 0.0.4
- * @category errors
- */
-export const describeProblem: (problem: Problem) => string = Problem.match({
-  MissingSource: ({ input, nodeId, source }) =>
-    `Node ${nodeId}'s ${input} links to node ${source}, which the workflow does not have. Link it to a node it has.`,
-  MissingOutput: ({ input, nodeId, outputs, slot, source, sourceClass }) =>
-    `Node ${nodeId}'s ${input} links to output ${slot} of node ${source}, but ${sourceClass} has ${outputs} output${outputs === 1 ? "" : "s"}, numbered from 0.`,
-  MalformedLink: ({ input, nodeId }) => `Node ${nodeId}'s ${input} ${ApiGraph.malformedLink}`,
-  Loop: ({ nodes }) =>
-    nodes.length === 1
-      ? `Node ${nodes[0]} reads from itself, which ComfyUI cannot run. Break the loop.`
-      : `Nodes ${Array.join(nodes, ", ")} read from each other in a loop, which ComfyUI cannot run. Break the loop.`
-})
-
-/**
- * A workflow cannot be written as code. `problems` lists every reason, so
- * they can all be fixed in one pass.
- *
- * @since 0.0.4
- * @category errors
- */
-export class InvalidWorkflow extends Schema.TaggedError<InvalidWorkflow, { readonly brand: unique symbol }>()(
-  "InvalidWorkflow",
-  { problems: Schema.NonEmptyArray(Problem) }
-) {
-  /**
-   * @since 0.0.4
-   */
-  override get message(): string {
-    return Array.join(
-      Array.map(this.problems, (problem) => describeProblem(problem)),
-      "\n"
-    )
-  }
 }
 
 // -----------------------------------------------------------------------------
@@ -1404,10 +1318,12 @@ const write = (
 
 // The list values that ComfyUI takes for links, also on an input where it does not (a `STRING`, a `BOOLEAN`, or one the
 // class does not declare): `Graph` refuses to send one, so there is no code to write for it.
-const misreadLists = (workflow: Readonly<Record<string, ApiNode>>): ReadonlyArray<ApiGraph.Malformed> =>
-  Array.flatMap(Record.toEntries(workflow), ([nodeId, { inputs }]) =>
+const misreadLists = (workflow: Readonly<Record<string, ApiNode>>): ReadonlyArray<WorkflowProblem> =>
+  Array.flatMap(Record.toEntries(workflow), ([nodeId, { class_type: classType, inputs }]) =>
     Array.filterMap(Record.toEntries(inputs), ([input, value]) =>
-      Option.isSome(ApiGraph.asMisread(value)) ? Result.succeed({ nodeId, input }) : Result.failVoid
+      Option.isSome(ApiGraph.asMisread(value))
+        ? Result.succeed(WorkflowProblem.cases.MalformedLink.make({ nodeId, classType, input }))
+        : Result.failVoid
     )
   )
 
@@ -1415,7 +1331,7 @@ const misreadLists = (workflow: Readonly<Record<string, ApiNode>>): ReadonlyArra
  * Writes a workflow as a module that makes it with `Graph`, over the node
  * module `NodeCodegen.generate` writes for `specs`, imported as `Nodes`. A
  * class `specs` lacks is written with `Graph.unchecked`. It fails with
- * `InvalidWorkflow`, listing every problem, when a link names a node or an
+ * `ConversionFailed`, listing every problem, when a link names a node or an
  * output the workflow lacks, an input holds a list that is not a link and that
  * ComfyUI reads as one, or nodes read from each other in a loop.
  *
@@ -1475,16 +1391,11 @@ export const generate = Effect.fnUntraced(function* (
   workflow: Readonly<Record<string, ApiNode>>,
   specs: Readonly<Record<string, NodeSpec>>,
   options: Options = {}
-): Effect.fn.Return<Generated, InvalidWorkflow> {
-  const { graph, links, malformed, missing } = ApiGraph.fromNodes(workflow)
-  const problems = [
-    ...Array.map([...malformed, ...misreadLists(workflow)], (input) => Problem.cases.MalformedLink.make(input)),
-    ...Array.map(missing, (link) => Problem.cases.MissingSource.make(link)),
-    ...Array.map(ApiGraph.missingOutputs(workflow, specs, links), (link) => Problem.cases.MissingOutput.make(link)),
-    ...Array.map(ApiGraph.loops(graph), (nodes) => Problem.cases.Loop.make({ nodes }))
-  ]
+): Effect.fn.Return<Generated, ConversionFailed> {
+  const read = ApiGraph.fromNodes(workflow)
+  const problems = [...misreadLists(workflow), ...linkProblems(workflow, specs, read)]
   if (Array.isReadonlyArrayNonEmpty(problems)) {
-    return yield* new InvalidWorkflow({ problems })
+    return yield* new ConversionFailed({ problems })
   }
-  return write(workflow, specs, links, options)
+  return write(workflow, specs, read.links, options)
 })

@@ -17,7 +17,7 @@ import { NodeRuntime, NodeServices, NodeSocket } from "@effect/platform-node"
 import { Array, Config, Console, Effect, FileSystem, Layer, Path, Record, Stdio, String } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { ComfyClient, ComfyError, ComfySchema } from "effect-comfy"
-import { PngMetadata, Template } from "effect-comfy/workflow"
+import { PngMetadata, Template, WorkflowProblem } from "effect-comfy/workflow"
 
 /**
  * Runs the workflow stored in the PNG at `file` again, with new seeds and
@@ -81,7 +81,7 @@ export const program = Effect.gen(function* () {
     PlatformError: (error) => Console.error(error.message),
     InvalidPng: (error) => Console.error(error.message),
     TemplateInvalid: (error) =>
-      Effect.forEach(error.problems, (problem) => Console.error(`- ${Template.describeProblem(problem)}`), {
+      Effect.forEach(error.problems, (problem) => Console.error(`- ${WorkflowProblem.describe(problem)}`), {
         discard: true
       }),
     PromptValidationError: (error) =>

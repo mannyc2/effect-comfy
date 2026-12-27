@@ -7,10 +7,12 @@
 import { assert, describe, expectTypeOf, it } from "@effect/vitest"
 import { Array, Effect, Record, Result, Schema } from "effect"
 import { Graph } from "../../src/graph/index.ts"
-import { EditorWorkflow, NodeSpec, PromptElement } from "../../src/workflow/index.ts"
+import { EditorWorkflow, NodeSpec, PromptElement, WorkflowProblem } from "../../src/workflow/index.ts"
 import { classOf, type Inputs } from "../classes.ts"
 import * as Nodes from "../fixtures/nodes.ts"
 import { asCode, inputsWritten } from "./written.ts"
+
+const Problem = WorkflowProblem.WorkflowProblem
 
 // As ComfyUI 0.48.0 describes them, but the first with three of its inputs only.
 const specs = {
@@ -258,7 +260,7 @@ describe("An input that takes a link or a list", () => {
       const given = Graph.compile({ prompt: BuildJsonPrompt({ element: elements }) })
       const { problems } = yield* Effect.flip(EditorWorkflow.fromApi(given.workflow, specs))
       assert.lengthOf(problems, 1)
-      assert.isTrue(Array.every(problems, (problem) => EditorWorkflow.Problem.guards.Unplaceable(problem)))
+      assert.isTrue(Array.every(problems, (problem) => Problem.guards.Unplaceable(problem)))
 
       const value = yield* Schema.encodeEffect(Schema.fromJsonString(Elements))(elements)
       const drawn = CreateBoundingBoxes({

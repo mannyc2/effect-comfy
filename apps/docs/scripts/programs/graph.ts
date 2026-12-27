@@ -1,7 +1,7 @@
 /** Draws the workflow of a program as ComfyUI's editor does, for the page to show it under the code. */
 import { Array, Effect, Option, Predicate, Record } from "effect"
 import { Layout, WorkflowImage, WorkflowView } from "effect-comfy/draw"
-import { type ApiWorkflow, EditorWorkflow } from "effect-comfy/workflow"
+import { type ApiWorkflow, EditorWorkflow, WorkflowProblem } from "effect-comfy/workflow"
 import type { Specs } from "../../src/engine/code.ts"
 import { open } from "../../src/engine/open.ts"
 import { placementOf } from "../../src/engine/placement.ts"
@@ -15,8 +15,8 @@ const room = { width: 1500, height: 560 }
 const picture = { width: 1024, height: 1024 }
 
 /** Whether the editor can't hold an input because it is a list, such as the boxes of a layout node. */
-const isList = (workflow: ApiWorkflow.ApiWorkflow, problem: EditorWorkflow.Problem): boolean =>
-  EditorWorkflow.Problem.guards.Unplaceable(problem) &&
+const isList = (workflow: ApiWorkflow.ApiWorkflow, problem: WorkflowProblem.WorkflowProblem): boolean =>
+  WorkflowProblem.WorkflowProblem.guards.Unplaceable(problem) &&
   Option.exists(
     Option.flatMap(Record.get(workflow, problem.nodeId), ({ inputs }) => Record.get(inputs, problem.input)),
     (value) => Predicate.hasProperty(value, "__value__")

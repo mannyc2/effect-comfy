@@ -22,7 +22,7 @@ import { NodeRuntime, NodeServices, NodeSocket } from "@effect/platform-node"
 import { Array, Config, Console, Effect, Formatter, Layer, Option, Record, Schema, Stdio, Stream, String } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { ComfyClient, ComfyError, ComfySchema } from "effect-comfy"
-import { NodeSpec, Template } from "effect-comfy/workflow"
+import { NodeSpec, Template, WorkflowProblem } from "effect-comfy/workflow"
 
 // What `RunTemplate` and `DescribeTemplate` take: a workflow saved in
 // ComfyUI (`Saved`), one from its template gallery (`Gallery`), or one you
@@ -155,7 +155,7 @@ export const program = Effect.gen(function* () {
     WorkflowNotFound: (error) => Console.error(`${error.message}. Run this without arguments to list them.`),
     // Every problem with the workflow or the values, each with what to do.
     TemplateInvalid: (error) =>
-      Effect.forEach(error.problems, (problem) => Console.error(`- ${Template.describeProblem(problem)}`), {
+      Effect.forEach(error.problems, (problem) => Console.error(`- ${WorkflowProblem.describe(problem)}`), {
         discard: true
       }),
     PromptValidationError: (error) =>

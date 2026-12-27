@@ -1,9 +1,11 @@
 /** Which widget each saved value belongs to, and what the editor makes of it when it opens the file. */
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Record } from "effect"
-import { EditorWorkflow } from "../../../src/workflow/index.ts"
+import { EditorWorkflow, WorkflowProblem } from "../../../src/workflow/index.ts"
 import { classOf, type Inputs, pack } from "../../classes.ts"
 import { type Node, outside, problemsOf, sent, subgraph, widget, workflowOf } from "./graphs.ts"
+
+const Problem = WorkflowProblem.WorkflowProblem
 
 type Values = NonNullable<Node["values"]>
 
@@ -45,7 +47,7 @@ describe("A list of values", () => {
       // Its script can make a widget before another, and move its value.
       const Latent = yield* classOf("Latent", { width: ["INT", {}], batch_size: ["INT", {}] }, pack)
       assert.deepStrictEqual(yield* problemsOf(latent(640, "preview", 2), { Latent }), [
-        EditorWorkflow.Problem.cases.WidgetsMismatch.make({ nodeId: "1", classType: "Latent", expected: 2, actual: 3 })
+        Problem.cases.WidgetsMismatch.make({ nodeId: "1", classType: "Latent", expected: 2, actual: 3 })
       ])
       const api = yield* sent(latent(640, 2, null), { Latent })
       assert.deepStrictEqual(api["1"], { width: 640, batch_size: 2 })
@@ -98,7 +100,7 @@ describe("A value saved for an input that is only a socket", () => {
     Effect.gen(function* () {
       const Shown = yield* classOf("Shown", { image: ["IMAGE"] }, pack)
       assert.deepStrictEqual(yield* problemsOf(workflowOf({ 1: { type: "Shown", values: ["hello"] } }), { Shown }), [
-        EditorWorkflow.Problem.cases.WidgetsMismatch.make({ nodeId: "1", classType: "Shown", expected: 0, actual: 1 })
+        Problem.cases.WidgetsMismatch.make({ nodeId: "1", classType: "Shown", expected: 0, actual: 1 })
       ])
     })
   )

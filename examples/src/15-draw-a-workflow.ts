@@ -25,7 +25,7 @@ import { Array, Config, Console, Effect, FileSystem, Layer, Option, Path, Record
 import { FetchHttpClient } from "effect/http"
 import { ComfyClient, ComfyError, ComfySchema } from "effect-comfy"
 import { Frame, WorkflowImage, WorkflowView } from "effect-comfy/draw"
-import { EditorWorkflow, NodeSpec, Workflow } from "effect-comfy/workflow"
+import { EditorWorkflow, NodeSpec, Workflow, WorkflowProblem } from "effect-comfy/workflow"
 
 /** What an editor-format workflow shows in the editor. */
 export const viewOf = Effect.fnUntraced(function* (editor: EditorWorkflow.EditorWorkflow) {
@@ -108,7 +108,7 @@ export const program = Effect.gen(function* () {
     InvalidWorkflow: (error) => Console.error(error.message),
     // A file in the API format has no layout to draw: `EditorWorkflow.fromApi`
     // gives it one.
-    ConversionFailed: (error) => Console.error(EditorWorkflow.describeProblem(error.problems[0])),
+    ConversionFailed: (error) => Console.error(WorkflowProblem.describe(error.problems[0])),
     TemplateInvalid: (error) => Console.error(error.message),
     PromptValidationError: (error) => Console.error(ComfyError.formatValidationError(error)),
     RunFailed: (error) => Console.error(`Node ${error.nodeId ?? "?"} failed: ${error.message}`),

@@ -1,21 +1,21 @@
 ComfyUI 0.48.0: 747 templates, 18 with problems
 
-api_flux_vto: MissingInput: Node 9 (ImageStitch) requires image1, which it neither links nor gives a value. Link it to another node's output or give it a value.
+api_flux_vto: MissingInput: Node 9 (ImageStitch) requires image1, which it neither links nor gives a value. Link it to another node's output or give it a value. If only the editor fills it, as with a 3D viewer's state, export the workflow from there with File > Export (API).
 api_luma_photon_i2i: not an API workflow
 api_luma_photon_style_ref: not an API workflow
-flux1_dev_uso_reference_image_gen: MissingInput: Node 112:55:117 (CLIPVisionEncode) requires image, which it neither links nor gives a value. Link it to another node's output or give it a value.
-flux1_dev_uso_reference_image_gen: MissingInput: Node 112:56:119 (CLIPVisionEncode) requires image, which it neither links nor gives a value. Link it to another node's output or give it a value.
-image_anima_lllite_image_inpainting: MissingInput: Node 696 (ResizeImageMaskNode) requires input, which it neither links nor gives a value. Link it to another node's output or give it a value.
+flux1_dev_uso_reference_image_gen: MissingInput: Node 112:55:117 (CLIPVisionEncode) requires image, which it neither links nor gives a value. Link it to another node's output or give it a value. If only the editor fills it, as with a 3D viewer's state, export the workflow from there with File > Export (API).
+flux1_dev_uso_reference_image_gen: MissingInput: Node 112:56:119 (CLIPVisionEncode) requires image, which it neither links nor gives a value. Link it to another node's output or give it a value. If only the editor fills it, as with a 3D viewer's state, export the workflow from there with File > Export (API).
+image_anima_lllite_image_inpainting: MissingInput: Node 696 (ResizeImageMaskNode) requires input, which it neither links nor gives a value. Link it to another node's output or give it a value. If only the editor fills it, as with a 3D viewer's state, export the workflow from there with File > Export (API).
 image_ming_image_01_design_image_edit: UnknownChoice: Node 80:68 (ModelAttentionBackend)'s attention is "comfy kitchen attention", which is not one of its choices. Its only choice is "pytorch attention".
 image_ming_image_01_design_t2i: UnknownChoice: Node 80:68 (ModelAttentionBackend)'s attention is "comfy kitchen attention", which is not one of its choices. Its only choice is "pytorch attention".
 image_minimax_h3_t2i: UnknownChoice: Node 58:44 (ModelAttentionBackend)'s attention is "comfy kitchen attention", which is not one of its choices. Its only choice is "pytorch attention".
 template_rob_realistic_2k_images_quick_variations: not an API workflow
 templates_rob_realistic_2k_images_quick_variations.app: not an API workflow
-utility_relayvsr_video_x2_upscale: MissingInput: Node 202 (Video Slice) requires video, which it neither links nor gives a value. Link it to another node's output or give it a value.
-utility_relayvsr_video_x4_upscale: MissingInput: Node 202 (Video Slice) requires video, which it neither links nor gives a value. Link it to another node's output or give it a value.
+utility_relayvsr_video_x2_upscale: MissingInput: Node 202 (Video Slice) requires video, which it neither links nor gives a value. Link it to another node's output or give it a value. If only the editor fills it, as with a 3D viewer's state, export the workflow from there with File > Export (API).
+utility_relayvsr_video_x4_upscale: MissingInput: Node 202 (Video Slice) requires video, which it neither links nor gives a value. Link it to another node's output or give it a value. If only the editor fills it, as with a 3D viewer's state, export the workflow from there with File > Export (API).
 video_fasth3_ominiref_r2v: UnknownChoice: Node 142 (ModelAttentionBackend)'s attention is "comfy kitchen attention", which is not one of its choices. Its only choice is "pytorch attention".
 video_fastvideo_fasth3_i2v: UnknownChoice: Node 105:128 (ModelAttentionBackend)'s attention is "comfy kitchen attention", which is not one of its choices. Its only choice is "pytorch attention".
 video_fastvideo_fasth3_t2v: UnknownChoice: Node 105:128 (ModelAttentionBackend)'s attention is "comfy kitchen attention", which is not one of its choices. Its only choice is "pytorch attention".
-video_ltx2_i2v_lora: MissingInput: Node 75 (SaveVideo) requires video, which it neither links nor gives a value. Link it to another node's output or give it a value.
-video_minimax_h3_i2v: MissingInput: Node 119 (ImageScaleToTotalPixels) requires image, which it neither links nor gives a value. Link it to another node's output or give it a value.
-video_wan_vace_inpainting: MissingInput: Node 306:308 (ImageFromBatch) requires image, which it neither links nor gives a value. Link it to another node's output or give it a value.
+video_ltx2_i2v_lora: MissingInput: Node 75 (SaveVideo) requires video, which it neither links nor gives a value. Link it to another node's output or give it a value. If only the editor fills it, as with a 3D viewer's state, export the workflow from there with File > Export (API).
+video_minimax_h3_i2v: MissingInput: Node 119 (ImageScaleToTotalPixels) requires image, which it neither links nor gives a value. Link it to another node's output or give it a value. If only the editor fills it, as with a 3D viewer's state, export the workflow from there with File > Export (API).
+video_wan_vace_inpainting: MissingInput: Node 306:308 (ImageFromBatch) requires image, which it neither links nor gives a value. Link it to another node's output or give it a value. If only the editor fills it, as with a 3D viewer's state, export the workflow from there with File > Export (API).

@@ -8,16 +8,17 @@ import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import { Array, Context, Effect, Layer, Option, Order, Record, Result, Schema } from "effect"
 import { Graph } from "../../src/graph/index.ts"
-import { ApiWorkflow, NodeSpec } from "../../src/workflow/index.ts"
+import { ApiWorkflow, NodeSpec, WorkflowProblem } from "../../src/workflow/index.ts"
 import { generatedClasses } from "../graph/written.ts"
 import * as Recording from "./Recording.ts"
 
 const Workflow = Schema.Record(Schema.String, ApiWorkflow.ApiNode)
 
 /** What `Graph.validate` finds wrong with a workflow, against the recording's classes. */
-class Validator extends Context.Service<Validator, (workflow: typeof Workflow.Type) => ReadonlyArray<Graph.Problem>>()(
-  "effect-comfy/test/Validator"
-) {
+class Validator extends Context.Service<
+  Validator,
+  (workflow: typeof Workflow.Type) => ReadonlyArray<WorkflowProblem.WorkflowProblem>
+>()("effect-comfy/test/Validator") {
   static readonly layer = Layer.effect(
     Validator,
     Effect.gen(function* () {
@@ -45,9 +46,9 @@ const promptOf = Effect.fnUntraced(function* (name: string) {
 })
 
 // A problem as one line of the report: its tag, so that a kind is easy to find, then its text.
-const reported = (template: string, problem: Graph.Problem): string => {
+const reported = (template: string, problem: WorkflowProblem.WorkflowProblem): string => {
   const { _tag: tag } = problem
-  return `${template}: ${tag}: ${Graph.describeProblem(problem)}`
+  return `${template}: ${tag}: ${WorkflowProblem.describe(problem)}`
 }
 
 const decodeWorkflow = Schema.decodeUnknownResult(Workflow)
@@ -77,10 +78,7 @@ for (const version of Recording.recorded) {
     )
 
     recorded.effect.each<readonly [exchange: string, problems: ReadonlyArray<RegExp>]>([
-      [
-        "reject an unknown node class",
-        [/^Node 1 is a .+, a class the node classes it was checked against do not have/]
-      ],
+      ["reject an unknown node class", [/^Node 1 is a .+, which the server does not have/]],
       [
         "reject a required input missing",
         [/^Node 1 \(SaveImage\) requires images, which it neither links nor gives a value/]
@@ -101,7 +99,7 @@ for (const version of Recording.recorded) {
     ])("finds what ComfyUI refused: %s", ([exchange, problems]) =>
       Effect.gen(function* () {
         const validate = yield* Validator
-        const found = Array.map(validate(yield* promptOf(exchange)), (problem) => Graph.describeProblem(problem))
+        const found = Array.map(validate(yield* promptOf(exchange)), (problem) => WorkflowProblem.describe(problem))
         assert.strictEqual(found.length, problems.length)
         for (const [sentence, expected] of Array.zip(found, problems)) {
           assert.match(sentence, expected)
