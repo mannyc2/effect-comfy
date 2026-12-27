@@ -14,9 +14,8 @@ import {
   RunInterrupted,
   WorkflowNotFound
 } from "../../ComfyError.ts"
-import { filesOf, type NodeErrors, type NodeProgress, RunEvent } from "../../ComfySchema.ts"
-import { runningNodes, shownAs } from "../../internal/runningNodes.ts"
-import * as Steps from "../../internal/steps.ts"
+import { filesOf, RunEvent } from "../../ComfySchema.ts"
+import * as RunTracker from "../../internal/runTracker.ts"
 import type { ApiWorkflow } from "../../workflow/ApiWorkflow.ts"
 import { ConversionFailed } from "../../workflow/EditorWorkflow.ts"
 import { TemplateInvalid } from "../../workflow/Template.ts"
@@ -25,13 +24,6 @@ import * as Hiding from "./hiding.ts"
 import type { Mark } from "./hiding.ts"
 
 type ById<A> = Record.ReadonlyRecord<string, A>
-
-// A turn of a node that has not ended.
-interface Active {
-  readonly since: number
-  readonly steps: Steps.Steps<number>
-  readonly bar: Steps.Bar | undefined
-}
 
 /**
  * How a run ended: with how many files it saved, with the error of its events,
@@ -45,21 +37,11 @@ export type End = Data.TaggedEnum<{
 export const End = Data.taggedEnum<End>()
 
 export interface Following {
+  readonly tracker: RunTracker.Tracker
   readonly promptId: string | undefined
-  readonly queueNumber: number | undefined
-  readonly workflow: ApiWorkflow | undefined
-  readonly nodeErrors: NodeErrors | undefined
   readonly queued: number | undefined
-  readonly running: number | undefined
   readonly lastEvent: number | undefined
   readonly ended: { readonly at: number; readonly how: End } | undefined
-  readonly cached: ReadonlyArray<string>
-  /** The last state ComfyUI reported of each node, by its own ids. */
-  readonly reported: ById<NodeProgress>
-  /** The node ComfyUI named last. */
-  readonly current: string | undefined
-  /** The nodes that run now, by their ids in the workflow. */
-  readonly active: ById<Active>
   /** What each node did in the turns that ended. */
   readonly done: ById<NodeRun>
   readonly turns: ReadonlyArray<Turn>
@@ -67,18 +49,11 @@ export interface Following {
 }
 
 export const start = (workflow: ApiWorkflow | undefined): Following => ({
+  tracker: RunTracker.make(workflow),
   promptId: undefined,
-  queueNumber: undefined,
-  workflow,
-  nodeErrors: undefined,
   queued: undefined,
-  running: undefined,
   lastEvent: undefined,
   ended: undefined,
-  cached: [],
-  reported: {},
-  current: undefined,
-  active: {},
   done: {},
   turns: [],
   turnsLeftOut: 0
@@ -91,108 +66,39 @@ const maxTurns = 2_000
 const noTurn: NodeRun = { ms: 0, turns: 0 }
 
 // What a node did with one more turn, which ended at `at`.
-const withTurn = (before: NodeRun, { since, steps }: Active, at: number): NodeRun => {
-  const { first, lastAt } = steps
+const withTurn = (before: NodeRun, { since, steps }: RunTracker.Turn, at: number): NodeRun => {
   const after = { ...before, ms: before.ms + at - since, turns: before.turns + 1 }
-  return first === undefined
+  return steps === undefined
     ? after
     : {
         ...after,
-        steps: (before.steps ?? 0) + Steps.total(steps),
-        firstStepMs: before.firstStepMs ?? first.at - since,
-        timedSteps: (before.timedSteps ?? 0) + Steps.total(steps) - first.steps,
-        timedMs: (before.timedMs ?? 0) + lastAt - first.at
+        steps: (before.steps ?? 0) + steps.value,
+        firstStepMs: before.firstStepMs ?? steps.firstAt - since,
+        timedSteps: (before.timedSteps ?? 0) + steps.value - steps.first,
+        timedMs: (before.timedMs ?? 0) + steps.lastAt - steps.firstAt
       }
 }
 
-const stop = (state: Following, id: string, active: Active, at: number): Following => {
-  const isKept = state.turns.length < maxTurns
-  return {
-    ...state,
-    active: Record.remove(state.active, id),
-    done: Record.set(
-      state.done,
-      id,
-      withTurn(
-        Option.getOrElse(Record.get(state.done, id), () => noTurn),
-        active,
-        at
-      )
-    ),
-    turns: isKept ? Array.append(state.turns, { node: id, start: active.since, end: at }) : state.turns,
-    turnsLeftOut: state.turnsLeftOut + (isKept ? 0 : 1)
-  }
-}
-
-// Ends the turn of each node that no longer runs, and starts one for each that
-// began.
-const moved = (state: Following, running: ReadonlyArray<string>, at: number): Following => {
-  const stopped = Array.filter(Record.toEntries(state.active), ([id]) => !Array.contains(running, id))
-  const after = Array.reduce(stopped, state, (before, [id, active]) => stop(before, id, active, at))
-  const begun = Array.filter(running, (id) => !Record.has(after.active, id))
-  return {
-    ...after,
-    active: {
-      ...after.active,
-      ...Record.fromEntries(Array.map(begun, (id) => [id, { since: at, steps: Steps.none(at), bar: undefined }]))
+// With the turns that ended at `at`.
+const moved = (state: Following, { ended, tracker }: RunTracker.Step, at: number): Following =>
+  Array.reduce(Record.toEntries(ended), { ...state, tracker }, (before, [id, turn]) => {
+    const run = Option.getOrElse(Record.get(before.done, id), () => noTurn)
+    const isKept = before.turns.length < maxTurns
+    return {
+      ...before,
+      done: Record.set(before.done, id, withTurn(run, turn, at)),
+      turns: isKept ? Array.append(before.turns, { node: id, start: turn.since, end: at }) : before.turns,
+      turnsLeftOut: before.turnsLeftOut + (isKept ? 0 : 1)
     }
-  }
-}
-
-const progressed = (
-  state: Following,
-  { max, nodeId: named, value }: typeof RunEvent.cases.Progress.Type,
-  at: number
-): Following => {
-  const source = named ?? state.current
-  return source === undefined
-    ? state
-    : {
-        ...state,
-        active: Option.getOrElse(
-          Record.modify(state.active, shownAs(state.reported, source), (active) => ({
-            ...active,
-            steps: Steps.read(active.steps, source, { max, value }, at),
-            bar: { max, value }
-          })),
-          () => state.active
-        )
-      }
-}
+  })
 
 /** What is known after an event that arrived at `at`. */
 export const observe = (before: Following, event: RunEvent, at: number): Following => {
-  const heard = { ...before, promptId: event.promptId, lastEvent: at }
-  if (RunEvent.guards.Queued(event)) {
-    return {
-      ...heard,
-      queued: before.queued ?? at,
-      queueNumber: event.queueNumber,
-      nodeErrors: event.nodeErrors,
-      workflow: event.workflow ?? before.workflow
-    }
-  }
-  const reported = RunEvent.guards.ProgressState(event) ? { ...before.reported, ...event.nodes } : before.reported
-  const current = RunEvent.guards.Executing(event)
-    ? event.nodeId
-    : RunEvent.guards.Progress(event)
-      ? (before.current ?? event.nodeId ?? undefined)
-      : before.current
-  // A run that began while a loop ran may know a copy by its own id only,
-  // until ComfyUI reports which node shows it.
-  const active = Record.mapKeys(before.active, (id) => shownAs(reported, id))
-  const state = {
-    ...heard,
-    running: before.running ?? at,
-    reported,
-    current,
-    active,
-    cached: RunEvent.guards.Cached(event) ? Array.union(before.cached, event.nodes) : before.cached
-  }
-  const running = runningNodes(event, { running: Record.keys(active), current, nodes: reported })
-  const after = moved(state, running, at)
-  if (RunEvent.guards.Progress(event)) {
-    return progressed(after, event, at)
+  const after = {
+    ...moved(before, RunTracker.track(before.tracker, event, at), at),
+    promptId: event.promptId,
+    queued: before.queued ?? (RunEvent.guards.Queued(event) ? at : undefined),
+    lastEvent: at
   }
   return RunEvent.guards.Succeeded(event) ? end(after, End.Succeeded({ files: saved(event.outputs) }), at) : after
 }
@@ -202,7 +108,9 @@ const saved = (outputs: typeof RunEvent.cases.Succeeded.Type.outputs): number =>
 
 /** The run ended at `at`. The first end counts: what follows it is not the run's. */
 export const end = (before: Following, how: End, at: number): Following =>
-  before.ended === undefined ? { ...moved(before, [], at), ended: { at, how } } : before
+  before.ended === undefined
+    ? { ...moved(before, RunTracker.stop(before.tracker, at), at), ended: { at, how } }
+    : before
 
 const isRefusal = Schema.is(Schema.Union([PromptValidationError, TemplateInvalid, ConversionFailed, WorkflowNotFound]))
 const isRunFailed = Schema.is(RunFailed)
@@ -277,9 +185,9 @@ const roundedRun = (run: NodeRun): NodeRun => ({
 
 // What each node did so far. How long the turn it is in lasts is told by
 // `since` alone.
-const nodesSoFar = ({ active, done }: Following): ById<NodeRun> => ({
+const nodesSoFar = ({ done, tracker }: Following): ById<NodeRun> => ({
   ...done,
-  ...Record.map(active, (turn, id) => ({
+  ...Record.map(tracker.running, (turn, id) => ({
     ...withTurn(
       Option.getOrElse(Record.get(done, id), () => noTurn),
       turn,
@@ -295,16 +203,17 @@ export const written = Effect.fnUntraced(function* (mark: Mark, state: Following
   const nodes = yield* Effect.forEach(Record.toEntries(nodesSoFar(state)), ([id, run]) =>
     Effect.map(Hiding.nodeId(mark, id), (shown) => [shown, roundedRun(run)] as const)
   )
-  const leftOut = yield* Hiding.reported(mark, state.nodeErrors)
+  const { cached, queued, startedAt } = state.tracker
+  const leftOut = yield* Hiding.reported(mark, queued?.nodeErrors)
   return {
     promptId: yield* Hiding.maybe(Hiding.promptId, mark, state.promptId),
-    queueNumber: state.queueNumber,
+    queueNumber: queued?.queueNumber,
     queued: maybeRounded(state.queued),
-    running: maybeRounded(state.running),
+    running: maybeRounded(startedAt),
     lastEvent: maybeRounded(state.lastEvent),
     ended: maybeRounded(state.ended?.at),
     outcome: state.ended === undefined ? undefined : yield* outcomeOf(mark, state.ended.how),
-    cached: yield* Effect.forEach(state.cached, (id) => Hiding.nodeId(mark, id)),
+    cached: yield* Effect.forEach(cached, (id) => Hiding.nodeId(mark, id)),
     nodes: Record.fromEntries(nodes),
     turns: yield* Effect.forEach(state.turns, ({ end: ended, node, start: began }) =>
       Effect.map(Hiding.nodeId(mark, node), (id) => ({ node: id, start: rounded(began), end: rounded(ended) }))

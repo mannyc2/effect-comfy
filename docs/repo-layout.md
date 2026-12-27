@@ -516,11 +516,11 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `records` option in `apps/cli/src/Cli.ts` and `main.ts`; in `apps/cli/src/commands/run.ts` the `--record`
   flag, `sourceOf`, `destination`, `asPrinted` and `recorded`, with `comfyRecord` in `internal/config.ts`; and
   the sections on records in the READMEs. `RunTemplate`'s `withWorkflow` can stay: it is the client's own.
-  `src/internal/steps.ts` stays for `ComfyTrace`.
+  `src/internal/runTracker.ts` stays for `PromptState` and `ComfyTrace`.
 - **Run tracing (`ComfyTrace`).** Delete `packages/effect-comfy/src/ComfyTrace.ts` and
   `packages/effect-comfy/test/ComfyTrace.test.ts`, drop its line in `src/index.ts` and its mention
   in `ComfyHandlers`' module doc, the README and `docs/effect-audit.md`. `src/internal/workflowNode.ts`
-  and `src/internal/runningNodes.ts` stay for `PromptState`, `src/internal/steps.ts` for the run records, and the handlers' own span attributes
+  and `src/internal/runTracker.ts` stay for `PromptState` and the run records, and the handlers' own span attributes
   stay, since `RpcServer` makes those spans.
 - **The Effect UI spike (`packages/console-data`, `apps/console`, `apps/tui`, `apps/native`).**
   All four are private and nothing in `packages/effect-comfy` or `apps/cli` imports them. Delete

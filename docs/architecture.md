@@ -753,19 +753,20 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   it is given.
 - `src/PromptState.ts`, `src/QueueState.ts`: pure snapshot reducers folding `RunEvent` (including
   cumulative `nodes` from `ProgressState`) and `QueueStatus` streams for live UIs and optimistic
-  queue updates. Given the time of each event (`fold` reads Effect's `Clock`), a prompt's state
-  carries `startedAt`, `elapsedMs` and the `stepsPerSecond` of the node whose `progress` it shows,
-  counted from that node's first step so that loading a model is not counted. Nodes that run at the
-  same time take turns in `progress`, so `otherProgress` keeps the bars of those still running that it
-  does not show: a snapshot is all the reducer remembers. It also carries `runningSince` for the
-  running nodes (`nodeStartedAt` for `currentNodeId`), and `nodeMs`, how long each node ran. Those
-  come from the states in `ProgressState`, since ComfyUI runs nodes that wait on an API at the same
-  time, and are kept by display id, which is the workflow's node for each copy a loop makes. A
-  server that sends no states is timed from one `Executing` to the next. Given the workflow, it
-  carries `currentNodeClass`, `currentNodeTitle` and `overallProgress`, the share of the workflow
+  queue updates. A prompt's state is a union, `Queued`, `Running`, `Succeeded`, `Failed` or `Interrupted`,
+  each with only the fields that are true of it, so it is what a page shows and nothing else. What the
+  next event is read with stays in the fold (`Folder`) and is never sent. There is no state before the
+  first event: an Effect UI query that renders on a server settles on the first one it gets, so a
+  made-up one would be the page.
+- `src/internal/runTracker.ts`: which nodes of a run are running, since when, and the steps they report,
+  for `PromptState`, `ComfyTrace` and the run records. That comes
+  from the states in `ProgressState`, since ComfyUI runs nodes that wait on an API at the same
+  time, and is kept by display id, which is the workflow's node for each copy a loop makes. A
+  server that sends no states is timed from one `Executing` to the next. A step rate counts from the first
+  step of a bar, so that loading a model is not counted. Given the workflow, a prompt's state names the
+  node that runs and carries `overallProgress`, the share of the workflow
   done: a node counts once until it reports steps and then by its steps, a cached node counts as
-  done, and the share never moves back. The steps of every running node count, read from `nodes`, so
-  it needs neither the time of the events nor `otherProgress`. Only the workflow's own ids count: a
+  done, and the share never moves back. Only the workflow's own ids count: a
   node in a loop is one node whatever the number of turns, which ComfyUI does not tell, and is done
   when the node that starts the loop is. `finishedNodes` lists the nodes that ran to the end.
 - `src/ComfyHandlers.ts`: every procedure against ComfyUI's REST API and WebSocket, invalidating
@@ -791,12 +792,12 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `comfy.node.<ClassType>` each time a node runs (`comfy.node` when no workflow names its class) with
   `comfy.node_id`, `comfy.cached`, `comfy.steps`, `comfy.duration_ms` and
   `comfy.steps_per_second`, timed by when each event arrives. Which nodes run is read as for
-  `PromptState` (`internal/runningNodes.ts`), so a node's spans add up to its `nodeMs`: one for each
+  `PromptState` (`internal/runTracker.ts`), so a node's spans add up to its `nodeMs`: one for each
   turn of a loop, and one over the whole loop for the node that starts it. A failure or interruption
   ends the open spans with it. It wraps any stream of `RunEvent` (`ComfyClient`, a pool, a remote host).
 - `src/records/` (`effect-comfy/records`): a file for each run, that says how it went. `RunRecorder.record` is
-  an opt-in stream combinator like `ComfyTrace.run`. It reads events the same way (`internal/runningNodes.ts`,
-  `internal/steps.ts`) and hands each one to a detached fiber that folds and writes, so a slow disk never holds
+  an opt-in stream combinator like `ComfyTrace.run`. It reads events the same way (`internal/runTracker.ts`)
+  and hands each one to a detached fiber that folds and writes, so a slow disk never holds
   up the run. What may be written is decided in one file, `internal/hiding.ts`. `RunRecords` keeps the files:
   each is written whole and renamed, so runs at the same time need no lock. `docs/run-records.md` says what is
   shown, where the files are and how to change the format.
