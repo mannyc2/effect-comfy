@@ -50,8 +50,9 @@ export class ComfyUnreachable extends Schema.TaggedError<ComfyUnreachable, { rea
  * ComfyUI's API documents few of its error answers, so the body is kept as
  * sent rather than read into a shape, up to its first 4096 characters.
  * Through a `ComfyHost` there is no body: it could name ComfyUI's address.
- * `retryAfterMs` is how long a host's rate limit asks a caller to wait, on a
- * 429 that says so (since 0.0.12).
+ * `retryAfterMs` is how long to wait before calling again, when a host says so:
+ * on a rate limit's 429, and on the 503 of a pool none of whose servers can take
+ * the call yet (since 0.0.13).
  *
  * @since 0.0.0
  * @category errors

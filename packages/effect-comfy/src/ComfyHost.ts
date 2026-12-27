@@ -110,8 +110,8 @@ const layerOneComfyUI = Layer.succeed(OneComfyUI, (call, { headers }) =>
 
 /**
  * `ComfyRpcs` as the host serves it: behind optional `RpcGuards.RateLimit`,
- * `RpcGuards.BearerToken`, and `RpcGuards.HideDefects`. Remote clients use
- * this group so they can decode `Unauthorized` and `RateLimited`.
+ * `RpcGuards.BearerToken`, and `RpcGuards.HideDefects`, whose `Unauthorized`
+ * and `RateLimited` a remote client reads by this group.
  *
  * Middleware wraps from innermost to outermost, so runtime execution order is:
  * `HideDefects` → `BearerToken` → `RateLimit` → handler. Unauthenticated
@@ -152,10 +152,11 @@ export interface Options {
    */
   readonly token: Redacted.Redacted
   /**
-   * A second token, accepted wherever `token` is, that alone opens
-   * `SubscribeLogs`: ComfyUI's log holds every prompt's text and the server's
-   * paths. Without it, `token` opens that too. The layer dies on one that
-   * `token` could not be either.
+   * A second token, accepted wherever `token` is, that alone makes the calls
+   * that are the admin's (`RpcGuards.Access`). Here that is `SubscribeLogs`:
+   * ComfyUI's log holds every prompt's text and the server's paths. Without it,
+   * `token` makes every call. The layer dies on one that `token` could not be
+   * either.
    *
    * @since 0.0.12
    */
@@ -338,10 +339,10 @@ export const layer = (
  * It is the check `/images` makes: the token as `authorization: Bearer <token>`,
  * or the session cookie, which `cookieAuth` does not change. A route runs only
  * for a caller that passes; any other gets `refused`, which defaults to a plain
- * 401 and can be a page that logs in with `POST sessionPath`. A host's admin
- * token (`adminToken`, or a `MultiHost`'s `cluster.adminToken`) opens it as
- * well. An answer without a `cache-control` of its own gets `no-store`, so that
- * no cache on the way hands one caller's page to the next.
+ * 401 and can be a page that logs in with `POST sessionPath`. A host's
+ * `adminToken` opens it as well. An answer without a `cache-control` of its own
+ * gets `no-store`, so that no cache on the way hands one caller's page to the
+ * next.
  *
  * ```ts
  * const options = { token, sessionPath: "/session", cookieAuth: true } as const
@@ -353,10 +354,7 @@ export const layer = (
  * @category layers
  */
 export const layerRequireLogin = (
-  options: Pick<Options, "token" | "adminToken" | "cookieName"> & {
-    /** Where a `MultiHost` may have its admin token. */
-    readonly cluster?: boolean | { readonly adminToken?: Redacted.Redacted | undefined } | undefined
-  },
+  options: Pick<Options, "token" | "adminToken" | "cookieName">,
   refused?: HttpServerResponse.HttpServerResponse
 ): Layer.Layer<never> =>
   HttpRouter.middleware(

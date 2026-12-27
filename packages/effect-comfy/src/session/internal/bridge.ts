@@ -81,7 +81,7 @@ export const make = (connection: ComfyConnection["Service"]) => {
               Effect.fail<Failing<E>>(
                 refusal.type === "unknown_session"
                   ? new SessionEnded({})
-                  : errorStatus(response.status, refusal.message, text)
+                  : errorStatus(response.status, refusal.message, { body: text })
               )
           })
       })

@@ -333,12 +333,13 @@ const bundledFiles = Effect.fnUntraced(function* (consumer: string, name: string
 })
 
 // What a host runs and the pages that call it have no use for: the handlers and
-// the host's own routes, and the counts `SuggestNodes` ranks by.
-const hostFiles = ["dist/ComfyHandlers.js", "dist/internal/host.js"]
+// the host's own routes, all of a pool and its host, and the counts
+// `SuggestNodes` ranks by.
+const hostParts = ["dist/ComfyHandlers.js", "dist/internal/host.js", "dist/pool/", "dist/host/"]
 const linkCounts = "dist/workflow/internal/nodeLinks.js"
 
-const holds = (files: ReadonlyArray<string>, file: string) =>
-  Array.some(files, (bundled) => String.endsWith(bundled, `/effect-comfy/${file}`))
+const holds = (files: ReadonlyArray<string>, part: string) =>
+  Array.some(files, (bundled) => String.includes(bundled, `/effect-comfy/${part}`))
 
 const checkRemotePage = Effect.fnUntraced(function* (consumer: string) {
   const step = "bundle a page that only calls a host"
@@ -354,19 +355,20 @@ export const layers = [ComfyClient.layerRemote, ComfyClient.layerRemoteHttp]
     consumer,
     "host",
     `import { ComfyHost } from "effect-comfy"
-export const layer = ComfyHost.layer
+import { MultiHost } from "effect-comfy/host"
+export const layers = [ComfyHost.layer, MultiHost.layer]
 `
   )
   yield* Effect.forEach(
-    [...Array.map(hostFiles, (file) => [file, host.atStart] as const), [linkCounts, host.onDemand] as const],
-    ([file, ofHost]) =>
-      holds([...page.atStart, ...page.onDemand], file)
-        ? new CheckError({ step, message: `it holds ${file}: which top-level call that needs it is not marked pure?` })
-        : holds(ofHost, file)
+    [...Array.map(hostParts, (part) => [part, host.atStart] as const), [linkCounts, host.onDemand] as const],
+    ([part, ofHost]) =>
+      holds([...page.atStart, ...page.onDemand], part)
+        ? new CheckError({ step, message: `it holds ${part}: which top-level call that needs it is not marked pure?` })
+        : holds(ofHost, part)
           ? Effect.void
           : new CheckError({
               step,
-              message: `a host's bundle does not hold ${file} where it should: renamed, or imported in another way?`
+              message: `a host's bundle does not hold ${part} where it should: renamed, or imported in another way?`
             }),
     { discard: true }
   )

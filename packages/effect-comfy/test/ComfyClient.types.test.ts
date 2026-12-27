@@ -2,15 +2,14 @@ import { expectTypeOf, it } from "@effect/vitest"
 import type { Effect } from "effect"
 import type { RpcClient, RpcGroup } from "effect/rpc"
 import type { ComfyClient, ComfyError, ComfyRpcs, ComfySchema } from "../src/index.ts"
-import type { ClusterClient } from "../src/host/index.ts"
+import type { ClusterControl } from "../src/host/index.ts"
 import type { ComfyPool } from "../src/pool/index.ts"
 import { Samples } from "../src/testing/index.ts"
 
 declare const comfy: ComfyClient.ComfyClient["Service"]
 declare const pool: ComfyPool.PoolClient["Service"]
-declare const cluster: ClusterClient.ClusterClient["Service"]
 declare const path: ComfySchema.WorkflowPath
-declare const control: ClusterClient.ClusterControl["Service"]
+declare const control: ClusterControl.ClusterControl["Service"]
 
 // Only their types are read: none of these runs.
 const byName = () => ({
@@ -19,7 +18,6 @@ const byName = () => ({
   withUndefined: comfy("GetQueue", undefined),
   withOptions: comfy("GetQueue", undefined, { headers: {} }),
   pool: pool("GetQueue"),
-  cluster: cluster("GetQueue"),
   control: control("ListBackends")
 })
 
@@ -48,7 +46,6 @@ it("calls a procedure without a payload by name alone, on every client", () => {
   expectTypeOf<Calls["withUndefined"]>().toEqualTypeOf<Calls["queue"]>()
   expectTypeOf<Calls["withOptions"]>().toEqualTypeOf<Calls["queue"]>()
   expectTypeOf<Effect.Success<Calls["pool"]>>().toEqualTypeOf<ComfySchema.Queue>()
-  expectTypeOf<Effect.Success<Calls["cluster"]>>().toEqualTypeOf<ComfySchema.Queue>()
   expectTypeOf<Effect.Success<Calls["control"]>>().not.toBeAny()
   expectTypeOf<Effect.Success<ReturnType<typeof oneOfTwo>>>().toEqualTypeOf<
     ComfySchema.Queue | Effect.Success<Calls["features"]>

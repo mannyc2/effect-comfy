@@ -53,7 +53,7 @@ export interface BackendInternals {
   readonly circuitKeyFor: (id: BackendId) => Effect.Effect<string>
   /**
    * The pool's own in-memory `PromptDirectory`. Its clients
-   * (`ComfyPool`, `MultiHost`, `ClusterClient.layerControl`) use it when no
+   * (`ComfyPool`, `MultiHost`, `ClusterControl.layer`) use it when no
    * `PromptDirectory` is provided, so every client of this pool agrees on
    * where each prompt and upload went, and no two pools share one.
    */

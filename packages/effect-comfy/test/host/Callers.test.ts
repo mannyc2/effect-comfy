@@ -21,7 +21,7 @@ layer(Platform)("A run whose caller goes away", (test) => {
       const pool = yield* openPool([{}, {}], setup)
       const host = yield* openPoolHost(pool)
       const sockets = yield* breakableSockets
-      const comfy = yield* Effect.provideService(host.typedClient(), Socket.WebSocketConstructor, sockets.constructor)
+      const comfy = yield* Effect.provideService(host.poolClient(), Socket.WebSocketConstructor, sockets.constructor)
       const following = yield* Effect.forkScoped(
         Effect.exit(Stream.runDrain(comfy("Run", run).pipe(PoolRouting.withBackend("gpu-1"))))
       )
@@ -29,7 +29,7 @@ layer(Platform)("A run whose caller goes away", (test) => {
       yield* sockets.cut
       yield* Fiber.join(following)
       yield* pool.fakes[1]!.release
-      const made = yield* ComfySchema.outputsOf((yield* host.typedClient())("WatchPrompt", { promptId }))
+      const made = yield* ComfySchema.outputsOf((yield* host.poolClient())("WatchPrompt", { promptId }))
       assert.lengthOf(ComfySchema.imagesOf(made), 1)
     }).pipe(Effect.scoped)
   )
@@ -39,7 +39,7 @@ layer(Platform)("A run whose caller goes away", (test) => {
     ["with circuit breakers", { breaker: {} }]
   ] as const)("is cancelled when they stopped it, on a pool %s", ([, setup]) =>
     Effect.gen(function* () {
-      const comfy = yield* (yield* openPoolHost(yield* openPool([{}, {}], setup))).typedClient()
+      const comfy = yield* (yield* openPoolHost(yield* openPool([{}, {}], setup))).poolClient()
       yield* stoppedOnceStarted(comfy("Run", run).pipe(PoolRouting.withBackend("gpu-1")))
       const ended = yield* Effect.flip(Stream.runDrain(comfy("WatchPrompt", { promptId })))
       assert.instanceOf(ended, ComfyError.RunInterrupted)

@@ -2,7 +2,8 @@
  * RPC middleware a host adds to a group before serving it beyond localhost.
  *
  * - `BearerToken` checks the `authorization: Bearer <token>` header of every
- *   call and fails with `Unauthorized` otherwise. The CLI and MCP adapters send
+ *   call and fails with `Unauthorized` otherwise. With an admin token besides,
+ *   a procedure says who may call it (`Access`). The CLI and MCP adapters send
  *   that header through their `headers` option (MCP forwards the agent's by
  *   default). A client made in process for a group with the middleware, as
  *   `RpcTest.makeClient` makes one, runs it too. `ComfyClient.layerFromConnection`
@@ -32,7 +33,9 @@ import type { Headers } from "effect/http"
 import { RateLimiter } from "effect/persistence"
 import { RpcMiddleware } from "effect/rpc"
 import * as CheckOption from "./internal/checkOption.ts"
-import { makeVerifier } from "./internal/tokenAuth.ts"
+import { makeVerifier, tokenGuard } from "./internal/tokenAuth.ts"
+
+export { Access, type AccessLevel } from "./internal/access.ts"
 
 /**
  * The call carried no bearer token, or the wrong one.
@@ -67,10 +70,11 @@ export class BearerToken extends RpcMiddleware.Service<BearerToken>()("effect-co
 }) {}
 
 /**
- * Accepts calls that carry `token`. Dies with an `IllegalArgumentError` when
- * `token` is empty or only whitespace, has leading or trailing whitespace
- * (which HTTP strips from header values), or contains an ASCII control
- * character (which an HTTP header cannot carry).
+ * Accepts calls that carry `token`. With an `adminToken`, that one is accepted
+ * too, and it alone for a procedure whose `Access` is not `"user"`. Dies with
+ * an `IllegalArgumentError` when a token is empty or only whitespace, has
+ * leading or trailing whitespace (which HTTP strips from header values), or
+ * contains an ASCII control character (which an HTTP header cannot carry).
  *
  * The header and the expected value are compared as SHA-256 digests, which
  * always have the same length, in time that does not depend on where they
@@ -79,16 +83,19 @@ export class BearerToken extends RpcMiddleware.Service<BearerToken>()("effect-co
  * @since 0.0.0
  * @category layers
  */
-export const layerBearerToken = (token: Redacted.Redacted): Layer.Layer<BearerToken> =>
+export const layerBearerToken = (
+  token: Redacted.Redacted,
+  options?: { readonly adminToken?: Redacted.Redacted | undefined }
+): Layer.Layer<BearerToken> =>
   Layer.effect(
     BearerToken,
-    Effect.map(makeVerifier(token), ({ checkBearer }) =>
-      BearerToken.of((effect, { headers }) =>
-        Effect.flatMap(checkBearer(headers), (ok) =>
-          ok ? effect : Effect.fail(new Unauthorized({ message: "missing or wrong bearer token" }))
-        )
+    Effect.gen(function* () {
+      const user = yield* makeVerifier(token)
+      const admin = options?.adminToken === undefined ? undefined : yield* makeVerifier(options.adminToken)
+      return BearerToken.of(
+        tokenGuard(user.checkBearer, admin?.checkBearer, (message) => new Unauthorized({ message }))
       )
-    )
+    })
   ).pipe(Layer.provide(Digest.layerWebCrypto))
 
 /**

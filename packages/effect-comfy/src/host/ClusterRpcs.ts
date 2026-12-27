@@ -1,13 +1,10 @@
 /**
  * Cluster observability and control-plane RPC contracts for `MultiHost`.
  *
- * Split into two groups so read-only telemetry (`ClusterRpcs`) and destructive
- * admin operations (`ClusterAdminRpcs`) carry distinct middleware before being
- * merged onto `/rpc`:
- *
- * - `HostClusterRpcs`: behind `RpcGuards.BearerToken` and `RpcGuards.HideDefects`.
- * - `HostClusterAdminRpcs`: behind `HostGuards.AdminBearerToken` (which may use
- *   a dedicated `adminToken`) and `RpcGuards.HideDefects`.
+ * `ClusterRpcs` reads, and any caller of the host may make its calls.
+ * `ClusterAdminRpcs` changes the pool, and is the admin's
+ * (`RpcGuards.Access`). `HostAllClusterRpcs` is both, as a `MultiHost` serves
+ * them.
  *
  * @since 0.0.3
  */
@@ -17,10 +14,10 @@ import { OpenRpc, Rpc, RpcGroup } from "effect/rpc"
 import { ComfyRequestError, PromptNotFound } from "../ComfyError.ts"
 import * as ComfyRpcs from "../ComfyRpcs.ts"
 import { PromptId } from "../ComfySchema.ts"
+import { access } from "../internal/access.ts"
 import { UnknownBackend } from "../pool/PoolError.ts"
 import { BackendId, BackendSnapshot } from "../pool/PoolSchema.ts"
 import * as RpcGuards from "../RpcGuards.ts"
-import * as HostGuards from "./HostGuards.ts"
 import {
   BackendStatsResult,
   ClusterEvent,
@@ -64,7 +61,7 @@ export const ListBackends = Rpc.make("ListBackends", {
   success: Schema.Array(BackendSnapshot)
 })
   .annotate(OpenRpc.Description, "List live health, circuit, queue, and VRAM snapshots for every backend in the pool.")
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
  * Emits the current backend snapshot list, then every committed change from
@@ -78,7 +75,7 @@ export const WatchBackends = Rpc.make("WatchBackends", {
   stream: true
 })
   .annotate(OpenRpc.Description, "Stream live backend snapshot updates as health, load, or circuit state changes.")
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
  * Running and pending prompts across all healthy backends, each attributed to
@@ -92,7 +89,7 @@ export const GetClusterQueue = Rpc.make("GetClusterQueue", {
   error: ComfyRequestError
 })
   .annotate(OpenRpc.Description, "List running and pending prompts across all backends, attributed by backend id.")
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
  * Live stream of running and pending prompts across all backends, attributed
@@ -107,7 +104,7 @@ export const ClusterQueueStatus = Rpc.make("ClusterQueueStatus", {
   stream: true
 })
   .annotate(OpenRpc.Description, "Stream the live cluster queue attributed by backend id.")
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
  * Finished prompts across the pool (or filtered to one `backendId` or
@@ -130,7 +127,7 @@ export const GetClusterHistory = Rpc.make("GetClusterHistory", {
   error: Schema.Union([ComfyRequestError, UnknownBackend])
 })
   .annotate(OpenRpc.Description, "Read execution history across the pool, attributed by backend id.")
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
  * Locates which backend owns `promptId` and whether it is running, pending, or
@@ -145,7 +142,7 @@ export const LocatePrompt = Rpc.make("LocatePrompt", {
   error: Schema.Union([PromptNotFound, ComfyRequestError])
 })
   .annotate(OpenRpc.Description, "Find which backend owns a prompt id and whether it is running, pending, or finished.")
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
  * Per-backend `GET /api/system_stats` across the pool. Offline or circuit-open
@@ -158,7 +155,7 @@ export const GetClusterSystemStats = Rpc.make("GetClusterSystemStats", {
   success: Schema.Record(BackendId, BackendStatsResult)
 })
   .annotate(OpenRpc.Description, "Read OS and GPU stats from every backend; offline GPUs report Unavailable.")
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
  * Live WebSocket `ServerEvent` stream merged across all backends, with each
@@ -174,7 +171,7 @@ export const ClusterEvents = Rpc.make("ClusterEvents", {
   stream: true
 })
   .annotate(OpenRpc.Description, "Stream raw ComfyUI server events from every backend, attributed by backend id.")
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 // -----------------------------------------------------------------------------
 // Admin control-plane procedures
@@ -192,7 +189,7 @@ export const DrainBackend = Rpc.make("DrainBackend", {
   error: UnknownBackend
 })
   .annotate(OpenRpc.Description, "Drain a backend so no new pooled work routes to it while active streams finish.")
-  .annotate(Tool.Destructive, true)
+  .annotateMerge(access("admin", Tool.Destructive, true))
 
 /**
  * Returns a draining backend to active pooled rotation.
@@ -205,7 +202,7 @@ export const UndrainBackend = Rpc.make("UndrainBackend", {
   error: UnknownBackend
 })
   .annotate(OpenRpc.Description, "Return a drained backend to active rotation.")
-  .annotate(Tool.Destructive, true)
+  .annotateMerge(access("admin", Tool.Destructive, true))
 
 /**
  * Resets a backend's circuit breaker and probe failure counter, immediately
@@ -219,7 +216,7 @@ export const ResetCircuit = Rpc.make("ResetCircuit", {
   error: UnknownBackend
 })
   .annotate(OpenRpc.Description, "Reset a backend's circuit breaker and probe failure state back to Closed.")
-  .annotate(Tool.Destructive, true)
+  .annotateMerge(access("admin", Tool.Destructive, true))
 
 // -----------------------------------------------------------------------------
 // Groups
@@ -259,29 +256,13 @@ export class ClusterAdminRpcs extends RpcGroup.make(DrainBackend, UndrainBackend
 export class AllClusterRpcs extends ClusterRpcs.merge(ClusterAdminRpcs) {}
 
 /**
- * `ClusterRpcs` behind `RpcGuards.BearerToken` and `RpcGuards.HideDefects`.
+ * `AllClusterRpcs` as `MultiHost` serves them on `/rpc`: behind
+ * `RpcGuards.BearerToken`, which keeps the admin's calls for the admin token,
+ * and `RpcGuards.HideDefects`.
  *
  * @since 0.0.3
  * @category groups
  */
-export class HostClusterRpcs extends ClusterRpcs.middleware(RpcGuards.BearerToken).middleware(RpcGuards.HideDefects) {}
-
-/**
- * `ClusterAdminRpcs` behind `HostGuards.AdminBearerToken` and
- * `RpcGuards.HideDefects`.
- *
- * @since 0.0.3
- * @category groups
- */
-export class HostClusterAdminRpcs extends ClusterAdminRpcs.middleware(HostGuards.AdminBearerToken).middleware(
+export class HostAllClusterRpcs extends AllClusterRpcs.middleware(RpcGuards.BearerToken).middleware(
   RpcGuards.HideDefects
 ) {}
-
-/**
- * Merged host-guarded cluster observability and admin groups as mounted on
- * `MultiHost`'s `/rpc` endpoint.
- *
- * @since 0.0.3
- * @category groups
- */
-export class HostAllClusterRpcs extends HostClusterRpcs.merge(HostClusterAdminRpcs) {}

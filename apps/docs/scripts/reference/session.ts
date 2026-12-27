@@ -4,7 +4,7 @@ import { createServer } from "node:http"
 import { NodeHttpServer } from "@effect/platform-node"
 import { Array, Context, Effect, Layer, Option, Predicate, Record, Schedule, Schema, Stream } from "effect"
 import { ComfyClient, ComfyConnection, ComfySchema } from "effect-comfy"
-import { ClusterClient } from "effect-comfy/host"
+import { ClusterControl } from "effect-comfy/host"
 import { ComfyBackends, ComfyPool, PoolRouting } from "effect-comfy/pool"
 import { FakeComfy, Samples } from "effect-comfy/testing"
 import { jsonOf } from "../../src/value/json.ts"
@@ -231,7 +231,7 @@ export const startBackends = Effect.map(
 )
 
 /** Goes on once the pool has heard from its backends. */
-export const untilHealthy = (cluster: ClusterClient.ClusterControl["Service"]) =>
+export const untilHealthy = (cluster: ClusterControl.ClusterControl["Service"]) =>
   Effect.repeat(cluster("ListBackends"), {
     until: (all) => Array.every(all, ({ health }) => Predicate.isTagged(health, "Healthy")),
     schedule: Schedule.spaced("20 millis")
@@ -343,12 +343,12 @@ const pool = Effect.scoped(
       connection: { baseUrl }
     }))
     const context = yield* Layer.build(
-      Layer.mergeAll(ClusterClient.layerControl, ComfyPool.layerComfyClient()).pipe(
+      Layer.mergeAll(ClusterControl.layer, ComfyPool.layerComfyClient()).pipe(
         Layer.provide(ComfyBackends.layer(backends))
       )
     )
     const comfy = Context.get(context, ComfyClient.ComfyClient)
-    const cluster = Context.get(context, ClusterClient.ClusterControl)
+    const cluster = Context.get(context, ClusterControl.ClusterControl)
     yield* untilHealthy(cluster)
     yield* occupyPool(comfy)
     const client = erased(cluster)

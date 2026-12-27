@@ -3,10 +3,12 @@
  * and the hosts' HTTP routes (which also accept an `HttpOnly` session cookie so
  * browser `<img>` tags can authenticate without putting tokens in URLs).
  */
-import { Array, Cause, Effect, Layer, Option, Record, Redacted, String } from "effect"
+import { Array, Cause, Context, Effect, Layer, Option, Record, Redacted, String } from "effect"
 import { Digest, Mac, SecureRandom } from "effect/crypto"
 import { Base64Url } from "effect/encoding"
 import { Cookies, Headers } from "effect/http"
+import type { Rpc } from "effect/rpc"
+import { Access } from "./access.ts"
 
 const utf8 = new TextEncoder()
 
@@ -24,6 +26,41 @@ const sessionLabel = utf8.encode("effect-comfy/host/session")
 
 /** What a host says of a call that carries no admin token, or a wrong one. */
 export const adminTokenRefused = "missing or wrong admin bearer token"
+
+/** Whether a request's headers carry a credential. */
+export type HeaderCheck = (headers: Headers.Headers) => Effect.Effect<boolean>
+
+/** Passes what either check does. A host without an admin token has no `second`. */
+export const eitherCheck = (first: HeaderCheck, second: HeaderCheck | undefined): HeaderCheck =>
+  second === undefined
+    ? first
+    : (headers) => Effect.flatMap(first(headers), (ok) => (ok ? Effect.succeed(true) : second(headers)))
+
+/**
+ * RPC middleware that runs a call whose headers carry a token that may make it,
+ * and fails any other with `refused` of why. The admin token makes every call,
+ * and it alone those whose `Access` is not "user". A host without one has no
+ * `checkAdmin`, and its token makes every call.
+ */
+export const tokenGuard = <Refused>(
+  checkUser: HeaderCheck,
+  checkAdmin: HeaderCheck | undefined,
+  refused: (message: string) => Refused
+) => {
+  const checkAny = eitherCheck(checkUser, checkAdmin)
+  return <A, E, R>(
+    call: Effect.Effect<A, E, R>,
+    { headers, rpc }: { readonly headers: Headers.Headers; readonly rpc: Rpc.AnyWithProps }
+  ): Effect.Effect<A, E | Refused, R> => {
+    const [check, message] =
+      checkAdmin !== undefined && Context.get(rpc.annotations, Access) !== "user"
+        ? [checkAdmin, adminTokenRefused]
+        : [checkAny, "missing or wrong bearer token"]
+    return Effect.flatMap(check(headers), (ok): Effect.Effect<A, E | Refused, R> =>
+      ok ? call : Effect.fail(refused(message))
+    )
+  }
+}
 
 /** Validates `token` and builds timing-safe checks of a bearer header or of the token itself. */
 export const makeVerifier = Effect.fnUntraced(function* (token: Redacted.Redacted) {

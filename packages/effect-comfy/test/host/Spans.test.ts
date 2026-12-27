@@ -14,7 +14,7 @@ layer(Platform)("A host of several ComfyUIs", (test) => {
       const { spans, tracer } = recording()
       const pool = yield* openPool([{}, {}], { storage: "shared", order: [gpu0, gpu1] })
       const host = yield* Effect.withTracer(openPoolHost(pool, { storage: "shared" }), tracer)
-      const comfy = yield* host.typedClient()
+      const comfy = yield* host.poolClient()
       const { filename } = yield* PoolRouting.withBackend(
         comfy("UploadImage", { image: FakeComfy.imageBytes, filename: "a.png" }),
         gpu1

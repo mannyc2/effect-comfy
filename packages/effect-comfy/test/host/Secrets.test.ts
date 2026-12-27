@@ -27,7 +27,7 @@ layer(Platform)("A host of several ComfyUIs", (test) => {
       const pool = yield* openPool([{}, {}])
       const host = yield* openPoolHost(pool, {}, { pages: HostObservability.layerPrometheus() })
       yield* pool.reach(gpu1, down)
-      const comfy = yield* host.typedClient()
+      const comfy = yield* host.poolClient()
       const control = yield* host.control()
       const error = yield* Effect.flip(failing(comfy("GetSystemStats")))
       const queued = yield* Effect.flip(failing(comfy("QueuePrompt", { workflow: workflow("KSampler") })))
@@ -61,7 +61,7 @@ layer(Platform)("A host of several ComfyUIs", (test) => {
     Effect.gen(function* () {
       const pool = yield* openPool([{}])
       yield* pool.reach(gpu0, { ...up, http: only("/api/prompt", answers(refusal, 400)) })
-      const comfy = yield* (yield* openPoolHost(pool)).typedClient({ token: FakeComfy.token }, path)
+      const comfy = yield* (yield* openPoolHost(pool)).poolClient({ token: FakeComfy.token }, path)
       const error = yield* Effect.flip(comfy("QueuePrompt", { workflow: workflow("KSampler") }))
       assert.instanceOf(error, ComfyError.PromptValidationError)
       const report: Report = { extraInfo: error.extraInfo, nodeErrors: error.nodeErrors }
@@ -82,7 +82,7 @@ layer(Platform)("A host of several ComfyUIs", (test) => {
         )
       )
       const custom = [
-        yield* firstCustom((yield* host.typedClient())("Events", {})),
+        yield* firstCustom((yield* host.poolClient())("Events", {})),
         yield* firstCustom((yield* host.client({ token }, rpcOf(gpu0)))("Events", {})),
         yield* firstCustom(Stream.map(control("ClusterEvents", {}), ({ event }) => event))
       ]

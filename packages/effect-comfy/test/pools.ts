@@ -6,7 +6,7 @@ import { NodeHttpClient, NodeSocket } from "@effect/platform-node"
 import { Array, Context, Effect, Layer, MutableRef, Option, Record, Ref, Stream } from "effect"
 import { FetchHttpClient, HttpClient } from "effect/http"
 import { Socket } from "effect/socket"
-import { ClusterClient, HostObservability } from "../src/host/index.ts"
+import { ClusterControl, HostObservability } from "../src/host/index.ts"
 import { ComfyClient, ComfyConnection } from "../src/index.ts"
 import {
   ComfyBackends,
@@ -133,7 +133,7 @@ export const openPool = Effect.fnUntraced(function* (
     const context = yield* Layer.build(
       Layer.merge(
         Layer.provideMerge(ComfyPool.toComfyClient, ComfyPool.layerClient({ storage, userdataBackend })),
-        ClusterClient.layerControl
+        ClusterControl.layer
       ).pipe(
         Layer.provide(PoolAffinity.layer(affinity)),
         Layer.provideMerge(directory ?? Layer.empty),
@@ -188,7 +188,7 @@ export const openPool = Effect.fnUntraced(function* (
       pool: Context.get(context, ComfyPool.PoolClient),
       /** `pool` for a program that knows a single ComfyUI. */
       comfy: Context.get(context, ComfyClient.ComfyClient),
-      control: Context.get(context, ClusterClient.ClusterControl),
+      control: Context.get(context, ClusterControl.ClusterControl),
       /** Does `effect` as a call to a backend, which its circuit counts. */
       inCircuit: <A, E>(id: PoolSchema.BackendId, effect: Effect.Effect<A, E>) =>
         Effect.flatMap(internalsOf(backends).circuitBreaker, (service) =>

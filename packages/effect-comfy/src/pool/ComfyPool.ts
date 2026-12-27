@@ -7,6 +7,8 @@
  * - `layerClient` provides `PoolClient` in-process, preserving typed
  *   `PoolError`s (`UnknownBackend`, `NoAvailableBackend`, `BackendRequired`,
  *   `UploadNotCopied`) for `Effect.catchTag`.
+ * - `layerRemote` / `layerRemoteHttp` provide the same `PoolClient` for the pool
+ *   behind a `MultiHost` (`effect-comfy/host`).
  * - `layerComfyClient` (and `toComfyClient`) adapts `PoolClient` into a
  *   location-transparent `ComfyClient` so programs written against
  *   `ComfyClient` move from 1 GPU to N GPUs simply by swapping the layer.
@@ -30,18 +32,28 @@
  *
  * @since 0.0.3
  */
-import { Context, Effect, Layer, Match } from "effect"
-import type { Rpc, RpcGroup } from "effect/rpc"
+import { Context, Effect, Layer, Schema } from "effect"
+import type { HttpClient } from "effect/http"
+import { type Rpc, RpcClient, type RpcClientError, type RpcGroup } from "effect/rpc"
+import type { Socket } from "effect/socket"
 import * as ComfyClient from "../ComfyClient.ts"
 import { ComfyRpcs } from "../ComfyRpcs.ts"
+import { whileOpen } from "../internal/clientClosed.ts"
+import type { Client } from "../internal/erasedRpc.ts"
 import * as InProcess from "../internal/inProcess.ts"
-import { mapFlatClientErrors } from "../internal/remoteClient.ts"
+import {
+  fromHostError,
+  httpProtocolLayer,
+  isHostError,
+  mapFlatClientErrors,
+  socketProtocolLayer
+} from "../internal/remoteClient.ts"
 import { ComfyBackends } from "./ComfyBackends.ts"
 import { makeHandlers } from "./internal/dispatch.ts"
+import { PooledHostRpcs } from "./internal/hostRpcs.ts"
 import { type PoolDispatchConfig, resolvePoolRuntime } from "./internal/runtime.ts"
-import { toComfyRequestError } from "./PoolError.ts"
+import { PoolError, toComfyRequestError } from "./PoolError.ts"
 import * as PoolRouting from "./PoolRouting.ts"
-import type { Client, CallError } from "../internal/erasedRpc.ts"
 
 /**
  * `ComfyRpcs` wrapped with `PoolRouting.Routing` (no transport auth or
@@ -63,10 +75,10 @@ export class PooledRpcs extends ComfyRpcs.middleware(PoolRouting.Routing) {}
 export interface Options extends PoolDispatchConfig {}
 
 /**
- * Flat in-process RPC client for `PooledRpcs`, keeping every `PoolError`
- * (`UnknownBackend`, `NoAvailableBackend`, `BackendRequired`,
- * `UploadNotCopied`) typed directly in each procedure's error channel for
- * `Effect.catchTag`.
+ * Flat RPC client for `PooledRpcs`, of a pool in this process or behind a
+ * `MultiHost`, keeping every `PoolError` (`UnknownBackend`,
+ * `NoAvailableBackend`, `BackendRequired`, `UploadNotCopied`) typed directly in
+ * each procedure's error channel for `Effect.catchTag`.
  *
  * @since 0.0.3
  * @category services
@@ -75,19 +87,7 @@ export class PoolClient extends Context.Service<PoolClient, Client<RpcGroup.Rpcs
   "effect-comfy/pool/PoolClient"
 ) {}
 
-type PooledDeclared = CallError<RpcGroup.Rpcs<typeof PooledRpcs>>
-type ComfyDeclared = CallError<RpcGroup.Rpcs<typeof ComfyRpcs>>
-
-const mapPoolError = (error: PooledDeclared): Effect.Effect<never, ComfyDeclared> =>
-  Match.value(error).pipe(
-    Match.tags({
-      UnknownBackend: (err) => Effect.fail(toComfyRequestError(err)),
-      BackendRequired: (err) => Effect.fail(toComfyRequestError(err)),
-      NoAvailableBackend: (err) => Effect.fail(toComfyRequestError(err)),
-      UploadNotCopied: (err) => Effect.fail(toComfyRequestError(err))
-    }),
-    Match.orElse((rest) => Effect.fail(rest))
-  )
+const isPoolError = Schema.is(PoolError)
 
 /**
  * Implements `PooledRpcs` against the provided `ComfyBackends` pool.
@@ -100,7 +100,7 @@ const mapPoolError = (error: PooledDeclared): Effect.Effect<never, ComfyDeclared
  * Without a `PromptDirectory`, it uses the one `ComfyBackends` holds, and it
  * queues a prompt id through the pool's own gate, so every client of one
  * pool (`ComfyPool.layerClient`, `ComfyPool.layerComfyClient`,
- * `MultiHost.layer`, `ClusterClient.layerControl`) sends a prompt id to one
+ * `MultiHost.layer`, `ClusterControl.layer`) sends a prompt id to one
  * backend, once, whichever of them sends it.
  *
  * Also reads the `CircuitBreaker` configured on `ComfyBackends` when present.
@@ -193,6 +193,41 @@ export const layerClient = (options?: Options): Layer.Layer<PoolClient, never, C
     )
   )
 
+const makeRemoteLayer = <R>(protocol: Layer.Layer<RpcClient.Protocol, never, R>): Layer.Layer<PoolClient, never, R> =>
+  Layer.effect(
+    PoolClient,
+    Effect.map(whileOpen(RpcClient.make(PooledHostRpcs, { flatten: true })), (client) =>
+      mapFlatClientErrors<
+        RpcGroup.Rpcs<typeof PooledHostRpcs>,
+        RpcClientError.RpcClientError,
+        RpcGroup.Rpcs<typeof PooledRpcs>
+      >(client, (error) => (isHostError(error) ? fromHostError(error) : Effect.fail(error)))
+    )
+  ).pipe(Layer.provide(protocol))
+
+/**
+ * Provides the `PoolClient` of the pool behind a `MultiHost`, over its
+ * WebSocket. It connects as `ComfyClient.layerRemote` does, and like it gives
+ * what only a host fails with as a `ComfyRequestError`: `ErrorStatus` 401 for a
+ * refused token, 429 for a rate-limited call, and `ComfyUnreachable`.
+ *
+ * @since 0.0.13
+ * @category layers
+ */
+export const layerRemote = (
+  options: ComfyClient.RemoteOptions
+): Layer.Layer<PoolClient, never, Socket.WebSocketConstructor> => makeRemoteLayer(socketProtocolLayer(options))
+
+/**
+ * `layerRemote`, for a `MultiHost` served with `protocol: "http"`.
+ *
+ * @since 0.0.13
+ * @category layers
+ */
+export const layerRemoteHttp = (
+  options: ComfyClient.RemoteOptions
+): Layer.Layer<PoolClient, never, HttpClient.HttpClient> => makeRemoteLayer(httpProtocolLayer(options))
+
 /**
  * Adapts a `PoolClient` into a location-transparent `ComfyClient`, mapping
  * pool errors (`UnknownBackend` → 404, `BackendRequired` → 400,
@@ -206,7 +241,7 @@ export const toComfyClient: Layer.Layer<ComfyClient.ComfyClient, never, PoolClie
   ComfyClient.ComfyClient,
   Effect.map(PoolClient, (client) =>
     mapFlatClientErrors<RpcGroup.Rpcs<typeof PooledRpcs>, never, RpcGroup.Rpcs<typeof ComfyRpcs>>(client, (error) =>
-      mapPoolError(error)
+      Effect.fail(isPoolError(error) ? toComfyRequestError(error) : error)
     )
   )
 )

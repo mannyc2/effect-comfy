@@ -7,10 +7,11 @@ import { assert, layer } from "@effect/vitest"
 import { Array, Effect, Formatter, Predicate, Record, Schema, Stream } from "effect"
 import { HttpClientError } from "effect/http"
 import { RpcClientError } from "effect/rpc"
-import { ComfyError, ComfySchema, RpcGuards } from "../../src/index.ts"
+import { ComfyConnection, ComfyError, ComfySchema, RpcGuards } from "../../src/index.ts"
 import type { MultiHost } from "../../src/host/index.ts"
 import { PoolError, PoolRouting, PoolSchema } from "../../src/pool/index.ts"
 import { FakeComfy } from "../../src/testing/index.ts"
+import { defectOf } from "../defects.ts"
 import { adminToken, bearer, logIn, openPoolHost, rpcOf } from "../hosts.ts"
 import { gpu0, gpu1, openPool, Platform } from "../pools.ts"
 import { workflow } from "../runs.ts"
@@ -53,17 +54,17 @@ const doors = {
   "a backend's image": (host: Host, sent: Sent) => seen(host, `/backends/gpu-1/${image}`, sent),
   "a preview": (host: Host, sent: Sent) => seen(host, `/previews/${promptId}`, sent),
   "a call": (host: Host, sent: Sent) =>
-    Effect.flatMap(host.typedClient({ headers: sent }), (comfy) => tried(comfy("GetQueue"))),
+    Effect.flatMap(host.poolClient({ headers: sent }), (comfy) => tried(comfy("GetQueue"))),
   "a backend's call": (host: Host, sent: Sent) =>
-    Effect.flatMap(host.typedClient({ headers: sent }, rpcOf(gpu1)), (comfy) => tried(comfy("GetSystemStats"))),
+    Effect.flatMap(host.poolClient({ headers: sent }, rpcOf(gpu1)), (comfy) => tried(comfy("GetSystemStats"))),
   "the list of backends": (host: Host, sent: Sent) =>
     Effect.flatMap(host.control({ headers: sent }), (control) => tried(control("ListBackends"))),
   "a log": (host: Host, sent: Sent) =>
-    Effect.flatMap(host.typedClient({ headers: sent }), (comfy) =>
+    Effect.flatMap(host.poolClient({ headers: sent }), (comfy) =>
       tried(Stream.runHead(comfy("SubscribeLogs", { backlog: true }).pipe(PoolRouting.withBackend("gpu-1"))))
     ),
   "a backend's log": (host: Host, sent: Sent) =>
-    Effect.flatMap(host.typedClient({ headers: sent }, rpcOf(gpu1)), (comfy) =>
+    Effect.flatMap(host.poolClient({ headers: sent }, rpcOf(gpu1)), (comfy) =>
       tried(Stream.runHead(comfy("SubscribeLogs", { backlog: true })))
     ),
   "a drain": (host: Host, sent: Sent) =>
@@ -118,17 +119,10 @@ layer(Platform)("What opens a host of several ComfyUIs", (test) => {
     ]
   >([
     ["has no admin token", {}, everything, []],
-    ["has its admin token among the cluster's options", { cluster: { adminToken } }, forUsers, everything],
     ["leaves out the cluster's procedures", { cluster: false }, [...media, ...calls, ...logs], []],
     [
       "leaves them out, and has an admin token",
       { cluster: false, adminToken },
-      [...media, ...calls],
-      [...media, ...calls, ...logs]
-    ],
-    [
-      "leaves them out, and has its admin token among the cluster's options",
-      { cluster: { enabled: false, adminToken } },
       [...media, ...calls],
       [...media, ...calls, ...logs]
     ]
@@ -148,6 +142,16 @@ layer(Platform)("What opens a host of several ComfyUIs", (test) => {
 })
 
 layer(Platform)("A host of several ComfyUIs", (test) => {
+  test.effect("does not start with its admin token where 0.0.12 had it, which would let users drain the pool", () =>
+    Effect.gen(function* () {
+      // @ts-expect-error a program without types is not told that `adminToken` moved
+      const options: Partial<MultiHost.Options> = { cluster: { adminToken } }
+      const died = yield* defectOf(openPoolHost(yield* openPool([{}]), options))
+      assert.instanceOf(died, ComfyConnection.InvalidOption)
+      assert.strictEqual(died.option, "cluster")
+    }).pipe(Effect.scoped)
+  )
+
   test.effect("tells nobody without its token which backends it has", () =>
     Effect.gen(function* () {
       const host = yield* openPoolHost(yield* openPool([{}, {}]))
@@ -157,12 +161,12 @@ layer(Platform)("A host of several ComfyUIs", (test) => {
         const refused = yield* Effect.flip(stranger("GetSystemStats"))
         assert.instanceOf(refused, ComfyError.ComfyRequestError)
         assert.strictEqual(refused.status, 401, id)
-        const asking = yield* host.typedClient({})
+        const asking = yield* host.poolClient({})
         const unasked = yield* Effect.flip(PoolRouting.withBackend(asking("GetSystemStats"), id))
         assert.isTrue(isRefused(unasked), id)
       }
       assert.strictEqual((yield* host.send("GET", `/backends/${gpu9}/${image}`, bearer(token))).status, 404)
-      const known = yield* host.typedClient({ token }, rpcOf(gpu9))
+      const known = yield* host.poolClient({ token }, rpcOf(gpu9))
       const unknown = yield* Effect.flip(known("GetSystemStats"))
       assert.instanceOf(unknown, PoolError.UnknownBackend)
       assert.strictEqual(unknown.backendId, gpu9)
@@ -181,7 +185,7 @@ layer(Platform)("A host of several ComfyUIs", (test) => {
         const login = yield* logIn(host, bearer(token))
         const runFrom = (origin: string) =>
           Effect.gen(function* () {
-            const comfy = yield* host.poolClient({ headers: { ...login, origin } }, path)
+            const comfy = yield* host.client({ headers: { ...login, origin } }, path)
             return ComfySchema.imagesOf(yield* ComfySchema.outputsOf(comfy("Run", { workflow: workflow("KSampler") })))
           })
         for (const origin of [host.rpc.origin, "https://studio.example"]) {
@@ -198,7 +202,7 @@ layer(Platform)("A host of several ComfyUIs", (test) => {
       const host = yield* openPoolHost(yield* openPool([{}]), { protocol: "http", adminToken })
       // More than a host reads of a call before it knows the caller.
       const image80KiB = new Uint8Array(80 * 1024)
-      const comfy = yield* host.typedClient({ token: adminToken })
+      const comfy = yield* host.poolClient({ token: adminToken })
       const uploaded = yield* comfy("UploadImage", { image: image80KiB, filename: "large.png" })
       assert.strictEqual(uploaded.filename, "large.png")
     }).pipe(Effect.scoped)
@@ -208,7 +212,7 @@ layer(Platform)("A host of several ComfyUIs", (test) => {
     Effect.gen(function* () {
       // Node's client holds an answer to the limit that the host sets on a request.
       const pool = yield* openPool([{}], { http: NodeHttpClient.layerNodeHttp })
-      const comfy = yield* (yield* openPoolHost(pool, { protocol: "http", maxBodySize: "1 KiB" })).typedClient(
+      const comfy = yield* (yield* openPoolHost(pool, { protocol: "http", maxBodySize: "1 KiB" })).poolClient(
         { token },
         path
       )

@@ -49,7 +49,7 @@ import { ifRunning } from "./ifRunning.ts"
 import { mimeTypeOf } from "./media.ts"
 import type { CachedPreview } from "./previews.ts"
 import * as Prompts from "./prompts.ts"
-import { adminTokenRefused, makeSessionVerifier } from "./tokenAuth.ts"
+import { eitherCheck, type HeaderCheck, makeSessionVerifier, tokenGuard } from "./tokenAuth.ts"
 import * as RpcGuards from "../RpcGuards.ts"
 
 export { layerCrypto } from "./tokenAuth.ts"
@@ -465,29 +465,6 @@ export const withAuth =
       return yield* handler(request)
     })
 
-type HeaderCheck = (headers: Headers.Headers) => Effect.Effect<boolean>
-
-/** RPC middleware that runs a call whose headers pass `check`, and refuses any other with `message`. */
-export const tokenGuard =
-  (check: HeaderCheck, message: string) =>
-  <A, E, R>(call: Effect.Effect<A, E, R>, { headers }: { readonly headers: Headers.Headers }) =>
-    Effect.flatMap(check(headers), (ok): Effect.Effect<A, E | RpcGuards.Unauthorized, R> =>
-      ok ? call : Effect.fail(new RpcGuards.Unauthorized({ message }))
-    )
-
-// `SubscribeLogs` is the admin's: ComfyUI's log holds every prompt's text and
-// the server's paths. `checkAdmin` is `checkRpc` on a host with one token.
-const bearerTokenLayer = (checkRpc: HeaderCheck, checkAdmin: HeaderCheck): Layer.Layer<RpcGuards.BearerToken> => {
-  const anyToken = tokenGuard(checkRpc, "missing or wrong bearer token")
-  const adminToken = tokenGuard(checkAdmin, adminTokenRefused)
-  return Layer.succeed(
-    RpcGuards.BearerToken,
-    RpcGuards.BearerToken.of((call, request) =>
-      Predicate.isTagged(request.rpc, "SubscribeLogs") ? adminToken(call, request) : anyToken(call, request)
-    )
-  )
-}
-
 /** Parses query parameters (`subfolder`, `type`, `channel`) and `filename` into an `ImageRequest`. */
 const parseImageRef = (
   request: HttpServerRequest.HttpServerRequest,
@@ -641,8 +618,6 @@ export const handlerSafetyLayers = (protocol: "websocket" | "http"): Layer.Layer
 export interface HostTransportOptions {
   readonly token: Redacted.Redacted
   readonly adminToken?: Redacted.Redacted | undefined
-  /** Where `MultiHost` first took its admin token. */
-  readonly cluster?: boolean | { readonly adminToken?: Redacted.Redacted | undefined } | undefined
   readonly path?: HttpRouter.PathInput | undefined
   readonly imagesPath?: HttpRouter.PathInput | undefined
   readonly previewsPath?: HttpRouter.PathInput | undefined
@@ -655,24 +630,18 @@ export interface HostTransportOptions {
   readonly maxBodySize?: ByteSize.Input | undefined
 }
 
-const eitherCheck =
-  (first: HeaderCheck, second: HeaderCheck): HeaderCheck =>
-  (headers) =>
-    Effect.flatMap(first(headers), (ok) => (ok ? Effect.succeed(true) : second(headers)))
-
 /**
  * Resolves the shared verifiers, origin allowlist, cookie/token auth guards,
  * transport protocol, RPC serialization, optional `RpcGuards.RateLimit` layer,
  * and optional browser cookie session routes for `ComfyHost` and `MultiHost`.
  *
  * `adminToken` is a second credential: accepted wherever the user token is, it
- * alone passes `checkAdminRpc`, and `POST sessionPath` logs it in too.
+ * alone makes the calls that are the admin's (`tokenGuard`), and `POST
+ * sessionPath` logs it in too.
  */
 export const prepareHostSetup = Effect.fnUntraced(function* (options: HostTransportOptions) {
-  const adminToken =
-    options.adminToken ?? (Predicate.isObject(options.cluster) ? options.cluster.adminToken : undefined)
   const user = yield* makeSessionVerifier(options.token)
-  const admin = adminToken === undefined ? undefined : yield* makeSessionVerifier(adminToken)
+  const admin = options.adminToken === undefined ? undefined : yield* makeSessionVerifier(options.adminToken)
   const allowedOrigins = yield* normalizeAllowedOrigins(options.allowedOrigins)
   const cookieName = yield* validateCookieName(options.cookieName ?? defaultCookieName)
   const maxBodySize = yield* resolveMaxBodySize(options.maxBodySize)
@@ -690,19 +659,10 @@ export const prepareHostSetup = Effect.fnUntraced(function* (options: HostTransp
   // cookie that holds the token too, as they did in 0.0.2.
   const rpcCheck = (verifier: typeof user): HeaderCheck =>
     cookieAuth ? (headers) => verifier.checkBearerOrSession(headers, cookieName) : verifier.checkBearer
-  const checkUserMedia: HeaderCheck = (headers) => user.checkMedia(headers, cookieName)
   const checkUserRpc = rpcCheck(user)
-  const checkAdminRpc = admin === undefined ? checkUserRpc : rpcCheck(admin)
-  const checkRpc = admin === undefined ? checkUserRpc : eitherCheck(checkUserRpc, checkAdminRpc)
-  const checkMedia =
-    admin === undefined
-      ? checkUserMedia
-      : eitherCheck(
-          (headers) => checkUserMedia(headers),
-          (headers) => admin.checkMedia(headers, cookieName)
-        )
+  const checkAdminRpc = admin === undefined ? undefined : rpcCheck(admin)
 
-  const credentials: ReadonlyArray<SessionCredential> = admin === undefined ? [user] : [user, admin]
+  const credentials = admin === undefined ? [user] : [user, admin]
   const sessionLayer: Layer.Layer<never, never, HttpRouter.HttpRouter> =
     options.sessionPath === undefined
       ? Layer.empty
@@ -721,7 +681,7 @@ export const prepareHostSetup = Effect.fnUntraced(function* (options: HostTransp
       path,
       protocol,
       allowedOrigins,
-      authenticate: checkRpc,
+      authenticate: eitherCheck(checkUserRpc, checkAdminRpc),
       maxBodySize,
       ...(transformRequest === undefined ? {} : { transformRequest })
     })
@@ -732,9 +692,18 @@ export const prepareHostSetup = Effect.fnUntraced(function* (options: HostTransp
     cookieAuth,
     protocol,
     serialization,
-    withAuth: withAuth(checkMedia),
-    checkAdminRpc,
-    bearerToken: bearerTokenLayer(checkRpc, checkAdminRpc),
+    withAuth: withAuth((headers) =>
+      Effect.map(
+        Effect.findFirst(credentials, (credential) => credential.checkMedia(headers, cookieName)),
+        (accepted) => Option.isSome(accepted)
+      )
+    ),
+    bearerToken: Layer.succeed(
+      RpcGuards.BearerToken,
+      RpcGuards.BearerToken.of(
+        tokenGuard(checkUserRpc, checkAdminRpc, (message) => new RpcGuards.Unauthorized({ message }))
+      )
+    ),
     respondImage: makeRespondImage(yield* Digest.Digest),
     handlerSafety: handlerSafetyLayers(protocol),
     rateLimit,

@@ -161,6 +161,7 @@ The list should only shrink.
 - `packages/effect-comfy/test/graph/Widgets.test.ts`, `@ts-expect-error`: a node with no output is no value
 - `packages/effect-comfy/test/graph/Widgets.test.ts`, `@ts-expect-error`: `curve` has no default, so it must be given
 - `packages/effect-comfy/test/graph/Widgets.test.ts`, `@ts-expect-error`: a function is no JSON
+- `packages/effect-comfy/test/host/Access.test.ts`, `@ts-expect-error`: a program without types is not told that `adminToken` moved
 - `packages/effect-comfy/test/session/NodeSession.types.test.ts`, `@ts-expect-error`: an IMAGE is no MODEL
 - `packages/effect-comfy/test/session/NodeSession.types.test.ts`, `@ts-expect-error`: a MODEL is no number
 - `packages/effect-comfy/test/session/NodeSession.types.test.ts`, `@ts-expect-error`: a text is no number
