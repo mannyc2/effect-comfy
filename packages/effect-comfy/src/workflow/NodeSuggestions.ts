@@ -200,8 +200,9 @@ export const forOutput = (
 
 /**
  * The classes that give what an input of `node` takes, the likeliest first by
- * `links` (see `forOutput`). There are none for an input that only holds others, such as a list that
- * grows: ask for those that `NodeSpec.expandedInputs` reads from it.
+ * `links` (see `forOutput`). There are none for an input that only holds others,
+ * such as a list that grows: ask for those that `NodeSpec.expandedInputs` reads
+ * from it.
  *
  * **Example** (What can go before a node)
  *

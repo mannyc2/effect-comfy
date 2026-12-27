@@ -901,7 +901,7 @@ What is not in the picture:
 | `effect-comfy/testing`  | `FakeComfy`, a fake ComfyUI to test against, on your server or in memory, `Samples`, the data it serves, `DryRun`, your code run without a GPU, and `Cassette`, a ComfyUI's answers recorded and replayed                        |
 
 `effect-comfy/workflow` and `effect-comfy/graph` need no HTTP client or socket, so they suit a
-browser bundle or a build script. To bundle the library with Rollup, add `@rollup/plugin-json`; Vite has it.
+browser bundle or a build script.
 
 ## What it promises
 

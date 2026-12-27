@@ -10,8 +10,7 @@
  *   from, declarations only when it has entry points to import, no leftover
  *   `workspace:` references in its packed `package.json`, and a
  *   `#!/usr/bin/env node` shebang on each `bin` file.
- * - Node imports every entry point the packages export, and loads the table of
- *   `NodeSuggestions.defaultLinks`, which none of them does.
+ * - Node imports every entry point the packages export.
  * - `tsc` type-checks a module that imports every entry point and exports
  *   each value they export, with `skipLibCheck: false` and without the
  *   `@effect-comfy/source` condition, so against `dist/`, as Effect's
@@ -22,8 +21,9 @@
  * - Bun bundles a page that only calls a host, which must leave out what the
  *   host runs. A bundler keeps a call at the top level of a module, and all it
  *   needs, unless a `@__PURE__` comment marks it, so one unmarked call can bring
- *   it all into every page. What the host runs must leave that table in a file
- *   of its own, to load when it is asked for.
+ *   it all into every page. What the host runs must leave the table of
+ *   `NodeSuggestions.defaultLinks` in a file of its own, to load when it is
+ *   asked for.
  * - Each package's `bin` runs with `--version`, which prints its version.
  * - TypeScript 7.1 compiles that module too, through each content mapper the
  *   packages hold. This fails when the mapper does not start or answer, and when
@@ -80,14 +80,6 @@ for (const specifier of process.argv.slice(2)) {
   )
 }
 process.stdout.write(JSON.stringify(exported))
-`
-
-// Prints how many sources link a decoded picture to `SaveImage`, by the table
-// that is loaded only here.
-const linksRunner = `import { Effect } from "effect"
-import { NodeSuggestions } from "effect-comfy/workflow"
-const links = await Effect.runPromise(NodeSuggestions.defaultLinks)
-process.stdout.write(String(links.VAEDecode[0].SaveImage.images))
 `
 
 // Runs a command, and gives what it printed on stdout, or fails with that
@@ -343,7 +335,7 @@ const bundledFiles = Effect.fnUntraced(function* (consumer: string, name: string
 // What a host runs and the pages that call it have no use for: the handlers and
 // the host's own routes, and the counts `SuggestNodes` ranks by.
 const hostFiles = ["dist/ComfyHandlers.js", "dist/internal/host.js"]
-const linkCounts = "dist/workflow/internal/nodeLinks.json"
+const linkCounts = "dist/workflow/internal/nodeLinks.js"
 
 const holds = (files: ReadonlyArray<string>, file: string) =>
   Array.some(files, (bundled) => String.endsWith(bundled, `/effect-comfy/${file}`))
@@ -479,12 +471,6 @@ const main = Effect.gen(function* () {
     (error) => new CheckError({ step: "import every entry point", message: error.message })
   )
   yield* Console.log(`Imported ${Array.join(specifiers, ", ")}`)
-
-  yield* fs.writeFileString(path.join(consumer, "links.mjs"), linksRunner)
-  const sources = yield* run("load the link counts", consumer, "node", ["links.mjs"])
-  yield* Number(sources) > 0
-    ? Console.log(`Loaded the link counts: ${sources} sources link VAEDecode to SaveImage`)
-    : new CheckError({ step: "load the link counts", message: `VAEDecode to SaveImage has "${sources}"` })
 
   yield* fs.writeFileString(path.join(consumer, "consumer.ts"), consumerModule(exported))
   yield* fs.writeFileString(

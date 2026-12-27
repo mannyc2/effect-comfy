@@ -413,17 +413,16 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   tests in `apps/cli/test/models.test.ts`; and "Model names" in
   `docs/workflows.md` with the paragraph in the package README.
 - **Node suggestions (`NodeSuggestions`, `SuggestNodes`, `bun run node-links:update`).** Delete
-  `packages/effect-comfy/src/workflow/NodeSuggestions.ts`, `nodeLinks.json`, `nodeLinks.ts` and
-  `nodeRanking.ts` in `src/workflow/internal/`, `src/internal/suggestNodes.ts`, `scripts/node-links/`, and in
+  `packages/effect-comfy/src/workflow/NodeSuggestions.ts`, `nodeLinks.ts` and `nodeRanking.ts` in
+  `src/workflow/internal/`, `src/internal/suggestNodes.ts`, `scripts/node-links/`, and in
   `packages/effect-comfy/test/` `workflow/nodeRanking.test.ts`, `internal/suggestNodes.test.ts` and
   `recorded/NodeSuggestions.test.ts`. Then drop the export line in `src/workflow/index.ts`;
   `SuggestNodes` from `ComfyRpcs.ts`, `internal/operations.ts`, `internal/callDetails.ts`, and the
   `commands` and `tools` of `apps/cli/src/Cli.ts`; `NodeSlotNotFound` from `ComfyError.ts`;
   `slotMisses` in `src/pool/internal/scatter.ts` with the handler that uses it in `dispatch.ts`; the
   tests that call it in `pool/Finding.test.ts`, `pool/Spans.test.ts` and
-  `apps/cli/test/commands.test.ts`; the `node-links:update` script; `linkCounts` and
-  `linksRunner` in `scripts/check-dist.ts`; the JSON files in the `include` of the library's
-  `tsconfig.json` and the `files` of its `package.json`; and what
+  `apps/cli/test/commands.test.ts`; the `node-links:update` script; `linkCounts` in
+  `scripts/check-dist.ts`; and what
   names it in the READMEs, `docs/workflows.md`, `docs/architecture.md`, `docs/fixtures.md` and
   `docs/effect-audit.md`. `internal/linkTypes.ts` stays for `internal/validation.ts`, `widgetTypes` in
   `internal/editorInputs.ts` for `EditorWorkflow` and `NodeCodegen`, and what `NodeSpec` reads of a class is its own.
