@@ -30,6 +30,7 @@ import * as Validation from "../../internal/validation.ts"
 import type * as ApiWorkflow from "../../workflow/ApiWorkflow.ts"
 import * as NodeSpec from "../../workflow/NodeSpec.ts"
 import * as FileLoaders from "./fileLoaders.ts"
+import { classTypeOf } from "./nodes.ts"
 import * as Python from "./python.ts"
 
 /** One issue of a node, as ComfyUI sends it in `node_errors`. */
@@ -68,49 +69,22 @@ export const classesOf = (objectInfo: NodeSpec.ObjectInfo): Classes => ({
   definitions: objectInfo
 })
 
-const decodeObject = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))
-
-const fieldsOf = (value: unknown): Readonly<Record<string, unknown>> =>
-  Option.getOrElse(decodeObject(value), () => ({}))
-
-const titleOf = (value: unknown): Option.Option<unknown> =>
-  Option.flatMap(Record.get(fieldsOf(value), "_meta"), (meta) => Record.get(fieldsOf(meta), "title"))
-
-const classTypeOf = (value: unknown): Option.Option<string> =>
-  Option.filter(Record.get(fieldsOf(value), "class_type"), (classType) => Predicate.isString(classType))
-
-// `validate_prompt`'s first pass: a node with no `class_type`, or of a class
-// the server lacks, refuses the prompt at once, the first in the workflow's order.
+// `validate_prompt`'s first pass: a node of a class the server lacks refuses the
+// prompt at once, the first in the workflow's order.
 const missingClass = (classes: Classes, workflow: ApiWorkflow.ApiWorkflow): Option.Option<Rejection> =>
-  Array.findFirst(Record.toEntries(workflow), ([id, value]): Option.Option<Rejection> => {
-    const title = titleOf(value)
-    return Option.match(Record.get(fieldsOf(value), "class_type"), {
-      onNone: () =>
-        Option.some({
-          errorType: "missing_node_type",
-          message: `Node '${Option.match(
-            Option.filter(title, (text) => Python.truthy(text)),
-            { onNone: () => `ID #${id}`, onSome: (text) => Python.str(text) }
-          )}' has no class_type. The workflow may be corrupted or a custom node is missing.`,
-          details: `Node ID '#${id}'`,
-          extraInfo: { node_id: id, class_type: null, node_title: Option.getOrNull(title) },
-          nodeErrors: {}
-        }),
-      onSome: (classType) => {
-        if (Predicate.isString(classType) && Record.has(classes.checked, classType)) {
-          return Option.none()
-        }
-        const nodeTitle = Option.getOrElse(title, () => classType)
-        return Option.some({
-          errorType: "missing_node_type",
-          message: `Node '${Python.str(nodeTitle)}' not found. The custom node may not be installed.`,
-          details: `Node ID '#${id}'`,
-          extraInfo: { node_id: id, class_type: classType, node_title: nodeTitle },
-          nodeErrors: {}
-        })
+  Option.map(
+    Array.findFirst(Record.toEntries(workflow), ([, node]) => !Record.has(classes.checked, node.class_type)),
+    ([id, { _meta: meta, class_type: classType }]) => {
+      const title = Option.getOrElse(Record.get(meta ?? {}, "title"), () => classType)
+      return {
+        errorType: "missing_node_type",
+        message: `Node '${Python.str(title)}' not found. The custom node may not be installed.`,
+        details: `Node ID '#${id}'`,
+        extraInfo: { node_id: id, class_type: classType, node_title: title },
+        nodeErrors: {}
       }
-    })
-  })
+    }
+  )
 
 /**
  * The output nodes ComfyUI runs of a workflow: those whose class is an
@@ -122,16 +96,13 @@ export const outputNodes = (
   workflow: ApiWorkflow.ApiWorkflow,
   targets: ReadonlyArray<string> | undefined
 ): ReadonlyArray<string> =>
-  Array.filter(
-    Record.keys(workflow),
-    (id) =>
-      (targets === undefined || Array.contains(targets, id)) &&
-      Option.exists(
-        Option.flatMap(classTypeOf(Option.getOrUndefined(Record.get(workflow, id))), (classType) =>
-          Record.get(classes.checked, classType)
-        ),
-        (nodeClass) => nodeClass.outputNode === true
-      )
+  Record.keys(
+    Record.filter(
+      workflow,
+      (node, id) =>
+        (targets === undefined || Array.contains(targets, id)) &&
+        Option.exists(Record.get(classes.checked, node.class_type), (nodeClass) => nodeClass.outputNode === true)
+    )
   )
 
 // -----------------------------------------------------------------------------
@@ -309,7 +280,7 @@ interface Facts {
 
 const factsOf = (
   classes: Classes,
-  nodes: Readonly<Record<string, ApiWorkflow.ApiNode>>,
+  nodes: ApiWorkflow.ApiWorkflow,
   id: string,
   found: ReadonlyArray<Found>,
   isUploaded: (name: string) => boolean
@@ -566,11 +537,7 @@ interface Checked {
 // end of the source's outputs, and `True` as 1, which that check refuses: such
 // a slot becomes the one it stands for, or one past the last when it is below
 // the first.
-const withPythonSlot = (
-  classes: Classes,
-  nodes: Readonly<Record<string, ApiWorkflow.ApiNode>>,
-  value: unknown
-): unknown => {
+const withPythonSlot = (classes: Classes, nodes: ApiWorkflow.ApiWorkflow, value: unknown): unknown => {
   if (!Array.isArray(value) || value.length !== 2) {
     return value
   }
@@ -617,23 +584,14 @@ export const validatePrompt = (
       nodeErrors: {}
     })
   }
-  const nodes: Readonly<Record<string, ApiWorkflow.ApiNode>> = Record.getSomes(
-    Record.map(workflow, (value) =>
-      Option.map(classTypeOf(value), (classType) => ({
-        class_type: classType,
-        inputs: fieldsOf(Option.getOrUndefined(Record.get(fieldsOf(value), "inputs")))
-      }))
-    )
-  )
-  const classTypeIn = (id: string) =>
-    Option.match(Record.get(nodes, id), { onNone: () => "", onSome: (node) => node.class_type })
+  const classTypeIn = (id: string) => classTypeOf(workflow, id)
   const problems = Array.groupBy(
     Array.getSomes(
       Array.map(
         Validation.check(
-          Record.map(nodes, (node) => ({
+          Record.map(workflow, (node) => ({
             ...node,
-            inputs: Record.map(node.inputs, (value) => withPythonSlot(classes, nodes, value))
+            inputs: Record.map(node.inputs, (value) => withPythonSlot(classes, workflow, value))
           })),
           (classType) => Record.get(classes.checked, classType),
           [],
@@ -647,7 +605,7 @@ export const validatePrompt = (
   const factsAt = (id: string) =>
     factsOf(
       classes,
-      nodes,
+      workflow,
       id,
       Option.match(Record.get(problems, id), {
         onNone: () => [],

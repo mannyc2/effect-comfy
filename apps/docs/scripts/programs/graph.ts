@@ -15,7 +15,7 @@ const room = { width: 1500, height: 560 }
 const picture = { width: 1024, height: 1024 }
 
 /** Whether the editor can't hold an input because it is a list, such as the boxes of a layout node. */
-const isList = (workflow: ApiWorkflow.Nodes, problem: EditorWorkflow.Problem): boolean =>
+const isList = (workflow: ApiWorkflow.ApiWorkflow, problem: EditorWorkflow.Problem): boolean =>
   EditorWorkflow.Problem.guards.Unplaceable(problem) &&
   Option.exists(
     Option.flatMap(Record.get(workflow, problem.nodeId), ({ inputs }) => Record.get(inputs, problem.input)),
@@ -23,7 +23,7 @@ const isList = (workflow: ApiWorkflow.Nodes, problem: EditorWorkflow.Problem): b
   )
 
 export const graphOf = Effect.fnUntraced(function* (options: {
-  readonly workflow: ApiWorkflow.Nodes
+  readonly workflow: ApiWorkflow.ApiWorkflow
   /** The code as a page shows it. */
   readonly source: string
   readonly specs: Specs

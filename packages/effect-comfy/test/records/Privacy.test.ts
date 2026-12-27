@@ -10,6 +10,7 @@ import { RunRecord, type RunRecorder } from "../../src/records/index.ts"
 import { FakeComfy, Samples } from "../../src/testing/index.ts"
 import { EditorWorkflow, Template } from "../../src/workflow/index.ts"
 import { promptId } from "../reported.ts"
+import { untyped } from "../untyped.ts"
 import { files, Folder, recordOf, texts } from "./recording.ts"
 
 const { RunEvent } = ComfySchema
@@ -54,7 +55,7 @@ const workflow = {
   "10": { class_type: "LoadImage", inputs: { image: `${secret}.png` } },
   "11": { class_type: `workflow>${secret}`, inputs: {} },
   "12": { class_type: `SubgraphBlueprint.${secret}`, inputs: {} },
-  "13": secret,
+  "13": untyped(secret),
   [secret]: { class_type: "EmptyLatentImage", inputs: { width: 512, height: 512, batch_size: 1 } }
 }
 
@@ -77,7 +78,8 @@ const nodeErrors: ComfySchema.NodeErrors = {
 const picture = { filename: `${secret}.png`, subfolder: secret, type: "output" } as const
 
 const events = Stream.fromIterable<ComfySchema.RunEvent>([
-  RunEvent.cases.Queued.make({ promptId, queueNumber: 1, nodeErrors, workflow }),
+  // Not made with `make`, which refuses a workflow with an entry that is no node.
+  { _tag: "Queued", promptId, queueNumber: 1, nodeErrors, workflow },
   RunEvent.cases.Started.make({ promptId }),
   RunEvent.cases.Cached.make({ promptId, nodes: ["4", `${secret} cached`] }),
   RunEvent.cases.ProgressState.make({

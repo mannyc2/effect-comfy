@@ -18,20 +18,22 @@ import type { Rpc } from "effect/rpc"
 import { ComfyConnection } from "../ComfyConnection.ts"
 import type * as ComfyRpcs from "../ComfyRpcs.ts"
 import { filePath, TemplateSource } from "../ComfySchema.ts"
-import type { ComfyRequestError, WorkflowNotFound } from "../ComfyError.ts"
-import type { ApiWorkflow } from "../workflow/ApiWorkflow.ts"
+import type { ComfyRequestError, PromptValidationError, WorkflowNotFound } from "../ComfyError.ts"
+import { type ApiWorkflow, classTypes } from "../workflow/ApiWorkflow.ts"
 import * as EditorWorkflow from "../workflow/EditorWorkflow.ts"
 import type { NodeSpec } from "../workflow/NodeSpec.ts"
 import * as Template from "../workflow/Template.ts"
+import * as Workflow from "../workflow/Workflow.ts"
+import { checkEither } from "./checkWorkflow.ts"
 import { Files, StoreUpload } from "./files.ts"
 import { NodeClasses } from "./nodeClasses.ts"
 import { storing } from "./operations.ts"
 import { Prompts } from "./prompts.ts"
 import { lookUp } from "./replaceNodes.ts"
-import * as Wire from "./wire.ts"
 
 /** Why a template could not be loaded. */
 export type LoadError =
+  | PromptValidationError
   | Template.TemplateInvalid
   | EditorWorkflow.ConversionFailed
   | WorkflowNotFound
@@ -69,18 +71,9 @@ interface Made {
   }>
 }
 
-const decodeNodeClass = Schema.decodeUnknownOption(Schema.Struct({ class_type: Schema.String }))
-
 // The class types of every node whose id can prefix `address` (`<nodeId>.<input>`).
 const classTypesAt = (workflow: ApiWorkflow, address: string): ReadonlyArray<string> =>
-  Array.filterMap(Record.toEntries(workflow), ([nodeId, node]) =>
-    String.startsWith(address, `${nodeId}.`)
-      ? Option.match(decodeNodeClass(node), {
-          onNone: () => Result.failVoid,
-          onSome: (decoded) => Result.succeed(decoded.class_type)
-        })
-      : Result.failVoid
-  )
+  classTypes(Record.filter(workflow, (_, nodeId) => String.startsWith(address, `${nodeId}.`)))
 
 // The classes whose kept definitions may be stale given these template
 // problems: an uploaded file or downloaded model (`UnknownChoice`), or a
@@ -137,7 +130,7 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | Files | Node
     // for it again shares one in-flight lookup across concurrent callers and
     // never writes a stale entry back after a reconnect clears the cache.
     const checked = <A>(
-      workflow: typeof Wire.AnyWorkflow.Type,
+      workflow: Workflow.Workflow,
       check: (onApi: (api: ApiWorkflow) => Effect.Effect<void>) => Effect.Effect<A, LoadError>
     ): Effect.Effect<A, LoadError> =>
       Effect.gen(function* () {
@@ -155,8 +148,8 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | Files | Node
             TemplateInvalid: (invalid) =>
               Effect.flatMap(Ref.get(lastApi), (api) => {
                 const fallback = Option.match(api, {
-                  onNone: () => Template.classTypes(workflow),
-                  onSome: (resolved) => Template.classTypes(resolved)
+                  onNone: () => Workflow.classTypes(workflow),
+                  onSome: (resolved) => classTypes(resolved)
                 })
                 return retry(staleFromTemplate(invalid.problems, api, fallback), invalid)
               }),
@@ -165,11 +158,14 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | Files | Node
         )
       })
 
+    // An inline workflow is checked before the call reaches this.
     const fetchSource = (source: TemplateSource) =>
       TemplateSource.match(source, {
         Inline: ({ workflow }) => Effect.succeed(workflow),
-        Saved: ({ path }) => files.readWorkflow(path, Wire.AnyWorkflow),
-        Gallery: ({ module, name }) => files.readGallery(name, module)
+        Saved: ({ path }) =>
+          Effect.flatMap(files.readWorkflow(path, Schema.Unknown), (workflow) => checkEither(workflow)),
+        Gallery: ({ module, name }) =>
+          Effect.flatMap(files.readGallery(name, module), (workflow) => checkEither(workflow))
       })
 
     // The converter as this layer was built.
@@ -180,28 +176,30 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | Files | Node
       )
 
     const make = Effect.fnUntraced(function* (
-      workflow: typeof Wire.AnyWorkflow.Type,
+      workflow: Workflow.Workflow,
       settings: Template.Settings | undefined,
       options: Template.MakeOptions | undefined,
       onApi: (api: ApiWorkflow) => Effect.Effect<void>
     ): Effect.fn.Return<Made, LoadError> {
-      if (!EditorWorkflow.isEditorFormat(workflow)) {
+      if (!Workflow.isEditor(workflow)) {
         // ComfyUI puts another class in for one it renamed or retired, so the
         // template is made of the workflow it runs.
-        const { classes, replace } = yield* lookUp(Template.classTypes(workflow), {
-          classes: (classTypes) => nodeClasses.specsOf(classTypes),
+        const { classes, replace } = yield* lookUp(classTypes(workflow), {
+          classes: (names) => nodeClasses.specsOf(names),
           replacements: nodeClasses.replacements
         })
         const current = replace(workflow)
         yield* onApi(current)
         return { template: yield* Template.make(current, classes, settings, options), source: Option.none() }
       }
-      const editor = yield* EditorWorkflow.decode(workflow)
-      const specs = yield* nodeClasses.specsOf(EditorWorkflow.classTypes(editor))
-      const converted = yield* converting(EditorWorkflow.toApi(editor, specs))
+      const specs = yield* nodeClasses.specsOf(EditorWorkflow.classTypes(workflow))
+      const converted = yield* converting(EditorWorkflow.toApi(workflow, specs))
       yield* onApi(converted)
-      const own = settings ?? Option.getOrUndefined(yield* EditorWorkflow.settings(editor))
-      return { template: yield* Template.make(converted, specs, own, options), source: Option.some({ editor, specs }) }
+      const own = settings ?? Option.getOrUndefined(yield* EditorWorkflow.settings(workflow))
+      return {
+        template: yield* Template.make(converted, specs, own, options),
+        source: Option.some({ editor: workflow, specs })
+      }
     })
 
     // What a run sends beside its prompt: the workflow it was made of too, with

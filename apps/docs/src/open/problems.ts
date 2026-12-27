@@ -18,7 +18,7 @@ const inputOf = (problem: Found): Option.Option<string> =>
   "input" in problem ? Option.fromNullishOr(problem.input) : Option.none()
 
 export const problemsOf = Effect.fnUntraced(function* (options: {
-  readonly workflow: ApiWorkflow.Nodes
+  readonly workflow: ApiWorkflow.ApiWorkflow
   readonly definitions: NodeSpec.ObjectInfo
   /** The classes that nothing but the workflow's file tells of. */
   readonly guessed: ReadonlyArray<string>

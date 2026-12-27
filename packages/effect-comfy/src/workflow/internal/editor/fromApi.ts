@@ -452,7 +452,7 @@ const assemble = (
   const nodes = Array.map(placed, ({ column, draft, y }, index): Node => {
     const { id, node, spec } = draft
     const { _meta: meta } = node
-    const title = meta?.title
+    const title = meta?.title ?? undefined
     return {
       id: editorId(id),
       type: spec.classType,

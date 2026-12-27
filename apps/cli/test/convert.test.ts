@@ -110,9 +110,7 @@ layer(layerWith({}), { buildPerTest: true })("comfy to-ts", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const { at, saved } = yield* folder
-      const api = yield* name === "editor.json"
-        ? converted
-        : Schema.decodeUnknownEffect(Api)(name === "sparse.json" ? sparse : Samples.txt2img)
+      const api = name === "editor.json" ? yield* converted : name === "sparse.json" ? sparse : Samples.txt2img
       const { source } = yield* GraphCodegen.generate(api, yield* specs, options)
       const args = ["to-ts", at(name), ...saved, ...flags]
       assert.strictEqual(`${Array.join((yield* comfy(args, nowhere)).out, "\n")}\n`, source)

@@ -98,7 +98,6 @@
 export {
   EditorWorkflow,
   InputSlot,
-  isEditorFormat,
   Link,
   Node,
   NodeId,

@@ -10,7 +10,7 @@ import { Base64 } from "effect/encoding"
 import { ComfyClient, ComfySchema } from "../../src/index.ts"
 import { RpcMcp, TemplateTools } from "../../src/mcp/index.ts"
 import { FakeComfy, Samples } from "../../src/testing/index.ts"
-import { ApiWorkflow, type Template } from "../../src/workflow/index.ts"
+import { ApiWorkflow, type Template, type Workflow } from "../../src/workflow/index.ts"
 import { parseJson } from "../ComfyRpcEnv.ts"
 import { FakeComfyNode, fakeComfyNodeWith } from "../FakeComfyNode.ts"
 import { bearer, openHost } from "../hosts.ts"
@@ -26,7 +26,7 @@ type Arguments = Readonly<Record<string, unknown>>
 const over = (fake: typeof FakeComfyNode) => ComfyClient.layerFromConnection.pipe(Layer.provideMerge(fake))
 
 /** A session with a server whose one tool, `run`, runs `workflow`. */
-const serving = (workflow: Arguments, tool: Partial<TemplateTools.TemplateTool> = {}) =>
+const serving = (workflow: Workflow.Workflow, tool: Partial<TemplateTools.TemplateTool> = {}) =>
   connect(TemplateTools.layer([{ name: "run", source: Inline.make({ workflow }), ...tool }]))
 
 /** The one tool a server has. */
@@ -291,7 +291,7 @@ describe("what a call has ComfyUI run", () => {
     test.effect.each<
       readonly [
         what: string,
-        workflow: Arguments,
+        workflow: Workflow.Workflow,
         settings: Template.Settings,
         given: Arguments,
         id: string,
@@ -399,7 +399,7 @@ describe("what a call answers", () => {
       })
     )
 
-    test.effect.each<readonly [what: string, workflow: Arguments, given: Arguments, error: Arguments]>([
+    test.effect.each<readonly [what: string, workflow: Workflow.Workflow, given: Arguments, error: Arguments]>([
       [
         "a choice the server does not have",
         Samples.txt2img,
@@ -453,7 +453,7 @@ describe("the outputs that ComfyUI leaves out of a run", () => {
   })
 
   layer(over(gone))((test) => {
-    test.effect.each<readonly [what: string, workflow: Arguments, leftOut: Arguments | undefined]>([
+    test.effect.each<readonly [what: string, workflow: Workflow.Workflow, leftOut: Arguments | undefined]>([
       [
         "are in the answer, with why, beside the last event of the others",
         { ...cat, ...dog },

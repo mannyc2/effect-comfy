@@ -40,7 +40,7 @@ export interface Work {
 export interface Prompt {
   readonly id: string
   readonly server: string
-  readonly workflow: ApiWorkflow.Nodes
+  readonly workflow: ApiWorkflow.ApiWorkflow
   readonly works: Record.ReadonlyRecord<string, Work>
   /** The nodes that it doesn't run again. */
   readonly kept: ReadonlyArray<string>
@@ -91,7 +91,7 @@ const stats = {
   ]
 }
 
-type Node = ApiWorkflow.Nodes[string]
+type Node = ApiWorkflow.ApiWorkflow[string]
 
 const milliseconds: Record.ReadonlyRecord<string, number> = {
   CheckpointLoaderSimple: 560,
@@ -106,14 +106,14 @@ const milliseconds: Record.ReadonlyRecord<string, number> = {
 }
 const usual = 120
 const sampled = { all: 2600, least: 30, most: 180 }
-const readNodes = Schema.decodeUnknownEffect(ApiWorkflow.Nodes)
+const readNodes = Schema.decodeUnknownEffect(ApiWorkflow.ApiWorkflow)
 const isInt = Schema.is(Schema.Int)
 
 const isSaver = ({ class_type: type }: Node): boolean => type === "SaveImage" || type === "PreviewImage"
 const countOf = ({ inputs }: Node): Option.Option<number> =>
   Option.filter(Record.get(inputs, "steps"), (each) => isInt(each))
 
-const textIn = (workflow: ApiWorkflow.Nodes): string =>
+const textIn = (workflow: ApiWorkflow.ApiWorkflow): string =>
   Array.join(
     Array.flatMap(Record.values(workflow), ({ class_type: type, inputs }) =>
       type === "SaveImage" ? [] : Array.filter(Record.values(inputs), (each) => Predicate.isString(each))
@@ -122,7 +122,7 @@ const textIn = (workflow: ApiWorkflow.Nodes): string =>
   )
 
 /** How many pixels the largest picture in it has. */
-const pixelsIn = (workflow: ApiWorkflow.Nodes): number =>
+const pixelsIn = (workflow: ApiWorkflow.ApiWorkflow): number =>
   Array.reduce(Record.values(workflow), 0, (most, { inputs }) => {
     const side = (name: string) =>
       Option.getOrElse(
@@ -135,7 +135,7 @@ const pixelsIn = (workflow: ApiWorkflow.Nodes): number =>
 const room = { empty: 2048 * 2048, usual: 1536 * 1536 }
 
 /** How long each node takes, and each step of one that has steps, with what it shows by then. */
-const playsOf = (workflow: ApiWorkflow.Nodes, previews: ReadonlyArray<Uint8Array>) => {
+const playsOf = (workflow: ApiWorkflow.ApiWorkflow, previews: ReadonlyArray<Uint8Array>) => {
   const nodes = Record.toEntries(workflow)
   const sampling = Array.filter(nodes, ([, node]) => Option.isSome(countOf(node)))
   const others = Array.filter(nodes, ([, node]) => Option.isNone(countOf(node)))
@@ -179,7 +179,7 @@ const typeOf = (classes: Contents["classes"], name: string): string =>
   )
 
 /** A node with all that it comes from: when that is the same again, so is what it makes. */
-const signatureOf = (workflow: ApiWorkflow.Nodes, id: string): string =>
+const signatureOf = (workflow: ApiWorkflow.ApiWorkflow, id: string): string =>
   Option.match(Record.get(workflow, id), {
     onNone: () => id,
     onSome: ({ class_type: type, inputs }) =>

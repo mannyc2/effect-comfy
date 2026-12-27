@@ -42,7 +42,7 @@ export class Pictures extends Context.Service<
 
 type Client = ComfyClient.ComfyClient["Service"]
 type Failed = Stream.Error<ReturnType<typeof runOn>>
-const runOn = (comfy: Client, workflow: ApiWorkflow.Nodes, promptId: ComfySchema.PromptId | undefined) =>
+const runOn = (comfy: Client, workflow: ApiWorkflow.ApiWorkflow, promptId: ComfySchema.PromptId | undefined) =>
   comfy("Run", { workflow, previews: true, promptId })
 
 /** What ComfyUI says is wrong with the first of the nodes that it refuses. */
@@ -102,7 +102,7 @@ const some = (each: Heard) => Effect.succeed([each])
 
 export const follow = (
   comfy: Client,
-  workflow: ApiWorkflow.Nodes,
+  workflow: ApiWorkflow.ApiWorkflow,
   {
     by,
     isTimed,

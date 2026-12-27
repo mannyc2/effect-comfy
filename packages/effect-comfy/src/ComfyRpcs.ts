@@ -71,7 +71,7 @@ import {
   WorkflowNotFound
 } from "./ComfyError.ts"
 import { ServerEvent } from "./ComfyEvents.ts"
-import { JsonRecord } from "./internal/jsonValue.ts"
+import { checkedByHandler, JsonRecord } from "./internal/jsonValue.ts"
 import { ObjectInfo } from "./workflow/NodeSpec.ts"
 import { ApiWorkflow } from "./workflow/ApiWorkflow.ts"
 import * as EditorWorkflow from "./workflow/EditorWorkflow.ts"
@@ -94,6 +94,7 @@ export const RunErrors = Schema.Union([
 ])
 
 const TemplateErrors = [
+  PromptValidationError,
   Template.TemplateInvalid,
   EditorWorkflow.ConversionFailed,
   WorkflowNotFound,
@@ -327,7 +328,7 @@ const promptOptions = {
  */
 export const QueuePrompt = Rpc.make("QueuePrompt", {
   payload: {
-    workflow: ApiWorkflow,
+    workflow: checkedByHandler(ApiWorkflow),
     front: Schema.optional(Schema.Boolean).annotate({
       description: "Queue ahead of the prompts already waiting. ComfyUI ignores it when queueNumber is given"
     }),
@@ -1039,7 +1040,7 @@ const queueing = {
  */
 export const Run = Rpc.make("Run", {
   payload: {
-    workflow: ApiWorkflow,
+    workflow: checkedByHandler(ApiWorkflow),
     outputs: Schema.optional(Schema.Array(Schema.String)).annotate({
       description: "Run only these output node ids (partial_execution_targets) and what they depend on"
     }),
@@ -1138,7 +1139,7 @@ export const RunTemplate = Rpc.make("RunTemplate", {
     ...queueing
   },
   success: RunEvent,
-  error: Schema.Union([...TemplateErrors, PromptValidationError, PromptNotFound, RunFailed, RunInterrupted]),
+  error: Schema.Union([...TemplateErrors, PromptNotFound, RunFailed, RunInterrupted]),
   stream: true
 })
   .annotate(
@@ -1189,13 +1190,13 @@ export const GetWorkflow = Rpc.make("GetWorkflow", {
 export const SaveWorkflow = Rpc.make("SaveWorkflow", {
   payload: {
     path: workflowPath("Where to save it, such as portraits/fox.json; missing folders are made"),
-    workflow: EditorWorkflow.EditorWorkflow.annotate({
+    workflow: checkedByHandler(EditorWorkflow.EditorWorkflow).annotate({
       description: "The workflow in the editor's format, as GetWorkflow returns it"
     }),
     overwrite
   },
   success: WorkflowEntry,
-  error: Schema.Union([WorkflowExists, ComfyRequestError])
+  error: Schema.Union([WorkflowExists, PromptValidationError, ComfyRequestError])
 })
   .annotate(
     OpenRpc.Description,

@@ -66,4 +66,4 @@ $ comfy run saved:postcards/autumn.json --set Positive.txt="a fox in the snow" |
 - **TemplateInvalid.** A name or a value in `params` doesn't fit, or this ComfyUI lacks a model, or a node of a PNG or an Export (API) file. The error lists everything that is wrong at once, and what you may have meant.
 - **WorkflowNotFound.** There is no such workflow. Look at what `ListWorkflows` gives, and write the folder and `.json` too. On a ComfyUI with several users, `user` in `comfy.ts` says whose workflows you mean.
 - **ConversionFailed.** What the editor saved is translated before it runs, and one of the nodes can't be: it isn't installed there, or it has changed since. The error says which node it is. Install or update it, then open the workflow and save it again.
-- **PromptValidationError.** ComfyUI refused it for something that only ComfyUI can check, such as a rule of a custom node's own.
+- **PromptValidationError.** ComfyUI refused it for something that only ComfyUI can check, such as a rule of a custom node's own. Or the file you gave isn't a workflow, and the message says what to do.

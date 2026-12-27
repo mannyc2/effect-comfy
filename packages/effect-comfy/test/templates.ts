@@ -23,9 +23,7 @@ const or = (names: ReadonlyArray<string>) => (Array.isReadonlyArrayEmpty(names) 
 
 /** A problem in a few words: its kind, where it is, and what it says of it. */
 export const brief: (problem: Template.Problem) => string = Template.Problem.match({
-  EditorFormat: () => "EditorFormat",
   BadSettings: ({ message }) => `BadSettings: ${message}`,
-  MalformedNode: ({ nodeId }) => `MalformedNode ${nodeId}`,
   UnknownNodeClass: ({ classType, nodeId }) => `UnknownNodeClass ${nodeId}: ${classType}`,
   UnknownInput: ({ closest, input, nodeId }) => `UnknownInput ${nodeId}.${input}, near ${or(closest ?? [])}`,
   NoOutputNode: () => "NoOutputNode",

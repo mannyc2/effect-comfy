@@ -47,7 +47,10 @@ describe("A workflow is refused", () => {
     Effect.gen(function* () {
       const loop = subgraph("loop", {}, {}, { 3: { type: "loop" } })
       assert.deepStrictEqual(yield* problemsOf(workflowOf({ 2: { type: "loop" } }, [loop])), [
-        Problem.cases.Malformed.make({ message: "subgraph loop contains itself (node 2:3)" })
+        Problem.cases.Malformed.make({
+          message:
+            "Subgraph loop contains itself (node 2:3). Take it out of itself in ComfyUI, and save the workflow again."
+        })
       ])
     })
   )
@@ -93,8 +96,8 @@ describe("The text of a problem", () => {
     readonly [Tag in EditorWorkflow.Problem["_tag"]]: readonly [EditorWorkflow.Problem, string]
   } = {
     Malformed: [
-      Problem.cases.Malformed.make({ message: 'Missing key at ["nodes"]' }),
-      'This is not a workflow in ComfyUI\'s editor format: Missing key at ["nodes"]. Save it from ComfyUI again (File > Save).'
+      Problem.cases.Malformed.make({ message: "What `decode` says is wrong." }),
+      "What `decode` says is wrong."
     ],
     GroupNodes: [
       Problem.cases.GroupNodes.make({}),

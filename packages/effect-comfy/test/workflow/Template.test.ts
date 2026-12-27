@@ -238,30 +238,20 @@ describe("Template.make", () => {
         ...txt2img,
         "4": node("CheckpointLoaderSimple", { ckpt_name: "missing.safetensors" }),
         "5": node("EmptyLatentImage", { height: 512, batch_size: 1, widht: 640 }),
-        "10": node("UpscaleModelLoader", { model_name: "4x.pth" }),
-        "11": "not a node"
+        "10": node("UpscaleModelLoader", { model_name: "4x.pth" })
       },
       [
-        "MalformedNode 11",
         "UnknownNodeClass 10: UpscaleModelLoader",
         "UnknownInput 5.widht, near width",
         "UnknownChoice 4.ckpt_name (4.ckpt_name): missing.safetensors, of sd_xl_base_1.0.safetensors, v1-5-pruned-emaonly.safetensors"
       ]
     ],
-    ["the editor's format", { nodes: [], links: [], version: 0.4 }, ["EditorFormat"]],
-    ["the editor's format without links", { nodes: [] }, ["EditorFormat"]],
-
     ["an empty workflow", {}, ["NoOutputNode"]],
     ["one that saves nothing", { "1": load("cat.png"), "2": scale({ image: ["1", 0] }) }, ["NoOutputNode"]],
     [
       "a class it lacks, which may be the output node",
       { "1": load("cat.png"), "2": node("SaveImageWebsocket", { images: ["1", 0] }) },
       ["UnknownNodeClass 2: SaveImageWebsocket"]
-    ],
-    [
-      "an entry that is no node, which may be the output node",
-      { "1": load("cat.png"), "2": { class_type: "SaveImage", inputs: "images" } },
-      ["MalformedNode 2"]
     ],
 
     // ComfyUI reads every list as a link, of the id of a node and the number of an output.
@@ -1370,17 +1360,9 @@ describe("Template.outputNodes", () => {
 
 // Keyed by tag, so a new kind of problem does not type-check until its text is pinned here.
 const examples: { readonly [Tag in Template.Problem["_tag"]]: readonly [Template.Problem, string] } = {
-  EditorFormat: [
-    Problem.cases.EditorFormat.make({}),
-    "This workflow is in the editor's format (File > Save). Export it in the API format (File > Export (API)), or convert it with EditorWorkflow.toApi."
-  ],
   BadSettings: [
     Problem.cases.BadSettings.make({ message: "Expected string" }),
     "The workflow's effect-comfy settings cannot be read: Expected string. Fix them, or remove them to use the defaults."
-  ],
-  MalformedNode: [
-    Problem.cases.MalformedNode.make({ nodeId: "11", message: "Expected object" }),
-    "Node 11 is not a ComfyUI node: Expected object. Export the workflow from ComfyUI again."
   ],
   UnknownNodeClass: [
     Problem.cases.UnknownNodeClass.make({ nodeId: "10", classType: "UpscaleModelLoader" }),

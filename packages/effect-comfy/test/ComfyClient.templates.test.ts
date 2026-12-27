@@ -10,7 +10,7 @@ import { TestClock } from "effect/testing"
 import { ComfyClient, ComfyConnection, ComfyError, type ComfyRpcs, ComfySchema } from "../src/index.ts"
 import { Graph } from "../src/graph/index.ts"
 import { FakeComfy, Samples } from "../src/testing/index.ts"
-import { ApiWorkflow, EditorWorkflow, Template } from "../src/workflow/index.ts"
+import { ApiWorkflow, EditorWorkflow, Template, type Workflow } from "../src/workflow/index.ts"
 import { FakeComfyNode, fakeComfyNodeWith } from "./FakeComfyNode.ts"
 import * as Nodes from "./fixtures/nodes.ts"
 import * as Network from "./network.ts"
@@ -26,7 +26,7 @@ const Env = ComfyClient.layerFromConnection.pipe(Layer.provideMerge(FakeComfyNod
 const client = ComfyClient.ComfyClient
 
 const { Gallery, Inline, Saved } = ComfySchema.TemplateSource.cases
-const inline = (workflow: ApiWorkflow.ApiWorkflow) => Inline.make({ workflow })
+const inline = (workflow: Workflow.Workflow) => Inline.make({ workflow })
 const saved = (path: string) => Saved.make({ path: ComfySchema.WorkflowPath.make(path) })
 const galleryName = (name: string) => ComfySchema.GalleryName.make(name)
 
@@ -168,6 +168,23 @@ layer(Env, { buildPerTest: true })("DescribeTemplate", (test) => {
       const error = yield* Effect.flip((yield* client)("DescribeTemplate", { source }))
       assert.instanceOf(error, ComfyError.ComfyRequestError)
       assert.include(error.message, 'no workflow named "nope"')
+    })
+  )
+
+  test.effect("refuses a saved or gallery workflow that is broken, as one it is given", () =>
+    Effect.gen(function* () {
+      const { comfy } = yield* Network.through(({ path }) =>
+        String.endsWith(path, ".json") ? Network.answers({ ...txt2img, "9": { inputs: {} } }) : Network.passes
+      )
+      for (const source of [saved("broken.json"), Gallery.make({ name: galleryName("broken") })]) {
+        for (const call of [comfy("DescribeTemplate", { source }), Stream.runDrain(comfy("RunTemplate", { source }))]) {
+          const error = yield* Effect.flip(Effect.asVoid(call))
+          assert.instanceOf(error, ComfyError.PromptValidationError)
+          assert.strictEqual(error.errorType, "invalid_workflow")
+          assert.include(error.message, 'at ["9"]["class_type"]')
+        }
+      }
+      assert.deepStrictEqual(yield* posts, [])
     })
   )
 

@@ -21,18 +21,15 @@
  * Set `COMFYUI_URL` when ComfyUI is not at http://127.0.0.1:8188.
  */
 import { NodeRuntime, NodeServices, NodeSocket } from "@effect/platform-node"
-import { Array, Config, Console, Effect, FileSystem, Layer, Option, Path, Record, Schema, Stdio } from "effect"
+import { Array, Config, Console, Effect, FileSystem, Layer, Option, Path, Record, Stdio } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { ComfyClient, ComfyError, ComfySchema } from "effect-comfy"
 import { Frame, WorkflowImage, WorkflowView } from "effect-comfy/draw"
-import { EditorWorkflow, NodeSpec } from "effect-comfy/workflow"
+import { EditorWorkflow, NodeSpec, Workflow } from "effect-comfy/workflow"
 
-const parseJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))
-
-/** What an editor-format workflow (already parsed) shows in the editor. */
-export const viewOf = Effect.fnUntraced(function* (workflow: unknown) {
+/** What an editor-format workflow shows in the editor. */
+export const viewOf = Effect.fnUntraced(function* (editor: EditorWorkflow.EditorWorkflow) {
   const comfy = yield* ComfyClient.ComfyClient
-  const editor = yield* EditorWorkflow.decode(workflow)
 
   // A workflow holds a node's values as a list and does not say what each is
   // called: that is in the definition of its class. A class the server lacks is
@@ -49,7 +46,7 @@ export const viewOf = Effect.fnUntraced(function* (workflow: unknown) {
 })
 
 /** Runs the workflow with this prompt, and gives the first image that each of its nodes saved. */
-export const imagesOf = Effect.fnUntraced(function* (workflow: Record<string, unknown>, prompt: string) {
+export const imagesOf = Effect.fnUntraced(function* (workflow: Workflow.Workflow, prompt: string) {
   const comfy = yield* ComfyClient.ComfyClient
   const outputs = yield* ComfySchema.outputsOf(
     comfy("RunTemplate", {
@@ -77,10 +74,8 @@ export const imagesOf = Effect.fnUntraced(function* (workflow: Record<string, un
 export const drawFile = Effect.fnUntraced(function* (input: string, output: string, prompt: Option.Option<string>) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
-  const workflow = yield* Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Unknown))(
-    yield* parseJson(yield* fs.readFileString(input))
-  )
-  const view = yield* viewOf(workflow)
+  const workflow = yield* Workflow.fromBytes(yield* fs.readFile(input), { prefer: "editor" })
+  const view = yield* viewOf(yield* EditorWorkflow.decode(workflow))
   const pictures = yield* Option.match(prompt, {
     onNone: () => Effect.succeed({}),
     onSome: (text) => imagesOf(workflow, text)
@@ -110,7 +105,7 @@ export const program = Effect.gen(function* () {
 }).pipe(
   Effect.catchTags({
     PlatformError: (error) => Console.error(error.message),
-    SchemaError: (error) => Console.error(`Not a workflow file: ${error.message}`),
+    InvalidWorkflow: (error) => Console.error(error.message),
     // A file in the API format has no layout to draw: `EditorWorkflow.fromApi`
     // gives it one.
     ConversionFailed: (error) => Console.error(EditorWorkflow.describeProblem(error.problems[0])),

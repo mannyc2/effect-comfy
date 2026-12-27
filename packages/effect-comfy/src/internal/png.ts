@@ -6,6 +6,8 @@ import { Bytes, Effect, Option, Ref, Stream } from "effect"
 /** How every PNG starts. */
 export const signature = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 
+export const isPng = (bytes: Uint8Array): boolean => Bytes.Equivalence(bytes.subarray(0, signature.length), signature)
+
 // A chunk's length and type before its data, and its CRC after it.
 const HEADER = 8
 const CRC = 4
@@ -45,7 +47,7 @@ export interface Chunk {
 export const chunksOf = Effect.fnUntraced(function* (
   bytes: Uint8Array
 ): Effect.fn.Return<ReadonlyArray<Chunk>, string> {
-  if (!Bytes.Equivalence(bytes.subarray(0, signature.length), signature)) {
+  if (!isPng(bytes)) {
     return yield* Effect.fail("This file is not a PNG")
   }
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)

@@ -490,7 +490,8 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
           follow(subscription, { promptId: entry.promptId, previews, own }, entry.queueNumber).pipe(
             Stream.tap((step) => (isLast(step) ? ended : Effect.void)),
             toEvents,
-            Stream.prepend([RunEvent.cases.Queued.make({ ...entry, ...(workflow === undefined ? {} : { workflow }) })])
+            // `make` would read all of the workflow again.
+            Stream.prepend<RunEvent>([{ _tag: "Queued", ...entry, ...(workflow === undefined ? {} : { workflow }) }])
           ),
         Finished: ({ entry }) => Stream.fromEffect(Effect.andThen(ended, Effect.fromResult(finish(entry))))
       })

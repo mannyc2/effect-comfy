@@ -392,9 +392,7 @@ const changed = (before: Template.Template["workflow"], after: Template.Template
 
 // A problem in a few words: its kind, and the node or input it is about.
 const brief: (problem: Template.Problem) => string = Template.Problem.match({
-  EditorFormat: () => "EditorFormat",
   BadSettings: () => "BadSettings",
-  MalformedNode: ({ nodeId }) => `MalformedNode ${nodeId}`,
   UnknownNodeClass: ({ classType }) => `UnknownNodeClass ${classType}`,
   UnknownInput: ({ classType, input }) => `UnknownInput ${classType}.${input}`,
   NoOutputNode: () => "NoOutputNode",

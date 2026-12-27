@@ -201,7 +201,7 @@ export const writeClasses = Effect.fnUntraced(function* (options: {
         Option.map(Array.head(neighbors), ({ at, name: from }) => ({ key, from, output: Number(at) }))
       )
     )
-    const prompt: ApiWorkflow.Nodes = {
+    const prompt: ApiWorkflow.ApiWorkflow = {
       // A class that nobody knows, whose output fits everywhere.
       [nowhere]: { class_type: "AnotherNode", inputs: {} },
       ...Record.fromEntries(Array.map(sources, ({ from }, index) => [`${index + 2}`, completeNode(from, {})] as const)),

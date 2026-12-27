@@ -4,19 +4,18 @@ import { Effect, FileSystem, Layer, Path, Schema } from "effect"
 import { ComfyClient } from "effect-comfy"
 import { EditorWorkflow } from "effect-comfy/workflow"
 import { convertFile, toApiFormat } from "../src/04-convert-an-editor-workflow.ts"
-import { FakeComfy, FakeComfyLive } from "./fake.ts"
+import { FakeComfy, FakeComfyLive, Samples } from "./fake.ts"
 
 const Env = ComfyClient.layerFromConnection.pipe(Layer.provideMerge(FakeComfyLive), Layer.merge(NodeServices.layer))
 
 const Json = Schema.fromJsonString(Schema.Unknown)
 
-// `txt2img.json` is saved in the editor format.
-const editorWorkflow = FakeComfy.savedWorkflows["txt2img.json"]
+const { txt2imgEditor } = Samples
 
 layer(Env, { buildPerTest: true })("04-convert-an-editor-workflow", (it) => {
   it.effect("converts the editor format to the API format, asking only for the classes it uses", () =>
     Effect.gen(function* () {
-      const api = yield* toApiFormat(editorWorkflow)
+      const api = yield* toApiFormat(txt2imgEditor)
       assert.deepStrictEqual(api["3"]?.inputs["positive"], ["6", 0])
       assert.strictEqual(api["6"]?.inputs["text"], "a cat in a hat")
       const requested = yield* (yield* FakeComfy.Fake).classRequests
@@ -31,10 +30,10 @@ layer(Env, { buildPerTest: true })("04-convert-an-editor-workflow", (it) => {
       const dir = yield* fs.makeTempDirectoryScoped()
       const input = path.join(dir, "txt2img.json")
       const output = path.join(dir, "txt2img.api.json")
-      yield* fs.writeFileString(input, yield* Schema.encodeEffect(Json)(editorWorkflow))
+      yield* fs.writeFileString(input, yield* Schema.encodeEffect(Json)(txt2imgEditor))
       yield* convertFile(input, output)
       const written = yield* Schema.decodeEffect(Json)(yield* fs.readFileString(output))
-      assert.deepStrictEqual(written, yield* toApiFormat(editorWorkflow))
+      assert.deepStrictEqual(written, yield* toApiFormat(txt2imgEditor))
     }).pipe(Effect.scoped)
   )
 

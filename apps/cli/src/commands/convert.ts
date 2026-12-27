@@ -9,7 +9,7 @@ import { Argument, Command, Flag } from "effect/cli"
 import type { Headers } from "effect/http"
 import type { ComfyClient } from "effect-comfy"
 import type { RpcCli } from "effect-comfy/cli"
-import { EditorWorkflow, NodeSpec } from "effect-comfy/workflow"
+import { EditorWorkflow, NodeSpec, Workflow } from "effect-comfy/workflow"
 import { nodeClasses } from "../internal/nodeClasses.ts"
 import { objectInfoFlag } from "../internal/objectInfo.ts"
 import { isDeclared, printDeclared } from "../internal/printError.ts"
@@ -26,16 +26,13 @@ const WorkflowJson = Schema.fromJsonString(Schema.Unknown, { space: 2 })
  * reports it.
  */
 const toApi = Effect.fnUntraced(function* <E, R, EH, RH>(
-  workflow: unknown,
+  workflow: EditorWorkflow.EditorWorkflow,
   saved: Option.Option<NodeSpec.ObjectInfo>,
   client: Effect.Effect<ComfyClient.ComfyClient["Service"], E, R>,
   headers?: Effect.Effect<Headers.Headers, EH, RH>
 ) {
-  // Decoding fails with `ConversionFailed` when this is not an editor-format
-  // workflow after all.
-  const editor = yield* EditorWorkflow.decode(workflow)
-  const classes = yield* nodeClasses(EditorWorkflow.classTypes(editor), saved, client, headers)
-  return yield* EditorWorkflow.toApi(editor, NodeSpec.fromObjectInfo(classes))
+  const classes = yield* nodeClasses(EditorWorkflow.classTypes(workflow), saved, client, headers)
+  return yield* EditorWorkflow.toApi(workflow, NodeSpec.fromObjectInfo(classes))
 })
 
 /**
@@ -68,9 +65,7 @@ export const convert = <E, R, EH = never, RH = never>(
         const fs = yield* FileSystem.FileSystem
         const path = yield* Path.Path
         const workflow = yield* readWorkflowFile(input.workflow)
-        const api = EditorWorkflow.isEditorFormat(workflow)
-          ? yield* toApi(workflow, input.objectInfo, client, headers)
-          : workflow
+        const api = Workflow.isEditor(workflow) ? yield* toApi(workflow, input.objectInfo, client, headers) : workflow
         const json = yield* Schema.encodeEffect(WorkflowJson)(api)
         if (Option.isNone(input.out)) {
           return yield* Console.log(json)

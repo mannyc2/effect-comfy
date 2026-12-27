@@ -6,6 +6,7 @@ import { HttpClient, HttpClientError, type HttpServerError } from "effect/http"
 import { TestClock } from "effect/testing"
 import { ComfyClient, ComfyConnection, ComfyEvents, ComfySchema } from "../../../src/index.ts"
 import { FakeComfy, Samples } from "../../../src/testing/index.ts"
+import type { ApiWorkflow } from "../../../src/workflow/index.ts"
 import { fakeComfyNodeWith } from "../../FakeComfyNode.ts"
 import { loadAndSave, node } from "../nodes.ts"
 import { ask, ending, get, post, running, send } from "./routes.ts"
@@ -22,7 +23,7 @@ const promptId = ComfySchema.PromptId.make("7d1f7c52-0a43-4f2e-9b7e-0a5f6d0c1e2b
 const picture = { filename: "made.png", subfolder: "big", type: "output" as const }
 
 // Runs a workflow: what the client heard, what it failed with, and what the history kept.
-const run = (workflow: Readonly<Record<string, unknown>>) =>
+const run = (workflow: ApiWorkflow.ApiWorkflow) =>
   Effect.gen(function* () {
     const comfy = yield* ComfyClient.ComfyClient
     const heard = yield* Stream.runCollect(Stream.result(comfy("Run", { workflow, promptId, previews: true })))

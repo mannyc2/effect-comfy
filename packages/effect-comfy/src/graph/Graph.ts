@@ -1431,7 +1431,7 @@ export interface BuildOptions {
    *
    * @since 0.0.5
    */
-  readonly onto?: ApiWorkflow.Nodes | undefined
+  readonly onto?: ApiWorkflow.ApiWorkflow | undefined
 }
 
 /**
@@ -1446,10 +1446,9 @@ export interface BuildOptions {
  * **Example** (Putting a LoRA between a saved workflow's loader and its sampler)
  *
  * ```ts import.meta.vitest
- * import { Result, Schema } from "effect"
+ * import { Result } from "effect"
  * import { Graph } from "effect-comfy/graph"
  * import { Samples } from "effect-comfy/testing"
- * import { ApiWorkflow } from "effect-comfy/workflow"
  *
  * const Loader = Graph.node("CheckpointLoaderSimple", {
  *   inputs: { ckpt_name: Graph.file() },
@@ -1460,14 +1459,13 @@ export interface BuildOptions {
  *   outputs: [["MODEL", "MODEL"]]
  * })
  *
- * const saved = Schema.decodeUnknownSync(ApiWorkflow.Nodes)(Samples.txt2img)
- * const withLora = Result.map(Graph.findSingle(saved, Loader), (loader) =>
+ * const withLora = Result.map(Graph.findSingle(Samples.txt2img, Loader), (loader) =>
  *   Graph.build(
  *     (graph) => {
  *       const lora = graph.add(Lora, { model: loader.MODEL, lora_name: "ink.safetensors" })
  *       graph.replaceUses(loader.MODEL, lora)
  *     },
- *     { onto: saved }
+ *     { onto: Samples.txt2img }
  *   )
  * )
  * const workflow = Result.getOrThrow(withLora)
@@ -1480,7 +1478,7 @@ export interface BuildOptions {
  * @category getters
  */
 export const findSingle = <I extends Inputs, O extends Outputs>(
-  workflow: ApiWorkflow.Nodes,
+  workflow: ApiWorkflow.ApiWorkflow,
   nodeClass: Node<I, O>,
   filter: ApiWorkflow.NodeFilter = {}
 ): Result.Result<Handle<O>, ApiWorkflow.SingleNodeNotFound> =>

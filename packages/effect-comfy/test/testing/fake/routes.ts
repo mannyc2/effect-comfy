@@ -3,6 +3,7 @@ import { Array, Effect, Predicate, Queue, Record, Schema, Stream, String } from 
 import { HttpClientRequest, type UrlParams } from "effect/http"
 import { Socket } from "effect/socket"
 import { ComfyClient, ComfyConnection, ComfyError, ComfySchema } from "../../../src/index.ts"
+import type { ApiWorkflow } from "../../../src/workflow/index.ts"
 
 export const send = (request: HttpClientRequest.HttpClientRequest) =>
   Effect.flatMap(ComfyConnection.ComfyConnection, ({ http }) => http.execute(request))
@@ -31,7 +32,7 @@ export const statusOf = (request: HttpClientRequest.HttpClientRequest) =>
 export const serverError: Answer = [500, "500 Internal Server Error\n\nServer got itself in trouble"]
 
 /** Queues a workflow through the library's client: its prompt's id. */
-export const queue = (workflow: Readonly<Record<string, unknown>>) =>
+export const queue = (workflow: ApiWorkflow.ApiWorkflow) =>
   Effect.gen(function* () {
     const comfy = yield* ComfyClient.ComfyClient
     const promptId = yield* ComfySchema.randomPromptId
@@ -40,7 +41,7 @@ export const queue = (workflow: Readonly<Record<string, unknown>>) =>
   })
 
 /** Queues a workflow, and waits until its prompt runs. */
-export const running = (workflow: Readonly<Record<string, unknown>>) =>
+export const running = (workflow: ApiWorkflow.ApiWorkflow) =>
   Effect.tap(queue(workflow), (promptId) =>
     Effect.flatMap(ComfyClient.ComfyClient, (comfy) =>
       Stream.runHead(

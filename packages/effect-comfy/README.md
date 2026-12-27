@@ -24,17 +24,16 @@ Export a workflow from ComfyUI (_File > Export_) as `workflow.json`, put this be
 
 ```ts
 import { NodeRuntime, NodeServices, NodeSocket } from "@effect/platform-node"
-import { Console, Effect, FileSystem, Layer, Path, Schema, Stream } from "effect"
+import { Console, Effect, FileSystem, Layer, Path, Stream } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { ComfyClient, ComfySchema } from "effect-comfy"
-
-const WorkflowFile = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
+import { Workflow } from "effect-comfy/workflow"
 
 const program = Effect.gen(function* () {
   const comfy = yield* ComfyClient.ComfyClient
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
-  const workflow = yield* Schema.decodeEffect(WorkflowFile)(yield* fs.readFileString("workflow.json"))
+  const workflow = yield* Workflow.fromBytes(yield* fs.readFile("workflow.json"))
   const source = ComfySchema.TemplateSource.cases.Inline.make({ workflow })
   const events = comfy("RunTemplate", { source }).pipe(Stream.tap((event) => Console.log(event._tag)))
   const outputs = yield* ComfySchema.outputsOf(events)
@@ -56,8 +55,10 @@ program.pipe(Effect.provide([Comfy, NodeServices.layer]), NodeRuntime.runMain)
 
 **ComfyUI writes two formats.** _File > Export_ gives the editor's, which _Save_ keeps too, and
 _File > Export (API)_ the one ComfyUI runs.
+`Workflow.fromBytes` (from `effect-comfy/workflow`) reads a file of either, or a PNG that ComfyUI saved.
 `RunTemplate` takes both, and can set inputs by name. `Run` and `QueuePrompt` take the API format
-alone, and send it as it is; for the editor's they fail with a `PromptValidationError` that says so.
+alone, and send it as it is. A call that is given something other than the workflow it takes fails with a
+`PromptValidationError` that says what to do, before anything is sent to ComfyUI.
 
 `Run` and `RunTemplate` stream a run's events and end when the prompt does. Stopping the stream early,
 by interrupting it or taking fewer events, takes the prompt it queued off ComfyUI's queue or interrupts
@@ -387,7 +388,7 @@ format, or a PNG ComfyUI saved) as such a module, one call per node, which makes
 (`GraphCodegen.generate` in your own code).
 
 `ApiWorkflow` (from `effect-comfy/workflow`) reads and changes a workflow in the API format, one
-built or one decoded with `ApiWorkflow.Nodes`, without changing the one it is given. `findNodes`
+built or one decoded with `ApiWorkflow.ApiWorkflow`, without changing the one it is given. `findNodes`
 and `findSingle` find nodes by class, title or a function; `followLink` follows a link to the node
 it reads from; `prune` keeps only some nodes and what they read from; `patch` sets inputs and
 titles, writing a list as `Graph` does; and `diff` says what changed between two workflows,
@@ -398,7 +399,7 @@ give a `Result` (`Effect.fromResult` makes it an effect):
 import { Result } from "effect"
 import { ApiWorkflow } from "effect-comfy/workflow"
 
-declare const workflow: ApiWorkflow.Nodes
+declare const workflow: ApiWorkflow.ApiWorkflow
 
 // Fails with SingleNodeNotFound when the workflow has no sampler, or several.
 const reseeded = Result.gen(function* () {
@@ -826,7 +827,7 @@ import { type ApiWorkflow, type NodeSpec, Recipe } from "effect-comfy/workflow"
 const card = (
   view: WorkflowView.WorkflowView,
   picture: WorkflowView.Picture,
-  ran: ApiWorkflow.Nodes,
+  ran: ApiWorkflow.ApiWorkflow,
   specs: Record<string, NodeSpec.NodeSpec>
 ) =>
   WorkflowImage.png(Card.outline(view), {
@@ -890,7 +891,7 @@ What is not in the picture:
 | `effect-comfy`          | The client: `ComfyClient`, `ComfyConnection`, `ComfyRpcs`, `ComfyError`, `ComfyHost`, `ComfyUploads`, `SavedWorkflow`, `RunSse`, `ComfyLifecycle`, ...                                                                           |
 | `effect-comfy/pool`     | In-process multi-backend pooling: `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PromptDirectory`, `PoolRouting`, `PoolAffinity`, `PoolLifecycle`                                                                                 |
 | `effect-comfy/host`     | Multi-backend fleet host & control plane: `MultiHost`, `ClusterClient`, `ClusterRpcs`, `HostObservability`                                                                                                                       |
-| `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `NodeSuggestions`, `PngMetadata`, `PromptElement`, `Recipe`, `Template`                                                                      |
+| `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `NodeSuggestions`, `PngMetadata`, `PromptElement`, `Recipe`, `Template`, `Workflow`                                                          |
 | `effect-comfy/draw`     | A workflow as a picture: `WorkflowView`, `WorkflowImage`, `WorkflowGeometry`, `Layout`, `Look`, `Theme`, `Frame`, `Card`, `Backdrop` and `Fonts`, with the packages named under [Drawing a workflow](#drawing-a-workflow)        |
 | `effect-comfy/graph`    | `Graph` (the typed builder), `NodeCodegen` (what `comfy codegen` writes), `ModelCodegen` (what `comfy models` writes), `SavedWorkflowCodegen` (the types of your saved workflows) and `GraphCodegen` (what `comfy to-ts` writes) |
 | `effect-comfy/records`  | A file for each run that says how it went: `RunRecorder` writes them, `RunRecords` keeps and finds them, `RunRecord` is the format, `RunDiff` compares two, and `RunTimeline` exports one                                        |

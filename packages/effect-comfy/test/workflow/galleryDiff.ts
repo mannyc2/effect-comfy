@@ -17,7 +17,7 @@ export const ok = <A, E>(result: Result.Result<A, E>): A =>
 // The workflow with each node under the id `rename` gives it, its links
 // renamed too, in the reverse order: ids that are no integers keep the order
 // they are written in.
-export const renumber = (workflow: ApiWorkflow.Nodes, rename: (id: string) => string): Workflow =>
+export const renumber = (workflow: ApiWorkflow.ApiWorkflow, rename: (id: string) => string): Workflow =>
   Record.fromEntries(
     Array.reverse(
       Array.map(
@@ -64,7 +64,7 @@ export const describeShard = (shard: number) => {
               // without a class.
               const workflows = Array.filterMap(templates, (template) =>
                 "output" in template.editor
-                  ? Result.mapBoth(Schema.decodeUnknownResult(ApiWorkflow.Nodes)(template.editor.output), {
+                  ? Result.mapBoth(Schema.decodeResult(ApiWorkflow.ApiWorkflow)(template.editor.output), {
                       onFailure: () => undefined,
                       onSuccess: (workflow) => ({ name: template.name, workflow })
                     })

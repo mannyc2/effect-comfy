@@ -16,6 +16,7 @@ import * as ComfyConnection from "../../ComfyConnection.ts"
 import type { ComfyRequestError } from "../../ComfyError.ts"
 import { ServerEvent } from "../../ComfyEvents.ts"
 import * as Assets from "../../internal/assets.ts"
+import { checkingWorkflows } from "../../internal/checkWorkflow.ts"
 import * as Files from "../../internal/files.ts"
 import * as ComfyHttp from "../../internal/http.ts"
 import * as Logs from "../../internal/logs.ts"
@@ -114,7 +115,7 @@ const makeHandle = (id: BackendId, bindCallbacks: Effect.Effect<BackendCallbacks
     return BackendEntry.of({
       id,
       connection,
-      procedures,
+      procedures: checkingWorkflows<never, never>(procedures),
       followQueue: Effect.scoped(Effect.andThen(connection.events, counted.await))
     })
   })

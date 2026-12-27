@@ -116,6 +116,7 @@ const describe = Effect.fnUntraced(function* (path: ComfySchema.WorkflowPath) {
             "\n"
           )
         ),
+      PromptValidationError: ({ message }) => refused(message),
       ConversionFailed: ({ message }) => refused(message),
       WorkflowNotFound: ({ message }) => refused(message),
       ComfyRequestError: (error) => {

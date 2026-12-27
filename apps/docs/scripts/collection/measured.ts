@@ -65,7 +65,7 @@ export class MeasuredAnother extends Schema.TaggedError<MeasuredAnother, { reado
 }
 
 /** Fails for a run with nodes that the workflow hasn't. */
-export const checked = Effect.fnUntraced(function* (template: string, run: Run, workflow: ApiWorkflow.Nodes) {
+export const checked = Effect.fnUntraced(function* (template: string, run: Run, workflow: ApiWorkflow.ApiWorkflow) {
   const unknown = [
     ...Array.map(
       Array.filter(

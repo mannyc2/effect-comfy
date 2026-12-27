@@ -30,12 +30,12 @@ const port = 8188
 const hosts = Array.map(machines, ({ name }) => `${name}:${port}`)
 const pools = { load: Fewest.Comfy, model: ByModel.Comfy }
 
-const nodeOf = (workflow: ApiWorkflow.Nodes, type: string): string =>
+const nodeOf = (workflow: ApiWorkflow.ApiWorkflow, type: string): string =>
   Option.match(
     Array.findFirst(Record.toEntries(workflow), ([, node]) => node.class_type === type),
     { onNone: () => "", onSome: ([id]) => id }
   )
-const readNodes = Schema.decodeUnknownEffect(ApiWorkflow.Nodes)
+const readNodes = Schema.decodeUnknownEffect(ApiWorkflow.ApiWorkflow)
 
 /** One of the servers. Like ComfyUI, it keeps the last model it used in memory. */
 const layerServer = Effect.fnUntraced(function* (

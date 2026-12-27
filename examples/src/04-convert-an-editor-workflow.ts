@@ -26,21 +26,13 @@ import { NodeRuntime, NodeServices, NodeSocket } from "@effect/platform-node"
 import { Array, Config, Console, Effect, FileSystem, Layer, Path, Record, Schema, Stdio } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { ComfyClient } from "effect-comfy"
-import { EditorWorkflow, NodeSpec } from "effect-comfy/workflow"
+import { EditorWorkflow, NodeSpec, Workflow } from "effect-comfy/workflow"
 
-// Read and write JSON through `Schema`, so a file that is not JSON fails with
-// a `SchemaError` rather than throwing.
-const JsonFile = Schema.fromJsonString(Schema.Unknown, { space: 2 })
-const parseJson = Schema.decodeUnknownEffect(JsonFile)
-const writeJson = Schema.encodeEffect(JsonFile)
+const writeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown, { space: 2 }))
 
-/** Converts an editor-format workflow (already parsed) to the API format. */
-export const toApiFormat = Effect.fnUntraced(function* (workflow: unknown) {
+/** Converts an editor-format workflow to the API format. */
+export const toApiFormat = Effect.fnUntraced(function* (editor: EditorWorkflow.EditorWorkflow) {
   const comfy = yield* ComfyClient.ComfyClient
-
-  // Decoding checks the shape and fails with `ConversionFailed` when this is
-  // not an editor-format workflow at all (an API-format one, for instance).
-  const editor = yield* EditorWorkflow.decode(workflow)
 
   // Converting needs the definition of each node class the workflow uses: the
   // order of a node's widget values comes from its class. Asking for just
@@ -65,14 +57,14 @@ export const toApiFormat = Effect.fnUntraced(function* (workflow: unknown) {
 /** Converts the editor-format file `input` and writes the result to `output`. */
 export const convertFile = Effect.fnUntraced(function* (input: string, output: string) {
   const fs = yield* FileSystem.FileSystem
-  const json = yield* parseJson(yield* fs.readFileString(input))
-  // The two formats are told apart without decoding: the editor format has
-  // a `nodes` list, the API format is keyed by node id.
-  if (!EditorWorkflow.isEditorFormat(json)) {
+  // Reads either format, from JSON or from a PNG that ComfyUI saved. A file that
+  // holds no workflow fails with `InvalidWorkflow`, which says what it is instead.
+  const workflow = yield* Workflow.fromBytes(yield* fs.readFile(input), { prefer: "editor" })
+  if (!Workflow.isEditor(workflow)) {
     return yield* Console.log(`${input} is already in the API format`)
   }
-  const api = yield* toApiFormat(json)
-  yield* fs.writeFileString(output, yield* writeJson(api))
+  const api = yield* toApiFormat(workflow)
+  yield* fs.writeFileString(output, yield* Effect.orDie(writeJson(api)))
   return yield* Console.log(`Wrote ${Record.size(api)} nodes to ${output}`)
 })
 
@@ -88,8 +80,8 @@ export const program = Effect.gen(function* () {
   Effect.catchTags({
     // The file is missing or unreadable.
     PlatformError: (error) => Console.error(error.message),
-    // The file is not JSON.
-    SchemaError: (error) => Console.error(`Not a JSON file: ${error.message}`),
+    // The file holds no workflow.
+    InvalidWorkflow: (error) => Console.error(error.message),
     // Every reason the workflow could not be converted, each with what to do.
     ConversionFailed: (error) =>
       Effect.forEach(error.problems, (problem) => Console.error(`- ${EditorWorkflow.describeProblem(problem)}`), {

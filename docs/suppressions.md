@@ -64,6 +64,9 @@ The list should only shrink.
 - `packages/effect-comfy/test/ComfyClient.handlers.test.ts`, `@ts-expect-error`: a replaced procedure keeps its errors
 - `packages/effect-comfy/test/ComfyClient.handlers.test.ts`, `@ts-expect-error`: only a procedure of `ComfyRpcs` can be replaced
 - `packages/effect-comfy/test/ComfyClient.types.test.ts`, `@ts-expect-error`: `Run` takes a workflow
+- `packages/effect-comfy/test/ComfyClient.types.test.ts`, `@ts-expect-error`: `Run` takes the API format, not the editor's
+- `packages/effect-comfy/test/ComfyClient.types.test.ts`, `@ts-expect-error`: a node has inputs, though there may be none
+- `packages/effect-comfy/test/ComfyClient.types.test.ts`, `@ts-expect-error`: `SaveWorkflow` takes the editor's format
 - `packages/effect-comfy/test/ComfyClient.types.test.ts`, `@ts-expect-error`: `ListJobs` takes an object, though it may be empty
 - `packages/effect-comfy/test/ComfyClient.types.test.ts`, `@ts-expect-error`: `GetQueue` takes no payload
 - `packages/effect-comfy/test/ComfyClient.types.test.ts`, `@ts-expect-error`: not a procedure

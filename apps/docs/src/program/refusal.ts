@@ -96,7 +96,11 @@ const issuesOf = (
 }
 
 /** The nodes that one needs, itself among them. */
-const upstream = (workflow: ApiWorkflow.Nodes, id: string, seen: ReadonlyArray<string> = []): ReadonlyArray<string> =>
+const upstream = (
+  workflow: ApiWorkflow.ApiWorkflow,
+  id: string,
+  seen: ReadonlyArray<string> = []
+): ReadonlyArray<string> =>
   Array.contains(seen, id)
     ? seen
     : Option.match(Record.get(workflow, id), {
@@ -110,7 +114,7 @@ const upstream = (workflow: ApiWorkflow.Nodes, id: string, seen: ReadonlyArray<s
 /** The refusal, for a workflow that ComfyUI wouldn't run any part of. */
 export const refusalOf = (
   classes: NodeSpec.ObjectInfo,
-  workflow: ApiWorkflow.Nodes
+  workflow: ApiWorkflow.ApiWorkflow
 ): Option.Option<FakeComfy.Outcome> => {
   const nodes = Record.toEntries(workflow)
   const unknown = Array.findFirst(nodes, ([, { class_type: type }]) => !Record.has(classes, type))

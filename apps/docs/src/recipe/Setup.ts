@@ -11,16 +11,16 @@ import { settingsOf } from "../estimate/settings.ts"
 import { pricedWith, takesOf } from "../estimate/takes.ts"
 
 export interface Setup {
-  readonly workflow: ApiWorkflow.Nodes
+  readonly workflow: ApiWorkflow.ApiWorkflow
   readonly settings: Settings
   readonly cost: Cost
   readonly takes: ReadonlyArray<Take>
 }
 
-const fromJson = Schema.decodeOption(Schema.fromJsonString(ApiWorkflow.Nodes))
+const fromJson = Schema.decodeOption(Schema.fromJsonString(ApiWorkflow.ApiWorkflow))
 
 /** What ComfyUI runs. The page has it already, as the code that it shows. */
-export const workflowOf = lastOf(({ code }: Doc): ApiWorkflow.Nodes =>
+export const workflowOf = lastOf(({ code }: Doc): ApiWorkflow.ApiWorkflow =>
   Option.getOrElse(fromJson(code.json.source), () => ({}))
 )
 

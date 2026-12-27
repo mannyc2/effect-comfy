@@ -30,7 +30,7 @@ export interface Source {
   readonly picture: Uint8Array
   readonly editor: EditorWorkflow.EditorWorkflow
   /** What runs. */
-  readonly workflow: ApiWorkflow.Nodes
+  readonly workflow: ApiWorkflow.ApiWorkflow
 }
 
 /** What is said here in place of what the gallery says. */
