@@ -98,8 +98,7 @@ const isPoolError = Schema.is(PoolError)
  * `ComfyPool.layerComfyClient`, `MultiHost.layer`, `ClusterControl.layer`)
  * sends a prompt id to one backend, once, whichever of them sends it.
  *
- * Reads optional `PoolHooks` via `Effect.serviceOption`. Writes invalidate
- * `ComfyRpcs.ReactivityKeys` in the pool's `ComfyBackends.reactivity`.
+ * Writes invalidate `ComfyRpcs.ReactivityKeys` in the pool's `ComfyBackends.reactivity`.
  *
  * Dies with `ComfyConnection.InvalidOption` when `userdataBackend` names an
  * unregistered backend id.

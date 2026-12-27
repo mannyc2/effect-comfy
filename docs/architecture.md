@@ -409,8 +409,12 @@ and opt-in `healthEndpoints` on `ComfyHost`):
     have it.
     The 500 for a model folder that ComfyUI cannot read does not count either: `ListModels` gives what the
     other backends have.
-    `PoolHooks.PoolHooks` observes health transitions, route decisions, failovers, and which backend took each
-    call in the end (`onRouteSettled`) via `Effect.serviceOption`.
+    `PoolHooks` observe health transitions, route decisions, failovers, and which backend took each call in the
+    end (`onRouteSettled`). They are attached to a pool that is there already (`PoolHooks.layer` needs
+    `ComfyBackends`), as many as one likes, and the pool's one list of them (`internal/hooks.ts`) is what its
+    probes and all its clients call. So they hear nothing of what the pool did before they were attached. The
+    `hooks` option of one host or client adds to that list for the calls made through it (`internal/runtime.ts`). A
+    layer that watches a pool is there once for that pool (`internal/oncePerPool.ts`), though two servers have it.
   - `PromptDirectory` tracks `PromptId -> BackendId`, and each file the pool knows of with every backend
     holding it, in memory, for so long and so many (`internal/boundedTxMap.ts`), with a copy in a
     `KeyValueStore` when it is to outlive the program (`internal/persistedTxMap.ts`), composing
@@ -521,9 +525,9 @@ and opt-in `healthEndpoints` on `ComfyHost`):
     as a `ComfyRequestError` with a status. `ComfyPool.layerRemote` / `layerRemoteHttp` provide `PoolClient`,
     which keeps them typed for `Effect.catchTag`. `ClusterControl.layer` / `layerRemote` / `layerRemoteHttp`
     watch and manage the pool.
-  - `HostObservability` wires `PoolHooks` to Effect `Metric` (`layerMetrics`, whose `comfy_host_routes_total` counts
-    each routed call once, on the backend that took it, so after a failover too), syncs per-backend gauges
-    (`layerBackendMetrics`), and exposes Prometheus `GET /metrics` (`layerPrometheus`).
+  - `HostObservability.layerMetrics` counts what `PoolHooks` tell in Effect's `Metric` (`comfy_host_routes_total` has
+    each routed call once, on the backend that took it, so after a failover too) and keeps gauges of each
+    backend. `layerPrometheus` is `layerMetrics` with a page for Prometheus, `GET /metrics`.
 
 ## Recommended layout
 

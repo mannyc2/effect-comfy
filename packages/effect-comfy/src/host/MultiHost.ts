@@ -12,9 +12,11 @@
  *
  * - **Explicit targeting:** callers send `x-comfy-backend` (via
  *   `PoolRouting.withBackend`) or connect to `/backends/:backend/rpc`.
- * - **Pluggable pooling & routing:** its `router` and `rateLimit` are options
- *   of the host, and `circuitBreaker` and `promptDirectory` of the
- *   `ComfyBackends` it serves. Provide optional `PoolHooks` around both.
+ * - **Pluggable pooling & routing:** its `router`, `rateLimit` and `hooks` are
+ *   options of the host, and `circuitBreaker` and `promptDirectory` of the
+ *   `ComfyBackends` it serves. Merge `PoolHooks.layer` and
+ *   `HostObservability.layerPrometheus` (or its `layerMetrics` alone, without
+ *   the page) beside the host, over the same pool.
  * - **Zero backend leakage:** internal URLs, hostnames, ports, error bodies
  *   (`KeepErrorBodies = false`), and Python tracebacks (`KeepTracebacks = false`)
  *   never leave the host. Unauthenticated callers are refused before rate
@@ -128,8 +130,7 @@ const respondPoolErrors = (image: Effect.Effect<Uint8Array, ComfyRequestError | 
  * (`ComfyBackends.PoolOptions`), and queues a prompt id through the pool's own
  * gate, so every client of one pool (`ComfyPool.layerClient`,
  * `ComfyPool.layerComfyClient`, `MultiHost.layer`, `ClusterControl.layer`)
- * sends a prompt id to one backend, once, whichever of them sends it. Reads
- * optional `PoolHooks` via `Effect.serviceOption`.
+ * sends a prompt id to one backend, once, whichever of them sends it.
  *
  * Dies with `ComfyConnection.InvalidOption` when `userdataBackend` names an
  * unregistered backend id, or `rateLimit`, `allowedOrigins`, `cookieName` or

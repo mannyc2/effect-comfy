@@ -242,6 +242,20 @@ layer(Platform)("The health of a pool's backends", (test) => {
     })
   )
 
+  test.effect("is watched on though a hook that is told of it interrupts itself", () =>
+    Effect.gen(function* () {
+      const { backends, reach, until } = yield* openPool([{}], {
+        circuitBreaker: touchy,
+        hooks: { onBackendHealthChange: () => Effect.interrupt }
+      })
+      yield* reach(gpu0, down)
+      yield* backends.probe(gpu0)
+      yield* until(gpu0, ({ circuit }) => circuit === "Open")
+      yield* TestClock.adjust("1 minute")
+      yield* until(gpu0, ({ circuit }) => circuit === "HalfOpen")
+    })
+  )
+
   test.effect("comes back at once when its circuit is reset", () =>
     Effect.gen(function* () {
       const { backends, inCircuit, untilHealth } = yield* openPool([{}], { circuitBreaker: touchy })

@@ -2,13 +2,14 @@
  * Puts together what a pool's client works with: its own router, and the
  * `PromptDirectory` and `CircuitBreaker` that all clients of the pool share.
  */
-import { Effect, Formatter } from "effect"
+import { Array, Effect, Formatter, Ref } from "effect"
 import * as ComfyConnection from "../../ComfyConnection.ts"
 import { ComfyBackends } from "../ComfyBackends.ts"
 import * as ComfyRouter from "../ComfyRouter.ts"
-import { PoolHooks } from "../PoolHooks.ts"
+import type { CallHooks } from "../PoolHooks.ts"
 import type { BackendId, StorageMode } from "../PoolSchema.ts"
 import { internalsOf } from "./backendInternals.ts"
+import type { Listeners } from "./hooks.ts"
 
 /** Options shared by `ComfyPool` handlers and `MultiHost`. `E` and `R` are those of its `router`. */
 export interface PoolDispatchConfig<E = never, R = never> {
@@ -19,6 +20,13 @@ export interface PoolDispatchConfig<E = never, R = never> {
    * @since 0.0.13
    */
   readonly router?: Effect.Effect<ComfyRouter.ComfyRouter, E, R> | undefined
+  /**
+   * Hear of the calls made through this host or client alone. The pool's own
+   * (`PoolHooks.layer`) hear of them too, before these.
+   *
+   * @since 0.0.13
+   */
+  readonly hooks?: CallHooks | undefined
   /**
    * Whether backends have independent local disks (`"local"`, default) or
    * share input/output/userdata storage (`"shared"`). Under `"local"`, the
@@ -42,9 +50,10 @@ export const resolvePoolRuntime = Effect.fnUntraced(function* <E = never, R = ne
   options?: PoolDispatchConfig<E, R>
 ) {
   const backends = yield* ComfyBackends
-  const { breaker, directory } = internalsOf(backends)
+  const { breaker, directory, hooks: attached } = internalsOf(backends)
+  const own = options?.hooks === undefined ? [] : [{ hooks: options.hooks }]
+  const hooks: Listeners = Effect.map(Ref.get(attached), (all) => Array.appendAll(all, own))
   const router = yield* options?.router ?? ComfyRouter.leastLoaded()
-  const hooks = yield* Effect.serviceOption(PoolHooks)
   const storage: StorageMode = options?.storage ?? "local"
   const userdataBackend = options?.userdataBackend
 

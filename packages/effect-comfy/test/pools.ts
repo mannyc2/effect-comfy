@@ -6,7 +6,7 @@ import { NodeHttpClient, NodeSocket } from "@effect/platform-node"
 import { Array, Context, Effect, Layer, MutableRef, Option, Record, Ref, Stream } from "effect"
 import { FetchHttpClient, HttpClient } from "effect/http"
 import { Socket } from "effect/socket"
-import { ClusterControl, HostObservability } from "../src/host/index.ts"
+import { ClusterControl } from "../src/host/index.ts"
 import { ComfyClient, ComfyConnection } from "../src/index.ts"
 import { ComfyBackends, ComfyPool, ComfyRouter, PoolHooks, PoolSchema } from "../src/pool/index.ts"
 import { internalsOf } from "../src/pool/internal/backendInternals.ts"
@@ -37,12 +37,10 @@ export interface PoolSetup extends ComfyBackends.PoolOptions {
   readonly order?: ReadonlyArray<PoolSchema.BackendId>
   /** With this client of Node's, rather than undici's. */
   readonly http?: Layer.Layer<HttpClient.HttpClient>
-  /** Counts what it does in the program's metrics. */
-  readonly metrics?: boolean
   /** With this router, whatever `order` says. */
   readonly router?: Effect.Effect<ComfyRouter.ComfyRouter, never, ComfyBackends.ComfyBackends>
   /** Told of what the pool does, in place of what `healthChanges`, `decisions` and `failovers` are told. */
-  readonly hooks?: PoolHooks.PoolHooks["Service"]
+  readonly hooks?: PoolHooks.PoolHooks
 }
 
 const routerInOrder = (order: ReadonlyArray<PoolSchema.BackendId>): Effect.Effect<ComfyRouter.ComfyRouter> =>
@@ -84,7 +82,6 @@ export const openPool = Effect.fnUntraced(function* (
   {
     hooks,
     http: client = NodeHttpClient.layerUndici,
-    metrics = false,
     order,
     router = order === undefined ? undefined : routerInOrder(order),
     storage,
@@ -115,25 +112,21 @@ export const openPool = Effect.fnUntraced(function* (
         Layer.provideMerge(ComfyPool.toComfyClient, ComfyPool.layerClient({ router, storage, userdataBackend })),
         ClusterControl.layer
       ).pipe(
+        Layer.merge(
+          PoolHooks.layer({
+            onBackendHealthChange: ({ backendId, from, to }) =>
+              Ref.update(changes, (all) => Array.append(all, [backendId, nameOf(from), nameOf(to)] as const)),
+            onRouteDecision: ({ backendId, pinned, procedure }) =>
+              Ref.update(decisions, (all) => Array.append(all, [procedure, backendId, pinned] as const)),
+            onFailover: ({ from, procedure, reason, to }) =>
+              Ref.update(failovers, (all) => Array.append(all, [procedure, from, to, reason] as const)),
+            ...hooks
+          })
+        ),
         Layer.provideMerge(
           ComfyBackends.layerDynamic(
             Record.fromEntries(Array.map(specs, (spec, index) => [`gpu-${index}`, spec] as const)),
             { healthCheckInterval: false, initialProbe: false, ...options }
-          )
-        ),
-        Layer.provideMerge(metrics ? HostObservability.layerMetrics : Layer.empty),
-        Layer.provideMerge(
-          Layer.succeed(
-            PoolHooks.PoolHooks,
-            PoolHooks.PoolHooks.of({
-              onBackendHealthChange: ({ backendId, from, to }) =>
-                Ref.update(changes, (all) => Array.append(all, [backendId, nameOf(from), nameOf(to)] as const)),
-              onRouteDecision: ({ backendId, pinned, procedure }) =>
-                Ref.update(decisions, (all) => Array.append(all, [procedure, backendId, pinned] as const)),
-              onFailover: ({ from, procedure, reason, to }) =>
-                Ref.update(failovers, (all) => Array.append(all, [procedure, from, to, reason] as const)),
-              ...hooks
-            })
           )
         ),
         Layer.provide(

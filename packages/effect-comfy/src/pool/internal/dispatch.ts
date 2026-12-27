@@ -29,7 +29,6 @@ import type { ApiWorkflow } from "../../workflow/ApiWorkflow.ts"
 import type { BackendHandle, ComfyBackends } from "../ComfyBackends.ts"
 import type { ComfyRouter } from "../ComfyRouter.ts"
 import { BackendRequired, type NoAvailableBackend, type PoolError, UnknownBackend } from "../PoolError.ts"
-import type { PoolHooks } from "../PoolHooks.ts"
 import { RoutingContext } from "../PoolRouting.ts"
 import type * as PoolAffinity from "../PoolAffinity.ts"
 import type { BackendId, BackendSnapshot, StorageMode } from "../PoolSchema.ts"
@@ -65,6 +64,7 @@ import {
   slotMisses
 } from "./scatter.ts"
 import { hasAllTags, isReadyBackend } from "./eligibility.ts"
+import type { Listeners } from "./hooks.ts"
 import { makeCopier } from "./replicate.ts"
 import { makePromptLookup } from "./promptLookup.ts"
 import { reportOnlyRoute } from "./routeReport.ts"
@@ -80,7 +80,7 @@ export interface DispatchOptions {
   readonly userdataBackend: BackendId | "shared" | undefined
   readonly router: ComfyRouter
   readonly breaker: Option.Option<CircuitBreaker.CircuitBreaker>
-  readonly hooks: Option.Option<PoolHooks["Service"]>
+  readonly hooks: Listeners
 }
 
 type Ask<A, E> = (handle: BackendHandle) => Effect.Effect<A, E>
@@ -493,7 +493,7 @@ export const makeHandlers = (
         return Option.none<string>()
       }
       // `PoolHooks` report the caller's calls, not a read the pool makes for itself.
-      const description = yield* makeFailover(scatter, Option.none()).failover({
+      const description = yield* makeFailover(scatter, Effect.succeed([])).failover({
         call: { procedure: "DescribeTemplate" },
         candidates: yield* readCandidates("DescribeTemplate"),
         shouldFailover: (error) => canFailoverRead(error) || Predicate.isTagged(error, "TemplateInvalid"),

@@ -10,8 +10,8 @@
  *
  * Its `circuitBreaker` and `promptDirectory` are options of the pool, so that
  * its health probes and snapshots go by the same ones as its clients
- * (`ComfyPool`, `MultiHost`, `ClusterControl`). Provide optional `PoolHooks` to
- * the pool layer itself too.
+ * (`ComfyPool`, `MultiHost`, `ClusterControl`). `PoolHooks.layer` attaches
+ * callbacks to it.
  *
  * Requests never touch `LayerMap` with unvalidated client input: membership is
  * checked against the registered pool first, preventing key-cardinality DoS.
@@ -67,6 +67,7 @@ import { type CircuitBreakerOptions, circuitKey, makeCircuitBreaker } from "./in
 import * as Calls from "./internal/calls.ts"
 import { eligibleAmong } from "./internal/eligibility.ts"
 import { poolDirectory } from "./internal/fileHolders.ts"
+import { makeAttached, runHook } from "./internal/hooks.ts"
 import {
   type CircuitStateOptions,
   type MonitorConfig,
@@ -94,7 +95,6 @@ import {
   withCalls
 } from "./internal/poolState.ts"
 import { type NoAvailableBackend, UnknownBackend } from "./PoolError.ts"
-import { PoolHooks, runHook } from "./PoolHooks.ts"
 import * as PromptDirectory from "./PromptDirectory.ts"
 import type { BackendInternals } from "./internal/backendInternals.ts"
 import { BackendHealth, BackendId, type BackendSnapshot, type CircuitState } from "./PoolSchema.ts"
@@ -421,7 +421,7 @@ const buildPool = Effect.fnUntraced(function* <R>(
   makeLayerMap: (
     bindCallbacks: (id: BackendId, eagerConnect: boolean) => Effect.Effect<BackendCallbacks>
   ) => Effect.Effect<LayerMap.LayerMap<BackendId, BackendEntry, UnknownBackend>, never, Scope.Scope | R>,
-  { breaker, hooks, monitorConfig, previewStore, promptDirectory, unhealthyThreshold }: PoolSetup,
+  { breaker, monitorConfig, previewStore, promptDirectory, unhealthyThreshold }: PoolSetup,
   reactivity: Reactivity.Reactivity
 ) {
   const stateRef = yield* TxSubscriptionRef.make(HashMap.fromIterable(initial))
@@ -436,6 +436,7 @@ const buildPool = Effect.fnUntraced(function* <R>(
   const circuitEpochFloorRef = yield* TxRef.make(HashMap.empty<BackendId, number>())
   const capabilitiesRef = yield* TxRef.make(HashMap.empty<BackendId, HashSet.HashSet<string>>())
   const cursorRef = yield* TxRef.make(0)
+  const attachedHooks = yield* makeAttached
   // Of a backend whose calls the breaker has yet to count.
   const newCircuit: CircuitState | undefined = Option.isSome(breaker) ? "Closed" : undefined
 
@@ -499,8 +500,13 @@ const buildPool = Effect.fnUntraced(function* <R>(
     Option.isSome(transition)
       ? Effect.andThen(
           refreshOnRecovery && recoveredToHealthy(transition) ? refreshAll : Effect.void,
-          runHook(hooks, (service) =>
-            service.onBackendHealthChange?.({ backendId: id, from: transition.value[0], to: transition.value[1] })
+          Effect.flatMap(Ref.get(attachedHooks), (told) =>
+            // One that interrupts itself would end the watch on the backends that it runs in.
+            Effect.ignoreCause(
+              runHook(told, (hooks) =>
+                hooks.onBackendHealthChange?.({ backendId: id, from: transition.value[0], to: transition.value[1] })
+              )
+            )
           )
         )
       : Effect.void
@@ -919,6 +925,8 @@ const buildPool = Effect.fnUntraced(function* <R>(
     resetCircuit,
     preview: (promptId) => previewStore.get(promptId),
     "~effect-comfy/pool/ComfyBackends": {
+      hooks: attachedHooks,
+      observers: yield* Layer.makeMemoMap,
       startCall,
       countQueued,
       servers,
@@ -952,7 +960,6 @@ interface PoolSetup {
   readonly previewStore: Previews.PreviewStore["Service"]
   readonly monitorConfig: MonitorConfig
   readonly unhealthyThreshold: number
-  readonly hooks: Option.Option<PoolHooks["Service"]>
   readonly breaker: Option.Option<CircuitBreaker.CircuitBreaker>
   readonly promptDirectory: PromptDirectory.PromptDirectory
 }
@@ -973,7 +980,6 @@ const resolvePoolSetup = Effect.fnUntraced(function* <E, R>(
   const unhealthyThreshold = yield* CheckOption.positiveInteger("unhealthyThreshold", options?.unhealthyThreshold ?? 2)
   const existingPreviews = yield* Effect.serviceOption(Previews.PreviewStore)
   const previewStore = Option.isSome(existingPreviews) ? existingPreviews.value : yield* Previews.make()
-  const hooks = yield* Effect.serviceOption(PoolHooks)
   const breaker = yield* Effect.transposeOption(
     Option.map(Option.fromUndefinedOr(options?.circuitBreaker), (settings) => makeCircuitBreaker(settings))
   )
@@ -986,7 +992,7 @@ const resolvePoolSetup = Effect.fnUntraced(function* <E, R>(
     eagerIds,
     probeCapabilities: options?.probeCapabilities ?? false
   }
-  return { previewStore, hooks, breaker, promptDirectory, unhealthyThreshold, monitorConfig }
+  return { previewStore, breaker, promptDirectory, unhealthyThreshold, monitorConfig }
 })
 
 const backendEntryLayerFor = (
@@ -1080,9 +1086,8 @@ export const layerWithoutReactivity = <E = never, R = never>(
 /**
  * Static pool of named ComfyUI backends.
  *
- * Reads optional `PoolHooks` from context via `Effect.serviceOption` when
- * provided. Invalidates in Effect's `Reactivity.layer`: merge that layer into
- * the program to read or listen to the same one.
+ * Invalidates in Effect's `Reactivity.layer`: merge that layer into the
+ * program to read or listen to the same one.
  *
  * Dies with `ComfyConnection.InvalidOption` when `backends` is empty, any key
  * is not a valid `BackendId`, any `weight` is not finite and positive, any

@@ -10,7 +10,7 @@
  * Its key is a string, as Effect's own are (`"~effect/Effect"`): a symbol that
  * is not exported stops a caller's declaration files from naming the service.
  */
-import { type Effect, type HashMap, Option, type Stream } from "effect"
+import { type Effect, type HashMap, type Layer, Option, type Stream } from "effect"
 import type { CircuitBreaker } from "effect/persistence"
 import { InvalidOption } from "../../ComfyConnection.ts"
 import type { PromptId } from "../../ComfySchema.ts"
@@ -19,8 +19,13 @@ import type { ComfyBackends } from "../ComfyBackends.ts"
 import type { BackendId } from "../PoolSchema.ts"
 import type { PromptDirectory } from "../PromptDirectory.ts"
 import type { PooledCall } from "./calls.ts"
+import type { AttachedHooks } from "./hooks.ts"
 
 export interface BackendInternals {
+  /** The `PoolHooks` that hear of what the pool and its clients do. */
+  readonly hooks: AttachedHooks
+  /** Has each layer that watches the pool once (`oncePerPool.ts`). */
+  readonly observers: Layer.MemoMap
   /** Starts a pooled call, which then takes slots of the backends that run it. */
   readonly startCall: Effect.Effect<PooledCall>
   /**

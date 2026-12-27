@@ -327,9 +327,7 @@ export const buildMultiHostLayer = Effect.fnUntraced(function* (
     ...browserAccess(input, file)
   })
 
-  return metricsEnabled
-    ? Layer.merge(coreHost, HostObservability.layerPrometheus()).pipe(
-        Layer.provide(backends.pipe(Layer.provideMerge(HostObservability.layerMetrics)))
-      )
-    : coreHost.pipe(Layer.provide(backends))
+  return (metricsEnabled ? Layer.merge(coreHost, HostObservability.layerPrometheus()) : coreHost).pipe(
+    Layer.provide(backends)
+  )
 })
