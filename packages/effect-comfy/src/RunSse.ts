@@ -241,7 +241,7 @@ export const fromEvents = <R>(
  * A `text/event-stream` response of a stream of `PromptState` snapshots,
  * each an event named `state`. `PromptState.fold` folds a run's
  * `RunFailed` and `RunInterrupted` into its last snapshot, so a run ends
- * with a `state` whose `status` is `succeeded`, `failed` or `interrupted`;
+ * with a `state` whose `_tag` is `Succeeded`, `Failed` or `Interrupted`;
  * any other failure sends an `error` event. As with `fromEvents`, the
  * client going away cancels the run.
  *
@@ -260,8 +260,8 @@ export const fromEvents = <R>(
  *
  * const response = Effect.runSync(RunSse.fromStates(PromptState.fold(events), { keepAlive: false }))
  * const text = await HttpServerResponse.toWeb(response).text()
- * text.split("\n\n").length // => 4
- * text.includes('"status":"failed"') // => true
+ * text.split("\n\n").length // => 3
+ * text.includes('"_tag":"Failed"') // => true
  * ```
  *
  * @since 0.0.4

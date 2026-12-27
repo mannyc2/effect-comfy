@@ -72,6 +72,16 @@ layer(Folder, { buildPerTest: true })("the record of a run", (it) => {
     })
   )
 
+  it.effect("does not say when a prompt ran that was only seen to succeed", () =>
+    Effect.gen(function* () {
+      const record = yield* followed([
+        ["1 second", queued],
+        ["4 seconds", succeeded]
+      ])
+      assert.deepStrictEqual([record.queued, record.running, record.ended], [1_000, undefined, 5_000])
+    })
+  )
+
   it.effect("has the nodes whose results were cached, each once", () =>
     Effect.gen(function* () {
       const record = yield* followed([

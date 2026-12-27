@@ -59,8 +59,9 @@ layer(Env, { buildPerTest: true })("A run", (it) => {
       const comfy = yield* ComfyClient.ComfyClient
       const states = yield* Stream.runCollect(PromptState.fold(comfy("Run", { workflow: workflow("KSampler") })))
       const last = states.at(-1)
-      assert.deepStrictEqual(last?.finishedNodes, ["3", "9"])
-      assert.deepStrictEqual(Record.keys(last?.nodeMs ?? {}), ["3", "9"])
+      const { finishedNodes, nodeMs } = PromptState.guards.Succeeded(last) ? last : assert.fail("it did not succeed")
+      assert.deepStrictEqual(finishedNodes, ["3", "9"])
+      assert.deepStrictEqual(Record.keys(nodeMs), ["3", "9"])
     })
   )
 

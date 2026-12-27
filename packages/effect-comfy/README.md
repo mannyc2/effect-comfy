@@ -134,8 +134,10 @@ const cpu = comfy("Events", {}).pipe(
 )
 ```
 
-`PromptState.fold` turns a run's events into snapshots for a progress display: the status, the
-running node, `elapsedMs`, and the latest `progress` with that node's `stepsPerSecond`. Given the
+`PromptState.fold` turns a run's events into snapshots for a progress display. A snapshot is `Queued`,
+`Running`, `Succeeded`, `Failed` or `Interrupted`, and has only what is true of it: a `Queued` one its
+`queueNumber`, a `Failed` one its `failure`, and a `Running` one the `activeNode`, its `timing` and the
+latest `progress` with that node's `stepsPerSecond`. Given the
 workflow, a snapshot also names the running node's class and title and has `overallProgress`, from 0
 to 1, in which a node counts once, or by its steps once it reports them, and cached nodes count as
 done. Nodes that run at the same time each count their steps. A node in a loop counts once, when the
@@ -143,16 +145,27 @@ whole loop has ended, since ComfyUI does not say how many turns it will take.
 `nodeMs` holds how long each node ran, by its id in the workflow, to see where a run's time goes or
 compare two versions of a workflow. A node in a loop has the time of all its turns, and the node that
 starts the loop the time of the whole loop. Nodes that ran at the same time, as API nodes do, each
-have their whole time, so the times can add up to more than `elapsedMs`. What ran while the WebSocket
-was down is not fully known: a node that ended then counts until the first event after, one that
-started then counts from that event, and one that did both is not in `nodeMs`. `PromptState.reduce`
-takes one event at a time, with the time it arrived.
+have their whole time, so the times can add up to more than the run's `elapsedMs`. What ran while the
+WebSocket was down is not fully known: a node that ended then counts until the first event after, one
+that started then counts from that event, and one that did both is not in `nodeMs`.
 
 ```ts
-const progress = PromptState.fold(comfy("Run", { workflow }), { workflow }).pipe(
-  Stream.runForEach((state) => Console.log(state.currentNodeTitle, state.overallProgress))
+const show = PromptState.match({
+  Queued: ({ queueNumber }) => Console.log(`number ${queueNumber} in the queue`),
+  Running: ({ activeNode, overallProgress }) => Console.log(activeNode?.title, overallProgress),
+  Succeeded: ({ outputs }) => Console.log(ComfySchema.imagesOf(outputs)),
+  Failed: ({ failure }) => Console.log(failure.message),
+  Interrupted: () => Console.log("interrupted")
+})
+const progress = comfy("Run", { workflow }).pipe(
+  PromptState.fold({ workflow }),
+  Stream.runForEach((state) => show(state))
 )
 ```
+
+Nothing comes before the first event, so a prompt ComfyUI does not have gives `PromptNotFound` and no
+snapshot. Code without Effect folds one event at a time: `PromptState.folder` starts, and
+`PromptState.step` takes each event with the time it arrived.
 
 Every procedure runs in a span named after it, which carries ids, counts and sizes as `comfy.*`
 attributes but never a workflow's values, a prompt's text or the name of a file. `ComfyTrace.run`
@@ -495,7 +508,7 @@ the atoms and queries built in the same program share; for a `Reactivity` of you
 To stream a run to a browser from your own server on `effect/http`, `RunSse.fromEvents` turns a
 `Run` stream into a `text/event-stream` response: one event per `RunEvent`, named by its tag, with
 its data as `ComfySchema.RunEvent` encodes it, and a last `error` event when the run fails.
-`RunSse.fromStates` sends `PromptState` snapshots instead. A comment every 15 seconds keeps a proxy
+`RunSse.fromStates` sends `PromptState` snapshots instead, told apart by their `_tag`. A comment every 15 seconds keeps a proxy
 from closing a quiet response, and a client that goes away stops the run in ComfyUI. The events carry
 no ComfyUI error body or Python traceback:
 
