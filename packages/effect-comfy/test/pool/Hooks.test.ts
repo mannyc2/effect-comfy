@@ -6,10 +6,10 @@
 import { assert, layer } from "@effect/vitest"
 import { Array, Deferred, Effect, Exit, Fiber, Latch, Layer, Option, Record, Ref, Stream, String } from "effect"
 import { CircuitBreaker } from "effect/persistence"
-import { ComfySchema } from "../../src/index.ts"
+import { ComfyError, ComfySchema } from "../../src/index.ts"
 import { ComfyRouter, type PoolHooks, PoolRouting, type PoolSchema } from "../../src/pool/index.ts"
 import { Samples } from "../../src/testing/index.ts"
-import { answers, type Network, only, passesAfter, proxyError, refused, signInPage, up } from "../network.ts"
+import { answers, cutShort, type Network, only, passesAfter, proxyError, refused, signInPage, up } from "../network.ts"
 import { gpu0, gpu1, gpu2, openPool, Platform, type PoolSetup } from "../pools.ts"
 import { workflow } from "../runs.ts"
 import { keepingLog } from "../telemetry.ts"
@@ -176,6 +176,35 @@ layer(Platform)("The hooks of a pool", (test) => {
     })
   )
 
+  test.effect("are told of no move when a file breaks off that the caller has the start of", () =>
+    Effect.gen(function* () {
+      const { opened, told } = yield* listening()
+      yield* opened.reach(gpu0, { ...up, http: only("/api/view", cutShort) })
+      const read = yield* Ref.make("")
+      const reading = Stream.runForEach(Stream.decodeText(opened.pool("GetImageStream", photo)), (text) =>
+        Ref.update(read, (all) => all + text)
+      )
+      assert.instanceOf(yield* Effect.flip(reading), ComfyError.ComfyRequestError)
+      assert.strictEqual(yield* Ref.get(read), "a ")
+      assert.deepStrictEqual(yield* told, storyOf("GetImageStream", [gpu0]))
+    })
+  )
+
+  test.effect.each([
+    ["dies", Effect.die("broken")],
+    ["interrupts itself", Effect.interrupt]
+  ] as const)("keep no call from going on when one is told of the move and %s", ([, onFailover]) =>
+    Effect.gen(function* () {
+      const { opened, told } = yield* listening({ hooks: { onFailover: () => onFailover } })
+      yield* opened.reach(gpu0, mute)
+      yield* calls.GetObjectInfo(opened)
+      assert.deepStrictEqual(yield* told, [
+        "to GetObjectInfo gpu-0 of gpu-0,gpu-1",
+        "by GetObjectInfo gpu-1 of gpu-0,gpu-1"
+      ])
+    })
+  )
+
   test.effect.each([up, mute])("are told of a call to the backend that it names, whatever comes of it", (network) =>
     Effect.gen(function* () {
       const { opened, told } = yield* listening()
@@ -212,6 +241,27 @@ layer(Platform)("The hooks of a pool", (test) => {
       )
       assert.deepStrictEqual(yield* toldWhenQueued, Option.some(storyOf("Run", [gpu0])))
       assert.deepStrictEqual(yield* told, storyOf("Run", [gpu0]))
+    })
+  )
+
+  test.effect("are told who took a write once it holds its slot no more", () =>
+    Effect.gen(function* () {
+      const inFlight = yield* Deferred.make<ReadonlyArray<number>>()
+      const backends = yield* Deferred.make<Pool["backends"]>()
+      const onRouteSettled = () =>
+        Deferred.await(backends).pipe(
+          Effect.flatMap(({ snapshots }) => snapshots),
+          Effect.flatMap((all) =>
+            Deferred.succeed(
+              inFlight,
+              Array.map(all, (each) => each.inFlight)
+            )
+          )
+        )
+      const { opened } = yield* listening({ hooks: { onRouteSettled } })
+      yield* Deferred.succeed(backends, opened.backends)
+      yield* calls.UploadImage(opened)
+      assert.deepStrictEqual(yield* Deferred.await(inFlight), [0, 0])
     })
   )
 

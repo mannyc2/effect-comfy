@@ -32,24 +32,22 @@ import { RpcGroup } from "effect/rpc"
 import type * as ComfyHost from "../ComfyHost.ts"
 import type { ComfyRequestError } from "../ComfyError.ts"
 import { SubscribeLogs } from "../ComfyRpcs.ts"
+import { withCallDetails } from "../internal/callDetails.ts"
 import * as HostCommon from "../internal/host.ts"
 import { secureRandom } from "../internal/random.ts"
 import { adminTokenRefused } from "../internal/tokenAuth.ts"
 import type { ComfyBackends } from "../pool/ComfyBackends.ts"
 import { PooledRpcs } from "../pool/ComfyPool.ts"
-import { makeHandlers } from "../pool/internal/dispatch.ts"
+import { makeProcedures } from "../pool/internal/dispatch.ts"
 import { isReadyBackend } from "../pool/internal/eligibility.ts"
-import { canFailoverRead, runEffectWithFailover } from "../pool/internal/failover.ts"
 import { type PoolDispatchConfig, resolvePoolRuntime } from "../pool/internal/runtime.ts"
-import { locateImage, withCallBackend, withGuardedBackend } from "../pool/internal/scatter.ts"
-import type { BackendRequired, NoAvailableBackend, UnknownBackend } from "../pool/PoolError.ts"
+import type { BackendRequired, NoAvailableBackend, PoolError, UnknownBackend } from "../pool/PoolError.ts"
 import * as PoolRouting from "../pool/PoolRouting.ts"
 import { BackendId } from "../pool/PoolSchema.ts"
 import * as RpcGuards from "../RpcGuards.ts"
 import * as ClusterRpcs from "./ClusterRpcs.ts"
 import * as HostGuards from "./HostGuards.ts"
 import { makeClusterHandlers } from "./internal/clusterHandlers.ts"
-import { internalsOf } from "../pool/internal/backendInternals.ts"
 
 /**
  * `ComfyRpcs` as `MultiHost` serves it: `ComfyPool.PooledRpcs` behind
@@ -200,13 +198,14 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
       const runtime = yield* resolvePoolRuntime(options)
       const { backends, breaker, directory, hooks, router, storage, userdataBackend } = runtime
 
-      const handlers = makeHandlers(backends, directory, {
+      const procedures = makeProcedures(backends, directory, {
         storage,
         userdataBackend,
         router,
         breaker,
         hooks
       })
+      const handlers = withCallDetails<PoolError, PoolRouting.RoutingContext>(procedures)
       const handlersLayer = MultiHostRpcs.toLayer(MultiHostRpcs.of(handlers)).pipe(Layer.provide(setup.handlerSafety))
 
       const adminBearerToken = Layer.succeed(
@@ -236,21 +235,26 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
             )
         : setup.rpc(MultiHostRpcs, options.path ?? "/rpc").pipe(Layer.provide(baseRpcLayers))
 
-      const respondBackendImage = Effect.fnUntraced(function* (
+      // The image from the backend a caller names, or as `GetImage` finds it.
+      const respondImage = (
         request: HttpServerRequest.HttpServerRequest,
-        backend: string,
-        filename: string
-      ) {
-        const id = decodeBackendId(backend)
-        if (Option.isNone(id)) {
-          return HostCommon.textError("Not found", "NotFound")
-        }
-        return yield* setup.respondImage(request, filename, (ref) =>
-          withGuardedBackend(backends, breaker, id.value, (handle) => handle.procedures.GetImage(ref)).pipe(
-            respondPoolErrors
-          )
-        )
-      })
+        filename: string,
+        named: Option.Option<string>
+      ) => {
+        const backendId = Option.flatMap(named, (id) => decodeBackendId(id))
+        return Option.isSome(named) && Option.isNone(backendId)
+          ? Effect.succeed(HostCommon.textError("Not found", "NotFound"))
+          : setup.respondImage(request, filename, (ref) =>
+              procedures.GetImage(ref).pipe(
+                Effect.provideService(PoolRouting.RoutingContext, {
+                  backendId,
+                  tags: [],
+                  affinityKey: Option.none()
+                }),
+                respondPoolErrors
+              )
+            )
+      }
 
       const images = HttpRouter.add(
         "GET",
@@ -261,32 +265,10 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
             if (Option.isNone(parsed)) {
               return HostCommon.textError("Missing filename", "BadRequest")
             }
-            const explicitRaw = Option.orElse(HostCommon.queryParam(request, "backend"), () =>
+            const named = Option.orElse(HostCommon.queryParam(request, "backend"), () =>
               Headers.get(request.headers, PoolRouting.backendHeader)
             )
-            if (Option.isSome(explicitRaw)) {
-              return yield* respondBackendImage(request, explicitRaw.value, parsed.value.filename)
-            }
-            return yield* setup.respondImage(request, parsed.value.filename, (ref) =>
-              (storage === "shared"
-                ? Effect.gen(function* () {
-                    const candidates = yield* router.route(
-                      { procedure: "GetImage", kind: "read" },
-                      yield* backends.snapshots
-                    )
-                    return yield* runEffectWithFailover({
-                      call: { procedure: "GetImage" },
-                      candidates,
-                      breaker,
-                      circuitKeyFor: (id) => internalsOf(backends).circuitKeyFor(id),
-                      shouldFailover: (error) => canFailoverRead(error),
-                      hooks,
-                      run: (id) => withCallBackend(backends, id, (handle) => handle.procedures.GetImage(ref))
-                    })
-                  })
-                : locateImage(backends, directory, ref, breaker)
-              ).pipe(respondPoolErrors)
-            )
+            return yield* respondImage(request, parsed.value.filename, named)
           })
         )
       )
@@ -346,7 +328,7 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
             if (Option.isNone(parsed)) {
               return HostCommon.textError("Missing backend or filename", "BadRequest")
             }
-            return yield* respondBackendImage(request, parsed.value.backend, parsed.value.filename)
+            return yield* respondImage(request, parsed.value.filename, Option.some(parsed.value.backend))
           })
         )
       )
