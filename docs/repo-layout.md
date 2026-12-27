@@ -421,7 +421,8 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `commands` and `tools` of `apps/cli/src/Cli.ts`; `NodeSlotNotFound` from `ComfyError.ts`;
   `slotMisses` in `src/pool/internal/scatter.ts` with the handler that uses it in `dispatch.ts`; the
   tests that call it in `pool/Finding.test.ts`, `pool/Spans.test.ts` and
-  `apps/cli/test/commands.test.ts`; the `node-links:update` script; and what
+  `apps/cli/test/commands.test.ts`; the `node-links:update` script; `linkCounts` in
+  `scripts/check-dist.ts`; and what
   names it in the READMEs, `docs/workflows.md`, `docs/architecture.md`, `docs/fixtures.md` and
   `docs/effect-audit.md`. `internal/linkTypes.ts` stays for `internal/validation.ts`, `widgetTypes` in
   `internal/editorInputs.ts` for `EditorWorkflow` and `NodeCodegen`, and what `NodeSpec` reads of a class is its own.

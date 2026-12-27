@@ -89,6 +89,7 @@ export const mishaps: ReadonlyArray<{ readonly title: string; readonly errors: R
       "Theme.ThemeInvalid",
       "NodeCodegen.Outdated",
       "NodeCodegen.Unreadable",
+      "NodeSuggestions.LinksNotLoaded",
       "Cassette.InvalidCassette",
       "RunRecords.RecordsUnavailable",
       "RunRecord.UnreadableRecord"

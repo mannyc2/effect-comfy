@@ -1410,7 +1410,13 @@ templates, for each recorded gallery.
 server's classes take an output of a node, or give what one of its inputs takes, and which input or output
 of theirs to link. Hundreds of classes take an `IMAGE`, so the order is what matters.
 `NodeSuggestions.forOutput` and `forInput` (`effect-comfy/workflow`) answer it from node specs you already
-have, without a server.
+have, without a server. They take the counts to rank by as their last argument: `defaultLinks` loads the
+library's own, a table of your own will do too, and `{}` ranks by the types alone:
+
+```ts
+const links = yield * NodeSuggestions.defaultLinks
+const after = NodeSuggestions.forOutput(specs, sampler, 0, links)
+```
 
 - **How it ranks:** first come the classes that other workflows link to this very output or input, by how
   many do (`seen`). Then, for a custom node, the classes of its own pack that take or give this very type,
@@ -1429,9 +1435,11 @@ have, without a server.
   ComfyUI's partner nodes, which cost money, and `localOnly` leaves them out.
 - **In a pool,** the first backend that has the class, and the input or output asked for, answers from its
   own classes alone, since a prompt runs on one backend.
-- **What it weighs:** 121 KB of JavaScript, 27 KB compressed, in a bundle that calls ComfyUI itself
-  (`ComfyClient.layer`) or serves a host. A page that only calls a host (`ComfyClient.layerRemote`), and one
-  with the contract alone (`ComfyRpcs`), have none of the counts.
+- **What it weighs:** the counts are a file of their own, 113 KB in a bundle, 24 KB compressed. A page that
+  calls ComfyUI itself (`ComfyClient.layer`) loads it the first time it asks for suggestions, as Node does.
+  When it can't be loaded, `SuggestNodes` goes on by the types alone and says so in the log, and
+  `defaultLinks` fails with `LinksNotLoaded`. A page that only calls a host (`ComfyClient.layerRemote`)
+  never loads it. A bundler that is told to make one file puts the counts in there.
 
 It was tried on the links of real workflows: given the node at one end, does it find the class at the other?
 The counts were made anew for every workflow, without the template or pack it comes from and without any

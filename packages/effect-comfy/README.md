@@ -360,7 +360,7 @@ comfy("SuggestNodes", { nodeClass: "KSampler", output: "LATENT" }) // VAEDecode'
 It offers only classes that the server has and that take the link. The likeliest come first: those that
 ComfyUI's templates and the examples of popular custom nodes link there, by how many of them do (`seen`).
 `localOnly` leaves out partner nodes here too. `NodeSuggestions` (from `effect-comfy/workflow`) does the same
-over `NodeSpec`s in your own code.
+over `NodeSpec`s in your own code, by the counts that its `defaultLinks` loads.
 
 `Graph.toSchema(Nodes.KSampler)` is an Effect `Schema` of the values a class takes (its links left
 out), with each input's bounds, choices and default, and `Graph.toSchema(Nodes.KSampler.inputs.steps)`
