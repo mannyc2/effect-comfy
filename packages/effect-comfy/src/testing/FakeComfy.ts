@@ -184,6 +184,7 @@ import { Socket } from "effect/socket"
 import type * as ComfyClient from "../ComfyClient.ts"
 import type * as ComfyConnection from "../ComfyConnection.ts"
 import * as ComfyHost from "../ComfyHost.ts"
+import * as RpcGuards from "../RpcGuards.ts"
 import { Connection, baseUrl } from "./internal/connection.ts"
 import { type Fake, type Options } from "./internal/fake.ts"
 import { fakeLayer } from "./internal/fakeLayer.ts"
@@ -261,6 +262,8 @@ export const layerWith = (
       disableListenLog: true,
       disableLogger: true
     }).pipe(
+      // A test of limited procedures may have a limit around the fake.
+      Layer.provide(RpcGuards.layerRateLimitDisabled),
       Layer.provideMerge(Connection),
       Layer.provideMerge(fakeLayer(options)),
       Layer.provide(Socket.layerWebSocketConstructorGlobal)

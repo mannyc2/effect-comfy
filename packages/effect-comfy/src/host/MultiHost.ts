@@ -15,8 +15,8 @@
  * - **Pluggable pooling & routing:** provide `ComfyBackends` (with optional
  *   `ComfyBackends.layerCircuitBreaker()`), `ComfyRouter` (defaults to
  *   `ComfyRouter.layerLeastLoaded()`), `PromptDirectory` (defaults to
- *   `PromptDirectory.layerMemory()`), `PoolHooks`, and `RpcGuards.RateLimit`
- *   layers from `effect-comfy/pool` and `effect-comfy`.
+ *   `PromptDirectory.layerMemory()`), and `PoolHooks` layers from
+ *   `effect-comfy/pool`.
  * - **Zero backend leakage:** internal URLs, hostnames, ports, error bodies
  *   (`KeepErrorBodies = false`), and Python tracebacks (`KeepTracebacks = false`)
  *   never leave the host. Unauthenticated callers are refused before rate
@@ -129,7 +129,6 @@ const respondPoolErrors = (image: Effect.Effect<Uint8Array, ComfyRequestError | 
  * Reads optional services via `Effect.serviceOption`:
  * - `PromptDirectory` (defaults to `PromptDirectory.layerMemory()`)
  * - `ComfyRouter` (defaults to `ComfyRouter.layerLeastLoaded()`)
- * - `RpcGuards.RateLimit` (opt-in RPC rate limiting via `RpcGuards.layerRateLimit`)
  * - `PoolHooks` (opt-in observability callbacks)
  *
  * Without a `PromptDirectory`, it uses the one `ComfyBackends` holds, and it
@@ -142,8 +141,8 @@ const respondPoolErrors = (image: Effect.Effect<Uint8Array, ComfyRequestError | 
  * (`ComfyBackends.layerCircuitBreaker()`); one provided to this layer alone,
  * such as an app's own for its other calls, is ignored. Dies with
  * `ComfyConnection.InvalidOption` when `userdataBackend` names an unregistered
- * backend id, or `allowedOrigins`, `cookieName` or `maxBodySize` is invalid,
- * and with `IllegalArgumentError` when `token` or `adminToken` is.
+ * backend id, or `rateLimit`, `allowedOrigins`, `cookieName` or `maxBodySize` is
+ * invalid, and with `IllegalArgumentError` when `token` or `adminToken` is.
  *
  * `adminToken` is accepted wherever `token` is: `/rpc`, the pinned
  * routes, `/images`, `/previews` and `POST sessionPath`, as a bearer token
@@ -166,6 +165,7 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
         )
       }
       const setup = yield* HostCommon.prepareHostSetup(options)
+      const rateLimit = yield* HostCommon.rateLimitLayer(options.rateLimit)
       const runtime = yield* resolvePoolRuntime(options)
       const { backends, breaker, directory, hooks, router, storage, userdataBackend } = runtime
 
@@ -182,7 +182,7 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
         Layer.mergeAll(
           handlersLayer,
           PoolRouting.layerRouting({ hasBackend: (id) => backends.has(id), pinnedHeader }),
-          setup.rateLimit,
+          rateLimit,
           RpcGuards.layerHideDefects,
           setup.bearerToken,
           setup.serialization

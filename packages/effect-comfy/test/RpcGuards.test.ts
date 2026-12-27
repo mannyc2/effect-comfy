@@ -6,7 +6,8 @@ import { ComfyConnection, RpcGuards } from "../src/index.ts"
 import { MultiHost } from "../src/host/index.ts"
 import { authorization, Env, guardedClient, token as userToken } from "./ComfyRpcEnv.ts"
 import { defectOf } from "./defects.ts"
-import { adminToken, bearer } from "./hosts.ts"
+import { adminToken, bearer, openHost, openPoolHost } from "./hosts.ts"
+import { openPool, Platform } from "./pools.ts"
 
 layer(Env, { buildPerTest: true })("RpcGuards", (it) => {
   it.effect("the in-process client runs the bearer token check", () =>
@@ -154,6 +155,30 @@ layer(Layer.merge(BoomHandlers, RpcGuards.layerHideDefects))("RpcGuards.HideDefe
   )
 })
 
+const assertUnlimited = <A, E, R>(host: Effect.Effect<A, E, R>) =>
+  Effect.map(defectOf(host), (defect) => {
+    assert.deepStrictEqual(
+      defect,
+      new ComfyConnection.InvalidOption({
+        option: "rateLimit",
+        value: "undefined",
+        expected: "set, since a RateLimit provided around a host does not limit it"
+      })
+    )
+  })
+
+// Until 0.0.13 this was how to limit a host, and it would now have no limit.
+layer(Layer.mergeAll(Env, Platform, RpcGuards.layerRateLimit({ limit: 1, window: "1 minute" })))(
+  "Inside a RateLimit, which would not limit it,",
+  (it) => {
+    it.effect("a host of one ComfyUI doesn't start", () => assertUnlimited(openHost()))
+    // The fakes of its pool do, whose own host has no limit.
+    it.effect("a host of several doesn't start", () =>
+      Effect.flatMap(openPool([{}]), (pool) => assertUnlimited(openPoolHost(pool)))
+    )
+  }
+)
+
 layer(Layer.empty)("RpcGuards.layerRateLimit", (it) => {
   it.effect.each([
     ["limit", { limit: 0, window: "1 minute" }],
@@ -170,22 +195,39 @@ layer(Layer.empty)("RpcGuards.layerRateLimit", (it) => {
       }).pipe(Effect.scoped)
   )
 
+  class Pings extends RpcGroup.make(Rpc.make("Ping")).middleware(RpcGuards.RateLimit) {}
+
+  // Two limits of one program, whose layers share what they can.
+  const openTwo = Effect.fnUntraced(function* (limits: readonly [first: number, second: number]) {
+    const memoMap = yield* Layer.makeMemoMap
+    const scope = yield* Effect.scope
+    const open = (limit: number) =>
+      Layer.merge(
+        Pings.toLayer({ Ping: () => Effect.void }),
+        RpcGuards.layerRateLimit({ limit, window: "1 minute" })
+      ).pipe(
+        (layers) => Layer.buildWithMemoMap(layers, memoMap, scope),
+        Effect.flatMap((context) => RpcTest.makeClient(Pings, { flatten: true }).pipe(Effect.provide(context)))
+      )
+    return [yield* open(limits[0]), yield* open(limits[1])] as const
+  })
+
   it.effect("counts in the store that the program gives it, as several hosts of one limit do", () =>
     Effect.gen(function* () {
       const store = yield* Layer.build(RateLimiter.layerStoreMemory)
-      class Pings extends RpcGroup.make(Rpc.make("Ping")).middleware(RpcGuards.RateLimit) {}
-      const openPing = Effect.gen(function* () {
-        const context = yield* Layer.build(
-          Layer.merge(
-            Pings.toLayer({ Ping: () => Effect.void }),
-            RpcGuards.layerRateLimit({ limit: 1, window: "1 minute" }).pipe(Layer.provide(Layer.succeedContext(store)))
-          )
-        )
-        return yield* RpcTest.makeClient(Pings, { flatten: true }).pipe(Effect.provide(context))
-      })
-      const [first, second] = [yield* openPing, yield* openPing]
+      const [first, second] = yield* openTwo([1, 1]).pipe(Effect.provide(store))
       yield* first("Ping", undefined)
       assert.instanceOf(yield* Effect.flip(second("Ping", undefined)), RpcGuards.RateLimited)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("counts apart from another limit without one", () =>
+    Effect.gen(function* () {
+      const [loose, tight] = yield* openTwo([600, 1])
+      yield* loose("Ping", undefined)
+      yield* tight("Ping", undefined)
+      yield* loose("Ping", undefined)
+      assert.instanceOf(yield* Effect.flip(tight("Ping", undefined)), RpcGuards.RateLimited)
     }).pipe(Effect.scoped)
   )
 })

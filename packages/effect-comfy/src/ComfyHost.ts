@@ -3,8 +3,8 @@
  * and live preview routes so other processes (a frontend, a remote CLI,
  * `ComfyClient.layerRemote`) can call ComfyUI through this one.
  *
- * Every RPC call needs `authorization: Bearer <token>`, optional
- * `RpcGuards.RateLimit` is enforced when provided in context, and a defect
+ * Every RPC call needs `authorization: Bearer <token>` and is counted by the
+ * host's `rateLimit`, if it has one, and a defect
  * reaches the caller as "Internal error" (see `RpcGuards`) and fails only the
  * call it happened in. An `ErrorStatus` reaches the caller without ComfyUI's
  * `body`, which can name ComfyUI's address, and validation `nodeErrors` reach
@@ -161,6 +161,21 @@ export interface Options {
    * @since 0.0.12
    */
   readonly adminToken?: Redacted.Redacted | undefined
+  /**
+   * How many of the RPC calls that `ComfyClient` makes the host lets through, of
+   * whom and in what time. Left out, there is no limit. Pictures, previews and
+   * a `MultiHost`'s cluster calls are not counted.
+   *
+   * It counts in memory, or in the `RateLimiterStore` (`effect/persistence`)
+   * provided around the host, which several hosts can share.
+   *
+   * The layer dies with `InvalidOption` when this is left out and a
+   * `RpcGuards.RateLimit` is provided around the host: that one limits only
+   * procedures of your own.
+   *
+   * @since 0.0.13
+   */
+  readonly rateLimit?: RpcGuards.RateLimitOptions | undefined
   /** Where the WebSocket is served. Defaults to `/rpc`. */
   readonly path?: HttpRouter.PathInput | undefined
   /**
@@ -274,11 +289,9 @@ export interface Options {
  * `/previews` HTTP routes, and optional `/healthz` + `/readyz` and session
  * routes to the `HttpRouter`.
  *
- * Reads optional `RpcGuards.RateLimit` from context via `Effect.serviceOption`
- * (defaulting to no rate limiting when omitted). Dies with
- * `ComfyConnection.InvalidOption` when `allowedOrigins`, `cookieName` or
- * `maxBodySize` is invalid, and with `IllegalArgumentError` when `token` or
- * `adminToken` is.
+ * Dies with `ComfyConnection.InvalidOption` when `rateLimit`,
+ * `allowedOrigins`, `cookieName` or `maxBodySize` is invalid, and with
+ * `IllegalArgumentError` when `token` or `adminToken` is.
  *
  * @since 0.0.0
  * @category layers
@@ -300,7 +313,7 @@ export const layer = (
             ComfyHandlers.layer.pipe(Layer.provide(setup.handlerSafety)),
             layerOneComfyUI,
             IfRunning.layer,
-            setup.rateLimit,
+            yield* HostCommon.rateLimitLayer(options.rateLimit),
             RpcGuards.layerHideDefects,
             setup.bearerToken,
             setup.serialization

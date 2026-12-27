@@ -6,6 +6,7 @@ import {
   Array,
   ByteSize,
   Cause,
+  Context,
   Duration,
   Effect,
   Formatter,
@@ -42,6 +43,7 @@ import { type Rpc, type RpcGroup, RpcSchema, RpcSerialization, RpcServer } from 
 import * as ComfyConnection from "../ComfyConnection.ts"
 import { ComfyRequestError } from "../ComfyError.ts"
 import { FolderType, ImageChannel, PromptId } from "../ComfySchema.ts"
+import * as CheckOption from "./checkOption.ts"
 import type { ImageRequest } from "./files.ts"
 import { now } from "./monotonic.ts"
 import * as ComfyHttp from "./http.ts"
@@ -632,8 +634,8 @@ export interface HostTransportOptions {
 
 /**
  * Resolves the shared verifiers, origin allowlist, cookie/token auth guards,
- * transport protocol, RPC serialization, optional `RpcGuards.RateLimit` layer,
- * and optional browser cookie session routes for `ComfyHost` and `MultiHost`.
+ * transport protocol, RPC serialization, and optional browser cookie session
+ * routes for `ComfyHost` and `MultiHost`.
  *
  * `adminToken` is a second credential: accepted wherever the user token is, it
  * alone makes the calls that are the admin's (`tokenGuard`), and `POST
@@ -645,11 +647,6 @@ export const prepareHostSetup = Effect.fnUntraced(function* (options: HostTransp
   const allowedOrigins = yield* normalizeAllowedOrigins(options.allowedOrigins)
   const cookieName = yield* validateCookieName(options.cookieName ?? defaultCookieName)
   const maxBodySize = yield* resolveMaxBodySize(options.maxBodySize)
-  const existingRateLimit = yield* Effect.serviceOption(RpcGuards.RateLimit)
-  const rateLimit: Layer.Layer<RpcGuards.RateLimit> = Option.match(existingRateLimit, {
-    onNone: () => RpcGuards.layerRateLimitDisabled,
-    onSome: (service) => Layer.succeed(RpcGuards.RateLimit, service)
-  })
   const cookieAuth = options.cookieAuth === true
   const protocol = options.protocol ?? "websocket"
   const serialization = options.serialization ?? defaultSerialization(protocol)
@@ -706,10 +703,29 @@ export const prepareHostSetup = Effect.fnUntraced(function* (options: HostTransp
     ),
     respondImage: makeRespondImage(yield* Digest.Digest),
     handlerSafety: handlerSafetyLayers(protocol),
-    rateLimit,
     sessionLayer,
     rpc
   }
+})
+
+/**
+ * The limit on a host's calls, one for all its routes. Until 0.0.13 a host took
+ * the `RateLimit` provided around it, and would now serve without a limit if it
+ * passed over one in silence.
+ */
+export const rateLimitLayer = Effect.fnUntraced(function* (options: RpcGuards.RateLimitOptions | undefined) {
+  if (options !== undefined) {
+    return Layer.succeedContext(yield* Layer.build(RpcGuards.layerRateLimit(options)))
+  }
+  const none = yield* Layer.build(RpcGuards.layerRateLimitDisabled)
+  const around = yield* Effect.serviceOption(RpcGuards.RateLimit)
+  return Option.exists(around, (limit) => limit !== Context.get(none, RpcGuards.RateLimit))
+    ? yield* CheckOption.invalid(
+        "rateLimit",
+        options,
+        "set, since a RateLimit provided around a host does not limit it"
+      )
+    : Layer.succeedContext(none)
 })
 
 /** Point-in-time aggregate readiness counts emitted by `/healthz` and `/readyz`. */
