@@ -1,10 +1,12 @@
 import { assert, layer } from "@effect/vitest"
-import { Cause, Effect, Exit, Formatter, Layer, Redacted } from "effect"
+import { Array, Cause, Context, Effect, Exit, Formatter, Layer, Redacted, Result } from "effect"
 import { RateLimiter } from "effect/persistence"
 import { Rpc, RpcGroup, RpcTest } from "effect/rpc"
 import { ComfyConnection, RpcGuards } from "../src/index.ts"
-import { authorization, Env, guardedClient } from "./ComfyRpcEnv.ts"
+import { MultiHost } from "../src/host/index.ts"
+import { authorization, Env, guardedClient, token as userToken } from "./ComfyRpcEnv.ts"
 import { defectOf } from "./defects.ts"
+import { adminToken, bearer } from "./hosts.ts"
 
 layer(Env, { buildPerTest: true })("RpcGuards", (it) => {
   it.effect("the in-process client runs the bearer token check", () =>
@@ -40,6 +42,56 @@ layer(Layer.empty)("RpcGuards.layerBearerToken", (it) => {
         Exit.isSuccess(yield* Effect.exit(Layer.build(RpcGuards.layerBearerToken(Redacted.make("s3cret")))))
       )
     }).pipe(Effect.scoped)
+  )
+})
+
+// A call that says users may make it, and one that says nothing.
+class DoorRpcs extends RpcGroup.make(
+  Rpc.make("ForUsers").annotate(RpcGuards.Access, "user"),
+  Rpc.make("Unsaid")
+).middleware(RpcGuards.BearerToken) {}
+const DoorHandlers = DoorRpcs.toLayer({ ForUsers: () => Effect.void, Unsaid: () => Effect.void })
+
+layer(DoorHandlers)("A call's Access", (it) => {
+  it.effect.each<
+    readonly [
+      name: string,
+      options: Parameters<typeof RpcGuards.layerBearerToken>[1],
+      user: string | undefined,
+      admin: string | undefined
+    ]
+  >([
+    ["keeps one that says nothing for the admin", { adminToken }, "missing or wrong admin bearer token", undefined],
+    ["keeps none back when there is one token", undefined, undefined, "missing or wrong bearer token"]
+  ])("%s", ([, options, user, admin]) =>
+    Effect.gen(function* () {
+      const guard = yield* Layer.build(RpcGuards.layerBearerToken(userToken, options))
+      const doors = yield* Effect.provide(RpcTest.makeClient(DoorRpcs, { flatten: true }), guard)
+      const refusal = (tag: "ForUsers" | "Unsaid", sent: Redacted.Redacted) =>
+        Effect.map(Effect.result(doors(tag, undefined, { headers: bearer(sent) })), (result) =>
+          Result.isFailure(result) ? result.failure.message : undefined
+        )
+      assert.isUndefined(yield* refusal("ForUsers", userToken))
+      assert.strictEqual(yield* refusal("Unsaid", userToken), user)
+      assert.strictEqual(yield* refusal("Unsaid", adminToken), admin)
+      assert.strictEqual(yield* refusal("ForUsers", adminToken), admin)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("is the admin's for the log and for what changes a pool, and for nothing else a host serves", () =>
+    Effect.sync(() => {
+      const served = MultiHost.MultiHostClusterRpcs.requests.values()
+      assert.deepStrictEqual(
+        Array.map(
+          Array.filter(
+            Array.fromIterable(served),
+            ({ annotations }) => Context.get(annotations, RpcGuards.Access) === "admin"
+          ),
+          ({ _tag }) => _tag
+        ),
+        ["SubscribeLogs", "DrainBackend", "UndrainBackend", "ResetCircuit"]
+      )
+    })
   )
 })
 

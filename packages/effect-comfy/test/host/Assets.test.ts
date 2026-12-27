@@ -23,7 +23,7 @@ const ofTwo = (fake: FakeComfy.Options) => Effect.flatMap(openPool([{ fake }, { 
 const clients = {
   "a WebSocket": (fake: FakeComfy.Options) => ofOne(fake),
   HTTP: (fake: FakeComfy.Options) => ofOne(fake, { protocol: "http" }),
-  "a host of several": (fake: FakeComfy.Options) => Effect.flatMap(ofTwo(fake), ({ poolClient }) => poolClient()),
+  "a host of several": (fake: FakeComfy.Options) => Effect.flatMap(ofTwo(fake), ({ client }) => client()),
   "the address of one of several": (fake: FakeComfy.Options) =>
     Effect.flatMap(ofTwo(fake), ({ client }) => client({ token }, rpcOf(gpu1)))
 }

@@ -16,7 +16,7 @@ import { NodeHttpServer, NodeRuntime, NodeSocket } from "@effect/platform-node"
 import { Config, Console, Effect, Layer, type Redacted } from "effect"
 import { FetchHttpClient, HttpRouter, HttpServer } from "effect/http"
 import { ComfyClient } from "effect-comfy"
-import { ClusterClient, HostObservability, MultiHost } from "effect-comfy/host"
+import { ClusterControl, HostObservability, MultiHost } from "effect-comfy/host"
 import { ComfyBackends, ComfyRouter, PoolRouting, type PoolSchema } from "effect-comfy/pool"
 import type { ApiWorkflow } from "effect-comfy/workflow"
 
@@ -46,22 +46,22 @@ export const multiHostRoutes = (
 }
 
 /**
- * Queries cluster telemetry via `ClusterControl` and queues a workflow via
- * `ClusterClient` (handling typed host errors with `Effect.catchTag`).
+ * Queues a workflow as on a single ComfyUI, and asks `ClusterControl` which GPUs
+ * there are and which one took it.
  */
 export const inspectAndQueue = (workflow: ApiWorkflow.ApiWorkflow) =>
   Effect.gen(function* () {
-    const control = yield* ClusterClient.ClusterControl
-    const cluster = yield* ClusterClient.ClusterClient
+    const control = yield* ClusterControl.ClusterControl
+    const client = yield* ComfyClient.ComfyClient
     const backends = yield* control("ListBackends")
-    const queued = yield* cluster("QueuePrompt", { workflow })
+    const queued = yield* client("QueuePrompt", { workflow })
     const location = yield* control("LocatePrompt", { promptId: queued.promptId })
     return { backends, queued, location }
   })
 
 /**
- * Same workflow through the location-transparent `ComfyClient` adapter with
- * explicit backend targeting (`PoolRouting.withBackend`).
+ * Asks one GPU by its name (`PoolRouting.withBackend`), as this call is about one
+ * machine.
  */
 export const statsOnBackend = (backendId: PoolSchema.BackendId) =>
   Effect.flatMap(ComfyClient.ComfyClient, (client) => client("GetSystemStats").pipe(PoolRouting.withBackend(backendId)))

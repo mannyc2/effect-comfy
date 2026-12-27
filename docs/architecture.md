@@ -509,16 +509,16 @@ and opt-in `healthEndpoints` on `ComfyHost`):
     the wait.
 - **`effect-comfy/host`** (thin HTTP/WS gateway & cluster control plane over `effect-comfy/pool`):
   - `MultiHostRpcs` wraps `ComfyPool.PooledRpcs` inside `RpcGuards.RateLimit`, `RpcGuards.BearerToken`, and
-    `RpcGuards.HideDefects`, except `SubscribeLogs`, which `HostGuards.AdminBearerToken` guards in place of
-    `BearerToken` (the host's token unless `adminToken` is set, or `cluster.adminToken`, where it was before
-    0.0.12). `MultiHost.layer` mounts `/rpc` (merged with `ClusterRpcs.HostAllClusterRpcs`),
-    pooled `/images/:filename`, `/previews/:promptId`, `/healthz` + `/readyz`, optional `sessionPath`, and
-    pinned `/backends/:backend/{rpc,images/:filename}` routes, sharing transport assembly with `ComfyHost` via
-    `internal/host.ts`.
-  - `ClusterClient.layerRemote` / `layerRemoteHttp` expose the full typed error union for `Effect.catchTag`,
-    `ClusterClient.layerComfyClient` / `layerComfyClientHttp` translate pool and guard errors at the
-    `ComfyClient` boundary for location-transparent callers, and `ClusterClient.layerControl` /
-    `layerControlRemote` / `layerControlRemoteHttp` expose `ClusterControl`.
+    `RpcGuards.HideDefects`. On a host with an `adminToken`, `BearerToken` lets the user token make the calls
+    whose `RpcGuards.Access` is `"user"` and keeps the rest for the admin token: `SubscribeLogs`,
+    `DrainBackend`, `UndrainBackend`, `ResetCircuit`, and any call that does not say. `MultiHost.layer` mounts
+    `/rpc` (merged with `ClusterRpcs.HostAllClusterRpcs`), pooled `/images/:filename`, `/previews/:promptId`,
+    `/healthz` + `/readyz`, optional `sessionPath`, and pinned `/backends/:backend/{rpc,images/:filename}`
+    routes, sharing transport assembly with `ComfyHost` via `internal/host.ts`.
+  - `ComfyClient.layerRemote` / `layerRemoteHttp` call it as they call a `ComfyHost`, and give a pool's errors
+    as a `ComfyRequestError` with a status. `ComfyPool.layerRemote` / `layerRemoteHttp` provide `PoolClient`,
+    which keeps them typed for `Effect.catchTag`. `ClusterControl.layer` / `layerRemote` / `layerRemoteHttp`
+    watch and manage the pool.
   - `HostObservability` wires `PoolHooks` to Effect `Metric` (`layerMetrics`, whose `comfy_host_routes_total` counts
     each routed call once, on the backend that took it, so after a failover too), syncs per-backend gauges
     (`layerBackendMetrics`), and exposes Prometheus `GET /metrics` (`layerPrometheus`).
@@ -547,14 +547,14 @@ The contract decides the operations; the client keeps its plain service API.
     included, so such clients stack, and one such layer can go in front of two servers' clients: the
     handlers hold the client underneath, and memoized they would answer for the second client with
     the first one's server. A `ComfyHost` builds its own handlers and does not take replaced ones.
-  - `ComfyClient.layerRemote`: `RpcClient.make` over a WebSocket to a `ComfyHost`, mapping what
-    only a host fails with into `ComfyRequestError`: a refused token is an `ErrorStatus` 401 and
-    a host that cannot be reached `ComfyUnreachable`. A protocol defect stays a defect. The host
-    refuses the upgrade itself with 401, which no `WebSocket` reports, so with an `HttpClient`
-    provided the client asks the host once over HTTP after the socket fails to open; without one, a
-    refused token reads as `ComfyUnreachable`. The client gives a host up that has said nothing for 30 s,
-    where Effect's allows 5: the answer to a ping waits behind the message before it, so that is also how
-    long a large answer, such as all node classes, may take over a slow network.
+  - `ComfyClient.layerRemote`: `RpcClient.make` over a WebSocket to a `ComfyHost` or a `MultiHost`,
+    mapping what only a host fails with into `ComfyRequestError`: a refused token is an `ErrorStatus`
+    401, a host that cannot be reached `ComfyUnreachable`, and a pool's own errors have a status each. A
+    protocol defect stays a defect. The host refuses the upgrade itself with 401, which no `WebSocket`
+    reports, so with an `HttpClient` provided the client asks the host once over HTTP after the socket
+    fails to open; without one, a refused token reads as `ComfyUnreachable`. The client gives a host up that
+    has said nothing for 30 s, where Effect's allows 5: the answer to a ping waits behind the message before
+    it, so that is also how long a large answer, such as all node classes, may take over a slow network.
 - `ComfyHost`: `RpcServer.layerHttp` at `/rpc` over WebSocket, serving `HostRpcs` (the contract
   behind `RpcGuards.BearerToken` and `RpcGuards.HideDefects`). A `Run` whose caller's connection
   drops keeps its prompt when the caller can find it again (above).

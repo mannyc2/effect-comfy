@@ -1,19 +1,19 @@
 /**
  * `comfy backends`: cluster observability and admin control-plane subcommands
- * derived from `ClusterRpcs.HostClusterRpcs` and
- * `ClusterRpcs.HostClusterAdminRpcs` via `RpcCli`.
+ * derived from `ClusterRpcs.ClusterRpcs` and `ClusterRpcs.ClusterAdminRpcs` via
+ * `RpcCli`.
  */
 import { type Config, Context, Effect, Layer, Option, type Schema } from "effect"
 import { type CliError, Command } from "effect/cli"
 import type { RpcGroup } from "effect/rpc"
 import type { Socket } from "effect/socket"
 import { RpcCli } from "effect-comfy/cli"
-import { ClusterClient, ClusterRpcs } from "effect-comfy/host"
+import { ClusterControl, ClusterRpcs } from "effect-comfy/host"
 import { clientToken, type MissingHostUrl, requiredHostUrl } from "../internal/config.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
 
-type ReadTag = RpcGroup.Rpcs<typeof ClusterRpcs.HostClusterRpcs>["_tag"]
-type AdminTag = RpcGroup.Rpcs<typeof ClusterRpcs.HostClusterAdminRpcs>["_tag"]
+type ReadTag = RpcGroup.Rpcs<typeof ClusterRpcs.ClusterRpcs>["_tag"]
+type AdminTag = RpcGroup.Rpcs<typeof ClusterRpcs.ClusterAdminRpcs>["_tag"]
 
 const readCommands = [
   "ListBackends",
@@ -33,9 +33,9 @@ const buildControl = (preferAdmin: boolean) =>
     const host = yield* requiredHostUrl("comfy backends")
     const chosen = yield* clientToken({ preferAdmin })
     const context = yield* Layer.build(
-      ClusterClient.layerControlRemote({ url: host.href, token: Option.getOrUndefined(chosen) })
+      ClusterControl.layerRemote({ url: host.href, token: Option.getOrUndefined(chosen) })
     )
-    return Context.get(context, ClusterClient.ClusterControl)
+    return Context.get(context, ClusterControl.ClusterControl)
   })
 
 /**

@@ -1,7 +1,7 @@
 /** What a client says when it is called after the layer that made it closed. */
 import { assert, describe, layer } from "@effect/vitest"
 import { Cause, Context, Effect, Layer, Schema, Stream } from "effect"
-import { ClusterClient } from "../src/host/index.ts"
+import { ClusterControl } from "../src/host/index.ts"
 import { ComfyClient } from "../src/index.ts"
 import { ComfyBackends, ComfyPool } from "../src/pool/index.ts"
 import { FakeComfyNode } from "./FakeComfyNode.ts"
@@ -9,7 +9,7 @@ import { FakeComfyNode } from "./FakeComfyNode.ts"
 const nobody = { url: "http://127.0.0.1:9/rpc" }
 const nobodysSocket = { url: "ws://127.0.0.1:9/rpc" }
 const pool = Layer.provide(
-  Layer.merge(ComfyPool.layerClient(), ClusterClient.layerControl),
+  Layer.merge(ComfyPool.layerClient(), ClusterControl.layer),
   ComfyBackends.layerFromConnection()
 )
 
@@ -42,10 +42,18 @@ const comfy = <R>(clients: Layer.Layer<ComfyClient.ComfyClient, never, R>) =>
     (client) => client("QueueStatus")
   )
 
-const control = <Has, R>(clients: Layer.Layer<Has | ClusterClient.ClusterControl, never, R>) =>
+const poolClient = <Has, R>(clients: Layer.Layer<Has | ComfyPool.PoolClient, never, R>) =>
   afterClosing(
     clients,
-    ClusterClient.ClusterControl,
+    ComfyPool.PoolClient,
+    (client) => client("GetQueue"),
+    (client) => client("QueueStatus")
+  )
+
+const control = <Has, R>(clients: Layer.Layer<Has | ClusterControl.ClusterControl, never, R>) =>
+  afterClosing(
+    clients,
+    ClusterControl.ClusterControl,
     (client) => client("ListBackends"),
     (client) => client("WatchBackends")
   )
@@ -58,20 +66,12 @@ layer(FakeComfyNode)((it) => {
       ["one in this process", comfy(ComfyClient.layerFromConnection)],
       ["one of a host over WebSocket", comfy(ComfyClient.layerRemote(nobodysSocket))],
       ["one of a host over HTTP", comfy(ComfyClient.layerRemoteHttp(nobody))],
-      ["one of a pool's host over WebSocket", comfy(ClusterClient.layerComfyClient(nobodysSocket))],
-      ["one of a pool's host over HTTP", comfy(ClusterClient.layerComfyClientHttp(nobody))],
-      [
-        "a pool's",
-        afterClosing(
-          pool,
-          ComfyPool.PoolClient,
-          (client) => client("GetQueue"),
-          (client) => client("QueueStatus")
-        )
-      ],
+      ["a pool's", poolClient(pool)],
+      ["a pool's, of its host over WebSocket", poolClient(ComfyPool.layerRemote(nobodysSocket))],
+      ["a pool's, of its host over HTTP", poolClient(ComfyPool.layerRemoteHttp(nobody))],
       ["the control of a pool", control(pool)],
-      ["the control of a pool's host over WebSocket", control(ClusterClient.layerControlRemote(nobodysSocket))],
-      ["the control of a pool's host over HTTP", control(ClusterClient.layerControlRemoteHttp(nobody))]
+      ["the control of a pool's host over WebSocket", control(ClusterControl.layerRemote(nobodysSocket))],
+      ["the control of a pool's host over HTTP", control(ClusterControl.layerRemoteHttp(nobody))]
     ])("%s", ([_client, ends]) =>
       Effect.map(ends, (all) => assert.deepStrictEqual(all, ["ClientClosed", "ClientClosed"]))
     )

@@ -99,7 +99,7 @@ const program = Effect.gen(function* () {
 
   // What the CLI and its MCP server have a command and a tool for.
   const client = placeOf({ entry: "client", name: "ComfyClient" }, "ComfyClient")
-  const cluster = placeOf({ entry: "host", name: "ClusterClient" }, "ClusterControl")
+  const cluster = placeOf({ entry: "host", name: "ClusterControl" }, "ClusterControl")
   const [called, ran] = yield* Fiber.join(running)
   const answered = new Map(Array.map(called, (each) => [each.call.procedure, each] as const))
   const calls = new Map(

@@ -37,11 +37,21 @@ export const unreachable = (): ComfyRequestError => new ComfyRequestError({ reas
 
 /**
  * ComfyUI answered with `status`; `message` says what that means for the
- * call, and `body` is what ComfyUI said, when it said anything.
+ * call, `body` is what ComfyUI said, when it said anything, and `retryAfterMs`
+ * how long a host asks the caller to wait.
  */
-export const errorStatus = (status: number, message: string, body?: string): ComfyRequestError =>
+export const errorStatus = (
+  status: number,
+  message: string,
+  { body = "", retryAfterMs }: { readonly body?: string | undefined; readonly retryAfterMs?: number | undefined } = {}
+): ComfyRequestError =>
   new ComfyRequestError({
-    reason: new ErrorStatus(body === undefined || body === "" ? { status, message } : { status, message, body })
+    reason: new ErrorStatus({
+      status,
+      message,
+      ...(body === "" ? {} : { body }),
+      ...(retryAfterMs === undefined ? {} : { retryAfterMs })
+    })
   })
 
 /**
@@ -73,7 +83,9 @@ export const failedAnswer = Effect.fnUntraced(function* (response: HttpClientRes
   const text = Option.getOrElse(yield* Effect.option(response.text), () => "")
   return {
     text,
-    error: errorStatus(response.status, `ComfyUI answered with status ${response.status}`, yield* keptText(text))
+    error: errorStatus(response.status, `ComfyUI answered with status ${response.status}`, {
+      body: yield* keptText(text)
+    })
   }
 })
 

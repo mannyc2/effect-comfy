@@ -108,7 +108,7 @@ $ COMFY_HOST_URL=ws://127.0.0.1:8200/rpc comfy run poster.json --out . | tail -n
 
 You don't have to write a program for this. `comfy serve` is a pool that runs on its own, and others call it as if it were one ComfyUI. Do that when several programs use the same servers: then one place knows where every prompt is. It keeps that on disk, so it knows it after a restart too. `--prompt-directory` says where.
 
-`COMFY_HOST_URL` sends every `comfy` command there. In a program of yours, `ClusterClient.layerComfyClient` takes the place of the pool. It wants the same address as `url` and the `token`, and `paint` stays as it is.
+`COMFY_HOST_URL` sends every `comfy` command there. In a program of yours, `ComfyClient.layerRemote` takes the place of the pool. It wants the same address as `url` and the `token`, and `paint` stays as it is.
 
 `--routing consistent-hash` keeps models on their servers. Tags go into a file for `--config`. To update a server, take it out with `comfy backends drain-backend --backend-id gpu-1 --yes`, and put it back with `undrain-backend`.
 

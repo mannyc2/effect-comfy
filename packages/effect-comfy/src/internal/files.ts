@@ -306,7 +306,7 @@ export const layer: Layer.Layer<Files, never, ComfyHttp> = Layer.effect(
               errorStatus(
                 404,
                 `ComfyUI's template gallery has no workflow named "${name}"${module === undefined ? "" : ` from ${module}`}`,
-                error.body
+                { body: error.body }
               )
           })
         )

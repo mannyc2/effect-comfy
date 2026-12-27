@@ -428,8 +428,8 @@ yield * comfy("QueuePrompt", { workflow })
 ```
 
 `ComfyClient.layerRemote({ url, token })` (WebSocket) and `ComfyClient.layerRemoteHttp({ url, token })`
-(HTTP) give the same client against a `ComfyHost` (`comfy serve`), with the same error types, so the
-code above does not change when ComfyUI moves behind a host. A host that cannot be reached is
+(HTTP) give the same client against a `ComfyHost` or a `MultiHost` (`comfy serve`), with the same error
+types, so the code above does not change when ComfyUI moves behind a host. A host that cannot be reached is
 `ComfyUnreachable`, as is one that says nothing over the WebSocket for 30 seconds, or needs longer
 to send one answer over a slow network, and a refused token an `ErrorStatus` 401 (over the WebSocket, when an
 `HttpClient` is provided too: the host refuses the upgrade, which a WebSocket does not report, so
@@ -890,7 +890,7 @@ What is not in the picture:
 | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `effect-comfy`          | The client: `ComfyClient`, `ComfyConnection`, `ComfyRpcs`, `ComfyError`, `ComfyHost`, `ComfyUploads`, `SavedWorkflow`, `RunSse`, `ComfyLifecycle`, ...                                                                           |
 | `effect-comfy/pool`     | In-process multi-backend pooling: `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PromptDirectory`, `PoolRouting`, `PoolAffinity`, `PoolLifecycle`                                                                                 |
-| `effect-comfy/host`     | Multi-backend fleet host & control plane: `MultiHost`, `ClusterClient`, `ClusterRpcs`, `HostObservability`                                                                                                                       |
+| `effect-comfy/host`     | Multi-backend fleet host & control plane: `MultiHost`, `ClusterControl`, `ClusterRpcs`, `HostObservability`                                                                                                                      |
 | `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `NodeSuggestions`, `PngMetadata`, `PromptElement`, `Recipe`, `Template`, `Workflow`                                                          |
 | `effect-comfy/draw`     | A workflow as a picture: `WorkflowView`, `WorkflowImage`, `WorkflowGeometry`, `Layout`, `Look`, `Theme`, `Frame`, `Card`, `Backdrop` and `Fonts`, with the packages named under [Drawing a workflow](#drawing-a-workflow)        |
 | `effect-comfy/graph`    | `Graph` (the typed builder), `NodeCodegen` (what `comfy codegen` writes), `ModelCodegen` (what `comfy models` writes), `SavedWorkflowCodegen` (the types of your saved workflows) and `GraphCodegen` (what `comfy to-ts` writes) |

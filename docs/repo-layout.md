@@ -115,7 +115,7 @@ packages/
       comfyui/            a link to the add-on in comfyui/, which the build copies into dist/ for ./local
       draw/index.ts       "effect-comfy/draw": WorkflowView, WorkflowImage, WorkflowGeometry, Layout, Look, Theme, Frame, Card, Backdrop and Fonts
       pool/index.ts       "effect-comfy/pool": in-process ComfyBackends, ComfyPool, ComfyRouter, PromptDirectory, PoolRouting, PoolAffinity, PoolLifecycle
-      host/index.ts       "effect-comfy/host": multi-backend MultiHost, ClusterRpcs, ClusterClient, HostObservability
+      host/index.ts       "effect-comfy/host": multi-backend MultiHost, ClusterRpcs, ClusterControl, HostObservability
       records/index.ts    "effect-comfy/records": RunRecord, RunRecorder, RunRecords, RunDiff and RunTimeline
       cli/index.ts        "effect-comfy/cli": RpcCli
       mcp/index.ts        "effect-comfy/mcp": RpcMcp and TemplateTools
@@ -243,7 +243,7 @@ anything. The library now has twelve entry points, chosen by what each one needs
 | `effect-comfy/local`    | `LocalComfy`, `LocalError`                                                                                                                                                                                                                                                                  | the client; `ChildProcessSpawner`, `FileSystem` and `Path`; Docker or a folder with ComfyUI |
 | `effect-comfy/draw`     | `Backdrop`, `Card`, `Fonts`, `Frame`, `Layout`, `Look`, `Theme`, `WorkflowGeometry`, `WorkflowImage`, `WorkflowView`                                                                                                                                                                        | `workflow`; effect-diagram and resvg, optional peers                                        |
 | `effect-comfy/pool`     | `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PoolAffinity`, `PoolError`, `PoolHooks`, `PoolLifecycle`, `PoolRouting`, `PoolSchema`, `PromptDirectory`                                                                                                                                      | the client, `workflow`                                                                      |
-| `effect-comfy/host`     | `ClusterClient`, `ClusterRpcs`, `HostGuards`, `HostObservability`, `HostSchema`, `MultiHost`                                                                                                                                                                                                | the client, `pool`, `workflow`                                                              |
+| `effect-comfy/host`     | `ClusterControl`, `ClusterRpcs`, `HostObservability`, `HostSchema`, `MultiHost`                                                                                                                                                                                                             | the client, `pool`, `workflow`                                                              |
 | `effect-comfy/records`  | `RunRecord`, `RunRecorder`, `RunRecords`, `RunDiff`, `RunTimeline`                                                                                                                                                                                                                          | the client, `workflow`; a `FileSystem`                                                      |
 | `effect-comfy/cli`      | `RpcCli`                                                                                                                                                                                                                                                                                    | `effect/cli`, any `RpcGroup`                                                                |
 | `effect-comfy/mcp`      | `RpcMcp`, `TemplateTools`                                                                                                                                                                                                                                                                   | `effect/ai`; the client for `TemplateTools`                                                 |
@@ -448,15 +448,16 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   it removes `apps/cli/` too (its commands, `run` and `printError` all use it). Delete
   `packages/effect-comfy/src/cli/`, its test, `examples/src/09-your-own-cli.ts` and its test, and
   the `./cli` entry in `exports`.
-- **Multi-backend hosting (`effect-comfy/host`: `ClusterClient`, `ClusterRpcs`, `HostGuards`, `HostObservability`, `HostSchema`, `MultiHost`).**
+- **Multi-backend hosting (`effect-comfy/host`: `ClusterControl`, `ClusterRpcs`, `HostObservability`, `HostSchema`, `MultiHost`).**
   Delete `packages/effect-comfy/src/host/` and `packages/effect-comfy/test/host/`,
   `examples/src/11-multi-backend-host.ts` and its test, plus `apps/cli/src/commands/backends.ts`,
   `apps/cli/src/internal/hostConfig.ts`, `apps/cli/test/serveBackends.test.ts` and
   `apps/cli/test/ServePromptDirectory.test.ts`, with what `whichServer.test.ts` asks of `comfy backends`,
-  then drop the `./host` entry from `packages/effect-comfy/package.json`, the `host/**` restriction
+  then drop the `./host` entry from `packages/effect-comfy/package.json`, the host's bundle and `hostParts`
+  from `scripts/check-dist.ts`, the `host/**` restriction
   and override from `.oxlintrc.json`, the example's row in `examples/README.md`, what
   `test/hosts.ts`, `test/pools.ts` and the tests beside them ask of a host of several (the type
-  check names each), and the multi-backend host wiring in `apps/cli/src/Cli.ts`, `apps/cli/src/internal/client.ts` and
+  check names each), and the multi-backend host wiring in `apps/cli/src/Cli.ts` and
   `apps/cli/src/commands/serve.ts`.
   In-process pooling (`effect-comfy/pool`) and single-backend `ComfyHost` stay untouched.
 - **In-process multi-backend pooling (`effect-comfy/pool`: `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PoolAffinity`, `PoolError`, `PoolHooks`, `PoolLifecycle`, `PoolRouting`, `PoolSchema`, `PromptDirectory`).**
@@ -467,8 +468,9 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `packages/effect-comfy/package.json`, the `pool/**` restriction and override from
   `.oxlintrc.json`, the `PoolSchema` line in `scripts/lint/plugin.test.ts`, and the routing-flag /
   backend config parsing in `apps/cli/src/Cli.ts`, `apps/cli/src/commands/serve.ts`, and
-  `apps/cli/src/internal/config.ts`. Root `effect-comfy` imports neither `pool` nor `host`; only
-  its docs mention them (the barrel's overview, notes in `ComfyClient`, `ComfyError`, `ComfyRpcs`,
+  `apps/cli/src/internal/config.ts`. Root `effect-comfy` imports neither `pool` nor `host`, but its remote
+  client reads a pool's errors: drop `PoolErrors` from `ComfyClient` and delete `internal/poolError.ts` and
+  `internal/backendId.ts`. Its docs mention both (the barrel's overview, notes in `ComfyClient`, `ComfyError`, `ComfyRpcs`,
   `ComfySchema`, `ComfyUploads` and `RpcGuards`, and comments in `internal/host.ts`, `internal/operations.ts` and
   `internal/remoteClient.ts`), and those lines go too, with the pool test in
   `test/ComfyPreflight.test.ts`, `ComfyPreflight`'s note on checking through a pool, and the

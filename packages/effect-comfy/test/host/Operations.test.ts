@@ -97,7 +97,7 @@ layer(Platform)("The metrics of a host of several ComfyUIs", (test) => {
             Effect.repeat({ until: holds })
           )
         yield* pool.reach(gpu0, down)
-        yield* (yield* host.typedClient())("GetObjectInfo", {})
+        yield* (yield* host.poolClient())("GetObjectInfo", {})
         yield* PoolRouting.withBackend(pool.pool("GetSystemStats"), gpu1)
         yield* pool.on(gpu1, ({ QueuePrompt }) => QueuePrompt({ workflow: workflow("Busy") }))
         yield* pool.backends.probe(gpu1)

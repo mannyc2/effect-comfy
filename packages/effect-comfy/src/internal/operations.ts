@@ -134,7 +134,7 @@ export const makeProcedures = (services: BackendServices): BackendProcedures => 
       getJson(`/api/models/${ComfyHttp.pathPart(folder)}`, Names).pipe(
         Effect.catchTag("ComfyRequestError", (error) =>
           ComfyHttp.errorByStatus(error, {
-            404: () => ComfyHttp.errorStatus(404, `ComfyUI has no model folder named "${folder}"`, error.body)
+            404: () => ComfyHttp.errorStatus(404, `ComfyUI has no model folder named "${folder}"`, { body: error.body })
           })
         )
       ),
