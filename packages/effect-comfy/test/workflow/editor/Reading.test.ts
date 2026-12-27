@@ -1,7 +1,7 @@
 /** A workflow saved in the editor's format, converted whole, and the template settings it carries. */
 import { assert, describe, it } from "@effect/vitest"
 import { Array, Effect, Option } from "effect"
-import { EditorWorkflow, Template } from "../../../src/workflow/index.ts"
+import { EditorWorkflow, WorkflowProblem } from "../../../src/workflow/index.ts"
 import {
   nestedApi,
   nestedEditor,
@@ -11,6 +11,8 @@ import {
   txt2imgEditor
 } from "../../../src/testing/Samples.ts"
 import { samples } from "./graphs.ts"
+
+const Problem = WorkflowProblem.WorkflowProblem
 
 // The sample says of its last node which pack it is from too, which the library leaves out.
 const txt2imgApi = {
@@ -59,7 +61,7 @@ describe("The template settings in a workflow's extra", () => {
     Effect.gen(function* () {
       const refused = yield* Effect.flip(settingsIn({ "effect-comfy": 1 }))
       assert.deepStrictEqual(
-        Array.map(refused.problems, (problem) => Template.Problem.guards.BadSettings(problem)),
+        Array.map(refused.problems, (problem) => Problem.guards.BadSettings(problem)),
         [true]
       )
     })

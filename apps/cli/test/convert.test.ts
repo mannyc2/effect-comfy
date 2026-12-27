@@ -85,10 +85,10 @@ layer(layerWith({}), { buildPerTest: true })("comfy convert", (it) => {
         return (yield* parsed(EditorWorkflow.ConversionFailed)(err)).problems
       })
       assert.deepStrictEqual(yield* problems(refused(["convert", at("made-up-editor.json"), ...saved], nowhere)), [
-        { _tag: "UnknownNodeClass", nodeId: "1", classType: "MadeUp" }
+        { _tag: "UnknownNodeClass", nodeId: "1", classType: "MadeUp", closest: [] }
       ])
       assert.deepStrictEqual(yield* problems(withoutKSampler(refused(["convert", at("editor.json")]))), [
-        { _tag: "UnknownNodeClass", nodeId: "3", classType: "KSampler" }
+        { _tag: "UnknownNodeClass", nodeId: "3", classType: "KSampler", closest: [] }
       ])
     })
   )
@@ -151,19 +151,14 @@ layer(layerWith({}), { buildPerTest: true })("comfy to-ts", (it) => {
       const { at, saved } = yield* folder
       const loop = yield* refused(["to-ts", at("loop.json"), ...saved], nowhere)
       assert.instanceOf(loop.error, RpcCli.ProcedureFailed)
-      assert.deepStrictEqual(
-        Array.map((yield* parsed(GraphCodegen.InvalidWorkflow)(loop.err)).problems, (problem) =>
-          GraphCodegen.describeProblem(problem)
-        ),
-        [
-          "Node 3's image links to node 9, which the workflow does not have. Link it to a node it has.",
-          "Nodes 1, 2 read from each other in a loop, which ComfyUI cannot run. Break the loop."
-        ]
-      )
+      assert.deepStrictEqual((yield* parsed(EditorWorkflow.ConversionFailed)(loop.err)).problems, [
+        { _tag: "MissingSource", nodeId: "3", classType: "MadeUp", input: "image", source: "9" },
+        { _tag: "Loop", nodes: ["1", "2"] }
+      ])
       const editor = yield* refused(["to-ts", at("made-up-editor.json"), ...saved], nowhere)
       assert.instanceOf(editor.error, RpcCli.ProcedureFailed)
       assert.deepStrictEqual((yield* parsed(EditorWorkflow.ConversionFailed)(editor.err)).problems, [
-        { _tag: "UnknownNodeClass", nodeId: "1", classType: "MadeUp" }
+        { _tag: "UnknownNodeClass", nodeId: "1", classType: "MadeUp", closest: [] }
       ])
     })
   )

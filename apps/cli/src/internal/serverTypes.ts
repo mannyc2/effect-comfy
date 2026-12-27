@@ -5,7 +5,9 @@
 import { Array, type Cause, Effect, Predicate, Result } from "effect"
 import { ComfyClient, ComfyError, ComfySchema } from "effect-comfy"
 import { ModelCodegen, SavedWorkflowCodegen } from "effect-comfy/graph"
-import { NodeSpec, Template } from "effect-comfy/workflow"
+import { NodeSpec, WorkflowProblem } from "effect-comfy/workflow"
+
+const { guards } = WorkflowProblem.WorkflowProblem
 
 // How many model folders, or saved workflows, are asked for at once.
 const CONCURRENCY = 8
@@ -79,18 +81,18 @@ export const contents: Effect.Effect<Contents, Unanswered, ComfyClient.ComfyClie
   return { bootId, models, workflows: yield* Effect.timeout(comfy("ListWorkflows"), QUICK) }
 })
 
-const missingFiles = (problems: ReadonlyArray<Template.Problem>): ReadonlyArray<string> =>
+const missingFiles = (problems: ReadonlyArray<WorkflowProblem.WorkflowProblem>): ReadonlyArray<string> =>
   Array.map(
-    Array.filter(problems, (problem) => Template.Problem.guards.UnknownChoice(problem)),
-    ({ address }) => address
+    Array.filter(problems, (problem) => guards.UnknownChoice(problem)),
+    ({ input, nodeId }) => `${nodeId}.${input}`
   )
 
 // What is wrong with a saved workflow, without the values in it. When an update of a node
 // changes its inputs, the values saved for it can be in each other's place, a prompt among them.
-const reasonOf = (problem: Template.Problem): string =>
-  Template.Problem.guards.BadValue(problem) || Template.Problem.guards.UnknownChoice(problem)
-    ? `${problem.address} holds a value that this ComfyUI does not take, such as a file it does not have.`
-    : Template.describeProblem(problem)
+const reasonOf = (problem: WorkflowProblem.WorkflowProblem): string =>
+  "input" in problem && (guards.BadValue(problem) || "value" in problem || "file" in problem)
+    ? `${problem.nodeId}.${problem.input} holds a value that this ComfyUI does not take, such as a file it does not have.`
+    : WorkflowProblem.describe(problem)
 
 const refused = (reason: string) => Effect.succeed(Result.fail(reason))
 

@@ -377,9 +377,14 @@ unknown.
 
 ```ts
 export class TemplateInvalid extends Schema.TaggedError<TemplateInvalid>()("TemplateInvalid", {
-  problems: Schema.NonEmptyArray(Problem) // TaggedUnion, one sentence each from describeProblem
+  problems: Schema.NonEmptyArray(WorkflowProblem) // one sentence each from WorkflowProblem.describe
 }) {}
 ```
+
+`WorkflowProblem` is one type for every check of a workflow: a template's, `Graph.validate`'s,
+`ComfyPreflight`'s, the converter's and the code generator's. A problem about an input says which by
+`nodeId`, `classType` and `input`, and one about a value given by another name than its address adds
+that `name`.
 
 Each parameter carries its address, the other names it answers to, its title, class, current
 value (the default) and its `InputSpec`, from which `NodeSpec.valueSchema` gives the schema a value
@@ -1004,7 +1009,7 @@ export const { workflow, ids } = Graph.compile({ saveImage })
 - **What it refuses.** A link to a node or output the workflow lacks, a list that is not a link
   (ComfyUI reads every list as one), a list value that ComfyUI takes for a link ("Lists" above), and
   nodes that read from each other in a loop:
-  `GraphCodegen.InvalidWorkflow` lists them all (`GraphCodegen.describeProblem` words each), and
+  `EditorWorkflow.ConversionFailed` lists them all (`WorkflowProblem.describe` words each), and
   the command prints it as JSON and fails with `RpcCli.ProcedureFailed` (tag `to-ts`).
 
 ### A node's values as a Schema: `Graph.toSchema`
@@ -1067,12 +1072,12 @@ ComfyUI marks these nodes as experimental: when it changes the list, this type c
 ### Validating a workflow, offline and live
 
 Two checks find what ComfyUI would refuse before a workflow is queued, each reporting every
-problem at once, node by node, as a tagged union with a sentence for each (`describeProblem`):
+problem at once, node by node, as a `WorkflowProblem` with a sentence for each (`WorkflowProblem.describe`):
 
 - **Offline.** `Graph.validate(workflow, Nodes)` checks any API workflow (one `Graph` made,
   or one exported from the editor) against node classes: the module `comfy codegen` wrote, as
   imported (`generatedFrom` is skipped), or any record of `Graph.node` classes. It is pure: no
-  server, no effect, so a test or a build step can run it. It returns `Graph.Problem`s.
+  server, no effect, so a test or a build step can run it.
 - **Live.** `ComfyPreflight.check(workflow)`, or `checkAll([a, b])` for one report per workflow,
   asks the server through `ComfyClient` for the classes the workflows use, once each
   (`GetObjectInfo` per class, four at a time, as `comfy convert` does), and runs the same check
@@ -1113,15 +1118,16 @@ a `Graph.file()` input's choices are the server's, so any name passes.
 with its choices (when known) and whether they are files, or one of the V3 dynamic inputs with
 the fields it expands into. `Graph.validate` makes `Field`s from `Graph.Input`s, `ComfyPreflight`
 from `NodeSpec`s, and both call the one `check`, which walks the workflow, expands the dynamic
-inputs under ComfyUI's dotted names and finds the loops (`internal/apiGraph.ts`, which
-`Template`, `EditorWorkflow.fromApi` and `GraphCodegen` use too). The one thing the two decide
-differently is what a value missing from a combo's list means, so `check` takes it as a function:
-offline it is always `UnknownChoice`; live it is a
-`MissingInputFile` for an upload input, a `MissingModel` for a list of files (or a name that reads
-as a file), and otherwise `UnknownChoice`. `Graph.Problem` holds the cases both find and
-`ComfyPreflight.Problem` adds the live ones, so a `Graph.Problem` is a `ComfyPreflight.Problem`. A
-test checks that the two report the same over the fixture classes, generated from the same
-definitions the fake server serves.
+inputs under ComfyUI's dotted names and finds the loops (`internal/apiGraph.ts`). The one thing the
+two decide differently is what a value missing from a combo's list means, so `check` takes it as a
+function: offline it is always `UnknownChoice`; live it is a `MissingInputFile` for an upload input,
+a `MissingModel` for a list of files (or a name that reads as a file), and otherwise
+`UnknownChoice`. A test checks that the two report the same over the fixture classes, generated from
+the same definitions the fake server serves.
+
+`Template`, `EditorWorkflow.fromApi` and `GraphCodegen` take links from `linkProblems` in the same
+file: lists that are no link, links to a node or an output that is not there, and loops, on every
+input of a node, also those its class does not declare.
 
 **Against ComfyUI.** Checked against ComfyUI 0.46.4 (`execution.py`: `validate_inputs`,
 `validate_prompt`; `comfy_execution/validation.py`: `validate_node_input`; `comfy_api/latest/_io.py`:

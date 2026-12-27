@@ -58,6 +58,7 @@ import { Array, Formatter, Match, Option, Order, Predicate, Record, Result, Sche
 import type { Choice, UploadKind } from "../workflow/NodeSpec.ts"
 import * as ApiWorkflow from "../workflow/ApiWorkflow.ts"
 import type { ApiNode } from "../workflow/ApiWorkflow.ts"
+import type { WorkflowProblem } from "../workflow/WorkflowProblem.ts"
 import * as ApiGraph from "../internal/apiGraph.ts"
 import { dependencyOrder } from "../internal/dependencyOrder.ts"
 import { type linkValues, linkValueSchema, widgetValueSchema } from "../internal/linkValues.ts"
@@ -2117,69 +2118,6 @@ export function toSchema(described: Node | Input): Schema.Top {
 // -----------------------------------------------------------------------------
 
 /**
- * One thing wrong with a workflow that ComfyUI would refuse, or could not
- * run, as `validate` finds it. Each names the node (its id and class) and
- * the input, as the workflow names it (`images.image1`, `loras.0.strength`),
- * and holds what it takes to fix it.
- *
- * - `UnknownNodeClass`: the node classes have none of the node's class;
- *   `closest` holds the class names nearest to it.
- * - `MissingInput`: a required input is neither linked nor given a value.
- * - `WrongKind`: a value of another kind than the input's `type` takes: not a
- *   number for an `INT` or a `FLOAT`, not text for a `STRING`, not `true` or
- *   `false` for a `BOOLEAN`, not a choice for a `COMBO`, or anything but one
- *   of its keys (a link, say) for a DynamicCombo (`COMFY_DYNAMICCOMBO_V3`).
- * - `NotInteger`: a number with a fraction for an `INT`.
- * - `BelowMin`, `AboveMax`: a number past the input's `min` or `max`.
- * - `UnknownChoice`: a value that is not one of a combo's choices; `choices` holds
- *   the nearest, or all of them when none is near and there are few.
- * - `UnknownOption`: a DynamicCombo holds a key that none of its options has.
- * - `MalformedLink`: a list that is no link (ComfyUI reads every list as one), or
- *   a list value of one text and one number, which it reads as one too.
- * - `MissingSource`, `MissingOutput`: a link to a node the workflow does not
- *   have, or to an output its class does not have.
- * - `TypeMismatch`: a link to an output of a type the input does not take.
- * - `Loop`: `nodes` feed each other in a loop.
- * - `TooFewCopies`: an Autogrow is given fewer than the `min` copies its
- *   template requires; `missing` names those left out.
- * - `TooFewRows`, `TooManyRows`: a DynamicGroup has fewer rows than its `min`,
- *   or a row numbered `max` or more.
- * - `UnknownRowInput`: a name under a DynamicGroup that is no
- *   `<group>.<row>.<field>` of it.
- *
- * @since 0.0.4
- * @category validating
- */
-export const Problem = Validation.OfflineProblem
-
-/**
- * @since 0.0.4
- * @category validating
- */
-export type Problem = typeof Problem.Type
-
-/**
- * What is wrong, and what to do about it.
- *
- * **Example** (Explaining a value past an input's maximum)
- *
- * ```ts import.meta.vitest
- * import { Graph } from "effect-comfy/graph"
- *
- * const problem = Graph.Problem.cases.AboveMax.make({ nodeId: "3", classType: "KSampler", input: "denoise", value: 1.5, max: 1 })
- *
- * Graph.describeProblem(problem) // => "Node 3 (KSampler)'s denoise is 1.5, above its maximum of 1. Give it 1 or less."
- * ```
- *
- * @since 0.0.4
- * @category validating
- */
-export const describeProblem: (problem: Problem) => string = Validation.describe({
-  lacks: "a class the node classes it was checked against do not have",
-  otherwise: (id) => `Generate the node classes again (comfy codegen) from a server that has it, or remove node ${id}.`
-})
-
-/**
  * The node classes `validate` checks a workflow against: `Node`s by any
  * name, such as the module `comfy codegen` writes
  * (`import * as Nodes from "./nodes.ts"`), whose `generatedFrom`, no class,
@@ -2273,11 +2211,13 @@ const classOf = (nodeClass: Node): Validation.Class => ({
  * check a value given to an input that takes links, nor a name the class does
  * not declare, but for two things that can stop ComfyUI: a list value that it
  * reads as a link, and, under such a name, a link to a node that is not there.
+ * `WorkflowProblem.describe` puts a problem in words.
  *
  * **Example** (Finding a value past its maximum and a missing link)
  *
  * ```ts import.meta.vitest
  * import { Graph } from "effect-comfy/graph"
+ * import { WorkflowProblem } from "effect-comfy/workflow"
  *
  * const EmptyLatentImage = Graph.node("EmptyLatentImage", {
  *   inputs: { width: Graph.int({ default: 512, min: 16, max: 16384 }), height: Graph.int({ default: 512, min: 16, max: 16384 }) },
@@ -2293,7 +2233,7 @@ const classOf = (nodeClass: Node): Validation.Class => ({
  * }
  *
  * const problems = Graph.validate(workflow, { EmptyLatentImage, VAEDecode })
- * problems.map((problem) => Graph.describeProblem(problem)) // => ["Node 1 (EmptyLatentImage)'s width is 20000, above its maximum of 16384. Give it 16384 or less.", "Node 2 (VAEDecode) requires vae, which it neither links nor gives a value. Link it to another node's output or give it a value."]
+ * problems.map((problem) => WorkflowProblem.describe(problem)) // => ["Node 1 (EmptyLatentImage)'s width is 20000, above its maximum of 16384. Give it 16384 or less.", "Node 2 (VAEDecode) requires vae, which it neither links nor gives a value. Link it to another node's output or give it a value. If only the editor fills it, as with a 3D viewer's state, export the workflow from there with File > Export (API)."]
  * ```
  *
  * **Example** (Checking a workflow built with the same classes)
@@ -2316,7 +2256,10 @@ const classOf = (nodeClass: Node): Validation.Class => ({
  * @since 0.0.4
  * @category validating
  */
-export const validate = (workflow: Readonly<Record<string, ApiNode>>, nodes: Classes): ReadonlyArray<Problem> => {
+export const validate = (
+  workflow: Readonly<Record<string, ApiNode>>,
+  nodes: Classes
+): ReadonlyArray<WorkflowProblem> => {
   const given: ReadonlyArray<Node> = Array.filterMap(Record.values(nodes), (value) =>
     "classType" in value ? Result.succeed(value) : Result.failVoid
   )
@@ -2325,7 +2268,6 @@ export const validate = (workflow: Readonly<Record<string, ApiNode>>, nodes: Cla
   return Validation.check(
     workflow,
     (classType) => Option.map(Record.get(byClass, classType), (nodeClass) => classOf(nodeClass)),
-    Array.map(classes, (nodeClass) => ({ classType: nodeClass.classType, title: nodeClass.title })),
-    (miss) => Validation.notInList(miss)
+    Array.map(classes, (nodeClass) => ({ classType: nodeClass.classType, title: nodeClass.title }))
   )
 }

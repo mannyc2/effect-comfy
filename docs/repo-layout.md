@@ -237,7 +237,7 @@ anything. The library now has twelve entry points, chosen by what each one needs
 | Entry point             | Modules                                                                                                                                                                                                                                                                                     | Needs                                                                                       |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
 | `effect-comfy`          | `ComfyClient`, `ComfyConnection`, `ComfyError`, `ComfyEvents`, `ComfyHandlers`, `ComfyHost`, `ComfyLifecycle`, `ComfyPreflight`, `ComfyRpcs`, `ComfySchema`, `ComfyTrace`, `ComfyUploads`, `ImageInfo`, `PromptState`, `QueueState`, `RpcGuards`, `RunSse`, `SavedWorkflow`, `UploadStream` | HTTP, sockets, RPC                                                                          |
-| `effect-comfy/workflow` | `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `NodeSuggestions`, `PngMetadata`, `PromptElement`, `Recipe`, `Template`, `Workflow`                                                                                                                                                            | `Schema` only                                                                               |
+| `effect-comfy/workflow` | `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `NodeSuggestions`, `PngMetadata`, `PromptElement`, `Recipe`, `Template`, `Workflow`, `WorkflowProblem`                                                                                                                                         | `Schema` only                                                                               |
 | `effect-comfy/graph`    | `Graph`, `GraphCodegen`, `ModelCodegen`, `NodeCodegen`, `SavedWorkflowCodegen`                                                                                                                                                                                                              | `workflow`                                                                                  |
 | `effect-comfy/session`  | `NodeSession`, `SessionError`, `ValueInfo`                                                                                                                                                                                                                                                  | the client, `effect-comfy/graph`, and the `effect-comfy-bridge` add-on in ComfyUI           |
 | `effect-comfy/local`    | `LocalComfy`, `LocalError`                                                                                                                                                                                                                                                                  | the client; `ChildProcessSpawner`, `FileSystem` and `Path`; Docker or a folder with ComfyUI |
@@ -253,7 +253,8 @@ anything. The library now has twelve entry points, chosen by what each one needs
 - **Dependencies go one way.** `workflow` imports nothing above it but the root's pure helpers
   (`internal/nullAsMissing.ts`; `internal/closest.ts` and `internal/apiGraph.ts`, which
   `Template` shares with `Graph.validate` and `ComfyPreflight`, and `apiGraph.ts` with
-  `GraphCodegen` as well; `internal/numbers.ts`, the
+  `GraphCodegen` as well; `internal/validation.ts`, whose `linkProblems` `Template` and
+  `EditorWorkflow.fromApi` use; `internal/numbers.ts`, the
   numbers `NodeSpec.valueSchema` and `Graph.toSchema` both check, and `internal/linkValues.ts`, the
   lists both take in a link's place; `internal/itemsOf.ts` and
   `internal/png.ts`, how `draw` reads a damaged list and a PNG too; `internal/modelFiles.ts`, how
@@ -489,8 +490,9 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
 - **Live preflight (`ComfyPreflight`).** Delete `packages/effect-comfy/src/ComfyPreflight.ts` and
   `packages/effect-comfy/test/ComfyPreflight.test.ts`, drop its line in `src/index.ts` and the
   mentions in `Graph`'s module doc and `Graph.validate`'s. `src/internal/validation.ts` stays for
-  `Graph.validate` and `DryRun`; only its live cases (`liveCases`, `Problem`) and the live texts
-  of `describe` go with it (`DryRun` checks prompts with `fromSpec`, which keeps `looksLikeFile`).
+  `Graph.validate`, `Template`, `EditorWorkflow`, `GraphCodegen` and `DryRun` (which checks prompts
+  with `fromSpec`, so `looksLikeFile` stays too);
+  only `MissingModel` and `MissingInputFile` go from `src/workflow/WorkflowProblem.ts`.
   `src/internal/replaceNodes.ts` stays for `FakeComfy`.
 - **Dry runs and cassettes (`DryRun`, `Cassette`).** Delete
   `packages/effect-comfy/src/testing/DryRun.ts`, `Cassette.ts`, `internal/dryRunPrompt.ts` and

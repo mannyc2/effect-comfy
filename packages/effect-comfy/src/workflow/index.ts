@@ -68,3 +68,10 @@ export * as Template from "./Template.ts"
  * @since 0.0.13
  */
 export * as Workflow from "./Workflow.ts"
+
+/**
+ * What can be wrong with a workflow, for everything here that checks one.
+ *
+ * @since 0.0.13
+ */
+export * as WorkflowProblem from "./WorkflowProblem.ts"

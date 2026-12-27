@@ -1,18 +1,17 @@
 /** Asks a ComfyUI, before a run, for what the run would need. */
 import { Array, Effect, Match, Option, Predicate, Record } from "effect"
 import { ComfyClient, type ComfyError, ComfyPreflight } from "effect-comfy"
-import { type ApiWorkflow, NodeSpec } from "effect-comfy/workflow"
+import { type ApiWorkflow, NodeSpec, type WorkflowProblem } from "effect-comfy/workflow"
 import type { Finding } from "../describe/findings.ts"
 import type { Lacking } from "./Lacking.ts"
 
 type Lacks = Omit<Lacking, "has">
 const nothing: Lacks = { files: [], inputs: [], classes: [], findings: [] }
 
-type Problem = ComfyPreflight.Problem
-type Choices = Extract<Problem, { readonly _tag: "MissingModel" }>["choices"]
+type Problem = WorkflowProblem.WorkflowProblem
 
 /** The nearest that it does have, to take in its place. */
-const instead = (choices: Choices, node: string, key: string): Pick<Finding, "fix"> =>
+const instead = (choices: WorkflowProblem.Choices, node: string, key: string): Pick<Finding, "fix"> =>
   Option.match(
     Option.filter(Predicate.isTagged(choices, "Closest") ? Array.head(choices.choices) : Option.none(), (each) =>
       Predicate.isString(each)

@@ -16,9 +16,11 @@
 import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import { Array, Effect, Equal, Layer, Option, Order, Predicate, Random, Record, Result, Schema, String } from "effect"
-import { EditorWorkflow, NodeSpec, Template } from "../../src/workflow/index.ts"
+import { EditorWorkflow, NodeSpec, Template, WorkflowProblem } from "../../src/workflow/index.ts"
 import * as ApiGraph from "../../src/internal/apiGraph.ts"
 import * as Recording from "./Recording.ts"
+
+const Problem = WorkflowProblem.WorkflowProblem
 
 // Each `Class.input` once, sorted.
 const listed = (names: ReadonlyArray<string>): string => Array.join(Array.dedupe(Array.sort(names, Order.String)), ", ")
@@ -391,26 +393,14 @@ const changed = (before: Template.Template["workflow"], after: Template.Template
   )
 
 // A problem in a few words: its kind, and the node or input it is about.
-const brief: (problem: Template.Problem) => string = Template.Problem.match({
-  BadSettings: () => "BadSettings",
-  UnknownNodeClass: ({ classType }) => `UnknownNodeClass ${classType}`,
-  UnknownInput: ({ classType, input }) => `UnknownInput ${classType}.${input}`,
-  NoOutputNode: () => "NoOutputNode",
-  MalformedLink: ({ input, nodeId }) => `MalformedLink ${nodeId}.${input}`,
-  MissingSource: ({ input, nodeId }) => `MissingSource ${nodeId}.${input}`,
-  MissingOutput: ({ input, nodeId }) => `MissingOutput ${nodeId}.${input}`,
-  MissingInput: ({ classType, input }) => `MissingInput ${classType}.${input}`,
-  Loop: ({ nodes }) => `Loop ${Array.join(nodes, " ")}`,
-  UnknownName: ({ name }) => `UnknownName ${name}`,
-  AmbiguousName: ({ name }) => `AmbiguousName ${name}`,
-  NotSettable: ({ address }) => `NotSettable ${address}`,
-  BadValue: ({ address }) => `BadValue ${address}`,
-  UnknownChoice: ({ address }) => `UnknownChoice ${address}`,
-  Conflict: ({ address }) => `Conflict ${address}`,
-  MissingValue: ({ address }) => `MissingValue ${address}`,
-  NotUploadable: ({ address }) => `NotUploadable ${address}`,
-  UnknownOutput: ({ name }) => `UnknownOutput ${name}`
-})
+const brief = Problem.matchOrElse(
+  {
+    UnknownNodeClass: ({ classType }) => `UnknownNodeClass ${classType}`,
+    UnknownInput: ({ classType, input }) => `UnknownInput ${classType}.${input}`,
+    MissingInput: ({ classType, input }) => `MissingInput ${classType}.${input}`
+  },
+  ({ _tag: tag, ...of }) => `${tag}${"input" in of ? ` ${of.nodeId}.${of.input}` : ""}`
+)
 
 const statuses = ["read", "refused", "not converted"] as const
 

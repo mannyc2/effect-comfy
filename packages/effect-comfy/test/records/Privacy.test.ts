@@ -8,10 +8,12 @@ import { Array, Effect, Layer, Record, Stream, String } from "effect"
 import { ComfyClient, ComfyError, ComfySchema } from "../../src/index.ts"
 import { RunRecord, type RunRecorder } from "../../src/records/index.ts"
 import { FakeComfy, Samples } from "../../src/testing/index.ts"
-import { EditorWorkflow, Template } from "../../src/workflow/index.ts"
+import { EditorWorkflow, Template, WorkflowProblem } from "../../src/workflow/index.ts"
 import { promptId } from "../reported.ts"
 import { untyped } from "../untyped.ts"
 import { files, Folder, recordOf, texts } from "./recording.ts"
+
+const Problem = WorkflowProblem.WorkflowProblem
 
 const { RunEvent } = ComfySchema
 
@@ -124,20 +126,27 @@ const errors: Readonly<Record<string, unknown>> = {
   }),
   "the template's check": new Template.TemplateInvalid({
     problems: [
-      Template.Problem.cases.BadValue.make({
+      Problem.cases.BadValue.make({
+        nodeId: secret,
+        classType: `workflow>${secret}`,
+        input: `${secret} input`,
         name: `${secret}.text`,
-        address: `${secret}.${secret} input`,
         message: `Expected a number, got "${secret}"`
       }),
-      Template.Problem.cases.BadSettings.make({ message: secret }),
-      Template.Problem.cases.UnknownNodeClass.make({ nodeId: secret, classType: `workflow>${secret}` }),
-      Template.Problem.cases.AmbiguousName.make({ name: secret, candidates: [secret] })
+      Problem.cases.BadSettings.make({ message: secret }),
+      Problem.cases.UnknownNodeClass.make({ nodeId: secret, classType: `workflow>${secret}` }),
+      Problem.cases.AmbiguousName.make({ name: secret, candidates: [secret] })
     ]
   }),
   "the conversion": new EditorWorkflow.ConversionFailed({
     problems: [
-      EditorWorkflow.Problem.cases.Malformed.make({ message: secret }),
-      EditorWorkflow.Problem.cases.Unresolved.make({ nodeId: secret, input: `${secret} input`, reason: secret })
+      Problem.cases.Malformed.make({ message: secret }),
+      Problem.cases.Unresolved.make({
+        nodeId: secret,
+        classType: `workflow>${secret}`,
+        input: `${secret} input`,
+        reason: secret
+      })
     ]
   }),
   "a missing workflow": new ComfyError.WorkflowNotFound({ path: ComfySchema.WorkflowPath.make(`${secret}.json`) }),

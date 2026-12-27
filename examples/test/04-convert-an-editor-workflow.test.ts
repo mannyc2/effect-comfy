@@ -2,7 +2,7 @@ import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import { Effect, FileSystem, Layer, Path, Schema } from "effect"
 import { ComfyClient } from "effect-comfy"
-import { EditorWorkflow } from "effect-comfy/workflow"
+import { EditorWorkflow, WorkflowProblem } from "effect-comfy/workflow"
 import { convertFile, toApiFormat } from "../src/04-convert-an-editor-workflow.ts"
 import { FakeComfy, FakeComfyLive, Samples } from "./fake.ts"
 
@@ -43,7 +43,7 @@ layer(Env, { buildPerTest: true })("04-convert-an-editor-workflow", (it) => {
         toApiFormat({ version: 0.4, nodes: [{ id: 1, type: "MadeUp", mode: 0 }], links: [] })
       )
       assert.instanceOf(error, EditorWorkflow.ConversionFailed)
-      assert.match(EditorWorkflow.describeProblem(error.problems[0]), /MadeUp/)
+      assert.match(WorkflowProblem.describe(error.problems[0]), /MadeUp/)
     })
   )
 })

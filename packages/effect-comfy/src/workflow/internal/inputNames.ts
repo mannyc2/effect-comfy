@@ -11,6 +11,7 @@ import type { ApiNode } from "../ApiWorkflow.ts"
 export interface Input {
   readonly address: string
   readonly nodeId: string
+  readonly classType: string
   readonly input: string
   readonly title?: string | undefined
 }
@@ -42,6 +43,7 @@ export const make = (
     Array.map(Record.keys(node.inputs), (input): Input => ({
       address: addressOf(nodeId, input),
       nodeId,
+      classType: node.class_type,
       input,
       title: titleOf(node)
     }))

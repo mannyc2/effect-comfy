@@ -5,7 +5,15 @@
 import { Array, Console, Effect, Equal, FileSystem, Option, Path, Record, Result, Schema, String } from "effect"
 import { type ComfyClient, ComfySchema } from "effect-comfy"
 import { WorkflowView } from "effect-comfy/draw"
-import { type ApiWorkflow, EditorWorkflow, type NodeSpec, PngMetadata, Recipe, Workflow } from "effect-comfy/workflow"
+import {
+  type ApiWorkflow,
+  EditorWorkflow,
+  type NodeSpec,
+  PngMetadata,
+  Recipe,
+  Workflow,
+  WorkflowProblem
+} from "effect-comfy/workflow"
 import * as Pictures from "./drawPictures.ts"
 import { remedy, type Source } from "./drawSource.ts"
 import { about, safe, safeLines, Unusable } from "./unusable.ts"
@@ -163,7 +171,7 @@ const wouldRun = Effect.fnUntraced(function* (
   }
   const missing = Array.dedupe(
     Array.flatMap(graph.failure.problems, (problem) =>
-      EditorWorkflow.Problem.guards.UnknownNodeClass(problem) ? [safe(problem.classType)] : []
+      WorkflowProblem.WorkflowProblem.guards.UnknownNodeClass(problem) ? [safe(problem.classType)] : []
     )
   )
   yield* Console.error(

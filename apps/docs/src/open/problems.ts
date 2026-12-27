@@ -2,11 +2,11 @@
 import { Array, Effect, Option, Record, Predicate } from "effect"
 import { ComfyPreflight } from "effect-comfy"
 import { DryRun } from "effect-comfy/testing"
-import { ApiWorkflow, type NodeSpec } from "effect-comfy/workflow"
+import { ApiWorkflow, type NodeSpec, WorkflowProblem } from "effect-comfy/workflow"
 import { withLayer } from "../app/withLayer.ts"
 import type { Problem } from "../data/Doc.ts"
 
-type Found = ComfyPreflight.Problem
+type Found = WorkflowProblem.WorkflowProblem
 
 // Only the server that is to run it knows its files.
 const isOfServer = (problem: Found): boolean =>
@@ -53,7 +53,7 @@ export const problemsOf = Effect.fnUntraced(function* (options: {
     Array.filter(problems, (problem) => !isOfServer(problem) && isSure(problem)),
     (problem): Problem => ({
       ...Record.getSomes({ node: nodeOf(problem), input: inputOf(problem) }),
-      text: ComfyPreflight.describeProblem(problem)
+      text: WorkflowProblem.describe(problem)
     })
   )
 })

@@ -5,7 +5,14 @@
 import { Array, Data, Effect, FileSystem, Option, Path, Record, Result, Schema, Stdio, Stream, String } from "effect"
 import { type ComfyClient, type ComfyError, ComfySchema } from "effect-comfy"
 import { WorkflowView } from "effect-comfy/draw"
-import { ApiWorkflow, EditorWorkflow, type NodeSpec, PngMetadata, Workflow } from "effect-comfy/workflow"
+import {
+  ApiWorkflow,
+  EditorWorkflow,
+  type NodeSpec,
+  PngMetadata,
+  Workflow,
+  WorkflowProblem
+} from "effect-comfy/workflow"
 import { about, safe, Unusable } from "./unusable.ts"
 import { decodeWorkflowPath, stripPrefix } from "./workflows.ts"
 
@@ -188,7 +195,7 @@ export const remedy = "Start a ComfyUI that has them, set COMFYUI_URL to it, or 
 /** A workflow in the editor's format, and what the one it is of has that the editor has no place for. */
 export interface Laid {
   readonly editor: EditorWorkflow.EditorWorkflow
-  readonly lost: ReadonlyArray<EditorWorkflow.Problem>
+  readonly lost: ReadonlyArray<WorkflowProblem.WorkflowProblem>
 }
 
 // What ComfyUI runs can have what the editor has no place for, such as a value
@@ -206,7 +213,10 @@ const layOut = Effect.fnUntraced(function* (
   }
   return {
     editor: yield* EditorWorkflow.fromApi(workflow, specs, { nodeIds: "keep", unplaceable: "drop" }),
-    lost: Array.filter(whole.failure.problems, (problem) => !EditorWorkflow.Problem.guards.QueueTimeValue(problem))
+    lost: Array.filter(
+      whole.failure.problems,
+      (problem) => !WorkflowProblem.WorkflowProblem.guards.QueueTimeValue(problem)
+    )
   }
 })
 

@@ -95,7 +95,7 @@ const refusal = (file: unknown, values: Values) =>
 
 type Nodes = Readonly<Record<string, ApiWorkflow.ApiNode>>
 
-const noNode = (id: string) => `Node ${id}'s class_type: the saved workflow has another node there, or none.`
+const noNode = (node: string) => `Node ${node}'s class_type: the saved workflow has another node there, or none.`
 
 const noWidget = (input: string) =>
   `${input}: the saved workflow has no widget that holds the value of this input alone.`
@@ -359,11 +359,13 @@ describe("withValues", () => {
       const shared = withSubgraph([4, 5], [{ id: 1, widgets_values: [3] }])
       const { after } = yield* changed(shared, { "1:4": { scale_by: 1.5 }, "1:5": { scale_by: 1.5 } })
       assert.deepStrictEqual(valuesIn(after), { 1: [1.5] })
-      assert.deepStrictEqual(yield* refusal(shared, { "1:4": { scale_by: 1.5 } }), [noWidget("Node 1:5's scale_by")])
+      assert.deepStrictEqual(yield* refusal(shared, { "1:4": { scale_by: 1.5 } }), [
+        noWidget("Node 1:5 (ImageScaleBy)'s scale_by")
+      ])
       // An input that is linked, and one that the class does not have.
       assert.deepStrictEqual(yield* refusal(Samples.txt2imgEditor, { 3: { model: ["9", 0], nope: 1 } }), [
-        noWidget("Node 3's model"),
-        noWidget("Node 3's nope")
+        noWidget("Node 3 (KSampler)'s model"),
+        noWidget("Node 3 (KSampler)'s nope")
       ])
       // Another class, a node more and a node less.
       const other = Effect.fnUntraced(function* (change: (api: Nodes) => Nodes) {
@@ -374,14 +376,14 @@ describe("withValues", () => {
         return error.message
       })
       const extra = { class_type: "Extra", inputs: {} }
-      assert.strictEqual(yield* other((api) => ({ ...api, 9: extra })), noNode("9"))
-      assert.strictEqual(yield* other((api) => ({ ...api, 99: extra })), noNode("99"))
-      assert.strictEqual(yield* other((api) => Record.remove(api, "9")), noNode("9"))
+      assert.strictEqual(yield* other((api) => ({ ...api, 9: extra })), noNode("9 (Extra)"))
+      assert.strictEqual(yield* other((api) => ({ ...api, 99: extra })), noNode("99 (Extra)"))
+      assert.strictEqual(yield* other((api) => Record.remove(api, "9")), noNode("9 (SaveImage)"))
       // A text that the editor cannot send.
       const dreamer = { nodes: [{ id: 1, type: "Dreamer", widgets_values: ["a cat", []] }] }
       const [reason] = yield* refusal(dreamer, { 1: { prompt: "ends in \\" } })
-      assert.match(reason ?? "", /^Node 1's prompt/)
-      assert.notStrictEqual(reason, noWidget("Node 1's prompt"))
+      assert.match(reason ?? "", /^Node 1 \(Dreamer\)'s prompt/)
+      assert.notStrictEqual(reason, noWidget("Node 1 (Dreamer)'s prompt"))
     })
   )
 })

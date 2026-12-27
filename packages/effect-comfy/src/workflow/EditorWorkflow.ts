@@ -105,7 +105,7 @@ export {
   Subgraph,
   SubgraphSlot
 } from "./internal/editor/model.ts"
-export { ConversionFailed, decode, describeProblem, Problem, settings } from "./internal/editor/problems.ts"
+export { ConversionFailed, decode, settings } from "./internal/editor/problems.ts"
 export { classTypes } from "./internal/editor/savedGraph.ts"
 
 // What the conversion can be told of the editor.

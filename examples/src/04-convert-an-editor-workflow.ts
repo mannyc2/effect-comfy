@@ -26,7 +26,7 @@ import { NodeRuntime, NodeServices, NodeSocket } from "@effect/platform-node"
 import { Array, Config, Console, Effect, FileSystem, Layer, Path, Record, Schema, Stdio } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { ComfyClient } from "effect-comfy"
-import { EditorWorkflow, NodeSpec, Workflow } from "effect-comfy/workflow"
+import { EditorWorkflow, NodeSpec, Workflow, WorkflowProblem } from "effect-comfy/workflow"
 
 const writeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown, { space: 2 }))
 
@@ -84,7 +84,7 @@ export const program = Effect.gen(function* () {
     InvalidWorkflow: (error) => Console.error(error.message),
     // Every reason the workflow could not be converted, each with what to do.
     ConversionFailed: (error) =>
-      Effect.forEach(error.problems, (problem) => Console.error(`- ${EditorWorkflow.describeProblem(problem)}`), {
+      Effect.forEach(error.problems, (problem) => Console.error(`- ${WorkflowProblem.describe(problem)}`), {
         discard: true
       })
   })

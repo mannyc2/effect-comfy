@@ -134,9 +134,9 @@ layer(Env, { buildPerTest: true })("DescribeTemplate", (test) => {
           filename_prefix: "big"
         })
       })
-      const outOfRange = "BadValue 2.scale_by (2.scale_by): Expected a value less than or equal to 8"
+      const outOfRange = "BadValue 2.scale_by: Expected a value less than or equal to 8"
       assert.deepStrictEqual(yield* problemsOf(comfy("DescribeTemplate", { source: inline(built) })), [
-        "UnknownChoice 1.image (1.image): bird.png, of cat.png, dog.png",
+        "UnknownChoice 1.image: bird.png, of cat.png, dog.png",
         outOfRange
       ])
       // The file will be uploaded.
@@ -152,7 +152,7 @@ layer(Env, { buildPerTest: true })("DescribeTemplate", (test) => {
       const comfy = yield* client
       const source = inline({ ...upscale, "8": load("bird.png"), "9": save(["8", 0], "Elsewhere") })
       assert.deepStrictEqual(yield* problemsOf(comfy("DescribeTemplate", { source })), [
-        "UnknownChoice 8.image (8.image): bird.png, of cat.png, dog.png"
+        "UnknownChoice 8.image: bird.png, of cat.png, dog.png"
       ])
       const { outputs } = yield* comfy("DescribeTemplate", { source, outputs: ["Big"] })
       assert.deepStrictEqual(
@@ -344,7 +344,7 @@ layer(Env, { buildPerTest: true })("The classes a template is checked against", 
       assert.deepStrictEqual(yield* asked, ["LoadImage"])
       assert.deepStrictEqual(
         yield* problemsOf(Stream.runDrain(comfy("RunTemplate", { source, params: { "Photo.image": "fish.png" } }))),
-        ["UnknownChoice Photo.image (1.image): fish.png, of cat.png, bird.png"]
+        ["UnknownChoice Photo.image = 1.image: fish.png, of cat.png, bird.png"]
       )
       assert.deepStrictEqual(yield* asked, ["LoadImage"])
     })
@@ -577,8 +577,8 @@ layer(Arranging, { buildPerTest: true })("RunTemplate", (test) => {
         uploads: { ...uploading, "Upscale.upscale_method": file("b.png") }
       },
       [
-        "BadValue Upscale.scale_by (2.scale_by): Expected a value less than or equal to 8",
-        "NotUploadable Upscale.upscale_method (2.upscale_method)"
+        "BadValue Upscale.scale_by = 2.scale_by: Expected a value less than or equal to 8",
+        "NotUploadable Upscale.upscale_method = 2.upscale_method"
       ]
     ],
     [
@@ -596,7 +596,7 @@ layer(Arranging, { buildPerTest: true })("RunTemplate", (test) => {
     [
       "an image the server lacks",
       { source: inline({ ...upscale, "1": load("bird.png") }) },
-      ["UnknownChoice 1.image (1.image): bird.png, of cat.png, dog.png"]
+      ["UnknownChoice 1.image: bird.png, of cat.png, dog.png"]
     ]
   ])("refuses %s before it uploads or queues anything", ([, run, problems]) =>
     Effect.gen(function* () {

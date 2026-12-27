@@ -25,7 +25,6 @@ export const mishaps: ReadonlyArray<{ readonly title: string; readonly errors: R
       "ComfyPreflight.PreflightFailed",
       "Template.TemplateInvalid",
       "EditorWorkflow.ConversionFailed",
-      "GraphCodegen.InvalidWorkflow",
       "Workflow.InvalidWorkflow"
     ]
   },
