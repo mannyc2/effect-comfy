@@ -7,6 +7,7 @@
  * Each format has a list of what stays, so what is not known here goes too.
  */
 import { Array, Bytes, Option, Record } from "effect"
+import { exifOrientation } from "../../internal/exif.ts"
 
 const latin1 = new TextDecoder("latin1")
 const utf8 = new TextEncoder()
@@ -54,31 +55,9 @@ const png = (bytes: Uint8Array): Uint8Array => {
   return Bytes.concat(kept)
 }
 
-// Which way up a photo is, from the Exif data of its file: 1 to 8, none where it does not say.
-const orientationIn = (tiff: Uint8Array): Option.Option<number> => {
-  const view = viewOf(tiff)
-  if (tiff.length < 8) {
-    return Option.none()
-  }
-  const isLittle = textAt(tiff, 0, 2) === "II"
-  const first = view.getUint32(4, isLittle)
-  if (first + 2 > tiff.length) {
-    return Option.none()
-  }
-  const count = view.getUint16(first, isLittle)
-  const entries = count === 0 ? [] : Array.makeBy(count, (index) => first + 2 + 12 * index)
-  return Option.filter(
-    Option.map(
-      Array.findFirst(entries, (at) => at + 12 <= tiff.length && view.getUint16(at, isLittle) === 0x0112),
-      (at) => view.getUint16(at + 8, isLittle)
-    ),
-    (value) => value >= 1 && value <= 8
-  )
-}
-
 const exif = "Exif\0\0"
 
-// Exif data with nothing but that.
+// Exif data that says which way up a photo is, and nothing else.
 const oriented = (value: number): Uint8Array =>
   Bytes.concat([
     Uint8Array.of(0xff, 0xe1, 0, 34),
@@ -101,7 +80,7 @@ const jpegAdded = (marker: number, data: Uint8Array): ReadonlyArray<Uint8Array> 
     return [data]
   }
   return marker === 0xe1 && starts(exif)
-    ? Option.match(orientationIn(data.subarray(4 + exif.length)), {
+    ? Option.match(exifOrientation(data.subarray(4)), {
         onNone: () => [],
         onSome: (value) => [oriented(value)]
       })

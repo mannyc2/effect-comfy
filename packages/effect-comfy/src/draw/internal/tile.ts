@@ -141,35 +141,6 @@ export const dark = lined(34, 25, 20)
 /** The tile of the light theme, and of a light one that has none of its own. */
 export const light = lined(221, 230, 235)
 
-// What a row's filter took off a byte, from the byte before it, the one above it
-// and the one before that.
-const guessed = (filter: number, before: number, above: number, corner: number): number => {
-  if (filter === 4) {
-    const guess = before + above - corner
-    const [a, b, c] = [Math.abs(guess - before), Math.abs(guess - above), Math.abs(guess - corner)]
-    return a <= b && a <= c ? before : b <= c ? above : corner
-  }
-  return filter === 1 ? before : filter === 2 ? above : filter === 3 ? (before + above) >> 1 : 0
-}
-
-// The rows of a PNG without their filters. `step` is how many bytes back the
-// pixel before is.
-const unfiltered = (raw: Uint8Array, height: number, stride: number, step: number): DataView => {
-  const stored = new DataView(raw.buffer, raw.byteOffset, raw.byteLength)
-  const rows = new DataView(new ArrayBuffer(height * stride))
-  for (let y = 0; y < height; y++) {
-    const filter = stored.getUint8(y * (stride + 1))
-    for (let x = 0; x < stride; x++) {
-      const at = y * stride + x
-      const before = x < step ? 0 : rows.getUint8(at - step)
-      const above = y === 0 ? 0 : rows.getUint8(at - stride)
-      const corner = x < step || y === 0 ? 0 : rows.getUint8(at - stride - step)
-      rows.setUint8(at, stored.getUint8(at + y + 1) + guessed(filter, before, above, corner))
-    }
-  }
-  return rows
-}
-
 // How many samples a pixel has, and how many bits each can be, by PNG's color
 // type: grey, red green and blue, a place in a palette, and the first two with
 // alpha.
@@ -211,14 +182,15 @@ const fromPng = Effect.fnUntraced(function* (bytes: Uint8Array): Effect.fn.Retur
   const stride = Math.ceil((width * samples * depth) / 8)
   const size = height * (stride + 1)
   const raw = yield* Png.inflate(dataOf("IDAT"), yield* Ref.make(size))
-  if (raw.length < size) {
-    return yield* Effect.fail("it has fewer pixels than its size says")
-  }
-  const rows = unfiltered(raw, height, stride, Math.max(1, (samples * depth) >> 3))
+  const rows = yield* Effect.mapError(
+    Effect.fromOption(Png.unfiltered(raw, { height, step: Math.max(1, (samples * depth) >> 3), stride })),
+    () => "it has fewer pixels than its size says, or they are damaged"
+  )
+  const stored = new DataView(rows.buffer)
   // Of a sample of 16 bits only the first 8 are read.
   const sample = (y: number, index: number): number => {
     const bit = index * depth
-    const byte = rows.getUint8(y * stride + (bit >> 3))
+    const byte = stored.getUint8(y * stride + (bit >> 3))
     return depth >= 8 ? byte : (byte >> (8 - depth - (bit & 7))) & ((1 << depth) - 1)
   }
   const [palette, alphas] = [dataOf("PLTE"), dataOf("tRNS")]
