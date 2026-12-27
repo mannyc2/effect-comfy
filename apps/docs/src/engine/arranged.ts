@@ -258,7 +258,7 @@ const write = (editor: File, levels: Levels, placements: Placements, real: Level
 export const arranged = Effect.fnUntraced(function* (options: {
   readonly editor: File
   /** What the file runs as. */
-  readonly workflow: ApiWorkflow.Nodes
+  readonly workflow: ApiWorkflow.ApiWorkflow
   readonly specs: Specs
   /** What the page has of it, and where. */
   readonly levels: Levels

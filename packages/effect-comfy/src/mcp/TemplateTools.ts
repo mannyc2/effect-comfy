@@ -88,6 +88,7 @@ export interface TemplateTool {
  * @category errors
  */
 export type DescribeError =
+  | ComfyError.PromptValidationError
   | Template.TemplateInvalid
   | EditorWorkflow.ConversionFailed
   | ComfyError.WorkflowNotFound

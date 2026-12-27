@@ -33,7 +33,7 @@ export class GetLacking extends Query.Service<GetLacking>()("docs/GetLacking", {
   args: {
     address: Schema.String,
     /** Its nodes with the files that they name. What else is set in them makes no difference. */
-    nodes: ApiWorkflow.Nodes
+    nodes: ApiWorkflow.ApiWorkflow
   },
   success: Lacking,
   error: NoAnswer,
@@ -57,7 +57,7 @@ export class GetLacking extends Query.Service<GetLacking>()("docs/GetLacking", {
 const isFile = (value: unknown): boolean => Predicate.isString(value) && /\.[a-z\d]{2,11}$/i.test(value)
 
 /** What of a workflow a ComfyUI may lack. It stays the same while a number or a prompt changes. */
-export const needsIn = (workflow: ApiWorkflow.Nodes): ApiWorkflow.Nodes =>
+export const needsIn = (workflow: ApiWorkflow.ApiWorkflow): ApiWorkflow.ApiWorkflow =>
   Record.map(workflow, ({ class_type: classType, inputs }) => ({
     class_type: classType,
     inputs: Record.filter(inputs, (each) => isFile(each))

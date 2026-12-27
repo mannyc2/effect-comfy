@@ -12,6 +12,7 @@
  */
 import { Array } from "effect"
 import type { ApiWorkflow } from "../workflow/ApiWorkflow.ts"
+import type { EditorWorkflow } from "../workflow/EditorWorkflow.ts"
 
 // -----------------------------------------------------------------------------
 // Node classes
@@ -304,7 +305,7 @@ export const upscale: ApiWorkflow = {
  * @since 0.0.0
  * @category editor format
  */
-export const txt2imgEditor: Readonly<Record<string, unknown>> = {
+export const txt2imgEditor: EditorWorkflow = {
   version: 0.4,
   last_node_id: 9,
   last_link_id: 9,
@@ -404,7 +405,7 @@ export const txt2imgEditor: Readonly<Record<string, unknown>> = {
  * @since 0.0.0
  * @category editor format
  */
-export const subgraphEditor: Readonly<Record<string, unknown>> = {
+export const subgraphEditor: EditorWorkflow = {
   version: 0.4,
   last_node_id: 4,
   last_link_id: 2,
@@ -499,7 +500,7 @@ export const subgraphApi = {
  * @since 0.0.0
  * @category editor format
  */
-export const nestedEditor: Readonly<Record<string, unknown>> = {
+export const nestedEditor: EditorWorkflow = {
   nodes: [
     {
       id: 1,

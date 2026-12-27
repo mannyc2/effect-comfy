@@ -145,6 +145,7 @@ const node = Effect.fnUntraced(function* (mark: Mark, { class_type, inputs }: Ap
   return recorded
 })
 
+// A recorder sees the workflow of a run that is refused for not being one.
 const isNode = Schema.is(ApiNode)
 
 /** A workflow as a record keeps it, with no title. An entry that is no node is left out. */

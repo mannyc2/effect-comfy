@@ -53,7 +53,7 @@ export type Subject = typeof Subject.Type
 
 /** A workflow to run, and where, or how the page is to play it. */
 export const Plan = Schema.Struct({
-  workflow: ApiWorkflow.Nodes,
+  workflow: ApiWorkflow.ApiWorkflow,
   /** The address of the ComfyUI that runs it. Without one, the page's stand-in for it plays the rest of this. */
   at: Schema.NullOr(Schema.String),
   /** Which nodes run, and how long each takes. */

@@ -21,6 +21,7 @@ import { TestClock } from "effect/testing"
 import { ComfyClient, ComfyConnection, ComfyError, ComfySchema, ComfyUploads } from "../src/index.ts"
 import { ComfyBackends, ComfyPool, ComfyRouter, PoolSchema } from "../src/pool/index.ts"
 import { FakeComfy, Samples } from "../src/testing/index.ts"
+import type { ApiWorkflow } from "../src/workflow/index.ts"
 import { nodeHttpServer } from "./FakeComfyNode.ts"
 
 // The requests to `/upload/image` on their way to the fake, and a gate they
@@ -291,7 +292,7 @@ layer(Env, { buildPerTest: true })("ComfyUploads", (it) => {
             effect
           )
         )
-      const queue = (workflow: Record<string, unknown>) => comfy("QueuePrompt", { workflow })
+      const queue = (workflow: ApiWorkflow.ApiWorkflow) => comfy("QueuePrompt", { workflow })
 
       // Uploaded before the effect, so the second run names the lost file too.
       const ref = yield* uploads.upload(FakeComfy.imageBytes)

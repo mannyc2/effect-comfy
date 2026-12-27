@@ -15,6 +15,7 @@ import {
 } from "effect/http"
 import { Socket } from "effect/socket"
 import * as ComfyConnection from "../../ComfyConnection.ts"
+import { ApiWorkflow } from "../../workflow/ApiWorkflow.ts"
 import type * as AssetRoutes from "./assetRoutes.ts"
 import * as MemorySocket from "./memorySocket.ts"
 import { type Fake } from "./fake.ts"
@@ -26,7 +27,7 @@ import { type FakeState } from "./state.ts"
 // A request body that queues a prompt, for the fake's faulty client.
 const decodePromptRequest = Schema.decodeUnknownOption(
   Schema.fromJsonString(
-    Schema.Struct({ prompt: Schema.Unknown, prompt_id: Schema.optional(Schema.NullOr(Schema.String)) })
+    Schema.Struct({ prompt: ApiWorkflow, prompt_id: Schema.optional(Schema.NullOr(Schema.String)) })
   )
 )
 

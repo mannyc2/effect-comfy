@@ -75,7 +75,7 @@ export interface Start extends Part {
   /** Whether to tell what it asks of a ComfyUI, and what it hears back. */
   readonly hasTalk?: boolean
   /** Hears of the workflows that it has a ComfyUI run. */
-  readonly onTaken?: (workflow: ApiWorkflow.Nodes) => void
+  readonly onTaken?: (workflow: ApiWorkflow.ApiWorkflow) => void
   /** Hears what it failed with, if it does. */
   readonly onFailed?: (problem: string) => void
 }

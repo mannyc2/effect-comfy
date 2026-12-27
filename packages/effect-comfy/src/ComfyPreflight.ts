@@ -9,7 +9,8 @@
  * files in its folders and the files in its input folder. `checkOrFail` fails
  * with the report instead, to `yield*` before queueing. `checkAll` and
  * `checkAllOrFail` do the same for several workflows, and ask for a class they
- * share once.
+ * share once. All four fail with `PromptValidationError` when they are given
+ * something other than a workflow in the API format.
  *
  * It needs only a `ComfyClient`, so it checks against one ComfyUI, a host or
  * a pool alike. Through a pool's, a class counts when any backend has it,
@@ -26,16 +27,16 @@
  *
  * @since 0.0.4
  */
-import { Array, Effect, Option, Predicate, Record, Result, Schema } from "effect"
+import { Array, Effect, Option, Predicate, Record, Schema } from "effect"
 import { ComfyClient } from "./ComfyClient.ts"
-import type { ComfyRequestError } from "./ComfyError.ts"
+import type { ComfyRequestError, PromptValidationError } from "./ComfyError.ts"
+import { checkApi } from "./internal/checkWorkflow.ts"
 import { choicesFor } from "./internal/choices.ts"
 import * as FileList from "./internal/fileList.ts"
 import { lookUp } from "./internal/replaceNodes.ts"
 import * as Validation from "./internal/validation.ts"
-import { ApiNode, type ApiWorkflow } from "./workflow/ApiWorkflow.ts"
+import { type ApiWorkflow, classTypes } from "./workflow/ApiWorkflow.ts"
 import * as NodeSpec from "./workflow/NodeSpec.ts"
-import * as Template from "./workflow/Template.ts"
 
 /**
  * One thing wrong with a workflow, as `check` finds it. Besides the problems
@@ -49,7 +50,6 @@ import * as Template from "./workflow/Template.ts"
  * - `UnknownNodeClass`: the server has no such class (a custom node it lacks),
  *   or its definition fails there; `closest` holds the server's class names
  *   nearest to it.
- * - `MalformedNode`: an entry of the workflow is not a node.
  * - `NoOutputNode`: no node saves or shows a result, so ComfyUI would run
  *   nothing and refuses the workflow. Not reported while a node's class is
  *   unknown, which may be an output node.
@@ -153,24 +153,9 @@ const concurrency = 4
 // Every class `SearchNodes` lists, to suggest one for a class the server lacks.
 const allClasses = 100_000
 
-const decodeNode = Schema.decodeUnknownResult(ApiNode)
-
 type Classes = Readonly<Record<string, Validation.Class>>
 
 type Folders = ReadonlyArray<readonly [folder: string, files: ReadonlyArray<string>]>
-
-// A workflow's nodes, and the entries that are not nodes.
-const nodesOf = (
-  workflow: ApiWorkflow
-): { readonly nodes: Readonly<Record<string, ApiNode>>; readonly malformed: ReadonlyArray<Problem> } => {
-  const [nodes, malformed] = Array.partition(Record.toEntries(workflow), ([node, value]) =>
-    Result.match(decodeNode(value), {
-      onSuccess: (apiNode) => Result.succeed([node, apiNode] as const),
-      onFailure: (error) => Result.fail(Problem.cases.MalformedNode.make({ nodeId: node, message: error.message }))
-    })
-  )
-  return { nodes: Record.fromEntries(nodes), malformed }
-}
 
 // The folder whose files an input's choices are: the one, of those with
 // files, whose files all are among them and that has the most. A tie names
@@ -211,24 +196,19 @@ const missed = (miss: Validation.Miss, folders: Folders): Problem => {
 }
 
 // Whether ComfyUI would refuse the workflow for having no output node: every
-// node read, every class known, and none an output node.
-const lacksOutputNode = (
-  nodes: Readonly<Record<string, ApiNode>>,
-  malformed: ReadonlyArray<Problem>,
-  classes: Classes
-): boolean =>
-  Array.isReadonlyArrayEmpty(malformed) &&
-  Array.every(Record.values(nodes), (node) =>
+// class known, and none an output node.
+const lacksOutputNode = (workflow: ApiWorkflow, classes: Classes): boolean =>
+  Array.every(Record.values(workflow), (node) =>
     Option.exists(Record.get(classes, node.class_type), (nodeClass) => nodeClass.outputNode !== true)
   )
 
 const classTypesOf = (workflows: ReadonlyArray<ApiWorkflow>): ReadonlyArray<string> =>
-  Array.dedupe(Array.flatMap(workflows, (workflow) => Template.classTypes(workflow)))
+  Array.dedupe(Array.flatMap(workflows, (workflow) => classTypes(workflow)))
 
-// Those of `classTypes` that the server has: it answers with none for the others.
-const classesNamed = (comfy: ComfyClient["Service"], classTypes: ReadonlyArray<string>) =>
+// Those of the classes with these `names` that the server has: it answers with none for the others.
+const classesNamed = (comfy: ComfyClient["Service"], names: ReadonlyArray<string>) =>
   Effect.map(
-    Effect.forEach(classTypes, (nodeClass) => comfy("GetObjectInfo", { nodeClass }), { concurrency }),
+    Effect.forEach(names, (nodeClass) => comfy("GetObjectInfo", { nodeClass }), { concurrency }),
     (answers): Classes =>
       Record.fromEntries(
         Array.map(
@@ -243,7 +223,7 @@ const classesNamed = (comfy: ComfyClient["Service"], classTypes: ReadonlyArray<s
 // the server has, when one is still missing, to suggest the nearest.
 const readAll = Effect.fnUntraced(function* (comfy: ComfyClient["Service"], workflows: ReadonlyArray<ApiWorkflow>) {
   const { classes, replace } = yield* lookUp(classTypesOf(workflows), {
-    classes: (classTypes) => classesNamed(comfy, classTypes),
+    classes: (names) => classesNamed(comfy, names),
     replacements: comfy("GetNodeReplacements")
   })
   const replaced = Array.map(workflows, (workflow) => replace(workflow))
@@ -297,25 +277,28 @@ const modelFolders = (comfy: ComfyClient["Service"]): Effect.Effect<Folders> =>
  */
 export const checkAll = Effect.fnUntraced(function* (
   workflows: ReadonlyArray<ApiWorkflow>
-): Effect.fn.Return<ReadonlyArray<Report>, ComfyRequestError, ComfyClient> {
+): Effect.fn.Return<ReadonlyArray<Report>, PromptValidationError | ComfyRequestError, ComfyClient> {
   const comfy = yield* ComfyClient
+  yield* Effect.forEach(
+    workflows,
+    (workflow, index) => checkApi(workflow, workflows.length > 1 ? `Workflow ${index + 1}: ` : ""),
+    {
+      discard: true
+    }
+  )
   const { classes, known, workflows: sent } = yield* readAll(comfy, workflows)
   const reportsWith = (folders: Folders): ReadonlyArray<Report> =>
-    Array.map(sent, (workflow) => {
-      const { malformed, nodes } = nodesOf(workflow)
-      return {
-        problems: [
-          ...malformed,
-          ...Validation.check(
-            nodes,
-            (classType) => Record.get(classes, classType),
-            known,
-            (miss) => missed(miss, folders)
-          ),
-          ...(lacksOutputNode(nodes, malformed, classes) ? [Problem.cases.NoOutputNode.make({})] : [])
-        ]
-      }
-    })
+    Array.map(sent, (workflow) => ({
+      problems: [
+        ...Validation.check(
+          workflow,
+          (classType) => Record.get(classes, classType),
+          known,
+          (miss) => missed(miss, folders)
+        ),
+        ...(lacksOutputNode(workflow, classes) ? [Problem.cases.NoOutputNode.make({})] : [])
+      ]
+    }))
   const reports = reportsWith([])
   // The folders are asked for only to say which one a missing model file goes in.
   return Array.some(reports, ({ problems }) => Array.some(problems, (problem) => Problem.guards.MissingModel(problem)))
@@ -364,7 +347,9 @@ export const checkAll = Effect.fnUntraced(function* (
  * @since 0.0.4
  * @category checking
  */
-export const check = (workflow: ApiWorkflow): Effect.Effect<Report, ComfyRequestError, ComfyClient> =>
+export const check = (
+  workflow: ApiWorkflow
+): Effect.Effect<Report, PromptValidationError | ComfyRequestError, ComfyClient> =>
   Effect.map(checkAll([workflow]), (reports) => Option.getOrElse(Array.head(reports), () => ({ problems: [] })))
 
 /**
@@ -392,7 +377,7 @@ export const check = (workflow: ApiWorkflow): Effect.Effect<Report, ComfyRequest
  */
 export const checkAllOrFail = (
   workflows: ReadonlyArray<ApiWorkflow>
-): Effect.Effect<void, PreflightFailed | ComfyRequestError, ComfyClient> =>
+): Effect.Effect<void, PreflightFailed | PromptValidationError | ComfyRequestError, ComfyClient> =>
   Effect.flatMap(checkAll(workflows), (reports) =>
     Array.isReadonlyArrayNonEmpty(reports) &&
     Array.some(reports, (report) => Array.isReadonlyArrayNonEmpty(report.problems))
@@ -424,4 +409,5 @@ export const checkAllOrFail = (
  */
 export const checkOrFail = (
   workflow: ApiWorkflow
-): Effect.Effect<void, PreflightFailed | ComfyRequestError, ComfyClient> => checkAllOrFail([workflow])
+): Effect.Effect<void, PreflightFailed | PromptValidationError | ComfyRequestError, ComfyClient> =>
+  checkAllOrFail([workflow])

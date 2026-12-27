@@ -5,9 +5,8 @@
 import { Array, Data, Effect, FileSystem, Option, Path, Record, Result, Schema, Stdio, Stream, String } from "effect"
 import { type ComfyClient, type ComfyError, ComfySchema } from "effect-comfy"
 import { WorkflowView } from "effect-comfy/draw"
-import { ApiWorkflow, EditorWorkflow, type NodeSpec, PngMetadata } from "effect-comfy/workflow"
+import { ApiWorkflow, EditorWorkflow, type NodeSpec, PngMetadata, Workflow } from "effect-comfy/workflow"
 import { about, safe, Unusable } from "./unusable.ts"
-import { Contents, contentsOf } from "./workflowFile.ts"
 import { decodeWorkflowPath, stripPrefix } from "./workflows.ts"
 
 type Client = ComfyClient.ComfyClient["Service"]
@@ -31,12 +30,11 @@ export interface Source {
   readonly name: string
   /** What it is called in the picture, when it has a name of its own. */
   readonly title: Option.Option<string>
-  /** In the editor's format or the API format. */
-  readonly workflow: unknown
+  readonly workflow: Workflow.Workflow
   /** The picture it was in, when that is what it made. */
   readonly picture: Option.Option<WorkflowView.Picture>
   /** What ComfyUI ran, when that is known. */
-  readonly ran: Option.Option<ApiWorkflow.Nodes>
+  readonly ran: Option.Option<ApiWorkflow.ApiWorkflow>
   /** For one of ComfyUI's: what each node gave when it ran, as far as it did. */
   readonly outputs: Option.Option<ComfySchema.Outputs>
   /** For a job that failed, the id ComfyUI has for the node it stopped at. */
@@ -54,38 +52,17 @@ export const placeOf = (reference: string): Place =>
 
 /** Any JSON. */
 export const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))
-const decodeNodes = Schema.decodeUnknownEffect(ApiWorkflow.Nodes)
 
-/** What ComfyUI ran to make a picture, which it writes in the PNGs that it saves. */
-export const ranIn = (bytes: Uint8Array): Effect.Effect<Option.Option<ApiWorkflow.Nodes>> =>
-  PngMetadata.text(bytes, "prompt").pipe(
-    Effect.flatMap((text) => Effect.fromOption(text)),
-    Effect.flatMap((text) => decodeJson(text)),
-    Effect.flatMap((prompt) => decodeNodes(prompt)),
-    Effect.option
-  )
-
-// The workflow in a PNG: the graph as it was in the editor or, without that,
-// what ComfyUI ran. An image that ComfyUI saved has both, and shows what the
-// workflow made. One with the graph alone is a drawing of it.
-const readPng = Effect.fnUntraced(function* (bytes: Uint8Array) {
+// An image that ComfyUI saved shows what the workflow made. One with the
+// editor's graph alone is a drawing of it.
+const readBytes = Effect.fnUntraced(function* (bytes: Uint8Array) {
+  const ran = yield* Effect.option(PngMetadata.workflow(bytes))
   return {
-    workflow: yield* Option.match(yield* PngMetadata.text(bytes, "workflow"), {
-      onNone: () => PngMetadata.workflow(bytes),
-      onSome: (graph) => decodeJson(graph)
-    }),
-    picture: Option.flatMap(yield* PngMetadata.text(bytes, "prompt"), () => WorkflowView.picture(bytes)),
-    ran: yield* ranIn(bytes)
+    workflow: yield* Workflow.fromBytes(bytes, { prefer: "editor" }),
+    picture: Option.flatMap(ran, () => WorkflowView.picture(bytes)),
+    ran
   }
 })
-
-const readBytes = (bytes: Uint8Array) =>
-  Effect.flatMap(contentsOf(bytes), (contents) =>
-    Contents.$match(contents, {
-      Json: ({ workflow }) => Effect.succeed({ workflow, picture: Option.none(), ran: Option.none() }),
-      Png: (png) => readPng(png.bytes)
-    })
-  )
 
 const readFile = Effect.fnUntraced(function* (file: string) {
   const fs = yield* FileSystem.FileSystem
@@ -149,12 +126,10 @@ const readSaved = Effect.fnUntraced(function* (comfy: Client, saved: string) {
 // editor or another client that knows it sent it, and what ComfyUI ran.
 const decodeGraph = Schema.decodeUnknownOption(
   Schema.Struct({
-    extra_data: Schema.Struct({
-      extra_pnginfo: Schema.Struct({ workflow: Schema.Record(Schema.String, Schema.Unknown) })
-    })
+    extra_data: Schema.Struct({ extra_pnginfo: Schema.Struct({ workflow: EditorWorkflow.EditorWorkflow }) })
   })
 )
-const decodePrompt = Schema.decodeUnknownOption(Schema.Struct({ prompt: Schema.Record(Schema.String, Schema.Unknown) }))
+const decodePrompt = Schema.decodeUnknownOption(Schema.Struct({ prompt: ApiWorkflow.ApiWorkflow }))
 
 const newestJob = Effect.fnUntraced(function* (comfy: Client) {
   const { jobs } = yield* comfy("ListJobs", { status: ["completed", "failed", "cancelled"], limit: 1 })
@@ -167,9 +142,10 @@ const newestJob = Effect.fnUntraced(function* (comfy: Client) {
 const readJob = Effect.fnUntraced(function* (comfy: Client, job: string) {
   const promptId = job === "last" ? yield* newestJob(comfy) : ComfySchema.PromptId.make(job)
   const { executionError, outputs = {}, workflow: queued } = yield* comfy("GetJob", { promptId })
+  const ran = Option.map(decodePrompt(queued), ({ prompt }) => prompt)
   const workflow = Option.orElse(
-    Option.map(decodeGraph(queued), ({ extra_data }): unknown => extra_data.extra_pnginfo.workflow),
-    () => Option.map(decodePrompt(queued), ({ prompt }): unknown => prompt)
+    Option.map(decodeGraph(queued), ({ extra_data }): Workflow.Workflow => extra_data.extra_pnginfo.workflow),
+    () => ran
   )
   if (Option.isNone(workflow)) {
     return yield* new Unusable({ given: `job:${job}`, reason: "ComfyUI does not say what workflow it ran" })
@@ -180,9 +156,7 @@ const readJob = Effect.fnUntraced(function* (comfy: Client, job: string) {
     title: Option.none(),
     workflow: workflow.value,
     picture: Option.none(),
-    ran: yield* Effect.option(
-      Effect.flatMap(Effect.fromOption(decodePrompt(queued)), ({ prompt }) => decodeNodes(prompt))
-    ),
+    ran,
     outputs: Option.some(outputs),
     failed: Option.map(Option.fromUndefinedOr(executionError), ({ nodeId }) => nodeId)
   } satisfies Source
@@ -211,30 +185,6 @@ export const read = <E, R>(
 /** What to do about a class whose definition was not found. */
 export const remedy = "Start a ComfyUI that has them, set COMFYUI_URL to it, or pass --object-info."
 
-/**
- * A workflow, by the format it is in. The API format does not say where its
- * nodes are or what they look like, so it is laid out anew, which takes the
- * definition of every one of them.
- */
-export type Read = Data.TaggedEnum<{
-  Editor: { readonly workflow: EditorWorkflow.EditorWorkflow }
-  Api: { readonly workflow: ApiWorkflow.Nodes }
-}>
-
-const Read = Data.taggedEnum<Read>()
-
-export const decode = ({ given, workflow }: Source): Effect.Effect<Read, Unusable> =>
-  EditorWorkflow.isEditorFormat(workflow)
-    ? about(given)(Effect.map(EditorWorkflow.decode(workflow), (editor) => Read.Editor({ workflow: editor })))
-    : about(given)(Effect.map(decodeNodes(workflow), (nodes) => Read.Api({ workflow: nodes })))
-
-/** The classes of its nodes. */
-export const classTypes = (graph: Read): ReadonlyArray<string> =>
-  Read.$match(graph, {
-    Editor: ({ workflow }) => EditorWorkflow.classTypes(workflow),
-    Api: ({ workflow }) => Array.dedupe(Array.map(Record.values(workflow), (node) => node.class_type))
-  })
-
 /** A workflow in the editor's format, and what the one it is of has that the editor has no place for. */
 export interface Laid {
   readonly editor: EditorWorkflow.EditorWorkflow
@@ -247,7 +197,7 @@ export interface Laid {
 // A text that the editor would rewrite before it runs it does have a place, and
 // what it makes anew at each run, as it does a view of a 3D scene, is no loss.
 const layOut = Effect.fnUntraced(function* (
-  workflow: ApiWorkflow.Nodes,
+  workflow: ApiWorkflow.ApiWorkflow,
   specs: Readonly<Record<string, NodeSpec.NodeSpec>>
 ): Effect.fn.Return<Laid, EditorWorkflow.ConversionFailed> {
   const whole = yield* Effect.result(EditorWorkflow.fromApi(workflow, specs, { nodeIds: "keep" }))
@@ -260,24 +210,27 @@ const layOut = Effect.fnUntraced(function* (
   }
 })
 
-/** The workflow in the editor's format, whose nodes keep the ids that a job's results have for them. */
+/**
+ * The workflow in the editor's format, whose nodes keep the ids that a job's
+ * results have for them. The API format does not say where its nodes are or
+ * what they look like, so it is laid out anew, which takes the definition of
+ * every one of them.
+ */
 export const toEditor = (
-  { given }: Source,
-  graph: Read,
+  { given, workflow }: Source,
   specs: Readonly<Record<string, NodeSpec.NodeSpec>>
-): Effect.Effect<Laid, Unusable> =>
-  Read.$match(graph, {
-    Editor: ({ workflow }) => Effect.succeed({ editor: workflow, lost: [] }),
-    Api: ({ workflow }) => {
-      const missing = Array.filter(classTypes(graph), (name) => !Record.has(specs, name))
-      return Array.isReadonlyArrayNonEmpty(missing)
-        ? new Unusable({
-            given,
-            reason: `This is in the API format, which takes the definition of every node to draw. Missing: ${Array.join(
-              Array.map(missing, (name) => safe(name)),
-              ", "
-            )}. ${remedy}`
-          })
-        : about(given)(layOut(workflow, specs))
-    }
-  })
+): Effect.Effect<Laid, Unusable> => {
+  if (Workflow.isEditor(workflow)) {
+    return Effect.succeed({ editor: workflow, lost: [] })
+  }
+  const missing = Array.filter(ApiWorkflow.classTypes(workflow), (name) => !Record.has(specs, name))
+  return Array.isReadonlyArrayNonEmpty(missing)
+    ? new Unusable({
+        given,
+        reason: `This is in the API format, which takes the definition of every node to draw. Missing: ${Array.join(
+          Array.map(missing, (name) => safe(name)),
+          ", "
+        )}. ${remedy}`
+      })
+    : about(given)(layOut(workflow, specs))
+}

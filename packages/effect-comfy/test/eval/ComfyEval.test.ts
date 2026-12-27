@@ -10,6 +10,7 @@ import { ComfyClient, ComfyConnection, ComfyError, ComfyUploads } from "../../sr
 import { ComfyBackends, ComfyPool, ComfyRouter, PoolSchema } from "../../src/pool/index.ts"
 import { FakeComfy, Samples } from "../../src/testing/index.ts"
 import { nodeHttpServer } from "../FakeComfyNode.ts"
+import { untyped } from "../untyped.ts"
 import { newRun, withLayer } from "./runs.ts"
 
 const Platform = Layer.mergeAll(FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor)
@@ -146,6 +147,15 @@ describe("ComfyEval.render", () => {
           Array.map(yield* Ref.get(calls), ({ notes, step }) => [step, notes]),
           [["comfy-render", { comfyui: FakeComfy.systemStats.system.comfyui_version }]]
         )
+      })
+    )
+
+    it.effect("fails when it is given another file than the workflow ComfyUI runs", () =>
+      Effect.gen(function* () {
+        const error = yield* Effect.flip(newRun(ComfyEval.render(untyped(Samples.txt2imgEditor))))
+        assert.instanceOf(error, ComfyError.PromptValidationError)
+        assert.strictEqual(error.errorType, "invalid_workflow")
+        assert.strictEqual(yield* rendersOf, 0)
       })
     )
   })

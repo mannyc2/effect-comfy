@@ -1,7 +1,7 @@
 /** What a prompt does when no test says: what the class types in its workflow tell. */
 import { Array, Option, Record, Result } from "effect"
 import { outputImage, previewBytes } from "./fixtures.ts"
-import { classTypeOf, workflowOf } from "./nodes.ts"
+import { classTypeOf } from "./nodes.ts"
 import { Outcome, type Played, type Step } from "./outcome.ts"
 import { scenarioNode } from "./scenarios.ts"
 import { type Job } from "./state.ts"
@@ -22,7 +22,7 @@ const madeUpOutput = "9"
  * node that takes an image gives `outputImage`.
  */
 export const defaultOutcome = (job: Job, ranBefore: boolean): Played => {
-  const workflow = workflowOf(job.prompt)
+  const workflow = job.prompt
   const imageNodes = Array.isReadonlyArrayNonEmpty(job.outputsToExecute) ? job.imageOutputs : [madeUpOutput]
   const outputs = Record.fromIterableWith(imageNodes, (node) => [node, { images: [outputImage] }])
   if (ranBefore) {

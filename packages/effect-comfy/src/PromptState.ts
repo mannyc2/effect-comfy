@@ -40,8 +40,8 @@ import { Array, Clock, Effect, Function, Number, Option, Record, Schema, Stream,
 import { RunFailed, RunInterrupted } from "./ComfyError.ts"
 import { HistoryEntry, NodeErrors, NodeFailure, NodeProgress, Outputs, PromptId, RunEvent } from "./ComfySchema.ts"
 import * as RunTracker from "./internal/runTracker.ts"
-import { nodeOf } from "./internal/workflowNode.ts"
 import type { ApiWorkflow } from "./workflow/ApiWorkflow.ts"
+import { titleOf } from "./workflow/internal/inputNames.ts"
 
 const Milliseconds = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
 
@@ -149,8 +149,10 @@ const overallProgress = Schema.optional(Schema.Finite.check(Schema.isBetween({ m
  *   until it stops, and a cached node, which did not run, never is.
  *
  *   What ComfyUI sent while the WebSocket was down is lost. A node that ended
- *   then counts as running until the first event after, one that started then
- *   counts from that event, and one that did both is not in `nodeMs`.
+ *   then counts as running until ComfyUI next reports the nodes' states
+ *   (`ProgressState`), which can be later than the first event after. One that
+ *   started then counts from that report, and one that did both is not in
+ *   `nodeMs`.
  *
  * @since 0.0.2
  * @category models
@@ -276,15 +278,15 @@ const activeNodeOf = ({ current, nodes, running, workflow }: RunTracker.Tracker)
   if (nodeId === undefined) {
     return undefined
   }
-  const node = Option.flatMap(Option.fromNullishOr(workflow), (known) => nodeOf(known, nodeId))
+  const node = Option.flatMap(Option.fromNullishOr(workflow), (known) => Record.get(known, nodeId))
   return {
     nodeId,
     ...Option.match(node, {
       onNone: () => ({}),
-      onSome: ({ _meta: meta, class_type: classType }) => ({
-        classType,
-        ...(meta?.title === undefined ? {} : { title: meta.title })
-      })
+      onSome: (known) => {
+        const title = titleOf(known)
+        return { classType: known.class_type, ...(title === undefined ? {} : { title }) }
+      }
     }),
     ...Option.match(Record.get(running, nodeId), {
       onNone: () => ({}),

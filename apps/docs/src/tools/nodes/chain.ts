@@ -243,7 +243,7 @@ export const openInputs = (
 export const promptOf = (
   { nodes, wires }: Chain,
   valuesOf: (name: string) => Readonly<Record<string, unknown>>
-): ApiWorkflow.Nodes =>
+): ApiWorkflow.ApiWorkflow =>
   Record.fromEntries(
     Array.map(nodes, (name, node) => [
       `${node + 1}`,

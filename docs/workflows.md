@@ -25,8 +25,7 @@ reading of the code, not something it states.
   `Argument.FileSchema(..., ComfyRpcs.Workflow)` and sends it as is. There is no way to change an
   input, so every variation needs its own exported file.
 - An editor-format file (what File → Save writes) also decodes as a `Record`. ComfyUI fails on it
-  before it validates anything, and answers a bare 500, so `Run` and `QueuePrompt` send none: they fail
-  with a `PromptValidationError` whose `errorType` is `editor_format`. `RunTemplate` takes both formats.
+  before it validates anything, and answers a bare 500.
 - `GetObjectInfo` returns `NodeDefinition`s, but `NodeDefinition` keeps each input spec as
   `unknown` and leaves out `input_order`, `python_module` and `output_is_list`.
 - `UploadImage` exists, so a run can upload its own input images.
@@ -465,7 +464,7 @@ export const DescribeTemplate = Rpc.make("DescribeTemplate", {
     outputs: Schema.optional(Schema.Array(Schema.String)) // output nodes a run will ask for
   },
   success: Template.Description, // parameters and outputs
-  error: Schema.Union([TemplateInvalid, ConversionFailed, WorkflowNotFound, ComfyRequestError])
+  error: Schema.Union([PromptValidationError, TemplateInvalid, ConversionFailed, WorkflowNotFound, ComfyRequestError])
 }).annotate(Tool.Readonly, true)
 
 export const RunTemplate = Rpc.make("RunTemplate", {
@@ -1103,8 +1102,7 @@ Both find:
 | `UnknownOption`                                | a DynamicCombo key none of its options has                                            |
 | `TooFewRows`, `TooManyRows`, `UnknownRowInput` | a DynamicGroup short of `min` rows, a row at or past `max`, a name no row's field has |
 
-Only the live check finds `MalformedNode` (an entry with no `class_type` or `inputs`),
-`NoOutputNode` (ComfyUI's `prompt_no_outputs`; not reported while a class is unknown, since it may
+Only the live check finds `NoOutputNode` (ComfyUI's `prompt_no_outputs`; not reported while a class is unknown, since it may
 be the output node), `MissingModel` (a loader's file the server's list lacks, with the nearest and,
 when one folder's files are exactly what the list holds, the folder) and `MissingInputFile` (an
 input the editor uploads to, `LoadImage`'s image, naming a file not in the input folder). Offline,
@@ -1188,13 +1186,13 @@ core nodes too.
 
 ### Procedures over user data
 
-| Procedure        | Route                                              | Annotation  | Errors                               |
-| ---------------- | -------------------------------------------------- | ----------- | ------------------------------------ |
-| `ListWorkflows`  | `GET /api/v2/userdata?path=workflows`              | readonly    | `ComfyRequestError`                  |
-| `GetWorkflow`    | `GET /api/userdata/workflows%2F{path}`             | readonly    | `WorkflowNotFound`                   |
-| `SaveWorkflow`   | `POST /api/userdata/workflows%2F{path}?overwrite=` | destructive | `WorkflowExists`                     |
-| `MoveWorkflow`   | `POST /api/userdata/.../move/...?overwrite=`       | destructive | `WorkflowNotFound`, `WorkflowExists` |
-| `DeleteWorkflow` | `DELETE /api/userdata/workflows%2F{path}`          | destructive | `WorkflowNotFound`                   |
+| Procedure        | Route                                              | Annotation  | Errors                                    |
+| ---------------- | -------------------------------------------------- | ----------- | ----------------------------------------- |
+| `ListWorkflows`  | `GET /api/v2/userdata?path=workflows`              | readonly    | `ComfyRequestError`                       |
+| `GetWorkflow`    | `GET /api/userdata/workflows%2F{path}`             | readonly    | `WorkflowNotFound`                        |
+| `SaveWorkflow`   | `POST /api/userdata/workflows%2F{path}?overwrite=` | destructive | `WorkflowExists`, `PromptValidationError` |
+| `MoveWorkflow`   | `POST /api/userdata/.../move/...?overwrite=`       | destructive | `WorkflowNotFound`, `WorkflowExists`      |
+| `DeleteWorkflow` | `DELETE /api/userdata/workflows%2F{path}`          | destructive | `WorkflowNotFound`                        |
 
 - Paths are relative to `workflows/` and encoded as one segment (`/` as `%2F`, `%` as `%25`).
   `WorkflowPath` refuses `..`, absolute paths, files other than `.json`, and hidden files and
@@ -1588,19 +1586,37 @@ The editor keeps unknown keys under `extra`, so a saved workflow carries its set
 `extra["effect-comfy"]` and needs no file beside it. Whether the editor keeps that key through a load
 and save needs checking in a real editor **(inferred from the schema's `passthrough`)**.
 
+## Something other than a workflow
+
+A caller may pass the wrong one of the two formats, the body of a `/prompt` request, or a file that is no
+workflow at all. The schemas of the two formats (`ApiWorkflow.ApiWorkflow`, `EditorWorkflow.EditorWorkflow`
+and `Workflow.Workflow` for either) refuse it with a message that says which it is and what to do, and so
+does every call that takes a workflow:
+
+- The call fails with a `PromptValidationError` whose `errorType` is `invalid_workflow`, before ComfyUI is
+  asked for anything. ComfyUI itself answers an editor-format workflow with a bare 500.
+- `src/internal/checkWorkflow.ts` makes the check where a call is handled, by one connection or by a pool.
+  The payload's own schema takes any value: `effect/rpc` dies of a payload that doesn't fit, which a caller
+  cannot catch and which says only that validation failed. A pool passes a call on without a second check.
+- The messages hold no text of the workflow, since they may be logged.
+- A node must have a `class_type` and `inputs`, which may be empty. A workflow of no nodes passes: ComfyUI
+  says itself that it has no outputs.
+
+`Workflow.fromBytes` reads either format from a file or from a PNG that ComfyUI saved, and `Workflow.fromJson`
+from text. They fail with `Workflow.InvalidWorkflow`, whose message is the same.
+
 ## Reading and editing an API workflow
 
 Code that builds a workflow, or receives one, reads and changes it before it runs: the test that
 checks a built graph, the tool that sets a seed, the console that shows what changed between two
-runs. `ApiWorkflow` holds that next to the format's schemas, as pure functions over `Nodes` (a
-workflow whose every entry is an `ApiNode`, which `Graph` gives and `ApiWorkflow.Nodes`
-decodes). None changes the workflow it is given, and each keeps the workflow's order.
+runs. `ApiWorkflow` holds that next to the format's schemas, as pure functions over an
+`ApiWorkflow`. None changes the workflow it is given, and each keeps the workflow's order.
 
 ```ts
 ApiWorkflow.findNodes(workflow, { classType: "KSampler" }) // [id, node] pairs; a title, or a function, works too
 ApiWorkflow.findSingle(workflow, { title: "Positive" }) // Result<[id, node], SingleNodeNotFound>
 ApiWorkflow.followLink(workflow, node.inputs["model"]) // Option<{ id, node, slot }>
-ApiWorkflow.prune(workflow, [Graph.nodeId(save)]) // Result<Nodes, UnknownNodes>
+ApiWorkflow.prune(workflow, [Graph.nodeId(save)]) // Result<ApiWorkflow, UnknownNodes>
 ApiWorkflow.patch(workflow, { "3": { inputs: { seed: 5, denoise: undefined }, title: "Sampler" } })
 ApiWorkflow.diff(before, after) // { paired, changed, added, removed }
 ```

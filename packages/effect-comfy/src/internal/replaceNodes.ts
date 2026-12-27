@@ -5,20 +5,11 @@
  * has a replacement for. `ComfyPreflight` and templates check a workflow, and
  * `FakeComfy` runs one, as it is after this.
  */
-import { Array, Effect, Option, Predicate, Record, Result, Schema } from "effect"
+import { Array, Effect, Option, Predicate, Record, Result } from "effect"
 import { InputMapping, type NodeReplacement, type NodeReplacements } from "../ComfySchema.ts"
-import type { ApiWorkflow } from "../workflow/ApiWorkflow.ts"
+import type { ApiNode, ApiWorkflow } from "../workflow/ApiWorkflow.ts"
 
-const decodeNode = Schema.decodeUnknownOption(
-  Schema.StructWithRest(
-    Schema.Struct({ class_type: Schema.String, inputs: Schema.Record(Schema.String, Schema.Unknown) }),
-    [Schema.Record(Schema.String, Schema.Unknown)]
-  )
-)
-
-type Node = NonNullable<Option.Option.Value<ReturnType<typeof decodeNode>>>
-
-const replaced = (node: Node, { inputs, newClass }: NodeReplacement): Node => ({
+const replaced = (node: ApiNode, { inputs, newClass }: NodeReplacement): ApiNode => ({
   ...node,
   class_type: newClass,
   inputs: Record.fromEntries(
@@ -47,15 +38,10 @@ export const replaceNodes = (
   has: (classType: string) => boolean
 ): ApiWorkflow => {
   const applied = Record.getSomes(
-    Record.map(workflow, (value) =>
-      Option.flatMap(decodeNode(value), (node) =>
-        has(node.class_type)
-          ? Option.none()
-          : Option.map(
-              Option.filter(replacementFor(replacements, node.class_type), ({ newClass }) => has(newClass)),
-              (replacement) => ({ node, replacement })
-            )
-      )
+    Record.map(workflow, (node) =>
+      has(node.class_type)
+        ? Option.none()
+        : Option.filter(replacementFor(replacements, node.class_type), ({ newClass }) => has(newClass))
     )
   )
   if (Record.isEmptyReadonlyRecord(applied)) {
@@ -68,21 +54,18 @@ export const replaceNodes = (
     }
     const [source, slot] = value
     const output = Predicate.isString(source)
-      ? Option.flatMap(Record.get(applied, source), ({ replacement }) =>
-          Array.findLast(replacement.outputs, ({ oldIndex }) => oldIndex === slot)
+      ? Option.flatMap(Record.get(applied, source), ({ outputs }) =>
+          Array.findLast(outputs, ({ oldIndex }) => oldIndex === slot)
         )
       : Option.none()
     return Option.match(output, { onNone: () => value, onSome: ({ newIndex }) => [source, newIndex] })
   }
-  return Record.map(workflow, (value, id) => {
+  return Record.map(workflow, (old, id) => {
     const node = Option.match(Record.get(applied, id), {
-      onNone: () => decodeNode(value),
-      onSome: ({ node: old, replacement }) => Option.some(replaced(old, replacement))
+      onNone: () => old,
+      onSome: (replacement) => replaced(old, replacement)
     })
-    return Option.match(node, {
-      onNone: () => value,
-      onSome: (each) => ({ ...each, inputs: Record.map(each.inputs, (input) => relinked(input)) })
-    })
+    return { ...node, inputs: Record.map(node.inputs, (input) => relinked(input)) }
   })
 }
 

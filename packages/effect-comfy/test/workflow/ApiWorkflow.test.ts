@@ -9,7 +9,7 @@ import { isUnchanged, ok, renamed, renumber } from "./galleryDiff.ts"
 type Workflow = Record<string, ApiWorkflow.ApiNode>
 
 // The samples are known to decode; a failure there is a broken test, not a result.
-const nodesOf = (workflow: unknown) => Effect.orDie(Schema.decodeUnknownEffect(ApiWorkflow.Nodes)(workflow))
+const nodesOf = (workflow: unknown) => Effect.orDie(Schema.decodeUnknownEffect(ApiWorkflow.ApiWorkflow)(workflow))
 
 const failure = <A, E>(result: Result.Result<A, E>): E =>
   Result.match(result, {

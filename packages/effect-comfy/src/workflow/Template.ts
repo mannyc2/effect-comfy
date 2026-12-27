@@ -21,7 +21,7 @@
  * @since 0.0.0
  */
 import { Array, Effect, HashSet, Option, Order, Predicate, Random, Record, Result, Schema, String } from "effect"
-import { ApiNode, type ApiWorkflow } from "./ApiWorkflow.ts"
+import { type ApiNode, ApiWorkflow } from "./ApiWorkflow.ts"
 import * as ApiGraph from "../internal/apiGraph.ts"
 import * as Offered from "../internal/choices.ts"
 import * as Closest from "../internal/closest.ts"
@@ -158,7 +158,7 @@ export type OutputNode = typeof OutputNode.Type
  * @category models
  */
 export const Template = Schema.Struct({
-  workflow: Schema.Record(Schema.String, ApiNode),
+  workflow: ApiWorkflow,
   settings: Schema.optional(Settings),
   description: Schema.optional(Schema.String),
   parameters: Schema.Array(Parameter),
@@ -259,10 +259,7 @@ const NearestNames = Schema.Array(Schema.String).pipe(
 /**
  * One thing wrong with a template or with the values given to it.
  *
- * - `EditorFormat`: the file is the editor's format (File → Save), not the API
- *   format (Export (API)). `EditorWorkflow.toApi` converts it.
  * - `BadSettings`: the settings a saved workflow carries are not readable.
- * - `MalformedNode`: a top-level entry is not a node.
  * - `UnknownNodeClass`: the server has no such class (a missing custom node),
  *   or its definition fails there.
  * - `UnknownInput`: the node sets an input its class does not declare, whose
@@ -273,9 +270,8 @@ const NearestNames = Schema.Array(Schema.String).pipe(
  *   loads a list of LoRAs does (`lora_1`, `lora_2`). ComfyUI ignores those that
  *   a class does not take.
  * - `NoOutputNode`: no node saves or shows a result, so ComfyUI would run
- *   nothing and refuses the workflow. It is not reported while an entry is
- *   not a node or a node's class is unknown, since that one may be an
- *   output node.
+ *   nothing and refuses the workflow. It is not reported while a node's class
+ *   is unknown, since that one may be an output node.
  * - `MalformedLink`: an input holds a list that is not a link, the id of a
  *   node and the number of one of its outputs, and ComfyUI reads it as one: any
  *   list, or a list value (`{ "__value__": [...] }`) of one text and one number.
@@ -324,9 +320,7 @@ const NearestNames = Schema.Array(Schema.String).pipe(
  * @category errors
  */
 export const Problem = Schema.TaggedUnion({
-  EditorFormat: {},
   BadSettings: { message: Schema.String },
-  MalformedNode: { nodeId: Schema.String, message: Schema.String },
   UnknownNodeClass: { nodeId: Schema.String, classType: Schema.String },
   UnknownInput: {
     nodeId: Schema.String,
@@ -398,12 +392,8 @@ const offer: (choices: Choices) => string = Choices.match({
  * @category errors
  */
 export const describeProblem: (problem: Problem) => string = Problem.match({
-  EditorFormat: () =>
-    "This workflow is in the editor's format (File > Save). Export it in the API format (File > Export (API)), or convert it with EditorWorkflow.toApi.",
   BadSettings: ({ message }) =>
     `The workflow's ${settingsKey} settings cannot be read: ${message}. Fix them, or remove them to use the defaults.`,
-  MalformedNode: ({ message, nodeId }) =>
-    `Node ${nodeId} is not a ComfyUI node: ${message}. Export the workflow from ComfyUI again.`,
   UnknownNodeClass: ({ classType, nodeId }) => Format.unknownNodeClass(nodeId, classType),
   UnknownInput: ({ classType, closest, input, nodeId }) =>
     `Node ${nodeId} sets "${input}", which ${classType} does not have. ${Format.suggest(closest ?? [], "Remove it, or update the node to the version that has it.")}`,
@@ -530,10 +520,7 @@ const decodeValue = (input: Checked, name: string, value: unknown): Result.Resul
 // Reading a workflow
 // -----------------------------------------------------------------------------
 
-type Nodes = Readonly<Record<string, ApiNode>>
 type Specs = Readonly<Record<string, NodeSpec.NodeSpec>>
-
-const decodeNode = Schema.decodeUnknownResult(ApiNode)
 
 // The entries that JSON keeps: a host gets no key whose value is `undefined`.
 const present = (record: Readonly<Record<string, unknown>>): Record<string, unknown> =>
@@ -549,24 +536,17 @@ interface KnownNode {
 }
 
 interface Reading {
-  readonly nodes: Nodes
+  readonly nodes: ApiWorkflow
   readonly links: ApiGraph.ApiGraph
   readonly known: ReadonlyArray<KnownNode>
-  /** The entries that are no node, then the nodes of a class the server lacks. */
-  readonly unreadable: ReadonlyArray<Extract<Problem, { readonly _tag: "MalformedNode" | "UnknownNodeClass" }>>
+  /** The nodes of a class the server lacks. */
+  readonly unknown: ReadonlyArray<Extract<Problem, { readonly _tag: "UnknownNodeClass" }>>
 }
 
 const read = (workflow: ApiWorkflow, specs: Specs): Reading => {
-  const [entries, malformed] = Array.separate(
-    Array.map(Record.toEntries(present(workflow)), ([nodeId, entry]) =>
-      Result.mapBoth(decodeNode(entry), {
-        onFailure: ({ message }) => Problem.cases.MalformedNode.make({ nodeId, message }),
-        onSuccess: (node) => [nodeId, { ...node, inputs: present(node.inputs) }] as const
-      })
-    )
-  )
+  const nodes = Record.map(workflow, (node): ApiNode => ({ ...node, inputs: present(node.inputs) }))
   const [known, unknown] = Array.separate(
-    Array.map(entries, ([nodeId, node]) =>
+    Array.map(Record.toEntries(nodes), ([nodeId, node]) =>
       Option.match(Record.get(specs, node.class_type), {
         onNone: () => Result.fail(Problem.cases.UnknownNodeClass.make({ nodeId, classType: node.class_type })),
         onSome: (spec) =>
@@ -574,8 +554,7 @@ const read = (workflow: ApiWorkflow, specs: Specs): Reading => {
       })
     )
   )
-  const nodes = Record.fromEntries(entries)
-  return { nodes, links: ApiGraph.fromNodes(nodes), known, unreadable: [...malformed, ...unknown] }
+  return { nodes, links: ApiGraph.fromNodes(nodes), known, unknown }
 }
 
 // Whether a template can set an input of `node` that is not linked. A
@@ -769,7 +748,7 @@ const missedBy = (
 // complete, a stricter rule than ComfyUI's, which would run the other outputs
 // and list the broken one in its answer.
 const linkProblemsOf = (
-  { links, nodes, unreadable }: Reading,
+  { links, nodes, unknown }: Reading,
   specs: Specs,
   ends: Array.NonEmptyReadonlyArray<string>,
   missing: Template["missing"]
@@ -784,7 +763,7 @@ const linkProblemsOf = (
   )
   const loops = Array.filter(ApiGraph.loops(links.graph), (loop) => Array.some(loop, (nodeId) => runs({ nodeId })))
   const complete = completeAmong(links, ends, [
-    ...unreadable,
+    ...unknown,
     ...malformed,
     ...missingSources,
     ...missingOutputs,
@@ -846,22 +825,22 @@ interface Ends extends Resolved {
 }
 
 // The output nodes a run asks for: every one when it names none. A run needs
-// one, and an empty list asks for none. While something in the workflow could
-// not be read (`allRead` is false), that may be the output node that is missing.
+// one, and an empty list asks for none. While the class of a node is unknown
+// (`allKnown` is false), that may be the output node that is missing.
 const endsOf = (
   outputs: ReadonlyArray<OutputNode>,
   asked: ReadonlyArray<string> | undefined,
-  allRead: boolean
+  allKnown: boolean
 ): Ends => {
   const all = Array.map(outputs, ({ nodeId }) => nodeId)
   const { ids, problems } = resolveOutputs(outputs, asked ?? all)
-  const isNone = asked?.length === 0 || (allRead && Array.isReadonlyArrayEmpty(outputs))
+  const isNone = asked?.length === 0 || (allKnown && Array.isReadonlyArrayEmpty(outputs))
   return {
     ids,
     checked: Array.isReadonlyArrayEmpty(ids) ? all : ids,
     problems: [
       ...(isNone ? [Problem.cases.NoOutputNode.make({})] : []),
-      ...Array.filter(problems, (problem) => allRead || !Problem.guards.UnknownOutput(problem))
+      ...Array.filter(problems, (problem) => allKnown || !Problem.guards.UnknownOutput(problem))
     ]
   }
 }
@@ -907,7 +886,7 @@ const unknownName = (parameters: ReadonlyArray<Parameter>, name: string): Proble
 // Reads the names of a workflow's inputs: the parameter each means, or why
 // it means none that can be set.
 const resolver =
-  (nodes: Nodes, names: InputNames.Names, parameters: ReadonlyArray<Parameter>) =>
+  (nodes: ApiWorkflow, names: InputNames.Names, parameters: ReadonlyArray<Parameter>) =>
   (name: string): Result.Result<Parameter, Problem> =>
     Option.match(Record.get(names, name), {
       onNone: () => Result.fail(unknownName(parameters, name)),
@@ -949,7 +928,7 @@ const conflictsOf = (values: ReadonlyArray<Given>): ReadonlyArray<Problem> =>
   )
 
 const withValues = (
-  workflow: Nodes,
+  workflow: ApiWorkflow,
   values: ReadonlyArray<Pick<Given, "parameter" | "value">>
 ): Record<string, ApiNode> =>
   Record.map(workflow, (node, nodeId) => {
@@ -968,27 +947,6 @@ const withValues = (
 // -----------------------------------------------------------------------------
 // Constructors
 // -----------------------------------------------------------------------------
-
-/**
- * The class types a workflow uses, to know which `NodeSpec`s `make` needs.
- * Entries that are not nodes are skipped; `make` reports them.
- *
- * **Example** (Listing the classes of a workflow, each once)
- *
- * ```ts import.meta.vitest
- * import { Samples } from "effect-comfy/testing"
- * import { Template } from "effect-comfy/workflow"
- *
- * Template.classTypes(Samples.upscale) // => ["LoadImage", "ImageScaleBy", "SaveImage"]
- * ```
- *
- * @since 0.0.0
- * @category constructors
- */
-export const classTypes = (workflow: ApiWorkflow): ReadonlyArray<string> =>
-  Array.dedupe(
-    Array.filterMap(Record.values(workflow), (entry) => Result.map(decodeNode(entry), (node) => node.class_type))
-  )
 
 /**
  * How `make` reads a workflow for one run.
@@ -1017,8 +975,7 @@ export interface MakeOptions {
  * Checks a workflow against the node classes in `specs` and lists its
  * parameters and output nodes.
  *
- * It fails with every problem it finds: entries that are not nodes, classes
- * missing from `specs`, inputs a class does not declare, no output node,
+ * It fails with every problem it finds: classes missing from `specs`, inputs a class does not declare, no output node,
  * current values that fail their input's checks (such as a model file the
  * server does not have, or a DynamicCombo key none of its options has),
  * lists that are no link, links to nodes the workflow does not have or to
@@ -1096,13 +1053,10 @@ export const make: (
   settings?: Settings,
   options?: MakeOptions
 ) => Effect.Effect<Template, TemplateInvalid> = Effect.fnUntraced(function* (workflow, specs, settings, options) {
-  if (Format.isEditorFormat(workflow)) {
-    return yield* new TemplateInvalid({ problems: [Problem.cases.EditorFormat.make({})] })
-  }
   const reading = read(workflow, specs)
-  const { known, links, nodes, unreadable } = reading
+  const { known, links, nodes, unknown } = reading
   const outputs = outputNodesOf(known)
-  const ends = endsOf(outputs, options?.outputs, Array.isReadonlyArrayEmpty(unreadable))
+  const ends = endsOf(outputs, options?.outputs, Array.isReadonlyArrayEmpty(unknown))
   const runs = readBy(links, ends.checked)
   const running = Array.filter(known, (node) => runs(node))
 
@@ -1175,7 +1129,7 @@ export const make: (
   )
   const { fixed, lists } = leftOutOf(missing, found)
   yield* failIfAny([
-    ...unreadable,
+    ...unknown,
     ...Array.flatMap(running, (node) => inputProblemsOf(node)),
     ...ends.problems,
     ...Array.map(misread, (each) => Problem.cases.MalformedLink.make(each)),

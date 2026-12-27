@@ -5,6 +5,7 @@ import { Array, Effect, Layer, Predicate, Record, Schema } from "effect"
 import { ComfyClient, ComfyError } from "../../../src/index.ts"
 import * as Wire from "../../../src/internal/wire.ts"
 import { DryRun, Samples } from "../../../src/testing/index.ts"
+import { ApiWorkflow } from "../../../src/workflow/index.ts"
 import * as Recording from "../../recorded/Recording.ts"
 import { node } from "../nodes.ts"
 import { type Request, changed, decodeObjectInfo, refusal, sampleDryRun } from "./workflows.ts"
@@ -41,15 +42,6 @@ layer(sampleDryRun)("A dry run refuses", (it) => {
       {
         errorType: "missing_node_type",
         message: "Node 'NoSuchNode' not found. The custom node may not be installed.",
-        details: "Node ID '#10'"
-      }
-    ],
-    [
-      "a node with no class",
-      { workflow: { ...txt2img, "10": { inputs: {}, _meta: { title: "Mine" } } } },
-      {
-        errorType: "missing_node_type",
-        message: "Node 'Mine' has no class_type. The workflow may be corrupted or a custom node is missing.",
         details: "Node ID '#10'"
       }
     ],
@@ -216,7 +208,7 @@ layer(sampleDryRun)("A dry run refuses", (it) => {
 
 const decodeRejected = Schema.decodeUnknownEffect(Wire.PromptRejected)
 
-const decodePrompt = Schema.decodeUnknownEffect(Schema.Struct({ prompt: Schema.Record(Schema.String, Schema.Unknown) }))
+const decodePrompt = Schema.decodeUnknownEffect(Schema.Struct({ prompt: ApiWorkflow.ApiWorkflow }))
 
 const jsonOf = (body: Recording.Body | undefined): unknown =>
   body !== undefined && Recording.Body.guards.Json(body) ? body.value : undefined

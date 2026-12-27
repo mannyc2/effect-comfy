@@ -60,12 +60,6 @@ import { ExceptionMessage } from "./exceptionMessage.ts"
 import { NullAsMissing } from "./nullAsMissing.ts"
 import { typedField } from "./typedField.ts"
 
-/**
- * A saved or gallery workflow, in either format, read as a JSON object; the
- * formats are told apart afterwards.
- */
-export const AnyWorkflow = Schema.Record(Schema.String, Schema.Unknown)
-
 // -----------------------------------------------------------------------------
 // Prompts and the queue
 // -----------------------------------------------------------------------------
@@ -91,7 +85,9 @@ export const PromptRejected = Schema.Struct({
   node_errors: Schema.optional(Schema.Unknown)
 })
 
-const isJsonObject = Schema.is(AnyWorkflow)
+const JsonObject = Schema.Record(Schema.String, Schema.Unknown)
+
+const isJsonObject = Schema.is(JsonObject)
 
 /** `withoutTracebacks` for a value that may be no record, such as what a custom node sends. */
 export const scrubTraceback = (value: unknown): unknown => {
@@ -117,7 +113,7 @@ export const withoutTracebacks = (record: Readonly<Record<string, unknown>>): Re
 // ComfyUI writes a validation report itself, but a custom node or another
 // server may answer with anything, so each part is read on its own: one that
 // cannot be read gives "" or nothing, and the rest of the report stays.
-const decodeObject = Schema.decodeUnknownOption(AnyWorkflow)
+const decodeObject = Schema.decodeUnknownOption(JsonObject)
 const decodeList = Schema.decodeUnknownOption(Schema.Array(Schema.Unknown))
 const decodeText = Schema.decodeUnknownOption(Schema.String)
 const decodeTexts = Schema.decodeUnknownOption(Schema.Array(Schema.String))

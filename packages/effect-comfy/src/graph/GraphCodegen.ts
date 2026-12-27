@@ -60,6 +60,7 @@ import { invisible } from "../internal/invisible.ts"
 import { typesMatch } from "../internal/linkTypes.ts"
 import { listed } from "../internal/listed.ts"
 import type { ApiNode } from "../workflow/ApiWorkflow.ts"
+import { titleOf } from "../workflow/internal/inputNames.ts"
 import {
   AutogrowNames,
   autogrowNames,
@@ -1194,9 +1195,6 @@ const access = (declared: Declared): string =>
   declared.binding.name === declared.spec.classType || exportsRealName(declared)
     ? memberCode(declared.spec.classType)
     : `.${declared.binding.name}`
-
-// The title a node holds, if any.
-const titleOf = ({ _meta: meta }: ApiNode): string | undefined => meta?.title
 
 // A name from a node's title, when the title is its own and has a letter or a
 // digit.

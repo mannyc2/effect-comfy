@@ -32,16 +32,15 @@ import { RpcGroup } from "effect/rpc"
 import type * as ComfyHost from "../ComfyHost.ts"
 import type { ComfyRequestError } from "../ComfyError.ts"
 import { SubscribeLogs } from "../ComfyRpcs.ts"
-import { withCallDetails } from "../internal/callDetails.ts"
 import * as HostCommon from "../internal/host.ts"
 import { secureRandom } from "../internal/random.ts"
 import { adminTokenRefused } from "../internal/tokenAuth.ts"
 import type { ComfyBackends } from "../pool/ComfyBackends.ts"
 import { PooledRpcs } from "../pool/ComfyPool.ts"
-import { makeProcedures } from "../pool/internal/dispatch.ts"
+import { makeHandlers } from "../pool/internal/dispatch.ts"
 import { isReadyBackend } from "../pool/internal/eligibility.ts"
 import { type PoolDispatchConfig, resolvePoolRuntime } from "../pool/internal/runtime.ts"
-import type { BackendRequired, NoAvailableBackend, PoolError, UnknownBackend } from "../pool/PoolError.ts"
+import { type PoolError, toComfyRequestError } from "../pool/PoolError.ts"
 import * as PoolRouting from "../pool/PoolRouting.ts"
 import { BackendId } from "../pool/PoolSchema.ts"
 import * as RpcGuards from "../RpcGuards.ts"
@@ -141,16 +140,15 @@ const BackendImagePathParams = Schema.Struct({
 const decodeBackendId = Schema.decodeUnknownOption(BackendId)
 
 // A pool's own errors, as the responses of an image's route.
-const respondPoolErrors = (
-  image: Effect.Effect<Uint8Array, ComfyRequestError | UnknownBackend | BackendRequired | NoAvailableBackend>
-) =>
+const respondPoolErrors = (image: Effect.Effect<Uint8Array, ComfyRequestError | PoolError>) =>
   Effect.catchTags(image, {
     BackendRequired: () =>
       Effect.fail(
         HostCommon.textError("Several backends have a file of this name: say which with ?backend=", "BadRequest")
       ),
     UnknownBackend: () => Effect.fail(HostCommon.textError("Not found", "NotFound")),
-    NoAvailableBackend: () => Effect.fail(HostCommon.textError("Service unavailable", "ServiceUnavailable"))
+    NoAvailableBackend: () => Effect.fail(HostCommon.textError("Service unavailable", "ServiceUnavailable")),
+    UploadNotCopied: (error) => Effect.fail(toComfyRequestError(error))
   })
 
 /**
@@ -198,14 +196,13 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
       const runtime = yield* resolvePoolRuntime(options)
       const { backends, breaker, directory, hooks, router, storage, userdataBackend } = runtime
 
-      const procedures = makeProcedures(backends, directory, {
+      const handlers = makeHandlers(backends, directory, {
         storage,
         userdataBackend,
         router,
         breaker,
         hooks
       })
-      const handlers = withCallDetails<PoolError, PoolRouting.RoutingContext>(procedures)
       const handlersLayer = MultiHostRpcs.toLayer(MultiHostRpcs.of(handlers)).pipe(Layer.provide(setup.handlerSafety))
 
       const adminBearerToken = Layer.succeed(
@@ -245,7 +242,7 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
         return Option.isSome(named) && Option.isNone(backendId)
           ? Effect.succeed(HostCommon.textError("Not found", "NotFound"))
           : setup.respondImage(request, filename, (ref) =>
-              procedures.GetImage(ref).pipe(
+              handlers.GetImage(ref).pipe(
                 Effect.provideService(PoolRouting.RoutingContext, {
                   backendId,
                   tags: [],

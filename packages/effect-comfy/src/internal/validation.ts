@@ -222,7 +222,6 @@ export const offlineCases = {
 
 /** The problems only a server's definitions show. */
 export const liveCases = {
-  MalformedNode: { nodeId: Schema.String, message: Schema.String },
   NoOutputNode: {},
   MissingModel: { ...Where, file: Schema.String, choices: Choices, folder: Schema.optional(Schema.String) },
   MissingInputFile: { ...Where, file: Schema.String, choices: Choices }
@@ -346,8 +345,6 @@ export const describe =
         `${of(nodeId, classType)} sets ${input}, which names no field of a row of ${group}: a row's fields are ${group}.<row>.<field>, with <row> a number from 0 written without leading zeros and <field> ${
           fields.length === 1 ? listed(fields, "or") : `one of ${listed(fields, "or")}`
         }.`,
-      MalformedNode: ({ message, nodeId }) =>
-        `Node ${nodeId} is not a ComfyUI node: ${message}. Export the workflow from ComfyUI again.`,
       NoOutputNode: () =>
         "The workflow has no output node, one that saves or shows a result (such as SaveImage or PreviewImage), so ComfyUI would run nothing and refuses it. Add one, linked to the result to keep.",
       MissingModel: ({ choices, classType, file, folder, input, nodeId }) =>

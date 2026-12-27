@@ -13,7 +13,7 @@ export const open = Effect.fnUntraced(function* (options: {
   /** As ComfyUI's editor saves it, for the drawing. */
   readonly editor: EditorWorkflow.EditorWorkflow
   /** As ComfyUI runs it, for the code. */
-  readonly workflow: ApiWorkflow.Nodes
+  readonly workflow: ApiWorkflow.ApiWorkflow
   readonly specs: Specs
   readonly shown?: ReadonlyArray<Shown>
   /** The classes that nothing but the workflow's file tells of. */

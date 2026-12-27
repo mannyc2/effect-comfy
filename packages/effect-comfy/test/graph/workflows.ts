@@ -1,13 +1,13 @@
 /** The workflow and the class that the tests of `Graph` share, and what they read of a workflow. */
-import { Array, Record, Result, Schema } from "effect"
+import { Array, Record } from "effect"
 import { Graph } from "../../src/graph/index.ts"
 import { Samples } from "../../src/testing/index.ts"
-import { ApiWorkflow } from "../../src/workflow/index.ts"
+import type { ApiWorkflow } from "../../src/workflow/index.ts"
 
-export type Workflow = Readonly<Record<string, ApiWorkflow.ApiNode>>
+export type Workflow = ApiWorkflow.ApiWorkflow
 
 /** A text-to-image workflow that someone saved. Its nodes have the ids 3 to 9. */
-export const saved = Result.getOrThrow(Schema.decodeUnknownResult(ApiWorkflow.Nodes)(Samples.txt2img))
+export const saved = Samples.txt2img
 
 /** A class that goes between a model and what reads it. */
 export const LoraLoader = Graph.node("LoraLoaderModelOnly", {

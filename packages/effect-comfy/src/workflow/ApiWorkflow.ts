@@ -4,8 +4,7 @@
  * a node id, and each value a node: `{ class_type, inputs, _meta }`. An input
  * is either a value or a link, `[nodeId, outputSlot]`.
  *
- * The functions here read and change a workflow's nodes (`Nodes`) without a
- * server: find nodes, follow a link, keep only what some nodes need, set
+ * The functions here read and change a workflow's nodes without a server: find nodes, follow a link, keep only what some nodes need, set
  * inputs, and compare two workflows node by node. None of them changes the
  * workflow it is given.
  *
@@ -13,28 +12,13 @@
  */
 import { Array, Equal, HashMap, HashSet, Option, Order, Predicate, Record, Result, Schema } from "effect"
 import * as ApiGraph from "../internal/apiGraph.ts"
-import { JsonRecord } from "../internal/jsonValue.ts"
+import * as Format from "./internal/format.ts"
+import { titleOf } from "./internal/inputNames.ts"
 
 const Rest = [Schema.Record(Schema.String, Schema.Unknown)] as const
 
-/**
- * A workflow in ComfyUI's API format, read as a JSON object and no more.
- * Kept open on purpose: ComfyUI validates it, and `Template.make` reads its
- * nodes with `ApiNode` and reports each one that does not fit.
- *
- * A value that JSON has no word for is sent as `JSON.stringify` writes it: an
- * input whose value is `undefined` is left out, and `NaN` is `null`.
- *
- * @since 0.0.0
- * @category models
- */
-export const ApiWorkflow = JsonRecord
-
-/**
- * @since 0.0.0
- * @category models
- */
-export type ApiWorkflow = typeof ApiWorkflow.Type
+// Tools other than ComfyUI write `null` for a title or a `_meta` they do not have.
+const Meta = Schema.StructWithRest(Schema.Struct({ title: Schema.optional(Schema.NullOr(Schema.String)) }), Rest)
 
 /**
  * One node of an API-format workflow. Keys besides `class_type`, `inputs` and
@@ -45,9 +29,11 @@ export type ApiWorkflow = typeof ApiWorkflow.Type
  */
 export const ApiNode = Schema.StructWithRest(
   Schema.Struct({
-    class_type: Schema.String,
+    class_type: Schema.String.annotateKey({
+      messageMissingKey: "This node has no class_type, which ComfyUI leaves out for a node that it does not have"
+    }),
     inputs: Schema.Record(Schema.String, Schema.Unknown),
-    _meta: Schema.optional(Schema.StructWithRest(Schema.Struct({ title: Schema.optional(Schema.String) }), Rest))
+    _meta: Schema.optional(Schema.NullOr(Meta))
   }),
   Rest
 )
@@ -59,20 +45,25 @@ export const ApiNode = Schema.StructWithRest(
 export type ApiNode = typeof ApiNode.Type
 
 /**
- * A workflow whose every entry is a node, by id: what `Graph` and
- * `Template.apply` give, and what the functions of this module read. Decode
- * a workflow read from a file or a request with it first.
+ * A workflow in ComfyUI's API format: a node by each id. Only its shape is
+ * checked, so a node of a class the server lacks, or with an input ComfyUI
+ * would refuse, is one: ComfyUI reports what is wrong with it.
  *
- * @since 0.0.4
+ * A file that may be in the editor's format is read with `Workflow.decode`.
+ *
+ * A value that JSON has no word for is sent as `JSON.stringify` writes it: an
+ * input whose value is `undefined` is left out, and `NaN` is `null`.
+ *
+ * @since 0.0.0
  * @category models
  */
-export const Nodes = Schema.Record(Schema.String, ApiNode)
+export const ApiWorkflow = Format.workflowOf("api", Schema.Record(Schema.String, ApiNode))
 
 /**
- * @since 0.0.4
+ * @since 0.0.0
  * @category models
  */
-export type Nodes = typeof Nodes.Type
+export type ApiWorkflow = typeof ApiWorkflow.Type
 
 /**
  * A node that a link reads from: its id, the node, and which of its outputs
@@ -128,10 +119,8 @@ export class UnknownNodes extends Schema.TaggedError<UnknownNodes, { readonly br
   }
 }
 
-const titleOf = ({ _meta: meta }: ApiNode): string | undefined => meta?.title
-
 // Fails with the ids among `ids` that `workflow` does not have, each once.
-const unknownIn = (workflow: Nodes, ids: ReadonlyArray<string>): Result.Result<void, UnknownNodes> => {
+const unknownIn = (workflow: ApiWorkflow, ids: ReadonlyArray<string>): Result.Result<void, UnknownNodes> => {
   const unknown = Array.dedupe(Array.filter(ids, (id) => !Record.has(workflow, id)))
   return Array.isReadonlyArrayNonEmpty(unknown) ? Result.fail(new UnknownNodes({ ids: unknown })) : Result.void
 }
@@ -139,6 +128,24 @@ const unknownIn = (workflow: Nodes, ids: ReadonlyArray<string>): Result.Result<v
 // -----------------------------------------------------------------------------
 // Reading
 // -----------------------------------------------------------------------------
+
+/**
+ * The class of each node, each class once, in the workflow's order.
+ *
+ * **Example** (Listing the classes a workflow needs)
+ *
+ * ```ts import.meta.vitest
+ * import { Samples } from "effect-comfy/testing"
+ * import { ApiWorkflow } from "effect-comfy/workflow"
+ *
+ * ApiWorkflow.classTypes(Samples.upscale) // => ["LoadImage", "ImageScaleBy", "SaveImage"]
+ * ```
+ *
+ * @since 0.0.13
+ * @category reading
+ */
+export const classTypes = (workflow: ApiWorkflow): ReadonlyArray<string> =>
+  Array.dedupe(Array.map(Record.values(workflow), (node) => node.class_type))
 
 /**
  * Which nodes `findNodes` keeps: those of a class, or of one of several
@@ -173,11 +180,10 @@ const keeps = (filter: NodeFilter, node: ApiNode, id: string): boolean => {
  * **Example** (Finding the text encoders, and the node that takes 20 steps)
  *
  * ```ts import.meta.vitest
- * import { Schema } from "effect"
  * import { Samples } from "effect-comfy/testing"
  * import { ApiWorkflow } from "effect-comfy/workflow"
  *
- * const workflow = Schema.decodeUnknownSync(ApiWorkflow.Nodes)(Samples.txt2img)
+ * const workflow = Samples.txt2img
  *
  * ApiWorkflow.findNodes(workflow, { classType: "CLIPTextEncode" }).map(([id]) => id) // => ["6", "7"]
  * ApiWorkflow.findNodes(workflow, { title: "Negative" }).map(([id]) => id) // => ["7"]
@@ -187,7 +193,10 @@ const keeps = (filter: NodeFilter, node: ApiNode, id: string): boolean => {
  * @since 0.0.4
  * @category reading
  */
-export const findNodes = (workflow: Nodes, filter: NodeFilter): ReadonlyArray<readonly [id: string, node: ApiNode]> =>
+export const findNodes = (
+  workflow: ApiWorkflow,
+  filter: NodeFilter
+): ReadonlyArray<readonly [id: string, node: ApiNode]> =>
   Array.filter(Record.toEntries(workflow), ([id, node]) => keeps(filter, node, id))
 
 /**
@@ -199,11 +208,11 @@ export const findNodes = (workflow: Nodes, filter: NodeFilter): ReadonlyArray<re
  * **Example** (Reading the seed of the one sampler)
  *
  * ```ts import.meta.vitest
- * import { Result, Schema } from "effect"
+ * import { Result } from "effect"
  * import { Samples } from "effect-comfy/testing"
  * import { ApiWorkflow } from "effect-comfy/workflow"
  *
- * const workflow = Schema.decodeUnknownSync(ApiWorkflow.Nodes)(Samples.txt2img)
+ * const workflow = Samples.txt2img
  * const [id, sampler] = Result.getOrThrow(ApiWorkflow.findSingle(workflow, { classType: "KSampler" }))
  *
  * id // => "3"
@@ -217,7 +226,7 @@ export const findNodes = (workflow: Nodes, filter: NodeFilter): ReadonlyArray<re
  * @category reading
  */
 export const findSingle = (
-  workflow: Nodes,
+  workflow: ApiWorkflow,
   filter: NodeFilter
 ): Result.Result<readonly [id: string, node: ApiNode], SingleNodeNotFound> => {
   const found = findNodes(workflow, filter)
@@ -235,11 +244,11 @@ export const findSingle = (
  * **Example** (Following the sampler's model to its loader)
  *
  * ```ts import.meta.vitest
- * import { Option, Schema } from "effect"
+ * import { Option } from "effect"
  * import { Samples } from "effect-comfy/testing"
  * import { ApiWorkflow } from "effect-comfy/workflow"
  *
- * const workflow = Schema.decodeUnknownSync(ApiWorkflow.Nodes)(Samples.txt2img)
+ * const workflow = Samples.txt2img
  * const sampler = workflow["3"]?.inputs ?? {}
  * const model = ApiWorkflow.followLink(workflow, sampler["model"])
  *
@@ -250,7 +259,7 @@ export const findSingle = (
  * @since 0.0.4
  * @category reading
  */
-export const followLink = (workflow: Nodes, value: unknown): Option.Option<LinkSource> =>
+export const followLink = (workflow: ApiWorkflow, value: unknown): Option.Option<LinkSource> =>
   ApiGraph.isLink(value)
     ? Option.map(Record.get(workflow, value[0]), (node) => ({ id: value[0], node, slot: value[1] }))
     : Option.none()
@@ -271,12 +280,12 @@ export const followLink = (workflow: Nodes, value: unknown): Option.Option<LinkS
  * **Example** (Keeping one of two saved images)
  *
  * ```ts import.meta.vitest
- * import { Result, Schema } from "effect"
+ * import { Result } from "effect"
  * import { Samples } from "effect-comfy/testing"
  * import { ApiWorkflow } from "effect-comfy/workflow"
  *
  * // 1 loads a photo, 2 scales it, 3 saves the scaled one and 4 the photo.
- * const workflow = Schema.decodeUnknownSync(ApiWorkflow.Nodes)(Samples.upscale)
+ * const workflow = Samples.upscale
  *
  * Object.keys(Result.getOrThrow(ApiWorkflow.prune(workflow, ["3"]))) // => ["1", "2", "3"]
  * Object.keys(Result.getOrThrow(ApiWorkflow.prune(workflow, ["4"]))) // => ["1", "4"]
@@ -287,7 +296,7 @@ export const followLink = (workflow: Nodes, value: unknown): Option.Option<LinkS
  * @category editing
  */
 export const prune = (
-  workflow: Nodes,
+  workflow: ApiWorkflow,
   keep: ReadonlyArray<string>
 ): Result.Result<Record<string, ApiNode>, UnknownNodes> =>
   Result.map(unknownIn(workflow, keep), () => {
@@ -344,11 +353,11 @@ const patchNode = (node: ApiNode, change: NodePatch): ApiNode => {
  * **Example** (Setting a seed, dropping an input and naming the sampler)
  *
  * ```ts import.meta.vitest
- * import { Result, Schema } from "effect"
+ * import { Result } from "effect"
  * import { Samples } from "effect-comfy/testing"
  * import { ApiWorkflow } from "effect-comfy/workflow"
  *
- * const workflow = Schema.decodeUnknownSync(ApiWorkflow.Nodes)(Samples.txt2img)
+ * const workflow = Samples.txt2img
  * const patched = Result.getOrThrow(
  *   ApiWorkflow.patch(workflow, { "3": { inputs: { seed: 5, denoise: undefined }, title: "Sampler" } })
  * )
@@ -362,11 +371,11 @@ const patchNode = (node: ApiNode, change: NodePatch): ApiNode => {
  * **Example** (Setting a list and a link)
  *
  * ```ts import.meta.vitest
- * import { Result, Schema } from "effect"
+ * import { Result } from "effect"
  * import { Samples } from "effect-comfy/testing"
  * import { ApiWorkflow } from "effect-comfy/workflow"
  *
- * const workflow = Schema.decodeUnknownSync(ApiWorkflow.Nodes)(Samples.upscale)
+ * const workflow = Samples.upscale
  * const patched = Result.getOrThrow(ApiWorkflow.patch(workflow, { "4": { inputs: { images: ["2", 0], sizes: [1, 2] } } }))
  *
  * patched["4"]?.inputs // => { images: ["2", 0], filename_prefix: "small", sizes: { __value__: [1, 2] } }
@@ -375,27 +384,27 @@ const patchNode = (node: ApiNode, change: NodePatch): ApiNode => {
  * **Example** (Setting the seed of the one sampler, failing when there is none or several)
  *
  * ```ts import.meta.vitest
- * import { Result, Schema } from "effect"
+ * import { Result } from "effect"
  * import { Samples } from "effect-comfy/testing"
  * import { ApiWorkflow } from "effect-comfy/workflow"
  *
- * const reseed = (workflow: ApiWorkflow.Nodes, seed: number) =>
+ * const reseed = (workflow: ApiWorkflow.ApiWorkflow, seed: number) =>
  *   Result.gen(function* () {
  *     const [id] = yield* ApiWorkflow.findSingle(workflow, { classType: "KSampler" })
  *     return yield* ApiWorkflow.patch(workflow, { [id]: { inputs: { seed } } })
  *   })
  *
- * const workflow = Schema.decodeUnknownSync(ApiWorkflow.Nodes)(Samples.txt2img)
+ * const workflow = Samples.txt2img
  *
  * Result.map(reseed(workflow, 5), (patched) => patched["3"]?.inputs["seed"]) // => Result.succeed(5)
- * Result.isFailure(reseed(Schema.decodeUnknownSync(ApiWorkflow.Nodes)(Samples.upscale), 5)) // => true
+ * Result.isFailure(reseed(Samples.upscale, 5)) // => true
  * ```
  *
  * @since 0.0.4
  * @category editing
  */
 export const patch = (
-  workflow: Nodes,
+  workflow: ApiWorkflow,
   patches: Readonly<Record<string, NodePatch>>
 ): Result.Result<Record<string, ApiNode>, UnknownNodes> =>
   Result.map(unknownIn(workflow, Record.keys(patches)), () =>
@@ -486,13 +495,13 @@ type Entry = readonly [id: string, node: ApiNode]
 // after the nodes it reads from, the loop each is in, and the links that read
 // each node.
 interface Side {
-  readonly nodes: Nodes
+  readonly nodes: ApiWorkflow
   readonly sorted: ReadonlyArray<Entry>
   readonly loopOf: Readonly<Record<string, number>>
   readonly readers: Readonly<Record<string, ReadonlyArray<ApiGraph.Link>>>
 }
 
-const sideOf = (nodes: Nodes): Side => {
+const sideOf = (nodes: ApiWorkflow): Side => {
   const { graph, links } = ApiGraph.fromNodes(nodes)
   const { ids, loopOf } = ApiGraph.sourcesFirst(graph)
   return {
@@ -602,7 +611,7 @@ const signaturesOf = (sides: readonly [Side, Side]): readonly [Signatures, Signa
 }
 
 // The nodes whose title no other node of the workflow has, by title.
-const uniquelyTitled = (nodes: Nodes): Readonly<Record<string, Entry>> =>
+const uniquelyTitled = (nodes: ApiWorkflow): Readonly<Record<string, Entry>> =>
   Record.filterMap(
     Array.groupBy(
       Array.filter(Record.toEntries(nodes), ([, node]) => Predicate.isNotUndefined(titleOf(node))),
@@ -611,7 +620,7 @@ const uniquelyTitled = (nodes: Nodes): Readonly<Record<string, Entry>> =>
     (titled) => (titled.length === 1 ? Result.succeed(titled[0]) : Result.failVoid)
   )
 
-const inputsOf = (nodes: Nodes, id: string): Readonly<Record<string, unknown>> =>
+const inputsOf = (nodes: ApiWorkflow, id: string): Readonly<Record<string, unknown>> =>
   Option.match(Record.get(nodes, id), { onNone: () => ({}), onSome: (node) => node.inputs })
 
 // The text two nodes share when they are the same, `up` alone or both ways.
@@ -673,7 +682,7 @@ const bothIn = (signatures: Signatures, id: string): string =>
  * @since 0.0.4
  * @category comparing
  */
-export const diff = (before: Nodes, after: Nodes): Diff => {
+export const diff = (before: ApiWorkflow, after: ApiWorkflow): Diff => {
   const beforeSide = sideOf(before)
   const afterSide = sideOf(after)
   const [signedBefore, signedAfter] = signaturesOf([beforeSide, afterSide])

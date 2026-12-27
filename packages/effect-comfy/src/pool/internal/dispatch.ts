@@ -21,7 +21,7 @@ import {
   type TagCount,
   TemplateSource
 } from "../../ComfySchema.ts"
-import { type Procedures, withCallDetails } from "../../internal/callDetails.ts"
+import { forCallers } from "../../internal/checkWorkflow.ts"
 import { StoreUpload, type Uploading } from "../../internal/files.ts"
 import { searchTemplates } from "../../internal/templateSearch.ts"
 import * as Wire from "../../internal/wire.ts"
@@ -191,12 +191,12 @@ const allTags = (
   )
 
 /**
- * Builds the procedures that route every `ComfyRpcs` procedure across the
- * backends, by the `RoutingContext` of the call. A write invalidates
+ * Builds the `PooledRpcs` handlers that route every `ComfyRpcs` procedure
+ * across the backends, by the `RoutingContext` of the call. A write invalidates
  * `ReactivityKeys` where it is done, in the backend's own procedures, so
  * nothing here does.
  */
-export const makeProcedures = (
+export const makeHandlers = (
   backends: ComfyBackends["Service"],
   directory: PromptDirectory["Service"],
   { breaker, hooks, router, storage, userdataBackend }: DispatchOptions
@@ -715,7 +715,7 @@ export const makeProcedures = (
     (all) => dedupeGallery(Array.flatten(all))
   )
 
-  return {
+  return forCallers<PoolError, RoutingContext>({
     // --- System & discovery ---
 
     GetSystemStats: () => reportedSingle("GetSystemStats", ({ procedures }) => procedures.GetSystemStats(undefined)),
@@ -1123,12 +1123,5 @@ export const makeProcedures = (
     AddAssetTags: (payload) => onAssetHolder(payload.id, ({ procedures }) => procedures.AddAssetTags(payload)),
 
     RemoveAssetTags: (payload) => onAssetHolder(payload.id, ({ procedures }) => procedures.RemoveAssetTags(payload))
-  } satisfies Procedures<PoolError, RoutingContext>
+  })
 }
-
-/** `makeProcedures` as the `PooledRpcs` handlers that a caller reaches. */
-export const makeHandlers = (
-  backends: ComfyBackends["Service"],
-  directory: PromptDirectory["Service"],
-  options: DispatchOptions
-) => withCallDetails<PoolError, RoutingContext>(makeProcedures(backends, directory, options))

@@ -1,8 +1,7 @@
 import { assert, describe, it, vi } from "@effect/vitest"
-import { Array, Context, Deferred, Duration, Effect, Fiber, Layer, LayerMap, Option, Ref, Schema, Stream } from "effect"
+import { Array, Context, Deferred, Duration, Effect, Fiber, Layer, LayerMap, Option, Ref, Stream } from "effect"
 import { ComfyClient, ComfyError } from "effect-comfy"
 import { FakeComfy, Samples } from "effect-comfy/testing"
-import { ApiWorkflow } from "effect-comfy/workflow"
 import type { DidNotLoad } from "../../src/app/chunk.ts"
 import { Comfys } from "../../src/comfy/Comfys.ts"
 import { Heard, type Plan } from "../../src/run/Heard.ts"
@@ -10,8 +9,8 @@ import { start } from "../../src/run/yours.ts"
 
 const { Fake } = FakeComfy
 const at = "http://127.0.0.1:8188"
-const planned = Effect.map(Schema.decodeUnknownEffect(ApiWorkflow.Nodes)(Samples.txt2img), (workflow): Plan => ({
-  workflow,
+const planned: Plan = {
+  workflow: Samples.txt2img,
   at,
   recording: { spans: [], seconds: 0, kept: [] },
   from: { over: 0, step: 0 },
@@ -20,7 +19,7 @@ const planned = Effect.map(Schema.decodeUnknownEffect(ApiWorkflow.Nodes)(Samples
   picture: null,
   paint: null,
   fails: null
-}))
+}
 const unreachable = new ComfyError.ComfyRequestError({ reason: new ComfyError.ComfyUnreachable({}) })
 const refused = new ComfyError.ComfyRequestError({
   reason: new ComfyError.ErrorStatus({ status: 400, message: "Bad Request" })
@@ -55,9 +54,8 @@ const runs = Effect.fnUntraced(function* (
       Layer.succeed(ComfyClient.ComfyClient, Context.get(context, ComfyClient.ComfyClient))
     )
   )
-  const plan = yield* planned
   const run = yield* Effect.provide(start, yield* Layer.build(comfys))
-  return { run: () => run(plan, at), fake: Context.get(context, Fake) }
+  return { run: () => run(planned, at), fake: Context.get(context, Fake) }
 })
 
 /** ComfyUI takes the first run, and is not heard of again until the second. */

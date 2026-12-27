@@ -12,7 +12,7 @@ import { Array, Effect, Layer, Option, Predicate, Result, Schema, String } from 
 import { ApiWorkflow, NodeSpec, Recipe } from "../../src/workflow/index.ts"
 import * as Recording from "./Recording.ts"
 
-const decodeNodes = Schema.decodeUnknownOption(ApiWorkflow.Nodes)
+const decodeNodes = Schema.decodeUnknownOption(ApiWorkflow.ApiWorkflow)
 
 const passText = ({ cfg, denoise, guidance, sampler, scheduler, steps }: Recipe.Pass) =>
   Array.join(

@@ -9,7 +9,7 @@ import { lineAt, linesOf, type Mark } from "./tokens.ts"
 export type Specs = Readonly<Record<string, NodeSpec.NodeSpec>>
 
 /** The type of a node's output. */
-export const typeOfOutput = (workflow: ApiWorkflow.Nodes, specs: Specs, node: string, output: number) =>
+export const typeOfOutput = (workflow: ApiWorkflow.ApiWorkflow, specs: Specs, node: string, output: number) =>
   Option.map(
     Option.flatMap(
       Option.flatMap(Record.get(workflow, node), ({ class_type: classType }) => Record.get(specs, classType)),
@@ -42,7 +42,7 @@ export const width = 76
 const footnote = /\/\*\*\n \* Written by `comfy to-ts`[\s\S]*?\*\/\n/
 
 export const typescript = Effect.fnUntraced(function* (
-  workflow: ApiWorkflow.Nodes,
+  workflow: ApiWorkflow.ApiWorkflow,
   specs: Specs,
   /** Whether the graph shows an input. What can be seen there is written here, also where the class would send it anyway. */
   isShown: (node: string, input: string) => boolean
@@ -80,7 +80,7 @@ export const typescript = Effect.fnUntraced(function* (
 })
 
 /** The API format with each link on one line, and a node on one where it fits. */
-export const json = (workflow: ApiWorkflow.Nodes, specs: Specs): LinkedCode => {
+export const json = (workflow: ApiWorkflow.ApiWorkflow, specs: Specs): LinkedCode => {
   const marks: Array<Mark> = []
   const spans: Array<GraphCodegen.Span & { readonly nodeId: string }> = []
   const nodes = Record.toEntries(workflow)

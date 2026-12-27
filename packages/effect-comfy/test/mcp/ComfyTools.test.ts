@@ -61,6 +61,20 @@ layer(Env, { buildPerTest: true })("ComfyUI's procedures as tools", (it) => {
     })
   )
 
+  it.effect("tell an agent what a node is, and what to do with a workflow that is none", () =>
+    Effect.gen(function* () {
+      const { tools: listed } = yield* (yield* tools(["QueuePrompt"])).listTools()
+      const { workflow: described } = listed[0]?.inputSchema.properties ?? {}
+      assert.deepNestedInclude(described, { "allOf[0].additionalProperties.required": ["class_type", "inputs"] })
+      assert.deepInclude(yield* errorOf(yield* call("QueuePrompt", { workflow: { prompt: workflow } })), {
+        errorType: "invalid_workflow",
+        message:
+          "This is what is sent to ComfyUI to queue a workflow, not the workflow. Give what its prompt field holds."
+      })
+      assert.deepStrictEqual(yield* (yield* FakeComfy.Fake).posted("/prompt"), [])
+    })
+  )
+
   it.effect("give an agent every node error of a refused workflow", () =>
     Effect.gen(function* () {
       assert.deepStrictEqual(yield* errorOf(yield* call("QueuePrompt", { workflow: badWorkflow })), {

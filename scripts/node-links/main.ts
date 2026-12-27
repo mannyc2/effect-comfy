@@ -94,11 +94,11 @@ const linkedIn = (source: string, workflows: ReadonlyArray<unknown>): Counted =>
     source,
     links: Array.flatMap(read, ({ links }) => Option.getOrElse(links, () => [])),
     // The other JSON files of a pack are no workflows, or in the API format.
-    unread: Array.filter(read, ({ links, workflow }) => Option.isNone(links) && EditorWorkflow.isEditorFormat(workflow))
-      .length
+    unread: Array.filter(read, ({ links, workflow }) => Option.isNone(links) && isEditor(workflow)).length
   }
 }
 
+const isEditor = Schema.is(Schema.Struct({ nodes: Schema.Array(Schema.Unknown) }))
 const decodeJson = Schema.decodeOption(Schema.fromJsonString(Schema.Unknown))
 const decodeWorkflow = Schema.decodeUnknownOption(EditorWorkflow.EditorWorkflow)
 

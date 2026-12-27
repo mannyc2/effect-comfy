@@ -9,9 +9,9 @@ import { type Answer, QueueItem, ask, ending, get, pending, post, send, serverEr
 
 const prompt = { "1": save("0") }
 
-const refused = (type: string, message: string, details = message): Answer => [
+const refused = (type: string, message: string, details = message, extraInfo = {}): Answer => [
   400,
-  { error: { type, message, details, extra_info: {} }, node_errors: {} }
+  { error: { type, message, details, extra_info: extraInfo }, node_errors: {} }
 ]
 
 const uuid = "1b4e28ba-2fa1-41d2-883f-0016d3cca427"
@@ -118,6 +118,44 @@ layer(FakeComfy.layerClient)("A body that ComfyUI cannot take", (it) => {
   it.effect("names no prompt", () =>
     Effect.gen(function* () {
       assert.deepStrictEqual(yield* ask(post("/prompt", {})), refused("no_prompt", "No prompt provided"))
+    })
+  )
+
+  it.effect.each<readonly [what: string, node: unknown, answer: Answer]>([
+    [
+      "a node without a class",
+      { inputs: {}, _meta: { title: "Mine" } },
+      refused(
+        "missing_node_type",
+        "Node 'Mine' has no class_type. The workflow may be corrupted or a custom node is missing.",
+        "Node ID '#2'",
+        { node_id: "2", class_type: null, node_title: "Mine" }
+      )
+    ],
+    [
+      "one without a title either",
+      {},
+      refused(
+        "missing_node_type",
+        "Node 'ID #2' has no class_type. The workflow may be corrupted or a custom node is missing.",
+        "Node ID '#2'",
+        { node_id: "2", class_type: null, node_title: null }
+      )
+    ],
+    [
+      "one whose class is no text",
+      { class_type: null, inputs: {} },
+      refused("missing_node_type", "Node 'None' not found. The custom node may not be installed.", "Node ID '#2'", {
+        node_id: "2",
+        class_type: null,
+        node_title: null
+      })
+    ],
+    ["a text for a node", "a fox", serverError],
+    ["a node with a text for its inputs", { class_type: "SaveImage", inputs: "a fox" }, serverError]
+  ])("has %s", ([, broken, answer]) =>
+    Effect.gen(function* () {
+      assert.deepStrictEqual(yield* ask(post("/prompt", { prompt: { ...prompt, "2": broken } })), answer)
     })
   )
 

@@ -38,10 +38,11 @@
  *   wait and one after.
  *
  * What ComfyUI sent while the WebSocket was down is lost: a node that ended
- * then has a span until the first event after, one that started then has it
- * from that event, and one that did both has none. When the stream fails or
- * stops, every span still open ends with that, also those of the nodes that ran
- * beside the one that failed, which a `RunFailed` names.
+ * then has a span until ComfyUI next reports the nodes' states
+ * (`ProgressState`), which can be later than the first event after, one that
+ * started then has it from that report, and one that did both has none. When
+ * the stream fails or stops, every span still open ends with that, also those
+ * of the nodes that ran beside the one that failed, which a `RunFailed` names.
  *
  * The class of a node comes from the workflow, which the caller of `Run` has,
  * and which a `RunTemplate` run with `withWorkflow` tells itself. Without it,
@@ -59,7 +60,6 @@
 import { BigInt, Clock, Effect, Exit, Function, Option, Record, Ref, References, Stream, Tracer } from "effect"
 import { RunEvent } from "./ComfySchema.ts"
 import * as RunTracker from "./internal/runTracker.ts"
-import { nodeOf } from "./internal/workflowNode.ts"
 import type { ApiWorkflow } from "./workflow/ApiWorkflow.ts"
 
 /**
@@ -93,7 +93,7 @@ const endSpan = (span: Tracer.Span, at: bigint, exit: Exit.Exit<unknown, unknown
   span.end(BigInt.max(at, span.status.startTime), exit)
 
 const classOf = (workflow: ApiWorkflow | undefined, id: string): Option.Option<string> =>
-  Option.map(workflow === undefined ? Option.none() : nodeOf(workflow, id), (node) => node.class_type)
+  Option.map(workflow === undefined ? Option.none() : Record.get(workflow, id), (node) => node.class_type)
 
 // What names a node, by its id in the workflow.
 const namesOf = (workflow: ApiWorkflow | undefined, id: string): Record.ReadonlyRecord<string, string> => ({

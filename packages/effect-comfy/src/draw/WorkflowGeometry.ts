@@ -172,11 +172,11 @@ const widgetsOf = ({ node, widgets }: Placed): ReadonlyArray<Widget> => {
  * import { Array, Effect, Option, Schema } from "effect"
  * import { Fonts, Layout, WorkflowGeometry, WorkflowImage, WorkflowView } from "effect-comfy/draw"
  * import { Samples } from "effect-comfy/testing"
- * import { EditorWorkflow, NodeSpec } from "effect-comfy/workflow"
+ * import { NodeSpec } from "effect-comfy/workflow"
  *
  * const specs = NodeSpec.fromObjectInfo(Schema.decodeUnknownSync(NodeSpec.ObjectInfo)(Samples.objectInfo))
  * const found = Effect.gen(function* () {
- *   const view = yield* WorkflowView.make(yield* EditorWorkflow.decode(Samples.txt2imgEditor), specs)
+ *   const view = yield* WorkflowView.make(Samples.txt2imgEditor, specs)
  *   const placed = yield* WorkflowImage.place(view, { layout: Layout.tidy })
  *   return yield* WorkflowGeometry.make(placed)
  * })

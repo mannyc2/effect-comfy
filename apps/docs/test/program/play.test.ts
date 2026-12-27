@@ -79,10 +79,8 @@ const wordsOf = (outputs: ReadonlyArray<Output>): ReadonlyArray<string> =>
     )
   )
 
-const patched = Effect.fnUntraced(function* (patches: Parameters<typeof ApiWorkflow.patch>[1]) {
-  const workflow = yield* Schema.decodeUnknownEffect(ApiWorkflow.Nodes)(Samples.txt2img)
-  return yield* Effect.fromResult(ApiWorkflow.patch(workflow, patches))
-})
+const patched = (patches: Parameters<typeof ApiWorkflow.patch>[1]) =>
+  Effect.fromResult(ApiWorkflow.patch(Samples.txt2img, patches))
 
 const run = Effect.fnUntraced(function* (workflow: ApiWorkflow.ApiWorkflow) {
   const comfy = yield* ComfyClient.ComfyClient

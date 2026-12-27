@@ -156,10 +156,9 @@ export const fitsPng = ({ mime }: Picture): boolean =>
  * import { Effect } from "effect"
  * import { Fonts, Layout, Theme, WorkflowImage, WorkflowView } from "effect-comfy/draw"
  * import { Samples } from "effect-comfy/testing"
- * import { EditorWorkflow } from "effect-comfy/workflow"
  *
  * const drawn = Effect.gen(function* () {
- *   const view = yield* WorkflowView.make(yield* EditorWorkflow.decode(Samples.txt2imgEditor), {})
+ *   const view = yield* WorkflowView.make(Samples.txt2imgEditor, {})
  *   const placed = yield* WorkflowImage.place(view, { layout: Layout.tidy })
  *   return yield* Effect.forEach([Theme.dark, Theme.light], (theme) => WorkflowImage.scene(placed, { theme }))
  * })
@@ -184,10 +183,9 @@ export const place = (view: WorkflowView, options: Options): Effect.Effect<Workf
  * import { Array, Effect } from "effect"
  * import { Fonts, Frame, WorkflowImage, WorkflowView } from "effect-comfy/draw"
  * import { Samples } from "effect-comfy/testing"
- * import { EditorWorkflow } from "effect-comfy/workflow"
  *
  * const drawn = Effect.gen(function* () {
- *   const view = yield* WorkflowView.make(yield* EditorWorkflow.decode(Samples.txt2imgEditor), {})
+ *   const view = yield* WorkflowView.make(Samples.txt2imgEditor, {})
  *   return yield* WorkflowImage.scene(view, { size: Frame.sizes.og, frame: Frame.window({ title: "Fox" }) })
  * })
  * const scene = await Effect.runPromise(drawn.pipe(Effect.provide(Fonts.layer), Effect.provide(NodeServices.layer)))
@@ -246,10 +244,10 @@ export const scene = Effect.fnUntraced(function* (
  * import { Effect, Option } from "effect"
  * import { Frame, Look, WorkflowImage, WorkflowView } from "effect-comfy/draw"
  * import { Samples } from "effect-comfy/testing"
- * import { EditorWorkflow, PngMetadata } from "effect-comfy/workflow"
+ * import { PngMetadata } from "effect-comfy/workflow"
  *
  * const drawn = Effect.gen(function* () {
- *   const view = yield* WorkflowView.make(yield* EditorWorkflow.decode(Samples.txt2imgEditor), {})
+ *   const view = yield* WorkflowView.make(Samples.txt2imgEditor, {})
  *   return yield* WorkflowImage.png(view, { look: Look.classic, size: Frame.sizes.og, scale: 1 })
  * })
  * const bytes = await Effect.runPromise(
@@ -327,10 +325,9 @@ const withoutFiles = (fonts: Text.Fonts["Service"]): Text.Fonts["Service"] => ({
  * import { Effect, String } from "effect"
  * import { Fonts, WorkflowImage, WorkflowView } from "effect-comfy/draw"
  * import { Samples } from "effect-comfy/testing"
- * import { EditorWorkflow } from "effect-comfy/workflow"
  *
  * const drawn = Effect.gen(function* () {
- *   const view = yield* WorkflowView.make(yield* EditorWorkflow.decode(Samples.txt2imgEditor), {})
+ *   const view = yield* WorkflowView.make(Samples.txt2imgEditor, {})
  *   return yield* WorkflowImage.svg(view, { embed: false })
  * })
  * const text = await Effect.runPromise(drawn.pipe(Effect.provide(Fonts.layer), Effect.provide(NodeServices.layer)))

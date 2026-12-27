@@ -170,15 +170,18 @@ export const Definitions = Schema.StructWithRest(
  * @since 0.0.0
  * @category models
  */
-export const EditorWorkflow = Schema.StructWithRest(
-  Schema.Struct({
-    version: Schema.optional(Schema.Finite),
-    nodes: Schema.Array(Node),
-    links: Schema.optional(Schema.Array(Link)),
-    extra: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
-    definitions: Schema.optional(Definitions)
-  }),
-  Rest
+export const EditorWorkflow = Format.workflowOf(
+  "editor",
+  Schema.StructWithRest(
+    Schema.Struct({
+      version: Schema.optional(Schema.Finite),
+      nodes: Schema.Array(Node),
+      links: Schema.optional(Schema.Array(Link)),
+      extra: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+      definitions: Schema.optional(Definitions)
+    }),
+    Rest
+  )
 )
 
 /**
@@ -186,22 +189,3 @@ export const EditorWorkflow = Schema.StructWithRest(
  * @category models
  */
 export type EditorWorkflow = typeof EditorWorkflow.Type
-
-/**
- * Whether a workflow is in the editor's format rather than the API format:
- * it has a `nodes` list, which no API-format workflow has.
- *
- * **Example** (Telling the two formats apart)
- *
- * ```ts import.meta.vitest
- * import { Samples } from "effect-comfy/testing"
- * import { EditorWorkflow } from "effect-comfy/workflow"
- *
- * EditorWorkflow.isEditorFormat(Samples.txt2imgEditor) // => true
- * EditorWorkflow.isEditorFormat(Samples.txt2img) // => false
- * ```
- *
- * @since 0.0.0
- * @category guards
- */
-export const isEditorFormat: (workflow: unknown) => boolean = Format.isEditorFormat

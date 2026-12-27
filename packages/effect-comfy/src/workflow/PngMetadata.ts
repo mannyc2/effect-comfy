@@ -19,7 +19,7 @@
  *
  * @since 0.0.0
  */
-import { Array, Bytes, Effect, Option, Predicate, Record, Ref, Result, Schema, Struct } from "effect"
+import { Array, Bytes, Effect, Option, Predicate, Record, Ref, Result, Schema } from "effect"
 import { escapeMatches } from "../internal/invisible.ts"
 import { fromPythonJson } from "../internal/pythonJson.ts"
 import * as Png from "../internal/png.ts"
@@ -238,7 +238,7 @@ const decodeWorkflow = Schema.decodeUnknownEffect(fromPythonJson(ApiWorkflow))
 // It is often `NaN`, for a node that has to run each time. A prompt that comes
 // with it is not asked again, so the node would count as unchanged.
 const withoutIsChanged = (workflow: ApiWorkflow): ApiWorkflow =>
-  Record.map(workflow, (node) => (Predicate.isReadonlyObject(node) ? Struct.omit(node, ["is_changed"]) : node))
+  Record.map(workflow, ({ is_changed: _, ...node }) => node)
 
 /**
  * The API-format workflow in the `prompt` chunk of a PNG that ComfyUI saved
@@ -273,12 +273,12 @@ export const workflow = Effect.fnUntraced(function* (bytes: Uint8Array): Effect.
     return yield* new InvalidPng({
       message: Option.isSome(yield* text(bytes, "workflow"))
         ? "This PNG holds a workflow in the editor's format alone, and not what ComfyUI ran."
-        : "This PNG holds no workflow. ComfyUI's SaveImage stores one unless metadata is turned off."
+        : "This PNG holds no workflow. ComfyUI's SaveImage stores one unless metadata is turned off, and many sites take it out of the pictures that people put there."
     })
   }
   return yield* decodeWorkflow(prompt.value).pipe(
     Effect.mapBoth({
-      onFailure: (error) => new InvalidPng({ message: `The PNG's workflow is not valid JSON: ${error.message}` }),
+      onFailure: (error) => new InvalidPng({ message: `This PNG's workflow is broken: ${error.message}` }),
       onSuccess: (read) => withoutIsChanged(read)
     })
   )

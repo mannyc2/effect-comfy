@@ -4,6 +4,16 @@
  */
 import { Option, Predicate, Schema, SchemaGetter } from "effect"
 
+// The JSON that what is `sent` of a value becomes, held to `json`.
+const asWritten = <A>(json: typeof Schema.Json, sent: (value: Option.Option<A>) => Option.Option<unknown>) =>
+  Schema.link<A>()(json, {
+    decode: SchemaGetter.passthrough({ strict: false }),
+    encode: SchemaGetter.compose(
+      SchemaGetter.transformOptional((value: Option.Option<A>) => sent(value)),
+      SchemaGetter.compose(SchemaGetter.stringifyJson(), SchemaGetter.parseJson())
+    )
+  })
+
 /**
  * Any value. It becomes JSON as `JSON.stringify` writes it, which is how a client
  * sends it to ComfyUI itself: `null` for a number that is not finite, what
@@ -13,16 +23,26 @@ import { Option, Predicate, Schema, SchemaGetter } from "effect"
  */
 export const JsonValue = Schema.declare((_value: unknown): _value is unknown => true, {
   toCodecJson: () =>
-    Schema.link<unknown>()(Schema.Json, {
-      decode: SchemaGetter.passthrough({ strict: false }),
-      encode: SchemaGetter.compose(
-        SchemaGetter.transformOptional((value: Option.Option<unknown>) =>
-          Option.filter(value, (given) => Predicate.isNotUndefined(given))
-        ),
-        SchemaGetter.compose(SchemaGetter.stringifyJson(), SchemaGetter.parseJson())
-      )
-    })
+    asWritten<unknown>(Schema.Json, (value) => Option.filter(value, (given) => Predicate.isNotUndefined(given)))
 })
+
+/**
+ * A value of a call that has the type and the JSON Schema of `schema`, and that
+ * the call's handler checks (`checkWorkflow.ts`). A client checks what it is
+ * given before the handler sees it, and dies of a value that does not fit with
+ * no word on what is wrong; a host's client would get the same as a defect.
+ */
+export const checkedByHandler = <S extends Schema.Constraint>(schema: S) =>
+  Schema.declare((_value: unknown): _value is S["Type"] => true, {
+    toCodecJson: () =>
+      asWritten<S["Type"]>(
+        Schema.Json.check(
+          Schema.makeFilter(() => true, { toJsonSchema: () => [Schema.toJsonSchemaDocument(schema).schema, true] })
+        ),
+        // A host refuses a call that lacks a value before its handler sees it.
+        (value) => Option.map(value, (given) => given ?? null)
+      )
+  })
 
 /** Values by name, each of which becomes JSON as `JSON.stringify` writes it. */
 export const JsonRecord = Schema.Record(Schema.String, JsonValue)

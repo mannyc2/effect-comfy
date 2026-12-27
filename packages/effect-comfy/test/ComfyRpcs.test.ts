@@ -95,7 +95,10 @@ layer(Env, { buildPerTest: true })("QueuePrompt retries", (it) => {
   it.effect("does not post again when ComfyUI queued the prompt before the connection failed", () =>
     Effect.gen(function* () {
       const comfy = yield* client
-      const queued = yield* comfy("QueuePrompt", { workflow: { "1": { class_type: "DropsReply" } }, promptId })
+      const queued = yield* comfy("QueuePrompt", {
+        workflow: { "1": { class_type: "DropsReply", inputs: {} } },
+        promptId
+      })
       assert.deepStrictEqual(queued, { promptId, queueNumber: 0 })
       assert.strictEqual((yield* sentBodies).length, 1)
     }).pipe(Effect.scoped)
@@ -104,7 +107,7 @@ layer(Env, { buildPerTest: true })("QueuePrompt retries", (it) => {
   it.effect("posts once more under the same id when the prompt never arrived", () =>
     Effect.gen(function* () {
       const comfy = yield* client
-      const queued = yield* comfy("QueuePrompt", { workflow: { "1": { class_type: "DropsRequest" } } })
+      const queued = yield* comfy("QueuePrompt", { workflow: { "1": { class_type: "DropsRequest", inputs: {} } } })
       assert.deepStrictEqual(queued, { promptId: ComfySchema.PromptId.make(generatedId), queueNumber: 0 })
       // The first request never reached ComfyUI; the second arrived under the same id.
       const bodies = yield* sentBodies

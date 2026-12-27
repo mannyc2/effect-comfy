@@ -90,7 +90,7 @@ layer(FakeComfy.layerClient)("ComfyPreflight.check", (test) => {
     // It may be an output node, so nothing is said of having none.
     [
       "a class it lacks, near none",
-      { "5": Samples.txt2img["5"], "6": node("SaveAnimatedGIF") },
+      { "5": node("EmptyLatentImage", { width: 512, height: 512, batch_size: 1 }), "6": node("SaveAnimatedGIF") },
       [Problem.cases.UnknownNodeClass.make({ nodeId: "6", classType: "SaveAnimatedGIF", closest: [] })],
       [
         "Node 6 is a SaveAnimatedGIF, which this server does not have. Install the custom node that provides it, or remove node 6. If it is installed, ComfyUI's log says why it does not work."
@@ -150,7 +150,7 @@ layer(FakeComfy.layerClient)("ComfyPreflight.check", (test) => {
     ],
     [
       "no output node",
-      { "5": Samples.txt2img["5"] },
+      { "5": node("EmptyLatentImage", { width: 512, height: 512, batch_size: 1 }) },
       [Problem.cases.NoOutputNode.make({})],
       [
         "The workflow has no output node, one that saves or shows a result (such as SaveImage or PreviewImage), so ComfyUI would run nothing and refuses it. Add one, linked to the result to keep."
@@ -161,14 +161,6 @@ layer(FakeComfy.layerClient)("ComfyPreflight.check", (test) => {
       const report = yield* ComfyPreflight.check(workflow)
       assert.deepStrictEqual(report, { problems })
       assert.deepStrictEqual(textsOf(report), texts)
-    })
-  )
-
-  test.effect("finds an entry that is not a node", () =>
-    Effect.gen(function* () {
-      const report = yield* ComfyPreflight.check({ ...Samples.txt2img, "10": { inputs: {} } })
-      assert.deepStrictEqual(tagsOf(report), ["MalformedNode"])
-      assert.match(textsOf(report)[0] ?? "", /^Node 10 is not a ComfyUI node: [^]*class_type/u)
     })
   )
 
@@ -211,11 +203,7 @@ layer(FakeComfy.layerClient)("ComfyPreflight.check", (test) => {
         { ...Samples.upscale, "2": node("ImageScaleBy", { image: ["2", 0], upscale_method: "cubic", scale_by: 9 }) }
       ]
       const reports = yield* ComfyPreflight.checkAll(workflows)
-      const offline = yield* Effect.forEach(workflows, (workflow) =>
-        Effect.map(Schema.decodeUnknownEffect(ApiWorkflow.Nodes)(workflow), (nodes) => ({
-          problems: Graph.validate(nodes, Nodes)
-        }))
-      )
+      const offline = Array.map(workflows, (workflow) => ({ problems: Graph.validate(workflow, Nodes) }))
       assert.deepStrictEqual<ReadonlyArray<unknown>>(reports, offline)
       assert.deepStrictEqual(
         Array.map(reports, (report) => tagsOf(report)),
@@ -468,11 +456,11 @@ layer(FakeComfy.layerClient)("ComfyPreflight's checks that fail", (test) => {
   test.effect("do not compile with a list where one workflow goes, nor pass it when nothing checks types", () =>
     Effect.gen(function* () {
       // @ts-expect-error several workflows go to `checkAll`
-      const report = yield* ComfyPreflight.check([Samples.txt2img, Samples.upscale])
-      assert.deepStrictEqual(tagsOf(report), ["MalformedNode", "MalformedNode"])
+      const checked = yield* Effect.flip(ComfyPreflight.check([Samples.txt2img, Samples.upscale]))
+      assert.instanceOf(checked, ComfyError.PromptValidationError)
       // @ts-expect-error several workflows go to `checkAllOrFail`
-      const error = yield* Effect.flip(ComfyPreflight.checkOrFail([Samples.txt2img]))
-      assert.instanceOf(error, ComfyPreflight.PreflightFailed)
+      const failed = yield* Effect.flip(ComfyPreflight.checkOrFail([Samples.txt2img]))
+      assert.instanceOf(failed, ComfyError.PromptValidationError)
     })
   )
 })
@@ -513,21 +501,21 @@ layer(TwoBackends)("ComfyPreflight through a pool", (test) => {
 // Against recorded ComfyUIs
 // -----------------------------------------------------------------------------
 
-const Prompt = Schema.Record(Schema.String, Schema.Unknown)
-
 // A recording, and the fake ComfyUI with the recorded ComfyUI's node classes.
 const recordedLayer = (version: string) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const recording = yield* Recording.Recording
-      const objectInfo = yield* Schema.decodeUnknownEffect(Prompt)(yield* recording.objectInfo)
+      const objectInfo = yield* Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Unknown))(
+        yield* recording.objectInfo
+      )
       return FakeComfy.layerClientWith({ objectInfo })
     })
   ).pipe(Layer.provideMerge(Recording.layer(version).pipe(Layer.provideMerge(NodeServices.layer))))
 
 // The body of a request that ComfyUI refused.
 const RefusedBody = Schema.Struct({
-  request: Schema.Struct({ body: Schema.Struct({ value: Schema.Struct({ prompt: Prompt }) }) })
+  request: Schema.Struct({ body: Schema.Struct({ value: Schema.Struct({ prompt: ApiWorkflow.ApiWorkflow }) }) })
 })
 
 for (const version of Recording.recorded) {
@@ -538,7 +526,9 @@ for (const version of Recording.recorded) {
         const ran = yield* Effect.forEach(recording.manifest.scenarios, (scenario) =>
           Effect.map(recording.transcript(scenario), ({ prompts }) => Record.values(prompts))
         )
-        const prompts = yield* Schema.decodeUnknownEffect(Schema.NonEmptyArray(Prompt))(Array.flatten(ran))
+        const prompts = yield* Schema.decodeUnknownEffect(Schema.NonEmptyArray(ApiWorkflow.ApiWorkflow))(
+          Array.flatten(ran)
+        )
         const reports = yield* ComfyPreflight.checkAll(prompts)
         assert.deepStrictEqual(
           Array.flatMap(reports, ({ problems }) => problems),

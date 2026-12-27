@@ -171,8 +171,9 @@ export const isTransient = (error: ComfyRequestError): boolean =>
  * missing, the problems of the output nodes themselves), `extraInfo` what it
  * adds about the rejection when it adds anything (the node and class of a
  * `missing_node_type`), and `nodeErrors` its report on each node that failed.
- * One code is this library's own: `editor_format`, for a workflow as ComfyUI's
- * editor saves it, which is not sent, as ComfyUI answers it with a bare 500.
+ * One code is this library's own: `invalid_workflow`, for what is no workflow or
+ * is one in the other format, of which `message` says what to do. Nothing is sent
+ * for it, as ComfyUI answers some of these with a bare 500.
  *
  * `formatValidationError` writes the error out to read; `missingInputFiles`,
  * `missingNodeClasses` and `invalidChoices` pick out the problems a caller

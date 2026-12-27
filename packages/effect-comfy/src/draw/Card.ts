@@ -495,10 +495,9 @@ const modelsBlock = (
  * import { Effect } from "effect"
  * import { Card, Fonts, Look, WorkflowImage, WorkflowView } from "effect-comfy/draw"
  * import { Samples } from "effect-comfy/testing"
- * import { EditorWorkflow, Recipe } from "effect-comfy/workflow"
+ * import { Recipe } from "effect-comfy/workflow"
  *
- * const editor = Effect.runSync(EditorWorkflow.decode(Samples.txt2imgEditor))
- * const view = Effect.runSync(WorkflowView.make(editor, {}))
+ * const view = Effect.runSync(WorkflowView.make(Samples.txt2imgEditor, {}))
  * const picture = { mime: "image/gif", data: "R0lGODlhAQABAAAAACwAAAAAAQABAAAC", width: 1024, height: 1024 } as const
  * const frame = Card.frame({ pictures: [picture], recipe: { ...Recipe.empty, prompt: "a cat in a hat" } })
  *

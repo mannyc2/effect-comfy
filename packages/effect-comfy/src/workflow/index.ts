@@ -61,3 +61,10 @@ export * as Recipe from "./Recipe.ts"
  * @since 0.0.0
  */
 export * as Template from "./Template.ts"
+
+/**
+ * A workflow in either of ComfyUI's formats, and which one it is in.
+ *
+ * @since 0.0.13
+ */
+export * as Workflow from "./Workflow.ts"

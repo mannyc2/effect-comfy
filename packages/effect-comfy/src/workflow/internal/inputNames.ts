@@ -22,7 +22,7 @@ export type Names = Readonly<Record<string, Array.NonEmptyReadonlyArray<Input>>>
 export const addressOf = (nodeId: string, input: string): string => `${nodeId}.${input}`
 
 // `_meta` is ComfyUI's key, read in this one place.
-export const titleOf = ({ _meta: meta }: ApiNode): string | undefined => meta?.title
+export const titleOf = ({ _meta: meta }: ApiNode): string | undefined => meta?.title ?? undefined
 
 // `title.input`, which several nodes can share.
 const titledName = ({ input, title }: Input): Option.Option<string> =>

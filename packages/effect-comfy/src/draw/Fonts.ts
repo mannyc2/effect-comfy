@@ -277,13 +277,12 @@ export const layerWith = (given: Files): Layer.Layer<Text.Fonts, Text.FontError,
  * import { readFile } from "node:fs/promises"
  * import { Fonts, WorkflowImage, WorkflowView } from "effect-comfy/draw"
  * import { Samples } from "effect-comfy/testing"
- * import { EditorWorkflow } from "effect-comfy/workflow"
  *
  * const fonts = Fonts.layerFrom((file) =>
  *   Effect.promise(() => readFile(new URL(import.meta.resolve(`effect-comfy/fonts/${file}`))))
  * )
  * const drawn = Effect.gen(function* () {
- *   const view = yield* WorkflowView.make(yield* EditorWorkflow.decode(Samples.txt2imgEditor), {})
+ *   const view = yield* WorkflowView.make(Samples.txt2imgEditor, {})
  *   return yield* WorkflowImage.svg(view)
  * })
  * const svg = await Effect.runPromise(Effect.provide(drawn, fonts))
@@ -362,11 +361,10 @@ export const systemFiles: Effect.Effect<Files, never, FileSystem.FileSystem> = E
  * import { NodeServices } from "@effect/platform-node"
  * import { Effect } from "effect"
  * import { Fonts, WorkflowImage, WorkflowView } from "effect-comfy/draw"
- * import { EditorWorkflow } from "effect-comfy/workflow"
  *
  * const note = { nodes: [{ id: 1, type: "Note", widgets_values: ["\u{5b57}"] }], links: [] }
  * const drawn = Effect.gen(function* () {
- *   const view = yield* WorkflowView.make(yield* EditorWorkflow.decode(note), {})
+ *   const view = yield* WorkflowView.make(note, {})
  *   return yield* WorkflowImage.scene(view)
  * })
  * const scene = await Effect.runPromise(drawn.pipe(Effect.provide(Fonts.layer), Effect.provide(NodeServices.layer)))

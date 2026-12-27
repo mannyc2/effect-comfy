@@ -121,7 +121,7 @@ const oddIn = lastOf((findings: ReadonlyArray<Finding>) =>
   Array.flatMap(findings, ({ at, weight }) => (at === undefined || weight === "known" ? [] : [at]))
 )
 const nothing: ReadonlyArray<string> = []
-const needsFor = lastOf((workflow: ApiWorkflow.Nodes) => needsIn(workflow))
+const needsFor = lastOf((workflow: ApiWorkflow.ApiWorkflow) => needsIn(workflow))
 const allFindings = lastOf((findings: ReadonlyArray<Finding>, lacking: Lacking | undefined) =>
   withLacking(findings, lacking)
 )

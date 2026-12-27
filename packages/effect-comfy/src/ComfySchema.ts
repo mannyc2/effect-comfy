@@ -10,8 +10,10 @@
  */
 import { Array, Effect, Option, Predicate, Record, Result, Schema, Stream, String } from "effect"
 import { Url, UrlParams } from "effect/http"
+import { checkedByHandler } from "./internal/jsonValue.ts"
 import { secureRandom } from "./internal/random.ts"
 import { ApiWorkflow } from "./workflow/ApiWorkflow.ts"
+import { Workflow } from "./workflow/Workflow.ts"
 
 // -----------------------------------------------------------------------------
 // Identifiers
@@ -1325,7 +1327,7 @@ export type GalleryEntry = typeof GalleryEntry.Type
  * @category models
  */
 export const TemplateSource = Schema.TaggedUnion({
-  Inline: { workflow: ApiWorkflow },
+  Inline: { workflow: checkedByHandler(Workflow) },
   Saved: { path: WorkflowPath },
   Gallery: { name: GalleryName, module: Schema.optional(GalleryName) }
 })

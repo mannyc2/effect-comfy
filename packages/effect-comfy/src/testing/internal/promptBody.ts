@@ -1,8 +1,8 @@
 /** The body of `POST /prompt`, and what ComfyUI keeps of it. */
-import { Array, Option, Record, Schema } from "effect"
-import { HttpServerResponse } from "effect/http"
+import { Array, Effect, Option, Record, Schema } from "effect"
 import * as ComfySchema from "../../ComfySchema.ts"
 import * as ApiWorkflow from "../../workflow/ApiWorkflow.ts"
+import { json, serverError } from "./answers.ts"
 import * as Python from "./python.ts"
 import { decodeObject } from "./nodes.ts"
 
@@ -21,14 +21,61 @@ export const PromptBody = Schema.Struct({
   partial_execution_targets: Schema.optional(Schema.Array(Schema.String))
 })
 
-export const decodeWorkflow = Schema.decodeUnknownOption(ApiWorkflow.ApiWorkflow)
+// ComfyUI reads a node's title only to name it in an error, and its inputs only
+// once an output needs them. It refuses an output that needs a node without
+// `inputs`, and the fake queues it: no client of this library sends one.
+const { _meta: titled } = ApiWorkflow.ApiNode.schema.fields
+const Node = Schema.StructWithRest(
+  Schema.Struct({
+    class_type: Schema.String,
+    inputs: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+    _meta: titled.pipe(Schema.catchDecoding(() => Effect.succeedNone))
+  }),
+  [Schema.Record(Schema.String, Schema.Unknown)]
+)
+
+/** The nodes of a prompt that ComfyUI does not refuse for one of them being none. */
+export const decodeNodes = Schema.decodeUnknownOption(Schema.Record(Schema.String, Node))
 
 /** The library's prompt id is the one ComfyUI's `validate_job_id` takes. */
 export const isJobId = Schema.is(ComfySchema.NewPromptId)
 
-/** How `post_prompt` refuses a body before it validates the prompt. */
-export const refused = (type: string, message: string, details: string) =>
-  HttpServerResponse.jsonUnsafe({ error: { type, message, details, extra_info: {} }, node_errors: {} }, { status: 400 })
+/** How `post_prompt` refuses a prompt. */
+export const refused = (type: string, message: string, details: string, extraInfo = {}, nodeErrors = {}) =>
+  json({ error: { type, message, details, extra_info: extraInfo }, node_errors: nodeErrors }, 400)
+
+const decodeTitled = Schema.decodeUnknownOption(
+  Schema.Struct({
+    class_type: Schema.optional(Schema.Unknown),
+    _meta: Schema.optional(Schema.Struct({ title: Schema.optional(Schema.Unknown) }))
+  })
+)
+
+const hasClass = Schema.is(Schema.Struct({ class_type: Schema.String }))
+
+/**
+ * How ComfyUI answers a prompt with an entry that is no node: it refuses the
+ * first without a class it could know, and raises when that is no object, or
+ * when a node's inputs are none.
+ */
+export const notNodes = (prompt: unknown) =>
+  Option.getOrElse(
+    Option.gen(function* () {
+      const entries = Record.toEntries(yield* decodeObject(prompt))
+      const [id, entry] = yield* Array.findFirst(entries, ([, each]) => !hasClass(each))
+      const { _meta: { title } = {}, class_type: classType } = yield* decodeTitled(entry)
+      const named = title ?? classType ?? null
+      return refused(
+        "missing_node_type",
+        classType === undefined
+          ? `Node '${Python.truthy(named) ? Python.str(named) : `ID #${id}`}' has no class_type. The workflow may be corrupted or a custom node is missing.`
+          : `Node '${Python.str(named)}' not found. The custom node may not be installed.`,
+        `Node ID '#${id}'`,
+        { node_id: id, class_type: classType ?? null, node_title: named }
+      )
+    }),
+    () => serverError
+  )
 
 const decodeWorkflowId = Schema.decodeUnknownOption(
   Schema.Struct({

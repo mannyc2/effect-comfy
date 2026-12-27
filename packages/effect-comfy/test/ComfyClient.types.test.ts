@@ -4,10 +4,12 @@ import type { RpcClient, RpcGroup } from "effect/rpc"
 import type { ComfyClient, ComfyError, ComfyRpcs, ComfySchema } from "../src/index.ts"
 import type { ClusterClient } from "../src/host/index.ts"
 import type { ComfyPool } from "../src/pool/index.ts"
+import { Samples } from "../src/testing/index.ts"
 
 declare const comfy: ComfyClient.ComfyClient["Service"]
 declare const pool: ComfyPool.PoolClient["Service"]
 declare const cluster: ClusterClient.ClusterClient["Service"]
+declare const path: ComfySchema.WorkflowPath
 declare const control: ClusterClient.ClusterControl["Service"]
 
 // Only their types are read: none of these runs.
@@ -26,6 +28,12 @@ const oneOfTwo = (tag: "GetFeatures" | "GetQueue") => comfy(tag)
 const refused = () => [
   // @ts-expect-error `Run` takes a workflow
   comfy("Run"),
+  // @ts-expect-error `Run` takes the API format, not the editor's
+  comfy("Run", { workflow: Samples.txt2imgEditor }),
+  // @ts-expect-error a node has inputs, though there may be none
+  comfy("QueuePrompt", { workflow: { "1": { class_type: "LoadImage" } } }),
+  // @ts-expect-error `SaveWorkflow` takes the editor's format
+  comfy("SaveWorkflow", { path, workflow: Samples.txt2img }),
   // @ts-expect-error `ListJobs` takes an object, though it may be empty
   comfy("ListJobs"),
   // @ts-expect-error `GetQueue` takes no payload

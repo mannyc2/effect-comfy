@@ -102,8 +102,7 @@ export type Problem = typeof Problem.Type
  * @category errors
  */
 export const describeProblem: (problem: Problem) => string = Problem.match({
-  Malformed: ({ message }) =>
-    `This is not a workflow in ComfyUI's editor format: ${message}. Save it from ComfyUI again (File > Save).`,
+  Malformed: ({ message }) => message,
   GroupNodes: () =>
     "This workflow uses legacy group nodes. Open it in ComfyUI and save it again to turn them into subgraphs.",
   UnknownNodeClass: ({ classType, nodeId }) => Format.unknownNodeClass(nodeId, classType),

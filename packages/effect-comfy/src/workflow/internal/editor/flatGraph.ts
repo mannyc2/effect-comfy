@@ -242,7 +242,7 @@ const addScope = (
     if (definition !== undefined && Array.contains(within, definition.subgraph.id)) {
       problems.push(
         Problem.cases.Malformed.make({
-          message: `subgraph ${definition.subgraph.name ?? definition.subgraph.id} contains itself (node ${Array.join(at, ":")})`
+          message: `Subgraph ${definition.subgraph.name ?? definition.subgraph.id} contains itself (node ${Array.join(at, ":")}). Take it out of itself in ComfyUI, and save the workflow again.`
         })
       )
     } else if (definition !== undefined && (boundary !== undefined || !off)) {

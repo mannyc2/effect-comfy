@@ -34,13 +34,6 @@ describe("A saved workflow", () => {
     })
   )
 
-  it("is told from one in the API format", () => {
-    assert.deepStrictEqual(
-      Array.map([txt2imgEditor, txt2img], (workflow) => EditorWorkflow.isEditorFormat(workflow)),
-      [true, false]
-    )
-  })
-
   it.effect("names the classes it uses, those inside its subgraphs too", () =>
     Effect.gen(function* () {
       const editor = yield* EditorWorkflow.decode(nestedEditor)
