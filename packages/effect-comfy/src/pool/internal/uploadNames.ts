@@ -84,8 +84,8 @@ export const makeUploader = (
     const first = yield* isApart ? apart : store(file.filename)
     // ComfyUI numbered it after a file of its own that it was not asked about, and the number may be taken elsewhere.
     const uploaded = isAlone || isApart || first.filename === file.filename ? first : yield* apart
-    // What is on record under the name has the same bytes, unless no backend has it any more.
-    const isGone = !isAlone && Option.isNone(held) && uploaded.filename === file.filename
+    // What is on record under the name has the same bytes, unless no backend has it any more, which a pool of one doesn't ask.
+    const isGone = isAlone || (Option.isNone(held) && uploaded.filename === file.filename)
     const known = isGone ? Option.none() : yield* directory.getArtifact(uploaded)
     yield* Option.isSome(known)
       ? directory.recordCopy(uploaded, known.value.version, id)

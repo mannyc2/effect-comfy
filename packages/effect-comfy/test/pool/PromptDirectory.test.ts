@@ -190,14 +190,13 @@ describe("a file", () => {
     })
   )
 
-  it.effect("stays one to replace any of its name until an upload says otherwise", () =>
+  it.effect("is one to replace any of its name only when it is recorded so", () =>
     Effect.gen(function* () {
       const directory = yield* PromptDirectory.memory()
       const replaces = Effect.map(directory.getArtifact(upload), (found) => Option.getOrThrow(found).replaces)
       yield* directory.recordArtifact(upload, gpu0, { replaces: true })
-      yield* directory.recordArtifact(upload, gpu1)
       assert.isTrue(yield* replaces)
-      yield* directory.recordArtifact(upload, gpu1, { replaces: false })
+      yield* directory.recordArtifact(upload, gpu1)
       assert.isFalse(yield* replaces)
     })
   )

@@ -113,8 +113,7 @@ export interface PromptDirectory {
    * one of the name stays recorded, each for a file of its own. The pool
    * passes each ref with its subfolder written one way (`pets/cats`, never
    * `pets/cats/` or `./pets//cats`), so one file has one key. `replaces` (since
-   * 0.0.16) is what `getArtifact` then says of it: what it said before, when
-   * that is left out.
+   * 0.0.16) is what `getArtifact` then says of it, no when it is left out.
    */
   readonly recordArtifact: (
     ref: ImageRef,
@@ -229,16 +228,13 @@ const make = Effect.fnUntraced(function* (
     recordArtifact: (ref, backendId, options) =>
       Effect.tx(
         Effect.gen(function* () {
-          const { holders, replaces } = Option.getOrElse(yield* getArtifact(ref), () => ({
-            holders: [],
-            replaces: false
-          }))
           const version = yield* TxRef.modify(versions, (last) => [last + 1, last + 1])
-          const others = ref.type === "input" ? [] : Array.filter(holders, (holder) => holder !== backendId)
+          const others =
+            ref.type === "input" ? [] : Array.filter(yield* locateArtifact(ref), (holder) => holder !== backendId)
           yield* artifacts.set(artifactKey(ref), {
             holders: [backendId, ...others],
             version,
-            replaces: options?.replaces ?? replaces
+            replaces: options?.replaces === true
           })
         })
       ),

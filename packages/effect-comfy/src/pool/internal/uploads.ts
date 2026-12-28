@@ -35,11 +35,16 @@ interface Replaced {
   readonly isFile: boolean
 }
 
+// What comes before the first dot of an address is a node's id.
+const headOf = (name: string): string => Array.headNonEmpty(String.split(name, "."))
+
 // The values that an API workflow's nodes keep, without links. Titles, class names and ids name no file.
 const keptByApi = (workflow: ApiWorkflow, replaced: ReadonlyArray<Replaced>): ReadonlyArray<unknown> => {
   const names = HashSet.fromIterable(Array.map(replaced, ({ name }) => name))
+  // A name that is an address means that node's input, though another node has a title that gives the same name.
+  const titles = HashSet.filter(names, (name) => !Record.has(workflow, headOf(name)))
   const isReplaced = (id: string, { _meta: meta }: ApiNode, input: string) =>
-    HashSet.has(names, `${id}.${input}`) || HashSet.has(names, `${meta?.title}.${input}`)
+    HashSet.has(names, `${id}.${input}`) || HashSet.has(titles, `${meta?.title}.${input}`)
   return Array.flatMap(Record.toEntries(workflow), ([id, node]) =>
     Record.values(
       Record.filter(
@@ -50,27 +55,41 @@ const keptByApi = (workflow: ApiWorkflow, replaced: ReadonlyArray<Replaced>): Re
   )
 }
 
+// ComfyUI's own nodes that load one picture, named by their input `image`, with the titles of their classes.
+const loaders: Readonly<Record<string, string>> = {
+  LoadImage: "Load Image",
+  LoadImageMask: "Load Image (as Mask)"
+}
+
+// A node saved without a title has its class's, which the file does not have.
+const titleOf = ({ title, type }: EditorWorkflow.Node): string =>
+  title ?? Option.getOrElse(Record.get(loaders, type), () => "")
+
 // The widget values that an editor's nodes keep, its subgraphs' included. Only
-// ComfyUI's definitions say which widget a value is, so a node given a file
-// keeps none of its own. Its address has the ids of the subgraphs it is in, and
-// one saved without a title goes by its class's, which the file does not have.
+// ComfyUI's definitions say which widget of a node a value is, and a run that
+// loads a file nobody asked about may load another of its name. So the only files
+// left out are those of a loader that is muted or bypassed, and of one that surely
+// gets another: it is in no subgraph, which may be in the run more than once, and
+// the name is its address, or a title that no other node could be meant by.
 const keptByEditor = (
   workflow: EditorWorkflow.EditorWorkflow,
   replaced: ReadonlyArray<Replaced>
 ): ReadonlyArray<unknown> => {
-  const nodes = Array.flatMap([workflow, ...(workflow.definitions?.subgraphs ?? [])], (graph) => graph.nodes)
-  const ids = HashSet.fromIterable(Array.map(nodes, ({ id }) => `${id}`))
-  const given = Array.map(
-    Array.filter(replaced, ({ isFile }) => isFile),
-    ({ name }): Predicate.Predicate<EditorWorkflow.Node> => {
-      const path = String.split(Array.headNonEmpty(String.split(name, ".")), ":")
-      const isNamed = Array.every(path, (id) => HashSet.has(ids, id))
-        ? ({ id }: EditorWorkflow.Node) => Array.contains(path, `${id}`)
-        : ({ title }: EditorWorkflow.Node) => title !== undefined && String.startsWith(name, `${title}.`)
-      return Array.some(nodes, (node) => isNamed(node)) ? isNamed : ({ title }) => title === undefined
-    }
+  const nodes = Array.filter(
+    Array.flatMap([workflow, ...(workflow.definitions?.subgraphs ?? [])], (graph) => graph.nodes),
+    ({ mode, type }) => !(Record.has(loaders, type) && (mode === 2 || mode === 4))
   )
-  const kept = Array.filter(nodes, (node) => !Array.some(given, (isGiven) => isGiven(node)))
+  const isGiven = (node: EditorWorkflow.Node, name: string) =>
+    Record.has(loaders, node.type) &&
+    Array.contains(workflow.nodes, node) &&
+    (name === `${node.id}.image` ||
+      (name === `${titleOf(node)}.image` &&
+        !Array.some(workflow.nodes, ({ id }) => `${id}` === headOf(name)) &&
+        !Array.some(nodes, (other) => other !== node && String.startsWith(name, `${titleOf(other)}.`))))
+  const kept = Array.filter(
+    nodes,
+    (node) => !Array.some(replaced, ({ isFile: isPicture, name }) => isPicture && isGiven(node, name))
+  )
   return Array.flatMap(kept, (node) => [node.widgets_values, node.widgets_values_named])
 }
 
@@ -161,11 +180,13 @@ const isFile = (value: unknown): boolean =>
  * value names is none of them.
  */
 export const filesNamedBy = ({
-  params = {},
+  params: asked = {},
   settings,
   uploads = [],
   workflow
 }: FileSources): Option.Option<ReadonlyArray<ImageRef>> => {
+  // `Template.apply` takes `undefined` for a value that was not given.
+  const params = Record.filter(asked, (value) => value !== undefined)
   const declared = settings?.params ?? {}
   const inputOf = (name: string) =>
     Option.match(Record.get(declared, name), { onNone: () => name, onSome: ({ input }) => input })

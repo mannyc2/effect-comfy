@@ -5,14 +5,16 @@ import { CircuitBreaker } from "effect/persistence"
 import { TestClock } from "effect/testing"
 import { ComfyError, ComfySchema } from "../../src/index.ts"
 import { PoolError, PoolRouting, type PoolSchema } from "../../src/pool/index.ts"
-import { Samples } from "../../src/testing/index.ts"
+import { FakeComfy, Samples } from "../../src/testing/index.ts"
 import { answers, down, type Network, passes, passesAfter, refused, type Route, up } from "../network.ts"
-import { gpu0, gpu1, gpu2, openPool } from "../pools.ts"
+import { gpu0, gpu1, gpu2, gpu3, openPool } from "../pools.ts"
 import { bytesOf, filesOf, loading, type Pool, queuedOn, reading, uploadTo } from "../uploads.ts"
 
 const promptId = ComfySchema.PromptId.make("4f9a2c1e-6d1b-4c55-9a4e-7a8f2b1c0d21")
 
 const photoRef: ComfySchema.ImageRef = { filename: "photo.png", subfolder: "", type: "input" }
+
+const { Succeed } = FakeComfy.Outcome.cases
 
 const loadsPhoto = { workflow: loading("photo.png") }
 
@@ -326,6 +328,75 @@ layer(NodeSocket.layerWebSocketConstructor)("A run that loads a file the pool ha
         // ComfyUI saves a file that is not to replace another under a new name.
         assert.include((yield* filesOf(opened))[1] ?? [], `photo.png: ${overwrite ? "a photo" : "its own photo"}`)
       })
+  )
+
+  test.effect("replaces no file with one that it found, though an upload that left with its backend was to", () =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([{}, {}, {}, {}], { order: [gpu3, gpu1, gpu2, gpu0] })
+      const [, , third] = opened.specs
+      assert.isDefined(third)
+      yield* put(opened, gpu2, "its own photo")
+      yield* opened.dynamic.deregister(gpu2)
+      yield* uploadTo(opened, gpu0, "photo.png", "a photo", { overwrite: true })
+      yield* opened.dynamic.deregister(gpu0)
+      yield* put(opened, gpu1, "another photo")
+      yield* opened.pool("QueuePrompt", loadsPhoto)
+      yield* opened.dynamic.register(gpu2, third)
+      yield* Effect.exit(PoolRouting.withBackend(opened.pool("QueuePrompt", loadsPhoto), gpu2))
+      assert.include((yield* filesOf(opened))[2] ?? [], "photo.png: its own photo")
+    })
+  )
+
+  // As a node that shows the picture it loaded does.
+  const showsPhoto = {
+    fake: { onPrompt: () => Effect.succeed(Succeed.make({ outputs: { "1": { images: [photoRef] } } })) }
+  }
+  test.effect("still replaces an older copy after a run told of the file as one of its own", () =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([showsPhoto, {}], { order: [gpu0, gpu1] })
+      const onOther = PoolRouting.withBackend(opened.pool("QueuePrompt", loadsPhoto), gpu1)
+      yield* uploadTo(opened, gpu0, "photo.png", "an old photo", { overwrite: true })
+      yield* onOther
+      yield* uploadTo(opened, gpu0, "photo.png", "a new photo", { overwrite: true })
+      yield* Stream.runDrain(opened.pool("Run", loadsPhoto))
+      yield* onOther
+      assert.deepStrictEqual((yield* filesOf(opened))[1], ["photo.png: a new photo"])
+    })
+  )
+
+  test.effect("replaces no file with one that a run told of, though an upload that left with its backend was to", () =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([{}, showsPhoto, {}], { order: [gpu1, gpu0, gpu2] })
+      const [, , third] = opened.specs
+      assert.isDefined(third)
+      yield* put(opened, gpu2, "its own photo")
+      yield* opened.dynamic.deregister(gpu2)
+      yield* uploadTo(opened, gpu0, "photo.png", "a photo", { overwrite: true })
+      yield* opened.dynamic.deregister(gpu0)
+      yield* put(opened, gpu1, "another photo")
+      yield* Stream.runDrain(opened.pool("Run", loadsPhoto))
+      yield* opened.dynamic.register(gpu2, third)
+      yield* Effect.exit(PoolRouting.withBackend(opened.pool("QueuePrompt", loadsPhoto), gpu2))
+      assert.include((yield* filesOf(opened))[2] ?? [], "photo.png: its own photo")
+    })
+  )
+
+  test.effect("replaces no file with one uploaded to a pool of one that lost the last to replace any", () =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([{}, {}], { order: [gpu0, gpu1] })
+      const [, second] = opened.specs
+      const [first] = opened.fakes
+      assert.isDefined(second)
+      assert.isDefined(first)
+      yield* put(opened, gpu1, "its own photo")
+      yield* opened.dynamic.deregister(gpu1)
+      yield* uploadTo(opened, gpu0, "photo.png", "an old photo", { overwrite: true })
+      yield* first.clearUploads
+      yield* uploadTo(opened, gpu0, "photo.png", "a photo")
+      yield* opened.dynamic.register(gpu1, second)
+      yield* Effect.exit(PoolRouting.withBackend(opened.pool("QueuePrompt", loadsPhoto), gpu1))
+      assert.include((yield* filesOf(opened))[1] ?? [], "photo.png: its own photo")
+    })
   )
 
   test.effect("replaces no file with one uploaded since the last to replace any was lost", () =>
