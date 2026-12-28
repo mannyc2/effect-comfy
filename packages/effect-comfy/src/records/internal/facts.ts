@@ -117,7 +117,7 @@ const machineOf = ({ server = {} }: RunRecord): string | undefined =>
 
 /** The nodes that these read from, through any number of links, and these themselves. Only through some inputs, when told which. */
 export const upstream = (
-  byId: ReadonlyMap<string, Wired>,
+  byId: ReadonlyMap<string, Pick<Wired, "links">>,
   ids: ReadonlyArray<string>,
   isMeant: (input: string, source: string) => boolean = () => true
 ): ReadonlySet<string> => {
@@ -136,28 +136,22 @@ export const upstream = (
   return found
 }
 
+const linksIn = (inputs: Iterable<readonly [string, Json]>): ReadonlyMap<string, Link> =>
+  new Map(
+    Array.flatMap(Array.fromIterable(inputs), ([input, value]): ReadonlyArray<readonly [string, Link]> =>
+      isLink(value) ? [[input, value]] : []
+    )
+  )
+
+const inputsWith = (patch: Patch, { id, inputs }: Node): Inputs =>
+  new Map([
+    ...inputs,
+    ...Option.match(Record.get(patch, id), { onNone: () => [], onSome: (set) => Record.toEntries(set.inputs) })
+  ])
+
 // The nodes that these read from once their workflow is patched, and these themselves.
-const upstreamWith = ({ byId }: Facts, patch: Patch, ids: ReadonlyArray<string>): ReadonlySet<string> => {
-  const found = new Set<string>()
-  const open = [...ids]
-  for (let id = open.pop(); id !== undefined; id = open.pop()) {
-    if (!found.has(id)) {
-      found.add(id)
-      const set = Option.match(Record.get(patch, id), { onNone: () => ({}), onSome: ({ inputs }) => inputs })
-      for (const [input, [source]] of byId.get(id)?.links ?? []) {
-        if (!Record.has(set, input)) {
-          open.push(source)
-        }
-      }
-      for (const value of Record.values(set)) {
-        if (isLink(value)) {
-          open.push(value[0])
-        }
-      }
-    }
-  }
-  return found
-}
+const upstreamWith = ({ nodes }: Facts, patch: Patch, ids: ReadonlyArray<string>): ReadonlySet<string> =>
+  upstream(new Map(Array.map(nodes, (node) => [node.id, { links: linksIn(inputsWith(patch, node)) }])), ids)
 
 /** The nodes that run when a workflow is patched. What nothing reads from any more does not. */
 export const runningWith = (own: Facts, patch: Patch): ReadonlySet<string> =>
@@ -190,7 +184,7 @@ export interface Runs {
 }
 
 /** Reads all of someone's runs. */
-export const readAll = (records: ReadonlyArray<RunRecord>, isBlack: (run: RunRecord) => boolean): Runs => {
+export const readAll = (records: ReadonlyArray<RunRecord>, isBlackRun: (run: RunRecord) => boolean): Runs => {
   const known = new Map<string, Node>()
   const shapes = new Map<string, Shape>()
   const texts = new Map<string, string>()
@@ -217,20 +211,21 @@ export const readAll = (records: ReadonlyArray<RunRecord>, isBlack: (run: RunRec
       return same
     }
     const entries = Array.fromIterable(inputs)
-    const links = Array.flatMap(entries, ([input, value]): ReadonlyArray<readonly [string, Link]> =>
-      isLink(value) ? [[input, value]] : []
-    )
+    const links = linksIn(inputs)
     const kinds = new Map(Array.map(entries, ([input, value]) => [input, kindOf(classType, input, value)]))
     const node: Node = {
       id,
       classType,
       inputs,
-      links: new Map(links),
+      links,
       kinds,
       models: Array.flatMap(entries, ([input, value]) =>
         Predicate.isString(value) && isModelFile(value) && !isLora(input, value) ? [value] : []
       ),
-      place: Array.join([name, ...Array.map(links, ([input, link]) => `${input} ${valueText(link)}`)], "\n"),
+      place: Array.join(
+        [name, ...Array.map(Array.fromIterable(links), ([input, link]) => `${input} ${valueText(link)}`)],
+        "\n"
+      ),
       work: workOf(
         Array.filter(entries, ([, value]) => !isLink(value)),
         kinds
@@ -240,12 +235,7 @@ export const readAll = (records: ReadonlyArray<RunRecord>, isBlack: (run: RunRec
     return node
   }
 
-  const factsOf = (
-    { bootId, counted, isLate, isSure, mayBeAnother, mayBeOlder, run, sender, senders }: Sent,
-    isBlackOne: boolean,
-    nodes: ReadonlyArray<Node>,
-    { holders, seeds }: Pick<Facts, "holders" | "seeds">
-  ): Facts => {
+  const factsOf = (sent: Sent & Pick<Facts, "holders" | "isBlack" | "seeds">, nodes: ReadonlyArray<Node>): Facts => {
     const byId = new Map(Array.map(nodes, (node) => [node.id, node]))
     const places = Array.join(
       Array.map(nodes, ({ place }) => place),
@@ -255,31 +245,20 @@ export const readAll = (records: ReadonlyArray<RunRecord>, isBlack: (run: RunRec
     shapes.set(places, shape)
     const files = new Set(Array.flatMap(nodes, ({ models }) => models))
     return {
-      run,
-      sender,
-      counted,
-      isLate,
-      isSure,
-      mayBeAnother,
-      senders,
-      mayBeOlder,
-      bootId,
-      isBlack: isBlackOne,
+      ...sent,
       shape,
       nodes,
       byId,
-      seeds,
-      holders,
       // Where a node is instead of its id, which can be another one the next time.
       work: shared(Array.zipWith(shape.places, nodes, ({ whole }, { work }) => `${whole}${work}`)),
       files,
       models: shared(Array.fromIterable(files)),
-      machine: machineOf(run),
-      timing: isLate ? Option.none() : timingOf(run, byId)
+      machine: machineOf(sent.run),
+      timing: sent.isLate ? Option.none() : timingOf(sent.run, byId)
     }
   }
 
-  const read = (sent: Sent, isBlackOne: boolean): Facts => {
+  const read = (sent: Sent, isBlack: boolean): Facts => {
     const { workflow = {} } = sent.run
     const sources = new Set<string>()
     for (const { inputs } of Record.values(workflow)) {
@@ -317,17 +296,15 @@ export const readAll = (records: ReadonlyArray<RunRecord>, isBlack: (run: RunRec
         }
       }
     }
-    return factsOf(sent, isBlackOne, nodes, {
-      seeds,
-      holders: new Map(
-        Array.flatMap(Record.toEntries(workflow), ([id, { class_type: classType }]) => {
-          const value = held.get(id)
-          return value === undefined
-            ? []
-            : [[id, { classType, value: given(held, value).value, feeds: feeds.get(id) ?? [] }] as const]
-        })
-      )
-    })
+    const holders = new Map(
+      Array.flatMap(Record.toEntries(workflow), ([id, { class_type: classType }]) => {
+        const value = held.get(id)
+        return value === undefined
+          ? []
+          : [[id, { classType, value: given(held, value).value, feeds: feeds.get(id) ?? [] }] as const]
+      })
+    )
+    return factsOf({ ...sent, isBlack, seeds, holders }, nodes)
   }
 
   const newestFirst = Array.sortWith(records, ({ id }) => id, Order.flip(Order.String))
@@ -335,7 +312,7 @@ export const readAll = (records: ReadonlyArray<RunRecord>, isBlack: (run: RunRec
   // What one run of a prompt gave is what the others of it did.
   const black = new Set(
     Array.zipWith(newestFirst, sent, (run, { sender }) =>
-      Predicate.isTagged(run.outcome, "Succeeded") && isBlack(run) ? sender : undefined
+      Predicate.isTagged(run.outcome, "Succeeded") && isBlackRun(run) ? sender : undefined
     )
   )
 
@@ -346,21 +323,15 @@ export const readAll = (records: ReadonlyArray<RunRecord>, isBlack: (run: RunRec
       Array.map(Array.fromIterable(jobs), ([promptId, each]) => [promptId, Array.map(each, (job) => read(job, false))])
     ),
     patched: (own, patch) => {
-      const nodes = Array.map(own.nodes, (node) =>
-        Option.match(Record.get(patch, node.id), {
-          onNone: () => node,
-          onSome: ({ inputs }) =>
-            nodeOf(node.id, node.classType, new Map([...node.inputs, ...Record.toEntries(inputs)]))
-        })
-      )
       const needed = runningWith(own, patch)
       // What was wrong with a node may not be any more.
       const leftOut = Array.filter(own.run.leftOut ?? [], ({ node = "" }) => !Record.has(patch, node))
       return factsOf(
-        { ...own, run: { ...own.run, leftOut } },
-        false,
-        Array.filter(nodes, ({ id }) => needed.has(id)),
-        own
+        { ...own, isBlack: false, run: { ...own.run, leftOut } },
+        Array.map(
+          Array.filter(own.nodes, ({ id }) => needed.has(id)),
+          (node) => (Record.has(patch, node.id) ? nodeOf(node.id, node.classType, inputsWith(patch, node)) : node)
+        )
       )
     }
   }

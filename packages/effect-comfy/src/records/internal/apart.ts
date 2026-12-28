@@ -2,25 +2,9 @@
 import { Array, Option, Order, Predicate, Record } from "effect"
 import type { Difference, Twin, Unusual } from "../RunHistory.ts"
 import { differencesOf, type Found, isRead, isSameSeed, patchOf, withTheirHelpers } from "./comparing.ts"
-import { type Facts, isCounted, isGood, type Runs } from "./facts.ts"
-import { type Pairs, pairsFor } from "./pairing.ts"
+import type { Facts, Runs } from "./facts.ts"
+import { type Other, othersOf } from "./pairing.ts"
 import { textOf } from "./values.ts"
-
-interface Other {
-  readonly facts: Facts
-  readonly pairs: Pairs
-}
-
-// The runs of the same workflow that worked. Of texts that were hidden with another key, one can't
-// tell whether they are the same.
-const comparable = ({ byId }: Runs, own: Facts): ReadonlyArray<Other> => {
-  const pairsWith = pairsFor(own)
-  return Array.flatMap(Array.fromIterable(byId.values()), (facts) => {
-    const isComparable =
-      facts.sender !== own.sender && isCounted(facts) && isGood(facts) && facts.run.key === own.run.key
-    return Option.toArray(Option.map(isComparable ? pairsWith(facts) : Option.none(), (pairs) => ({ facts, pairs })))
-  })
-}
 
 const read = (own: Facts, { facts, pairs }: Other): ReadonlyArray<Found> =>
   Array.filter(differencesOf(own, facts, pairs), (each) => isRead(each))
@@ -45,7 +29,7 @@ const wayOf = (difference: Difference): string =>
 
 /** What a run did in another way than more than half of the others, the most unusual first. */
 export const unusualOf = (runs: Runs, own: Facts): ReadonlyArray<Unusual> => {
-  const others = comparable(runs, own)
+  const others = othersOf(runs, own)
   if (others.length < fewest) {
     return []
   }
@@ -83,7 +67,7 @@ export const unusualOf = (runs: Runs, own: Facts): ReadonlyArray<Unusual> => {
 
 /** The runs with the same seed that did one thing in another way. */
 export const twinsOf = (runs: Runs, own: Facts): ReadonlyArray<Twin> =>
-  Array.flatMap(comparable(runs, own), (other) => {
+  Array.flatMap(othersOf(runs, own), (other) => {
     const [first, ...rest] = isSameSeed(own, other.facts, other.pairs) ? read(own, other) : []
     return first === undefined || rest.length > 0 ? [] : [{ run: other.facts.run.id, difference: first.difference }]
   })

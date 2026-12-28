@@ -12,6 +12,7 @@ import { isLink } from "../../internal/apiGraph.ts"
 import type { Difference, Fix, Patch, Trouble, Why } from "../RunHistory.ts"
 import { isHidden, Outcome, type Problem, type RunId, type RunRecord } from "../RunRecord.ts"
 import {
+  type Asked,
   differencesOf,
   distanceOf,
   type Found,
@@ -26,7 +27,7 @@ import { isAdded, type Say } from "./costs.ts"
 import { type Facts, hasResult, isCounted, isGood, type Runs, upstream } from "./facts.ts"
 import { isOnlyTold } from "./inputs.ts"
 import { canTakeMemory, keepsMore, placeOf } from "./memory.ts"
-import { type Pairs, pairsFor, twinOf } from "./pairing.ts"
+import { isSameMachine, othersOf, twinOf } from "./pairing.ts"
 import { resultsIn } from "./results.ts"
 import { addressOf, type End, foundNone, isSameStart } from "./sent.ts"
 import { textOf } from "./values.ts"
@@ -41,54 +42,36 @@ type Ended<Tag extends Outcome["_tag"]> = Extract<Outcome, { readonly _tag: Tag 
 // The runs that worked
 // -----------------------------------------------------------------------------
 
-const blackening: Record<Found["kind"], Say> = {
-  amount: "yes",
-  guidance: "yes",
-  look: "yes",
-  lora: "yes",
-  missing: "maybe",
-  model: "yes",
-  name: "no",
-  nodes: "yes",
-  other: "maybe",
-  portion: "maybe",
-  sampler: "yes",
-  scheduler: "yes",
-  steps: "yes",
-  strength: "yes",
-  words: "no"
+const says: Record<Found["kind"], readonly [ofBlack: Say, ofErrors: Say]> = {
+  amount: ["yes", "yes"],
+  guidance: ["yes", "no"],
+  look: ["yes", "no"],
+  lora: ["yes", "maybe"],
+  missing: ["maybe", "maybe"],
+  model: ["yes", "yes"],
+  name: ["no", "maybe"],
+  nodes: ["yes", "yes"],
+  other: ["maybe", "maybe"],
+  portion: ["maybe", "maybe"],
+  sampler: ["yes", "maybe"],
+  scheduler: ["yes", "maybe"],
+  steps: ["yes", "maybe"],
+  strength: ["yes", "no"],
+  words: ["no", "no"]
 }
 
 // Whether a picture can have come out black for a difference. A node that nothing reads from only shows or
 // saves what others made. Several in a row can have made a picture of their own, and it may be the black one.
 const canBlacken = (found: Found): Say =>
   isRead(found)
-    ? blackening[found.kind]
+    ? says[found.kind][0]
     : Predicate.isTagged(found.difference, "Nodes") && found.difference.own.length > 1
       ? "maybe"
       : "no"
 
-const failing: Record<Found["kind"], Say> = {
-  amount: "yes",
-  guidance: "no",
-  look: "no",
-  lora: "maybe",
-  missing: "maybe",
-  model: "yes",
-  name: "maybe",
-  nodes: "yes",
-  other: "maybe",
-  portion: "maybe",
-  sampler: "maybe",
-  scheduler: "maybe",
-  steps: "maybe",
-  strength: "no",
-  words: "no"
-}
-
 // Whether a node can have raised an error for a difference. With no strength at all, what is applied
 // with it is not even looked at.
-const canFail = (found: Found): Say => (found.kind === "strength" && isAdded(found) ? "maybe" : failing[found.kind])
+const canFail = (found: Found): Say => (found.kind === "strength" && isAdded(found) ? "maybe" : says[found.kind][1])
 
 // Whether a difference is in a text that the node itself was given. It can stumble over one in ways that
 // nobody else knows of, and a language model needs more memory for a longer one.
@@ -109,30 +92,23 @@ interface Evidence {
 
 /** The runs that got past these nodes, or did without them. The one that says the most comes first. */
 const evidenceOf = (
-  { byId }: Runs,
+  runs: Runs,
   own: Facts,
   nodes: ReadonlyArray<string>,
-  read: (other: Facts, pairs: Pairs) => Pick<Evidence, "found" | "suspects">
+  { sayOf, ...asked }: Asked & { readonly sayOf: (found: Found) => Say }
 ): ReadonlyArray<Evidence> => {
-  const pairsWith = pairsFor(own)
-  const isPast = (other: Facts, pairs: Pairs): boolean =>
-    Array.every(nodes, (id) => {
-      const twin = twinOf(pairs, other, id)
-      return twin === undefined || hasResult(other, twin.id)
-    })
-  const evidence = Array.flatMap(Array.fromIterable(byId.values()), (other): ReadonlyArray<Evidence> => {
-    const isComparable =
-      isGood(other) &&
-      isCounted(other) &&
-      other.run.key === own.run.key &&
-      other.machine !== undefined &&
-      other.machine === own.machine &&
-      other !== own
-    return Option.match(isComparable ? pairsWith(other) : Option.none(), {
-      onNone: () => [],
-      onSome: (pairs) =>
-        isPast(other, pairs) ? [{ facts: other, isSameSeed: isSameSeed(own, other, pairs), ...read(other, pairs) }] : []
-    })
+  const others = Array.filter(
+    othersOf(runs, own, (other) => isSameMachine(own, other)),
+    ({ facts, pairs }) =>
+      Array.every(nodes, (id) => {
+        const twin = twinOf(pairs, facts, id)
+        return twin === undefined || hasResult(facts, twin.id)
+      })
+  )
+  const evidence = Array.map(others, ({ facts, pairs }): Evidence => {
+    const found = differencesOf(own, facts, pairs, asked)
+    const suspects = Array.filter(found, (each) => sayOf(each) !== "no")
+    return { facts, isSameSeed: isSameSeed(own, facts, pairs), found, suspects }
   })
   // Of those that say as much, the newest stays first.
   return Array.sortWith(
@@ -468,10 +444,7 @@ const offered = (runs: Runs, own: Facts, ideas: ReadonlyArray<Idea>): ReadonlyAr
 // -----------------------------------------------------------------------------
 
 const black = (runs: Runs, own: Facts): Read => {
-  const evidence = evidenceOf(runs, own, [], (other, pairs) => {
-    const found = differencesOf(own, other, pairs)
-    return { found, suspects: Array.filter(found, (each) => canBlacken(each) !== "no") }
-  })
+  const evidence = evidenceOf(runs, own, [], { sayOf: (each) => canBlacken(each) })
   const why = whyOf(evidence, (each) => canBlacken(each), undefined)
   // The same workflow with the same seed gives the same picture, unless something went wrong that time.
   const isChance = Array.some(evidence, ({ found, isSameSeed: isSame }) => found.length === 0 && isSame)
@@ -504,10 +477,7 @@ const failed = (runs: Runs, own: Facts, outcome: Ended<"Failed">): Read => {
   const isEncoder = outOfMemory && isOnlyTold(classType ?? "")
   const sayOf = (found: Found): Say =>
     isOwnText(found, at) && !isEncoder ? "maybe" : outOfMemory ? canTakeMemory(found, place) : canFail(found)
-  const evidence = evidenceOf(runs, own, at === undefined ? [] : [at], (other, pairs) => {
-    const found = differencesOf(own, other, pairs, asked)
-    return { found, suspects: Array.filter(found, (each) => sayOf(each) !== "no") }
-  })
+  const evidence = evidenceOf(runs, own, at === undefined ? [] : [at], { ...asked, sayOf })
   const why = Option.getOrElse(surroundingsOf(outcome), () => whyOf(evidence, (each) => sayOf(each), at))
   const leftOut = outOfMemory && at !== undefined ? Option.toArray(without(runs, own, at)) : []
   const isLeftOut = ({ patch }: Idea): boolean => Array.some(leftOut, (each) => textOf(each.patch) === textOf(patch))
@@ -554,10 +524,7 @@ const refused = (runs: Runs, own: Facts, { error, ...outcome }: Ended<"Refused">
   // What is not known of a seed is whether another one was refused.
   const isKnown = nodes.length > 0 && !Array.some(problems, (each) => seedOf(each) !== undefined)
   const evidence = isKnown
-    ? evidenceOf(runs, own, nodes, (other, pairs) => {
-        const found = differencesOf(own, other, pairs, { namesOf: new Set(nodes) })
-        return { found, suspects: Array.filter(found, (each) => isNamed(each)) }
-      })
+    ? evidenceOf(runs, own, nodes, { namesOf: new Set(nodes), sayOf: (each) => (isNamed(each) ? "yes" : "no") })
     : []
   const isWhole = ({ suspects }: Evidence): boolean =>
     Array.every(problems, (problem) => Array.some(suspects, ({ difference }) => touches(difference, problem)))

@@ -5,7 +5,7 @@
  * its ids, and then those say it. Otherwise it shows in what is around each node.
  */
 import { Array, Function, Option, Order } from "effect"
-import type { Facts, Node } from "./facts.ts"
+import { type Facts, isCounted, isGood, type Node, type Runs } from "./facts.ts"
 import { stuffOf } from "./inputs.ts"
 import { type Link, type Place, readersIn, type Shape } from "./shapes.ts"
 
@@ -156,15 +156,40 @@ const pair = (own: Shape, other: Shape): Option.Option<Pairs> => {
 
 const pairsOf = Function.memoize((own: Shape) => Function.memoize((other: Shape) => pair(own, other)))
 
+/** A run to hold another one against, and which node of it each of that one's is. */
+export interface Other {
+  readonly facts: Facts
+  readonly pairs: Pairs
+}
+
 /**
- * Finds which node of another run each of a run's is, when the two are of one workflow: at least two thirds of the
- * nodes of either are in both. The runs of one workflow have a few arrangements of its nodes between them, so it is
- * worked out once for each two of those.
+ * The runs of the same workflow that worked, the newest first, and one for each prompt: at least two thirds of the nodes
+ * of either are in both. Of texts that were hidden with another key, one can't tell whether they are the same.
+ *
+ * The runs of one workflow have a few arrangements of its nodes between them, so what goes together is worked out once for
+ * each two of those.
  */
-export const pairsFor =
-  (own: Facts) =>
-  (other: Facts): Option.Option<Pairs> =>
-    pairsOf(own.shape)(other.shape)
+export const othersOf = (
+  { byId }: Runs,
+  own: Facts,
+  isMeant: (other: Facts) => boolean = () => true
+): ReadonlyArray<Other> =>
+  Array.flatMap(Array.fromIterable(byId.values()), (facts) => {
+    const isComparable =
+      facts.sender !== own.sender &&
+      isCounted(facts) &&
+      isGood(facts) &&
+      facts.run.key === own.run.key &&
+      isMeant(facts)
+    return Array.map(Option.toArray(isComparable ? pairsOf(own.shape)(facts.shape) : Option.none()), (pairs) => ({
+      facts,
+      pairs
+    }))
+  })
+
+/** Whether two runs were on the same ComfyUI and GPU, as far as both tell. */
+export const isSameMachine = (own: Facts, other: Facts): boolean =>
+  other.machine !== undefined && other.machine === own.machine
 
 /** The other's node that is one of the run's own, by the id it has there. None for one that only the run itself has. */
 export const otherOf = ({ twins }: Pairs, id: string): Place | undefined => twins.get(id)

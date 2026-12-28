@@ -11,9 +11,9 @@ import type { Difference, NodeTime as Told, Reason, Slow } from "../RunHistory.t
 import { modelsOf, type RunId } from "../RunRecord.ts"
 import { differencesOf, type Found, withTheirHelpers } from "./comparing.ts"
 import { canResize, isAbout, mostPerStep, sizing } from "./costs.ts"
-import { type Facts, hasResult, isCounted, isGood, type Node, type Runs, upstream } from "./facts.ts"
+import { type Facts, hasResult, isGood, type Node, type Runs, upstream } from "./facts.ts"
 import { stuffOf } from "./inputs.ts"
-import { type Pairs, pairsFor, twinOf } from "./pairing.ts"
+import { isSameMachine, type Other, othersOf, twinOf } from "./pairing.ts"
 import type { NodeTime, Timing } from "./timing.ts"
 import { isNumber } from "./values.ts"
 
@@ -34,14 +34,12 @@ interface Timed {
   readonly timing: Timing
 }
 
-/** A run that had as much to do, and which node of it each of the run's own is. */
-interface Other extends Timed {
-  readonly pairs: Pairs
-}
+/** One to go by, and which node of it each of the run's own is. */
+interface TimedOther extends Timed, Other {}
 
 const timed = (facts: Facts): Option.Option<Timed> => Option.map(facts.timing, (timing) => ({ facts, timing }))
 
-const timeIn = ({ facts, pairs, timing }: Other, id: string): NodeTime | undefined => {
+const timeIn = ({ facts, pairs, timing }: TimedOther, id: string): NodeTime | undefined => {
   const twin = twinOf(pairs, facts, id)
   return twin === undefined ? undefined : timing.nodes.get(twin.id)
 }
@@ -54,28 +52,15 @@ const sourcesOf = ({ byId }: Facts, id: string): ReadonlyArray<string> =>
 // -----------------------------------------------------------------------------
 
 // Those that worked with the same models, on the same ComfyUI and GPU.
-const comparable = ({ byId }: Runs, own: Facts): ReadonlyArray<Other> => {
-  const pairsWith = pairsFor(own)
-  return Array.flatMap(Array.fromIterable(byId.values()), (other) => {
-    const isComparable =
-      other.sender !== own.sender &&
-      isCounted(other) &&
-      isGood(other) &&
-      other.models === own.models &&
-      other.machine !== undefined &&
-      other.machine === own.machine &&
-      other.run.key === own.run.key
-    return Option.toArray(
-      isComparable
-        ? Option.zipWith(timed(other), pairsWith(other), (facts, pairs) => ({ ...facts, pairs }))
-        : Option.none()
-    )
-  })
-}
+const comparable = (runs: Runs, own: Facts): ReadonlyArray<TimedOther> =>
+  Array.flatMap(
+    othersOf(runs, own, (other) => other.models === own.models && isSameMachine(own, other)),
+    (other) => Option.toArray(Option.map(other.facts.timing, (timing) => ({ ...other, timing })))
+  )
 
 // The longest part of a run that enough of the others did too. What counts are its samplers, when it
 // has any: a run that had their result from an earlier one had less to do.
-const mainPart = ({ facts, timing }: Timed, others: ReadonlyArray<Other>): Option.Option<string> => {
+const mainPart = ({ facts, timing }: Timed, others: ReadonlyArray<TimedOther>): Option.Option<string> => {
   const isSampler = (id: string): boolean =>
     facts.seeds.has(id) ||
     Array.some(sourcesOf(facts, id), (source) => facts.seeds.has(source) && facts.byId.get(source)?.links.size === 0)
@@ -160,7 +145,7 @@ const gatesOf = ({ shape }: Facts, { facts, pairs }: Other, id: string): Readonl
  */
 const moreFor = (
   own: Facts,
-  like: Other,
+  like: TimedOther,
   found: ReadonlyArray<Found>,
   id: string
 ): Option.Option<ReadonlyArray<Found>> => {
@@ -184,7 +169,7 @@ const moreFor = (
  * How long a step of a sampler takes when nothing else uses the GPU. It is known
  * from a run in which it had the same to do for each.
  */
-const freeStep = (same: ReadonlyArray<Other>, id: string): Option.Option<number> =>
+const freeStep = (same: ReadonlyArray<TimedOther>, id: string): Option.Option<number> =>
   middleOf(
     Array.flatMap(same, (other) => Option.toArray(Option.fromUndefinedOr(timeIn(other, id)?.perStep))),
     (perStep) => perStep
@@ -192,8 +177,8 @@ const freeStep = (same: ReadonlyArray<Other>, id: string): Option.Option<number>
 
 const partsOf = (
   own: Timed,
-  like: Other,
-  same: ReadonlyArray<Other>,
+  like: TimedOther,
+  same: ReadonlyArray<TimedOther>,
   found: ReadonlyArray<Found>,
   { classType, id }: Node
 ): ReadonlyArray<Part> => {
@@ -320,7 +305,12 @@ const nodesOf = (parts: Array.NonEmptyReadonlyArray<Part>): Array.NonEmptyReadon
     (one, two) => one.node === two.node
   )
 
-const reasonsOf = (runs: Runs, own: Timed, like: Other, same: ReadonlyArray<Other>): ReadonlyArray<Reason> => {
+const reasonsOf = (
+  runs: Runs,
+  own: Timed,
+  like: TimedOther,
+  same: ReadonlyArray<TimedOther>
+): ReadonlyArray<Reason> => {
   const found = differencesOf(own.facts, like.facts, like.pairs)
   const parts = Array.flatMap(own.facts.nodes, (node) => partsOf(own, like, same, found, node))
   const least = (own.timing.ms - like.timing.ms) * smallestPart
