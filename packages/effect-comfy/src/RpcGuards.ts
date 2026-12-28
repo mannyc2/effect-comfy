@@ -113,8 +113,7 @@ export interface RateLimitOptions {
   readonly algorithm?: "fixed-window" | "token-bucket" | undefined
   /**
    * Extracts a rate-limit bucket key for one RPC call. Return `undefined` to
-   * bypass rate limiting for that call. Default: `"host"` (single host-wide
-   * bucket).
+   * bypass rate limiting for that call. Default: one bucket for all calls.
    */
   readonly key?: (request: { readonly procedure: string; readonly headers: Headers.Headers }) => string | undefined
   /**
@@ -167,7 +166,8 @@ export const layerRateLimitDisabled: Layer.Layer<RateLimit> = Layer.succeed(Rate
  * Uses an outer `RateLimiter.RateLimiter` from context when provided, else an
  * outer `RateLimiter.RateLimiterStore` (for example Redis-backed across host
  * replicas), else an in-memory store of its own. Limits that share a store
- * count together where their keys are equal, as the default ones are.
+ * count together where their keys are equal, as the default ones are. The
+ * `rateLimit` of a host counts together with that of other hosts only.
  *
  * Dies with `ComfyConnection.InvalidOption` when `limit` is not a positive
  * integer or `window` is not a positive finite duration.
@@ -191,7 +191,7 @@ export const layerRateLimit = (options: RateLimitOptions): Layer.Layer<RateLimit
         if (Option.isSome(procedureSet) && !HashSet.has(procedureSet.value, procedure)) {
           return effect
         }
-        const key = options.key === undefined ? "host" : options.key({ procedure, headers })
+        const key = options.key === undefined ? "all" : options.key({ procedure, headers })
         if (key === undefined) {
           return effect
         }

@@ -454,7 +454,10 @@ yield * comfy("QueuePrompt", { workflow })
 
 `ComfyClient.layerRemote({ url, token })` (WebSocket) and `ComfyClient.layerRemoteHttp({ url, token })`
 (HTTP) give the same client against a `ComfyHost` or a `MultiHost` (`comfy serve`), with the same error
-types, so the code above does not change when ComfyUI moves behind a host. A host that cannot be reached is
+types, so the code above does not change when ComfyUI moves behind a host. With several ComfyUIs behind it, a call
+about one of them has to say which, with `PoolRouting.withBackend("gpu-0")` (from `effect-comfy/pool`), or fails with an
+`ErrorStatus` 400: `GetSystemStats`, `ClearQueue`, `ClearHistory`, `FreeMemory`, `SubscribeLogs`, `Interrupt` with `any`
+and, unless the host has a `userdataBackend`, those for saved workflows. A host that cannot be reached is
 `ComfyUnreachable`, as is one that says nothing over the WebSocket for 30 seconds, or needs longer
 to send one answer over a slow network, and a refused token an `ErrorStatus` 401 (over the WebSocket, when an
 `HttpClient` is provided too: the host refuses the upgrade, which a WebSocket does not report, so
@@ -560,8 +563,8 @@ with `ComfyLifecycle`: `waitUntilReady` until it answers with the node classes y
 run small workflows that load the models, and `drainWhenIdle` until nothing runs or waits in its
 queue, each bounded and failing with what it last found. `ComfyLifecycle.layer` does the three around
 the layers built on it, which start once ComfyUI is ready and stop taking work before it drains. In a
-pool, `PoolLifecycle.join` (from `effect-comfy/pool`) adds a backend once it is ready and warm, and
-`PoolLifecycle.leave` removes it once it is idle.
+pool made with `ComfyBackends.layerDynamic`, `PoolLifecycle.join` (from `effect-comfy/pool`) adds a
+backend once it is ready and warm, and `PoolLifecycle.leave` removes it once it is idle.
 
 To test code that uses the client, give it `FakeComfy.layerClient` from `effect-comfy/testing`: a
 fake ComfyUI in memory, with no server or GPU, that sends ComfyUI's messages in ComfyUI's order.
@@ -619,6 +622,48 @@ Streams replay their elements at once, or at their recorded times when you provi
 nor a Python traceback, but it holds the prompts, workflows and images that went through, and the
 server's error messages and log: they are your data, so read a
 cassette before you commit it.
+
+## Several ComfyUIs as one
+
+`ComfyBackends` is the pool, and `MultiHost` serves it, as `comfy serve` does:
+
+```ts
+import { createServer } from "node:http"
+import { NodeHttpServer, NodeRuntime, NodeSocket } from "@effect/platform-node"
+import { Config, Effect, Layer } from "effect"
+import { FetchHttpClient, HttpRouter } from "effect/http"
+import { MultiHost } from "effect-comfy/host"
+import { ComfyBackends } from "effect-comfy/pool"
+
+const Pool = ComfyBackends.layer({
+  "gpu-0": { connection: { baseUrl: new URL("http://127.0.0.1:8188") } },
+  "gpu-1": { connection: { baseUrl: new URL("http://192.168.1.20:8188") } }
+})
+
+const Host = Layer.unwrap(
+  Effect.gen(function* () {
+    return MultiHost.layer({
+      token: yield* Config.Redacted("COMFY_HOST_TOKEN"),
+      adminToken: yield* Config.Redacted("COMFY_HOST_ADMIN_TOKEN"),
+      rateLimit: { limit: 600, window: "1 minute" }
+    })
+  })
+)
+
+HttpRouter.serve(Host).pipe(
+  Layer.provide(Pool),
+  Layer.provide([FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor]),
+  Layer.provide(NodeHttpServer.layer(createServer, { port: 8189, host: "127.0.0.1" })),
+  Layer.launch,
+  NodeRuntime.runMain
+)
+```
+
+Without an `adminToken`, `token` makes every call. With one, only the admin's drains a ComfyUI, takes it back, resets its circuit
+and reads its log. Whoever has `token` still reads everyone's prompts and can clear a queue. `rateLimit` counts all callers
+together unless you give it a `key`. For one program without a host, `ComfyPool.layerComfyClient()` over the same `Pool` gives a
+`ComfyClient`. [Example 11](https://github.com/mannyc2/effect-comfy/blob/main/examples/src/11-multi-backend-host.ts) adds
+routing by model, metrics and `ClusterControl`.
 
 ## Running single nodes
 
