@@ -1177,7 +1177,9 @@ export type NodeProgress = typeof NodeProgress.Type
  *   ComfyUI queued without some of its outputs (see `Queued`), and the `workflow`
  *   itself when `RunTemplate` queued it and was asked for it (`withWorkflow`).
  *   `outputs` are the ids of the output nodes that the call asked for, when it did
- *   not ask for all of them.
+ *   not ask for all of them. `found` is true when ComfyUI had the prompt already, as
+ *   for a `WatchPrompt`, or a `Run` with the id of an earlier one. What that prompt
+ *   gives is then what it was first queued for, whatever this call asked for.
  * - `Started`: ComfyUI began running it.
  * - `Cached`: these nodes' results came from the cache.
  * - `Executing`: this node is running.
@@ -1196,7 +1198,8 @@ export const RunEvent = Schema.TaggedUnion({
   Queued: {
     ...Queued.fields,
     workflow: Schema.optional(ApiWorkflow),
-    outputs: Schema.optional(Schema.Array(Schema.String))
+    outputs: Schema.optional(Schema.Array(Schema.String)),
+    found: Schema.optional(Schema.Boolean)
   },
   Started: { promptId: PromptId },
   Cached: { promptId: PromptId, nodes: Schema.Array(Schema.String) },

@@ -508,8 +508,8 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   package's `exports`; the `src/records/**` override and the `**/records/**` groups in `.oxlintrc.json`; the
   `records` option in `apps/cli/src/Cli.ts` and `main.ts`; in `apps/cli/src/commands/run.ts` the `--record`
   flag, `sourceOf`, `destination`, `asPrinted` and `recorded`, with `comfyRecord` in `internal/config.ts`; and
-  the sections on records in the READMEs. `RunTemplate`'s `withWorkflow` and the `outputs` of a `Queued` event
-  can stay: they are the client's own.
+  the sections on records in the READMEs. `RunTemplate`'s `withWorkflow` and the `outputs` and `found` of a
+  `Queued` event can stay: they are the client's own.
   `src/internal/steps.ts` stays for `ComfyTrace`.
 - **Run tracing (`ComfyTrace`).** Delete `packages/effect-comfy/src/ComfyTrace.ts` and
   `packages/effect-comfy/test/ComfyTrace.test.ts`, drop its line in `src/index.ts` and its mention

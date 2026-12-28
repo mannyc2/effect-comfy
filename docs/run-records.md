@@ -145,10 +145,11 @@ changed places.
 (`NotQueued`) and wouldn't answer the same again. In three cases the prompt may have run, or still run, though
 nobody saw it. `Again` is only offered then when another run made the same (`done`):
 
-- Contact was lost (`Lost`) once ComfyUI had it, or may have had it: ComfyUI was there when the run began and then
-  stopped answering, or a server in front of it answered with a 502 or 504, which may have passed the prompt on.
-- It was gone from the queue before it began (`Dropped`), most likely because someone took it out or ComfyUI was
-  restarted.
+- Contact was lost (`Lost`) once ComfyUI had it, or may have had it: ComfyUI, or a host with several, was there when
+  the run began and then didn't answer any more, or a server between them answered with a 502 or 504, which may have
+  passed the prompt on.
+- ComfyUI doesn't have it any more (`Dropped`). Most likely someone took it out of the queue, or ComfyUI was
+  restarted, but it may have finished before that.
 - It was `NotQueued`, but the program had chosen its id. ComfyUI may have it from before then (`mayBeThere`), also
   when no record tells of that.
 
@@ -161,34 +162,69 @@ these is true of it:
   sent again, that one names it (`open`).
 - It worked, but its record leaves open whether it gave all of that.
 
+A run that only looked for a prompt, and found none, isn't one of these: it sent nothing. Only the runs that `make` was
+given can tell all this, so leave none out that may still be going on.
+
 `Again` is less strict with the runs from before, since whoever asked for the same after one of them wanted it
 anyway. None of them counts when a run failed by chance. When one was `NotQueued`, only those count of which nobody
-knows the end.
+knows the end. In both cases one counts too that most likely made the same but can't be named for it, as in the third
+and the fifth point below. A run that was `NotQueued` names that one as well (`open`).
 
 What has to be the same is all that leads to the results, but not the ids of the nodes, nor what the files are
 called. Texts that another `key` hid may be the same, so they are taken for it.
 
 Whoever stops a run takes its prompt off ComfyUI too, but not one that the run had only found there, nor when
-ComfyUI can't be told, nor over plain HTTP to a `ComfyHost`. The record doesn't say which it was, so the prompt
+ComfyUI can't be told, nor over plain HTTP to a `ComfyHost`. The record doesn't say whether it did, so the prompt
 counts as one that may go on. When the prompt is interrupted on ComfyUI instead, while the run still follows it, its
 end is known.
 
 **Several runs of one prompt.** A program that lost contact can find its prompt again by the id, and another can
-watch it. What one of these runs knows counts for all of them. A run that was only told the id takes the workflow
-from the one that queued the prompt, with what was asked for and what ComfyUI left out. So when it saw the prompt
-succeed, it is the run that made it (`done`). When no run knows the workflow, the prompt holds nothing back: nobody
-can tell what it was to make. How long something took is never read from a run that wasn't told its workflow, since
-it may have come late.
+watch it. These runs count as one. Once one of them saw the prompt end, after another had last heard of it, nothing
+is said of the one that lost contact. An end from before says nothing, since the prompt can have been sent again
+under its id. Neither does an end at another address, where another ComfyUI can have got its own. `Run` sends a
+prompt again when it was interrupted, and when ComfyUI doesn't have it any more, as after a restart. So once ComfyUI
+said that it has none, whatever is found under the id after that is another prompt.
 
-A run that saw the prompt end, after another had last heard of it, settles that other one. Then nothing is said of
-the one that was lost. An end from before says nothing, since the prompt can have been sent again under its id. For
-this, whoever gives a prompt its id, or watches it by its id, tells the recorder that `promptId`. A run that never
-gets an answer can't know otherwise that ComfyUI may have its prompt from before, and it would look safe to send
-again.
+A prompt gives what it was queued for. A program that tries again may have drawn another seed by then, or ask for
+fewer of the outputs, but it gets the prompt that ComfyUI has. So a run says when it only found its prompt there
+(`found`). It then goes by the workflow and the outputs of the run that queued it. A run that was only told the id
+takes the workflow from the others too. How long the nodes took isn't read from it unless it heard ComfyUI start the
+prompt (`began`), since it may have come late. ComfyUI tells that only the client that queued the prompt. So whoever
+queues with `QueuePrompt`, and wants to know why something was slow, follows it at once with a recorded `WatchPrompt`
+of the same client.
+
+Which run queued a prompt, and for what, can't always be told:
+
+- It was sent twice under its id, for something else each time, and one of the two never got an answer. A later run
+  can have found either, whatever it was told. So its workflow counts as unknown, and its end says nothing of those two.
+- No run is known to have queued it, as when that program keeps no records, or when those that asked for it before got no
+  answer. The first that was told what it is for is taken at its word, whether it asked before or found the prompt, also
+  when it is named as the one that made something (`done`). When it can have been any of several that were told different
+  things, none is, and its end says nothing of the others. The prompt may have been for more than that, and from before
+  all of them, and both count for what may be on its way.
+- A run got no answer when it asked for the prompt by its id, and nobody told the recorder what it is for. Most only
+  watch, but it can have sent anything. So all that was ever asked for under this id may be on its way, and a run that
+  finds the prompt after that isn't named as the one that made something, unless its number in the queue tells which one
+  it found. The same goes for a run that queued the prompt without telling what it was.
+- No run knows the workflow of the prompt, as when ComfyUI never answered a `comfy run` of a template. Then it holds
+  nothing back, since nobody can tell what it was to make.
+- Nobody can tell which ComfyUI had it, or whether that one was restarted since. From 0.48 on, ComfyUI gives each
+  start an id, which tells both. A host with several passes it on only to a run that asked for one of them. Without it,
+  only the address (`url`), and the ComfyUI that a run asked a host for (`backend`), tell two of them apart, and nothing
+  tells of a restart. What a run finds at another than the one that the prompt was sent to may be another prompt. So it
+  counts for what that run was told itself, and the first may still go on. When the first was told something else, the
+  run that found it isn't named as the one that made it.
+- One run asked for a certain ComfyUI of a host, and another left it to the host. Most likely they had the same prompt,
+  unless they were told different things. So nothing is said of the one that lost contact once the other saw the prompt
+  end, and when that one saw it made, it is named (`done`). But two ComfyUIs of that host can each have got a prompt
+  with this id. So what the first run sent may still go on, even when the other saw it fail.
+
+Whoever gives a prompt its id, or watches it by its id, tells the recorder that `promptId`. A run that never gets an
+answer can't know otherwise that ComfyUI may have its prompt from before, and it would look safe to send again.
 
 **What a run gives.** ComfyUI runs a workflow for its outputs, such as `SaveImage`, and leaves a node alone that no
 output needs, such as one that a patch left behind. When a run asked for only some of the outputs, as
-`comfy run --only` does, its record names them (`outputs`). The run tells them once ComfyUI has queued the prompt.
+`comfy run --only` does, its record has their ids (`outputs`). The run tells them once ComfyUI has queued the prompt.
 When it never gets that far, the program has to have told the recorder, or the run counts as one for all of them.
 
 When it was for all of them, no record says which nodes those are. So a node counts as an output when its class ran
@@ -199,15 +235,31 @@ the safer answer counts: what may be the same isn't offered, and what may lack s
 made it (`done`).
 
 `done` is the newest run in which all of the outputs ran. A run that had some of them from the cache comes after
-those, since ComfyUI didn't save them again, and so does one that found its prompt finished.
+those, since ComfyUI didn't save them again, and so does one that came too late to see them run.
 
-This can still go wrong in two cases:
+This can still go wrong where a record doesn't tell all:
 
-- A record from before 0.0.12 doesn't say that its run asked for only some of the outputs. What would help it can be
-  offered although a newer run gave just those. And when the name of another output says nothing, and no run shows
-  what it is, it can be named as `done` though it lacks that one.
-- A run that failed after it had given one of its results doesn't count as having made it. So that one can be made
-  again.
+- One from before 0.0.13 doesn't say that its run asked for only some of the outputs. What would help it can be
+  offered although a newer run gave just those. And it can be named as `done` though it lacks an output: one whose
+  name says nothing while no run shows what it is, or any when the run that saw the prompt end came too late to see
+  what ran.
+- Neither does one from before 0.0.13, or over a `ComfyHost` from before then, say that its run only found the prompt.
+  It counts as the run that queued it, for what it was told itself.
+- Nor does one from before 0.0.13 say that a host with several ComfyUIs was there when its run began. When contact was
+  lost before the prompt was known to be queued, it looks as if ComfyUI never had it. So does a ComfyUI that came up
+  only after the run had begun, and was lost again just as it got the prompt.
+- A host with several ComfyUIs answers although all of them are off. Contact then counts as lost, though nothing was
+  sent.
+- After someone cleared ComfyUI's history, a program can send another prompt under an id that ComfyUI had already
+  made something for. When no run saw that one end, it looks as if it was never made.
+- A run that failed or was interrupted after it had given one of its results doesn't count as having made it. So that
+  one can be made again.
+- ComfyUI leaves out an output that it can't make, and no record shows that before it was tried. So what would help
+  can be offered although another run gave everything but such an output.
+- What a node takes from outside is in none: another picture that was put in the place of one, under its name, or a
+  random pick without a seed. Runs that differ only in that count as the same.
+- What ran while the connection was gone is in none either. When an output ran only then, and its name says nothing,
+  it can be taken for a node to spare.
 
 **What comes out black.** ComfyUI counts a black picture as a success, and a record has no picture. A program
 that has it says so with `isBlack`. With the same seed it comes out black again, so `Again` is only a fix when

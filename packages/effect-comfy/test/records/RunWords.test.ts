@@ -228,7 +228,7 @@ layer(Layer.empty)("what is said of a run that did not start", (it) => {
       assert.deepStrictEqual(
         said([run(10, editing("~aaaaaaaaaaaa")), run(20, editing("~bbbbbbbbbbbb", "gone.safetensors"), both)]),
         [
-          "It did not start. ComfyUI does not have the image that was asked for: another image worked. ComfyUI does not have the model gone: ink worked."
+          "It did not start. ComfyUI does not have the requested image: another image worked. ComfyUI does not have the model gone: ink worked."
         ]
       )
       const tooHigh = refused(lacks("3", "KSampler", "cfg", "value_bigger_than_max"))
@@ -260,7 +260,7 @@ layer(Layer.empty)("what is said of a run that did not start", (it) => {
         lacks("12", "LoadImage", "image", "custom_validation_failed")
       )
       assert.deepStrictEqual(said([run(10, editing(picture)), run(20, added, problems)]), [
-        "It did not start. ComfyUI does not have the upscaler 8x. ComfyUI does not have the image that was asked for, though it did for another run."
+        "It did not start. ComfyUI does not have the upscaler 8x. ComfyUI does not have the requested image, though it did for another run."
       ])
     })
   )
@@ -358,7 +358,7 @@ layer(Layer.empty)("what is said of a run that did not start", (it) => {
         "It lost contact with ComfyUI. It is not known how it ended: it may have finished, or still run."
       ])
       assert.deepStrictEqual(broken("PromptNotFound", undefined, { queued: 200 }), [
-        "It disappeared from the queue. Most likely someone took it out, or ComfyUI was restarted. It may also have finished while the connection was gone."
+        "It disappeared from ComfyUI. Most likely someone took it out of the queue, or ComfyUI was restarted. It may also have finished before that."
       ])
       assert.deepStrictEqual(broken("InvalidAnswer", 200), [
         "It lost contact with ComfyUI. What ComfyUI answered could not be read, so it is not known how it ended: it may have finished, or still run."

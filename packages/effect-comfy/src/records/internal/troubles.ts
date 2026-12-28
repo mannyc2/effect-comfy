@@ -10,7 +10,7 @@
 import { Array, DateTime, Option, Order, Predicate, Record, String } from "effect"
 import { isLink } from "../../internal/apiGraph.ts"
 import type { Difference, Fix, Patch, Trouble, Why } from "../RunHistory.ts"
-import { isHidden, Outcome, type Problem, type RunId } from "../RunRecord.ts"
+import { isHidden, Outcome, type Problem, type RunId, type RunRecord } from "../RunRecord.ts"
 import {
   differencesOf,
   distanceOf,
@@ -23,11 +23,12 @@ import {
   withTheirHelpers
 } from "./comparing.ts"
 import { isAdded, type Say } from "./costs.ts"
-import { type Facts, hasResult, isGood, type Runs, upstream } from "./facts.ts"
+import { type Facts, hasResult, isCounted, isGood, type Runs, upstream } from "./facts.ts"
 import { isOnlyTold } from "./inputs.ts"
 import { canTakeMemory, keepsMore, placeOf } from "./memory.ts"
 import { type Pairs, pairsFor, twinOf } from "./pairing.ts"
 import { resultsIn } from "./results.ts"
+import { addressOf, type End, foundNone, isSameStart } from "./sent.ts"
 import { textOf } from "./values.ts"
 
 type Read = Omit<Trouble, "run">
@@ -122,6 +123,7 @@ const evidenceOf = (
   const evidence = Array.flatMap(Array.fromIterable(byId.values()), (other): ReadonlyArray<Evidence> => {
     const isComparable =
       isGood(other) &&
+      isCounted(other) &&
       other.run.key === own.run.key &&
       other.machine !== undefined &&
       other.machine === own.machine &&
@@ -330,12 +332,22 @@ const newestOf = (runs: Runs, own: Facts, isIt: (other: Facts) => boolean): RunI
 
 // The newest in which all of it ran. One that had some of it from the cache comes after those, since ComfyUI didn't
 // save it again, and so does one that came too late to see it.
-const doneBy = (runs: Runs, wanted: Facts): RunId | undefined => {
+const madeBy = (runs: Runs, wanted: Facts, isMeant: (other: Facts) => boolean): RunId | undefined => {
   const { hasMade } = resultsIn(runs)
   const by = (isCacheEnough: boolean) =>
-    newestOf(runs, wanted, (other) => isGood(other) && hasMade(wanted, other, isCacheEnough))
+    newestOf(
+      runs,
+      wanted,
+      (other) => isMeant(other) && isGood(other) && isCounted(other) && hasMade(wanted, other, isCacheEnough)
+    )
   return by(false) ?? by(true)
 }
+
+const doneBy = (runs: Runs, wanted: Facts): RunId | undefined => madeBy(runs, wanted, (other) => !other.mayBeAnother)
+
+// One that most likely made it. But a call that nobody knows may have sent something else for it to find.
+const likelyDoneBy = (runs: Runs, wanted: Facts): RunId | undefined =>
+  madeBy(runs, wanted, (other) => other.mayBeAnother)
 
 /**
  * Whether it is a server between here and ComfyUI that answered so. It does once it
@@ -344,10 +356,10 @@ const doneBy = (runs: Runs, wanted: Facts): RunId | undefined => {
 export const isFromBetween = (status: number): boolean =>
   status === 502 || status === 504 || (status >= 520 && status <= 524)
 
-// The record asks ComfyUI what it is when the run starts. One that said so was there, and may have got the workflow
-// just before it was gone, or before someone stopped the run.
+// The record asks ComfyUI what it is when the run starts. One that answered was there, and may have got the workflow
+// just before it was gone, or before someone stopped the run. So may the ComfyUI behind a host that answered.
 const wasThere = ({ run: { server = {} } }: Facts): boolean =>
-  server.devices !== undefined || server.bootId !== undefined
+  server.devices !== undefined || server.bootId !== undefined || server.answered === true
 
 /** What became of the prompt of a run that broke off, going by its own record. */
 const leftBy = (each: Facts, { error, status = 0 }: Ended<"Broken">): "Dropped" | "Lost" | "NotQueued" => {
@@ -364,18 +376,22 @@ const leftBy = (each: Facts, { error, status = 0 }: Ended<"Broken">): "Dropped" 
   return error === "PromptNotFound" && !hasBegun ? "Dropped" : isQueued ? "Lost" : "NotQueued"
 }
 
-// Whether some run saw the prompt end after this one had last heard of it. Since an earlier end, it may have been
-// sent again: also by this one itself, as long as it had not heard that ComfyUI has it.
-const isSeen = ({ ends }: Runs, { run }: Facts): boolean => {
-  const { ended, lastEvent = ended, promptId, startedAt } = run
-  const seen = promptId === undefined ? undefined : ends.get(promptId)
-  return seen !== undefined && lastEvent !== undefined && seen > DateTime.toEpochMillis(startedAt) + lastEvent
+const endsOf = ({ ends }: Runs, { run: { promptId } }: Facts): ReadonlyArray<End> =>
+  promptId === undefined ? [] : (ends.get(promptId) ?? [])
+
+// How some run saw the prompt end after this one had last heard of it. Since an earlier end, it may have been sent
+// again: also by this one itself, as long as it had not heard that ComfyUI has it.
+const endsSince = (runs: Runs, own: Facts): ReadonlyArray<End> => {
+  const { ended, lastEvent = ended, startedAt } = own.run
+  return lastEvent === undefined
+    ? []
+    : Array.filter(endsOf(runs, own), ({ at }) => at > DateTime.toEpochMillis(startedAt) + lastEvent)
 }
 
 /**
  * Whether ComfyUI has the prompt of a run, or may have it, and nobody knows how it ended. It may still go on.
  * Stopping a run takes its prompt off ComfyUI, but not one that it had only found there, nor when ComfyUI can't be
- * told, and the record doesn't say which it was.
+ * told, and the record doesn't say whether it was.
  */
 const isOpen = (runs: Runs, each: Facts): boolean => {
   const { outcome, promptId } = each.run
@@ -385,7 +401,16 @@ const isOpen = (runs: Runs, each: Facts): boolean => {
     outcome === undefined ||
     (Predicate.isTagged(outcome, "Stopped") && (isKnown || wasThere(each))) ||
     (Predicate.isTagged(outcome, "Broken") && (isKnown || leftBy(each, outcome) !== "NotQueued"))
-  return mayBeThere && !isSeen(runs, each)
+  // Once a prompt was sent again, the one before it is over. It was not made, unless ComfyUI was started again in
+  // between, and so forgot it. What a host found by the id can be the prompt of another of its ComfyUIs, though. A run
+  // that only found its prompt sent none that could still go on.
+  const isSettled = Array.some(
+    endsSince(runs, each),
+    ({ address, bootId, sender }) =>
+      (sender === each.sender && (each.run.found === true || address === addressOf(each.run))) ||
+      isSameStart(bootId, each.bootId)
+  )
+  return mayBeThere && !isSettled && !foundNone(each.run)
 }
 
 // The newest other run that may be making the same, or may have made it with nobody there to see it.
@@ -406,14 +431,25 @@ const mayBeMade = (runs: Runs, wanted: Facts, isMeant: (other: Facts) => boolean
   return newest !== undefined
 }
 
-// Whoever asked for the same after another run wanted it anyway. One from later is that other try.
-const mayBeMadeSince = (runs: Runs, own: Facts): boolean =>
-  mayBeMade(runs, own, (other) => isLater(other.run.id, own.run.id))
+// Whoever asked for the same after another run wanted it anyway. One from later is that other try, but for those that
+// can have sent this very prompt. One that went to another address may have sent its own there, though. A run that only
+// looked at it, long after it failed, didn't ask for it again. When no record tells who did, it can have failed before
+// any of the others.
+const mayBeMadeSince = (runs: Runs, own: Facts): boolean => {
+  const { mayBeOlder, senders } = own
+  const [first = own.run.id] = Array.sort(senders, Order.String)
+  const isThis = (run: RunRecord): boolean => senders.has(run.id) && addressOf(run) === addressOf(own.run)
+  return mayBeMade(runs, own, ({ run }) => !isThis(run) && (mayBeOlder || isLater(run.id, first)))
+}
 
-/** The same once more. When it may have been made, or may still be, only if another run surely did. */
+/**
+ * The same once more. When it may have been made, or may still be, only if another run surely did. None when nobody
+ * knows what it was, since then neither is it known who else made that.
+ */
 const again = (runs: Runs, own: Facts, mayBe: boolean): ReadonlyArray<Fix> => {
   const done = doneBy(runs, own)
-  return mayBe && done === undefined ? [] : [{ _tag: "Again", patch: {}, done }]
+  const isHeld = done === undefined && (mayBe || likelyDoneBy(runs, own) !== undefined)
+  return own.run.workflow === undefined || isHeld ? [] : [{ _tag: "Again", patch: {}, done }]
 }
 
 /**
@@ -571,7 +607,7 @@ const cutOff = (runs: Runs, own: Facts, broken: Ended<"Broken">): Read => {
       fixes: again(runs, own, true)
     }
   }
-  const open = openBy(runs, own)
+  const open = openBy(runs, own) ?? likelyDoneBy(runs, own)
   const mayBeThere = own.run.promptId !== undefined
   // Whoever is not let in, or gives a file that is not there, gets the same answer the next time.
   const isPassing =
@@ -579,12 +615,20 @@ const cutOff = (runs: Runs, own: Facts, broken: Ended<"Broken">): Read => {
   return {
     what: { _tag: "NotQueued", error, status, open, mayBeThere },
     why: { _tag: "Unknown" },
-    fixes:
-      isPassing && own.run.workflow !== undefined
-        ? again(runs, own, mayBeThere || open !== undefined || mayBeMadeSince(runs, own))
-        : []
+    fixes: isPassing ? again(runs, own, mayBeThere || open !== undefined || mayBeMadeSince(runs, own)) : []
   }
 }
+
+// Whether a run that didn't see its prompt end can leave that to another one, which did. What ended at another address
+// can be another prompt of the same id, and then the one of this run may still go on.
+const isToldByAnother = (runs: Runs, own: Facts): boolean =>
+  foundNone(own.run)
+    ? endsOf(runs, own).length > 0
+    : Array.some(
+        endsSince(runs, own),
+        ({ address, bootId, sender }) =>
+          sender === own.sender || address === addressOf(own.run) || isSameStart(bootId, own.bootId)
+      )
 
 /** What went wrong with a run. None when nothing did, as far as it is known. */
 export const troubleOf = (runs: Runs, own: Facts): Option.Option<Trouble> =>
@@ -594,7 +638,7 @@ export const troubleOf = (runs: Runs, own: Facts): Option.Option<Trouble> =>
         Succeeded: () => (own.isBlack ? Option.some(black(runs, own)) : Option.none()),
         Failed: (each) => Option.some(failed(runs, own, each)),
         Refused: (each) => Option.some(refused(runs, own, each)),
-        Broken: (each) => (isSeen(runs, own) ? Option.none() : Option.some(cutOff(runs, own, each))),
+        Broken: (each) => (isToldByAnother(runs, own) ? Option.none() : Option.some(cutOff(runs, own, each))),
         Interrupted: () => Option.none(),
         Stopped: () => Option.none()
       })

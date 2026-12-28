@@ -119,11 +119,28 @@ layer(Env, { buildPerTest: true })("A run with the id of an earlier prompt", (it
       const following = yield* inBackground(run)
       assert.deepStrictEqual(
         yield* Queue.take(following),
-        ComfySchema.RunEvent.cases.Queued.make({ ...queued, outputs: ["9"] })
+        ComfySchema.RunEvent.cases.Queued.make({ ...queued, outputs: ["9"], found: true })
       )
       yield* fake.release
       assert.strictEqual(names(yield* Queue.collect(following)).at(-1), "Succeeded")
       assert.deepStrictEqual(names(yield* Stream.runCollect(run)), ["Succeeded"])
+      assert.deepStrictEqual(yield* postedIds, [promptId])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("found it there, but not when its own post had brought it there, whatever became of the answer", () =>
+    Effect.gen(function* () {
+      const network = yield* Network.cuttable
+      const promptId = yield* ComfySchema.randomPromptId
+      const run = network.comfy("Run", { workflow: workflow("Waits"), promptId })
+      yield* network.reach({ http: Network.first("/api/prompt", Network.lost), sockets: true })
+      const [first, second] = [yield* inBackground(run), yield* inBackground(run)]
+      const entry = { promptId, queueNumber: 0 }
+      assert.deepStrictEqual(yield* Queue.take(first), ComfySchema.RunEvent.cases.Queued.make(entry))
+      assert.deepStrictEqual(
+        yield* Queue.take(second),
+        ComfySchema.RunEvent.cases.Queued.make({ ...entry, found: true })
+      )
       assert.deepStrictEqual(yield* postedIds, [promptId])
     }).pipe(Effect.scoped)
   )

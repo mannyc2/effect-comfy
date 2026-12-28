@@ -1,0 +1,140 @@
+{
+  "version": 1,
+  "id": "20261226-230822621-472002",
+  "startedAt": "2026-12-26T23:08:22.621Z",
+  "writtenAt": "2026-12-26T23:08:23.751Z",
+  "key": "c4ae7d6d",
+  "server": {
+    "comfyui": "0.48.0",
+    "pytorch": "2.9",
+    "python": "3.12",
+    "os": "posix",
+    "devices": [
+      {
+        "name": "cuda:0 RTX 4090",
+        "vramTotal": 24000000000
+      }
+    ],
+    "bootId": "b1"
+  },
+  "promptId": "ff9fcf65-a24f-4750-867c-a46752f1834b",
+  "queueNumber": 2,
+  "workflow": {
+    "3": {
+      "class_type": "KSampler",
+      "inputs": {
+        "model": ["4", 0],
+        "latent_image": ["5", 0],
+        "seed": 3,
+        "steps": 20
+      }
+    },
+    "4": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+        "ckpt_name": "ink.safetensors"
+      }
+    },
+    "5": {
+      "class_type": "EmptyLatentImage",
+      "inputs": {
+        "width": 1024,
+        "height": 1024,
+        "batch_size": 1
+      }
+    },
+    "8": {
+      "class_type": "VAEDecode",
+      "inputs": {
+        "samples": ["3", 0],
+        "vae": ["4", 2]
+      }
+    },
+    "9": {
+      "class_type": "SaveImage",
+      "inputs": {
+        "images": ["8", 0],
+        "filename_prefix": "~6867ea19f75a"
+      }
+    },
+    "12": {
+      "class_type": "PreviewImage",
+      "inputs": {
+        "images": ["8", 0]
+      }
+    }
+  },
+  "found": true,
+  "queued": 3,
+  "running": 11,
+  "began": 11,
+  "lastEvent": 1130.3,
+  "ended": 1130.3,
+  "outcome": {
+    "_tag": "Succeeded",
+    "files": 1
+  },
+  "cached": [],
+  "nodes": {
+    "3": {
+      "ms": 1011.8,
+      "turns": 1,
+      "steps": 10,
+      "firstStepMs": 101.8,
+      "timedSteps": 9,
+      "timedMs": 909.5
+    },
+    "4": {
+      "ms": 20.7,
+      "turns": 1
+    },
+    "5": {
+      "ms": 20.5,
+      "turns": 1
+    },
+    "8": {
+      "ms": 20.2,
+      "turns": 1
+    },
+    "9": {
+      "ms": 22.1,
+      "turns": 1
+    },
+    "12": {
+      "ms": 23.7,
+      "turns": 1
+    }
+  },
+  "turns": [
+    {
+      "node": "4",
+      "start": 11.3,
+      "end": 32
+    },
+    {
+      "node": "5",
+      "start": 32,
+      "end": 52.5
+    },
+    {
+      "node": "3",
+      "start": 52.5,
+      "end": 1064.3
+    },
+    {
+      "node": "8",
+      "start": 1064.3,
+      "end": 1084.5
+    },
+    {
+      "node": "9",
+      "start": 1084.5,
+      "end": 1106.6
+    },
+    {
+      "node": "12",
+      "start": 1106.6,
+      "end": 1130.3
+    }
+  ]
+}

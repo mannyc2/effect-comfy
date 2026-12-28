@@ -37,10 +37,10 @@ import { RunRecords } from "./RunRecords.ts"
  *
  * - `workflow`: what the prompt runs, in the API format. A `RunTemplate` run
  *   with `withWorkflow` tells it itself.
- * - `outputs`: the ids of the output nodes that you ask for, when it is only some
- *   of them. The run tells them itself once ComfyUI has queued it. One that never
- *   gets that far would look as if it was for all of them, and safe to send again
- *   while another makes the same.
+ * - `outputs`: the ids of the output nodes that you ask for, as for `Run`, when it
+ *   is only some of them. The run tells them itself once ComfyUI has queued it. One
+ *   that never gets that far would look as if it was for all of them, and safe to
+ *   send again while another makes the same.
  * - `promptId`: the prompt's id, when you chose it for the `Run`, or watch it
  *   with `WatchPrompt`. ComfyUI may have the prompt from before then, which
  *   nobody can tell without the id when a run never gets an answer: it would
@@ -48,7 +48,9 @@ import { RunRecords } from "./RunRecords.ts"
  * - `source`: where the workflow came from. Give a template of the gallery its
  *   name alone only when ComfyUI ships it, since that name is shown.
  * - `url`, `backend`: the address of the ComfyUI, or of the host, and the
- *   backend of the host that the run is pinned to.
+ *   backend of the host that the run is pinned to. Without them `RunHistory`
+ *   takes two ComfyUIs with the same GPU for one. When you send a prompt to both
+ *   under one id, it can look safe to send again while one of them still makes it.
  * - `comfy`: the client that runs it, to ask ComfyUI for its version and
  *   devices while the run goes on. Without it `RunHistory` can't say why the run
  *   failed or took long, since the GPU isn't known. And when ComfyUI stopped
@@ -88,17 +90,25 @@ const describeServer = Effect.fnUntraced(function* (
   comfy: ComfyClient["Service"],
   found: (server: RunRecord.Server) => Effect.Effect<void>
 ) {
-  const stats = Effect.flatMap(comfy("GetSystemStats"), ({ devices, system }) =>
-    found({
-      comfyui: system.comfyui_version,
-      pytorch: system.pytorch_version,
-      python: system.python_version,
-      os: system.os,
-      devices: Array.map(devices, ({ name, vram_total: vramTotal }) => ({ name, vramTotal }))
-    })
+  const stats = comfy("GetSystemStats").pipe(
+    Effect.flatMap(({ devices, system }) =>
+      found({
+        comfyui: system.comfyui_version,
+        pytorch: system.pytorch_version,
+        python: system.python_version,
+        os: system.os,
+        devices: Array.map(devices, ({ name, vram_total: vramTotal }) => ({ name, vramTotal }))
+      })
+    ),
+    // A host with several backends asks which of them is meant, so it is there and can pass the run on. Other errors
+    // can come from what stands in front of a ComfyUI that is off: a proxy, a tunnel or a page to sign in.
+    Effect.catchIf(
+      ({ status }) => status === 400,
+      () => found({ answered: true })
+    )
   )
   const boot = Effect.flatMap(comfy("GetFeatures"), ({ server_boot_id: bootId }) =>
-    Predicate.isString(bootId) ? found({ bootId }) : Effect.void
+    found(Predicate.isString(bootId) ? { bootId } : { answered: true })
   )
   yield* Effect.all([Effect.ignore(stats), Effect.ignore(boot)], { concurrency: 2, discard: true })
 })

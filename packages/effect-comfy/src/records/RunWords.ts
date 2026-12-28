@@ -8,7 +8,7 @@
  * and its ending. Of a text that the record hides, all that can be said is that it
  * is another one.
  *
- * @since 0.0.12
+ * @since 0.0.13
  */
 import { Array, Number, Option, Predicate, Record, Result, String } from "effect"
 import { isLink } from "../internal/apiGraph.ts"
@@ -62,7 +62,7 @@ const settingNames: ReadonlyArray<readonly [input: RegExp, name: string]> = [
  * RunWords.setting("model_name", "UpscaleModelLoader") // => "upscaler"
  * ```
  *
- * @since 0.0.12
+ * @since 0.0.13
  * @category naming
  */
 export const setting = (input: string, classType = ""): string =>
@@ -121,7 +121,7 @@ const numberText = (of: number): string =>
  * RunWords.value("denoise", 0.30000000000000004) // => "0.3"
  * ```
  *
- * @since 0.0.12
+ * @since 0.0.13
  * @category naming
  */
 export const value = (input: string, of: Json): string => {
@@ -208,7 +208,7 @@ const nameAs = (form: Form, { isClass = false, isInAll = false, one, several }: 
  * RunWords.node("FaceDetailer") // => "FaceDetailer"
  * ```
  *
- * @since 0.0.12
+ * @since 0.0.13
  * @category naming
  */
 export const node = (classType: string): string => nameAs("the", namingOf(classType), 1)
@@ -367,7 +367,7 @@ const phrase = (difference: Difference, side: Side): string =>
  * RunWords.other(guidance) // => "guidance 7"
  * ```
  *
- * @since 0.0.12
+ * @since 0.0.13
  * @category differences
  */
 export const own = (difference: Difference): string => phrase(difference, "own")
@@ -386,7 +386,7 @@ export const own = (difference: Difference): string => phrase(difference, "own")
  * RunWords.other({ _tag: "Nodes", own: [], other: upscaler, readers: [] }) // => "with the upscaler"
  * ```
  *
- * @since 0.0.12
+ * @since 0.0.13
  * @category differences
  */
 export const other = (difference: Difference): string => phrase(difference, "other")
@@ -409,7 +409,7 @@ const isPlain = ([first]: Inputs): boolean =>
  * RunWords.instead({ _tag: "Inputs", nodes, inputs: [{ input: "steps", own: 10, other: 28 }] }) // => "10 steps instead of 28"
  * ```
  *
- * @since 0.0.12
+ * @since 0.0.13
  * @category differences
  */
 export const instead = (difference: Difference): string =>
@@ -482,13 +482,13 @@ const how = (differences: ReadonlyArray<Difference>, isInstead = false): string 
  * RunWords.what({ what: { _tag: "Black" } }) // => "came out black"
  * ```
  *
- * @since 0.0.12
+ * @since 0.0.13
  * @category troubles
  */
 export const what = ({ what: went }: Pick<Trouble, "what">): string =>
   What.match(went, {
     Black: () => "came out black",
-    Dropped: () => "disappeared from the queue",
+    Dropped: () => "disappeared from ComfyUI",
     Failed: () => "stopped with an error",
     Lost: () => "lost contact with ComfyUI",
     NotQueued: () => "did not start",
@@ -639,8 +639,8 @@ const problemOf = (problem: Problem, because: Why): string => {
   const said = (shown: string): string =>
     given === ""
       ? `${its} got no ${name}`
-      : `ComfyUI does not ${isLacking ? "have" : "take"} the ${name} ${
-          given === undefined || isHidden(given) ? "that was asked for" : shown
+      : `ComfyUI does not ${isLacking ? "have" : "take"} the ${
+          given === undefined || isHidden(given) ? `requested ${name}` : `${name} ${shown}`
         }`
   const changed = Array.findFirst(
     Option.getOrElse(here, (): ReadonlyArray<Difference> => []),
@@ -724,7 +724,7 @@ const placeOf = (classType: string | undefined): string =>
  * }) // => "It happened in the sampler. 1536 \u{d7} 1024 is most likely too large: 1152 \u{d7} 768 worked."
  * ```
  *
- * @since 0.0.12
+ * @since 0.0.13
  * @category troubles
  */
 export const why = (trouble: Omit<Trouble, "run">): string => {
@@ -734,8 +734,8 @@ export const why = (trouble: Omit<Trouble, "run">): string => {
     What.match(went, {
       Black: () => ["ComfyUI counts it as a success", reasonOf(trouble)],
       Dropped: () => [
-        "most likely someone took it out, or ComfyUI was restarted",
-        "it may also have finished while the connection was gone"
+        "most likely someone took it out of the queue, or ComfyUI was restarted",
+        "it may also have finished before that"
       ],
       Failed: ({ classType, message }) => [
         isHidden(message) || Predicate.isTagged(because, "Surroundings")
@@ -768,7 +768,7 @@ export const why = (trouble: Omit<Trouble, "run">): string => {
  * RunWords.fix({ _tag: "Again", patch: {} }) // => "again"
  * ```
  *
- * @since 0.0.12
+ * @since 0.0.13
  * @category troubles
  */
 export const fix = (of: Fix): string =>
@@ -812,7 +812,7 @@ const inUnit = (ms: number, unit: Unit): string => {
  * RunWords.duration(9_000_000) // => "2.5 hours"
  * ```
  *
- * @since 0.0.12
+ * @since 0.0.13
  * @category times
  */
 export const duration = (ms: number): string => (ms < 500 ? "less than a second" : inUnit(ms, unitOf(ms)))
@@ -839,7 +839,7 @@ const insteadOf = (ms: number, usual: number): string => {
  * RunWords.took({ ms: 300_000, usual: 42_000 }) // => "took 5 minutes instead of 42 seconds"
  * ```
  *
- * @since 0.0.12
+ * @since 0.0.13
  * @category times
  */
 export const took = ({ ms, usual }: Pick<Slow, "ms" | "usual">): string => `took ${insteadOf(ms, usual)}`
@@ -877,7 +877,7 @@ const slowReason = (reason: Reason): string =>
  * RunWords.whySlow({ reasons: [{ _tag: "Loading", ms: 6_200, usual: 0 }] }) // => "Loading the model took 6 seconds."
  * ```
  *
- * @since 0.0.12
+ * @since 0.0.13
  * @category times
  */
 export const whySlow = ({ reasons }: Pick<Slow, "reasons">): string =>

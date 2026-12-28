@@ -19,12 +19,12 @@
  *
  * `RunWords` says all this in English.
  *
- * @since 0.0.12
+ * @since 0.0.13
  */
 import { Array, Option, Record, Schema, String } from "effect"
 import { isLink } from "../internal/apiGraph.ts"
 import { twinsOf, unusualOf } from "./internal/apart.ts"
-import { type Facts, readAll, type Runs } from "./internal/facts.ts"
+import { type Facts, isCounted, readAll, type Runs } from "./internal/facts.ts"
 import { slownessOf } from "./internal/slowness.ts"
 import { troubleOf } from "./internal/troubles.ts"
 import { textOf } from "./internal/values.ts"
@@ -37,13 +37,13 @@ import { Problem, RunId, type RunRecord } from "./RunRecord.ts"
 /**
  * A node of a recorded workflow.
  *
- * @since 0.0.12
+ * @since 0.0.13
  * @category models
  */
 export const NodeRef = Schema.Struct({ node: Schema.String, classType: Schema.String })
 
 /**
- * @since 0.0.12
+ * @since 0.0.13
  * @category models
  */
 export type NodeRef = typeof NodeRef.Type
@@ -52,13 +52,13 @@ export type NodeRef = typeof NodeRef.Type
  * A node of a recorded workflow, and the `helpers` that are only there for it: the
  * loader of an upscaler's model, or the picture that a ControlNet goes by.
  *
- * @since 0.0.12
+ * @since 0.0.13
  * @category models
  */
 export const NodeWithHelpers = Schema.Struct({ ...NodeRef.fields, helpers: Schema.Array(NodeRef) })
 
 /**
- * @since 0.0.12
+ * @since 0.0.13
  * @category models
  */
 export type NodeWithHelpers = typeof NodeWithHelpers.Type
@@ -71,7 +71,7 @@ export type NodeWithHelpers = typeof NodeWithHelpers.Type
  * value of a node that only holds one for others, such as a `PrimitiveInt`, counts
  * as that of the input it feeds.
  *
- * @since 0.0.12
+ * @since 0.0.13
  * @category models
  */
 export const InputDifference = Schema.Struct({
@@ -81,7 +81,7 @@ export const InputDifference = Schema.Struct({
 })
 
 /**
- * @since 0.0.12
+ * @since 0.0.13
  * @category models
  */
 export type InputDifference = typeof InputDifference.Type
@@ -102,7 +102,7 @@ export type InputDifference = typeof InputDifference.Type
  * Seeds are no difference. What the files are called is one only when it can be
  * why a node failed.
  *
- * @since 0.0.12
+ * @since 0.0.13
  * @category models
  */
 export const Difference = Schema.TaggedUnion({
@@ -115,7 +115,7 @@ export const Difference = Schema.TaggedUnion({
 })
 
 /**
- * @since 0.0.12
+ * @since 0.0.13
  * @category models
  */
 export type Difference = typeof Difference.Type
@@ -125,13 +125,13 @@ export type Difference = typeof Difference.Type
  * that was sent: a record's own has its texts hidden. A node that is left out stays
  * in the workflow, with nothing reading from it, and ComfyUI doesn't run it.
  *
- * @since 0.0.12
+ * @since 0.0.13
  * @category models
  */
 export const Patch = Schema.Record(Schema.String, Schema.Struct({ inputs: Schema.Record(Schema.String, Schema.Json) }))
 
 /**
- * @since 0.0.12
+ * @since 0.0.13
  * @category models
  */
 export type Patch = typeof Patch.Type
@@ -152,17 +152,19 @@ export type Patch = typeof Patch.Type
  * - `NotQueued`: it went wrong before ComfyUI said that it had the workflow, which
  *   it most likely never got from this run. `open` is another run that may have made
  *   the same, or may still be making it: nobody knows how the prompt of that one ended,
- *   if it had one. It can be of the same prompt, sent before under its id. When the
- *   program chose that id, ComfyUI may have the prompt from before though no run tells
- *   of it (`mayBeThere`).
- * - `Dropped`: it waited in ComfyUI's queue, and is not there any more. Most likely
- *   someone took it out, or ComfyUI was restarted. It may also have finished while the
- *   connection was gone.
- * - `Lost`: contact was lost once ComfyUI had it, or may have had it: ComfyUI was
- *   there when the run began and then stopped answering, or a server in front of it
- *   gave up waiting. The run may have finished, and it may still go on.
+ *   or whether it was for this. It can be of the same prompt, sent before under its id.
+ *   When the program chose that id, ComfyUI may have the prompt from before though no
+ *   run tells of it (`mayBeThere`).
+ * - `Dropped`: ComfyUI has it neither in its queue nor among what it finished. Most
+ *   likely someone took it out of the queue, or ComfyUI was restarted. It may also have
+ *   finished before that. A run is one of these too when it only looked for a prompt
+ *   that was not there, and no other run saw how that one ended.
+ * - `Lost`: contact was lost once ComfyUI had it, or may have had it: ComfyUI, or a
+ *   host with several, was there when the run began and then didn't answer any more, or
+ *   a server in front of it gave up waiting. The run may have finished, and it may
+ *   still go on.
  *
- * @since 0.0.12
+ * @since 0.0.13
  * @category models
  */
 export const What = Schema.TaggedUnion({
@@ -189,7 +191,7 @@ export const What = Schema.TaggedUnion({
 })
 
 /**
- * @since 0.0.12
+ * @since 0.0.13
  * @category models
  */
 export type What = typeof What.Type
@@ -208,7 +210,7 @@ export type What = typeof What.Type
  *   the `network` did not answer, or ComfyUI has no `access` to a file.
  * - `Unknown`: no run that worked says anything about it.
  *
- * @since 0.0.12
+ * @since 0.0.13
  * @category models
  */
 export const Why = Schema.TaggedUnion({
@@ -220,7 +222,7 @@ export const Why = Schema.TaggedUnion({
 })
 
 /**
- * @since 0.0.12
+ * @since 0.0.13
  * @category models
  */
 export type Why = typeof Why.Type
@@ -243,9 +245,11 @@ export type Why = typeof Why.Type
  * fixes, since it would be done twice. That is so when nobody knows how its prompt
  * ended, as after someone stopped it, or when its record leaves open whether it gave
  * all of this. The runs from before don't count for `Again` when a run failed by chance:
- * whoever asked for the same after them wanted it anyway.
+ * whoever asked for the same after them wanted it anyway. They do count when no record
+ * tells who did, and when. So does one that most likely made the same, when nobody can
+ * say so for sure.
  *
- * @since 0.0.12
+ * @since 0.0.13
  * @category models
  */
 export const Fix = Schema.TaggedUnion({
@@ -260,7 +264,7 @@ export const Fix = Schema.TaggedUnion({
 })
 
 /**
- * @since 0.0.12
+ * @since 0.0.13
  * @category models
  */
 export type Fix = typeof Fix.Type
@@ -269,13 +273,13 @@ export type Fix = typeof Fix.Type
  * A run that did not give what was asked for, why, and what would help, the surest
  * first.
  *
- * @since 0.0.12
+ * @since 0.0.13
  * @category models
  */
 export const Trouble = Schema.Struct({ run: RunId, what: What, why: Why, fixes: Schema.Array(Fix) })
 
 /**
- * @since 0.0.12
+ * @since 0.0.13
  * @category models
  */
 export type Trouble = typeof Trouble.Type
@@ -288,13 +292,13 @@ export type Trouble = typeof Trouble.Type
  * How long a node took, and what it usually takes, in milliseconds. A model that
  * it had to load first is not in there.
  *
- * @since 0.0.12
+ * @since 0.0.13
  * @category models
  */
 export const NodeTime = Schema.Struct({ ...NodeRef.fields, ms: Schema.Finite, usual: Schema.Finite })
 
 /**
- * @since 0.0.12
+ * @since 0.0.13
  * @category models
  */
 export type NodeTime = typeof NodeTime.Type
@@ -316,7 +320,7 @@ export type NodeTime = typeof NodeTime.Type
  *   which it is not known what they do to the time. If there are none, nothing shows
  *   why.
  *
- * @since 0.0.12
+ * @since 0.0.13
  * @category models
  */
 export const Reason = Schema.TaggedUnion({
@@ -328,7 +332,7 @@ export const Reason = Schema.TaggedUnion({
 })
 
 /**
- * @since 0.0.12
+ * @since 0.0.13
  * @category models
  */
 export type Reason = typeof Reason.Type
@@ -341,7 +345,7 @@ export type Reason = typeof Reason.Type
  * - `reasons`: where the difference went, the largest part first. There are none
  *   when no part of it stands out.
  *
- * @since 0.0.12
+ * @since 0.0.13
  * @category models
  */
 export const Slow = Schema.Struct({
@@ -353,7 +357,7 @@ export const Slow = Schema.Struct({
 })
 
 /**
- * @since 0.0.12
+ * @since 0.0.13
  * @category models
  */
 export type Slow = typeof Slow.Type
@@ -367,7 +371,7 @@ export type Slow = typeof Slow.Type
  * compared with did it in the `other` way of the `difference`. `patch` makes its
  * workflow do so too, when a patch can.
  *
- * @since 0.0.12
+ * @since 0.0.13
  * @category models
  */
 export const Unusual = Schema.Struct({
@@ -378,7 +382,7 @@ export const Unusual = Schema.Struct({
 })
 
 /**
- * @since 0.0.12
+ * @since 0.0.13
  * @category models
  */
 export type Unusual = typeof Unusual.Type
@@ -387,13 +391,13 @@ export type Unusual = typeof Unusual.Type
  * A run with the same seed that did one thing differently, so that its result shows
  * what that one thing does.
  *
- * @since 0.0.12
+ * @since 0.0.13
  * @category models
  */
 export const Twin = Schema.Struct({ run: RunId, difference: Difference })
 
 /**
- * @since 0.0.12
+ * @since 0.0.13
  * @category models
  */
 export type Twin = typeof Twin.Type
@@ -405,7 +409,7 @@ export type Twin = typeof Twin.Type
 /**
  * Runs, read so that each can be held against the others.
  *
- * @since 0.0.12
+ * @since 0.0.13
  * @category models
  */
 export interface RunHistory {
@@ -414,9 +418,12 @@ export interface RunHistory {
 }
 
 /**
- * Reads the runs that the other functions compare, in any order. `isBlack` says
- * of a run that succeeded whether its pictures came out black, which ComfyUI does
- * not notice and a record can't tell. Such a run counts as failed.
+ * Reads the runs that the other functions compare, in any order. Leave none out
+ * that may still be going on: without it, what it is making can be offered again.
+ *
+ * `isBlack` says of a run that succeeded whether its pictures came out black,
+ * which ComfyUI does not notice and a record can't tell. Such a run counts as
+ * failed.
  *
  * **Example** (Reading the last 500 runs)
  *
@@ -431,7 +438,7 @@ export interface RunHistory {
  * })
  * ```
  *
- * @since 0.0.12
+ * @since 0.0.13
  * @category constructors
  */
 export const make = (
@@ -444,7 +451,8 @@ const factsOf = ({ runs }: RunHistory, id: RunId): Option.Option<Facts> => Optio
 /**
  * What went wrong with a run. None when nothing did: it succeeded, someone stopped
  * it, its record has no end yet, or `history` does not have it. Neither when it lost
- * contact and a later run saw how the same prompt ended, which is told of that run.
+ * contact and another run saw later how the prompt with this id ended, which is told
+ * of that run.
  *
  * **Example** (Why a picture came out black, and what to change)
  *
@@ -473,7 +481,7 @@ const factsOf = ({ runs }: RunHistory, id: RunId): Option.Option<Facts> => Optio
  * fixes[0]?.patch // => { "3": { inputs: { cfg: 7 } } }
  * ```
  *
- * @since 0.0.12
+ * @since 0.0.13
  * @category reading
  */
 export const trouble = (history: RunHistory, id: RunId): Option.Option<Trouble> =>
@@ -539,7 +547,7 @@ const kindOf = ({ fixes, what, why }: Trouble): string =>
 
 /**
  * All that went wrong, the newest first. Runs that failed for the same reason, and
- * that the same would help, are together.
+ * that the same would help, are together. Several runs of one prompt count once.
  *
  * **Example** (Saying what went wrong)
  *
@@ -554,16 +562,21 @@ const kindOf = ({ fixes, what, why }: Trouble): string =>
  * report(RunHistory.make([])) // => []
  * ```
  *
- * @since 0.0.12
+ * @since 0.0.13
  * @category reading
  */
-export const troubles = ({ runs }: RunHistory): ReadonlyArray<Array.NonEmptyReadonlyArray<Trouble>> =>
-  Record.values(
-    Array.groupBy(
-      Array.flatMap(Array.fromIterable(runs.byId.values()), (own) => Option.toArray(troubleOf(runs, own))),
-      (each) => kindOf(each)
-    )
-  )
+export const troubles = ({ runs }: RunHistory): ReadonlyArray<Array.NonEmptyReadonlyArray<Trouble>> => {
+  const byPrompt = new Map<RunId, Trouble>()
+  for (const own of runs.byId.values()) {
+    const found = isCounted(own) || !byPrompt.has(own.counted) ? troubleOf(runs, own) : Option.none()
+    if (Option.isSome(found)) {
+      // That of the run that counts takes the place of a newer one, and comes in its own turn.
+      byPrompt.delete(own.counted)
+      byPrompt.set(own.counted, found.value)
+    }
+  }
+  return Record.values(Array.groupBy(byPrompt.values(), (each) => kindOf(each)))
+}
 
 /**
  * What a run did differently from more than half of the runs like it that worked,
@@ -600,7 +613,7 @@ export const troubles = ({ runs }: RunHistory): ReadonlyArray<Array.NonEmptyRead
  * first?.among // => 3
  * ```
  *
- * @since 0.0.12
+ * @since 0.0.13
  * @category reading
  */
 export const unusual = (history: RunHistory, id: RunId): ReadonlyArray<Unusual> =>
@@ -608,7 +621,7 @@ export const unusual = (history: RunHistory, id: RunId): ReadonlyArray<Unusual> 
 
 /**
  * The runs that worked with the same seed as this one and one thing different, the
- * newest first. Of several runs of one prompt it is the newest.
+ * newest first. Several runs of one prompt count once.
  *
  * **Example** (Finding the same picture with another guidance)
  *
@@ -638,7 +651,7 @@ export const unusual = (history: RunHistory, id: RunId): ReadonlyArray<Unusual> 
  * Array.map(RunHistory.twins(history, first.id), ({ run }) => run) // => ["20260314-151202118-77aa01"]
  * ```
  *
- * @since 0.0.12
+ * @since 0.0.13
  * @category reading
  */
 export const twins = (history: RunHistory, id: RunId): ReadonlyArray<Twin> =>
@@ -667,6 +680,7 @@ export const twins = (history: RunHistory, id: RunId): ReadonlyArray<Twin> =>
  *   key: "3f2a9c01",
  *   server: { devices: [{ name: "cuda:0", vramTotal: 24e9 }] },
  *   workflow: { "3": { class_type: "KSampler", inputs: { seed: second, steps: 21 } } },
+ *   queued: 0,
  *   running: 0,
  *   ended: firstStepMs + 5000,
  *   outcome: { _tag: "Succeeded", files: 1 },
@@ -683,7 +697,7 @@ export const twins = (history: RunHistory, id: RunId): ReadonlyArray<Twin> =>
  * reasons[0]?._tag // => "Loading"
  * ```
  *
- * @since 0.0.12
+ * @since 0.0.13
  * @category reading
  */
 export const slow = (history: RunHistory, id: RunId): Option.Option<Slow> =>
@@ -720,7 +734,7 @@ const slowKindOf = ({ reasons }: Slow): string =>
  * report(RunHistory.make([])) // => []
  * ```
  *
- * @since 0.0.12
+ * @since 0.0.13
  * @category reading
  */
 export const slowRuns = ({ runs }: RunHistory): ReadonlyArray<Array.NonEmptyReadonlyArray<Slow>> =>

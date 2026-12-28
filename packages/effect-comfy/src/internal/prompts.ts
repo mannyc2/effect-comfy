@@ -194,8 +194,15 @@ const toEvents = <E>(steps: Stream.Stream<Step, E>): Stream.Stream<RunEvent, E |
 
 const drain = (subscription: PubSub.Subscription<ServerEvent>) => PubSub.takeUpTo(subscription, Number.MAX_SAFE_INTEGER)
 
+// `own` says whether this connection queued the prompt, and so hears of it, and
+// `isFound` whether ComfyUI had it before the call that follows it.
 type Place = Data.TaggedEnum<{
-  Queued: { readonly entry: Queued; readonly own: boolean; readonly workflow?: ApiWorkflow | undefined }
+  Queued: {
+    readonly entry: Queued
+    readonly own: boolean
+    readonly isFound: boolean
+    readonly workflow?: ApiWorkflow | undefined
+  }
   Finished: { readonly entry: HistoryEntry }
 }>
 
@@ -282,7 +289,7 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
     ) {
       const inQueue = yield* queued(promptId)
       if (Option.isSome(inQueue)) {
-        return Option.some<Place>(Place.Queued(inQueue.value))
+        return Option.some<Place>(Place.Queued({ ...inQueue.value, isFound: true }))
       }
       const entry = Option.filter(yield* finished(promptId), (found) => isIt(found))
       return Option.map(entry, (found): Place => Place.Finished({ entry: found }))
@@ -486,7 +493,7 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
       ended: Effect.Effect<void>
     ): Stream.Stream<RunEvent, FollowError> =>
       Place.$match(place, {
-        Queued: ({ entry, own, workflow }) =>
+        Queued: ({ entry, isFound, own, workflow }) =>
           follow(subscription, { promptId: entry.promptId, previews, own }, entry.queueNumber).pipe(
             Stream.tap((step) => (isLast(step) ? ended : Effect.void)),
             toEvents,
@@ -494,7 +501,8 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
               RunEvent.cases.Queued.make({
                 ...entry,
                 ...(workflow === undefined ? {} : { workflow }),
-                ...(outputs === undefined ? {} : { outputs })
+                ...(outputs === undefined ? {} : { outputs }),
+                ...(isFound ? { found: true } : {})
               })
             ])
           ),
@@ -536,6 +544,7 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
           (entry) => !Equal.equals(found, Option.some(Place.Finished({ entry })))
         ),
         own: true,
+        isFound: false,
         workflow: running.withWorkflow === true ? prompt.workflow : undefined
       })
     })

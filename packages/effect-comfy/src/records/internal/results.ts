@@ -15,10 +15,11 @@ import { type Json, valueText } from "./values.ts"
 const hadBy = ({ run }: Facts): ReadonlySet<string> => new Set([...Record.keys(run.nodes), ...run.cached])
 
 /**
- * Whether a record has all that its run did. One that found its prompt finished has nothing of it. One that came to it
- * later has only the rest, which shows in a node that ran without a result of what it reads from.
+ * Whether a record has all that its run did. One that found its prompt may have come late, and lost contact can cost
+ * another a part, which shows in a node that ran without a result of what it reads from.
  */
-const isWhole = ({ byId, run }: Facts, had: ReadonlySet<string>): boolean =>
+const isWhole = ({ byId, isLate, run }: Facts, had: ReadonlySet<string>): boolean =>
+  !isLate &&
   had.size > 0 &&
   Array.every(Record.keys(run.nodes), (id) =>
     Array.every(Array.fromIterable(byId.get(id)?.links.values() ?? []), ([source]) => had.has(source))
@@ -47,13 +48,15 @@ type Role = "output" | "loose" | "unknown"
 const rolesIn = ({ byId }: Runs): ((classType: string) => Role) => {
   const [outputs, loose] = [new Set<string>(), new Set<string>()]
   for (const facts of byId.values()) {
-    const { holders, nodes, run, shape } = facts
+    const { holders, isSure, nodes, run, shape } = facts
     const had = hadBy(facts)
     // A patch that sets an input leaves the node behind that held its value.
     for (const { classType } of holders.values()) {
       loose.add(classType)
     }
-    const isAllThere = isGood(facts) && run.outputs === undefined && run.leftOut === undefined && isWhole(facts, had)
+    // Of a prompt that the run only found, nobody may know that it was for all.
+    const isForAll = isSure && run.outputs === undefined && run.leftOut === undefined
+    const isAllThere = isForAll && isGood(facts) && isWhole(facts, had)
     for (const { classType, id } of nodes) {
       if (!shape.readers.has(id) && Record.has(run.nodes, id)) {
         outputs.add(classType)
@@ -71,10 +74,10 @@ interface Results {
   /** What it is to give, as far as one can tell, and what of that surely is an output. */
   readonly wanted: ReadonlyArray<number>
   readonly outputs: ReadonlyArray<number>
-  /** All that it was asked for, with what leads there, and that without what ComfyUI left out for a mistake. */
+  /** All that it may have been asked for, with what leads there, and that without what ComfyUI left out for a mistake. */
   readonly asked: ReadonlySet<number>
   readonly given: ReadonlySet<number>
-  /** What of that it had, as far as its record shows, and what ran. */
+  /** What of that it surely had when it worked, and what ran. */
   readonly had: ReadonlySet<number>
   readonly ran: ReadonlySet<number>
 }
@@ -85,7 +88,7 @@ export const resultsIn = Function.memoize((runs: Runs) => {
   const numberOf = numbering()
 
   const read = (facts: Facts, shown: (text: string) => string): Results => {
-    const { byId, holders, nodes, run, seeds, shape } = facts
+    const { byId, holders, mayBeOlder, nodes, run, seeds, shape } = facts
     const givenTo = (id: string): ReadonlyArray<readonly [input: string, value: Json]> => {
       const node = byId.get(id)
       const settings = Array.filter(
@@ -124,28 +127,53 @@ export const resultsIn = Function.memoize((runs: Runs) => {
     const withoutLeftOut = (ids: Iterable<string>): ReadonlyArray<string> =>
       Array.filter(Array.fromIterable(ids), (id) => !leftOut.has(id))
 
+    // A node that shows a text and passes it on only holds it here, so what counts is where the text comes from.
     const { outputs } = run
-    const targets = outputs !== undefined && Array.every(outputs, (id) => byId.has(id)) ? outputs : undefined
+    const targets = Array.flatMap(outputs ?? [], (id) => {
+      const value = holders.get(id)?.value
+      return isLink(value) ? [value[0]] : [id]
+    })
+    // The recorder can be told what isn't an id of the workflow, such as the title of a node. Then nobody knows.
+    const isUnclear = !Array.every(targets, (id) => byId.has(id) || holders.has(id))
+    const isForAll = outputs === undefined || isUnclear
     const withRole = (...roles: ReadonlyArray<Role>): ReadonlyArray<string> =>
       Array.flatMap(nodes, ({ classType, id }) => {
         const role = roleOf(classType)
         return Array.contains(roles, role) && (role === "output" || !shape.readers.has(id)) ? [id] : []
       })
     const likely = withRole("output", "unknown")
-    const asked = targets === undefined ? [...byId.keys()] : [...upstream(byId, targets)]
-    const given = withoutLeftOut(asked)
+    const all = [...byId.keys()]
+    const surely = isForAll ? all : [...upstream(byId, targets)]
+    const asked = mayBeOlder ? all : surely
     const had = hadBy(facts)
+    const isShown = isUnclear || isWhole(facts, had)
     return {
-      wanted: numbersOf(withoutLeftOut(targets ?? (likely.length > 0 ? likely : withRole("loose")))),
-      outputs: numbersOf(withoutLeftOut(targets ?? withRole("output"))),
+      wanted: numbersOf(withoutLeftOut(isForAll ? (likely.length > 0 ? likely : withRole("loose")) : targets)),
+      outputs: isUnclear ? [] : numbersOf(withoutLeftOut(isForAll ? withRole("output") : targets)),
       asked: new Set(numbersOf(asked)),
-      given: new Set(numbersOf(given)),
-      had: new Set(numbersOf(isWhole(facts, had) ? Array.filter(given, (id) => had.has(id)) : given)),
+      given: new Set(numbersOf(withoutLeftOut(asked))),
+      had: new Set(numbersOf(Array.filter(withoutLeftOut(surely), (id) => !isShown || had.has(id)))),
       ran: new Set(numbersOf(Record.keys(run.nodes)))
     }
   }
   const exactly = Function.memoize((facts: Facts) => read(facts, (text) => text))
   const roughly = Function.memoize((facts: Facts) => read(facts, (text) => withoutMarks(text)))
+
+  const mayBeOf = (wanted: Facts, other: Facts): boolean => {
+    const resultsOf = other.run.key === wanted.run.key ? exactly : roughly
+    const own = resultsOf(wanted)
+    const { asked, given } = resultsOf(other)
+    return Array.every(own.outputs, (each) => asked.has(each)) && Array.some(own.wanted, (each) => given.has(each))
+  }
+
+  // Whether a prompt with this id may be for it, when nobody knows what it is for.
+  const byPrompt = Function.memoize((_wanted: Facts) => new Map<string, boolean>())
+  const mayBeUnder = (wanted: Facts, promptId: string): boolean => {
+    const known = byPrompt(wanted)
+    const mayBe = known.get(promptId) ?? Array.some(runs.jobs.get(promptId) ?? [], (job) => mayBeOf(wanted, job))
+    known.set(promptId, mayBe)
+    return mayBe
+  }
 
   return {
     /**
@@ -154,10 +182,8 @@ export const resultsIn = Function.memoize((runs: Runs) => {
      * record. ComfyUI would leave that out again, or a node would block it again, and a run that came late didn't see it.
      */
     mayGive: (wanted: Facts, other: Facts): boolean => {
-      const resultsOf = other.run.key === wanted.run.key ? exactly : roughly
-      const own = resultsOf(wanted)
-      const { asked, given } = resultsOf(other)
-      return Array.every(own.outputs, (each) => asked.has(each)) && Array.some(own.wanted, (each) => given.has(each))
+      const { promptId } = other.run
+      return mayBeOf(wanted, other) || (!other.isSure && promptId !== undefined && mayBeUnder(wanted, promptId))
     },
     /**
      * Whether another run, which worked, made all that this one is to give. The cache tells less: one that was asked

@@ -172,10 +172,11 @@ ended. Prompts and any other text that may not be a setting are hidden
 recorded without it, and a record that cannot be written changes nothing about the run. If you choose the
 prompt's id yourself, or follow a prompt with `WatchPrompt`, give `record` the `promptId` too: a run that
 gets no answer then says that ComfyUI may have the prompt already. Give it the `outputs` when you ask for
-only some of them. `RunRecords` reads
-the records, `RunDiff.compare` compares two, and `RunTimeline.trace` makes one into a timeline that
-[Perfetto](https://ui.perfetto.dev) opens, as `comfy trace` does. `RunHistory` tells from all your runs why one
-failed or took long and what would help, and `RunWords` says it in English
+only some of them, and the `url` when you use more than one ComfyUI.
+
+`RunRecords` reads the records, `RunDiff.compare` compares two, and `RunTimeline.trace` makes one into a
+timeline that [Perfetto](https://ui.perfetto.dev) opens, as `comfy trace` does. `RunHistory` tells from all
+your runs why one failed or took long and what would help, and `RunWords` says it in English
 ([how it knows](https://github.com/mannyc2/effect-comfy/blob/main/docs/run-records.md#what-the-other-runs-tell)):
 
 ```ts

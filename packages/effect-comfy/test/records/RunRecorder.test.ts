@@ -1,5 +1,5 @@
 /** When `RunRecorder.record` writes, whose run it writes down, and what it does when it cannot. */
-import { NodeServices } from "@effect/platform-node"
+import { NodeServices, NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import {
   Array,
@@ -17,14 +17,17 @@ import {
   Option,
   Path,
   Ref,
-  Stream
+  Stream,
+  String
 } from "effect"
-import { HttpClient } from "effect/http"
+import { FetchHttpClient, HttpClient } from "effect/http"
 import { TestClock } from "effect/testing"
 import { ComfyClient, ComfyConnection, ComfyError, ComfySchema } from "../../src/index.ts"
+import { ComfyBackends, ComfyPool, ComfyRouter } from "../../src/pool/index.ts"
 import { RunRecord, RunRecorder, RunRecords } from "../../src/records/index.ts"
 import { FakeComfy, Samples } from "../../src/testing/index.ts"
 import { FakeComfyNode } from "../FakeComfyNode.ts"
+import { answering } from "../network.ts"
 import { promptId } from "../reported.ts"
 import {
   asTimePasses,
@@ -303,6 +306,65 @@ layer(Layer.merge(Folder, NumberedBoots))("a ComfyUI that says when it was start
       const { server } = yield* recordOf(comfy("Run", { workflow }), { comfy })
       assert.isDefined(server?.comfyui)
       assert.isUndefined(server?.bootId)
+    }).pipe(Effect.scoped)
+  )
+})
+
+const Network = Layer.merge(FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor)
+
+// Nothing answers there.
+const nowhere = { baseUrl: new URL("http://127.0.0.1:9") }
+
+const Several = ComfyPool.layerComfyClient().pipe(
+  Layer.provide([
+    ComfyBackends.layer(
+      { "gpu-0": { connection: nowhere }, "gpu-1": { connection: nowhere } },
+      { healthCheckInterval: false }
+    ),
+    ComfyRouter.layerRoundRobin
+  ])
+)
+
+layer(Layer.merge(Folder, Network), { buildPerTest: true })("a run through what doesn't say what it is", (it) => {
+  it.effect.each<readonly [name: string, client: typeof Several, server: RunRecord.Server]>([
+    ["is recorded with that a pool of several ComfyUIs answered", Several, { answered: true }],
+    ["is recorded without it when nothing did", ComfyClient.layer(nowhere), {}]
+  ])("%s", ([, client, server]) =>
+    Effect.gen(function* () {
+      const comfy = Context.get(yield* buildNew(client), ComfyClient.ComfyClient)
+      const record = yield* recordOf(Stream.fail(unanswered), { comfy })
+      assert.deepStrictEqual(record.server, server)
+    }).pipe(Effect.scoped)
+  )
+})
+
+/** What stands in front of a ComfyUI that is off says so for every path. */
+const always = (answer: () => Response) => ({ stats: answer, features: answer })
+
+layer(Folder, { buildPerTest: true })("a run that something answered", (it) => {
+  it.effect.each<
+    readonly [
+      name: string,
+      answers: { readonly stats: () => Response; readonly features: () => Response },
+      server: RunRecord.Server
+    ]
+  >([
+    [
+      "is recorded with a ComfyUI that can't say what it is, and doesn't tell its starts",
+      {
+        stats: () => new Response("CUDA unknown error", { status: 500 }),
+        features: () => Response.json({ supports_preview_metadata: true })
+      },
+      { answered: true }
+    ],
+    ["is recorded without it when that was a proxy", always(() => new Response("", { status: 502 })), {}],
+    ["is recorded without it when that was a tunnel", always(() => new Response("", { status: 404 })), {}],
+    ["is recorded without it when that was a page to sign in", always(() => new Response("<html>Sign in</html>")), {}]
+  ])("%s", ([, { features, stats }, server]) =>
+    Effect.gen(function* () {
+      const comfy = yield* answering(({ url }) => (String.endsWith(url, "/system_stats") ? stats() : features()))
+      const record = yield* recordOf(Stream.fail(unanswered), { comfy })
+      assert.deepStrictEqual(record.server, server)
     }).pipe(Effect.scoped)
   )
 })

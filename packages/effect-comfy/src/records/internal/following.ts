@@ -9,6 +9,7 @@ import { Array, Cause, Data, Effect, Match, Number, Option, Record, Schema } fro
 import {
   ComfyRequestError,
   isOutOfMemory,
+  PromptNotFound,
   PromptValidationError,
   RunFailed,
   RunInterrupted,
@@ -49,9 +50,13 @@ export interface Following {
   readonly queueNumber: number | undefined
   readonly workflow: ApiWorkflow | undefined
   readonly outputs: ReadonlyArray<string> | undefined
+  /** ComfyUI had the prompt already each time that the run asked for it. */
+  readonly found: true | undefined
   readonly nodeErrors: NodeErrors | undefined
   readonly queued: number | undefined
   readonly running: number | undefined
+  /** When ComfyUI said that it starts the prompt. */
+  readonly began: number | undefined
   readonly lastEvent: number | undefined
   readonly ended: { readonly at: number; readonly how: End } | undefined
   readonly cached: ReadonlyArray<string>
@@ -81,9 +86,11 @@ export const start = ({
   queueNumber: undefined,
   workflow,
   outputs,
+  found: undefined,
   nodeErrors: undefined,
   queued: undefined,
   running: undefined,
+  began: undefined,
   lastEvent: undefined,
   ended: undefined,
   cached: [],
@@ -175,13 +182,16 @@ const progressed = (
 export const observe = (before: Following, event: RunEvent, at: number): Following => {
   const heard = { ...before, promptId: event.promptId, lastEvent: at }
   if (RunEvent.guards.Queued(event)) {
+    // A stream that is retried finds the prompt that it queued before. Only the first time tells what ComfyUI left out.
+    const isFound = event.found === true
     return {
       ...heard,
       queued: before.queued ?? at,
       queueNumber: event.queueNumber,
-      nodeErrors: event.nodeErrors,
+      nodeErrors: isFound ? before.nodeErrors : event.nodeErrors,
       workflow: event.workflow ?? before.workflow,
-      outputs: event.outputs ?? before.outputs
+      outputs: event.outputs ?? before.outputs,
+      found: isFound && (before.queued === undefined || before.found === true) ? true : undefined
     }
   }
   const reported = RunEvent.guards.ProgressState(event) ? { ...before.reported, ...event.nodes } : before.reported
@@ -196,6 +206,7 @@ export const observe = (before: Following, event: RunEvent, at: number): Followi
   const state = {
     ...heard,
     running: before.running ?? at,
+    began: before.began ?? (RunEvent.guards.Started(event) ? at : undefined),
     reported,
     current,
     active,
@@ -212,13 +223,28 @@ export const observe = (before: Following, event: RunEvent, at: number): Followi
 const saved = (outputs: typeof RunEvent.cases.Succeeded.Type.outputs): number =>
   Array.countBy(filesOf(outputs), (file) => file.type === "output")
 
-/** The run ended at `at`. The first end counts: what follows it is not the run's. */
-export const end = (before: Following, how: End, at: number): Following =>
-  before.ended === undefined ? { ...moved(before, [], at), ended: { at, how } } : before
-
 const isRefusal = Schema.is(Schema.Union([PromptValidationError, TemplateInvalid, ConversionFailed, WorkflowNotFound]))
 const isRunFailed = Schema.is(RunFailed)
 const isRunInterrupted = Schema.is(RunInterrupted)
+const isAboutPrompt = Schema.is(Schema.Union([RunFailed, RunInterrupted, PromptNotFound]))
+
+// The prompt that an error is about. A run that finds its prompt finished has no event to tell it.
+const promptIdOf = (how: End): string | undefined =>
+  End.$is("Error")(how)
+    ? Option.getOrUndefined(
+        Option.map(
+          Option.filter(Cause.findErrorOption(how.cause), (error) => isAboutPrompt(error)),
+          ({ promptId }) => promptId
+        )
+      )
+    : undefined
+
+/** The run ended at `at`. The first end counts: what follows it is not the run's. */
+export const end = (before: Following, how: End, at: number): Following =>
+  before.ended === undefined
+    ? { ...moved(before, [], at), promptId: before.promptId ?? promptIdOf(how), ended: { at, how } }
+    : before
+
 const isRequestError = Schema.is(ComfyRequestError)
 const decodeTagged = Schema.decodeUnknownOption(Schema.Struct({ _tag: Schema.String }))
 
@@ -313,6 +339,8 @@ export const written = Effect.fnUntraced(function* (mark: Mark, state: Following
     queueNumber: state.queueNumber,
     queued: maybeRounded(state.queued),
     running: maybeRounded(state.running),
+    // One that queued its prompt was there from the beginning.
+    began: state.found === true ? maybeRounded(state.began) : undefined,
     lastEvent: maybeRounded(state.lastEvent),
     ended: maybeRounded(state.ended?.at),
     outcome: state.ended === undefined ? undefined : yield* outcomeOf(mark, state.ended.how),
@@ -323,6 +351,7 @@ export const written = Effect.fnUntraced(function* (mark: Mark, state: Following
     ),
     turnsLeftOut: state.turnsLeftOut === 0 ? undefined : state.turnsLeftOut,
     outputs: outputs === undefined ? undefined : yield* Effect.forEach(outputs, (id) => Hiding.nodeId(mark, id)),
+    found: state.found,
     leftOut: Array.isReadonlyArrayNonEmpty(leftOut) ? leftOut : undefined
   }
 })

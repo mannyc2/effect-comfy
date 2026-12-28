@@ -5,12 +5,13 @@
  * are read together share those, so that two of them are compared by looking at
  * what is not shared.
  */
-import { Array, DateTime, Option, Order, Predicate, Record } from "effect"
+import { Array, Option, Order, Predicate, Record } from "effect"
 import { isLink } from "../../internal/apiGraph.ts"
 import { isModelFile } from "../../internal/modelFiles.ts"
 import type { Patch } from "../RunHistory.ts"
-import { Outcome, type RecordedNode, type RunId, type RunRecord } from "../RunRecord.ts"
+import type { RecordedNode, RunId, RunRecord } from "../RunRecord.ts"
 import { isLora, type Kind, kindOf, timeText } from "./inputs.ts"
+import { type End, readPrompts, type Sent } from "./sent.ts"
 import { type Link, numbering, type Shape, shapeOf, type Wired } from "./shapes.ts"
 import { type Timing, timingOf } from "./timing.ts"
 import { type Json, textOf, valueText } from "./values.ts"
@@ -43,9 +44,7 @@ export interface Holder {
   readonly feeds: ReadonlyArray<Spot>
 }
 
-export interface Facts {
-  /** With what the other runs of its prompt know of it. */
-  readonly run: RunRecord
+export interface Facts extends Sent {
   /** What its prompt gave is black. */
   readonly isBlack: boolean
   readonly shape: Shape
@@ -67,6 +66,9 @@ export interface Facts {
 
 /** Whether a run gave what was asked for. */
 export const isGood = ({ isBlack, run }: Facts): boolean => Predicate.isTagged(run.outcome, "Succeeded") && !isBlack
+
+/** Whether it is the one that counts of the runs of its prompt, which are one result. */
+export const isCounted = ({ counted, run }: Facts): boolean => counted === run.id
 
 const isSeed = (input: string): boolean => /(?:^|_)seed$/.test(input)
 
@@ -179,50 +181,12 @@ export const hasResult = ({ run }: Facts, id: string): boolean =>
 export interface Runs {
   /** The newest first: an id begins with when its run started. */
   readonly byId: ReadonlyMap<RunId, Facts>
-  /**
-   * When any of them last saw a prompt end, by the prompt's id. Several runs can be of one: a
-   * program finds its prompt again, or sends it again under the same id.
-   */
-  readonly ends: ReadonlyMap<string, number>
+  /** When they saw a prompt end, by the prompt's id. */
+  readonly ends: ReadonlyMap<string, ReadonlyArray<End>>
+  /** What a prompt can have been for, by its id, when nobody knows that of one of its runs. */
+  readonly jobs: ReadonlyMap<string, ReadonlyArray<Facts>>
   /** A run as it would have been with its workflow patched, without the nodes that would not run any more. */
   readonly patched: (own: Facts, patch: Patch) => Facts
-}
-
-// Whether it says how the prompt ended. That of a run that someone stopped can go on.
-const isEnd = Outcome.isAnyOf(["Succeeded", "Failed", "Interrupted"])
-
-const firstKnown = <A>(runs: ReadonlyArray<RunRecord>, read: (run: RunRecord) => A | undefined): A | undefined =>
-  Option.getOrUndefined(Option.firstSomeOf(Array.map(runs, (run) => Option.fromUndefinedOr(read(run)))))
-
-/**
- * Each run with what the others of its prompt know: one that only watched it, or found it finished, doesn't know what
- * it was to make. Of several, it goes by the last before it, since a prompt can be sent again under its id.
- */
-const completed = (newestFirst: ReadonlyArray<RunRecord>): ReadonlyArray<RunRecord> => {
-  const prompts = new Map<string, Array<RunRecord>>()
-  for (const run of newestFirst) {
-    if (run.promptId !== undefined) {
-      const same = prompts.get(run.promptId) ?? []
-      same.push(run)
-      prompts.set(run.promptId, same)
-    }
-  }
-  return Array.map(newestFirst, (run) => {
-    const same = prompts.get(run.promptId ?? "") ?? []
-    if (same.length < 2) {
-      return run
-    }
-    const at = same.indexOf(run)
-    const nearest = [run, ...same.slice(at + 1), ...Array.reverse(same.slice(0, at))]
-    const { key, workflow } = firstKnown(nearest, (each) => (each.workflow === undefined ? undefined : each)) ?? run
-    return {
-      ...run,
-      key,
-      workflow,
-      outputs: firstKnown(nearest, ({ outputs }) => outputs),
-      leftOut: firstKnown(nearest, ({ leftOut }) => leftOut)
-    }
-  })
 }
 
 /** Reads all of someone's runs. */
@@ -277,7 +241,7 @@ export const readAll = (records: ReadonlyArray<RunRecord>, isBlack: (run: RunRec
   }
 
   const factsOf = (
-    run: RunRecord,
+    { bootId, counted, isLate, isSure, mayBeAnother, mayBeOlder, run, sender, senders }: Sent,
     isBlackOne: boolean,
     nodes: ReadonlyArray<Node>,
     { holders, seeds }: Pick<Facts, "holders" | "seeds">
@@ -292,6 +256,14 @@ export const readAll = (records: ReadonlyArray<RunRecord>, isBlack: (run: RunRec
     const files = new Set(Array.flatMap(nodes, ({ models }) => models))
     return {
       run,
+      sender,
+      counted,
+      isLate,
+      isSure,
+      mayBeAnother,
+      senders,
+      mayBeOlder,
+      bootId,
       isBlack: isBlackOne,
       shape,
       nodes,
@@ -303,12 +275,12 @@ export const readAll = (records: ReadonlyArray<RunRecord>, isBlack: (run: RunRec
       files,
       models: shared(Array.fromIterable(files)),
       machine: machineOf(run),
-      timing: timingOf(run, byId)
+      timing: isLate ? Option.none() : timingOf(run, byId)
     }
   }
 
-  const read = (run: RunRecord, isBlackOne: boolean): Facts => {
-    const { workflow = {} } = run
+  const read = (sent: Sent, isBlackOne: boolean): Facts => {
+    const { workflow = {} } = sent.run
     const sources = new Set<string>()
     for (const { inputs } of Record.values(workflow)) {
       for (const value of Record.values(inputs)) {
@@ -345,7 +317,7 @@ export const readAll = (records: ReadonlyArray<RunRecord>, isBlack: (run: RunRec
         }
       }
     }
-    return factsOf(run, isBlackOne, nodes, {
+    return factsOf(sent, isBlackOne, nodes, {
       seeds,
       holders: new Map(
         Array.flatMap(Record.toEntries(workflow), ([id, { class_type: classType }]) => {
@@ -359,28 +331,20 @@ export const readAll = (records: ReadonlyArray<RunRecord>, isBlack: (run: RunRec
   }
 
   const newestFirst = Array.sortWith(records, ({ id }) => id, Order.flip(Order.String))
-  const ends = new Map<string, number>()
-  // A prompt can only succeed once, so what one of its runs gave is what the others did.
+  const { ends, jobs, sent } = readPrompts(newestFirst)
+  // What one run of a prompt gave is what the others of it did.
   const black = new Set(
-    Array.flatMap(newestFirst, (run) =>
-      Predicate.isTagged(run.outcome, "Succeeded") && isBlack(run) ? [run.promptId ?? run.id] : []
+    Array.zipWith(newestFirst, sent, (run, { sender }) =>
+      Predicate.isTagged(run.outcome, "Succeeded") && isBlack(run) ? sender : undefined
     )
   )
-  for (const { ended = 0, outcome, promptId, startedAt } of records) {
-    if (promptId !== undefined && outcome !== undefined && isEnd(outcome)) {
-      ends.set(promptId, Math.max(ends.get(promptId) ?? 0, DateTime.toEpochMillis(startedAt) + ended))
-    }
-  }
 
   return {
-    byId: new Map(
-      Array.zipWith(newestFirst, completed(newestFirst), (run, told) => {
-        const facts = read(told, black.has(run.promptId ?? run.id))
-        // One that only watched may have come late, and says less than what it took.
-        return [run.id, run.workflow === undefined ? { ...facts, timing: Option.none() } : facts]
-      })
-    ),
+    byId: new Map(Array.map(sent, (each) => [each.run.id, read(each, black.has(each.sender))])),
     ends,
+    jobs: new Map(
+      Array.map(Array.fromIterable(jobs), ([promptId, each]) => [promptId, Array.map(each, (job) => read(job, false))])
+    ),
     patched: (own, patch) => {
       const nodes = Array.map(own.nodes, (node) =>
         Option.match(Record.get(patch, node.id), {
@@ -393,7 +357,7 @@ export const readAll = (records: ReadonlyArray<RunRecord>, isBlack: (run: RunRec
       // What was wrong with a node may not be any more.
       const leftOut = Array.filter(own.run.leftOut ?? [], ({ node = "" }) => !Record.has(patch, node))
       return factsOf(
-        { ...own.run, leftOut },
+        { ...own, run: { ...own.run, leftOut } },
         false,
         Array.filter(nodes, ({ id }) => needed.has(id)),
         own

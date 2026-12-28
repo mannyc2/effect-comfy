@@ -2,7 +2,7 @@
 import { assert, layer } from "@effect/vitest"
 import { Array, Effect, Layer, Record } from "effect"
 import { isLink } from "../../src/internal/apiGraph.ts"
-import type { RunHistory, RunRecord } from "../../src/records/index.ts"
+import type { RunRecord } from "../../src/records/index.ts"
 import {
   changed,
   failed,
@@ -19,24 +19,26 @@ import {
   type Workflow,
   workflow
 } from "./pictures.ts"
-import { fixesOf, fixTold, troubleOf } from "./telling.ts"
+import { fixesOf, troubleOf } from "./telling.ts"
+import {
+  begun,
+  broken,
+  dropped,
+  interrupted,
+  lacking,
+  lost,
+  notLetIn,
+  offers,
+  offersOf,
+  picture,
+  seeded,
+  shown,
+  stopped,
+  turnedAway
+} from "./tries.ts"
 
 const large = { width: 1536, height: 1024 }
 const toUsualSize = "5 width 1536 to 1152, height 1024 to 768"
-
-const begun: More = { outcome: undefined, ended: undefined }
-const lost: More = { outcome: { _tag: "Broken", error: "ComfyUnreachable" }, queued: 200 }
-const dropped: More = { outcome: { _tag: "Broken", error: "PromptNotFound" }, queued: 200, running: undefined }
-const stopped: More = { outcome: { _tag: "Stopped" } }
-const interrupted: More = { outcome: { _tag: "Interrupted" } }
-const broken = (error: string, status?: number): More => ({ outcome: { _tag: "Broken", error, status } })
-/** ComfyUI didn't let it in. */
-const turnedAway: More = { ...unheard, ...broken("ErrorStatus", 503) }
-
-/** What is offered for a run, each with the run that did it already. */
-const offersOf = ({ fixes }: RunHistory.Trouble) => Array.map(fixes, (each) => [fixTold(each), each.done])
-const offers = (own: RunRecord.RunRecord, ...others: ReadonlyArray<RunRecord.RunRecord>) =>
-  offersOf(troubleOf(own, others))
 
 /** An upscaler that nothing reads from, as a patch leaves it. */
 const loose: Workflow = {
@@ -58,7 +60,7 @@ layer(Layer.empty)("a change that would help", (it) => {
           [[], [], [], []]
         )
         // ComfyUI said nothing of it. But it had said what it is, or its answer leaves open whether it got the prompt.
-        const { url, ...told } = server
+        const { url, ...told } = { ...server, answered: true }
         const absent: More = { ...unheard, server: { url } }
         for (const more of [
           ...Array.map(Record.toEntries(told), ([key, value]) => ({ ...stopped, server: { url, [key]: value } })),
@@ -188,9 +190,6 @@ const doneFor = (wanted: Workflow, ...others: ReadonlyArray<RunRecord.RunRecord>
     ({ done }) => done
   )
 
-const picture = (nodes: Workflow = {}) => plainWith({ ...changed("3", { seed: 2 }), ...nodes })
-const shown = (at: string): Workflow => ({ [at]: node("PreviewImage", { images: ["8", 0] }) })
-
 /** With a node of someone's own at the end, whose name says nothing. */
 const sent = (seed = 2) => picture({ "12": node("ImageToPhone", { images: ["8", 0] }), ...changed("3", { seed }) })
 
@@ -207,16 +206,21 @@ const noted = (seed: number, mark: string): Workflow =>
     ...changed("9", { images: ["12", 0] })
   })
 
-/** The same picture before it, with another seed. */
-const seeded = (of: Workflow, seed = 1): Workflow => ({ ...of, "3": node("KSampler", { ...of["3"]?.inputs, seed }) })
+/** A node draws the seed. */
+const drawn = (at: string, from: number) =>
+  picture({ [at]: node("DrawSeed", { from, to: 99 }), ...changed("3", { seed: [at, 0] }) })
 
-/** Another try, which ComfyUI didn't let in. */
-const notLetIn = (of: Workflow = picture()) => run(20, of, { ...turnedAway, cached: [] })
+/** It works on one half of a batch. */
+const half = (slot: number) =>
+  picture({ "42": node("SplitBatch", { samples: ["5", 0] }), ...changed("3", { seed: 2, latent_image: ["42", slot] }) })
 
-/** ComfyUI left a node out of what it queued, with all that reads from it. */
-const lacking = (at: string, classType: string, input: string): More => ({
-  leftOut: [{ code: "required_input_missing", node: at, classType, input }]
-})
+/** It shows the picture in another size too. */
+const scaled = (inputs: Workflow[string]["inputs"], seed = 2) =>
+  picture({
+    "12": node("PreviewImage", { images: ["13", 0] }),
+    "13": node("ImageScale", { image: ["8", 0], ...inputs }),
+    ...changed("3", { seed })
+  })
 
 /** Whether a node of this class is known to be an output, so that a run without it surely gave something else. */
 const isKnownOutput = (classType: string): boolean => {
@@ -274,13 +278,6 @@ layer(Layer.empty)("two runs that were to give the same", (it) => {
 
   it.effect("differ in nothing that leads there, nor in a seed", () =>
     Effect.sync(() => {
-      const drawn = (at: string, from: number) =>
-        picture({ [at]: node("DrawSeed", { from, to: 99 }), ...changed("3", { seed: [at, 0] }) })
-      const half = (slot: number) =>
-        picture({
-          "42": node("SplitBatch", { samples: ["5", 0] }),
-          ...changed("3", { seed: 2, latent_image: ["42", slot] })
-        })
       assert.deepStrictEqual(
         [
           doneFor(picture(), worked(30, picture(changed("3", { seed: 3 })))),
@@ -469,12 +466,6 @@ layer(Layer.empty)("two runs that were to give the same", (it) => {
 
   it.effect("give what a patch mends", () =>
     Effect.sync(() => {
-      const scaled = (inputs: Workflow[string]["inputs"], seed = 2) =>
-        picture({
-          "12": node("PreviewImage", { images: ["13", 0] }),
-          "13": node("ImageScale", { image: ["8", 0], ...inputs }),
-          ...changed("3", { seed })
-        })
       const own = run(20, scaled({}), lacking("13", "ImageScale", "width"))
       const others = [worked(10, scaled({ width: 512 }, 1)), run(30, picture(), begun)]
       assert.deepStrictEqual(offersOf(troubleOf(own, others, true)), [["13 width something else to 512", undefined]])
@@ -541,109 +532,6 @@ layer(Layer.empty)("two runs that were to give the same", (it) => {
       )
       // What a run was to make isn't known without its workflow, and any could be the same.
       assert.deepStrictEqual(open(2, { workflow: undefined }), ["again"])
-    })
-  )
-})
-
-const promptId = "0a0b0c0d-0000-4000-8000-000000000001"
-
-/** It queued the prompt, and lost contact. */
-const sender = (second: number, of: Workflow = picture(), more: More = {}) =>
-  run(second, of, { ...lost, promptId, ...more })
-
-/** It found the prompt finished, and was not told what it was. */
-const found = (second: number, more: More = {}) =>
-  run(second, picture(), { promptId, workflow: undefined, nodes: {}, cached: [], ...more })
-
-/** Whether one that found the prompt at this second made what was asked for. It was queued at 10 and at 30 seconds. */
-const isDoneBy = (at: number, first: Workflow, second: Workflow): boolean =>
-  Array.some(
-    offers(notLetIn(), sender(10, first, interrupted), sender(30, second, interrupted), found(at)),
-    ([, done]) => done === id(at)
-  )
-
-layer(Layer.empty)("a run of a prompt that others followed too", (it) => {
-  it.effect("made what the one that queued it was to make", () =>
-    Effect.sync(() => {
-      const small = { seed: 2, upscale: false }
-      const wide = run(20, { ...small, ...large }, outOfMemory("3"))
-      for (const more of [
-        {},
-        // It came for the last node, or its own texts would be hidden with another key.
-        timed({ "9": 100 }),
-        { key: "another" }
-      ]) {
-        assert.deepStrictEqual(offers(notLetIn(), sender(25), found(30, more)), [["again", id(30)]])
-        assert.deepStrictEqual(offers(wide, run(10, { ...small, seed: 1 }), sender(25), found(30, more)), [
-          [toUsualSize, id(30)]
-        ])
-      }
-      // Another prompt says nothing of this one, and nothing is known of one that no run queued.
-      const other = found(30, { promptId: "0a0b0c0d-0000-4000-8000-000000000002" })
-      assert.deepStrictEqual(offers(notLetIn(), sender(25), other), [])
-      assert.deepStrictEqual(offers(notLetIn(), sender(25, picture(), { promptId: undefined }), found(30)), [])
-      assert.deepStrictEqual(offers(notLetIn(), found(30)), [["again", undefined]])
-    })
-  )
-
-  it.effect("saw only a part of what it made when it came late", () =>
-    Effect.sync(() => {
-      const both = picture({
-        "30": node("LoadImage", { image: "~aaaaaaaaaaaa" }),
-        "31": node("PreviewImage", { images: ["30", 0] })
-      })
-      const late = found(30, timed({ "30": 100, "31": 100 }))
-      assert.deepStrictEqual(offers(notLetIn(both), sender(25, both), late), [])
-    })
-  )
-
-  it.effect("gave no more than the one that queued it asked for, or than ComfyUI took of it", () =>
-    Effect.sync(() => {
-      const both = picture(shown("12"))
-      const asked = [sender(25, both, { outputs: ["9"] }), found(30)]
-      assert.deepStrictEqual(offers(notLetIn(both), ...asked), [["again", undefined]])
-      assert.deepStrictEqual(offers(notLetIn(), ...asked), [["again", id(30)]])
-      const unconnected = picture({ "12": node("PreviewImage", {}) })
-      const taken = [sender(25, unconnected, lacking("12", "PreviewImage", "images")), found(30)]
-      assert.deepStrictEqual(offers(notLetIn(unconnected), ...taken), [])
-      assert.deepStrictEqual(offers(notLetIn(), ...taken), [["again", id(30)]])
-      // What it was asked for may not be known, when the ids were hidden with another key. It can be all of it then.
-      const unread = found(30, { ...begun, outputs: ["~bbbbbbbbbbbb"] })
-      assert.deepStrictEqual(offers(notLetIn(), sender(25, picture(), interrupted), unread), [])
-    })
-  )
-
-  it.effect("goes by the last one before it, or else by the first one after it", () =>
-    Effect.sync(() => {
-      const [same, another] = [picture(), seeded(picture(), 3)]
-      assert.deepStrictEqual(
-        Array.map([5, 25, 40], (at) => [isDoneBy(at, same, another), isDoneBy(at, another, same)]),
-        [
-          [true, false],
-          [true, false],
-          [false, true]
-        ]
-      )
-      // One that was told what it is goes by that. The texts of the others can be hidden with another key.
-      const wide = { seed: 2, ...large }
-      const own = run(20, wide, { ...outOfMemory("3"), promptId, key: "another" })
-      assert.deepStrictEqual(offers(own, run(10, {}, { key: "another" }), run(15, wide, { ...lost, promptId })), [
-        [toUsualSize, undefined]
-      ])
-    })
-  )
-
-  it.effect("is settled by an end from after it had last heard of it, or had given up", () =>
-    Effect.sync(() => {
-      const until = (ended: number) => run(5, picture(), { ...interrupted, promptId, ended })
-      const unanswered = sender(10, picture(), { queued: undefined, running: undefined, lastEvent: undefined })
-      // It gave up at 14 seconds, and can have sent the prompt again until then.
-      assert.deepStrictEqual(
-        Array.map([8_000, 9_000, 10_000], (ended) => offers(notLetIn(), { ...unanswered, ended: 4_000 }, until(ended))),
-        [[], [], [["again", undefined]]]
-      )
-      // Of one that broke off without a word nobody knows until when.
-      assert.deepStrictEqual(offers(notLetIn(), { ...unanswered, ...begun }, until(10_000)), [])
     })
   )
 })

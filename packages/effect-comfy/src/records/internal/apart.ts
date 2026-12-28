@@ -2,7 +2,7 @@
 import { Array, Option, Order, Predicate, Record } from "effect"
 import type { Difference, Twin, Unusual } from "../RunHistory.ts"
 import { differencesOf, type Found, isRead, isSameSeed, patchOf, withTheirHelpers } from "./comparing.ts"
-import { type Facts, isGood, type Runs } from "./facts.ts"
+import { type Facts, isCounted, isGood, type Runs } from "./facts.ts"
 import { type Pairs, pairsFor } from "./pairing.ts"
 import { textOf } from "./values.ts"
 
@@ -12,18 +12,13 @@ interface Other {
 }
 
 // The runs of the same workflow that worked. Of texts that were hidden with another key, one can't
-// tell whether they are the same. Several runs of one prompt are the same result, and count once.
+// tell whether they are the same.
 const comparable = ({ byId }: Runs, own: Facts): ReadonlyArray<Other> => {
   const pairsWith = pairsFor(own)
-  const prompts = new Set([own.run.promptId])
   return Array.flatMap(Array.fromIterable(byId.values()), (facts) => {
-    const { key, promptId } = facts.run
-    const isKnown = promptId !== undefined && prompts.has(promptId)
-    if (facts === own || isKnown || !isGood(facts) || key !== own.run.key) {
-      return []
-    }
-    prompts.add(promptId)
-    return Option.toArray(Option.map(pairsWith(facts), (pairs) => ({ facts, pairs })))
+    const isComparable =
+      facts.sender !== own.sender && isCounted(facts) && isGood(facts) && facts.run.key === own.run.key
+    return Option.toArray(Option.map(isComparable ? pairsWith(facts) : Option.none(), (pairs) => ({ facts, pairs })))
   })
 }
 

@@ -803,11 +803,11 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   themselves, and `internal/comparing.ts` says what differs. What an input can do to a run is in one file,
   `internal/inputs.ts`, what a difference can cost in time in another, `internal/costs.ts`, and in memory in
   `internal/memory.ts`, which takes how much of a model is kept from `internal/precision.ts`.
-  `internal/results.ts` tells which runs were to give the same and which gave it, so that nothing is offered to
-  be made twice.
-  `internal/troubles.ts`, `internal/slowness.ts` and `internal/apart.ts` draw the conclusions, and only
-  `RunWords` has words for them. `docs/run-records.md` says what is shown, where the files are, what runs tell
-  about each other and how to change the format.
+  `internal/sent.ts` tells which run queued a prompt and which only found it, since only the first knows what it
+  was for, and `internal/results.ts` which runs were to give the same and which gave it. Both are there so that
+  nothing is offered to be made twice. `internal/troubles.ts`, `internal/slowness.ts` and `internal/apart.ts`
+  draw the conclusions, and only `RunWords` has words for them. `docs/run-records.md` says what is shown, where
+  the files are, what runs tell about each other and how to change the format.
 - `src/ComfyClient.ts`, `src/ComfyHost.ts`: the client's layers (`layer`, `layerFromConnection`,
   `layerReplacing`, `layerRemote`, and `layerRemoteHttp`) and the host. Both `ComfyHost.layer` and remote clients
   accept an optional `serialization` layer (default `RpcSerialization.layerJson` for WebSocket,

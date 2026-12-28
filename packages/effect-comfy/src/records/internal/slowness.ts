@@ -11,7 +11,7 @@ import type { Difference, NodeTime as Told, Reason, Slow } from "../RunHistory.t
 import { modelsOf, type RunId } from "../RunRecord.ts"
 import { differencesOf, type Found, withTheirHelpers } from "./comparing.ts"
 import { canResize, isAbout, mostPerStep, sizing } from "./costs.ts"
-import { type Facts, hasResult, isGood, type Node, type Runs, upstream } from "./facts.ts"
+import { type Facts, hasResult, isCounted, isGood, type Node, type Runs, upstream } from "./facts.ts"
 import { stuffOf } from "./inputs.ts"
 import { type Pairs, pairsFor, twinOf } from "./pairing.ts"
 import type { NodeTime, Timing } from "./timing.ts"
@@ -58,7 +58,8 @@ const comparable = ({ byId }: Runs, own: Facts): ReadonlyArray<Other> => {
   const pairsWith = pairsFor(own)
   return Array.flatMap(Array.fromIterable(byId.values()), (other) => {
     const isComparable =
-      other !== own &&
+      other.sender !== own.sender &&
+      isCounted(other) &&
       isGood(other) &&
       other.models === own.models &&
       other.machine !== undefined &&
@@ -287,10 +288,12 @@ const usedOthers = ({ byId }: Runs, own: Timed, parts: ReadonlyArray<Part>): Run
   const before = Array.findFirst(byId.values(), (other) => {
     // One without a model leaves those of others where they are.
     const isIdle = other.run.workflow !== undefined && modelsOf(other.run).length === 0
-    return isBefore(other.run.id, run.id) && other.machine === machine && other.run.running !== undefined && !isIdle
+    // One that found its prompt finished says nothing of when that ran.
+    const hasRun = other.run.running !== undefined && !(other.isLate && other.run.queued === undefined)
+    return isBefore(other.run.id, run.id) && other.machine === machine && hasRun && !isIdle
   })
   return Option.getOrUndefined(
-    Option.flatMap(before, ({ run: other }) => {
+    Option.flatMap(before, ({ counted, run: other }) => {
       const had = modelsOf(other)
       const isKnown =
         Predicate.isTagged(other.outcome, "Succeeded") &&
@@ -300,7 +303,7 @@ const usedOthers = ({ byId }: Runs, own: Timed, parts: ReadonlyArray<Part>): Run
       const others = Array.filter(parts, ({ time }) =>
         Array.some(filesOf(own, time.node), (file) => !Array.contains(had, file))
       )
-      return isKnown && extraOf(others) * 2 > extraOf(parts) ? Option.some(other.id) : Option.none()
+      return isKnown && extraOf(others) * 2 > extraOf(parts) ? Option.some(counted) : Option.none()
     })
   )
 }

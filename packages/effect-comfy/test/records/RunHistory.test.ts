@@ -686,6 +686,9 @@ layer(Layer.empty)("a run that lost ComfyUI", (it) => {
     Effect.sync(() => {
       // ComfyUI was there when the run started, and may have got the workflow just before it was gone.
       assert.deepStrictEqual(read(broken("ComfyUnreachable")), ["Lost"])
+      // So may one of several behind a host, which didn't say which of them it would be.
+      const host: More = { server: { url: "ws://127.0.0.1:8189", answered: true } }
+      assert.deepStrictEqual(read(broken("ComfyUnreachable", undefined, host)), ["Lost"])
       assert.deepStrictEqual(read(broken("ComfyUnreachable", undefined, { ...unseen, queued: 200 })), ["Lost"])
       assert.deepStrictEqual(read(broken("ComfyUnreachable", undefined, { promptId: "0a1b" })), ["Lost"])
       assert.deepStrictEqual(read(broken("ComfyUnreachable", undefined, { ...unseen, running: 300 })), ["Lost"])
@@ -948,7 +951,7 @@ const twins = (runs: ReadonlyArray<RunRecord.RunRecord>, second: number) =>
 
 /** It only watched the prompt of another. */
 const watched = (second: number, { promptId }: RunRecord.RunRecord) =>
-  run(second, {}, { promptId, workflow: undefined, nodes: {}, cached: [] })
+  run(second, {}, { promptId, workflow: undefined, queued: undefined, nodes: {}, cached: [] })
 
 const advanced = (seed: number) =>
   plainWith({ "3": node("KSamplerAdvanced", { noise_seed: seed, steps: 28, cfg: 6, latent_image: ["5", 0] }) })
@@ -1035,7 +1038,10 @@ layer(Layer.empty)("what is particular about a run", (it) => {
       assert.deepStrictEqual(unusual([first, second, watched(21, second), own], 40), [])
       const runs = [first, second, third, watched(11, first), watched(41, own), own]
       assert.deepStrictEqual(unusual(runs, 40), [[steps, 3, 3]])
-      assert.deepStrictEqual(twins(runs, 40), [[id(11), steps]])
+      assert.deepStrictEqual(twins(runs, 40), [[id(10), steps]])
+      // The run that queued it lost contact, and the one that watched saw it end.
+      const cutOff = run(10, { seed: 7 }, { outcome: { _tag: "Broken", error: "ComfyUnreachable" } })
+      assert.deepStrictEqual(twins([cutOff, watched(11, cutOff), watched(12, cutOff), own], 40), [[id(11), steps]])
     })
   )
 
@@ -1346,12 +1352,14 @@ layer(Layer.empty)("why a run took long", (it) => {
         run(40, { seed: 1 }, enlarged),
         run(40, { seed: 1 }, elsewhere),
         run(40, { seed: 1, model: "oil.safetensors" }, took()),
+        // It broke off at the last node.
+        run(40, { seed: 1 }, { ...took(), ...failed("9", "SaveImage") }),
         // It only watched the prompt of the first, and may have come late.
         run(40, {}, { ...took(), promptId: usually[0]?.promptId, workflow: undefined })
       ]
       assert.deepStrictEqual(
         Array.map(thirds, (third) => slowness(long, [...Array.take(usually, 2), third])),
-        Array.replicate(Option.none(), 4)
+        Array.map(thirds, () => Option.none())
       )
       assert.deepStrictEqual(slowness(long), Option.some([["Busy", "3"]]))
     })
