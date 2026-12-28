@@ -380,6 +380,12 @@ export type FolderType = typeof FolderType.Type
  * tells them apart. Keep it with the rest of the ref: `GetImage` reads the file
  * from there. One ComfyUI sets none, and ignores it.
  *
+ * A ref says where a file is, not which: ComfyUI gives the name to another once
+ * its output folder was emptied, and that of a temp file once it started again.
+ * An open page keeps the picture it has for an address, so one that shows a
+ * host's files (`/images/:filename`) adds the run to it: `?v=${promptId}`,
+ * which the host ignores.
+ *
  * @since 0.0.0
  * @category models
  */

@@ -3,38 +3,46 @@
  * whole pool. Each ComfyUI renames an upload that would hide another file of
  * its own (`photo (1).png`), but does not see the files of the other backends,
  * where a run that loads the upload may be sent, and the upload copied under
- * its name.
+ * its name. A number is free on one backend and taken on the next, so the pool
+ * puts the hash of the bytes into the name instead, which nobody needs to be
+ * asked about.
  */
-import { Array, Effect, Option, Stream, String } from "effect"
+import { Effect, Layer, Option, Predicate, String } from "effect"
+import { Digest } from "effect/crypto"
 import type { ImageRef } from "../../ComfySchema.ts"
 import { splitName, type Uploading } from "../../internal/files.ts"
+import { secureRandom } from "../../internal/random.ts"
 import type { ComfyBackends } from "../ComfyBackends.ts"
 import type { BackendId } from "../PoolSchema.ts"
 import type { PromptDirectory } from "../PromptDirectory.ts"
 import { internalsOf } from "./backendInternals.ts"
-import { copyKey } from "./replicate.ts"
-import type { Scatter } from "./scatter.ts"
+import { copyKey, fileKey, type Scatter } from "./scatter.ts"
 import { canonicalRef } from "./uploads.ts"
 
 /** Sends an upload to one backend. */
 export type SendUpload<U extends Uploading, E> = (uploading: U) => Effect.Effect<ImageRef, E>
 
-// A name before its extension, as Python's `os.path.splitext` cuts it, and
-// the numbers ComfyUI put there.
-const nameParts = /^(\.*[^.].*?)((?: \(\d+\))*)(\.[^.]*)?$/su
+// A name before its extension, as Python's `os.path.splitext` cuts it.
+const nameParts = /^(\.*[^.].*?)(\.[^.]*)?$/su
 
-const numbered = (filename: string, n: number): string =>
+const named = (filename: string, suffix: string): string =>
   Option.match(String.match(filename, nameParts), {
-    onNone: () => `${filename} (${n})`,
-    onSome: ([, stem = "", numbers = "", extension = ""]) => `${stem}${numbers} (${n})${extension}`
+    onNone: () => `${filename}-${suffix}`,
+    onSome: ([, stem = "", extension = ""]) => `${stem}-${suffix}${extension}`
   })
 
-// One name for a file and all that ComfyUI may store it under instead.
-const family = (file: ImageRef): string =>
-  Option.match(String.match(file.filename, nameParts), {
-    onNone: () => `${file.subfolder}\0${file.filename}`,
-    onSome: ([, stem = "", , extension = ""]) => `${file.subfolder}\0${stem}${extension}`
-  })
+// ComfyUI stores a mask as the picture it is of with the mask in it, so equal masks are not one file.
+const suffixOf = (uploading: Uploading): Effect.Effect<string> =>
+  Predicate.hasProperty(uploading, "originalRef")
+    ? Effect.flatMap(secureRandom, (random) => random.uuidV4())
+    : Effect.scoped(
+        Effect.flatMap(Layer.build(Digest.layerWebCrypto), (digest) =>
+          Effect.provide(
+            Digest.Digest.use(({ digestHex }) => digestHex(Digest.sha256, uploading.image)),
+            digest
+          )
+        )
+      ).pipe(Effect.map((hash) => String.slice(hash, 0, 16)))
 
 /** The file an upload asks to be stored as. */
 export const requestedFile = ({
@@ -51,50 +59,11 @@ export const requestedFile = ({
 export const keepsNames = (uploading: Pick<Uploading, "overwrite" | "type">): boolean =>
   uploading.overwrite !== true && (uploading.type ?? "input") === "input"
 
-export const makeUploader = (
-  backends: ComfyBackends["Service"],
-  directory: PromptDirectory,
-  { knownHolders, withGuardedRead }: Scatter
-) => {
+export const makeUploader = (backends: ComfyBackends["Service"], directory: PromptDirectory, { isTaken }: Scatter) => {
   // Sends the upload while no copy of a file of that name is written to `id`:
   // a copy of the file it replaces, landing after it, would replace it back.
   const send = <E>(id: BackendId, file: ImageRef, upload: Effect.Effect<ImageRef, E>): Effect.Effect<ImageRef, E> =>
     Effect.scoped(Effect.andThen(internalsOf(backends).copyGate(copyKey(file, id)), upload))
-
-  // Whether `file` on `holder` is these bytes, read up to the first that
-  // differ. No, when it cannot be read.
-  const isSame = (holder: BackendId, file: ImageRef, bytes: Uint8Array): Effect.Effect<boolean> =>
-    withGuardedRead(holder, (handle) =>
-      handle.procedures.GetImageStream(file).pipe(
-        Stream.mapAccum(
-          () => 0,
-          (start, chunk) => {
-            const end = start + chunk.length
-            const same = end <= bytes.length && chunk.every((byte, index) => byte === bytes[start + index])
-            return [end, [{ end, same }]] as const
-          }
-        ),
-        Stream.takeUntil(({ same }) => !same),
-        Stream.runLast
-      )
-    ).pipe(
-      Effect.map((last) =>
-        Option.match(last, {
-          onNone: () => bytes.length === 0,
-          onSome: ({ end, same }) => same && end === bytes.length
-        })
-      ),
-      Effect.orElseSucceed(() => false)
-    )
-
-  // The first free name after `file`'s, from ` (n)` on.
-  const freeName = Effect.fnUntraced(function* (file: ImageRef, from: number) {
-    let n = from
-    while (Array.isReadonlyArrayNonEmpty(yield* knownHolders({ ...file, filename: numbered(file.filename, n) }))) {
-      n += 1
-    }
-    return n
-  })
 
   const storeApart = Effect.fnUntraced(function* <U extends Uploading, E>(
     id: BackendId,
@@ -102,32 +71,27 @@ export const makeUploader = (
     upload: SendUpload<U, E>
   ): Effect.fn.Return<ImageRef, E> {
     const file = requestedFile(uploading)
-    const known = yield* directory.getArtifact(file)
-    const holders = yield* knownHolders(file)
-    const elsewhere = Array.isReadonlyArrayNonEmpty(holders) && !Array.contains(holders, id)
-    const same = elsewhere && (yield* isSame(holders[0], file, uploading.image))
-    let n = elsewhere && !same ? yield* freeName(file, 1) : 0
-    while (true) {
-      const filename = n === 0 ? file.filename : numbered(file.filename, n)
-      const uploaded = yield* send(id, { ...file, filename }, upload({ ...uploading, filename }))
-      if (same && Option.isSome(known) && uploaded.filename === file.filename) {
-        yield* directory.recordCopy(file, known.value.version, id)
-        return uploaded
-      }
-      const others = yield* knownHolders(uploaded)
-      if (Array.isReadonlyArrayEmpty(others) || Array.contains(others, id)) {
-        yield* directory.recordArtifact(uploaded, id)
-        return uploaded
-      }
-      n = yield* freeName(file, n + 1)
-    }
+    const store = (filename: string) => send(id, { ...file, filename }, upload({ ...uploading, filename }))
+    const apart = Effect.flatMap(suffixOf(uploading), (suffix) => store(named(file.filename, suffix)))
+    // A pool of one has the name that ComfyUI gives.
+    const isAlone = (yield* backends.ids).length < 2
+    const isApart = !isAlone && (yield* isTaken(file, uploading.image))
+    const first = yield* isApart ? apart : store(file.filename)
+    // ComfyUI numbered it after a file of its own that it was not asked about, and the number may be taken elsewhere.
+    const uploaded = isAlone || isApart || first.filename === file.filename ? first : yield* apart
+    const known = yield* directory.getArtifact(uploaded)
+    // What is on record under the name has the same bytes.
+    yield* Option.isSome(known)
+      ? directory.recordCopy(uploaded, known.value.version, id)
+      : directory.recordArtifact(uploaded, id)
+    return uploaded
   })
 
   /**
    * Stores an upload on `id` and records it. Without `overwrite`, it gets a
-   * name that no other file has on any backend the pool knows of, numbered as
-   * ComfyUI numbers one: the bytes the pool has under the name already keep it.
-   * One upload of a name is stored at a time.
+   * name that no other file has on any backend the pool knows of: its own, or
+   * one made from its bytes when that is another file's. One upload of a name
+   * is stored at a time.
    */
   return <U extends Uploading, E>(id: BackendId, asked: U, upload: SendUpload<U, E>): Effect.Effect<ImageRef, E> => {
     const uploading = splitName(asked)
@@ -136,7 +100,7 @@ export const makeUploader = (
       ? storeApart(id, uploading, upload)
       : Effect.tap(send(id, file, upload(uploading)), (uploaded) => directory.recordArtifact(uploaded, id))
     return file.type === "input"
-      ? Effect.scoped(Effect.andThen(internalsOf(backends).copyGate(`names\0${family(file)}`), stored))
+      ? Effect.scoped(Effect.andThen(internalsOf(backends).copyGate(`names\0${fileKey(file)}`), stored))
       : stored
   }
 }

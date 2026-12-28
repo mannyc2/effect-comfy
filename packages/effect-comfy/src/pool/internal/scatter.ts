@@ -2,7 +2,7 @@
  * Calls to the backends of a pool: to one, through its circuit, and to several
  * at once, for `MultiHost`, `ClusterRpcs` and the pooled procedures.
  */
-import { Array, Effect, Match, Option, Order, Ref, Result, Schema, Stream } from "effect"
+import { Array, Duration, Effect, Match, Option, Order, Ref, Result, Schema, Sink, Stream } from "effect"
 import type { CircuitBreaker } from "effect/persistence"
 import {
   AssetBlobNotFound,
@@ -22,9 +22,13 @@ import type { BackendId } from "../PoolSchema.ts"
 import type { PromptDirectory } from "../PromptDirectory.ts"
 import { executeWithCircuit, isCircuitBreakerError, openStream, withoutCircuitError } from "./circuit.ts"
 import { internalsOf } from "./backendInternals.ts"
+import { isOutOfUse } from "./eligibility.ts"
 
 /** Maximum number of backends probed or fanned out to concurrently. */
 export const SCATTER_CONCURRENCY = 8
+
+/** How long a run, an upload or a mask waits for a backend to say whether it has a file. */
+const PATIENCE = Duration.seconds(5)
 
 const isUnknownBackend = Schema.is(UnknownBackend)
 const isComfyRequestError = Schema.is(ComfyRequestError)
@@ -180,9 +184,51 @@ const answerOf = <A, E>(
     )
   )
 
+/** The backends that have a file of one name. */
+export interface Holders {
+  readonly holders: Array.NonEmptyReadonlyArray<BackendId>
+  /** Whether it is one file, which any of them can give. Outputs of one name never are: each backend made its own. */
+  readonly isOne: boolean
+}
+
+/** One name for a file, however its ref was made. */
+export const fileKey = ({ filename, subfolder, type }: ImageRef): string => `${type}\0${subfolder}\0${filename}`
+
+/**
+ * One file on one backend, as `BackendInternals.copyGate` keys what writes it
+ * there: a copy, or an upload through the pool.
+ */
+export const copyKey = (file: ImageRef, to: BackendId): string => `${fileKey(file)}\0${to}`
+
 // Whether any backend with a file at `ref` has the file meant: an upload that
 // names no backend, which the pool copies under its name.
 const isOnAnyHolder = (ref: ImageRef): boolean => ref.type === "input" && ref.backend === undefined
+
+// What a backend answers to a question. One that has not answered it after `unreachableAfter`, or `patience` when that is
+// sooner, such as a ComfyUI that is frozen while its machine still takes connections, counts as unreachable.
+const waitFor = <A, E>(
+  { connection }: BackendHandle,
+  asked: Effect.Effect<A, E>,
+  patience = connection.unreachableAfter
+): Effect.Effect<A, E | ComfyRequestError> =>
+  Effect.timeoutOrElse(asked, {
+    duration: Duration.min(patience, connection.unreachableAfter),
+    orElse: () => Effect.fail(ComfyHttp.unreachable())
+  })
+
+// The file at `ref` on a backend, which may take as long for each piece as `waitFor` gives it for an answer.
+const streamFile = (
+  { connection, procedures }: BackendHandle,
+  ref: ImageRequest,
+  patience = connection.unreachableAfter
+) =>
+  Stream.timeoutOrElse(procedures.GetImageStream(ref), {
+    duration: Duration.min(patience, connection.unreachableAfter),
+    orElse: () => Stream.fail(ComfyHttp.unreachable())
+  })
+
+/** The whole file at `ref` on a backend. Fails when it stops coming, so that another that has it can be asked. */
+export const readFile = (handle: BackendHandle, ref: ImageRequest) => Stream.mkUint8Array(streamFile(handle, ref))
 
 /** The calls to the backends of one pool, which its clients share. */
 export type Scatter = ReturnType<typeof makeScatter>
@@ -254,17 +300,17 @@ export const makeScatter = (
     )
 
   /**
-   * Puts a question that a call asks several backends to one of them. One that
-   * has not answered it after `unreachableAfter`, such as a ComfyUI that is
-   * frozen while its machine still takes connections, counts as unreachable, so
-   * that it does not hold up what the others say.
+   * Puts a question that a call asks several backends to one of them, which
+   * then holds up what the others say for `unreachableAfter` at most.
    */
   const askBackend = <A, E>(id: BackendId, ask: (handle: BackendHandle) => Effect.Effect<A, E>) =>
-    probe(id, (handle) =>
-      Effect.timeoutOrElse(ask(handle), {
-        duration: handle.connection.unreachableAfter,
-        orElse: () => Effect.fail(ComfyHttp.unreachable())
-      })
+    probe(id, (handle) => waitFor(handle, ask(handle)))
+
+  // The same for `PATIENCE` at most, and past its circuit: one that is busy then is not out of order.
+  const askBriefly: typeof askBackend = (id, ask) =>
+    answerOf(
+      id,
+      withBackend(id, (handle) => waitFor(handle, ask(handle), PATIENCE))
     )
 
   /**
@@ -381,18 +427,153 @@ export const makeScatter = (
   const knownHolders = (file: ImageRef): Effect.Effect<ReadonlyArray<BackendId>> =>
     Effect.flatMap(directory.locateArtifact(file), (ids) => Effect.filter(ids, (id) => backends.has(id)))
 
-  // The backends that have a file at `ref`: each is asked for its first bytes.
-  // One that cannot answer may have one too; it is left out when another does, so
-  // that a backend out of use does not take every file with it, and nothing is
-  // recorded then, so that the next read asks it again.
-  const askWhoHolds = Effect.fnUntraced(function* (ref: ImageRef) {
-    const { answers, errors } = yield* askAll((handle) => Stream.runHead(handle.procedures.GetImageStream(ref)))
+  const versionOf = (file: ImageRef) =>
+    Effect.map(directory.getArtifact(file), (found) => Option.getOrUndefined(found)?.version)
+
+  // Records that `holders` all have the one file at `file`, unless it was uploaded anew since its version was `before`.
+  const recordHolders = (file: ImageRef, [first, ...others]: Holders["holders"], before: number | undefined) =>
+    Effect.tx(
+      Effect.gen(function* () {
+        if (before !== (yield* versionOf(file))) {
+          return
+        }
+        yield* directory.recordArtifact(file, first)
+        const version = yield* versionOf(file)
+        if (version !== undefined) {
+          yield* Effect.forEach(others, (id) => directory.recordCopy(file, version, id), { discard: true })
+        }
+      })
+    )
+
+  // Who has `file` by the record. An upload is one file, which its holders share; each backend made its own output.
+  const recorded = (file: ImageRef) =>
+    Effect.map(knownHolders(file), (holders) =>
+      Array.isReadonlyArrayNonEmpty(holders)
+        ? Option.some<Holders>({ holders, isOne: file.type === "input" || holders.length === 1 })
+        : Option.none()
+    )
+
+  // Whether `file` on `id` is `bytes`, read up to the first that differ.
+  const isSame = (id: BackendId, file: ImageRef, bytes: Uint8Array) =>
+    withBackend(id, (handle) =>
+      Stream.run(
+        streamFile(handle, file, PATIENCE),
+        Sink.reduceWhile(
+          () => 0,
+          (end) => end >= 0,
+          (start, chunk) => (chunk.every((byte, index) => byte === bytes[start + index]) ? start + chunk.length : -1)
+        )
+      )
+    ).pipe(Effect.map((end) => end === bytes.length))
+
+  // Whether `file` is the same on all of `holders`. No, when one can't be read.
+  const isOneFile = Effect.fnUntraced(
+    function* (file: ImageRef, [first, ...others]: Holders["holders"]) {
+      if (Array.isReadonlyArrayEmpty(others)) {
+        return true
+      }
+      const bytes = yield* withBackend(first, (handle) => Stream.mkUint8Array(streamFile(handle, file, PATIENCE)))
+      const same = yield* Effect.filter(others, (id) => isSame(id, file, bytes), { concurrency: SCATTER_CONCURRENCY })
+      return same.length === others.length
+    },
+    Effect.orElseSucceed(() => false)
+  )
+
+  /**
+   * Asks who has a file at `file`, by its first bytes, and records those that
+   * say so: those on record, one of which has lost it, or else `ids`. Fails as
+   * `failWith` does when none has one.
+   *
+   * One that is not asked, or does not answer `ask`, may have a file of its own
+   * under that name. It is left out then, so that a backend that is
+   * down does not take every file with it, and nothing is recorded, so that the
+   * next call asks again. Nor are files that differ. Calls that ask at once
+   * compare them one after another, and once one has recorded who has the file,
+   * the others go by that.
+   */
+  const askWhoHolds = Effect.fnUntraced(function* (
+    file: ImageRef,
+    ids: ReadonlyArray<BackendId>,
+    ask: typeof askBackend = askBriefly
+  ) {
+    const before = yield* versionOf(file)
+    const known = yield* knownHolders(file)
+    const isKnown = Array.isReadonlyArrayNonEmpty(known)
+    const [answers, errors] = yield* scatter(isKnown ? known : ids, (id) =>
+      ask(id, ({ procedures }) => Stream.runHead(procedures.GetImageStream(file)))
+    )
     const holders = Array.map(answers, ({ backendId }) => backendId)
-    if (Array.every(errors, (error) => !isCircuitBreakerError(error) && ComfyHttp.isNotFound(error))) {
-      yield* Effect.forEach(holders, (id) => directory.recordArtifact(ref, id), { discard: true })
+    if (!Array.isReadonlyArrayNonEmpty(holders)) {
+      return yield* failWith(errors)
     }
-    return holders
+    yield* Effect.asVoid(internalsOf(backends).copyGate(`holders\0${fileKey(file)}`))
+    const now = yield* recorded(file)
+    if (Option.isSome(now) && before !== (yield* versionOf(file))) {
+      return now.value
+    }
+    const isOne = file.type === "input" ? yield* isOneFile(file, holders) : holders.length === 1
+    const areAll =
+      isKnown ||
+      (ids.length === (yield* backends.ids).length &&
+        Array.every(errors, (error) => isComfyRequestError(error) && ComfyHttp.isNotFound(error)))
+    if (isOne && areAll) {
+      yield* recordHolders(file, holders, before)
+    }
+    return { holders, isOne }
+  }, Effect.scoped)
+
+  /**
+   * The backends that have a file at `file`: those on record, which are not
+   * asked, or else those of `ids` that say so (`askWhoHolds`). A read of an
+   * output has nothing better to do than to wait for them, so it asks with
+   * `askBackend`.
+   */
+  const holdersOf = (
+    file: ImageRef,
+    ids: ReadonlyArray<BackendId>,
+    ask?: typeof askBackend
+  ): Effect.Effect<Holders, ComfyRequestError | NoAvailableBackend> =>
+    Effect.flatMap(recorded(file), (known) =>
+      Option.isSome(known) ? Effect.succeed(known.value) : askWhoHolds(file, ids, ask)
+    )
+
+  /**
+   * Whom a write asks for a file it has no record of: the backends in use, so
+   * that one that is down holds up no upload and no run. Nobody when that is
+   * one, which has no other to get a file from.
+   */
+  const idsInUse = Effect.map(backends.snapshots, (all) => {
+    const inUse = Array.filter(all, (each) => !isOutOfUse(each))
+    return inUse.length > 1 ? Array.map(inUse, ({ id }) => id) : []
   })
+
+  /** Whether the name of an upload is another file's, or may be: one that can't be read to compare. */
+  const isTaken = Effect.fnUntraced(function* (file: ImageRef, bytes: Uint8Array) {
+    const held = yield* Effect.option(holdersOf(file, yield* idsInUse))
+    if (Option.isNone(held) || !held.value.isOne) {
+      return Option.isSome(held)
+    }
+    // The first that has it speaks for all. One on record may have lost it since.
+    const [compared, errors] = yield* scatter(held.value.holders, (id) => answerOf(id, isSame(id, file, bytes)), {
+      concurrency: 1,
+      enough: () => true
+    })
+    return Array.isReadonlyArrayNonEmpty(compared)
+      ? !compared[0].value
+      : !Array.every(errors, (error) => ComfyHttp.isNotFound(error))
+  })
+
+  /**
+   * Who can give an upload to `id`, whose ComfyUI refused a prompt for lacking
+   * it, so that what is on record is wrong. Fails when none has it, or when
+   * they have several of that name. `id` is one of them when another run that
+   * was refused too has had the file copied there by now.
+   */
+  const heldAnew = Effect.fnUntraced(function* (id: BackendId, file: ImageRef) {
+    yield* Effect.asVoid(internalsOf(backends).copyGate(copyKey(file, id)))
+    const { holders } = yield* Effect.filterOrFail(askWhoHolds(file, yield* idsInUse), ({ isOne }) => isOne)
+    return { file, holders }
+  }, Effect.scoped)
 
   /**
    * The backend whose output or temp file `ref` is, under `storage: "local"`:
@@ -416,23 +597,21 @@ export const makeScatter = (
       return ids[0]
     }
     const file: ImageRef = { filename, subfolder, type }
-    const known = yield* knownHolders(file)
-    const holders = Array.isReadonlyArrayNonEmpty(known) ? known : yield* askWhoHolds(file)
-    return holders.length === 1
-      ? holders[0]
-      : yield* new BackendRequired({ procedure, availableBackends: holders, file })
+    const { holders, isOne } = yield* holdersOf(file, ids, (id, ask) => askBackend(id, ask))
+    return isOne ? holders[0] : yield* new BackendRequired({ procedure, availableBackends: holders, file })
   })
 
   // Finds a backend that holds an upload, under `storage: "local"`, with `ask`
   // reading it from one: those the directory knows of first, in order, then the
-  // others at once, up to the first that has it, which is recorded. Fails with
-  // the 404 of `/view` when no backend has it.
+  // others at once, up to the first that has it. That one is not recorded as a
+  // holder: the others were not waited for, and may have another file of that
+  // name, which a run would then replace with this one. Fails with the 404 of
+  // `/view` when no backend has it.
   const findHolder = Effect.fnUntraced(function* <A, E>(
     { filename, subfolder, type }: ImageRequest,
     ask: (id: BackendId) => Effect.Effect<Option.Option<Found<A>>, E | CircuitBreaker.CircuitBreakerError>
   ): Effect.fn.Return<Found<A>, E | NoAvailableBackend> {
-    const file: ImageRef = { filename, subfolder, type }
-    const known = yield* knownHolders(file)
+    const known = yield* knownHolders({ filename, subfolder, type })
     const [atKnown, knownErrors] = yield* scatter(known, ask, { concurrency: 1, enough: () => true })
     if (Array.isReadonlyArrayNonEmpty(atKnown)) {
       return atKnown[0]
@@ -440,16 +619,8 @@ export const makeScatter = (
     const [elsewhere, errors] = yield* scatter(Array.difference(yield* backends.ids, known), ask, {
       enough: () => true
     })
-    if (Array.isReadonlyArrayNonEmpty(elsewhere)) {
-      yield* directory.recordArtifact(file, elsewhere[0].backendId)
-      return elsewhere[0]
-    }
-    return yield* failWith([...knownErrors, ...errors])
+    return Array.isReadonlyArrayNonEmpty(elsewhere) ? elsewhere[0] : yield* failWith([...knownErrors, ...errors])
   })
-
-  /** Downloads the upload `ref` from a backend that holds it (`findHolder`). */
-  const findImage = (ref: ImageRequest) =>
-    findHolder(ref, (id) => probe(id, (handle) => handle.procedures.GetImage(ref)))
 
   // Streams the upload `ref` from a backend that holds it (`findHolder`). Each
   // backend asked is pulled up to its first chunk (`openStream`), so one without
@@ -461,8 +632,7 @@ export const makeScatter = (
       Effect.gen(function* () {
         const scope = yield* Effect.scope
         const claimed = yield* Ref.make(false)
-        const read = (id: BackendId) =>
-          Stream.unwrap(Effect.map(backends.get(id), (handle) => handle.procedures.GetImageStream(ref)))
+        const read = (id: BackendId) => Stream.unwrap(Effect.map(backends.get(id), (handle) => streamFile(handle, ref)))
         // Once a stream is open, nothing interrupts the probe before it is
         // claimed or closed, so no request is left open with no one to read it.
         const openAndClaim = (id: BackendId) =>
@@ -491,11 +661,14 @@ export const makeScatter = (
 
   /**
    * Downloads `ref` in `storage: "local"` mode: an upload from whichever backend
-   * holds it (`findImage`), an output from the one that made it (`findMaker`).
+   * holds it (`findHolder`), an output from the one that made it (`findMaker`).
    */
   const locateImage = (ref: ImageRequest) =>
     isOnAnyHolder(ref)
-      ? Effect.flatMap(findImage(ref), (found) => answerFrom(found))
+      ? Effect.flatMap(
+          findHolder(ref, (id) => probe(id, (handle) => readFile(handle, ref))),
+          (found) => answerFrom(found)
+        )
       : Effect.flatMap(findMaker("GetImage", ref), (id) =>
           withGuardedBackend(id, (handle) => handle.procedures.GetImage(ref))
         )
@@ -516,10 +689,13 @@ export const makeScatter = (
     findAsset,
     findFirst,
     findHashHolders,
-    findImage,
     findMaker,
     guardedStreamOf,
     hasAssetHash,
+    heldAnew,
+    holdersOf,
+    idsInUse,
+    isTaken,
     knownHolders,
     leaseForCall,
     locateImage,

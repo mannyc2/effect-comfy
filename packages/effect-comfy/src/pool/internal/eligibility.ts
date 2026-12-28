@@ -44,12 +44,13 @@ export const effectiveLoad = (snapshot: BackendSnapshot): number => loadOf(snaps
  */
 export const isWithoutGpu = (snapshot: BackendSnapshot): boolean => snapshot.vramTotal === 0
 
-const isExcludedHealth = (snapshot: BackendSnapshot): boolean =>
+/** True when no call is sent to a backend: it is unhealthy, or its circuit is open. */
+export const isOutOfUse = (snapshot: BackendSnapshot): boolean =>
   BackendHealth.guards.Unhealthy(snapshot.health) || snapshot.circuit === "Open"
 
 /** True when a backend is eligible to receive pooled work (not draining, unhealthy, or circuit-open). */
 export const isReadyBackend = (snapshot: BackendSnapshot): boolean =>
-  !BackendHealth.guards.Draining(snapshot.health) && !isExcludedHealth(snapshot)
+  !BackendHealth.guards.Draining(snapshot.health) && !isOutOfUse(snapshot)
 
 const hasCapacity = (snapshot: BackendSnapshot): boolean =>
   snapshot.maxQueueDepth === undefined || loadOf(snapshot) < snapshot.maxQueueDepth
@@ -75,7 +76,7 @@ export const eligibleAmong = (
       NoBackendReason.cases.AllDraining.make({})
     )
     const healthy = yield* some(
-      Array.filter(staying, (each) => !isExcludedHealth(each)),
+      Array.filter(staying, (each) => !isOutOfUse(each)),
       NoBackendReason.cases.AllUnhealthy.make({})
     )
     const tagged = yield* some(

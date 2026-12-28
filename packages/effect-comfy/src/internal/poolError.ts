@@ -107,7 +107,10 @@ export class NoAvailableBackend extends Schema.TaggedError<NoAvailableBackend, {
  * With `file`, a read or a run names an output that each of `availableBackends`
  * made one of, under `storage: "local"`, and nothing says whose is meant. A
  * run's outputs name their `backend`: read the file with it, or send a run that
- * loads the file to that backend (`PoolRouting.withBackend`).
+ * loads the file to that backend (`PoolRouting.withBackend`). An input file is
+ * named so when the pool has no record of it and the backends have different
+ * ones, or can't give it to compare: upload it again, which gives it a name of
+ * its own.
  *
  * @since 0.0.3
  * @category errors
@@ -125,7 +128,11 @@ export class BackendRequired extends Schema.TaggedError<BackendRequired, { reado
    */
   override get message(): string {
     if (this.file !== undefined) {
-      return `${this.procedure} names ${filePath(this.file)}, and several ComfyUI servers made a file of that name (${Array.join(this.availableBackends, ", ")}). Say whose: give the file the backend its run named, or send x-comfy-backend`
+      const hint =
+        this.file.type === "input"
+          ? "Upload yours again and load it by the name in the answer"
+          : "Give the file the backend its run named"
+      return `${this.procedure} names ${filePath(this.file)}, and several ComfyUI servers have a file of that name, which may differ (${Array.join(this.availableBackends, ", ")}). ${hint}, or say whose with x-comfy-backend`
     }
     const choices = Array.isReadonlyArrayNonEmpty(this.availableBackends)
       ? ` (available: ${Array.join(this.availableBackends, ", ")})`

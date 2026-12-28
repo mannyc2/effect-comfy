@@ -295,17 +295,12 @@ layer(Platform)("An upload that a pool reads", (test) => {
   const giveClip = ({ on }: Pool, id: PoolSchema.BackendId) =>
     on(id, ({ UploadImage }) => UploadImage({ image: video, filename: clip.filename }))
 
-  test.effect.each(Record.keys(reads))("%s gives whole, from where it was found the last time", (call) =>
+  test.effect.each(Record.keys(reads))("%s gives whole, from whichever backend has it", (call) =>
     Effect.gen(function* () {
       const opened = yield* openPool([{}, {}])
       yield* giveClip(opened, gpu1)
-      const { count, network } = counting("/api/view")
-      yield* opened.reach(gpu0, network)
       const read = reads[call](opened.pool, clip)
       assert.isTrue(Bytes.Equivalence(yield* read, video))
-      const asked = yield* count
-      assert.isTrue(Bytes.Equivalence(yield* read, video))
-      assert.strictEqual(yield* count, asked)
 
       // Another that has it takes over, though the pool did not know.
       yield* giveClip(opened, gpu0)

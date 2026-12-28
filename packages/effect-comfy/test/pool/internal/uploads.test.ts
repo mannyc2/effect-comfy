@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Array, Option, String } from "effect"
 import { AssetId, type ImageRef } from "../../../src/ComfySchema.ts"
-import { canonicalRef, filesNamedBy, fileRefOf } from "../../../src/pool/internal/uploads.ts"
+import { canonicalRef, filesNamedBy, fileRefOf, isAskedFor } from "../../../src/pool/internal/uploads.ts"
 
 describe("fileRefOf", () => {
   it("reads a name as ComfyUI reads an input's file name", () => {
@@ -56,6 +56,27 @@ describe("canonicalRef", () => {
       }),
       { filename: "cat.png", subfolder: "pets", type: "output" }
     )
+  })
+})
+
+describe("isAskedFor", () => {
+  it("is true of a picture, a video, a sound and a 3D model, and not of a prompt or a checkpoint", () => {
+    const loaded = [
+      "cat.png",
+      "CAT.FLAC",
+      "cat.wav",
+      "cat.mkv",
+      "cat.avi",
+      "cat.glb",
+      "cat.fbx",
+      "cat.ply",
+      "cat.latent"
+    ]
+    const others = ["euler", "a cat, 4.5 stars", "v1.5.safetensors", "avi", "cat.avi.txt"]
+    const asked = Array.filter([...loaded, ...others], (filename) =>
+      isAskedFor({ filename, subfolder: "", type: "input" })
+    )
+    assert.deepStrictEqual(asked, loaded)
   })
 })
 

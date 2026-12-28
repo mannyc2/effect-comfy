@@ -23,6 +23,7 @@
  */
 import {
   Array,
+  Cache,
   Context,
   DateTime,
   Duration,
@@ -83,6 +84,7 @@ import {
   byRankLoadAndRotated,
   decodeBackendId,
   finalizeRecord,
+  type HealthRules,
   healthTransition,
   makeInitialRecord,
   type RankedSnapshot,
@@ -157,7 +159,8 @@ export interface PoolOptions<E = never, R = never> {
    */
   readonly healthCheckInterval?: Duration.Input | false | undefined
   /**
-   * Timeout for each health probe request (`GET /api/queue` + `GET /api/system_stats`).
+   * Timeout for each health probe request (`GET /api/queue` + `GET /api/system_stats`),
+   * and for the one read of each queue that the first prompt with an id waits for.
    * Must be a positive finite duration. Default: `"5 seconds"`.
    */
   readonly healthCheckTimeout?: Duration.Input | undefined
@@ -378,7 +381,8 @@ export class DynamicComfyBackends extends Context.Service<
     /**
      * Registers a new backend (or replaces an existing one) and starts its
      * health monitor. With `draining: true` (since 0.0.4) it takes no pooled
-     * work until `undrain`. Gives the registration (since 0.0.4).
+     * work until `undrain`. Gives the registration (since 0.0.4). A machine
+     * without the disk of the one before it wants a new `id` (`PoolLifecycle.join`).
      */
     readonly register: (id: BackendId, spec: BackendSpec, options?: RegisterOptions) => Effect.Effect<Registration>
     /**
@@ -416,20 +420,27 @@ const recoveredToHealthy = (transition: Option.Option<readonly [BackendHealth, B
   BackendHealth.guards.Healthy(transition.value[1]) &&
   (BackendHealth.guards.Degraded(transition.value[0]) || BackendHealth.guards.Unhealthy(transition.value[0]))
 
+// Runs `read` once for each server, for all that wait for it.
+const oncePerServer = (read: (id: BackendId) => Effect.Effect<void>) =>
+  Cache.make({
+    capacity: Number.POSITIVE_INFINITY,
+    lookup: ({ id }: { readonly id: BackendId; readonly server: Option.Option<number> }) => read(id)
+  })
+
 const buildPool = Effect.fnUntraced(function* <R>(
   initial: ReadonlyArray<readonly [BackendId, BackendRecord]>,
   makeLayerMap: (
     bindCallbacks: (id: BackendId, eagerConnect: boolean) => Effect.Effect<BackendCallbacks>
   ) => Effect.Effect<LayerMap.LayerMap<BackendId, BackendEntry, UnknownBackend>, never, Scope.Scope | R>,
-  { breaker, monitorConfig, previewStore, promptDirectory, unhealthyThreshold }: PoolSetup,
+  { breaker, healthRules, monitorConfig, previewStore, promptDirectory }: PoolSetup,
   reactivity: Reactivity.Reactivity
 ) {
   const stateRef = yield* TxSubscriptionRef.make(HashMap.fromIterable(initial))
-  const directory = yield* poolDirectory(promptDirectory, (id) =>
+  const serverOf = (id: BackendId) =>
     Effect.map(TxSubscriptionRef.get(stateRef), (records) =>
       Option.map(HashMap.get(records, id), ({ server }) => server)
     )
-  )
+  const directory = yield* poolDirectory(promptDirectory, (id) => serverOf(id))
   const generationsRef = yield* TxRef.make(HashMap.empty<BackendId, number>())
   // Pool-wide monotonic floor per BackendId (never cleared on removal) so a
   // reset or re-registered backend never collides with old breaker keys.
@@ -535,7 +546,7 @@ const buildPool = Effect.fnUntraced(function* <R>(
           if (nextRaw === prev) {
             return Option.none<readonly [BackendHealth, BackendHealth]>()
           }
-          const nextRecord = finalizeRecord(nextRaw, unhealthyThreshold)
+          const nextRecord = finalizeRecord(nextRaw, healthRules)
           yield* TxSubscriptionRef.set(stateRef, HashMap.set(map, id, nextRecord))
           if (onCommitTx !== undefined) {
             yield* onCommitTx(prev, nextRecord)
@@ -564,7 +575,7 @@ const buildPool = Effect.fnUntraced(function* <R>(
           if (nextRaw === prev) {
             return Option.none<readonly [BackendHealth, BackendHealth]>()
           }
-          const nextRecord = finalizeRecord(nextRaw, unhealthyThreshold)
+          const nextRecord = finalizeRecord(nextRaw, healthRules)
           yield* TxSubscriptionRef.set(stateRef, HashMap.set(map, id, nextRecord))
           return healthTransition(prev.snapshot.health, nextRecord.snapshot.health)
         })
@@ -841,6 +852,47 @@ const buildPool = Effect.fnUntraced(function* <R>(
       })
     )
 
+  // A pool that starts anew learns here which backend has a prompt sent before. A record says so for a while after
+  // the prompt has left the queue, so one that ages is written again, though not each time: the directory may keep
+  // its records on disk.
+  const notePrompts = (id: BackendId, promptIds: ReadonlyArray<ComfySchema.PromptId>, observedAt: DateTime.Utc) =>
+    Effect.forEach(
+      promptIds,
+      Effect.fnUntraced(function* (promptId) {
+        const known = Option.exists(
+          yield* directory.get(promptId),
+          ({ backendId, recordedAt, uncertain }) =>
+            backendId === id && !uncertain && Duration.isLessThan(DateTime.distance(recordedAt, observedAt), recordAge)
+        )
+        if (!known) {
+          yield* directory.set(promptId, { backendId: id, uncertain: false, recordedAt: observedAt })
+        }
+      }),
+      { discard: true }
+    ).pipe(
+      // A directory of the program's own may break or hang. The checks go on.
+      Effect.timeout(monitorConfig.healthCheckTimeout),
+      Effect.ignoreCause({ log: true, message: "Could not note which prompts a backend has" })
+    )
+
+  // Reads the queue of each server once, for all the calls that wait for it. It is no health check: a pool without
+  // those would never make up for one that failed. A server that doesn't answer isn't asked again.
+  const queueReads = yield* oncePerServer((id) =>
+    Effect.scoped(Effect.flatMap(get(id), ({ procedures }) => procedures.GetQueue(undefined))).pipe(
+      Effect.timeout(monitorConfig.healthCheckTimeout),
+      Effect.zip(DateTime.now),
+      Effect.flatMap(([{ pending, running }, now]) =>
+        notePrompts(
+          id,
+          Array.map([...running, ...pending], ({ promptId }) => promptId),
+          now
+        )
+      ),
+      Effect.ignore,
+      Effect.withTracerEnabled(false)
+    )
+  )
+
   const monitorHost: MonitorHost = {
     get,
     breaker,
@@ -851,29 +903,7 @@ const buildPool = Effect.fnUntraced(function* <R>(
       if (Option.isNone(record) || record.value.circuitEpoch !== expectedEpoch) {
         return
       }
-      // A pool that starts anew learns here which backend has a prompt sent before. A record says so
-      // for a while after the prompt has left the queue, so one that ages is written again, though not
-      // on each check: the directory may keep its records on disk.
-      yield* Effect.forEach(
-        result.promptIds,
-        Effect.fnUntraced(function* (promptId) {
-          const known = Option.exists(
-            yield* directory.get(promptId),
-            ({ backendId, recordedAt, uncertain }) =>
-              backendId === id &&
-              !uncertain &&
-              Duration.isLessThan(DateTime.distance(recordedAt, result.observedAt), recordAge)
-          )
-          if (!known) {
-            yield* directory.set(promptId, { backendId: id, uncertain: false, recordedAt: result.observedAt })
-          }
-        }),
-        { discard: true }
-      ).pipe(
-        // A directory of the program's own may break or hang. The checks go on.
-        Effect.timeout(monitorConfig.healthCheckTimeout),
-        Effect.ignoreCause({ log: true, message: "Could not note which prompts a backend has" })
-      )
+      yield* notePrompts(id, result.promptIds, result.observedAt)
       // A WebSocket that gave up leaves the backend unhealthy, so no call would
       // open it again though ComfyUI answers.
       if (record.value.gaveUp) {
@@ -935,6 +965,7 @@ const buildPool = Effect.fnUntraced(function* <R>(
       breaker,
       circuitKeyFor,
       directory,
+      queueRead: (id) => Effect.flatMap(serverOf(id), (server) => Cache.get(queueReads, { id, server })),
       queueGate: yield* makeGate<ComfySchema.PromptId>(),
       copyGate: yield* makeGate<string>()
     }
@@ -951,7 +982,7 @@ const buildPool = Effect.fnUntraced(function* <R>(
     probeFibers,
     layerMap,
     monitorHost,
-    unhealthyThreshold
+    healthRules
   }
 })
 
@@ -959,7 +990,7 @@ const buildPool = Effect.fnUntraced(function* <R>(
 interface PoolSetup {
   readonly previewStore: Previews.PreviewStore["Service"]
   readonly monitorConfig: MonitorConfig
-  readonly unhealthyThreshold: number
+  readonly healthRules: HealthRules
   readonly breaker: Option.Option<CircuitBreaker.CircuitBreaker>
   readonly promptDirectory: PromptDirectory.PromptDirectory
 }
@@ -992,7 +1023,8 @@ const resolvePoolSetup = Effect.fnUntraced(function* <E, R>(
     eagerIds,
     probeCapabilities: options?.probeCapabilities ?? false
   }
-  return { previewStore, breaker, promptDirectory, unhealthyThreshold, monitorConfig }
+  const healthRules = { unhealthyThreshold, isChecked: healthCheckInterval !== false }
+  return { previewStore, breaker, promptDirectory, healthRules, monitorConfig }
 })
 
 const backendEntryLayerFor = (
@@ -1184,7 +1216,7 @@ export const layerDynamicWithoutReactivity = <E = never, R = never>(
                   circuitEpoch: floor,
                   draining: draining ?? false
                 },
-                pool.unhealthyThreshold
+                pool.healthRules
               )
               yield* TxSubscriptionRef.set(pool.stateRef, HashMap.set(map, id, nextRecord))
               return Option.none<readonly [BackendHealth, BackendHealth]>()
@@ -1210,7 +1242,7 @@ export const layerDynamicWithoutReactivity = <E = never, R = never>(
                   },
                   old.calls
                 ),
-                pool.unhealthyThreshold
+                pool.healthRules
               )
               yield* TxSubscriptionRef.set(pool.stateRef, HashMap.set(map, id, nextRecord))
               return healthTransition(old.snapshot.health, nextRecord.snapshot.health)
@@ -1232,18 +1264,18 @@ export const layerDynamicWithoutReactivity = <E = never, R = never>(
                   ...(entry.maxQueueDepth === undefined ? {} : { maxQueueDepth: entry.maxQueueDepth })
                 }
               },
-              pool.unhealthyThreshold
+              pool.healthRules
             )
             yield* TxSubscriptionRef.set(pool.stateRef, HashMap.set(map, id, nextRecord))
             return healthTransition(old.snapshot.health, nextRecord.snapshot.health)
           })
         )
 
-        yield* pool.notifyHealthChange(id, transition)
-
         if (connectionChanged) {
           yield* pool.layerMap.invalidate(id)
         }
+        // A hook may take its time, or call the backend.
+        yield* pool.notifyHealthChange(id, transition)
         if (connectionChanged || eagerChanged) {
           yield* startBackendMonitor(pool.probeFibers, id, entry.eagerConnect, monitorConfig, pool.monitorHost)
         }

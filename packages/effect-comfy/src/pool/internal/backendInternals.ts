@@ -62,6 +62,11 @@ export interface BackendInternals {
    */
   readonly directory: PromptDirectory
   /**
+   * Waits until the queue of the server that `id` names was read once, for the
+   * prompts sent to it before this pool started.
+   */
+  readonly queueRead: (id: BackendId) => Effect.Effect<void>
+  /**
    * Holds a call that queues `promptId` while another call through this
    * pool queues it, until `settled` says the prompt has a settled owner or
    * the other call lets go. Gives the effect that lets the next call
@@ -75,7 +80,8 @@ export interface BackendInternals {
    * the backend holds it or the other call lets go. This is what keeps
    * writes that need the same upload on the same backend from copying it
    * twice, which would rewrite the file under a run already reading it. An
-   * upload holds it too, for the backend it goes to and for its name.
+   * upload holds it too, for the backend it goes to and for its name, and so
+   * does a call that compares the files several backends have under one name.
    */
   readonly copyGate: Gate<string>
 }

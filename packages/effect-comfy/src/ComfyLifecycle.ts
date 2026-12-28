@@ -207,6 +207,8 @@ export const warmup = Effect.fnUntraced(function* (
  * `QueueStatus`: now, then after every change), for at most `timeout`, then
  * fails with `NotIdle` and the queue as it last read it. It fails with
  * `ComfyRequestError` when ComfyUI stops answering, as `QueueStatus` does.
+ * Over a pool it counts only the backends that answer: use `leave` of
+ * `PoolLifecycle` (`effect-comfy/pool`) for each of them there.
  *
  * ComfyUI cannot refuse prompts, so draining it is up to what sends them:
  * stop taking work first, then wait. `layer` does it in that order for the

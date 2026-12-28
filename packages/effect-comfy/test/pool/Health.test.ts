@@ -11,6 +11,7 @@ import {
   Option,
   Predicate,
   Record,
+  Ref,
   Schedule,
   Schema,
   Stream
@@ -21,7 +22,7 @@ import { ComfyError, ComfyRpcs } from "../../src/index.ts"
 import { ComfyBackends, type PoolSchema, PromptDirectory } from "../../src/pool/index.ts"
 import { listen } from "../listen.ts"
 import { down, only, passes, proxyError, refused, type Route, signInPage, up } from "../network.ts"
-import { gpu0, nameOf, openPool, queueOf, Platform } from "../pools.ts"
+import { gpu0, gpu1, nameOf, openPool, queueOf, Platform } from "../pools.ts"
 
 const workflow = {
   "1": { class_type: "KSampler", inputs: { seed: 1 } },
@@ -35,6 +36,9 @@ const everyKeyOnce = Record.fromEntries(Array.map(ComfyRpcs.allReactivityKeys, (
 
 /** A circuit that opens at the first failure, for a minute. */
 const touchy = { tripPolicy: CircuitBreaker.consecutive(1), openDuration: "1 minute" } as const
+
+/** A ComfyUI whose WebSocket gives up after two tries. */
+const givesUp = { connection: { reconnect: Schedule.recurs(1) } }
 
 /** A test in a program that has `services` around its pool and its calls. */
 const within = <A, E, R, S>(services: Layer.Layer<S>, test: Effect.Effect<A, E, R>) =>
@@ -271,9 +275,9 @@ layer(Platform)("The health of a pool's backends", (test) => {
 
   test.effect("comes back when ComfyUI answers again after its WebSocket gave up", () =>
     Effect.gen(function* () {
-      const { backends, healthChanges, pool, reach, untilHealth } = yield* openPool([
-        { connection: { reconnect: Schedule.recurs(1) } }
-      ])
+      const { backends, healthChanges, pool, reach, untilHealth } = yield* openPool([givesUp], {
+        healthCheckInterval: "1 hour"
+      })
       yield* reach(gpu0, { ...up, sockets: false })
       yield* pool("QueuePrompt", { workflow })
       yield* untilHealth(gpu0, "Unhealthy")
@@ -288,6 +292,38 @@ layer(Platform)("The health of a pool's backends", (test) => {
         [gpu0, "Unknown", "Unhealthy"],
         [gpu0, "Unhealthy", "Healthy"]
       ])
+    })
+  )
+
+  test.effect("is no reason to refuse calls once its WebSocket gave up, in a pool that does not check it", () =>
+    Effect.gen(function* () {
+      const { pool, reach, untilHealth } = yield* openPool([givesUp])
+      yield* reach(gpu0, { ...up, sockets: false })
+      yield* pool("QueuePrompt", { workflow })
+      yield* untilHealth(gpu0, "Degraded")
+      yield* reach(gpu0, up)
+      yield* pool("QueuePrompt", { workflow })
+      yield* untilHealth(gpu0, "Healthy")
+    })
+  )
+
+  test.effect("is told of a backend that names another server once calls go to that one", () =>
+    Effect.gen(function* () {
+      const onChange = yield* Ref.make<Effect.Effect<void>>(Effect.void)
+      const answered = yield* Ref.make<ReadonlyArray<boolean>>([])
+      const { backends, dynamic, on, reach, specs } = yield* openPool([{}, {}], {
+        hooks: { onBackendHealthChange: () => Effect.flatten(Ref.get(onChange)) }
+      })
+      yield* backends.probe(gpu0)
+      yield* reach(gpu1, down)
+      const ask = Effect.isSuccess(on(gpu0, ({ GetQueue }) => GetQueue(undefined)))
+      yield* Ref.set(
+        onChange,
+        Effect.flatMap(ask, (isAnswered) => Ref.update(answered, (all) => Array.append(all, isAnswered)))
+      )
+      yield* dynamic.update(gpu0, specs[1]!)
+      // The server that `gpu-0` names now is down.
+      assert.deepStrictEqual(yield* Ref.get(answered), [false])
     })
   )
 })

@@ -21,6 +21,11 @@
  * `PoolRouting.withBackend(image.backend)`. A name that could be several files
  * fails with `BackendRequired`.
  *
+ * The backends need not have the same models and node packs. One that refuses a
+ * prompt for lacking what it names hands it on to the next. The pool does not
+ * keep that in mind: tags (`PoolRouting.withTags`) spare it the refusal. When
+ * none has it, the caller gets the refusal of the first.
+ *
  * A call about a prompt the pool has no record of asks every backend. While
  * one of them does not answer and no other has the prompt, the call fails with
  * that backend's error, since it may have it: "no such prompt" is what they
@@ -112,20 +117,26 @@ const isPoolError = Schema.is(PoolError)
  * router's `NoAvailableBackend`, since no other backend has the template. A
  * prompt id the pool already placed goes back to its backend without asking.
  *
- * Under `storage: "local"`, the files a write loads that were uploaded
- * through the pool go with it: before the write is queued on a backend, each
- * one that backend lacks is copied there from a backend holding it (`GET
- * /view`, then `POST /api/upload/image` under the same subfolder and name), and
- * the pool records that both hold it. Two writes needing one file on one
- * backend copy it once. A copy that fails moves the write to the router's
- * next backend; when none is left the write fails with `UploadNotCopied`. A
- * file no backend in the pool holds, or one the pool did not upload, is left
- * to ComfyUI. Outputs are not copied, since a backend's own outputs could
- * share their names: a write loading outputs the pool knows of is offered to
- * the router only among the backends holding all of them. The files are the
- * values of the workflow's node inputs (an editor workflow's widget values)
- * and of a template's params, read as ComfyUI reads a file name; a request
- * with more than 10,000 values copies nothing.
+ * Under `storage: "local"`, the uploads a write loads go with it: before the
+ * write is queued on a backend, each one that backend lacks is copied there
+ * from a backend holding it (`GET /view`, then `POST /api/upload/image` under
+ * the same subfolder and name), and the pool records that both hold it. Two
+ * writes needing one file on one backend copy it once. A copy that fails moves
+ * the write to the router's next backend; when none is left the write fails
+ * with `UploadNotCopied`. When the pool has no record of a file, as after it
+ * started again, it asks each backend in use for the first bytes of it, which
+ * has 5 seconds to answer. It fails with `BackendRequired` when they have
+ * different ones, or one can't be read to compare. A file none of them has is
+ * left to ComfyUI, and so is one of a write that names its backend: the others
+ * are asked only when that one lacks it. An upload whose name is another file's
+ * on any of them gets the start of the SHA-256 of its bytes in the name
+ * (`photo-3fa9c1d27be04a65.png`), so use the name in the answer. Outputs are
+ * not copied, since a backend's own outputs could share their names: a write
+ * loading outputs the pool knows of is offered to the router only among the
+ * backends holding all of them. The files are the values of the workflow's node
+ * inputs (an editor workflow's widget values) and of a template's params, read
+ * as ComfyUI reads a file name; a request with more than 10,000 values copies
+ * nothing.
  *
  * When the router ranks by affinity (`ComfyRouter.consistentHash`) and
  * the call carries no `x-comfy-affinity`, a `RunTemplate` is described on one
@@ -133,10 +144,10 @@ const isPoolError = Schema.is(PoolError)
  * (`PoolAffinity`), as `Run` gets one from its workflow.
  *
  * Under `storage: "local"`, `UploadMask` goes to the backend holding its
- * original. When the pool has no record of it, the backends are asked for it
- * (`GET /api/view`, which downloads it, stopping at the first that has it), and
- * the mask fails with that 404 when none has it: ComfyUI would answer 200 and
- * store nothing. A pool of one sends it straight to its backend.
+ * original. When the pool has no record of it, the backends are asked for it in
+ * the same way, and those that take longer are waited for while no other has
+ * it. The mask fails with their 404 when none does: ComfyUI would answer 200
+ * and store nothing. A pool of one sends it straight to its backend.
  *
  * Every backend has assets of its own, whatever the pool's storage, and one
  * whose Assets API is off counts as having none. A call about one asset goes

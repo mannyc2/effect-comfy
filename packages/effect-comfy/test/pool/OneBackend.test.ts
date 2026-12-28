@@ -3,7 +3,7 @@ import { assert, layer } from "@effect/vitest"
 import { Array, Effect, Equal, Formatter, Queue, Record, Stream } from "effect"
 import { ComfySchema } from "../../src/index.ts"
 import { PoolError, PoolRouting, type PoolSchema } from "../../src/pool/index.ts"
-import { gpu0, gpu1, openPool, Platform } from "../pools.ts"
+import { gpu0, gpu1, gpu2, openPool, Platform } from "../pools.ts"
 import { inBackground } from "../runs.ts"
 
 type Pool = Effect.Success<ReturnType<typeof openPool>>
@@ -31,15 +31,48 @@ const save = ({ on }: Pool, id: PoolSchema.BackendId, path: string) =>
     SaveWorkflow({ path: ComfySchema.WorkflowPath.make(path), workflow: { nodes: [], links: [] } })
   )
 
+/** Why the pool refuses this call, which both `gpu0` and `gpu1` could take. */
+const whichOf = (procedure: string) => new PoolError.BackendRequired({ procedure, availableBackends: [gpu0, gpu1] })
+
 layer(Platform)("A pool of ComfyUIs", (test) => {
   test.effect.each(Record.keys(calls))("does %s only where it is told to, or on the only one it has", (name) =>
     Effect.gen(function* () {
       const opened = yield* openPool([{}, {}])
       const refused = yield* Effect.flip(calls[name](opened))
-      const expected = new PoolError.BackendRequired({ procedure: name, availableBackends: [gpu0, gpu1] })
-      assert.isTrue(Equal.equals(refused, expected), Formatter.format(refused))
+      assert.isTrue(Equal.equals(refused, whichOf(name)), Formatter.format(refused))
       yield* opened.dynamic.deregister(gpu0)
       yield* calls[name](opened)
+    })
+  )
+
+  test.effect("does what is for one of them only where the tags are that a call asks for", () =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([{ tags: ["big"] }, { tags: ["big", "video"] }, {}])
+      const clear = (...tags: ReadonlyArray<string>) => PoolRouting.withTags(opened.pool("ClearQueue"), tags)
+      const cleared = Effect.forEach(opened.fakes, (fake) =>
+        Effect.map(fake.posted("/queue"), (all) => Array.length(all))
+      )
+      yield* clear("big", "video")
+      assert.deepStrictEqual(yield* cleared, [0, 1, 0])
+      assert.deepStrictEqual(yield* Effect.flip(clear("big")), whichOf("ClearQueue"))
+      yield* opened.dynamic.deregister(gpu1)
+      yield* opened.dynamic.deregister(gpu2)
+      const none = yield* Effect.flip(clear("video"))
+      assert.strictEqual(none.message, "No eligible ComfyUI backend carries all required tags: video")
+      assert.deepStrictEqual(yield* cleared, [0, 1, 0])
+      yield* clear("big")
+      assert.deepStrictEqual(yield* cleared, [1, 1, 0])
+    })
+  )
+
+  test.effect("does not go on with a list where the tags are, as the first page is of all of them", () =>
+    Effect.gen(function* () {
+      const { pool } = yield* openPool([{ tags: ["big"] }, {}])
+      const errors = yield* Effect.all([
+        Effect.flip(PoolRouting.withTags(pool("ListJobs", { offset: 1 }), ["big"])),
+        Effect.flip(PoolRouting.withTags(pool("ListAssets", { offset: 1 }), ["big"]))
+      ])
+      assert.deepStrictEqual(errors, [whichOf("ListJobs"), whichOf("ListAssets")])
     })
   )
 

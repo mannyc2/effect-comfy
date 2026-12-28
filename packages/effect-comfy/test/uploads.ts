@@ -1,8 +1,9 @@
 /** Files that a test uploads to a pool of fake ComfyUIs (`pools.ts`), and what became of them. */
-import { Array, Effect, Record } from "effect"
+import { Array, Effect, MutableRef, Record } from "effect"
 import { ComfySchema } from "../src/index.ts"
 import { PoolRouting, type PoolSchema } from "../src/pool/index.ts"
-import type { openPool } from "./pools.ts"
+import { passes, up } from "./network.ts"
+import { gpu0, gpu1, type openPool } from "./pools.ts"
 
 export type Pool = Effect.Success<ReturnType<typeof openPool>>
 
@@ -37,3 +38,20 @@ export const filesOf = ({ fakes }: Pick<Pool, "fakes">) =>
 /** How many prompts each ComfyUI queued, `gpu-0` first. */
 export const queuedOn = ({ fakes }: Pick<Pool, "fakes">) =>
   Effect.forEach(fakes, (fake) => Effect.map(fake.submittedWorkflows, (workflows) => workflows.length))
+
+/** Notes which ComfyUI is asked for a file, each time that one is. */
+export const reading = Effect.fnUntraced(function* (opened: Pool) {
+  const asked = MutableRef.make<ReadonlyArray<string>>([])
+  yield* Effect.forEach([gpu0, gpu1], (id) =>
+    opened.reach(id, {
+      ...up,
+      http: ({ method, path }) => {
+        if (method === "GET" && path === "/api/view") {
+          MutableRef.update(asked, (before) => Array.append(before, id))
+        }
+        return passes
+      }
+    })
+  )
+  return asked
+})

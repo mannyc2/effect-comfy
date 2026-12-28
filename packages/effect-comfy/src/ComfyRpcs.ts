@@ -630,9 +630,9 @@ export const UploadImage = Rpc.make("UploadImage", {
 
 /**
  * `POST /api/upload/mask`: ComfyUI stores the original image that `originalRef`
- * names, with the mask's alpha. When that original is missing, or of a folder
- * type ComfyUI does not have, it writes nothing and still answers with the
- * reference.
+ * names, with the mask's alpha. Without that original it stores nothing and
+ * answers as if it had, so the original is asked for first: when it is missing,
+ * this fails with its 404.
  *
  * @since 0.0.3
  * @category rpcs
@@ -653,7 +653,7 @@ export const UploadMask = Rpc.make("UploadMask", {
 })
   .annotate(
     OpenRpc.Description,
-    "Upload a mask for an image already on ComfyUI (POST /api/upload/mask). ComfyUI stores the original image with the mask's alpha, not the mask itself, and returns the stored file reference. When the original is missing or of a folder type ComfyUI does not have, it writes nothing but still answers with the reference, so the reference does not prove the file exists. Without overwrite, a different file with the same name is stored under a new name; with overwrite, it replaces that file."
+    "Upload a mask for an image already on ComfyUI (POST /api/upload/mask). ComfyUI stores the original image with the mask's alpha, not the mask itself, and returns the stored file reference. Fails with status 404 when ComfyUI does not have the original. Without overwrite, a different file with the same name is stored under a new name; with overwrite, it replaces that file."
   )
   .annotateMerge(access("user", Tool.Destructive, true))
 
