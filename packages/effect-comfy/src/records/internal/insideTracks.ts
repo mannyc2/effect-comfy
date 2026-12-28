@@ -4,6 +4,7 @@
  */
 import { Array, Option, Order, Record, type Schema } from "effect"
 import type { Inside, Load, Moment, Out } from "../RunInside.ts"
+import { isLooked } from "../RunProfile.ts"
 import { isHidden, type RunRecord } from "../RunRecord.ts"
 import { isAlike, originOf } from "./models.ts"
 import { stepping } from "./spent.ts"
@@ -20,6 +21,8 @@ export interface Slice {
 export interface Tracks {
   readonly busy: ReadonlyArray<Slice>
   readonly steps: ReadonlyArray<Slice>
+  /** Every operation of a close look (`RunProfile`). */
+  readonly gpu: ReadonlyArray<Slice>
   readonly models: ReadonlyArray<Slice>
   /** The models that had to go, each at one moment. */
   readonly out: ReadonlyArray<Omit<Slice, "end">>
@@ -79,6 +82,22 @@ const stepsOf = ({ nodes }: Inside): ReadonlyArray<Slice> =>
       args: { node }
     }))
   })
+
+const gpuOf = ({ profile }: Inside): ReadonlyArray<Slice> => {
+  if (profile === undefined || !isLooked(profile)) {
+    return []
+  }
+  const { at, each, names } = profile
+  return Array.map(each, ([operation, from, took]) => {
+    const start = at + from / 1000
+    return {
+      name: Option.getOrElse(Array.get(names, operation), () => "other"),
+      start,
+      end: start + took / 1000,
+      args: {}
+    }
+  })
+}
 
 // A model that was in place: how much of it is `left`, and since when none is.
 interface Place {
@@ -160,6 +179,7 @@ export const tracksOf = (record: RunRecord, inside: Inside): Tracks => {
       )
     ),
     steps: later(stepsOf(inside)),
+    gpu: later(gpuOf(inside)),
     models: later(models),
     out: Array.map(out, (each) => ({ ...each, start: began + each.start }))
   }

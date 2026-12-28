@@ -114,6 +114,7 @@ names another folder. `comfy trace` reads them, without asking ComfyUI anything:
 bun run comfy trace list                         # the runs, the newest first
 bun run comfy trace show                         # the last run: what ran where, each node's time, why it failed
 bun run comfy trace show 5f0c1a                  # another one, by its id in the list
+bun run comfy run workflow.json --profile        # looks at what the GPU does in a step, for comfy trace show
 bun run comfy trace diff                         # the last two: what changed, where the time went, what ran again
 bun run comfy trace now                          # what each run in progress is doing
 bun run comfy trace export --out run.json        # a timeline to open at https://ui.perfetto.dev

@@ -38,6 +38,10 @@ MAX_ITEMS = 1000
 # comes with a prompt is kept too, so that the prompt is turned away when it does.
 MAX_STEPS = 100
 
+# How long an answer waits for what a prompt's close look saw to be read, in seconds. Who asks at the end of a run
+# waits a second for all the notes together.
+PATIENCE = 0.7
+
 Handler = Callable[[web.Request], Awaitable[web.Response]]
 
 
@@ -168,7 +172,12 @@ def add_routes(
         prompt = _text(await _body(request), "prompt")
         if watching is None:
             return _answer({"addOn": VERSION, "state": "unknown"})
-        found = await _aside(lambda: json.dumps({"addOn": VERSION, **watching.look(prompt)}))
+
+        def told() -> str:
+            watching.wait(prompt, PATIENCE)
+            return json.dumps({"addOn": VERSION, **watching.look(prompt)})
+
+        found = await _aside(told)
         return web.Response(text=found, content_type="application/json", headers={"Cache-Control": "no-store"})
 
     @post("sessions/open")

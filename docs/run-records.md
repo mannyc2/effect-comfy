@@ -172,6 +172,35 @@ const Notes = Layer.effect(
 Whoever can open that address can ask about any prompt whose id they know. Where people should not learn of each
 other's prompts, leave `by` out of the answer.
 
+### A close look at one step
+
+`comfy run --profile` has the add-on (0.4.0 or later) look at every operation that the GPU ran in two steps of the
+first sampler. `comfy trace show` then has one more part, here for a model that did not fit on the GPU:
+
+```
+One step of KSampler (3), on the GPU
+  Data was copied to the GPU for 178 of 391 ms of a step, and for 28 ms the GPU did nothing else. Most likely not all of the model fits there: a lighter version of it, or more of the GPU's memory free, makes a step faster.
+
+  391 ms       on average over 2 steps
+  247 ms  63%  multiplying matrices                   210 x mm
+   82 ms  21%  activations, scaling, adding           400 x mul, 44 x tanh
+   28 ms   7%  waiting for a copy to or from the GPU
+   22 ms   6%  attention                              44 x qk_int8_sv_f8_accum_f16_fus…
+```
+
+- The first sentence says what limits a step: the GPU itself, a model that doesn't fit, or the rest of the computer. Only
+  what a person can do something about is in it.
+- Copies that go on while the GPU computes hold nothing up by themselves, and so are no row of their own. A step takes
+  longer with them all the same: the same model took 345 ms a step when all of it fitted.
+- `comfy trace export` has a track with every single operation of the two steps, for Perfetto.
+- The step that the model comes in with is not looked at. Within the two steps ComfyUI also draws two previews, when they are on.
+- It needs an NVIDIA GPU, and says why when it saw nothing. A record is about 100 KB larger with it.
+- Which part of the model an operation was for is not told. PyTorch has only one way to find out, which can leave a model
+  that `torch.compile` compiles slower for good.
+
+In a program, `RunProfile.asking` in a run's `extraData` asks for it. `RunProfile.step` sums up one step, and
+`RunProfile.means` says what limits it.
+
 ### What the other runs tell
 
 `RunHistory` tells from all your runs why one failed or took long, and what would help. `RunWords` says it in

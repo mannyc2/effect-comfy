@@ -30,6 +30,11 @@ export * as RunInside from "./RunInside.ts"
 export * as RunNotes from "./RunNotes.ts"
 
 /**
+ * @since 0.0.16
+ */
+export * as RunProfile from "./RunProfile.ts"
+
+/**
  * @since 0.0.7
  */
 export * as RunRecord from "./RunRecord.ts"

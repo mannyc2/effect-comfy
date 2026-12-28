@@ -19,10 +19,15 @@ from collections.abc import Callable
 from typing import Any
 
 from .looking import Looker
+from .profiling import Profiling, steps_of
 from .watching import Held, Named, Watching
 
 # A model's class is told only when it is ComfyUI's own.
 OWN = "comfy."
+
+# Where a prompt's extra_data says of how many steps it wants a close look. Not in `effect_comfy`, which is the ticket
+# of a session: older versions turn a prompt away when that has something else in it.
+PROFILE = "effect_comfy_profile"
 
 # The GPU's memory is asked for no more often than this, in seconds, however short the nodes are.
 GPU_EVERY = 0.25
@@ -48,7 +53,7 @@ class Quietly:
         self._watching = watching
 
     def __call__(self, part: str, work: Callable[..., Any], inner: bool = False) -> Callable[..., Any]:
-        """`inner` is for what the other parts call, whose time has it in it."""
+        """`inner` is for what doesn't count by itself, such as what the other parts call, whose time has it in it."""
         watching, off = self._watching, self._watching.off
 
         @functools.wraps(work)
@@ -145,8 +150,10 @@ def watch(queue: Any) -> Watching:
     watching = Watching()
     quietly = Quietly(watching)
     models = Models(management)
-    looker = Looker(watching, _ram_of(management))
+    ram = _ram_of(management)
+    looker = Looker(watching, ram)
     gpu = _gpu_of(management)
+    profiling: Profiling | None = None
 
     def executor() -> Any:
         return None
@@ -187,11 +194,13 @@ def watch(queue: Any) -> Watching:
             self, node_id: str, value: float, max_value: float, state: Any, prompt_id: str, image: Any = None
         ) -> None:
             stepped(prompt_id, node_id, value)
+            looked(prompt_id, node_id, value, max_value)
 
         def pending_handler(self, node_id: str, state: Any, prompt_id: str) -> None:
             pending(prompt_id, node_id)
 
         def finish_handler(self, node_id: str, state: Any, prompt_id: str) -> None:
+            looked_at(prompt_id, node_id)
             finished(prompt_id, node_id)
 
         def reset(self) -> None:
@@ -234,8 +243,46 @@ def watch(queue: Any) -> Watching:
 
     # By itself, so that a run ends here too when its nodes are no longer noted.
     @functools.partial(quietly, "ends")
-    def ended(prompt_id: str) -> None:
+    def noted(prompt_id: str) -> None:
         watching.end(prompt_id, results(), held())
+
+    def ended(prompt_id: str) -> None:
+        noted(prompt_id)
+        looked_through(prompt_id)
+
+    # `inner`, though nothing is around them: they wait until the GPU is done with a step, which PyTorch does by asking
+    # again and again. That would count as time that the add-on took, and the rest of the notes would end over it.
+    @functools.partial(quietly, "profile", inner=True)
+    def looks(prompt_id: str) -> None:
+        nonlocal profiling
+        running = list(getattr(queue, "currently_running", {}).values())
+        extra = next((item[3] for item in running if item[1] == prompt_id), None)
+        steps = steps_of(extra.get(PROFILE)) if isinstance(extra, dict) else 0
+        prompt = watching.going()
+        if steps > 0 and profiling is None:
+            import torch
+
+            profiling = Profiling(torch, lambda: ram()[0], watching.clock, each_pass)
+        if profiling is not None and prompt is not None and prompt.id == prompt_id:
+            profiling.begin(prompt, steps)
+
+    def each_pass(work: Callable[[], None]) -> Callable[[], None]:
+        return _before_each_pass(quietly("profile", work, inner=True))
+
+    @functools.partial(quietly, "profile", inner=True)
+    def looked(prompt_id: str, node_id: str, value: float, most: float) -> None:
+        if profiling is not None:
+            profiling.step(prompt_id, node_id, value, most)
+
+    @functools.partial(quietly, "profile", inner=True)
+    def looked_at(prompt_id: str, node_id: str) -> None:
+        if profiling is not None:
+            profiling.finish(prompt_id, node_id)
+
+    @functools.partial(quietly, "profile", inner=True)
+    def looked_through(prompt_id: str) -> None:
+        if profiling is not None:
+            profiling.end(prompt_id)
 
     @functools.partial(quietly, "nodes")
     def begun(prompt_id: str, dynprompt: Any) -> None:
@@ -249,6 +296,7 @@ def watch(queue: Any) -> Watching:
     def begin(prompt_id: str, dynprompt: Any, *arguments: Any, **options: Any) -> Any:
         given = reset_progress_state(prompt_id, dynprompt, *arguments, **options)
         begun(prompt_id, dynprompt)
+        looks(prompt_id)
         return given
 
     load_models_gpu = management.load_models_gpu
@@ -316,6 +364,27 @@ def watch(queue: Any) -> Watching:
         queue.get = next_prompt
 
     return watching
+
+
+def _before_each_pass(work: Callable[[], None]) -> Callable[[], None]:
+    """Has `work` called each time that a sampler is about to go through a model, until what this gives is called."""
+    from comfy.model_base import BaseModel
+
+    apply_model = BaseModel.apply_model
+
+    @functools.wraps(apply_model)
+    def apply(*arguments: Any, **options: Any) -> Any:
+        work()
+        return apply_model(*arguments, **options)
+
+    BaseModel.apply_model = apply
+
+    def undo() -> None:
+        # Whoever stands in front of it by now goes on calling this one, which does nothing more by itself.
+        if BaseModel.apply_model is apply:
+            BaseModel.apply_model = apply_model
+
+    return undo
 
 
 def _ram_of(management: Any) -> Callable[[], tuple[int, int]]:

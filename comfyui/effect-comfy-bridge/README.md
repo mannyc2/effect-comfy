@@ -55,6 +55,27 @@ environment switches off all of it.
 no text, no setting and no file's name. They are in memory only. Whoever can reach ComfyUI can ask for
 them, as they can ask ComfyUI's own `/history` for every prompt with all its texts.
 
+## A close look at a few steps
+
+A prompt can ask for more: every operation that the GPU ran in two steps of its first sampler, by PyTorch's own
+profiler. `comfy run --profile` asks for it, and any client can, with `"effect_comfy_profile": 2` in the
+prompt's `extra_data` (4 steps at most). The notes then have `profile`: how long the GPU computed, only copied and did
+nothing, how often each operation ran and how long that took, and up to 10,000 of them one by one.
+
+- **Nobody asks, nothing happens.** The profiler isn't even imported.
+- **What it costs**, measured on an RTX 4090 with a run of 1.55 seconds: 0.05 to 0.09 seconds more, the same picture bit
+  for bit, and about 100 KB of notes. ComfyUI keeps about 65 MB of memory and 13 MB of the GPU's from the first look on,
+  and no more with later ones.
+- **When it doesn't look**, `profile` says why in one word: no NVIDIA GPU, no sampler with more than one step, less than
+  1.5 GB of memory free, another profiler that is on, or a step that goes through the model more than 16 times, which
+  would fill the memory. The run goes on in each case.
+- **It begins after the sampler's first step**, since the model comes in with that one, and ends after two more. With a
+  sampler that was interrupted there is nothing to tell.
+- **What is in it** are the names of PyTorch's and well-known libraries' operations (`aten::mm`). What a custom node calls
+  its own is `other`.
+- ComfyUI's log has one line of PyTorch's own the first time, `External init callback must run in same thread as
+  registerClient`. It means nothing here.
+
 ## In a ComfyUI that is started on demand
 
 The library also starts a ComfyUI when a program needs one (`effect-comfy/local`), and gives it this
@@ -123,6 +144,7 @@ The caches are `default]`, `classic]`, `lru]` and `none]`, and each run can go b
 | `bridge/pictures.py` | PNG out of a tensor, and a file into one                        |
 | `bridge/watching.py` | What a run did, noted as it happens                             |
 | `bridge/looking.py`  | The thread that looks at what ComfyUI is busy with              |
+| `bridge/profiling.py` | A close look at a few steps, when a prompt asks for it         |
 | `bridge/hooks.py`    | Where in ComfyUI the notes come from                            |
 | `bridge/idle.py`     | When a ComfyUI started on demand unloads its models, and ends   |
 | `on_demand/start.py` | Starts ComfyUI from a folder so that it goes on, and stops it   |

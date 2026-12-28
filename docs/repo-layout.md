@@ -116,7 +116,7 @@ packages/
       draw/index.ts       "effect-comfy/draw": WorkflowView, WorkflowImage, WorkflowGeometry, Layout, Look, Theme, Frame, Card, Backdrop and Fonts
       pool/index.ts       "effect-comfy/pool": in-process ComfyBackends, ComfyPool, ComfyRouter, PromptDirectory, PoolRouting, PoolAffinity, PoolLifecycle
       host/index.ts       "effect-comfy/host": multi-backend MultiHost, ClusterRpcs, ClusterControl, HostObservability
-      records/index.ts    "effect-comfy/records": RunRecord, RunRecorder, RunRecords, RunDiff, RunHistory, RunInside, RunNotes, RunTimeline and RunWords
+      records/index.ts    "effect-comfy/records": RunRecord, RunRecorder, RunRecords, RunDiff, RunHistory, RunInside, RunNotes, RunProfile, RunTimeline and RunWords
       cli/index.ts        "effect-comfy/cli": RpcCli
       mcp/index.ts        "effect-comfy/mcp": RpcMcp and TemplateTools
       eval/index.ts       "effect-comfy/eval": Eval, Step, Scorer, Compare, ComfyEval (not published yet)
@@ -243,7 +243,7 @@ anything. The library now has twelve entry points, chosen by what each one needs
 | `effect-comfy/draw`     | `Backdrop`, `Card`, `Fonts`, `Frame`, `Layout`, `Look`, `Theme`, `WorkflowGeometry`, `WorkflowImage`, `WorkflowView`                                                                                                                                                                        | `workflow`; effect-diagram and resvg, optional peers                                        |
 | `effect-comfy/pool`     | `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PoolAffinity`, `PoolError`, `PoolHooks`, `PoolLifecycle`, `PoolRouting`, `PoolSchema`, `PromptDirectory`                                                                                                                                      | the client, `workflow`                                                                      |
 | `effect-comfy/host`     | `ClusterControl`, `ClusterRpcs`, `HostObservability`, `HostSchema`, `MultiHost`                                                                                                                                                                                                             | the client, `pool`, `workflow`                                                              |
-| `effect-comfy/records`  | `RunRecord`, `RunRecorder`, `RunRecords`, `RunDiff`, `RunHistory`, `RunInside`, `RunNotes`, `RunTimeline`, `RunWords`                                                                                                                                                                       | the client, `workflow`; a `FileSystem`                                                      |
+| `effect-comfy/records`  | `RunRecord`, `RunRecorder`, `RunRecords`, `RunDiff`, `RunHistory`, `RunInside`, `RunNotes`, `RunProfile`, `RunTimeline`, `RunWords`                                                                                                                                                         | the client, `workflow`; a `FileSystem`                                                      |
 | `effect-comfy/cli`      | `RpcCli`                                                                                                                                                                                                                                                                                    | `effect/cli`, any `RpcGroup`                                                                |
 | `effect-comfy/mcp`      | `RpcMcp`, `TemplateTools`                                                                                                                                                                                                                                                                   | `effect/ai`; the client for `TemplateTools`                                                 |
 | `effect-comfy/eval`     | `Artifact`, `ComfyEval`, `Compare`, `Eval`, `EvalError`, `Report`, `Scorer`, `Step` (not published yet)                                                                                                                                                                                     | `effect/ai`; the client and `workflow` for `ComfyEval`                                      |
@@ -512,7 +512,13 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `test/ImageInfo.test.ts`, then drop the export line in `src/index.ts`, the test "the image ComfyUI
   saved has the size its EmptyImage made" and its import in `test/recorded/Recorded.test.ts`, the
   paragraph in the package README and the `ImageInfo` line in `docs/effect-audit.md`'s `Bytes` row.
-- **What went on inside ComfyUI (`RunInside`, `RunNotes`).** Delete both in `packages/effect-comfy/src/records/`, with
+- **A close look at a few steps (`RunProfile`).** Delete `RunProfile.ts` in `packages/effect-comfy/src/records/`, its test and
+  `looked` in `notes.ts` there, `apps/cli/test/profile.test.ts`, and in `comfyui/effect-comfy-bridge/` `bridge/profiling.py`
+  with its test, what has `profile`, `profiling` or `looked` in its name in `bridge/hooks.py`, `_before_each_pass` there, `profile`, `reading` and `wait` in
+  `bridge/watching.py` and `PATIENCE` in `bridge/routes.py`. Then drop `profile` from `RunInside` and `internal/hiding.ts`,
+  `gpu` from `internal/insideTracks.ts` and `RunTimeline`, `--profile` from `apps/cli/src/commands/run.ts`, `lookedRows` from
+  `internal/traceText.ts`, and the section of that name in `docs/run-records.md` and in the add-on's README.
+- **What went on inside ComfyUI (`RunInside`, `RunNotes`).** Delete `RunProfile` as above, then both in `packages/effect-comfy/src/records/`, with
   `spent.ts`, `whose.ts`, `partChanges.ts` and `insideTracks.ts` in its `internal/` (in `models.ts` only `filesIn` stays),
   and `RunInside`, `RunNotes`, `RunWords.inside`, `notes.ts` and `v1-inside.json` in the package's tests, and in `comfyui/effect-comfy-bridge/`
   `bridge/watching.py`, `bridge/looking.py`, `bridge/hooks.py`, their tests, the nodes behind the second heading in
@@ -523,7 +529,7 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `notes` option, `othersOf` in `commands/trace.ts` and what reads `RunInside` in `internal/traceText.ts` and
   `internal/traceChart.ts`; and the section of that name in `docs/run-records.md` and in the three READMEs what names it.
 - **Run records (`effect-comfy/records`: `RunRecord`, `RunRecorder`, `RunRecords`, `RunDiff`, `RunHistory`,
-  `RunInside`, `RunNotes`, `RunTimeline`, `RunWords`).** Delete
+  `RunInside`, `RunNotes`, `RunProfile`, `RunTimeline`, `RunWords`).** Delete
   `packages/effect-comfy/src/records/`, `packages/effect-comfy/test/records/`,
   `packages/effect-comfy/test/fixtures/records/`, `packages/effect-comfy/test/recorded/RecordSettings.test.ts`,
   `packages/effect-comfy/test/recorded/OutputNames.test.ts`,

@@ -17,6 +17,7 @@ import { hasOthers } from "./internal/models.ts"
 import { changesOf } from "./internal/partChanges.ts"
 import { divided, loadedIn } from "./internal/spent.ts"
 import { momentsOf } from "./internal/whose.ts"
+import { Profile } from "./RunProfile.ts"
 import type { RunRecord } from "./RunRecord.ts"
 
 // What a newer add-on says that has no word here yet.
@@ -203,8 +204,10 @@ export type Least = typeof Least.Type
  * - `ms`: how long the prompt had been going on by then.
  * - `unfinished`: the run went on after that, and nobody could ask again at its end.
  * - `memory`: the computer's and, of an NVIDIA GPU, the GPU's.
+ * - `profile`: a close look at a few steps, or why there is none, when the run asked for one
+ *   (`RunProfile`).
  * - `off`: the parts that it could not note, out of `nodes`, `models`, `results`,
- *   `places`, `memory` and `ends`.
+ *   `places`, `memory`, `ends` and `profile`.
  *
  * @since 0.0.14
  * @category models
@@ -218,6 +221,7 @@ export const Inside = Schema.Struct({
   out: Schema.Array(Out),
   spans: Schema.Array(Span),
   memory: Schema.optional(Schema.Struct({ ram: Schema.optional(Least), gpu: Schema.optional(Least) })),
+  profile: Schema.optional(Profile),
   off: Schema.Array(Schema.String)
 })
 

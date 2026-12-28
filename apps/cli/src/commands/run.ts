@@ -12,6 +12,7 @@ import {
   Path,
   type PlatformError,
   Record,
+  Ref,
   Schema,
   Stream,
   String,
@@ -23,7 +24,7 @@ import { RpcClient } from "effect/rpc"
 import { ComfyClient, ComfySchema } from "effect-comfy"
 import type { RpcCli } from "effect-comfy/cli"
 import { PoolRouting } from "effect-comfy/pool"
-import { type RunRecord, RunRecorder, RunRecords } from "effect-comfy/records"
+import { RunProfile, type RunRecord, RunRecorder, RunRecords } from "effect-comfy/records"
 import { Template } from "effect-comfy/workflow"
 import { comfyRecord, hostUrl } from "../internal/config.ts"
 import { comfyTarget } from "../internal/local.ts"
@@ -31,7 +32,7 @@ import { saveFiles, type UnsafeOutputPath } from "../internal/outputs.ts"
 import { isDeclared, printDeclared } from "../internal/printError.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
 import { sayWaiting } from "../internal/unanswered.ts"
-import { about, type Unusable } from "../internal/unusable.ts"
+import { about, Unusable } from "../internal/unusable.ts"
 import { embedFlag, readTemplate, withoutWorkflow, workflowArgument } from "../internal/workflows.ts"
 
 const RunEventJson = Schema.fromJsonString(Schema.toCodecJson(ComfySchema.RunEvent))
@@ -65,6 +66,19 @@ const destination = Effect.gen(function* () {
   return Option.isSome(host)
     ? { url: host.value.href, backend: Option.getOrUndefined(Headers.get(headers, PoolRouting.backendHeader)) }
     : { url: (yield* comfyTarget).baseUrl.href }
+})
+
+// What `--profile` found, or why it found nothing, once the run's record is written.
+const sayProfile = Effect.fnUntraced(function* (records: RunRecords.RunRecords["Service"], promptId: string) {
+  const record = yield* Effect.option(records.find(promptId))
+  const profile = Option.getOrUndefined(record)?.inside?.profile
+  yield* Console.error(
+    profile === undefined
+      ? "--profile: nothing looked at the steps. ComfyUI needs the effect-comfy add-on for that, 0.4.0 or newer, and a comfy host does not pass on what it saw."
+      : RunProfile.isLooked(profile)
+        ? `${RunProfile.means(RunProfile.step(profile))} comfy trace show has the rest.`
+        : `--profile: no close look at the steps. ${RunProfile.why(profile)}`
+  )
 })
 
 /**
@@ -133,6 +147,12 @@ export const run: Subcommand<
       ),
       Flag.withFallbackConfig(comfyRecord)
     ),
+    profile: Flag.Boolean("profile").pipe(
+      Flag.withDescription(
+        "Look closely at two steps of the sampler, for comfy trace show: what the GPU did in them, and what held it up. ComfyUI needs an NVIDIA GPU and the effect-comfy add-on, 0.4.0 or newer"
+      ),
+      Flag.withDefault(false)
+    ),
     embed: embedFlag
   },
   Effect.fnUntraced(function* (input) {
@@ -177,6 +197,13 @@ export const run: Subcommand<
     )
     const asTemplate = Option.isNone(plain)
     const records = Option.filter(yield* Effect.serviceOption(RunRecords.RunRecords), () => input.record)
+    if (input.profile && Option.isNone(records)) {
+      return yield* new Unusable({
+        given: "--profile",
+        reason: "what it sees goes into the run's record: add --record"
+      })
+    }
+    const asked = input.profile ? RunProfile.asking : undefined
     const runTemplate = Stream.unwrap(
       Effect.gen(function* () {
         // Typed values are read by their input's type, which the server knows.
@@ -200,13 +227,13 @@ export const run: Subcommand<
           outputs,
           front: input.front,
           withWorkflow: Option.isSome(records),
-          extraData: input.embed ? undefined : withoutWorkflow
+          extraData: input.embed ? asked : { ...withoutWorkflow, ...asked }
         })
       })
     )
     const events = Option.match(plain, {
       onNone: () => runTemplate,
-      onSome: (workflow) => comfy("Run", { workflow, front: input.front })
+      onSome: (workflow) => comfy("Run", { workflow, front: input.front, extraData: asked })
     })
     const target = yield* Effect.orElseSucceed(destination, () => ({}))
     const recorded = Option.match(records, {
@@ -224,11 +251,15 @@ export const run: Subcommand<
     })
     // Without ComfyUI, the first thing to happen is the error, after more than ten seconds.
     const waiting = yield* Effect.forkChild(Effect.delay(sayWaiting, "2 seconds"))
-    return yield* recorded.pipe(
+    const queued = yield* Ref.make(Option.none<string>())
+    yield* recorded.pipe(
       Stream.onFirst(() => Fiber.interrupt(waiting)),
       Stream.runForEach((event) =>
         Effect.gen(function* () {
           yield* Console.log(yield* Schema.encodeEffect(RunEventJson)(asPrinted(event)))
+          if (ComfySchema.RunEvent.guards.Queued(event)) {
+            yield* Ref.set(queued, Option.some(event.promptId))
+          }
           if (Option.isSome(out) && ComfySchema.RunEvent.guards.Succeeded(event)) {
             yield* saveFiles(out.value, event.outputs)
           }
@@ -239,5 +270,10 @@ export const run: Subcommand<
         (error) => printDeclared(error, asTemplate ? "RunTemplate" : "Run")
       )
     )
+    const looked = Option.all([Option.filter(records, () => input.profile), yield* Ref.get(queued)])
+    return yield* Option.match(looked, {
+      onNone: () => Effect.void,
+      onSome: ([service, promptId]) => sayProfile(service, promptId)
+    })
   })
 ).pipe(Command.withDescription("Run a workflow file and print its progress as JSON lines."))
