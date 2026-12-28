@@ -20,9 +20,9 @@ The program for that grows here in four steps. It uses `nodes.ts` and `comfy.ts`
 
 Run it with `node night.ts`. It makes one picture after the other, and saves each in the folder `pictures`, by its name in the list.
 
-It leaves out what is there already. So you can stop the program and start it again, or add a picture to the list, and it makes only what is missing.
+It leaves out what is there already. So you can stop the program and start it again, or add a picture to the list, and it makes only what is missing. If nothing is, it prints nothing.
 
-`KeyValueStore` keeps values by name. With `layerFileSystem` it is a folder, and each value is a file in it.
+`KeyValueStore` keeps values by name. With `layerFileSystem` it is a folder, and each value is a file in it. A space in a name becomes `%20` there, so `red boat` is in `red%20boat.png`. If a run saves several pictures, this keeps the first.
 
 ## Go on when one fails
 
@@ -40,7 +40,7 @@ Add a picture to `jobs.json`, after `storm`, that is too large for the card. If 
 
 ComfyUI runs out of memory, and the first program would end there. This one writes down why, in `pictures/planet.txt`, and goes on with the next. Delete that file when you want it to try again.
 
-`RunFailed` says that a node failed, and `PromptValidationError` that ComfyUI refused the workflow. Both are about this one picture. Any other error still ends the program.
+`RunFailed` says that a node failed, `PromptValidationError` that ComfyUI refused the workflow, and `NoSuchElementError` that it ran and saved no picture. All of them are about this one picture. Any other error still ends the program.
 
 `concurrency: 2` keeps two pictures in ComfyUI's queue. It begins with the second while your program still fetches the first, so the GPU doesn't wait for you.
 
@@ -62,7 +62,7 @@ Now ComfyUI itself crashes, and is started again. It has forgotten its queue, so
 
 The same lines get you through a night without network. `Run` gives up after 30 seconds without an answer. It fails with a `ComfyRequestError` then, and `waitUntilReady` asks once a second for up to 12 hours. ComfyUI makes what is in its queue meanwhile, and the next try only fetches it. If your network is often down, raise `concurrency`, so that more is in the queue by then.
 
-After five more tries the program leaves a picture for the next start. So one that crashes ComfyUI each time doesn't keep the others from being made.
+After five more tries the program leaves a picture for the next start, and goes on with the others. A picture that crashes ComfyUI each time takes the one behind it in the queue along, so both are left. If the same two are left again, start once with `concurrency: 1`: then only that one is.
 
 ComfyUI has to come back by itself. Run it as a service that starts it again, or in a container with `--restart always`.
 
@@ -79,37 +79,19 @@ The last line says how it went: `4 made, 1 failed, 0 left`. The folder `pictures
 
 If something is left, start the program again. You can do that at any time, but only once at a time.
 
-Start it on a computer that stays awake, best on the one that has ComfyUI. When a laptop sleeps, the program does too. On a Mac, `caffeinate -i node night.ts` keeps it awake until the program ends.
+Start it on a computer that stays awake, best on the one that has ComfyUI. When a laptop sleeps, the program does too. On a Mac, `caffeinate -i node night.ts` keeps it awake until the program ends, if a laptop's lid stays open.
 
 ## A folder of photos
 
-Your list can also be a folder. Then the names are those of the photos, and each photo is sent to ComfyUI before its run:
+::Program{file="photos"}
 
-```ts
-import { Array, Effect, FileSystem } from "effect"
-import { ComfyClient, ComfySchema } from "effect-comfy"
-// ---cut---
-const isPhoto = /\.(png|jpe?g|webp)$/i
+Your list can also be a folder. This program goes through the photos in `photos`, and sends each one to ComfyUI before its run. The rest is as in the last program, so it gets through a night in the same way.
 
-const names = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem
-  const files = yield* fs.readDirectory("photos")
-  return Array.filter(files, (file) => isPhoto.test(file))
-})
+`photo.ts` takes the place of `workflow.ts`, and says what happens to a photo. Here it is painted over. `LoadImage` loads it by the path that `UploadImage` gives back. `store.ts` stays as it is, and you don't need `jobs.json`.
 
-/** The photo's path in ComfyUI, for a `LoadImage` node. */
-const send = Effect.fn(function* (name: string) {
-  const comfy = yield* ComfyClient.ComfyClient
-  const fs = yield* FileSystem.FileSystem
-  const photo = yield* comfy("UploadImage", {
-    image: yield* fs.readFile(`photos/${name}`),
-    filename: name
-  })
-  return ComfySchema.filePath(photo)
-})
-```
+The picture of `sailboat.webp` is called `sailboat.webp.png`, so that two photos never share one name.
 
-In `night.ts`, go through `names` in place of the jobs, and let `paint` give `workflowOf` what `send` gives it. `store.ts` stays as it is. [Images, video and other files](/guides/images-and-files) has a workflow that paints a picture over.
+ComfyUI keeps each photo in its `input` folder. When the program starts again, it may send a photo a second time. ComfyUI sees that it has the same one, and keeps it once. [Images, video and other files](/guides/images-and-files) says more about sending files.
 
 ## More than one GPU
 
@@ -121,7 +103,7 @@ One thing is different. When your program starts again, the pool doesn't know wh
 
 | What happens                                   | To the picture                                  |
 | ---------------------------------------------- | ----------------------------------------------- |
-| You press Ctrl+C                               | ComfyUI stops it, and the next start makes it   |
+| You press Ctrl+C, or end it with `kill`        | ComfyUI stops it, and the next start makes it   |
 | The program is killed before it queues it      | The next start makes it                         |
 | The program is killed after that               | ComfyUI makes it, and the next start fetches it |
 | The program is killed while it writes the file | The next start fetches it again                 |
@@ -132,10 +114,12 @@ One thing is different. When your program starts again, the pool doesn't know wh
 | Somebody stops it in the editor                | It is left for the next start                   |
 | Your disk is full                              | The program ends. Make room, and start it again |
 
+A program is killed when it has no time to stop anything: with `kill -9`, in a crash, or when the power goes. And Ctrl+C stops only what this start has queued. A picture from an earlier one goes on in ComfyUI, and the next start fetches it.
+
 ## What can go wrong
 
 - **You changed a text, and the old picture stays.** The program goes by the name. Give the picture a new name, or delete all its files in `pictures`. When you change `workflow.ts`, begin with an empty folder.
 - **A picture is made twice.** Two copies of the program ran at once. Each looks for an id before it makes one, but at the same moment both find none.
 - **Everything is left at once.** ComfyUI answers, but not to you: the password or the API key in `comfy.ts` is wrong. The line of each picture says so.
-- **One picture is left each time.** Its line says why. With status 404, somebody deleted the file on ComfyUI's side. Delete the `.id`, and the picture is made anew.
+- **One picture is left each time.** Its line says why. With status 404, somebody deleted the file on ComfyUI's side. Restart ComfyUI, and start the program again. Until then ComfyUI takes the picture for made, and names the file that is gone.
 - **All of them failed for one reason.** A model is missing, or a node. Put that right, and delete the notes with `rm pictures/*.txt`.

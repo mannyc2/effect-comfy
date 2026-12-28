@@ -34,10 +34,10 @@ const paint = Effect.fn(function* (name: string, job: Job) {
   const outputs = yield* ComfySchema.outputsOf(
     comfy("Run", { workflow: workflowOf(job), promptId })
   )
-  for (const image of ComfySchema.imagesOf(outputs)) {
-    yield* Store.finish(name, yield* comfy("GetImage", image))
-    yield* Console.log("made", name)
-  }
+  const [first] = ComfySchema.imagesOf(outputs)
+  const image = yield* Effect.fromNullishOr(first)
+  yield* Store.finish(name, yield* comfy("GetImage", image))
+  yield* Console.log("made", name)
 })
 
 const giveUp = Effect.fn(function* (name: string, why: string) {
@@ -69,6 +69,8 @@ const program = Effect.gen(function* () {
       paint(name, job).pipe(
         Effect.retry({ while: (error) => isBack(error), times: 5 }),
         Effect.catchTags({
+          NoSuchElementError: () =>
+            giveUp(name, "It saved no picture"),
           PromptValidationError: (error) =>
             giveUp(name, ComfyError.formatValidationError(error)),
           RunFailed: ({ message }) => giveUp(name, message)
