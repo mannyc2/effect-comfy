@@ -311,7 +311,7 @@ const program = Effect.gen(function* () {
   yield* publishData(
     "search/guides",
     Found.Entries,
-    Array.flatMap(Array.zip(guides, texts), ([guide, [, { search }]]) => entriesOf(guide, search))
+    Array.flatMap(Array.zip(guides, texts), ([guide, [, text]]) => entriesOf(guide, text))
   )
 })
 

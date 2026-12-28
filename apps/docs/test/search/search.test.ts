@@ -188,8 +188,13 @@ describe("a text that nothing has all of", () => {
     {
       id: "guides" as const,
       entries: [
-        entry("When a run fails", { about: "CUDA out of memory, fetch failed, ECONNREFUSED", isWhole: true }),
-        entry("Go on when one fails", { text: "one that failed, and the others" })
+        entry("When a run fails", {
+          about: "errors",
+          words: "CUDA out of memory, fetch failed, ECONNREFUSED",
+          isWhole: true
+        }),
+        entry("Go on when one fails", { says: "The others wait for a slow one.", text: "one that failed" }),
+        entry("Status 413")
       ]
     },
     { id: "exports" as const, entries: [entry("ComfyError.isOutOfMemory"), entry("CudaDevice")] }
@@ -216,6 +221,26 @@ describe("a text that nothing has all of", () => {
       nearest("Error: connect ECONNREFUSED 127.0.0.1:8188"),
       Option.some(["ECONNREFUSED", "When a run fails"])
     )
+  })
+
+  it("finds what all of it does, when only its signs were in the way", () => {
+    assert.deepStrictEqual(
+      Option.map(nearestOf("(fetch): failed!", areas), ({ isAll }) => isAll),
+      Option.some(true)
+    )
+    assert.deepStrictEqual(
+      Option.map(nearestOf("(fetch): failed twice", areas), ({ isAll }) => isAll),
+      Option.some(false)
+    )
+  })
+
+  it("finds a status by its number, and nothing by a small one", () => {
+    assert.deepStrictEqual(nearest("413 Payload Too Large"), Option.some(["413", "Status 413"]))
+    assert.deepStrictEqual(nearest("got 4 1 3"), Option.none())
+  })
+
+  it("finds nothing by words that are only in a sentence about something", () => {
+    assert.deepStrictEqual(nearest("the others wait in line"), Option.none())
   })
 
   it("finds nothing by words that say nothing, or are nowhere", () => {

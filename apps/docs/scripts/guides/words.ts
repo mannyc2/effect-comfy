@@ -11,7 +11,9 @@ const Frontmatter = Schema.Struct({
   /** The guides to go on with, by their ids. */
   next: Schema.String,
   /** What readers look for that the guide is about and doesn't call so: `resume, overnight`. */
-  search: Schema.optionalKey(Schema.String)
+  search: Schema.optionalKey(Schema.String),
+  /** What ComfyUI, Node or a browser tells someone who needs the guide. It counts less than a name does. */
+  messages: Schema.optionalKey(Schema.String)
 })
 
 /** What the text can have beside it, besides code. */
@@ -41,6 +43,7 @@ export interface Part {
 export interface Text extends Pick<typeof Frontmatter.Type, "title" | "summary" | "section"> {
   readonly next: ReadonlyArray<string>
   readonly search: string
+  readonly messages: string
   readonly intro: ReadonlyArray<Markdown.Block>
   readonly parts: ReadonlyArray<Part>
 }
@@ -118,6 +121,7 @@ export const readGuide = Effect.fnUntraced(function* (id: string, source: string
       (each) => each !== ""
     ),
     search: about.search ?? "",
+    messages: about.messages ?? "",
     intro,
     parts
   }

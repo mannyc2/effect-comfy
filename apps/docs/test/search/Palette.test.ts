@@ -54,13 +54,16 @@ layer(TestHost.layer(), { buildPerTest: true })("the search", (it) => {
         title: "When a run fails",
         section: "",
         href: "/guides/when-a-run-fails",
-        about: "out of memory"
+        words: "out of memory"
       }
       const play = yield* opened((page) => Effect.succeed(page === "search/guides" ? [guide] : []))
       yield* play.type(field, "torch.OutOfMemoryError: out of memory. Tried to allocate 2.00 GiB")
       yield* play.expect(partly).toHaveText("Nothing here has all of that. This is for “out of memory”.")
       yield* play.expect(option(/When a run fails/)).toExist()
       yield* play.type(field, "memory")
+      yield* play.expect(option(/When a run fails/)).toExist()
+      yield* play.expect(partly).toBeAbsent()
+      yield* play.type(field, "Out: of memory!")
       yield* play.expect(option(/When a run fails/)).toExist()
       yield* play.expect(partly).toBeAbsent()
       yield* play.type(field, "zebra crossing")

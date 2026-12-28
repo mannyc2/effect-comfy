@@ -112,7 +112,10 @@ export const PaletteNoDeps = Html.component({
     const nearest = found.length === 0 ? nearestOf(typed, all) : Option.none()
     const shown = Option.match(nearest, { onNone: () => found, onSome: ({ areas: near }) => near })
     const meant = Option.match(nearest, { onNone: () => typed, onSome: ({ words }) => words })
-    const partly = Option.map(nearest, ({ words }) => `Nothing here has all of that. This is for “${words}”.`)
+    const partly = Option.map(
+      Option.filter(nearest, ({ isAll }) => !isAll),
+      ({ words }) => `Nothing here has all of that. This is for “${words}”.`
+    )
     const byValue = new Map(
       Array.flatMap(shown, ({ entries, id }) => Array.map(entries, (entry) => [valueOf(id, entry), entry] as const))
     )

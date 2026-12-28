@@ -122,6 +122,6 @@ A program is killed when it has no time to stop anything, as with `kill -9`, in 
 
 - **You changed a text, and the old picture stays.** The program goes by the name. Give the picture a new name, or delete all its files in `pictures`. When you change `workflow.ts`, begin with an empty folder.
 - **A picture is made twice.** Two copies of the program ran at once. Each looks for an id before it makes one, but at the same moment both find none.
-- **Everything is left at once.** ComfyUI answers, but not to you: the password or the API key in `comfy.ts` is wrong. The line of each picture says so.
+- **Everything is left at once.** ComfyUI answers, but not to you (status 401 or 403): the password or the API key in `comfy.ts` is wrong. The line of each picture says so.
 - **One picture is left each time.** Its line says why. With status 404, somebody deleted the file on ComfyUI's side. Restart ComfyUI, and start the program again. Until then ComfyUI takes the picture for made, and names the file that is gone.
 - **All of them failed for one reason.** A model is missing, or a node. Put that right, and delete the notes with `rm pictures/*.txt`.

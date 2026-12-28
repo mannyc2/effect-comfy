@@ -2,6 +2,7 @@
 title: Show a run in a web page
 summary: A button on your site that has ComfyUI paint, and a bar that says how far it is.
 search: web page, browser, website, frontend, Next.js, SvelteKit, Hono, React, server-sent events, SSE, progress bar
+messages: blocked by CORS policy, no Access-Control-Allow-Origin header is present on the requested resource
 section: When others depend on it
 next: share-one-comfyui, stop-and-retry
 ---
@@ -10,7 +11,7 @@ next: share-one-comfyui, stop-and-retry
 
 Someone types a few words on your site, presses a button and watches their picture come. Try it on the page here. No model paints there: a fake ComfyUI answers, with pictures that are ready.
 
-Your site needs two things for that: a page, and a route on your server that the page asks. The route has ComfyUI do the work. The page never talks to ComfyUI itself, so a visitor doesn't learn where it is.
+Your site needs two things for that: a page, and a route on your server that the page asks. The route has ComfyUI do the work. The page never talks to ComfyUI itself: the browser would block that (CORS), and a visitor doesn't learn where ComfyUI is.
 
 You can go from an empty folder to this page here. If you have a site already, made with Next.js, SvelteKit, Hono or anything else that answers a `Request` with a `Response`, the same files fit in there, and [See it in your browser](#see-it-in-your-browser) says where.
 
