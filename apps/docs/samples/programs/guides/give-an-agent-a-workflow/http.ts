@@ -4,7 +4,7 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- NodeHttpServer.layer takes Node's createServer
 import { createServer } from "node:http"
 import { NodeHttpServer, NodeRuntime } from "@effect/platform-node"
-import { Config, Effect, Layer } from "effect"
+import { Config, Effect, Layer, Redacted } from "effect"
 import { McpProtocol, McpServer } from "effect/ai"
 import {
   HttpRouter,
@@ -24,12 +24,13 @@ const Mcp = McpServer.layerHttp({
 
 const Door = HttpRouter.middleware(
   Effect.gen(function* () {
-    const token = yield* Config.String("POSTCARDS_TOKEN")
+    const token = yield* Config.Redacted("POSTCARDS_TOKEN")
     return (answer) =>
       Effect.flatMap(
         HttpServerRequest.HttpServerRequest,
         ({ headers }) =>
-          headers["authorization"] === `Bearer ${token}`
+          headers["authorization"] ===
+          `Bearer ${Redacted.value(token)}`
             ? answer
             : Effect.succeed(
                 HttpServerResponse.empty({ status: 401 })

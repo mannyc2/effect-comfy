@@ -2,18 +2,25 @@
 // @beside guides/give-an-agent-a-workflow/http
 // @env POSTCARDS_TOKEN a-long-secret
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
-import { Config, Console, Effect, FileSystem, Layer } from "effect"
+import {
+  Config,
+  Console,
+  Effect,
+  FileSystem,
+  Layer,
+  Redacted
+} from "effect"
 import { McpClient, McpProtocol } from "effect/ai"
 import { FetchHttpClient } from "effect/http"
 
 const Postcards = Layer.unwrap(
   Effect.gen(function* () {
-    const token = yield* Config.String("POSTCARDS_TOKEN")
+    const token = yield* Config.Redacted("POSTCARDS_TOKEN")
     return McpClient.layerHttp({
       name: "agent",
       version: "1.0.0",
       url: "http://studio:3000/mcp",
-      headers: { authorization: `Bearer ${token}` },
+      headers: { authorization: `Bearer ${Redacted.value(token)}` },
       protocol: McpProtocol.v2025_11_25
     })
   })
