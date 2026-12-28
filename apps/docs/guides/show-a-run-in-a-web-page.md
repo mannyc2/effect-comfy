@@ -135,7 +135,7 @@ const refusal = Effect.fn(function* (request: Request, text: string) {
 
 Their words get into the workflow only where `params` names an input, and there they are nothing but words. Never let a page send a workflow, or the name of an input: a workflow can do whatever ComfyUI can.
 
-There is one GPU and one queue. Whoever asks a hundred times keeps all others waiting, so `refusal` gives each visitor five pictures an hour. It knows them by the address that a proxy before your server writes into `x-forwarded-for`. Where people log in, take their name instead. The limiter counts in the memory of one server, and `RateLimiter.layerStoreRedis` counts for several.
+There is one GPU and one queue. Whoever asks a hundred times keeps all others waiting, so `refusal` gives each visitor five pictures an hour. It knows them by the address that a proxy before your server writes into `x-forwarded-for`. The proxy has to write that header anew, or a visitor can put there what they like. Where people log in, take their name instead. The limiter counts in the memory of one server, and `RateLimiter.layerStoreRedis` counts for several.
 
 Nobody guesses the address of a picture, since the id in it is random. But whoever has the address sees the picture. If pictures are private, write down whose id it is when you see `Queued`, and look there first in `GET`.
 

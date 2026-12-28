@@ -91,9 +91,12 @@ export const Output = Schema.TaggedUnion({
   Unanswered: { ...at, call: Schema.Int },
   /** It tried to connect, and there was nobody. */
   Knocked: at,
-  /** Its machine can't be reached from now on. */
-  Cut: { ...at, server: Schema.String },
+  /** Its machine can't be reached from now on. If it restarts, all that waited in it is gone, and so is its history. */
+  Cut: { ...at, server: Schema.String, restarts: Schema.optional(Schema.Literal(true)) },
   Joined: { ...at, server: Schema.String },
+  /** Someone stopped the program, or something killed it, and later it is started again. */
+  Stopped: { ...at, by: Schema.Literals(["ctrl-c", "kill"]) },
+  Started: at,
   Ended: {
     ...at,
     /** Left out when it got to its end. */

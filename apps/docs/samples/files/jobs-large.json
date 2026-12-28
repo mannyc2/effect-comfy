@@ -1,0 +1,7 @@
+{
+  "storm": { "text": "a lighthouse in a storm", "width": 1216, "height": 832 },
+  "planet": { "text": "a planet with rings", "width": 3072, "height": 2048 },
+  "sail": { "text": "a red sailboat at sunset", "width": 1216, "height": 832 },
+  "cabin": { "text": "a log cabin in the snow", "width": 1216, "height": 832 },
+  "desert": { "text": "a cactus under the moon", "width": 832, "height": 1216 }
+}

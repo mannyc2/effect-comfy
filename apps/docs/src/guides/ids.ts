@@ -9,6 +9,7 @@ export const ids = [
   "images-and-files",
   "when-a-run-fails",
   "stop-and-retry",
+  "make-many-pictures",
   "test-without-a-gpu",
   "share-one-comfyui",
   "show-a-run-in-a-web-page",

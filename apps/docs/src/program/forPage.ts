@@ -21,6 +21,16 @@ export interface Away {
   readonly host: string
   readonly from: number
   readonly to: Option.Option<number>
+  /** Whether it is ComfyUI itself that ends: then it comes back with an empty queue and an empty history. */
+  readonly restarts: boolean
+}
+
+/** When a program is stopped, and when it is started again, in milliseconds. */
+export interface Stop {
+  /** Ctrl+C lets it clean up. A kill doesn't, and neither does a crash or a power cut. */
+  readonly by: "ctrl-c" | "kill"
+  readonly at: number
+  readonly again: number
 }
 
 /** What someone does in a web page: what they type into its field, and which buttons they press, each after a while. */
@@ -51,6 +61,8 @@ export interface Setup {
   readonly route: Option.Option<string>
   /** What someone does in the web page that it is the script of. */
   readonly visit: Option.Option<Visit>
+  /** Someone stops it and starts it again: `// @stop kill 3000 4000`. */
+  readonly stop: Option.Option<Stop>
   /** Whether to show its workflow under it. */
   readonly hasGraph: boolean
   /** What it and ComfyUI say to each other, if that is to be seen, and whether it looks into the queue itself. */
@@ -68,6 +80,8 @@ const pressesIn = (texts: ReadonlyArray<string>): Visit["presses"] =>
       onSome: (after) => ({ button: Array.join(rest, " "), after })
     })
   })
+
+const timeOf = (text: string): number => Option.getOrElse(Number.parse(text), () => 0)
 
 export const setupOf = (source: string): Setup => {
   const notes = notesOf(String.split(source, "\n"))
@@ -96,8 +110,12 @@ export const setupOf = (source: string): Setup => {
       return [path, address] as const
     }),
     away: Array.map(all("away"), (text) => {
-      const [host, from = "", to = ""] = String.split(text, " ")
-      return { host, from: Option.getOrElse(Number.parse(from), () => 0), to: Number.parse(to) }
+      const [host, from = "", to = "", how] = String.split(text, " ")
+      return { host, from: timeOf(from), to: Number.parse(to), restarts: how === "restarts" }
+    }),
+    stop: Option.map(Array.head(all("stop")), (text) => {
+      const [by, at = "", again = ""] = String.split(text, " ")
+      return { by: by === "kill" ? "kill" : "ctrl-c", at: timeOf(at), again: timeOf(again) }
     }),
     route: Array.head(all("route")),
     visit: Option.map(Array.head(all("page")), (words) => ({ words, pause: 350, presses: pressesIn(all("press")) })),

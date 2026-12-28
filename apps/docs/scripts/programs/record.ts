@@ -60,6 +60,7 @@ export const record = Effect.fnUntraced(function* (folder: string, id: string) {
       visit: Option.getOrUndefined(
         Option.orElse(setup.visit, () => Option.flatMap(caller, (each) => each.setup.visit))
       ),
+      stop: Option.getOrUndefined(setup.stop),
       hasTalk: Option.isSome(setup.talk),
       onTaken: (workflow) => {
         taken = Option.some(workflow)

@@ -78,6 +78,8 @@ const wordsOf = (outputs: ReadonlyArray<Output>): ReadonlyArray<string> =>
         Knocked: () => Option.none(),
         Cut: (cut) => Option.some(`cut ${cut.server} at ${cut.at}`),
         Joined: (joined) => Option.some(`joined ${joined.server} at ${joined.at}`),
+        Stopped: (stopped) => Option.some(`${stopped.by} at ${stopped.at}`),
+        Started: (started) => Option.some(`started at ${started.at}`),
         Ended: () => Option.some("ended")
       })
     )
@@ -100,6 +102,21 @@ const printed = (outputs: ReadonlyArray<Output>): ReadonlyArray<string> =>
     Array.filter(outputs, (each) => Output.guards.Printed(each)),
     ({ text }) => text
   )
+
+const countOf = (outputs: ReadonlyArray<Output>, is: (output: Output) => boolean): number =>
+  Array.filter(outputs, (each) => is(each)).length
+
+/** Runs under an id that it keeps in a file, as a program does that can be started again. */
+const kept = Effect.gen(function* () {
+  const comfy = yield* ComfyClient.ComfyClient
+  const fs = yield* FileSystem.FileSystem
+  const isAgain = yield* fs.exists("id.txt")
+  yield* isAgain ? Effect.void : fs.writeFileString("id.txt", yield* ComfySchema.randomPromptId)
+  const promptId = yield* Schema.decodeEffect(ComfySchema.NewPromptId)(yield* fs.readFileString("id.txt"))
+  yield* Console.log(at(1), isAgain ? "again" : "first")
+  const outputs = yield* ComfySchema.outputsOf(comfy("Run", { workflow: Samples.txt2img, promptId }))
+  yield* Console.log(at(2), ComfySchema.imagesOf(outputs).length)
+}).pipe(Effect.onInterrupt(() => Console.log(at(3), "cleaned up")))
 
 /** A server that says hello with the token of its environment. */
 const server = Effect.gen(function* () {
@@ -288,7 +305,7 @@ layer(layerSite)("play", (it) => {
     Effect.gen(function* () {
       const main = Effect.flatMap(run(Samples.txt2img), (images) => Console.log(at(2), images.length))
       const outputs = yield* recorded(part(program(main)), {
-        away: [{ host: near, from: 1500, to: Option.some(3200) }]
+        away: [{ host: near, from: 1500, to: Option.some(3200), restarts: false }]
       })
       const words = wordsOf(outputs)
       assert.include(words, `cut ${near} at 1500`)
@@ -301,12 +318,72 @@ layer(layerSite)("play", (it) => {
     })
   )
 
+  it.effect("has a server come back from a restart with nothing of what it had", () =>
+    Effect.gen(function* () {
+      const main = Effect.gen(function* () {
+        yield* Console.log(yield* tagOf(run(Samples.txt2img)))
+        yield* Console.log(yield* tagOf(run(Samples.txt2img)))
+      })
+      const outputs = yield* recorded(part(program(main)), {
+        away: [{ host: near, from: 1500, to: Option.some(2500), restarts: true }]
+      })
+      assert.deepStrictEqual(printed(outputs), ["PromptNotFound", "made"])
+      assert.isTrue(Array.some(outputs, (each) => Output.guards.Cut(each) && each.restarts === true))
+      const [, second] = Array.filter(outputs, (each) => Output.guards.Took(each))
+      assert.deepStrictEqual(second?.kept, [])
+      assert.strictEqual(
+        countOf(outputs, (each) => each.at > 1500 && each.at < 2500 && Output.guards.Worked(each)),
+        0
+      )
+    })
+  )
+
+  it.effect("starts a program again that was killed, with the files that it wrote, and ComfyUI goes on meanwhile", () =>
+    Effect.gen(function* () {
+      const outputs = yield* recorded(part(program(kept)), {
+        hasTalk: true,
+        stop: { by: "kill", at: 1000, again: 2000 }
+      })
+      const words = Array.filter(wordsOf(outputs), (each) => /^(?:\d|kill|started)/.test(each))
+      assert.deepStrictEqual(words, ["1: first", "kill at 1000", "started at 2000", "1: again", "2: 1"])
+      assert.strictEqual(
+        countOf(outputs, (each) => Output.guards.Took(each)),
+        1
+      )
+      // It was gone, so it asked nothing.
+      assert.strictEqual(
+        countOf(outputs, (each) => each.at > 1000 && each.at < 2000 && Output.guards.Asked(each)),
+        0
+      )
+    })
+  )
+
+  it.effect("lets a program clean up that someone stops with Ctrl+C", () =>
+    Effect.gen(function* () {
+      const outputs = yield* recorded(part(program(kept)), { stop: { by: "ctrl-c", at: 1000, again: 2000 } })
+      const words = Array.filter(wordsOf(outputs), (each) => /^(?:\d|ctrl|started)/.test(each))
+      assert.deepStrictEqual(words, [
+        "1: first",
+        "ctrl-c at 1000",
+        "3: cleaned up",
+        "started at 2000",
+        "1: again",
+        "2: 1"
+      ])
+      // The library stops the prompt with it, and the next try queues it again.
+      assert.strictEqual(
+        countOf(outputs, (each) => Output.guards.Queued(each)),
+        2
+      )
+    })
+  )
+
   it.effect("says what a program ends with when it fails", () =>
     Effect.gen(function* () {
       const main = Effect.flatMap(HttpClient.HttpClient, (client) => client.get(`http://${near}/queue`))
       const problems: Array<string> = []
       const outputs = yield* recorded(part(program(main)), {
-        away: [{ host: near, from: 0, to: Option.none() }],
+        away: [{ host: near, from: 0, to: Option.none(), restarts: false }],
         onFailed: (problem) => problems.push(problem)
       })
       const words = wordsOf(outputs)

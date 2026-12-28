@@ -28,8 +28,8 @@ export interface Written {
 export class Disk extends Context.Service<
   Disk,
   {
-    /** What is there before the program runs. */
-    readonly given: HashMap.HashMap<string, Uint8Array>
+    /** What is on it. A program that is started again finds what it wrote before. */
+    readonly files: Ref.Ref<HashMap.HashMap<string, Uint8Array>>
     readonly onWrite: (written: Written) => Effect.Effect<void>
   }
 >()("docs/program/Disk") {}
@@ -45,9 +45,8 @@ const chunksOf = (bytes: Uint8Array): ReadonlyArray<Uint8Array> =>
 const layerMemory = Layer.effect(
   FileSystem.FileSystem,
   Effect.gen(function* () {
-    const { given, onWrite } = yield* Disk
+    const { files, onWrite } = yield* Disk
     const path = yield* Path.Path
-    const files = yield* Ref.make(given)
     const at = (name: string) => path.normalize(name)
     const read = (method: string, name: string) =>
       Effect.flatMap(Ref.get(files), (all) =>

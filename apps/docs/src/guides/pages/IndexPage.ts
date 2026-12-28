@@ -52,7 +52,7 @@ export const GuidesNoDeps = Html.component({
               .children(
                 h.h2(title),
                 h.ul
-                  .class(own.length === 3 && "is-three")
+                  .class((own.length === 3 || own.length === 5) && "is-three")
                   .children(
                     Array.map(own, (guide) =>
                       h.li.key(guide.id).children(GuideLink(h, { key: guide.id, props: { guide } }))
