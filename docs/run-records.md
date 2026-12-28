@@ -163,7 +163,7 @@ can't see:
 - the `url` if you use more than one ComfyUI.
 
 **Black pictures.** ComfyUI counts a black picture as a success, and a record has no picture. If your program has it,
-it can say so with `isBlack`.
+it can say so with `isBlack`, also of a run that saved one and then failed.
 
 **Unusual** is what more than half of the others did in one other way. There have to be three others at least. Settings
 are compared with those of the runs that used the same models, once there are three of them.

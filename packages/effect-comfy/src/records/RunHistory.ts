@@ -418,9 +418,10 @@ export interface RunHistory {
  * Reads the runs that the other functions compare, in any order. Leave none out
  * that may still be going on, or what it is making can be offered to be made again.
  *
- * `isBlack` says of a run that succeeded whether its pictures came out black,
- * which ComfyUI does not notice and a record can't tell. Such a run counts as
- * failed.
+ * `isBlack` says of a run whether a picture that it saved came out black, which
+ * ComfyUI does not notice and a record can't tell. One that succeeded counts as
+ * failed then. It is asked about runs that failed or were interrupted too, since
+ * those can have saved one before that.
  *
  * **Example** (Reading the last 500 runs)
  *

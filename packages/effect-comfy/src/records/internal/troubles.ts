@@ -27,8 +27,8 @@ import { isAdded, isOwnText, type Say } from "./costs.ts"
 import { type Facts, hasResult, isCounted, isGood, type Runs, upstream } from "./facts.ts"
 import { isOnlyTold } from "./inputs.ts"
 import { canTakeMemory, keepsMore, placeOf } from "./memory.ts"
-import { isSameMachine, othersOf, pairedWith, twinOf } from "./pairing.ts"
-import { resultsIn } from "./results.ts"
+import { isSameMachine, type Other, othersOf, pairedWith, twinOf } from "./pairing.ts"
+import { resultsIn, wasCutShort } from "./results.ts"
 import { addressOf, type End, foundNone, isSameStart } from "./sent.ts"
 import { textOf } from "./values.ts"
 
@@ -88,20 +88,39 @@ interface Evidence {
   readonly suspects: ReadonlyArray<Found>
 }
 
-/** The runs that got past these nodes, or did without them. The one that says the most comes first. */
+/** Whether another run got past these nodes, or did without them. */
+const gotPast = ({ facts, pairs }: Other, nodes: ReadonlyArray<string>): boolean =>
+  Array.every(nodes, (id) => {
+    const twin = twinOf(pairs, facts, id)
+    return twin === undefined || hasResult(facts, twin.id)
+  })
+
+/**
+ * Whether another run made these outputs too: it was asked for them, and has them or what they were given. ComfyUI can
+ * have one in its cache that nobody asked for that time.
+ */
+const madeToo = ({ facts, pairs }: Other, ends: ReadonlyArray<string>): boolean => {
+  const { outputs } = facts.run
+  return Array.every(ends, (id) => {
+    const twin = twinOf(pairs, facts, id)
+    return (
+      twin === undefined ||
+      ((outputs === undefined || Array.contains(outputs, twin.id)) &&
+        (hasResult(facts, twin.id) || Array.every([...twin.links.values()], ([source]) => hasResult(facts, source))))
+    )
+  })
+}
+
+/** Those of the other runs that say something. The one that says the most comes first. */
 const evidenceOf = (
   runs: Runs,
   own: Facts,
-  nodes: ReadonlyArray<string>,
+  isMeant: (other: Other) => boolean,
   { sayOf, ...asked }: Asked & { readonly sayOf: (found: Found) => Say }
 ): ReadonlyArray<Evidence> => {
   const others = Array.filter(
     othersOf(runs, own, (other) => isSameMachine(own, other)),
-    ({ facts, pairs }) =>
-      Array.every(nodes, (id) => {
-        const twin = twinOf(pairs, facts, id)
-        return twin === undefined || hasResult(facts, twin.id)
-      })
+    (other) => isMeant(other)
   )
   const evidence = Array.map(others, ({ facts, pairs }): Evidence => {
     const found = differencesOf(own, facts, pairs, asked)
@@ -320,9 +339,6 @@ const newestOf = (runs: Runs, own: Facts, isIt: (other: Facts) => boolean): RunI
     )
   )
 
-const wasCutShort = ({ run: { outcome } }: Facts): boolean =>
-  outcome !== undefined && Outcome.isAnyOf(["Failed", "Interrupted"])(outcome)
-
 // The newest in which all of it ran, also when that one failed in something else later on. One that had some of it from
 // the cache comes after those, since ComfyUI didn't save it again, and so does one that came too late to see it.
 const doneBy = (runs: Runs, wanted: Facts): RunId | undefined => {
@@ -332,7 +348,7 @@ const doneBy = (runs: Runs, wanted: Facts): RunId | undefined => {
       runs,
       wanted,
       (other) =>
-        (isGood(other) || (!isCacheEnough && wasCutShort(other))) &&
+        (isGood(other) || (!isCacheEnough && wasCutShort(other) && !other.isBlack)) &&
         isCounted(other) &&
         hasMade(wanted, other, isCacheEnough)
     )
@@ -428,10 +444,14 @@ const isOpen = (runs: Runs, each: Facts): boolean => {
 const isUnknown = ({ run }: Facts): boolean => run.workflow === undefined
 
 // The newest other run that may have made the same, or may still. One that worked may have too, when its record doesn't
-// show all that it gave.
+// show all that it gave, and so may one that failed only in something else.
 const madeBy = (runs: Runs, wanted: Facts, isGone: (other: Facts) => boolean = isGood): RunId | undefined => {
-  const { mayGive } = resultsIn(runs)
-  return newestOf(runs, wanted, (other) => (isGone(other) || isOpen(runs, other)) && mayGive(wanted, other))
+  const { mayGive, mayHaveMade } = resultsIn(runs)
+  return newestOf(
+    runs,
+    wanted,
+    (other) => ((isGone(other) || isOpen(runs, other)) && mayGive(wanted, other)) || mayHaveMade(wanted, other)
+  )
 }
 
 // Whoever asked for the same after another run had made it wanted it anyway, and one from later is that other try. A run
@@ -470,21 +490,23 @@ const offered = (runs: Runs, own: Facts, ideas: ReadonlyArray<Idea>): Offer => {
 // Each way to go wrong
 // -----------------------------------------------------------------------------
 
-// The outputs that a run was asked for, or else those that ran.
-const endsIn = ({ byId, run: { nodes, outputs }, shape }: Facts): ReadonlyArray<string> =>
-  Array.filter(outputs ?? Record.keys(nodes), (id) =>
-    outputs === undefined ? byId.has(id) && !shape.readers.has(id) : byId.has(id)
-  )
+// The outputs that a run was asked for, or else those that it has. The black one can be from the cache.
+const endsIn = (own: Facts): ReadonlyArray<string> => {
+  const { byId, run, shape } = own
+  return run.outputs === undefined
+    ? Array.filter([...byId.keys()], (id) => !shape.readers.has(id) && hasResult(own, id))
+    : Array.filter(run.outputs, (id) => byId.has(id))
+}
 
 const black = (runs: Runs, own: Facts): Read => {
   // What the run wasn't asked for, it didn't make. So only what leads to its pictures can be the reason, and only a run
   // that made them too says something.
   const ends = endsIn(own)
   const asked: Asked = ends.length === 0 ? {} : { among: upstream(own.byId, ends) }
-  const pictures = Array.flatMap(ends, (id) =>
-    Array.map(Array.fromIterable(own.byId.get(id)?.links.values() ?? []), ([source]) => source)
-  )
-  const evidence = evidenceOf(runs, own, pictures, { ...asked, sayOf: (each) => canBlacken(each) })
+  const evidence = evidenceOf(runs, own, (other) => madeToo(other, ends), {
+    ...asked,
+    sayOf: (each) => canBlacken(each)
+  })
   const isInVain = triedInVain(runs, own, asked, ({ isBlack }) => isBlack)
   // When only one run worked, and with another seed, it can just as well have been the seed.
   const isAlone = (first: Evidence): boolean => evidence.length === 1 && !first.isSameSeed
@@ -526,7 +548,7 @@ const failed = (runs: Runs, own: Facts, outcome: Ended<"Failed">): Read => {
   const isEncoder = outOfMemory && isOnlyTold(classType ?? "")
   const sayOf = (found: Found): Say =>
     isOwnText(found, at) && !isEncoder ? "maybe" : outOfMemory ? canTakeMemory(found, place) : canFail(found)
-  const evidence = evidenceOf(runs, own, at === undefined ? [] : [at], { ...asked, sayOf })
+  const evidence = evidenceOf(runs, own, (other) => gotPast(other, at === undefined ? [] : [at]), { ...asked, sayOf })
   const isInVain = triedInVain(
     runs,
     own,
@@ -582,7 +604,10 @@ const refused = (runs: Runs, own: Facts, { error, ...outcome }: Ended<"Refused">
   const isKnown = nodes.length > 0 && !Array.some(problems, (each) => seedOf(each) !== undefined)
   const asked = { namesOf: new Set(nodes) }
   const evidence = isKnown
-    ? evidenceOf(runs, own, nodes, { ...asked, sayOf: (each) => (isNamed(each) ? "yes" : "no") })
+    ? evidenceOf(runs, own, (other) => gotPast(other, nodes), {
+        ...asked,
+        sayOf: (each) => (isNamed(each) ? "yes" : "no")
+      })
     : []
   const isInVain = triedInVain(runs, own, asked, (other) => Outcome.guards.Refused(other.run.outcome))
   const isWhole = ({ suspects }: Evidence): boolean =>

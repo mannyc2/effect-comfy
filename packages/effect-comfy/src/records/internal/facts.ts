@@ -11,8 +11,8 @@ import { isModelFile } from "../../internal/modelFiles.ts"
 import type { Patch } from "../RunHistory.ts"
 import type { RecordedNode, RunId, RunRecord } from "../RunRecord.ts"
 import { isLoraRow } from "./hiding.ts"
-import { isApplied, isLora, type Kind, kindOf, timeText } from "./inputs.ts"
-import { type End, isLate, readPrompts, type Sent } from "./sent.ts"
+import { isApplied, isLora, type Kind, kindOf, rowless, timeText } from "./inputs.ts"
+import { type End, isLate, isSameEnd, readPrompts, sawEnd, type Sent } from "./sent.ts"
 import { type Link, numbering, type Shape, shapeOf, type Wired } from "./shapes.ts"
 import { type Timing, timingOf } from "./timing.ts"
 import { type Json, textOf, valueText } from "./values.ts"
@@ -46,7 +46,7 @@ export interface Holder {
 }
 
 export interface Facts extends Sent {
-  /** What its prompt gave is black. */
+  /** What its prompt gave is black, or some of what it gave before it failed. */
   readonly isBlack: boolean
   readonly shape: Shape
   /** In the order of the shape. */
@@ -121,7 +121,7 @@ const workOf = (inputs: Iterable<readonly [string, Json]>, kinds: ReadonlyMap<st
   let text = ""
   for (const [input, value] of inputs) {
     const counts = timeText(kinds.get(input) ?? "other", value)
-    text += counts === "" ? "" : `\n${input} ${counts}`
+    text += counts === "" ? "" : `\n${rowless(input, value)} ${counts}`
   }
   return text
 }
@@ -335,15 +335,16 @@ export const readAll = (records: ReadonlyArray<RunRecord>, isBlackRun: (run: Run
 
   const newestFirst = Array.sortWith(records, ({ id }) => id, Order.flip(Order.String))
   const { ends, jobs, sent } = readPrompts(newestFirst)
-  // What one run of a prompt gave is what the others of it did.
-  const black = new Set(
-    Array.zipWith(newestFirst, sent, (run, { sender }) =>
-      Predicate.isTagged(run.outcome, "Succeeded") && isBlackRun(run) ? sender : undefined
-    )
-  )
+  const black = Array.flatMap(sent, (each, at) => {
+    const run = newestFirst[at]
+    return run !== undefined && sawEnd(run) && isBlackRun(run) ? [each] : []
+  })
+  // What one run of a prompt gave is what the others of it did. One that saw another end followed it once it was sent again.
+  const isBlack = ({ run, sender }: Sent): boolean =>
+    Array.some(black, (each) => each.sender === sender && isSameEnd(each.run, run))
 
   return {
-    byId: new Map(Array.map(sent, (each) => [each.run.id, read(each, black.has(each.sender))])),
+    byId: new Map(Array.map(sent, (each) => [each.run.id, read(each, isBlack(each))])),
     ends,
     jobs: new Map(
       Array.map(Array.fromIterable(jobs), ([promptId, each]) => [promptId, Array.map(each, (job) => read(job, false))])

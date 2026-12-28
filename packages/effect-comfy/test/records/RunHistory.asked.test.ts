@@ -4,6 +4,7 @@ import { Array, Effect, Layer, Option, Record } from "effect"
 import { RunHistory } from "../../src/records/index.ts"
 import { changed, type More, node, plainWith, run, sampled, timed, type Workflow } from "./pictures.ts"
 import { fixTold, troubleOf, whyTold } from "./telling.ts"
+import { lacking } from "./tries.ts"
 
 /** Two pictures, each with a sampler of its own: that of "9" goes by the guidance `one`, and that of "29" by `two`. */
 const twoWith = (one: number, two: number, seed = 2): Workflow => {
@@ -74,6 +75,30 @@ layer(Layer.empty)("a run that was asked for only some of its outputs", (it) => 
           ["Setting", "23 cfg 12 to 6", "23 cfg 12 to 6"],
           ["Setting", "23 cfg 12 to 6", "23 cfg 12 to 6"]
         ]
+      )
+    })
+  )
+
+  it.effect("came out black for a picture from the cache as well, and other runs only count when they made that", () =>
+    Effect.sync(() => {
+      const [strong, usually] = [twoWith(12, 6), twoWith(6, 6)]
+      const shared = ["4", "5", "6", "7"]
+      const hadFirst: More = { ...timed(parts["29"]), cached: [...shared, "3", "8", "9"] }
+      const enlarged = {
+        ...usually,
+        "11": node("ImageUpscaleWithModel", { image: ["8", 0] }),
+        "9": node("SaveImage", { images: ["11", 0] })
+      }
+      assert.deepStrictEqual(
+        [
+          black(strong, hadFirst, usually, both),
+          // ComfyUI had it from an earlier run, and nobody asked for it.
+          black(strong, both, usually, { ...hadFirst, outputs: ["29"] }),
+          black(enlarged, both, usually, only("29")),
+          // ComfyUI left it out.
+          black(strong, both, usually, { ...timed(parts["29"]), cached: shared, ...lacking("3", "KSampler", "cfg") })
+        ],
+        [["Setting", "3 cfg 12 to 6", "3 cfg 12 to 6"], ["Unknown"], ["Unknown"], ["Unknown"]]
       )
     })
   )

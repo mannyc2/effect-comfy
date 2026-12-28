@@ -513,6 +513,10 @@ layer(Layer.empty)("several runs of one prompt", (it) => {
           [[id(10)]]
         )
       }
+      // One heard that it had failed, after it had saved a black picture. It worked once someone sent it again.
+      const [broke, well] = [found(15, failed("9", "SaveImage")), found(20, worked)]
+      const history = RunHistory.make([broke, well], { isBlack: (each) => each === broke })
+      assert.isTrue(Option.isNone(RunHistory.trouble(history, well.id)))
     })
   )
 
