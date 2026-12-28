@@ -276,7 +276,9 @@ export const layerFetch = Layer.effect(
         if (server === undefined || !isIn || (yield* Deferred.isDone(cut))) {
           return yield* new Unreached()
         }
-        const { handedOn, said } = yield* opened(yield* Effect.promise(() => server.answer(sent.handedOn)))
+        // A clone's own signal no longer tells that the caller hung up once garbage has been collected.
+        const onward = new Request(sent.handedOn, { signal: request.signal })
+        const { handedOn, said } = yield* opened(yield* Effect.promise(() => server.answer(onward)))
         const { text = "" } = said
         yield* Effect.sleep(latency)
         if (yield* Deferred.isDone(cut)) {

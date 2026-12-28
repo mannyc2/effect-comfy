@@ -1,7 +1,7 @@
 import { setFlagsFromString } from "node:v8"
 import { runInNewContext } from "node:vm"
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, Fiber, Layer, Stream } from "effect"
+import { Array, Deferred, Effect, Fiber, Layer, Stream } from "effect"
 import { HttpBody, HttpClient, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { TestClock } from "effect/testing"
 import * as Net from "../../src/lab/Network.ts"
@@ -46,7 +46,22 @@ layer(Net.layer(), { buildPerTest: true })("Network", (it) => {
 setFlagsFromString("--expose_gc")
 const collectGarbage: () => void = runInNewContext("gc")
 
-layer(Net.layerServer(8188).pipe(Layer.provideMerge(Net.layer({ latency: 10 }))))("A call over the network", (it) => {
+// Lets 30 ms go by, with garbage collected all along.
+const collecting = Effect.repeat(
+  Effect.andThen(
+    Effect.sync(() => collectGarbage()),
+    TestClock.adjust("5 millis")
+  ),
+  { times: 6 }
+)
+
+const post = Effect.flatMap(HttpClient.HttpClient, (client) =>
+  client.post("http://127.0.0.1:8188/", { body: HttpBody.jsonUnsafe({ wish: 1 }) })
+)
+
+const Server = Net.layerServer(8188).pipe(Layer.provideMerge(Net.layer({ latency: 10 })))
+
+layer(Server, { buildPerTest: true })("A call over the network", (it) => {
   // In Node 22.19, which CI also runs the tests on, a message that was cloned lost its body to this.
   it.effect("arrives whole, and so does its answer, when garbage is collected on the way", () =>
     Effect.gen(function* () {
@@ -55,19 +70,30 @@ layer(Net.layerServer(8188).pipe(Layer.provideMerge(Net.layer({ latency: 10 })))
           Effect.map(json, (body) => HttpServerResponse.jsonUnsafe({ heard: body }))
         )
       )
-      const call = HttpClient.HttpClient.pipe(
-        Effect.flatMap((client) => client.post("http://127.0.0.1:8188/", { body: HttpBody.jsonUnsafe({ wish: 1 }) })),
-        Effect.flatMap((answer) => answer.json)
+      const answer = yield* Effect.forkChild(
+        Effect.flatMap(post, ({ json }) => json),
+        { startImmediately: true }
       )
-      const answer = yield* Effect.forkChild(call, { startImmediately: true })
-      yield* Effect.repeat(
-        Effect.andThen(
-          Effect.sync(() => collectGarbage()),
-          TestClock.adjust("5 millis")
-        ),
-        { times: 6 }
-      )
+      yield* collecting
       assert.deepStrictEqual(yield* Fiber.join(answer), { heard: { wish: 1 } })
+    })
+  )
+
+  it.effect("ends at the server too when the caller hangs up, whatever was collected meanwhile", () =>
+    Effect.gen(function* () {
+      const arrived = yield* Deferred.make<void>()
+      const ended = yield* Deferred.make<void>()
+      yield* HttpServer.serveEffect(
+        Deferred.succeed(arrived, undefined).pipe(
+          Effect.andThen(Effect.interruptible(Effect.never)),
+          Effect.onInterrupt(() => Deferred.succeed(ended, undefined))
+        )
+      )
+      const call = yield* Effect.forkChild(post, { startImmediately: true })
+      yield* collecting
+      yield* Deferred.await(arrived)
+      yield* Fiber.interrupt(call)
+      yield* Deferred.await(ended)
     })
   )
 })
