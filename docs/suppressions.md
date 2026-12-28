@@ -13,12 +13,17 @@ The list should only shrink.
 - `apps/docs/samples/programs/guides/give-an-agent-a-workflow/http.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: NodeHttpServer.layer takes Node's createServer
 - `apps/docs/samples/programs/guides/share-one-comfyui/host.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: NodeHttpServer.layer takes Node's createServer
 - `apps/docs/samples/programs/guides/share-one-comfyui/limited.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: NodeHttpServer.layer takes Node's createServer
+- `apps/docs/samples/programs/guides/show-a-run-in-a-web-page/page.ts`, `oxlint-disable no-underscore-dangle, effecttsgo/async-function, effecttsgo/global-fetch`: the script of a web page has no Effect
+- `apps/docs/samples/programs/guides/show-a-run-in-a-web-page/states.ts`, `oxlint-disable no-await-in-loop, effect/noThrowStatement, effect/noNewError, effecttsgo/async-function, effecttsgo/global-json, effecttsgo/prefer-effect-string`: the script of a web page has no Effect
+- `apps/docs/samples/programs/guides/show-a-run-in-a-web-page/stop.ts`, `oxlint-disable no-underscore-dangle, effect/noModuleLevelMutableState, effect/noTryCatch, effecttsgo/async-function, effecttsgo/global-fetch`: the script of a web page has no Effect
+- `apps/docs/samples/programs/guides/show-a-run-in-a-web-page/wait.ts`, `oxlint-disable effecttsgo/async-function, effecttsgo/global-fetch`: the script of a web page has no Effect
 - `apps/docs/samples/programs/guides/test-without-a-gpu/again.test.ts`, `oxlint-disable effecttsgo/strict-effect-provide`: each test has a ComfyUI of its own
 - `apps/docs/samples/programs/guides/test-without-a-gpu/breaks.test.ts`, `oxlint-disable effecttsgo/strict-effect-provide`: each test has a ComfyUI of its own
 - `apps/docs/samples/programs/guides/test-without-a-gpu/first.test.ts`, `oxlint-disable effecttsgo/strict-effect-provide`: each test has a ComfyUI of its own
 - `apps/docs/samples/programs/guides/test-without-a-gpu/slow.test.ts`, `oxlint-disable effecttsgo/strict-effect-provide`: each test has a ComfyUI of its own
 - `apps/docs/samples/programs/guides/test-without-a-gpu/workflows.ts`, `oxlint-disable effecttsgo/strict-effect-provide`: each test has a ComfyUI of its own
 - `apps/docs/samples/programs/guides/write-a-workflow/compile.ts`, `oxlint-disable effecttsgo/global-json`: it was compiled a line before, and is to be read as anyone writes JSON
+- `apps/docs/samples/site/server.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: NodeHttpServer.layer takes Node's createServer
 - `apps/docs/scripts/guides/sessions.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: NodeHttpServer.layer takes Node's createServer
 - `apps/docs/scripts/programs/record.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: Bun wants the text of a module at once
 - `apps/docs/scripts/reference/main.ts`, `oxlint-disable-next-line effecttsgo/strict-effect-provide`: which names there are is known only after the library is read
@@ -27,10 +32,12 @@ The list should only shrink.
 - `apps/docs/scripts/reference/session.ts`, `oxlint-disable-next-line effect/noReflectApply`: the procedures and their payloads come from a list, and a client has an overload for each
 - `apps/docs/scripts/reference/terminal.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: NodeHttpServer.layer takes Node's createServer
 - `apps/docs/scripts/types.ts`, `oxlint-disable-next-line effecttsgo/prefer-effect-string`: Effect's takes no function for what comes in its place
+- `apps/docs/src/program/browser.ts`, `oxlint-disable effect/noTryCatch, effecttsgo/async-function, effecttsgo/new-promise`: it stands in for a browser, which has promises
 - `apps/docs/src/program/plain.ts`, `oxlint-disable-next-line no-control-regex`: each of these codes starts with a control character
 - `apps/docs/src/program/play.ts`, `oxlint-disable-next-line effecttsgo/any-unknown-in-error-context`: it is up to a program what it fails with
 - `apps/docs/src/program/play.ts`, `oxlint-disable-next-line typescript/no-misused-spread`: a console's calls are its own, and none needs `this`
 - `apps/docs/src/program/play.ts`, `oxlint-disable-next-line effecttsgo/strict-effect-provide`: each run has a network, servers and files of its own
+- `apps/docs/src/program/server.ts`, `oxlint-disable-next-line effect/noManagedRuntimeInEffect`: a program calls this as `ManagedRuntime.make`
 - `apps/docs/src/program/tests.ts`, `oxlint-disable-next-line effecttsgo/strict-effect-provide, effecttsgo/any-unknown-in-error-context`: each test has a clock of its own, and it is up to it what it fails with
 - `apps/docs/src/program/tests.ts`, `oxlint-disable-next-line effecttsgo/any-unknown-in-error-context`: it is up to a test what it fails with
 - `apps/docs/src/program/tests.ts`, `oxlint-disable-next-line effect/noThrowStatement, effect/noNewError`: an assertion throws, as vitest's do
@@ -42,6 +49,10 @@ The list should only shrink.
 - `apps/docs/test/painter/Studio.test.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: Node has no canvas, and the painter asks this one for nothing else
 - `apps/docs/test/program/forPage.test.ts`, `oxlint-disable-next-line typescript/no-implied-eval`: the code of this file, whose imports lead nowhere
 - `apps/docs/test/program/inspect.test.ts`, `oxlint-disable-next-line effect/noNewError`: a program can print one
+- `apps/docs/test/program/play.test.ts`, `oxlint-disable-next-line effect/noEffectRunInTests`: a web framework calls it, and wants a promise
+- `apps/docs/test/program/play.test.ts`, `oxlint-disable-next-line effect/noEffectRunInTests`: as above
+- `apps/docs/test/program/play.test.ts`, `oxlint-disable-next-line effecttsgo/async-function`: as the script of a page is written
+- `apps/docs/test/program/play.test.ts`, `oxlint-disable-next-line effect/noTryCatch`: and this
 - `apps/docs/test/reference/small/src/Shelf.ts`, `oxlint-disable-next-line effect/noThrowStatement`: nobody runs it, and only what never returns fits both signatures
 - `apps/docs/vite.config.ts`, `oxlint-disable-next-line effecttsgo/strict-effect-provide`: Vite calls it, so each time is a program of its own
 - `examples/src/07-share-comfyui.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: the example picks Node's HTTP server, as an app would

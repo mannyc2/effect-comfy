@@ -3,7 +3,7 @@ import { Array, Option, Predicate, Record, String } from "effect"
 import type { Markdown } from "effect/ui/html"
 import { Exhibit, type Guide, type Step, Turn } from "../../src/guides/Guide.ts"
 import type { Line } from "../../src/data/Doc.ts"
-import { Beside } from "../../src/program/Output.ts"
+import { Beside, Seen } from "../../src/program/Output.ts"
 import { DocsRoute } from "../../src/routes.ts"
 import { fenced, hanging, textOf } from "../reference/markdown/document.ts"
 import { link } from "../reference/markdown/pages.ts"
@@ -41,12 +41,25 @@ const beside = Beside.match({
   Picture: ({ href, name }) => `\`${name}\` is [this picture](${href}).`
 })
 
+const seen = Seen.match({
+  Field: ({ value }) => `a field with "${value}"`,
+  Button: ({ text }) => `a button "${text}"`,
+  Bar: ({ value = 0 }) => `a bar at ${Math.round(value * 100)}%`,
+  Words: ({ text }) => (text === "" ? "" : `the words "${text}"`),
+  Picture: ({ href }) => (href === undefined ? "" : `[the picture](${href})`)
+})
+
 const exhibit = (shown: Exhibit, others: ReadonlyArray<Beside>): string =>
   Exhibit.match(shown, {
     Program: ({ program }) =>
       joined([file(program.file, program.code.source), ...Array.map(others, (each) => beside(each))]),
     Terminal: ({ turns }) => joined(Array.map(turns, (each) => turn(each))),
     Samples: ({ samples }) => joined(Array.map(samples, ({ source }) => fenced("ts", String.trimEnd(source)))),
+    WebPage: ({ address, page }) =>
+      `In the end the page at \`${address}\` has ${joined(
+        Array.map(page, (each) => seen(each)),
+        ", "
+      )}.`,
     Result: ({ command, pictures, printed }) => {
       const saved = Array.map(
         Array.filter(pictures, ({ name }) => name !== ""),
@@ -121,7 +134,9 @@ export const guideText = (
     `# ${title}`,
     summary,
     textOf(intro, { link: (to) => link(to) }),
-    opening === undefined ? "" : `You run the finished program like this:\n\n${exhibit(opening, [])}`,
+    opening === undefined
+      ? ""
+      : `${Exhibit.guards.WebPage(opening) ? "" : "You run the finished program like this:\n\n"}${exhibit(opening, [])}`,
     ...Array.zipWith(steps, othersOf(steps), (each, others) => step(each, others, code)),
     following.length > 0 ? `## Go on with\n\n${guideList(following)}` : ""
   ])}\n`

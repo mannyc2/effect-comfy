@@ -1,0 +1,109 @@
+/* A web page, as it is open in a browser: where it is, and under that a sheet of its own. */
+.web-page {
+  flex: none;
+  color: var(--ink);
+  font-size: var(--note);
+}
+.program .web-page {
+  padding: 0.75rem var(--pad) 1rem;
+  border-top: 1px solid var(--edge);
+}
+.web-page-address {
+  margin-bottom: 0.5rem;
+  color: var(--soft);
+  font-size: var(--small);
+}
+.web-page-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 11rem;
+  gap: 1.25rem;
+  padding: 1.1rem;
+  border-radius: var(--radius);
+  background: var(--raised);
+}
+.web-page-parts {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: start;
+  align-items: center;
+  gap: 0.6rem;
+}
+.web-page-field {
+  flex: 1 1 100%;
+  min-width: 0;
+  height: var(--control);
+  padding: 0 0.7rem;
+  border: 1px solid var(--strong-edge);
+  border-radius: var(--radius-small);
+  background: var(--paper);
+  color: inherit;
+  font: inherit;
+}
+.web-page-button {
+  height: var(--control);
+  padding: 0 1rem;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: var(--ink);
+  color: var(--paper);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.web-page-button:disabled {
+  background: var(--groove);
+  color: var(--soft);
+  cursor: default;
+}
+.web-page-bar {
+  flex: 1 1 100%;
+  height: 0.5rem;
+  margin-top: 0.4rem;
+  border-radius: 0.25rem;
+  background: linear-gradient(var(--ink), var(--ink)) 0 0 / calc(var(--done) * 100%) 100% no-repeat var(--groove);
+}
+.web-page-parts > p {
+  flex: 1 1 100%;
+  min-height: 1lh;
+  margin: 0;
+  color: var(--soft);
+}
+.web-page-picture {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  overflow: clip;
+  border-radius: var(--radius-small);
+  background: var(--groove);
+  color: var(--soft);
+  font-size: var(--small);
+  text-align: center;
+}
+.web-page-picture img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+@container program (min-width: 52rem) {
+  .program .web-page {
+    grid-column: 1 / -1;
+    margin-top: 1rem;
+    padding: 1rem 1.5rem 0;
+  }
+}
+/* What a guide begins with is as large as it fits, and has no program around it. */
+.result .web-page-body {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  padding: 1.5rem;
+  border-radius: var(--radius-large);
+}
+@media (max-width: 34rem) {
+  .web-page-body,
+  .result .web-page-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .program .web-page-picture {
+    max-width: 14rem;
+  }
+}

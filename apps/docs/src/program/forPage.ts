@@ -23,6 +23,14 @@ export interface Away {
   readonly to: Option.Option<number>
 }
 
+/** What someone does in a web page: what they type into its field, and which buttons they press, each after a while. */
+export interface Visit {
+  readonly words: string
+  /** How long they take to look, and to type, in milliseconds. */
+  readonly pause: number
+  readonly presses: ReadonlyArray<{ readonly button: string; readonly after: number }>
+}
+
 /** How a program is run. */
 export interface Setup {
   /** What to call the file, if not by its own name. */
@@ -39,6 +47,10 @@ export interface Setup {
   readonly files: ReadonlyArray<readonly [path: string, address: string]>
   /** The servers that it can't reach all along. */
   readonly away: ReadonlyArray<Away>
+  /** Where a web framework has it, for a file with a function for each method. It has done when its caller has. */
+  readonly route: Option.Option<string>
+  /** What someone does in the web page that it is the script of. */
+  readonly visit: Option.Option<Visit>
   /** Whether to show its workflow under it. */
   readonly hasGraph: boolean
   /** What it and ComfyUI say to each other, if that is to be seen, and whether it looks into the queue itself. */
@@ -46,6 +58,16 @@ export interface Setup {
   /** Whether it is there to show a failure. The build stops at any other that fails. */
   readonly fails: boolean
 }
+
+/** Each says which button it is, and before that how long after the last one, if it isn't at once. */
+const pressesIn = (texts: ReadonlyArray<string>): Visit["presses"] =>
+  Array.map(texts, (text) => {
+    const [first, ...rest] = String.split(text, " ")
+    return Option.match(Number.parse(first), {
+      onNone: () => ({ button: text, after: 0 }),
+      onSome: (after) => ({ button: Array.join(rest, " "), after })
+    })
+  })
 
 export const setupOf = (source: string): Setup => {
   const notes = notesOf(String.split(source, "\n"))
@@ -77,6 +99,8 @@ export const setupOf = (source: string): Setup => {
       const [host, from = "", to = ""] = String.split(text, " ")
       return { host, from: Option.getOrElse(Number.parse(from), () => 0), to: Number.parse(to) }
     }),
+    route: Array.head(all("route")),
+    visit: Option.map(Array.head(all("page")), (words) => ({ words, pause: 350, presses: pressesIn(all("press")) })),
     hasGraph: has("graph"),
     talk: Option.map(Array.head(all("talk")), (text) => ({ looks: text === "looks" })),
     fails: has("fails")
@@ -147,6 +171,8 @@ export const readTextMark = (text: string): readonly [line: number | undefined, 
 export interface Modules {
   readonly platform: string
   readonly tests: string
+  readonly browser: string
+  readonly server: string
 }
 
 const imports: ReadonlyArray<readonly [name: string, of: keyof Modules]> = [
@@ -154,6 +180,23 @@ const imports: ReadonlyArray<readonly [name: string, of: keyof Modules]> = [
   ["node:http", "platform"],
   ["@effect/vitest", "tests"]
 ]
+
+/** Whether a file is there to be run, and not only for others to import. */
+export const isProgram = (source: string): boolean => {
+  const { route, visit } = setupOf(source)
+  return /\brunMain\b|\bit\.(?:effect|live)\(/.test(source) || Option.isSome(route) || Option.isSome(visit)
+}
+
+/** What a file gets from a module of the site's own, behind its last import, so that no line moves. */
+const importing = (name: string, module: string): string =>
+  Array.join(["; import { ", name, " as $", name, " } from ", written(module)], "")
+
+/** A file keeps its runtime for as long as it is loaded, and here each run has a network of its own. */
+const makesRuntime = /\bManagedRuntime\.make\(/
+
+/** The functions of a route, each named after its method. */
+const methodsIn = (source: string): ReadonlyArray<string> =>
+  Array.map(Array.fromIterable(String.matchAll(source, /^export const ([A-Z]+) =/gm)), ([, method = ""]) => method)
 
 const isImportEnd = (line: string): boolean => /^(?:import .*|\} )from "[^"]+"$/.test(line)
 const withModules = (line: string, modules: Modules): string =>
@@ -190,26 +233,43 @@ const marked = (line: string, at: number): string => {
  * come from here start with a `$`.
  */
 export const forPage = (source: string, modules: Modules): string => {
-  const lines = String.split(source, "\n")
-  // One that others import has only their modules to change.
-  if (!/\brunMain\b|\bit\.(?:effect|live)\(/.test(source)) {
-    return Array.join(
-      Array.map(lines, (line) => withModules(line, modules)),
-      "\n"
-    )
-  }
-  const shown = shownLines(lines)
+  const lines = Array.map(String.split(source, "\n"), (line) => String.replace(line, makesRuntime, "$$managed("))
   const lastImport = Option.getOrElse(
     Array.findLastIndex(lines, (line) => isImportEnd(line)),
     () => -1
   )
+  const managed = makesRuntime.test(source) ? importing("managed", modules.server) : ""
+  // One that others import has only their modules to change.
+  if (!isProgram(source)) {
+    return Array.join(
+      Array.map(lines, (line, index) => `${withModules(line, modules)}${index === lastImport ? managed : ""}`),
+      "\n"
+    )
+  }
+  const { route, visit } = setupOf(source)
+  const isPage = Option.isSome(visit)
+  const shown = shownLines(lines)
   const isTests = /\bit\b.* from "@effect\/vitest"$/m.test(source)
   // The statement that has `runMain` in it, wherever in it that is.
   const running = Option.flatMap(
     Array.findLastIndex(lines, (line) => /\bNodeRuntime\.runMain\b/.test(line)),
     (at) => Array.findLastIndex(Array.take(lines, at + 1), (line) => /^[^\s)\]}]/.test(line))
   )
-  const open = `; export const make = ($set) => {${isTests ? " const { it, main: $main } = suite();" : ""}`
+  const open = Array.join(
+    [
+      managed,
+      Option.isSome(route) ? importing("serve", modules.server) : "",
+      isPage ? importing("page", modules.browser) : "",
+      "; export const make = ($set) => {",
+      isTests ? " const { it, main: $main } = suite();" : "",
+      isPage ? " const { document, fetch, URL, main: $main } = $page();" : ""
+    ],
+    ""
+  )
+  const main = Option.match(route, {
+    onNone: () => "$main",
+    onSome: (address) => `$serve(${written(address)}, { ${Array.join(methodsIn(source), ", ")} })`
+  })
   const body = Array.map(lines, (line, index) => {
     if (index <= lastImport) {
       const text = withModules(line, modules)
@@ -223,5 +283,7 @@ export const forPage = (source: string, modules: Modules): string => {
     const inside = String.replace(text, /^export (?=const |interface |type |class )/, "")
     return Option.contains(running, index) ? `const $main = ${inside}` : inside
   })
-  return `${Array.join(body, "\n")}\n; return $main }\n`
+  // The script of a page can do without imports.
+  const first = lastImport === -1 ? open : ""
+  return `${first}${Array.join(body, "\n")}\n; return ${main} }\n`
 }

@@ -10,6 +10,7 @@ import { runASavedWorkflow } from "./run-a-saved-workflow.ts"
 import { sayWhatGoesWhere } from "./say-what-goes-where.ts"
 import { severalGpus } from "./several-gpus.ts"
 import { shareOneComfyui } from "./share-one-comfyui.ts"
+import { showARunInAWebPage } from "./show-a-run-in-a-web-page.ts"
 import { stopAndRetry } from "./stop-and-retry.ts"
 import { testWithoutAGpu } from "./test-without-a-gpu.ts"
 import { whenARunFails } from "./when-a-run-fails.ts"
@@ -26,6 +27,7 @@ export const ideas: Record.ReadonlyRecord<string, Idea> = {
   "when-a-run-fails": whenARunFails,
   "stop-and-retry": stopAndRetry,
   "share-one-comfyui": shareOneComfyui,
+  "show-a-run-in-a-web-page": showARunInAWebPage,
   "several-gpus": severalGpus,
   "give-an-agent-a-workflow": giveAnAgentAWorkflow,
   "test-without-a-gpu": testWithoutAGpu

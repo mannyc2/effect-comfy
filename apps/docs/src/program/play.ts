@@ -8,6 +8,7 @@ import {
   Context,
   Deferred,
   Effect,
+  Equal,
   Exit,
   Fiber,
   HashMap,
@@ -27,14 +28,16 @@ import { ChildProcessSpawner } from "effect/process"
 import type { ApiWorkflow } from "effect-comfy/workflow"
 import type { DidNotLoad } from "../app/chunk.ts"
 import * as Net from "../lab/Network.ts"
+import { Visitor } from "./browser.ts"
 import * as Calls from "./calls.ts"
 import * as Comfy from "./comfy.ts"
 import { Disk } from "./files.ts"
-import { type Away, lineMark, type Set } from "./forPage.ts"
+import { type Away, lineMark, type Set, type Visit } from "./forPage.ts"
 import { inspect } from "./inspect.ts"
-import { Output } from "./Output.ts"
+import { Output, type Seen } from "./Output.ts"
 import * as Pipes from "./pipes.ts"
 import { plain } from "./plain.ts"
+import { layerRun } from "./server.ts"
 
 /** The files of the site by their addresses, from which a program and its ComfyUI have theirs. */
 export class Site extends Context.Service<
@@ -75,6 +78,9 @@ export interface Start extends Part {
   /** Its files, each with its address on the site. */
   readonly files: ReadonlyArray<readonly [path: string, address: string]>
   readonly away?: ReadonlyArray<Away>
+  /** What someone does in the web page, if one of these is the script of one, and what they press besides. */
+  readonly visit?: Visit | undefined
+  readonly presses?: Stream.Stream<string>
   /** Whether to tell what it asks of a ComfyUI, and what it hears back. */
   readonly hasTalk?: boolean
   /** Hears of the workflows that it has a ComfyUI run. */
@@ -162,6 +168,8 @@ const runningPiped = ({ part, pipe }: Startable, says: Console.Console): Effect.
     Effect.onExit((exit) => pipe.end(endOf(exit)))
   )
 
+const nobody: Visit = { words: "", pause: 0, presses: [] }
+
 export const play = ({
   away = [],
   beside,
@@ -172,7 +180,9 @@ export const play = ({
   hasTalk = false,
   main,
   onFailed,
-  onTaken
+  onTaken,
+  presses = Stream.empty,
+  visit = nobody
 }: Start) =>
   Stream.callback<Output, DidNotLoad, Site>((queue) =>
     Effect.gen(function* () {
@@ -259,6 +269,24 @@ export const play = ({
           // It is the page that has no such file, and not ComfyUI. So the program hears nothing of it, and is stopped.
           Effect.catch((error) => Effect.andThen(Deferred.fail(lacking, error), Effect.never))
         )
+      const hrefOf = (written: Uint8Array) =>
+        Option.map(
+          HashMap.findFirst(served, (each, href) => endsWithPicture(href) && isSame(each, written)),
+          ([href]) => href
+        )
+      let looks: ReadonlyArray<Seen> = []
+      const visitor = Visitor.of({
+        visit,
+        presses,
+        hrefOf,
+        onSee: (page) =>
+          Effect.sync(() => {
+            if (!Equal.equals(page, looks)) {
+              looks = page
+              tell(Output.cases.Shown.make({ at: now(), page }))
+            }
+          })
+      })
       const given = yield* Effect.forEach(files, ([path, address]) =>
         Effect.map(shelf.bytes(address), (each) => [path, each] as const)
       )
@@ -267,13 +295,13 @@ export const play = ({
           given: HashMap.fromIterable(given),
           onWrite: ({ bytes: written, line, path }) =>
             Effect.sync(() => {
-              const picture = HashMap.findFirst(served, (each, href) => endsWithPicture(href) && isSame(each, written))
+              const href = hrefOf(written)
               tell(
                 Output.cases.Saved.make({
                   at: now(),
                   path,
                   ...(who === "program" && line !== undefined && { line }),
-                  ...(Option.isSome(picture) && { href: picture.value[0] }),
+                  ...(Option.isSome(href) && { href: href.value }),
                   ...(!endsWithPicture(path) && { text: decoder.decode(written) })
                 })
               )
@@ -297,6 +325,8 @@ export const play = ({
           ])
         ),
         Layer.succeed(Disk, diskOf("program")),
+        Layer.succeed(Visitor, visitor),
+        layerRun,
         Layer.succeed(
           Stdio.Stdio,
           Stdio.make({

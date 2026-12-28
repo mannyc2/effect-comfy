@@ -53,7 +53,13 @@ const programs = (): Plugin => ({
   enforce: "pre",
   transform: {
     filter: { id: /\/samples\/programs\/.*\.ts$/ },
-    handler: (code) => forPage(code, { platform: "/src/program/platform.ts", tests: "/src/program/tests.ts" })
+    handler: (code) =>
+      forPage(code, {
+        platform: "/src/program/platform.ts",
+        tests: "/src/program/tests.ts",
+        browser: "/src/program/browser.ts",
+        server: "/src/program/server.ts"
+      })
   }
 })
 
