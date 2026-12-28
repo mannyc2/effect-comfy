@@ -176,16 +176,10 @@ layer(Env, { buildPerTest: true })("A run with the id of an earlier prompt", (it
       assert.deepStrictEqual(names(yield* Queue.takeN(again, 2)), [queued, "Started"])
       const watching = yield* inBackground(watch)
       assert.deepStrictEqual(names([yield* Queue.take(watching)]), [queued])
-      // Both look for the prompt after 5 seconds without news of it.
-      const looks = MutableRef.make(0)
+      // After 5 seconds without news of it both look for the prompt, in one read of the queue.
       const looked = yield* Latch.make()
       yield* network.reach({
-        http: Network.only(
-          "/api/queue",
-          Network.passesAfter(
-            Effect.suspend(() => (MutableRef.incrementAndGet(looks) === 2 ? looked.open : Effect.void))
-          )
-        ),
+        http: Network.only("/api/queue", Network.passesAfter(looked.open)),
         sockets: true
       })
       yield* TestClock.adjust("5 seconds")

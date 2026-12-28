@@ -60,7 +60,7 @@ import {
   PromptId,
   ServerFeatures
 } from "./ComfySchema.ts"
-import { ExceptionMessage } from "./internal/exceptionMessage.ts"
+import { ExceptionMessage, failureText } from "./internal/exceptionMessage.ts"
 import { RawLogEntries } from "./internal/logEntries.ts"
 import { NullAsMissing } from "./internal/nullAsMissing.ts"
 import { fromPythonJson } from "./internal/pythonJson.ts"
@@ -314,7 +314,7 @@ const messages: Readonly<Record<string, ReturnType<typeof message>>> = {
             nodeId: data.node_id,
             classType: data.node_type,
             exceptionType: data.exception_type,
-            message: data.exception_message
+            message: failureText(data.exception_message, data.exception_type)
           })
   ),
   execution_interrupted: message(

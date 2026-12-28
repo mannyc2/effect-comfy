@@ -62,7 +62,7 @@ For a service there is `ComfyTrace.run`: it makes a trace of each run, with the 
 
 `QueueStatus` tells you who waits, now and after every change, whoever queued it. ComfyUI runs one prompt at a time, unless it was started with `--max-concurrent-workflows`.
 
-You can follow a prompt that is already there too: `WatchPrompt` takes its id, and goes on until it ends. ComfyUI tells its steps only to the one who queued it, so of somebody else's prompt you hear that it is queued and how it ended.
+You can follow a prompt that is already there too: `WatchPrompt` takes its id, and goes on until it ends. ComfyUI tells its steps only to the one who queued it, so of somebody else's prompt you hear that it is queued, that it runs (`Started` with `found: true`, up to five seconds late) and how it ended.
 
 ## What can go wrong
 

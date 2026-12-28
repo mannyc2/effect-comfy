@@ -238,8 +238,8 @@ export type RecordedNode = typeof RecordedNode.Type
  *   chose or watched. It may have been queued with another `workflow`, or for other
  *   `outputs`, than this run was told. A run that found it finished has no `queued`
  *   instead, and one from before 0.0.13 says nothing of it.
- * - `queued`, `running`: when ComfyUI took the prompt, and when it was first
- *   seen running.
+ * - `queued`, `running`: when ComfyUI took the prompt, and when an event first
+ *   showed it running, which is absent when only ComfyUI's queue did.
  * - `began`: when a run that `found` its prompt heard ComfyUI start it. Without
  *   that it may have come later, and `nodes` and `cached` can lack what was before.
  * - `lastEvent`: when ComfyUI was last heard from about it.

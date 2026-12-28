@@ -237,6 +237,8 @@ describe("Prompts.queuePrompt", () => {
 const postedBody = (request: HttpClientRequest.HttpClientRequest) =>
   request.body instanceof HttpBody.Uint8Array ? new TextDecoder().decode(request.body.body) : ""
 
+const CheckAfter = Context.Reference("test/CheckAfter", { defaultValue: () => Duration.seconds(5) })
+
 // A ComfyUI whose answers come from `answering`, and whose events are the
 // ones the test sends. Events sent together arrive together, as a socket
 // delivers frames that come at once.
@@ -257,7 +259,7 @@ const handMade = (
       connects: Effect.succeed(1),
       state: Stream.make(ComfyConnection.ConnectionState.cases.Connected.make({})),
       reactivity: yield* Reactivity.make,
-      checkAfter: Duration.seconds(5),
+      checkAfter: yield* CheckAfter,
       unreachableAfter: Duration.seconds(30)
     })
     const context = yield* Layer.build(
@@ -385,7 +387,9 @@ describe("Prompts.run", () => {
 // A ComfyUI that is slow to queue a prompt: it reads a large one in parts, or a
 // node of it checks its inputs elsewhere, and answers others meanwhile. Before
 // that it can be `busy`, as with a list of all its nodes, and answers nobody.
-const slowToQueue = Effect.fnUntraced(function* (busy: Duration.Input) {
+// `hangs` leaves the first look at its queue without an answer.
+const slowToQueue = Effect.fnUntraced(function* (busy: Duration.Input, { hangs = false } = {}) {
+  const isFirst = yield* Ref.make(hangs)
   const isFree = yield* Latch.make(true)
   const posted = yield* Latch.make()
   const waiting = yield* Ref.make<ReadonlyArray<string>>([])
@@ -414,6 +418,9 @@ const slowToQueue = Effect.fnUntraced(function* (busy: Duration.Input) {
         yield* Ref.update(taken, (ids) => [...ids, ...deleted.delete])
         yield* Ref.update(waiting, (ids) => Array.difference(ids, deleted.delete))
         return answer(request, 200, {})
+      }
+      if (yield* Ref.getAndSet(isFirst, false)) {
+        return yield* Effect.never
       }
       const items = Array.map(yield* Ref.get(waiting), (promptId) => [1, promptId, {}, {}, []])
       return answer(request, 200, path === "/api/queue" ? { queue_running: [], queue_pending: items } : {})
@@ -454,6 +461,57 @@ describe("A call that stops while ComfyUI is still to queue its prompt", () => {
       assert.strictEqual((yield* Fiber.join(again)).promptId, promptId)
       assert.deepStrictEqual(yield* comfy.waiting, [promptId])
     }).pipe(Effect.scoped)
+  )
+})
+
+describe("A run with the id of one that was stopped, and that ComfyUI still runs", () => {
+  it.effect("waits for it to end and runs again, also when a proxy answered the interrupt with a 504", () =>
+    Effect.gen(function* () {
+      const promptId = ComfySchema.PromptId.make("00000000-0000-4000-8000-000000000022")
+      const running = yield* Ref.make<ReadonlyArray<string>>([])
+      const posts = yield* Ref.make(0)
+      const comfy = yield* handMade((request, path) =>
+        Effect.gen(function* () {
+          if (path === "/api/interrupt") {
+            return answer(request, 504, {})
+          }
+          if (request.method === "POST" && path === "/api/prompt") {
+            yield* Ref.update(posts, (count) => count + 1)
+            yield* Ref.set(running, [promptId])
+            return answer(request, 200, { prompt_id: promptId, number: 1 })
+          }
+          const items = Array.map(yield* Ref.get(running), (id) => [1, id, {}, {}, []])
+          return answer(request, 200, path === "/api/queue" ? { queue_running: items, queue_pending: [] } : {})
+        })
+      )
+      const run = Stream.runDrain(comfy.prompts.run({ prompt: Effect.succeed({ workflow: {} }), promptId }))
+      const stopped = yield* Effect.forkScoped(run, { startImmediately: true })
+      yield* TestClock.adjust("1 second")
+      yield* Fiber.interrupt(stopped)
+      yield* Effect.forkScoped(run, { startImmediately: true })
+      yield* TestClock.adjust("1 second")
+      yield* Ref.set(running, [])
+      yield* TestClock.adjust("10 seconds")
+      assert.strictEqual(yield* Ref.get(posts), 2)
+    }).pipe(Effect.scoped)
+  )
+})
+
+describe("A run that is stopped while another stream's look at the queue hangs", () => {
+  it.effect("takes its prompt off the queue", () =>
+    Effect.gen(function* () {
+      const comfy = yield* slowToQueue("0 seconds", { hangs: true })
+      const watching = Stream.runDrain(comfy.prompts.watch({ promptId: yield* ComfySchema.randomPromptId }))
+      yield* Effect.forkScoped(watching, { startImmediately: true })
+      const running = Stream.runDrain(comfy.prompts.run({ prompt: Effect.succeed({ workflow: {} }) }))
+      const run = yield* Effect.forkScoped(running)
+      yield* TestClock.adjust("1 second")
+      const queued = yield* comfy.waiting
+      assert.lengthOf(queued, 1)
+      yield* Effect.forkScoped(Fiber.interrupt(run))
+      yield* TestClock.adjust("10 seconds")
+      assert.deepStrictEqual(yield* comfy.taken, queued)
+    }).pipe(Effect.scoped, Effect.provideService(CheckAfter, Duration.seconds(15)))
   )
 })
 
@@ -638,7 +696,7 @@ const makeClock = Effect.gen(function* () {
   }
 })
 
-// A run on a ComfyUI that runs its prompt until `finish`. `reach` says whether
+// A run on a ComfyUI that has its prompt in the queue until `finish`. `reach` says whether
 // requests get through: refused, or left without an answer. `checks` counts
 // those for the queue, which each check starts with, and `posts` lists every path that something was posted to.
 const runOver = Effect.gen(function* () {
@@ -668,7 +726,7 @@ const runOver = Effect.gen(function* () {
         request,
         200,
         isCheck
-          ? { queue_running: done ? [] : [item], queue_pending: [] }
+          ? { queue_running: [], queue_pending: done ? [] : [item] }
           : { [promptId]: { prompt: item, outputs: {}, status: { status_str: "success" } } }
       )
     })
@@ -784,6 +842,22 @@ describe("A run whose program stood still", () => {
   )
 })
 
+describe("A run that hears only of other prompts", () => {
+  it.effect("fails when ComfyUI has been silent for 30 seconds from the last of them", () =>
+    Effect.gen(function* () {
+      const run = yield* runOver
+      yield* run.reach("silent")
+      yield* TestClock.adjust("4 seconds")
+      const promptId = yield* ComfySchema.randomPromptId
+      yield* run.send([ComfyEvents.ServerEvent.cases.Progress.make({ promptId, nodeId: "3", value: 1, max: 10 })])
+      yield* TestClock.adjust("29 seconds")
+      assert.isTrue(yield* run.isWaiting)
+      yield* TestClock.adjust("1 second")
+      assert.deepStrictEqual(yield* Effect.flip(run.rest), unreachable)
+    }).pipe(Effect.scoped)
+  )
+})
+
 describe("A run with a check that failed long ago", () => {
   it.effect("asks again before it gives up, as its events have put off the next check", () =>
     Effect.gen(function* () {
@@ -812,6 +886,144 @@ describe("A run with a check that failed long ago", () => {
         Option.some(ComfySchema.RunEvent.cases.Succeeded.make({ promptId, outputs: {} }))
       )
       assert.deepStrictEqual(yield* run.posts, ["/api/prompt"])
+    }).pipe(Effect.scoped)
+  )
+})
+
+// A ComfyUI that takes a second to list its queue, as it was when it was asked.
+// What is in it runs when `runs` says so, and waits otherwise.
+const slowToList = Effect.fnUntraced(function* ({
+  has = [],
+  runs = false
+}: {
+  readonly has?: ReadonlyArray<ComfySchema.PromptId>
+  readonly runs?: boolean
+}) {
+  const listed = yield* Ref.make<ReadonlyArray<string>>(has)
+  const reads = yield* Ref.make(0)
+  const comfy = yield* handMade((request, path) =>
+    Effect.gen(function* () {
+      if (request.method === "POST" && path === "/api/prompt") {
+        const { prompt_id } = yield* Schema.decodeEffect(PostedPrompt)(postedBody(request)).pipe(Effect.orDie)
+        yield* Ref.update(listed, (ids) => [...ids, prompt_id])
+        return answer(request, 200, { prompt_id, number: 1 })
+      }
+      if (path !== "/api/queue") {
+        return answer(request, 200, {})
+      }
+      yield* Ref.update(reads, (count) => count + 1)
+      const items = Array.map(yield* Ref.get(listed), (promptId) => [1, promptId, {}, {}, []])
+      const queue = { queue_running: runs ? items : [], queue_pending: runs ? [] : items }
+      return yield* Effect.delay(Effect.succeed(answer(request, 200, queue)), "1 second")
+    })
+  )
+  return {
+    send: comfy.send,
+    reads: Ref.get(reads),
+    watch: (promptId: ComfySchema.PromptId) =>
+      Stream.toQueue(comfy.prompts.watch({ promptId }), { capacity: "unbounded" }),
+    // It leaves its prompt when it stops, so it asks for nothing once the test is over.
+    run: (promptId?: ComfySchema.PromptId) =>
+      Stream.toQueue(comfy.prompts.run({ prompt: Effect.succeed({ workflow: {} }), promptId }), {
+        capacity: "unbounded"
+      }).pipe(Effect.provideService(Prompts.CallerGone, () => true))
+  }
+})
+
+describe("The streams of a client", () => {
+  const { Connected, Status } = ComfyEvents.ServerEvent.cases
+
+  it.effect("share one look at the queue, after it changed as when they hear nothing", () =>
+    Effect.gen(function* () {
+      const has = yield* Effect.replicateEffect(ComfySchema.randomPromptId, 100)
+      const comfy = yield* slowToList({ has })
+      const watches = yield* Effect.forEach(has, (promptId) => comfy.watch(promptId))
+      yield* Network.inTime(Effect.forEach(watches, (events) => Queue.take(events)))
+      // The first look of the first, and one for all who came during it.
+      assert.strictEqual(yield* comfy.reads, 2)
+      yield* comfy.send([Status.make({ queueRemaining: 100 })])
+      yield* TestClock.adjust("2 seconds")
+      assert.strictEqual(yield* comfy.reads, 3)
+      yield* TestClock.adjust("5 seconds")
+      assert.strictEqual(yield* comfy.reads, 4)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("do not take a prompt for gone that was posted while ComfyUI was listing its queue", () =>
+    Effect.gen(function* () {
+      const comfy = yield* slowToList({})
+      yield* Effect.flatMap(comfy.run(), (events) => Queue.take(events))
+      yield* comfy.send([Connected.make({})])
+      yield* TestClock.adjust("500 millis")
+      const later = yield* comfy.run()
+      yield* Queue.take(later)
+      yield* comfy.send([Connected.make({})])
+      yield* TestClock.adjust("3 seconds")
+      assert.strictEqual(yield* comfy.reads, 2)
+      assert.isUndefined(Queue.takeUnsafe(later))
+    }).pipe(Effect.scoped)
+  )
+})
+
+describe("A prompt that is found running", () => {
+  const promptId = ComfySchema.PromptId.make("00000000-0000-4000-8000-000000000031")
+  const { Queued, Started } = ComfySchema.RunEvent.cases
+
+  it.effect("has begun, which its stream says once", () =>
+    Effect.gen(function* () {
+      const comfy = yield* slowToList({ runs: true })
+      // Its events do not reach the run, so a check finds it.
+      const run = yield* comfy.run(promptId)
+      yield* TestClock.adjust("10 seconds")
+      const watch = yield* comfy.watch(promptId)
+      yield* TestClock.adjust("20 seconds")
+      const queued = Queued.make({ promptId, queueNumber: 1 })
+      const started = Started.make({ promptId, found: true })
+      assert.deepStrictEqual(yield* Queue.takeAll(run), [queued, started])
+      assert.deepStrictEqual(yield* Queue.takeAll(watch), [{ ...queued, found: true }, started])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("gives its start alone when ComfyUI tells that while it lists its queue", () =>
+    Effect.gen(function* () {
+      const comfy = yield* slowToList({ runs: true })
+      const run = yield* comfy.run(promptId)
+      // The check begins 5 seconds after the prompt was queued, and takes one.
+      yield* TestClock.adjust("6500 millis")
+      yield* comfy.send([ComfyEvents.ServerEvent.cases.ExecutionStart.make({ promptId })])
+      yield* TestClock.adjust("10 seconds")
+      assert.deepStrictEqual(yield* Queue.takeAll(run), [
+        Queued.make({ promptId, queueNumber: 1 }),
+        Started.make({ promptId })
+      ])
+    }).pipe(Effect.scoped)
+  )
+})
+
+describe("A post that is never answered", () => {
+  it.effect("is waited for only until ComfyUI has its prompt, though a look for it fails", () =>
+    Effect.gen(function* () {
+      const posted = yield* Ref.make<ReadonlyArray<string>>([])
+      const looks = yield* Ref.make(0)
+      const comfy = yield* handMade((request, path) =>
+        Effect.gen(function* () {
+          if (request.method === "POST") {
+            const { prompt_id } = yield* Schema.decodeEffect(PostedPrompt)(postedBody(request)).pipe(Effect.orDie)
+            yield* Ref.update(posted, (ids) => [...ids, prompt_id])
+            return yield* Effect.never
+          }
+          if (path !== "/api/queue") {
+            return answer(request, 200, {})
+          }
+          const items = Array.map(yield* Ref.get(posted), (promptId) => [1, promptId, {}, {}, []])
+          return (yield* Ref.updateAndGet(looks, (count) => count + 1)) === 1
+            ? answer(request, 503, {})
+            : answer(request, 200, { queue_running: [], queue_pending: items })
+        })
+      )
+      const queueing = yield* Effect.forkScoped(comfy.prompts.queuePrompt({ workflow: {} }))
+      yield* TestClock.adjust("10 seconds")
+      assert.deepStrictEqual(yield* Ref.get(posted), [(yield* Fiber.join(queueing)).promptId])
     }).pipe(Effect.scoped)
   )
 })
