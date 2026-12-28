@@ -19,13 +19,17 @@ export interface Bar {
 }
 
 /**
- * Steps counted up to `value`, from the first reading: the time before it, a
- * sampler loading its model, is no step's.
+ * Steps counted up to `value`. They are timed `from` the first reading, since a
+ * sampler loads its model before it, and from the second once there is a third:
+ * ComfyUI tells of a step when it has given it to the GPU, which is then up to a
+ * step behind, but not after a first one that waited for the model's weights. So
+ * the second comes too soon after that one.
  */
 export interface Steps {
   readonly value: number
-  readonly first: number
+  readonly readings: number
   readonly firstAt: number
+  readonly from: { readonly value: number; readonly at: number }
   readonly lastAt: number
 }
 
@@ -88,11 +92,19 @@ export const barOf = ({ nodes, running }: Tracker, id: string): Option.Option<Ba
   Option.flatMap(Record.get(running, shownAs(nodes, id)), ({ bars }) => Record.get(bars, id))
 
 /** Steps per second, once two readings at different times tell it. */
-export const rateOf = ({ first, firstAt, lastAt, value }: Steps): number | undefined =>
-  value > first && lastAt > firstAt ? (1_000 * (value - first)) / (lastAt - firstAt) : undefined
+export const rateOf = ({ from, lastAt, value }: Steps): number | undefined =>
+  value > from.value && lastAt > from.at ? (1_000 * (value - from.value)) / (lastAt - from.at) : undefined
 
 const counted = (before: Steps | undefined, value: number, at: number): Steps =>
-  before === undefined ? { value, first: value, firstAt: at, lastAt: at } : { ...before, value, lastAt: at }
+  before === undefined
+    ? { value, readings: 1, firstAt: at, from: { value, at }, lastAt: at }
+    : {
+        ...before,
+        value,
+        readings: before.readings + 1,
+        from: before.readings === 2 ? { value: before.value, at: before.lastAt } : before.from,
+        lastAt: at
+      }
 
 // A bar of another length, or one that went back, is the node's next bar.
 const read = (turn: Turn, id: string, { max, value }: Bar, at: number): Turn => {

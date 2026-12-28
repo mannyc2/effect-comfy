@@ -246,8 +246,10 @@ const explain = Effect.fnUntraced(function* (id: RunRecord.RunId, workflow: ApiW
 
 **Which workflow was sent.** Never send the one in the record: ComfyUI would take the marks of its hidden texts for the
 prompt. Keep what you send under the prompt id that the run's `Queued` event tells. The record has the same one as
-`promptId`. A run that ComfyUI never queued has none. For that one, take the record's workflow and put your texts back:
-`RunRecords.marker` makes the mark of a text, and it is the same in every record with the same `key`.
+`promptId`. Or ask ComfyUI, which keeps it as it was queued until its history is cleared or it is restarted:
+`comfy("GetJob", { promptId })` gives it as `workflow.prompt`. A run that ComfyUI never queued has no such id, and your
+program still has its workflow when it fails. Don't put your texts back in place of the marks: a mark doesn't tell a
+text from a list or an object, and what the record leaves out, such as titles, stays away.
 
 **What it goes by.** Everything is drawn from your own runs. If guidance 11 was too much, it knows that because the
 most similar run worked at 7. So there is little to say about a first run, and the fewer settings differ, the better

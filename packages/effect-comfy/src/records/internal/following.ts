@@ -94,8 +94,8 @@ const withTurn = (before: NodeRun, { since, steps }: RunTracker.Turn, at: number
         ...after,
         steps: (before.steps ?? 0) + steps.value,
         firstStepMs: before.firstStepMs ?? steps.firstAt - since,
-        timedSteps: (before.timedSteps ?? 0) + steps.value - steps.first,
-        timedMs: (before.timedMs ?? 0) + steps.lastAt - steps.firstAt
+        timedSteps: (before.timedSteps ?? 0) + steps.value - steps.from.value,
+        timedMs: (before.timedMs ?? 0) + steps.lastAt - steps.from.at
       }
 }
 

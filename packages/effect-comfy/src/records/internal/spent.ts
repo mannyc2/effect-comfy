@@ -49,8 +49,10 @@ export const stepping = (
   if (each === undefined) {
     return { ...found, ms: 0 }
   }
-  // Nothing tells when a first step began.
-  const lasted = Array.map(pairs, ([[one, from], [other, to]]) => (other >= one ? Math.max(0, to - from) : each))
+  // Nothing tells when a first step began. The second is told too soon after one that waited for its model (`RunTracker.Steps`).
+  const lasted = Array.map(pairs, ([[one, from], [other, to]], index) =>
+    other >= one ? Math.max(index === 0 ? each * (other - one) : 0, to - from) : each
+  )
   return { ...found, each, ms: each + sum(lasted) }
 }
 
@@ -105,17 +107,19 @@ const partsOf = (
     (group) => {
       const until = nextStep(group[0])
       const from = Math.max(...Array.map(group, ({ at, dynamic, ms: took }) => (dynamic === true ? at + took : -1)))
+      const seen = within(Math.min(...Array.map(group, ({ at }) => at)), until, (what) => what === "casts")
       return {
-        seen: within(Math.min(...Array.map(group, ({ at }) => at)), until, (what) => what === "casts"),
-        longer:
+        seen,
+        // The GPU computes the step while its last weights come, so less than was seen of them can be loading.
+        early:
           each === undefined || from < 0 || until === Infinity
-            ? 0
+            ? seen
             : Math.max(0, until - from - each - within(from, until, (what) => what !== "casts" && what !== "other"))
       }
     }
   )
   const seen = Math.min(casts, sum(Array.map(arrivals, (arrival) => arrival.seen)))
-  const early = Math.max(seen, sum(Array.map(arrivals, (arrival) => arrival.longer)))
+  const early = sum(Array.map(arrivals, (arrival) => arrival.early))
   const again = Math.max(0, casts - early)
   // The first step can begin with the weights of a model that was there.
   const once = Math.max(

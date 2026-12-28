@@ -244,13 +244,27 @@ layer(Folder, { buildPerTest: true })("the nodes in the record of a run", (it) =
         ["50 millis", succeeded]
       ],
       {
-        "3": { ms: 7_100, turns: 1, steps: 20, firstStepMs: 5_000, timedSteps: 19, timedMs: 2_000 },
+        "3": { ms: 7_100, turns: 1, steps: 20, firstStepMs: 5_000, timedSteps: 15, timedMs: 1_000 },
         "9": { ms: 50, turns: 1 }
       },
       [
         ["3", 0, 7_100],
         ["9", 7_100, 7_150]
       ]
+    ],
+    [
+      // As an RTX 4090 did it: a step takes 341 ms, and the second is told 108 ms after the one that waited for the model.
+      "are timed from their second step on, which comes too soon after a first one that loaded",
+      [
+        [0, executing("3")],
+        ["4084 millis", progress("3", 1, 4)],
+        ["108 millis", progress("3", 2, 4)],
+        ["341 millis", progress("3", 3, 4)],
+        ["341 millis", progress("3", 4, 4)],
+        ["256 millis", succeeded]
+      ],
+      { "3": { ms: 5_130, turns: 1, steps: 4, firstStepMs: 4_084, timedSteps: 2, timedMs: 682 } },
+      [["3", 0, 5_130]]
     ],
     [
       "ran several times in a loop, beside the node that starts it",
