@@ -124,21 +124,32 @@ layer(Layer.empty)("what went wrong with a run", (it) => {
       const trouble = troubleOf(run(20, { seed: 2 }, failed("3")), [run(10, { seed: 1 })])
       assert.deepStrictEqual(trouble.why, { _tag: "NotSettings", like: id(10), isSameSeed: false, differences: [] })
       assert.deepStrictEqual(trouble.fixes, [{ _tag: "Again", patch: {}, done: undefined }])
-      // Someone did. That one still runs, or nobody knows how it ended.
+      // Someone did, before it or after it. That one still runs, or nobody knows how it ended.
       const offered = (other: RunRecord.RunRecord) => fixesOf(tried(20, failed("3")), run(10, { seed: 1 }), other)
       assert.deepStrictEqual(
         Array.map([{ outcome: undefined }, lost], (more) => [offered(tried(30, more)), offered(tried(5, more))]),
         [
-          [[], ["again"]],
-          [[], ["again"]]
+          [[], []],
+          [[], []]
         ]
       )
       assert.deepStrictEqual(offered(tried(30, failed("3"))), ["again"])
+      // Whoever asked for the same after another had made it wanted it anyway.
+      assert.deepStrictEqual(troubleOf(tried(20, failed("3")), [run(10, { seed: 1 }), tried(5, {})]).fixes, [
+        { _tag: "Again", patch: {}, done: id(5) }
+      ])
       // The same workflow with the same seed gives the same picture, so a black one is worth another try only then.
       const black = Array.map([1, 2], (seed) => troubleOf(run(20, { seed }), [run(10, { seed: 1 })], true))
       assert.deepStrictEqual(
         Array.map(black, ({ fixes, why }) => [...whyTold(why), ...Array.map(fixes, (each) => fixTold(each))]),
         [["NotSettings", "again"], ["NotSettings"]]
+      )
+      // One run with another seed says less: it can just as well have been the seed.
+      const one = run(10, { seed: 1, cfg: 6 })
+      const tries = [[one], [one, run(11, { seed: 3, cfg: 6 })], [run(10, { seed: 2, cfg: 6 })]]
+      assert.deepStrictEqual(
+        Array.map(tries, (each) => whyTold(troubleOf(run(20, { seed: 2, cfg: 12 }), each, true).why)),
+        Array.map(["Unclear", "Setting", "Setting"], (tag) => [tag, "3 cfg 12 to 6"])
       )
       // ComfyUI made only a part of the one that came out well, and may be making all of it now.
       const unsaved = Record.keys(Record.filter(workflow(), (_, at) => at !== "9"))
@@ -720,8 +731,8 @@ const allTroubles = (...runs: ReadonlyArray<RunRecord.RunRecord>) =>
   ])
 
 layer(Layer.empty)("a run that lost ComfyUI", (it) => {
-  // It did not say what it is when the run started.
-  const unseen: More = { server: { url: server.url } }
+  // It gave no answer when it was asked what it is, as the run started.
+  const unseen: More = { server: { url: server.url, answered: false } }
 
   it.effect("was not queued as long as nothing says so", () =>
     Effect.sync(() => {
@@ -1176,6 +1187,38 @@ const bySampler = (own: string, stepMs: number, other: string, otherMs: number) 
 
 const loading = took({ loading: 6000 })
 
+/** ComfyUI finished as fast as always, and the sampler counts as busy until contact was back. */
+const heardLate = (second: number) =>
+  run(second, { seed: second }, { ...timed({ "3": sampled(10, 250, 20_000) }), cached: ["4", "5", "6", "7", "10"] })
+
+/** An upscaler that does a step for each tile. */
+const upscaling = (second: number, width: number, tiles: number) =>
+  run(second, { seed: second, width, height: width }, timed({ "3": sampled(28, 100), "11": sampled(tiles, 1000) }))
+
+/** A node that does its steps for each face that it finds. */
+const withFaces = (second: number, width: number, faces: number) =>
+  run(
+    second,
+    plainWith(
+      {
+        "80": node("FaceDetailer", { seed: second, steps: 20, image: ["8", 0], model: ["4", 0] }),
+        ...changed("9", { images: ["80", 0] })
+      },
+      { seed: second, width, height: width }
+    ),
+    timed({ "3": sampled(8, 100), "80": sampled(20 * faces, 200) })
+  )
+
+/** Where the time went when a node took nine seconds with some inputs, and one with others. */
+const byInputs = (classType: string, own: Inputs, other: Inputs) => {
+  const made = (second: number, inputs: Inputs, ms: number) =>
+    run(second, plainWith({ "60": node(classType, inputs) }, { seed: second }), timed({ "60": ms, "3": 1000 }))
+  return slowness(
+    made(40, own, 9000),
+    Array.map([20, 21, 22], (second) => made(second, other, 1000))
+  )
+}
+
 /** With an upscaler that only runs when a switch asks for it. */
 const switched = (isLarge: boolean): Workflow =>
   plainWith({
@@ -1288,6 +1331,46 @@ layer(Layer.empty)("why a run took long", (it) => {
       assert.deepStrictEqual(
         slowness(run(40, { width: 2048, height: 2048 }, took({ stepMs: 1200 }))),
         Option.some([["More", "3", "5 width 2048 to 1152, height 2048 to 768"]])
+      )
+    })
+  )
+
+  it.effect(
+    "is a larger picture when a node does a step for each tile, but not for sure when it is one for each face",
+    () =>
+      Effect.sync(() => {
+        const usual = Array.map([20, 21, 22], (second) => upscaling(second, 1024, 9))
+        const size = "5 width 1536 to 1024, height 1536 to 1024"
+        assert.deepStrictEqual(
+          [
+            slowness(upscaling(40, 1536, 16), usual),
+            slowness(upscaling(40, 1024, 16), usual),
+            slowness(
+              withFaces(40, 1536, 3),
+              Array.map([20, 21, 22], (second) => withFaces(second, 1024, 1))
+            )
+          ],
+          [Option.some([["More", "11", size]]), Option.some([["Longer", "11"]]), Option.some([["Longer", "80", size]])]
+        )
+      })
+  )
+
+  it.effect("is an amount of pictures, and may be an amount of anything else", () =>
+    Effect.sync(() => {
+      const [four, one] = [{ amount: 4 }, { amount: 1 }]
+      assert.deepStrictEqual(
+        [byInputs("RepeatLatentBatch", four, one), byInputs("SomeEffect", four, one)],
+        [Option.some([["More", "60", "60 amount 4 to 1"]]), Option.some([["Longer", "60", "60 amount 4 to 1"]])]
+      )
+    })
+  )
+
+  it.effect("may be a longer text, for what speaks it, but not for what only tells a model about it", () =>
+    Effect.sync(() => {
+      const [own, other] = [{ text: "~aaaaaaaaaaaa" }, { text: "~bbbbbbbbbbbb" }]
+      assert.deepStrictEqual(
+        [byInputs("SomeSpeaker", own, other), byInputs("CLIPTextEncode", own, other)],
+        [Option.some([["Longer", "60", "60 text ~aaaaaaaaaaaa to ~bbbbbbbbbbbb"]]), Option.some([["Longer", "60"]])]
       )
     })
   )
@@ -1426,6 +1509,16 @@ layer(Layer.empty)("why a run took long", (it) => {
       // On a small GPU the models take turns, and every run loads its own again.
       const [first, ...others] = Array.map([20, 21, 22, 23], (second) => sampling(second, {}, sampled(20, 700, 9000)))
       assert.deepStrictEqual(slowness(first ?? run(20, {}), others), Option.none())
+    })
+  )
+
+  it.effect("is not asked of a run that lost contact and heard of its end late, and no other is held against it", () =>
+    Effect.sync(() => {
+      assert.deepStrictEqual(slowness(heardLate(40)), Option.none())
+      const long = run(50, { seed: 50 }, took({ stepMs: 600 }))
+      const others = Array.map([20, 21, 22], (second) => heardLate(second))
+      assert.deepStrictEqual(slowness(long, others), Option.none())
+      assert.deepStrictEqual(slowness(long, [heardLate(40), ...usually]), Option.some([["Busy", "3"]]))
     })
   )
 

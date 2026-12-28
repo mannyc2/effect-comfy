@@ -23,7 +23,7 @@ import {
   touches,
   withTheirHelpers
 } from "./comparing.ts"
-import { isAdded, type Say } from "./costs.ts"
+import { isAdded, isOwnText, type Say } from "./costs.ts"
 import { type Facts, hasResult, isCounted, isGood, type Runs, upstream } from "./facts.ts"
 import { isOnlyTold } from "./inputs.ts"
 import { canTakeMemory, keepsMore, placeOf } from "./memory.ts"
@@ -75,11 +75,6 @@ const canBlacken = (found: Found): Say =>
 // Whether a node can have raised an error for a difference. With no strength at all, what is applied
 // with it is not even looked at.
 const canFail = (found: Found): Say => (found.kind === "strength" && isAdded(found) ? "maybe" : says[found.kind][1])
-
-// Whether a difference is in a text that the node itself was given. It can stumble over one in ways that
-// nobody else knows of, and a language model needs more memory for a longer one.
-const isOwnText = ({ about, kind }: Found, node: string | undefined): boolean =>
-  kind === "words" && node !== undefined && Array.contains(about, node)
 
 const isAmount = ({ kind }: Found): boolean => kind === "amount" || kind === "portion"
 
@@ -159,7 +154,7 @@ const isOne = ({ difference }: Found, failed: string | undefined): boolean => {
 
 const whyOf = (
   evidence: ReadonlyArray<Evidence>,
-  isInVain: (each: Evidence) => boolean,
+  isDoubtful: (first: Evidence) => boolean,
   sayOf: (found: Found) => Say,
   failed: string | undefined
 ): Why => {
@@ -180,7 +175,7 @@ const whyOf = (
     sayOf(suspect) === "yes" &&
     isOne(suspect, failed) &&
     !hasWorked(evidence, suspect) &&
-    !isInVain(first)
+    !isDoubtful(first)
   return isSure
     ? { _tag: "Setting", like: facts.run.id, differences: [suspect.difference] }
     : {
@@ -325,12 +320,22 @@ const newestOf = (runs: Runs, own: Facts, isIt: (other: Facts) => boolean): RunI
     )
   )
 
-// The newest in which all of it ran. One that had some of it from the cache comes after those, since ComfyUI didn't
-// save it again, and so does one that came too late to see it.
+const wasCutShort = ({ run: { outcome } }: Facts): boolean =>
+  outcome !== undefined && Outcome.isAnyOf(["Failed", "Interrupted"])(outcome)
+
+// The newest in which all of it ran, also when that one failed in something else later on. One that had some of it from
+// the cache comes after those, since ComfyUI didn't save it again, and so does one that came too late to see it.
 const doneBy = (runs: Runs, wanted: Facts): RunId | undefined => {
   const { hasMade } = resultsIn(runs)
   const by = (isCacheEnough: boolean) =>
-    newestOf(runs, wanted, (other) => isGood(other) && isCounted(other) && hasMade(wanted, other, isCacheEnough))
+    newestOf(
+      runs,
+      wanted,
+      (other) =>
+        (isGood(other) || (!isCacheEnough && wasCutShort(other))) &&
+        isCounted(other) &&
+        hasMade(wanted, other, isCacheEnough)
+    )
   return by(false) ?? by(true)
 }
 
@@ -362,9 +367,9 @@ export const isFromBetween = (status: number): boolean =>
   status === 502 || status === 504 || (status >= 520 && status <= 524)
 
 // The record asks ComfyUI what it is when the run starts. One that answered was there, and may have got the workflow
-// just before it was gone, or before someone stopped the run. So may the ComfyUI behind a host that answered.
-const wasThere = ({ run: { server = {} } }: Facts): boolean =>
-  server.devices !== undefined || server.bootId !== undefined || server.answered === true
+// just before it was gone, or before someone stopped the run. So may the ComfyUI behind a host that answered, and one
+// that nobody asked.
+const mayHaveGot = ({ run: { server = {} } }: Facts): boolean => server.answered !== false
 
 /** What became of the prompt of a run that broke off, going by its own record. */
 const leftBy = (each: Facts, { error, status = 0 }: Ended<"Broken">): "Dropped" | "Lost" | "NotQueued" => {
@@ -374,7 +379,7 @@ const leftBy = (each: Facts, { error, status = 0 }: Ended<"Broken">): "Dropped" 
   const isQueued =
     hasBegun ||
     queued !== undefined ||
-    (error === "ComfyUnreachable" && wasThere(each)) ||
+    (error === "ComfyUnreachable" && mayHaveGot(each)) ||
     error === "InvalidAnswer" ||
     isFromBetween(status)
   // ComfyUI has it neither in its queue nor in its history. Only one that waits can be taken out.
@@ -409,7 +414,7 @@ const isOpen = (runs: Runs, each: Facts): boolean => {
   const isKnown = promptId !== undefined
   const mayBeThere =
     outcome === undefined ||
-    (Predicate.isTagged(outcome, "Stopped") && (isKnown || wasThere(each))) ||
+    (Predicate.isTagged(outcome, "Stopped") && (isKnown || mayHaveGot(each))) ||
     (Predicate.isTagged(outcome, "Broken") && (isKnown || leftBy(each, outcome) !== "NotQueued"))
   // Once a prompt was sent again, the one before it is over. It was not made, unless ComfyUI was started again in
   // between, and so forgot it.
@@ -420,30 +425,20 @@ const isOpen = (runs: Runs, each: Facts): boolean => {
   return mayBeThere && !isSettled && !foundNone(each.run)
 }
 
-const isUnknown = (each: Facts): boolean => isGood(each) && each.run.workflow === undefined
-
-// The newest other run that may be making the same, or may have made it and nobody can tell: it wasn't there to see that,
-// or doesn't know what it saw.
-const openBy = (runs: Runs, wanted: Facts): RunId | undefined => {
-  const { mayGive } = resultsIn(runs)
-  return newestOf(runs, wanted, (other) => (isOpen(runs, other) || isUnknown(other)) && mayGive(wanted, other))
-}
+const isUnknown = ({ run }: Facts): boolean => run.workflow === undefined
 
 // The newest other run that may have made the same, or may still. One that worked may have too, when its record doesn't
 // show all that it gave.
-const madeBy = (runs: Runs, wanted: Facts, isMeant: (other: Facts) => boolean = () => true): RunId | undefined => {
+const madeBy = (runs: Runs, wanted: Facts, isGone: (other: Facts) => boolean = isGood): RunId | undefined => {
   const { mayGive } = resultsIn(runs)
-  return newestOf(
-    runs,
-    wanted,
-    (other) => isMeant(other) && (isGood(other) || isOpen(runs, other)) && mayGive(wanted, other)
-  )
+  return newestOf(runs, wanted, (other) => (isGone(other) || isOpen(runs, other)) && mayGive(wanted, other))
 }
 
-// Whoever asked for the same after another run wanted it anyway, and one from later is that other try. A run that only
-// found its prompt may have come long after that had failed, so for that one any other counts.
+// Whoever asked for the same after another run had made it wanted it anyway, and one from later is that other try. A run
+// that only found its prompt may have come long after that had failed, so for that one any other counts. And so does one
+// for all, of which nobody knows what it made.
 const madeSince = (runs: Runs, own: Facts): RunId | undefined =>
-  madeBy(runs, own, ({ run }) => own.isFound || isLater(run.id, own.run.id))
+  madeBy(runs, own, (other) => isGood(other) && (own.isFound || isLater(other.run.id, own.run.id) || isUnknown(other)))
 
 /**
  * The same once more. When it may be there already, or another run may have made it or may still, only if one surely
@@ -475,10 +470,30 @@ const offered = (runs: Runs, own: Facts, ideas: ReadonlyArray<Idea>): Offer => {
 // Each way to go wrong
 // -----------------------------------------------------------------------------
 
+// The outputs that a run was asked for, or else those that ran.
+const endsIn = ({ byId, run: { nodes, outputs }, shape }: Facts): ReadonlyArray<string> =>
+  Array.filter(outputs ?? Record.keys(nodes), (id) =>
+    outputs === undefined ? byId.has(id) && !shape.readers.has(id) : byId.has(id)
+  )
+
 const black = (runs: Runs, own: Facts): Read => {
-  const evidence = evidenceOf(runs, own, [], { sayOf: (each) => canBlacken(each) })
-  const isInVain = triedInVain(runs, own, {}, ({ isBlack }) => isBlack)
-  const why = whyOf(evidence, isInVain, (each) => canBlacken(each), undefined)
+  // What the run wasn't asked for, it didn't make. So only what leads to its pictures can be the reason, and only a run
+  // that made them too says something.
+  const ends = endsIn(own)
+  const asked: Asked = ends.length === 0 ? {} : { among: upstream(own.byId, ends) }
+  const pictures = Array.flatMap(ends, (id) =>
+    Array.map(Array.fromIterable(own.byId.get(id)?.links.values() ?? []), ([source]) => source)
+  )
+  const evidence = evidenceOf(runs, own, pictures, { ...asked, sayOf: (each) => canBlacken(each) })
+  const isInVain = triedInVain(runs, own, asked, ({ isBlack }) => isBlack)
+  // When only one run worked, and with another seed, it can just as well have been the seed.
+  const isAlone = (first: Evidence): boolean => evidence.length === 1 && !first.isSameSeed
+  const why = whyOf(
+    evidence,
+    (first) => isAlone(first) || isInVain(first),
+    (each) => canBlacken(each),
+    undefined
+  )
   // The same workflow with the same seed gives the same picture, unless something went wrong that time.
   const isChance = Array.some(evidence, ({ found, isSameSeed: isSame }) => found.length === 0 && isSame)
   return {
@@ -507,6 +522,7 @@ const failed = (runs: Runs, own: Facts, outcome: Ended<"Failed">): Read => {
   const at = node !== undefined && own.byId.has(node) ? node : undefined
   const asked: Asked = at === undefined ? {} : { among: upstream(own.byId, [at]), namesOf: new Set([at]) }
   const place = placeOf(own, at)
+  // A node can stumble over a text, and a language model needs more memory for a longer one.
   const isEncoder = outOfMemory && isOnlyTold(classType ?? "")
   const sayOf = (found: Found): Say =>
     isOwnText(found, at) && !isEncoder ? "maybe" : outOfMemory ? canTakeMemory(found, place) : canFail(found)
@@ -617,7 +633,7 @@ const cutOff = (runs: Runs, own: Facts, broken: Ended<"Broken">): Read => {
       ...again(runs, own, undefined, true)
     }
   }
-  const open = openBy(runs, own) ?? madeSince(runs, own)
+  const open = madeSince(runs, own)
   const mayBeThere = own.run.promptId !== undefined
   // Whoever is not let in, or gives a file that is not there, gets the same answer the next time.
   const isPassing =

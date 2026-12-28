@@ -4,9 +4,9 @@
  * What has been made, or may still be on its way, must not be offered to be made again. So this takes no guess at
  * which node of one run is which of the other: it goes by all that leads to a result, with its seeds.
  */
-import { Array, Function, Option, Order, Record } from "effect"
+import { Array, Function, Order, Predicate, Record } from "effect"
 import { isLink } from "../../internal/apiGraph.ts"
-import { type Facts, isGood, type Runs, upstream } from "./facts.ts"
+import { type Facts, isGood, missedEnd, type Node, type Runs, upstream } from "./facts.ts"
 import { withoutMarks } from "./hiding.ts"
 import { isLate } from "./sent.ts"
 import { inTurn, numbering } from "./shapes.ts"
@@ -21,17 +21,34 @@ const hadBy = ({ run }: Facts): ReadonlySet<string> => new Set([...Record.keys(r
  */
 const isWhole = (facts: Facts, had: ReadonlySet<string>): boolean =>
   !isLate(facts) &&
+  !missedEnd(facts) &&
   had.size > 0 &&
   Array.every(Record.keys(facts.run.nodes), (id) =>
     Array.every(Array.fromIterable(facts.byId.get(id)?.links.values() ?? []), ([source]) => had.has(source))
   )
+
+/** The nodes that ran to their end. A run that failed or was interrupted says in which one, which gave nothing then. */
+const finishedIn = ({ byId, run: { nodes, outcome } }: Facts): ReadonlyArray<string> => {
+  const ran = Record.keys(nodes)
+  if (!Predicate.isTagged(outcome, "Failed") && !Predicate.isTagged(outcome, "Interrupted")) {
+    return ran
+  }
+  const { node } = outcome
+  // A node can have made others while it ran, and those aren't in the workflow.
+  return node !== undefined && byId.has(node) ? Array.filter(ran, (id) => id !== node) : []
+}
 
 /**
  * Whether a class is called as the output nodes of ComfyUI and of the well-known node packs are. ComfyUI has others
  * too, and `ModelMergeMochiPreview` is none.
  */
 export const isNamedOutput = (classType: string): boolean =>
-  /^(?:save|preview|show|display)|(?:saver?|viewer)$|^(?:image comparer \(rgthree\)|vhs_videocombine)$/i.test(classType)
+  /^(?:save|(?:mask)?preview|show|display)|(?:saver?|viewer)$|^(?:image comparer \(rgthree\)|vhs_videocombine)$/i.test(
+    classType
+  )
+
+// Whether one of those only shows what it is given. Another one that saves or shows the same does as much.
+const isShowing = (classType: string): boolean => isNamedOutput(classType) && !/^save|saver?$|combine$/i.test(classType)
 
 /**
  * What a class of node is. ComfyUI runs a workflow for its outputs, such as `SaveImage`. It leaves a node alone that
@@ -70,9 +87,15 @@ const rolesIn = ({ byId }: Runs): ((classType: string) => Role) => {
     outputs.has(classType) || isNamedOutput(classType) ? "output" : loose.has(classType) ? "loose" : "unknown"
 }
 
-/** The nodes of a run as numbers. That of two nodes is the same when all that leads there is. */
+/**
+ * The nodes of a run as numbers. That of two nodes is the same when all that leads there is. What an output is given
+ * to save or to show has a number of its own, and for a node that only shows something, that one counts.
+ */
 interface Results {
-  /** What it is to give, as far as one can tell, and what of that surely is an output. */
+  /**
+   * What it is to give, as far as one can tell, and what of that surely is an output. What it only shows next to what it
+   * saves isn't among those: it isn't kept, and a run can have made the rest without it.
+   */
   readonly wanted: ReadonlyArray<number>
   readonly outputs: ReadonlyArray<number>
   /** All that it may have been asked for, with what leads there, and that without what ComfyUI left out for a mistake. */
@@ -110,8 +133,28 @@ export const resultsIn = Function.memoize((runs: Runs) => {
         return numberOf(Array.join([shown(byId.get(id)?.classType ?? ""), ...Array.sort(lines, Order.String)], "\n"))
       }
     )
-    const numbersOf = (ids: Iterable<string>): ReadonlyArray<number> =>
-      Array.getSomes(Array.map(Array.fromIterable(ids), (id) => Option.fromUndefinedOr(numbers.get(id))))
+    const shownIn = (id: string): ReadonlyArray<number> =>
+      Array.map(Array.fromIterable(byId.get(id)?.links.values() ?? []), ([source, slot]) =>
+        numberOf(`shown ${numbers.get(source) ?? "?"} ${slot}`)
+      )
+    const numbersOf = (
+      ids: Iterable<string>,
+      more: (node: Node, number: number) => ReadonlyArray<number>
+    ): ReadonlyArray<number> =>
+      Array.flatMap(Array.fromIterable(ids), (id) => {
+        const [node, number] = [byId.get(id), numbers.get(id)]
+        return node === undefined || number === undefined ? [] : more(node, number)
+      })
+    const wantedOf = (ids: Iterable<string>): ReadonlyArray<number> =>
+      numbersOf(ids, ({ classType, id, links }, number) =>
+        isShowing(classType) && links.size > 0 ? shownIn(id) : [number]
+      )
+    const givenBy = (ids: Iterable<string>): ReadonlySet<number> =>
+      new Set(
+        numbersOf(ids, ({ classType, id }, number) =>
+          isShowing(classType) || roleOf(classType) === "output" ? [number, ...shownIn(id)] : [number]
+        )
+      )
 
     // ComfyUI leaves out all that needs a node with a mistake.
     const leftOut = new Set<string>()
@@ -143,18 +186,20 @@ export const resultsIn = Function.memoize((runs: Runs) => {
         return Array.contains(roles, role) && (role === "output" || !shape.readers.has(id)) ? [id] : []
       })
     const likely = withRole("output", "unknown")
+    const surelyOut = withoutLeftOut(isForAll ? withRole("output") : targets)
+    const saving = Array.filter(surelyOut, (id) => !isShowing(byId.get(id)?.classType ?? ""))
     const all = [...byId.keys()]
     const surely = isForAll ? all : [...upstream(byId, targets)]
     const asked = isSure ? surely : all
     const had = hadBy(facts)
-    const isShown = isUnclear || isWhole(facts, had)
+    const isTold = isUnclear || isWhole(facts, had)
     return {
-      wanted: numbersOf(withoutLeftOut(isForAll ? (likely.length > 0 ? likely : withRole("loose")) : targets)),
-      outputs: isUnclear ? [] : numbersOf(withoutLeftOut(isForAll ? withRole("output") : targets)),
-      asked: new Set(numbersOf(asked)),
-      given: new Set(numbersOf(withoutLeftOut(asked))),
-      had: new Set(numbersOf(Array.filter(withoutLeftOut(surely), (id) => !isShown || had.has(id)))),
-      ran: new Set(numbersOf(Record.keys(run.nodes)))
+      wanted: wantedOf(withoutLeftOut(isForAll ? (likely.length > 0 ? likely : withRole("loose")) : targets)),
+      outputs: isUnclear ? [] : wantedOf(saving.length > 0 ? saving : surelyOut),
+      asked: givenBy(asked),
+      given: givenBy(withoutLeftOut(asked)),
+      had: givenBy(Array.filter(withoutLeftOut(surely), (id) => !isTold || had.has(id))),
+      ran: givenBy(finishedIn(facts))
     }
   }
   const exactly = Function.memoize((facts: Facts) => read(facts, (text) => text))
@@ -187,8 +232,8 @@ export const resultsIn = Function.memoize((runs: Runs) => {
       return mayBeOf(wanted, other) || (!other.isSure && promptId !== undefined && mayBeUnder(wanted, promptId))
     },
     /**
-     * Whether another run, which worked, made all that this one is to give. The cache tells less: one that was asked
-     * for a single output has the others there too when an earlier run made them.
+     * Whether another run made all that this one is to give. The cache tells less: one that was asked for a single
+     * output has the others there too when an earlier run made them.
      */
     hasMade: (wanted: Facts, other: Facts, isCacheEnough: boolean): boolean => {
       const own = exactly(wanted)

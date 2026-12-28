@@ -31,8 +31,8 @@ import {
   offers,
   offersOf,
   picture,
+  saving,
   seeded,
-  shown,
   stopped,
   turnedAway
 } from "./tries.ts"
@@ -65,11 +65,13 @@ layer(Layer.empty)("a change that would help", (it) => {
           Array.map([begun, lost, dropped, stopped], (more) => offered(tried(more))),
           [[], [], [], []]
         )
-        // ComfyUI said nothing of it. But it had said what it is, or its answer leaves open whether it got the prompt.
+        // ComfyUI said nothing of it. But it had said what it is, or nobody had asked, or its answer leaves open
+        // whether it got the prompt.
         const { url, ...told } = { ...server, answered: true }
-        const absent: More = { ...unheard, server: { url } }
+        const absent: More = { ...unheard, server: { url, answered: false } }
         for (const more of [
           ...Array.map(Record.toEntries(told), ([key, value]) => ({ ...stopped, server: { url, [key]: value } })),
+          { ...stopped, server: { url } },
           { ...broken("ComfyUnreachable"), server },
           broken("InvalidAnswer", 200),
           broken("ErrorStatus", 504)
@@ -247,10 +249,15 @@ const half = (slot: number) =>
 /** It shows the picture in another size too. */
 const scaled = (inputs: Workflow[string]["inputs"], seed = 2) =>
   picture({
-    "12": node("PreviewImage", { images: ["13", 0] }),
+    "12": node("SaveImage", { images: ["13", 0] }),
     "13": node("ImageScale", { image: ["8", 0], ...inputs }),
     ...changed("3", { seed })
   })
+
+const preview = (at: string, from = "8"): Workflow => ({ [at]: node("PreviewImage", { images: [from, 0] }) })
+
+/** The picture isn't saved, and these nodes get it. */
+const unsaved = (nodes: Workflow): Workflow => Record.filter(picture(nodes), (_, at) => at !== "9")
 
 /** Whether a node of this class is known to be an output, so that a run without it surely gave something else. */
 const isKnownOutput = (classType: string): boolean => {
@@ -326,7 +333,7 @@ layer(Layer.empty)("two runs that were to give the same", (it) => {
 
   it.effect("give all that was asked for", () =>
     Effect.sync(() => {
-      const both = picture(shown("12"))
+      const both = picture(saving("12"))
       assert.deepStrictEqual(doneFor(picture(), worked(30, both)), [id(30)])
       assert.deepStrictEqual(doneFor(both, worked(30, picture())), [undefined])
       // One that had a part of it from before comes last: ComfyUI didn't save that again.
@@ -340,9 +347,65 @@ layer(Layer.empty)("two runs that were to give the same", (it) => {
     })
   )
 
+  it.effect("only show something, which another run saved, or showed in another way", () =>
+    Effect.sync(() => {
+      const compared: Workflow = { "13": node("Image Comparer (rgthree)", { image_a: ["8", 0], image_b: ["8", 0] }) }
+      const [plain, shown] = [picture(), unsaved(preview("12"))]
+      assert.deepStrictEqual(
+        [
+          doneFor(picture(preview("12")), worked(30, plain)),
+          doneFor(shown, worked(30, plain)),
+          doneFor(shown, worked(30, unsaved(compared))),
+          doneFor(shown, worked(30, unsaved(preview("14"))))
+        ],
+        Array.replicate([id(30)], 4)
+      )
+      // Whoever only showed it has saved nothing.
+      assert.deepStrictEqual(doneFor(plain, worked(30, shown)), [undefined])
+      assert.deepStrictEqual(offers(notLetIn(plain), run(30, shown, begun)), [["again", undefined]])
+      // Another run may be making the picture without showing something else next to it, or may have made it.
+      const both = picture({ ...preview("12", "13"), "13": node("ImageInvert", { image: ["8", 0] }) })
+      assert.deepStrictEqual(
+        Array.map([run(30, plain, begun), worked(30, plain)], (other) => heldFor(notLetIn(both), other)),
+        [[id(30)], [id(30)]]
+      )
+      assert.deepStrictEqual(doneFor(both, worked(30, both)), [id(30)])
+    })
+  )
+
+  it.effect("were made by a run that failed or was interrupted later on", () =>
+    Effect.sync(() => {
+      // It saves the picture, and then an enlarged one.
+      const both = picture({
+        "10": node("UpscaleModelLoader", { model_name: "4x.pth" }),
+        "11": node("ImageUpscaleWithModel", { upscale_model: ["10", 0], image: ["8", 0] }),
+        "12": node("SaveImage", { images: ["11", 0] })
+      })
+      const ran = timed({ "3": 100, "8": 100, "9": 100, "11": 100 })
+      const [broke, cut] = [
+        { ...outOfMemory("11", "ImageUpscaleWithModel"), ...ran },
+        { outcome: { _tag: "Interrupted", node: "11" }, ...ran }
+      ] as const
+      const wanted = [picture(), both]
+      assert.deepStrictEqual(
+        Array.map([broke, cut], (more) => Array.map(wanted, (each) => doneFor(each, run(30, both, more)))),
+        Array.replicate([[id(30)], [undefined]], 2)
+      )
+      // It had come to the node that saves the picture, or nobody knows how far it came, or that was there from before.
+      for (const more of [
+        { ...failed("9", "SaveImage"), ...ran },
+        { ...failed("11.0.1", "SaveImage"), ...ran },
+        { outcome: { _tag: "Interrupted" }, ...ran },
+        { ...broke, ...timed({ "11": 100 }), cached: ["3", "8", "9"] }
+      ] as const) {
+        assert.deepStrictEqual(doneFor(picture(), run(30, both, more)), [undefined])
+      }
+    })
+  )
+
   it.effect("can be the same though one lacks a part, which a node keeps ComfyUI from each time", () =>
     Effect.sync(() => {
-      const both = picture(shown("12"))
+      const both = picture(saving("12"))
       const lacks = (at: number) => worked(at, both, took(both, "12"))
       const before = worked(10, seeded(both))
       const tooLarge = run(
@@ -368,7 +431,7 @@ layer(Layer.empty)("two runs that were to give the same", (it) => {
 
   it.effect("give no more than they were asked for", () =>
     Effect.sync(() => {
-      const both = picture(shown("12"))
+      const both = picture(saving("12"))
       const one: More = { ...took(both, "12"), outputs: ["9"] }
       assert.deepStrictEqual(
         [
@@ -421,6 +484,7 @@ layer(Layer.empty)("two runs that were to give the same", (it) => {
         "SaveImage",
         "saveImageWithMetadata",
         "PreviewAny",
+        "MaskPreview",
         "ShowText|pysssy",
         "DisplayAny",
         "CheckpointSave",
@@ -461,13 +525,13 @@ layer(Layer.empty)("two runs that were to give the same", (it) => {
   it.effect("give all but what ComfyUI leaves out for a mistake", () =>
     Effect.sync(() => {
       const width: Workflow = { "50": node("PrimitiveInt", { value: 1 }) }
-      const narrowed = { ...shown("12"), "13": node("ImageScale", { image: ["8", 0], width: ["50", 0] }), ...width }
+      const narrowed = { "13": node("ImageScale", { image: ["8", 0], width: ["50", 0] }), ...width }
       const [unconnected, tooNarrow] = [
-        picture({ "12": node("PreviewImage", {}) }),
-        picture({ ...narrowed, "12": node("PreviewImage", { images: ["13", 0] }) })
+        picture({ "12": node("SaveImage", {}) }),
+        picture({ ...narrowed, "12": node("SaveImage", { images: ["13", 0] }) })
       ]
       for (const [wanted, left] of [
-        [unconnected, lacking("12", "PreviewImage", "images")],
+        [unconnected, lacking("12", "SaveImage", "images")],
         [tooNarrow, lacking("13", "ImageScale", "width")],
         // The node that only holds the value.
         [tooNarrow, lacking("50", "PrimitiveInt", "value")]
@@ -509,10 +573,21 @@ layer(Layer.empty)("two runs that were to give the same", (it) => {
         [
           doneFor(picture(), run(30, picture(), found)),
           doneFor(picture(), run(30, picture(), { ...found, ...lacking("9", "SaveImage", "images") })),
-          doneFor(picture(shown("12")), run(30, picture(), found))
+          doneFor(picture(saving("12")), run(30, picture(), found))
         ],
         [[id(30)], [undefined], [undefined]]
       )
+    })
+  )
+
+  it.effect("gave it too when one lost contact while it ran, and heard later that it had worked", () =>
+    Effect.sync(() => {
+      const late: More = { ...timed({ "3": 20_000 }), cached: ["4", "5", "6", "7"] }
+      assert.deepStrictEqual(doneFor(picture(), run(30, picture(), late)), [id(30)])
+      // Nothing that it didn't see can be what ComfyUI runs nothing for.
+      const uploading = picture({ "12": node("Uploader", { images: ["8", 0] }) })
+      const others = [run(30, uploading, late), run(31, picture())]
+      assert.deepStrictEqual(offers(notLetIn(uploading), ...others), [["again", id(30)]])
     })
   )
 

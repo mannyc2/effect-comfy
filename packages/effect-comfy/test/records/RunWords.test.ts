@@ -206,6 +206,11 @@ layer(Layer.empty)("what is said of a run that went wrong", (it) => {
         "It stopped with an error. It happened in the sampler: mat1 and mat2 shapes cannot be multiplied (77x768 and 1024x320). It is most likely the checkpoint ghost: ink worked.",
         "Make it with checkpoint ink"
       ])
+      // An empty prompt is none.
+      const empty = run(20, { text: "" }, failed("6", "SomeEncoder"))
+      assert.deepStrictEqual(said([run(10, {}), empty]), [
+        "It stopped with an error. It happened in SomeEncoder. ComfyUI's log has the message. A run with another prompt worked, so that may be the reason."
+      ])
       // What a record hides stays hidden: here the error, and the prompt.
       assert.deepStrictEqual(said([run(10, {}), run(20, { text: "~aaaaaaaaaaaa" }, failed("6", "SomeEncoder"))]), [
         "It stopped with an error. It happened in SomeEncoder. ComfyUI's log has the message. It may be the prompt: another prompt worked."
@@ -356,13 +361,14 @@ layer(Layer.empty)("what is said of a run that did not start", (it) => {
 
   it.effect("or whose end is not known", () =>
     Effect.sync(() => {
-      assert.deepStrictEqual(broken("ComfyUnreachable", undefined, { server: { url: "http://127.0.0.1:8188" } }), [
+      const silent: More = { server: { url: "http://127.0.0.1:8188", answered: false } }
+      assert.deepStrictEqual(broken("ComfyUnreachable", undefined, silent), [
         "It most likely did not start. ComfyUI did not answer.",
         "Make it again"
       ])
       const lost = run(10, {}, { outcome: { _tag: "Broken", error: "ComfyUnreachable" } })
       const after = (error: string, status?: number) =>
-        said([lost, run(20, {}, { outcome: { _tag: "Broken", error, status }, ...unheard, server: {} })])
+        said([lost, run(20, {}, { outcome: { _tag: "Broken", error, status }, ...unheard, ...silent })])
       const lookFirst = "Look in ComfyUI's queue and output folder before you make it again."
       const other = `Another run may be making it already, or may have made it. ${lookFirst}`
       assert.deepStrictEqual(after("ComfyUnreachable"), [
@@ -379,7 +385,7 @@ layer(Layer.empty)("what is said of a run that did not start", (it) => {
         "It ran out of memory. It happened in the sampler. 1536 \u{d7} 1024 is most likely too large: 1152 \u{d7} 768 worked."
       assert.deepStrictEqual(said([run(5, { seed: 2 }), lost, own]), [`${tooLarge} ${other}`])
       // The program gave the prompt its id, and may have sent it before.
-      const told = { server: {}, promptId: "0a0b0c0d-0000-4000-8000-000000000001" }
+      const told = { ...silent, promptId: "0a0b0c0d-0000-4000-8000-000000000001" }
       const before = `ComfyUI may have it from an earlier try. ${lookFirst}`
       assert.deepStrictEqual(broken("ComfyUnreachable", undefined, told), [
         `It most likely did not start. ComfyUI did not answer. ${before}`
@@ -424,12 +430,8 @@ layer(Layer.empty)("what is said of a run that did not start", (it) => {
   )
 })
 
-const instead = (input: string, own: Schema.Json, other: Schema.Json) =>
-  RunWords.instead({
-    _tag: "Inputs",
-    nodes: [{ node: "1", classType: "SomeNode" }],
-    inputs: [{ input, own, other }]
-  })
+const instead = (input: string, own: Schema.Json, other: Schema.Json, classType = "SomeNode") =>
+  RunWords.instead({ _tag: "Inputs", nodes: [{ node: "1", classType }], inputs: [{ input, own, other }] })
 
 const row = (strength: number) => ({ on: true, lora: "ink.safetensors", strength })
 
@@ -509,10 +511,50 @@ layer(Layer.empty)("what is said of a difference", (it) => {
 
   it.effect("shows small numbers and rows of a list, and hides what the record hides", () =>
     Effect.sync(() => {
-      assert.strictEqual(instead("lora_1", row(1), row(0.8)), "ink at 1 instead of ink at 0.8")
+      assert.strictEqual(instead("lora_1", row(1), row(0.8)), "LoRA ink at 1 instead of ink at 0.8")
       assert.strictEqual(instead("learning_rate", 0.0005, 0.0001), "learning rate 0.0005 instead of 0.0001")
-      assert.strictEqual(instead("denoise", 0.30000000000000004, 1), "denoise 0.3 instead of 1")
+      assert.strictEqual(instead("denoise", 0.30000000000000004, 1, "KSampler"), "denoise 0.3 instead of 1")
       assert.strictEqual(instead("image", "~aaaaaaaaaaaa", "~bbbbbbbbbbbb"), "another image")
+    })
+  )
+
+  it.effect("speaks of a LoRA that only one run has on as of a node", () =>
+    Effect.sync(() => {
+      const off = { ...row(1), on: false }
+      const none = "~aaaaaaaaaaaa"
+      assert.deepStrictEqual(
+        [
+          instead("lora_1", row(1), off),
+          instead("lora_1", off, row(1)),
+          instead("lora_1", row(1), none),
+          instead("lora_name", "ink.safetensors", none),
+          instead("lora_name", none, "ink.safetensors")
+        ],
+        ["with the LoRA ink", "without the LoRA ink", "with the LoRA ink", "with the LoRA ink", "without the LoRA ink"]
+      )
+    })
+  )
+
+  it.effect("names the node that has a setting which every sampler has, and what a model is for", () =>
+    Effect.sync(() => {
+      assert.deepStrictEqual(
+        [
+          instead("denoise", 0.5, 0.4, "FaceDetailer"),
+          instead("steps", 20, 8, "BasicScheduler"),
+          instead("guidance", 3.5, 4, "FluxGuidance"),
+          instead("clip_name", "h.safetensors", "g.safetensors", "CLIPVisionLoader"),
+          instead("clip_name", "h.safetensors", "g.safetensors", "CLIPLoader"),
+          instead("model_name", "h.safetensors", "g.safetensors", "SomeLoader")
+        ],
+        [
+          "denoise 0.5 instead of 0.4 in FaceDetailer",
+          "20 steps instead of 8",
+          "Flux guidance 3.5 instead of 4",
+          "CLIP vision model h instead of g",
+          "text encoder h instead of g",
+          "model h instead of g"
+        ]
+      )
     })
   )
 
@@ -522,7 +564,7 @@ layer(Layer.empty)("what is said of a difference", (it) => {
         instead("ckpt_name", "photos/ink.safetensors", "ink.safetensors"),
         "checkpoint photos/ink.safetensors instead of ink.safetensors"
       )
-      assert.strictEqual(instead("cfg", 3.0004, 3.0001), "guidance 3.0004 instead of 3.0001")
+      assert.strictEqual(instead("cfg", 3.0004, 3.0001, "KSampler"), "guidance 3.0004 instead of 3.0001")
     })
   )
 
@@ -582,6 +624,12 @@ layer(Layer.empty)("why a run took long, in words", (it) => {
         "took 17 seconds instead of the usual 9",
         "It had more to do: it was made with 60 steps instead of 28."
       ])
+      // Of more than three it names those that come first. Here it leaves out that there were two pictures.
+      const more = plainWith(changed("5", { ...large, batch_size: 2 }), { ...steps, sampler: "dpmpp_2s_ancestral" })
+      assert.strictEqual(
+        slow(run(30, more, took({ ...steps, stepMs: 900 })))[1],
+        "It had more to do: it was made at 1536 \u{d7} 1024 instead of 1152 \u{d7} 768, and with 60 steps instead of 28 and DPM++ 2S ancestral instead of Euler, among other things."
+      )
       const larger = run(30, { ...steps, ...large, upscale: false }, took({ ...steps, loading: 9000, stepMs: 500 }))
       assert.deepStrictEqual(slow(larger), [
         "took 41 seconds instead of the usual 9",

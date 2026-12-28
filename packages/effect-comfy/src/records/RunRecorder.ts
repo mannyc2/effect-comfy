@@ -53,8 +53,8 @@ import { RunRecords } from "./RunRecords.ts"
  *   under one id, it can look safe to send again while one of them still makes it.
  * - `comfy`: the client that runs it, to ask ComfyUI for its version and
  *   devices while the run goes on. Without it `RunHistory` can't say why the run
- *   failed or took long, since the GPU isn't known. And when ComfyUI stopped
- *   answering just as it got the workflow, it looks as if it was never there.
+ *   failed or took long, since the GPU isn't known. And when ComfyUI doesn't
+ *   answer, it can't tell whether it got the workflow before that.
  *
  * @since 0.0.7
  * @category models
@@ -83,13 +83,19 @@ interface Recording {
   // Asks for a write without waiting for the next second.
   readonly now: Queue.Queue<void>
   readonly writer: Fiber.Fiber<void>
-  readonly server: Fiber.Fiber<void>
+  // Asks ComfyUI which of its starts this is, and what was asked last.
+  readonly askStart: Effect.Effect<void>
+  readonly asking: Ref.Ref<Fiber.Fiber<void>>
 }
 
-const describeServer = Effect.fnUntraced(function* (
-  comfy: ComfyClient["Service"],
-  found: (server: RunRecord.Server) => Effect.Effect<void>
-) {
+type Found = (server: RunRecord.Server) => Effect.Effect<void>
+
+const startOf = (comfy: ComfyClient["Service"], found: Found) =>
+  Effect.flatMap(comfy("GetFeatures"), ({ server_boot_id: bootId }) =>
+    found(Predicate.isString(bootId) ? { bootId, answered: undefined } : { bootId: undefined, answered: true })
+  )
+
+const describeServer = Effect.fnUntraced(function* (comfy: ComfyClient["Service"], found: Found) {
   const stats = comfy("GetSystemStats").pipe(
     Effect.flatMap(({ devices, system }) =>
       found({
@@ -107,10 +113,11 @@ const describeServer = Effect.fnUntraced(function* (
       () => found({ answered: true })
     )
   )
-  const boot = Effect.flatMap(comfy("GetFeatures"), ({ server_boot_id: bootId }) =>
-    found(Predicate.isString(bootId) ? { bootId } : { answered: true })
-  )
-  yield* Effect.all([Effect.ignore(stats), Effect.ignore(boot)], { concurrency: 2, discard: true })
+  const start = startOf(comfy, found)
+  const answers = yield* Effect.all([Effect.isSuccess(stats), Effect.isSuccess(start)], { concurrency: 2 })
+  if (!Array.contains(answers, true)) {
+    yield* found({ answered: false })
+  }
 })
 
 const newId = Effect.fnUntraced(function* (startedAt: DateTime.Utc) {
@@ -193,21 +200,28 @@ const begin = Effect.fnUntraced(function* (options: Options) {
   // Detached, since the last write comes after the stream has ended.
   const writer = yield* Effect.forkDetach(keepWriting(options, startedAt, { now, state }))
   const { comfy } = options
-  const server = yield* Effect.forkDetach(
-    comfy === undefined
-      ? Effect.void
-      : describeServer(comfy, (found) =>
-          Ref.update(state, (before) => ({ ...before, server: { ...before.server, ...found } }))
-        )
-  )
+  const found: Found = (server) =>
+    Ref.update(state, (before) => ({ ...before, server: { ...before.server, ...server } }))
   const recording: Recording = {
     at: Effect.map(Clock.monotonicTimeNanos, (at) => globalThis.Number(at - started) / 1_000_000),
     state,
     now,
     writer,
-    server
+    askStart: comfy === undefined ? Effect.void : Effect.ignore(startOf(comfy, (server) => found(server))),
+    asking: yield* Ref.make(
+      yield* Effect.forkDetach(comfy === undefined ? Effect.void : describeServer(comfy, (server) => found(server)))
+    )
   }
   return recording
+})
+
+// ComfyUI can have been started again since it was asked: while the run waited to send its prompt, or tried again. An
+// answer that is still out will tell.
+const askAgain = Effect.fnUntraced(function* ({ askStart, asking }: Recording) {
+  const last = yield* Ref.get(asking)
+  if (last.pollUnsafe() !== undefined) {
+    yield* Ref.set(asking, yield* Effect.forkDetach(askStart))
+  }
 })
 
 const update = (
@@ -220,6 +234,9 @@ const writeSoon = ({ now }: Recording) => Queue.offer(now, undefined)
 
 const observe = Effect.fnUntraced(function* (recording: Recording, event: RunEvent) {
   yield* update(recording, (before, at) => Following.observe(before, event, at))
+  if (RunEvent.guards.Queued(event)) {
+    yield* askAgain(recording)
+  }
   // What a killed program should at least have written.
   if (RunEvent.guards.Queued(event) || RunEvent.guards.Succeeded(event)) {
     yield* writeSoon(recording)
@@ -242,7 +259,11 @@ const settled = (fiber: Fiber.Fiber<void>, ms: number) =>
 const finish = Effect.fnUntraced(function* (recording: Recording) {
   // Whoever follows the run stopped, unless its end is known already.
   yield* end(recording, Following.End.Stopped())
-  yield* settled(recording.server, 250)
+  yield* settled(yield* Ref.get(recording.asking), 250)
+  if ((yield* Ref.get(recording.state)).server.answered === false) {
+    yield* askAgain(recording)
+    yield* settled(yield* Ref.get(recording.asking), 250)
+  }
   yield* Ref.update(recording.state, (before) => ({ ...before, isLast: true }))
   yield* writeSoon(recording)
   yield* settled(recording.writer, secondMs)

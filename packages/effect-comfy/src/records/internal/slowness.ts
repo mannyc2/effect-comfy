@@ -10,9 +10,9 @@ import { Array, Number, Option, Order, Predicate, Record } from "effect"
 import type { Difference, NodeTime as Told, Reason, Slow } from "../RunHistory.ts"
 import { modelsOf, type RunId } from "../RunRecord.ts"
 import { differencesOf, type Found, withTheirHelpers } from "./comparing.ts"
-import { canResize, isAbout, mostPerStep, sizing } from "./costs.ts"
+import { canResize, isAbout, isOwnText, mostPerStep, sizing } from "./costs.ts"
 import { type Facts, hasResult, isGood, type Node, type Runs, upstream } from "./facts.ts"
-import { stuffOf } from "./inputs.ts"
+import { isOnlyTold, stuffOf } from "./inputs.ts"
 import { isSameMachine, type Other, othersOf, twinOf } from "./pairing.ts"
 import { isLate } from "./sent.ts"
 import type { NodeTime, Timing } from "./timing.ts"
@@ -52,11 +52,21 @@ const sourcesOf = ({ byId }: Facts, id: string): ReadonlyArray<string> =>
 // The runs to go by
 // -----------------------------------------------------------------------------
 
-// Those that worked with the same models, on the same ComfyUI and GPU.
+// A run that was asked for other outputs had other things to do.
+const isForTheSame = ({ run: { outputs } }: Facts, { facts, pairs }: Other): boolean => {
+  const theirs = facts.run.outputs
+  return outputs === undefined || theirs === undefined
+    ? outputs === theirs
+    : outputs.length === theirs.length &&
+        Array.every(outputs, (id) => Array.contains(theirs, twinOf(pairs, facts, id)?.id ?? id))
+}
+
+// Those that worked with the same models, on the same ComfyUI and GPU, and were asked for the same.
 const comparable = (runs: Runs, own: Facts): ReadonlyArray<TimedOther> =>
   Array.flatMap(
     othersOf(runs, own, (other) => other.models === own.models && isSameMachine(own, other)),
-    (other) => Option.toArray(Option.map(other.facts.timing, (timing) => ({ ...other, timing })))
+    (other) =>
+      isForTheSame(own, other) ? Option.toArray(Option.map(other.facts.timing, (timing) => ({ ...other, timing }))) : []
   )
 
 // The longest part of a run that enough of the others did too. What counts are its samplers, when it
@@ -218,7 +228,9 @@ const partsOf = (
   const near = settingNodes(own, id)
   const sizes = sizing(own.facts, id)
   const settings = Array.filter(found, (each) => isAbout(each, near) || (isAbout(each, above) && canResize(each)))
-  const open = Array.filter(settings, (each) => mostPerStep(each, sizes) === undefined)
+  // Whatever writes or speaks takes longer for a longer text. ComfyUI's text encoders do not.
+  const isLongText = (each: Found): boolean => isOwnText(each, id) && !isOnlyTold(classType)
+  const open = Array.filter(settings, (each) => isLongText(each) || mostPerStep(each, sizes) === undefined)
   const slowing = Array.filter(settings, (each) => (mostPerStep(each, sizes) ?? 1) > 1)
 
   // A node that does not go in steps does one.
@@ -238,6 +250,11 @@ const partsOf = (
 
   const extra = work - usual.work - slowed.extra
   const forSteps = Array.filter(settings, (each) => isMoreSteps(each))
+  // A sampler does as many steps as it is told. Another node does one for each tile or frame, so a larger picture gives
+  // it more of them. What gives them to a node pack's own sampler is not known: it can be the faces that it finds.
+  const isSampler = isKnownSampler(classType) || (own.facts.seeds.has(id) && !/upscale/i.test(classType))
+  const growing = forSteps.length > 0 || isSampler ? forSteps : slowing
+  const maybe = isKnownSampler(classType) ? open : [...open, ...slowing]
   const stepping = Math.min(extra, Math.max(0, steps - usualSteps) * usualStep)
   const most = Number.multiplyAll(Array.map(slowing, (each) => mostPerStep(each, sizes) ?? 1))
   const stretching =
@@ -246,7 +263,7 @@ const partsOf = (
   return [
     part("Loading", loading - usual.loading, [loading, usual.loading]),
     part("Busy", slowed.extra, [step, slowed.usual]),
-    forSteps.length > 0 ? part("More", stepping, times, forSteps) : part("Longer", stepping, times, open),
+    growing.length > 0 ? part("More", stepping, times, growing) : part("Longer", stepping, times, maybe),
     part("More", stretching, times, slowing),
     part("Longer", extra - stepping - stretching, times, open)
   ]

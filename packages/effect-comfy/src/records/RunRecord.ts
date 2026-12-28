@@ -64,8 +64,10 @@ export type Source = typeof Source.Type
  * a login. What ComfyUI says of itself is there when it answered in time;
  * through a host with several backends it is known only for a run pinned to
  * one. `bootId` is another each time ComfyUI starts, which empties its cache,
- * from a version that reports it (0.48). `answered` is true when ComfyUI or such
- * a host was there, but gave no `bootId` (since 0.0.13).
+ * from a version that reports it (0.48). A run that queued its prompt has that of
+ * the start in which it did. `answered` is true when ComfyUI or such
+ * a host was there, but gave no `bootId`, and false when it was asked and gave no
+ * answer (since 0.0.13).
  *
  * @since 0.0.7
  * @category models

@@ -9,9 +9,10 @@ import { Array, Equal, Number, Option, Order, Predicate, Record } from "effect"
 import { isLink } from "../../internal/apiGraph.ts"
 import type { Difference, InputDifference, NodeRef, NodeWithHelpers, Patch } from "../RunHistory.ts"
 import { isHidden, modelsOf, type Problem } from "../RunRecord.ts"
+import { isLoraRow } from "./hiding.ts"
 import { type Facts, goesRound, type Node, runningWith, type Spot } from "./facts.ts"
 import { type Group, rewiredOf, type Side } from "./groups.ts"
-import { type Kind, ratioOf } from "./inputs.ts"
+import { isApplied, type Kind, ratioOf } from "./inputs.ts"
 import { ownOf, type Pairs, twinOf } from "./pairing.ts"
 import { isNumber, type Json, textOf, valueText } from "./values.ts"
 
@@ -128,6 +129,9 @@ const together = (changes: ReadonlyArray<Changed>, runs: Found["runs"]): Readonl
     }
   )
 
+// Doing without a LoRA only looks different.
+const withoutLora: Kind = "look"
+
 // What an input can do that one of the runs gave a model file, and the other maybe something else.
 const strongerOf = (one: Kind | undefined, two: Kind | undefined): Kind =>
   one === "lora" || two === "lora" ? "lora" : one === "model" || two === "model" ? "model" : (one ?? two ?? "other")
@@ -213,7 +217,9 @@ export const differencesOf = (
       ...Array.flatMap(changed, (each): ReadonlyArray<Inputs> => (isPair && isSize(each.input) ? [] : [[each]]))
     ]
     const read = Array.map(decisions, (each) => {
-      const kind = strongerOf(kinds.get(each[0].input), twin.kinds.get(each[0].input))
+      const [{ input, own: value }] = each
+      const stronger = strongerOf(kinds.get(input), twin.kinds.get(input))
+      const kind = stronger === "lora" && !isApplied(value) ? withoutLora : stronger
       return { inputs: each, kind, ratio: isMuch(kind) ? ratioOf(each) : globalThis.Number.NaN }
     })
     const [first, ...others] = Array.filter(read, ({ kind }) => isMuch(kind))
@@ -265,8 +271,7 @@ export const differencesOf = (
       },
       runs,
       nodes,
-      // Doing without a LoRA only looks different.
-      kind: isOfLoras ? (isMissing ? "look" : "lora") : isMissing ? "missing" : "nodes",
+      kind: isOfLoras ? (isMissing ? withoutLora : "lora") : isMissing ? "missing" : "nodes",
       ratio: globalThis.Number.NaN,
       nodeRatio: globalThis.Number.NaN,
       about,
@@ -353,6 +358,10 @@ const besides = ({ holders }: Facts, node: string, input: string): ReadonlyArray
     Array.some(feeds, (each) => each.node === node && each.input === input) ? feeds : []
   )
 
+// What the other run gave an input. A row of a LoRA list that it did without can be switched off.
+const givenBy = ({ other, own }: InputDifference): Json | undefined =>
+  other === undefined && isLoraRow(own) ? { ...own, on: false } : other
+
 /**
  * The patch that makes a run's workflow like the other's in these respects. None
  * when there is no such patch, or when it is not known: a patch can't add a node
@@ -365,7 +374,10 @@ export const patchOf = (own: Facts, found: ReadonlyArray<Found>): Option.Option<
   const changed = Array.flatMap(found, ({ difference }) =>
     Predicate.isTagged(difference, "Nodes")
       ? Array.map(difference.readers, ({ inputs, node }) => ({ node, inputs }))
-      : Array.map(difference.nodes, ({ node }) => ({ node, inputs: difference.inputs }))
+      : Array.map(difference.nodes, ({ node }) => ({
+          node,
+          inputs: Array.map(difference.inputs, (each) => ({ ...each, other: givenBy(each) }))
+        }))
   )
   // What one node gives its value to stays the same, also after the node that failed.
   const along = Array.flatMap(changed, ({ inputs, node }) =>

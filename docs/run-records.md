@@ -144,15 +144,23 @@ else used the GPU, which of two models is larger, or that a picture was replaced
 **What would help.** A fix changes at most three settings to what they were in a run that worked, leaves out a node
 that ran out of memory once the picture itself was made, or makes the same again. There is none when:
 
-- nobody knows the reason, or what the run was for: several runs asked for one prompt id, each for something else,
+- nobody knows the reason, unless a node ran out of memory that can be left out,
+- nobody knows what the run was for: several runs asked for one prompt id, each for something else,
 - it would go wrong the same way again, or did already,
 - a patch can't do it, such as adding a node,
 - another run may be making the same already, or may have finished it with nobody there to see. So nothing runs twice.
   `open` is that run.
 
-For the last one, `make` has to see every run, also those that have no end yet. Tell the recorder the `promptId` if your
-program chooses it or watches a prompt by it, the `outputs` if a run asks for only some of them, and the `url` if you use
-more than one ComfyUI.
+For the last one, `make` has to see every run, also those that have no end yet. And the recorder has to be told what it
+can't see:
+
+- the `workflow`, if you run a template, which only tells it once ComfyUI has it, or watch a prompt. A run holds nothing
+  back when nobody knows its workflow,
+- the `promptId` if your program chooses it or watches a prompt by it,
+- the `outputs` if a run asks for only some of them,
+- `comfy`, the client. It asks ComfyUI what it is, and so finds out when it is off. Without it, any run that got no answer
+  may have been started,
+- the `url` if you use more than one ComfyUI.
 
 **Black pictures.** ComfyUI counts a black picture as a success, and a record has no picture. If your program has it,
 it can say so with `isBlack`.
@@ -161,7 +169,8 @@ it can say so with `isBlack`.
 are compared with those of the runs that used the same models, once there are three of them.
 
 **Slow** is a run that took at least 1.5 times as long as usual, and at least two seconds longer. Usual is the middle one
-of the runs that used the same models and ran the longest of its samplers too. There have to be three of them at least.
+of the runs that used the same models and ran the longest of its samplers too, or of those among them that had the same
+work, once there are three. There have to be three at least.
 The time went into loading models (`Loading`), into nodes whose results are usually there from an earlier run (`Anew`),
 into more work (`More`), into steps that each took longer than the settings explain (`Busy`), or into a node that took
 longer for a reason that isn't sure (`Longer`).

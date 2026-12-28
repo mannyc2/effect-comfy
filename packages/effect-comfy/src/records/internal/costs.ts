@@ -25,6 +25,10 @@ export const isAbout = ({ about }: Found, nodes: ReadonlySet<string>): boolean =
 export const areAll = (found: Found, isMeant: (classType: string) => boolean): boolean =>
   Predicate.isTagged(found.difference, "Nodes") && Array.every(classesOf(found), (classType) => isMeant(classType))
 
+/** Whether a difference is in a text that the node itself was given. What it does with that, nobody else knows. */
+export const isOwnText = ({ about, kind }: Found, node: string | undefined): boolean =>
+  kind === "words" && node !== undefined && Array.contains(about, node)
+
 /** Whether something is applied that the other run did without. */
 export const isAdded = ({ difference }: Found): boolean =>
   Predicate.isTagged(difference, "Nodes")
