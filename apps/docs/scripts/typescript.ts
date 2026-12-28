@@ -3,7 +3,7 @@
  * every name in it, and the color of its wire for one that holds a node's
  * output. What was read once is kept, by its text and the library's sources.
  */
-import { Array, Context, Effect, FileSystem, Layer, Option, Schema, String } from "effect"
+import { Array, Context, Effect, FileSystem, Layer, Option, Schema, Semaphore, String } from "effect"
 import { Digest } from "effect/crypto"
 import { createTwoslasherAsync } from "twoslash"
 import { Code } from "../src/data/Doc.ts"
@@ -50,7 +50,10 @@ const make = Effect.gen(function* () {
   const folder = ".generated/types"
   yield* fs.makeDirectory(folder, { recursive: true })
   const nodes = yield* fs.readFileString("samples/nodes.ts")
-  const twoslash = yield* Effect.acquireRelease(
+  // TypeScript's language server keeps all types of every sample until it ends, about 300 MB of them. One server for the
+  // hundred files of `samples/programs` needed 26 GB. So each sample has its own, and only one runs at a time.
+  const turn = yield* Semaphore.make(1)
+  const twoslash = Effect.acquireRelease(
     Effect.sync(() =>
       createTwoslasherAsync({
         vfsRoot: `${process.cwd()}/samples`,
@@ -73,10 +76,12 @@ const make = Effect.gen(function* () {
   )
 
   const check = Effect.fnUntraced(function* (name: string, source: string, isWrong: boolean) {
-    const found = yield* Effect.tryPromise({
-      try: () => twoslash(placed(name, source), "ts", { handbookOptions: { noErrorValidation: true } }),
-      catch: (cause) => new WrongSample({ file: name, problems: [globalThis.String(cause)] })
-    })
+    const found = yield* Effect.flatMap(twoslash, (ask) =>
+      Effect.tryPromise({
+        try: () => ask(placed(name, source), "ts", { handbookOptions: { noErrorValidation: true } }),
+        catch: (cause) => new WrongSample({ file: name, problems: [globalThis.String(cause)] })
+      })
+    ).pipe(Effect.scoped, (asking) => turn.withPermit(asking))
     const problems = Array.map(found.errors, ({ line, text }) => ({ line, text: problemTold(text) }))
     if (isWrong !== Array.isArrayNonEmpty(problems)) {
       return yield* new WrongSample({
