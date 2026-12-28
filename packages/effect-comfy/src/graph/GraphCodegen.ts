@@ -1332,8 +1332,8 @@ const misreadLists = (workflow: Readonly<Record<string, ApiNode>>): ReadonlyArra
  * module `NodeCodegen.generate` writes for `specs`, imported as `Nodes`. A
  * class `specs` lacks is written with `Graph.unchecked`. It fails with
  * `ConversionFailed`, listing every problem, when a link names a node or an
- * output the workflow lacks, an input holds a list that is not a link and that
- * ComfyUI reads as one, or nodes read from each other in a loop.
+ * output the workflow lacks, an input holds a list that is not a link or that
+ * ComfyUI can take for one, or nodes read from each other in a loop.
  *
  * **Example** (Writing a workflow as code)
  *

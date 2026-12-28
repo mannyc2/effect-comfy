@@ -135,7 +135,7 @@ layer(NodeServices.layer)("The code of a workflow is as the formatter lays it ou
             // Inputs that cannot be read, so that they take anything.
             classOf(
               classType,
-              Record.map(inputs, () => ["INT", { min: "low" }])
+              Record.map(inputs, () => [42])
             )
           )
           const known = Record.fromEntries(Array.map(specs, (spec) => [spec.classType, spec]))

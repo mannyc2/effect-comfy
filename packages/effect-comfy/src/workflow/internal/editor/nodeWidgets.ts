@@ -1,5 +1,5 @@
 /** The values that a node saved, each with the widget it belongs to. */
-import { Array, Effect, Option, Predicate, Record, Result, String } from "effect"
+import { Array, Effect, Option, Predicate, Record, Result, Schema, String } from "effect"
 import * as EditorInputs from "../../../internal/editorInputs.ts"
 import * as NodeSpec from "../../NodeSpec.ts"
 import { addedWidgets, type Drawn, drawnIn, Fill, filled, type Widget } from "./drawnWidgets.ts"
@@ -74,13 +74,22 @@ export const withoutForced = (spec: NodeSpec.NodeSpec, values: ReadonlyArray<unk
   return kept.length === values.length && !isNewer ? Array.filter(values, (_, index) => kept[index] === true) : values
 }
 
+// What a custom node that shows the texts it is given saves of them: one for each, in a widget that its script adds
+// (`ShowText`). Its class has no widget that they could belong to, and the node sends none of them.
+const isShown = Schema.is(Schema.Union([Schema.String, Schema.Array(Schema.String), Schema.Null]))
+
+const showsTexts = (spec: NodeSpec.NodeSpec, layout: Layout): boolean =>
+  Array.isReadonlyArrayEmpty(layout.entries) &&
+  (spec.outputNode || Array.some(spec.inputs, ({ forceInput }) => forceInput))
+
 // The editor assigns saved values to widgets by position, so a widget the
 // save has no value for, such as an input the class gained since, starts at
 // its default; and it skips saved values past its widgets, such as those of
 // widgets an older editor drew. For a custom node's class, those are only
 // taken as the editor's own when empty (`null`), as for a display widget its
-// script adds: one that holds a value is a widget the converter does not
-// know, which can come before others and move their values.
+// script adds, or a text that the node showed: any other is of a widget the
+// converter does not know, which can come before others and move their values,
+// or be sent.
 // With `restoreNamed`, the values a node saved by name come first; without,
 // they are used only when the positions do not fit the class.
 export const readWidgets = (
@@ -103,7 +112,8 @@ export const readWidgets = (
       const past = Array.drop(values, read.layout.entries.length)
       if (
         Array.every(widgetsOf(read.layout, read.saved), (widget) => Option.isSome(widget)) &&
-        (shipsWithComfyUI(spec) || Array.every(past, (value) => value === null))
+        (shipsWithComfyUI(spec) ||
+          Array.every(past, (value) => value === null || (showsTexts(spec, read.layout) && isShown(value))))
       ) {
         return Result.succeed(read)
       }

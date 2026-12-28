@@ -13,7 +13,15 @@ const specsOf = (info: unknown) =>
     Effect.map(Schema.decodeUnknownEffect(NodeSpec.ObjectInfo)(info), (decoded) => NodeSpec.fromObjectInfo(decoded))
   )
 
-const specs = specsOf(Samples.objectInfo)
+const specs = specsOf({
+  ...Samples.objectInfo,
+  // Its scale is an ImageScaleBy's, but for the step.
+  ScaleRoughly: {
+    name: "ScaleRoughly",
+    input: { required: { image: ["IMAGE"], scale_by: ["FLOAT", { min: 0.01, max: 8, step: 0.5 }] } },
+    output: ["IMAGE"]
+  }
+})
 
 /** The workflow in this file, normalized with these classes. To do so again must change nothing. */
 const open = Effect.fnUntraced(function* (file: unknown, classes: typeof specs = specs) {
@@ -894,6 +902,12 @@ describe("EditorWorkflow.normalize, of a list of widgets on a subgraph's node", 
         yield* listingOf({ ...mixed, nodes: [first, whole, own] }, [["51", "value"]], given),
         primitive
       )
+      // Nor can one for widgets with other limits.
+      const rough = { ...second, type: "ScaleRoughly", widgets_values: [8] }
+      assert.deepStrictEqual(yield* listingOf({ ...mixed, nodes: [first, rough, own] }, [["51", "value"]], given), {
+        shown: { 2: [] },
+        sent: { "2:41": 5 }
+      })
     })
   )
 

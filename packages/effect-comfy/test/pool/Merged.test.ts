@@ -205,6 +205,19 @@ layer(Platform)("What a pool's backends have, when one lacks something or can't 
     })
   )
 
+  test.effect("is a class that a template then runs on another with, when the first can't say what replaced it", () =>
+    Effect.gen(function* () {
+      const opened = yield* withFirst(({ path }) =>
+        String.startsWith(path, "/api/object_info")
+          ? answers(path === "/api/object_info" ? Record.remove(Samples.objectInfo, "KSampler") : {})
+          : only("/api/node_replacements", crash)({ method: "GET", path })
+      )
+      const source = ComfySchema.TemplateSource.cases.Inline.make({ workflow: Samples.txt2imgEditor })
+      yield* Stream.runDrain(opened.pool("RunTemplate", { source }))
+      assert.deepStrictEqual(yield* queuedOn(opened), [0, 1])
+    })
+  )
+
   test.effect("is a class of one that takes no work, but of none without the tag that is asked for", () =>
     Effect.gen(function* () {
       const objectInfo = Record.remove(Samples.objectInfo, "KSampler")

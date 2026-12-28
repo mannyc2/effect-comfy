@@ -93,20 +93,19 @@ const convertNode = (
       onFailure: (reason) =>
         WorkflowProblem.cases.QueueTimeValue.make({ nodeId: id, classType: spec.classType, input: slot.name, reason })
     })
-  // Input `name` read from what feeds it: a link, a value given by `read`, a
-  // subgraph's widget value, which the editor sends as it is, or `otherwise`
-  // when nothing does.
+  // Input `name` read from what feeds it: a link, a value that a PrimitiveNode
+  // or a subgraph's widget gives, as `read` has it, or `otherwise` when nothing does.
   const fromSource = (
     name: string,
     source: Source,
-    read: (given: unknown) => Result.Result<unknown, WorkflowProblem>,
+    read: (given: unknown, from: "Value" | "Promoted") => Result.Result<unknown, WorkflowProblem>,
     otherwise: () => Option.Option<Result.Result<unknown, WorkflowProblem>>
   ): Option.Option<Result.Result<ApiInput, WorkflowProblem>> =>
     Option.map(
       Source.$match(source, {
         Output: ({ node: origin, slot }) => Option.some(Result.succeed<unknown>([origin, slot])),
-        Value: ({ found }) => Option.some(read(found.value)),
-        Promoted: ({ found }) => Option.some(Result.succeed(wrapList(found.value))),
+        Value: ({ _tag, found }) => Option.some(read(found.value, _tag)),
+        Promoted: ({ _tag, found }) => Option.some(read(found.value, _tag)),
         Nothing: () => otherwise(),
         Failed: ({ reason }) =>
           Option.some(
@@ -160,7 +159,11 @@ const convertNode = (
           onNone: () => noSource,
           onSome: ([input, index]) => sourceOf(input, index, slotType(input, slot))
         }),
-        (given) => value(slot, restoredValue(slot, given)),
+        (given, from) => {
+          const restored = restoredValue(slot, given)
+          // The editor rewrites no value of a subgraph's widget as it queues.
+          return from === "Promoted" ? Result.succeed(wrapList(restored)) : value(slot, restored)
+        },
         () => fromWidget(slot)
       )
     )
@@ -278,7 +281,10 @@ const convertGraph = (
 
 // The definitions stay in the file (`extra.groupNodes`) once no node is made of
 // them, so they do not say that there is a group node.
-const usesGroupNodes = ({ nodes }: EditorWorkflow): boolean => Array.some(nodes, ({ type }) => isGroupNodeType(type))
+const usesGroupNodes = ({ definitions, nodes }: EditorWorkflow): boolean =>
+  Array.some([{ nodes }, ...(definitions?.subgraphs ?? [])], (graph) =>
+    Array.some(graph.nodes, ({ type }) => isGroupNodeType(type))
+  )
 
 // A workflow in the API format, and what it was read from.
 export const convert = (editor: EditorWorkflow, reading: Reading) => {

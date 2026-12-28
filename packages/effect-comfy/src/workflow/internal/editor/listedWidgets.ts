@@ -172,18 +172,28 @@ const growing = (subgraph: Subgraph) => {
 // has put in its place, for the subgraph's other nodes that list its widget.
 const bypassedTo = "proxyBypassedToSubgraphInput"
 
-// The inputs that the widgets of a node set, when its class is known: the type of
-// each, by its name.
-const typesOn = (node: Node, reading: Reading): Option.Option<ReadonlyMap<string, string>> =>
+type Slots = ReadonlyMap<string, NodeSpec.InputSlot>
+
+// The inputs that the widgets of a node set, by their names, when its class is known.
+const slotsOn = (node: Node, reading: Reading): Option.Option<Slots> =>
   Option.map(
     widgetsOn(node, reading),
     (widgets) =>
       new Map(
-        Array.flatMap(widgets, ({ input, name }) =>
-          Array.map(Array.fromOption(input), (slot) => [name, NodeSpec.socketType(slot)] as const)
-        )
+        Array.flatMap(widgets, ({ input, name }) => Array.map(Array.fromOption(input), (slot) => [name, slot] as const))
       )
   )
+
+// What the widgets that one input of a subgraph sets must have alike (`SubgraphInput.matchesWidget`): their kind, and
+// a number's limits, which are these when its class says none.
+const likenessOf = ({ display, spec }: NodeSpec.InputSlot) => {
+  const { guards } = NodeSpec.InputSpec
+  const { _tag: kind } = spec
+  const isInt = guards.Int(spec)
+  return isInt || guards.Float(spec)
+    ? [display?.widget, spec.min ?? 0, spec.max ?? 2048, spec.step ?? (isInt ? 1 : 0.5)]
+    : [kind, guards.String(spec) && spec.multiline]
+}
 
 /**
  * A subgraph with inputs for the widgets that an older editor listed on one of
@@ -194,7 +204,8 @@ const typesOn = (node: Node, reading: Reading): Option.Option<ReadonlyMap<string
  * - A widget that an input shows already only gives that input its value.
  * - Any other gets an input at the end, which feeds it in place of what did.
  * - A PrimitiveNode's comes after all those, and gets one input for all the
- *   widgets that the node still feeds.
+ *   widgets that the node still feeds, when they are alike (`likenessOf`). When
+ *   they are not, the node goes on feeding them its own value.
  * - One that is not there, or that no link can feed, is left out, and so is a
  *   PrimitiveNode's that feeds an output of the subgraph too.
  *
@@ -215,7 +226,12 @@ export const adopt = (
       Array.map(Array.fromOption(shows), ({ node, widget }) => [[node, widget] as const, slot.name] as const)
     )
   )
-  const known = new Map<Node, Option.Option<ReadonlyMap<string, string>>>()
+  const known = new Map<Node, Option.Option<Slots>>()
+  const slotsOf = (node: Node) => {
+    const slots = known.get(node) ?? slotsOn(node, reading)
+    known.set(node, slots)
+    return slots
+  }
   const given = new Map<string, unknown>()
   const places = new Map<string, number>()
   const give = (input: string, { index, value }: Listed) => {
@@ -241,15 +257,16 @@ export const adopt = (
         () => showing(({ slot }) => slot.name === name)
       )
     }
-    const types = known.get(node) ?? typesOn(node, reading)
-    known.set(node, types)
     const sockets = socketsIn(node)
     const own = Array.findFirstIndex(sockets, (input) => Option.contains(widgetOf(input), name))
-    return Option.match(types, {
+    return Option.match(slotsOf(node), {
       onNone: () => own,
       onSome: (each) =>
-        Option.map(Option.fromUndefinedOr(each.get(name)), (type) =>
-          Option.getOrElse(own, () => sockets.push({ name, type, widget: { name }, link: null }) - 1)
+        Option.map(Option.fromUndefinedOr(each.get(name)), (slot) =>
+          Option.getOrElse(
+            own,
+            () => sockets.push({ name, type: NodeSpec.socketType(slot), widget: { name }, link: null }) - 1
+          )
         )
     })
   }
@@ -304,10 +321,27 @@ export const adopt = (
     })
     const feedsOutput = Array.some(ends, ({ target }) => target === SUBGRAPH_OUTPUT)
     const type = typeName(output?.type)
-    const fitsAll = Array.every(into, ([target, slot]) => {
-      const own = typeName(Option.getOrUndefined(Array.get(socketsIn(target), slot))?.type)
-      return own === type || isAny(own) || isAny(type)
-    })
+    const fed = Array.getSomes(
+      Array.map(into, ([target, slot]) =>
+        Option.map(Array.get(socketsIn(target), slot), (input) => ({ input, target }))
+      )
+    )
+    const alike = Array.dedupe(
+      Array.getSomes(
+        Array.map(fed, ({ input, target }) =>
+          Option.gen(function* () {
+            const slot = (yield* slotsOf(target)).get(yield* widgetOf(input))
+            return likenessOf(yield* Option.fromUndefinedOr(slot))
+          })
+        )
+      )
+    )
+    const fitsAll =
+      alike.length < 2 &&
+      Array.every(fed, ({ input }) => {
+        const own = typeName(input.type)
+        return own === type || isAny(own) || isAny(type)
+      })
     const [name, ...others] = new Set(Array.map(entries, ({ entry }) => Array.lastNonEmpty(spellings(entry))[0]))
     if (name !== undefined && others.length === 0 && Array.isReadonlyArrayNonEmpty(into) && fitsAll && !feedsOutput) {
       // One that saved no title has that of the class, which was once "PrimitiveNode".

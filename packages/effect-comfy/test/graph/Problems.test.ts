@@ -94,7 +94,7 @@ const left =
   "which it neither links nor gives a value. Link it to another node's output or give it a value. If only the editor fills it, as with a 3D viewer's state, export the workflow from there with File > Export (API)."
 const retype = "Link it to an output of a type it takes."
 const noLink =
-  'holds a list that is not a link, and ComfyUI reads it as one. A link is the id of a node and the number of one of its outputs, such as ["4", 0]. A list value is sent as { "__value__": [...] }, but for one text and one number, which ComfyUI reads as a link even there: write that number as text.'
+  'holds a list that is not a link, and ComfyUI can read it as one. A link is the id of a node and the number of one of its outputs, such as ["4", 0]. A list value is sent as { "__value__": [...] }, but for one text and one number, which ComfyUI reads as a link even there: write that number as text.'
 const noField =
   "which names no field of a row of loras: a row's fields are loras.<row>.<field>, with <row> a number from 0 written without leading zeros and <field> one of lora_name or strength."
 
@@ -224,7 +224,9 @@ describe("Graph.validate", () => {
     [
       "what is no choice, among several",
       scaled({ upscale_method: { __value__: ["area", null] } }),
-      ["Node 2 (ImageScaleBy)'s upscale_method is null, but takes one of its choices (COMBO). Give it that."]
+      [
+        `Node 2 (ImageScaleBy)'s upscale_method is null, which is not one of its choices. Use one of "nearest-exact", "bilinear" or "area".`
+      ]
     ],
     [
       "how many choices there are, when there are none, one or too many to list",

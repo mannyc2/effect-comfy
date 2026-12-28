@@ -147,6 +147,7 @@ What File → Save, the workflow browser, the template gallery and the `workflow
   subgraph an input for each. 110 of the 747 templates of ComfyUI 0.48's gallery still have such
   lists.
 - `mode` 2 is muted, 4 is bypassed.
+- A field that may be left out can hold `null` instead, which the editor reads the same way.
 
 A file can leave things open that the editor settles as it opens it: two nodes with one id, an input
 that names a link which ends elsewhere, an instance without some of its subgraph's inputs, a list
@@ -197,8 +198,8 @@ export type InputSpec =
   | { readonly _tag: "Boolean"; readonly default?: boolean }
   | {
       readonly _tag: "Combo"
-      readonly options: ReadonlyArray<string | number>
-      readonly default?: string | number
+      readonly options: ReadonlyArray<string | number | boolean | null>
+      readonly default?: string | number | boolean | null
       readonly upload?: "image" | "video" | "audio" | "model" // "model": a 3D model, `file_upload`
       readonly control: boolean
       readonly multiselect?: boolean // a MultiCombo, which takes a list of its options
@@ -246,9 +247,9 @@ export interface NodeSpec {
   past 2^53, which JSON gives only to the nearest number JavaScript holds, is read as the nearest
   one within it, so the largest seed's `max` reads as 2^64 - 2048 rather than 2^64, which ComfyUI
   refuses),
-  `Float` becomes `Schema.Finite` with range checks, `Combo` becomes `Schema.Literals(options)`
+  `Float` becomes `Schema.Finite` with range checks, `Combo` takes one of its options
   (with `multiselect`, one of them or a list, decoded as the `{ "__value__": [...] }` a prompt holds;
-  with `unlisted: "any"`, any text or number), and a DynamicCombo takes one of its keys. An `ARRAY`,
+  with `unlisted: "any"`, any text, number, switch or `null`), and a DynamicCombo takes one of its keys. An `ARRAY`,
   `BOUNDING_BOXES` or `COLORS` link takes a list, decoded that way too ("Lists" below). Any other
   `Link`, a DynamicGroup, an Autogrow, another dynamic input and `Opaque` take no value, so it gives none.
   `Schema.toJsonSchemaDocument` then gives the JSON Schema that MCP and the CLI need.
@@ -339,7 +340,9 @@ node to go by, every node is checked. The problems are:
 
 - a node whose `class_type` the server doesn't have (custom node not installed);
 - an input name that reads as a misspelling (the silent-drop case): one the class doesn't declare
-  that is close to one the node leaves out, or under a dynamic input that does not expand into it.
+  that is close to one the node leaves out, unless the two differ only in a number or a last letter
+  that both have (`lora_2` beside `lora_1`, `text_b` beside `text_a`, but not `image` beside
+  `image1`), or under a dynamic input that does not expand into it.
   A template carries any other undeclared input as it is, since a definition tells neither that a
   class takes any name (a list of LoRAs in `lora_1`, `lora_2`) nor which widgets a script adds to a
   node in the editor, and ComfyUI ignores what a class does not take. So it does with the inputs
@@ -354,26 +357,32 @@ node to go by, every node is checked. The problems are:
 - a settings entry that names no input, an ambiguous title, or a linked input, or a default that
   fails its input's checks;
 - a current value that is out of range or not in a combo's list (a model file that isn't on this
-  server; an image that the server can still have, in a folder under the input folder or marked
-  `[output]`, passes, as in `ComfyPreflight`), or a DynamicCombo key that none of its options has (ComfyUI would then check none of
-  the option's inputs, and the node would fail when it runs);
-- a list that is no link (ComfyUI reads every list among a node's inputs as `[node id, output]`), or
-  a list value that reads as one ("Lists" below), a link to a node the workflow doesn't have or to an
-  output its class doesn't have, or nodes that feed each other in a loop;
-- a required link left out, when every output node misses one, on itself or on a node it reads
+  server; an image that the server can still have, such as one in a folder under the input folder or marked
+  `[output]`, passes), or a DynamicCombo key that none of its options has, or a link in its place
+  (ComfyUI would then check none of the option's inputs, and the node would fail when it runs);
+- a row past the most a DynamicGroup takes, or an input under it that is of no row;
+- a list that is no link (ComfyUI reads every list that a declared input holds as
+  `[node id, output]`), or a list value that reads as one ("Lists" below), a link to a node the
+  workflow doesn't have or to an output its class doesn't have, or nodes that feed each other in a
+  loop;
+- a required input left out that no value can be asked for (a link, a DynamicCombo, a CustomCombo's
+  `choice`), when every output node misses one, on itself or on a node it reads
   from. ComfyUI runs each output node that misses none and reports the others when the workflow
   is queued. A widget only the editor fills, such as a 3D viewer's state, reads as a link too, so
   a workflow converted from a saved one lacks it; export such a workflow from the editor instead.
   One that takes a list too, such as an `ARRAY`, is a value to set. A run that sets none misses it by
   the same rule, so a parameter that another output node runs without is not `required`.
 
-Whether a link's output has the type its input takes is not checked.
+What is wrong with a value or a link is found by the check that `ComfyPreflight` runs, so the two
+agree on it, but for two things. Whether a link's output has the type its input takes is left to the
+preflight. A link to an output that is not there, on an input the class does not declare, is refused
+only here: ComfyUI runs the node with `None` for it, so the preflight lets it pass.
 
 `DescribeTemplate` and `RunTemplate` read a workflow in the API format as ComfyUI will run it: with
 the classes the server replaces (`GET /api/node_replacements`) already replaced, so one saved before
 a class was renamed still works, and its addresses carry the new class's input names. A workflow in
 the editor format is converted with the classes it names, and a replaced one is reported as
-unknown.
+unknown, with the class that takes its place.
 
 ```ts
 export class TemplateInvalid extends Schema.TaggedError<TemplateInvalid>()("TemplateInvalid", {
@@ -396,7 +405,8 @@ the node has. A link that takes a list too is one while no node is linked to it:
 boxes drawn on its canvas as they are). Such a list is `required` only when no output node can run without
 it, since ComfyUI runs those that have what they need. Outputs are the workflow's output nodes, with id and
 title, every one of them, even one that misses a required link while another does not. `missing` lists the
-required links, lists and DynamicCombos that the workflow leaves out. `Template.describe` drops it and
+required links and lists that the workflow leaves out, and what else a template cannot set (a DynamicCombo, a
+CustomCombo's `choice`). `Template.describe` drops it and
 the workflow, which the caller already has, and is what `DescribeTemplate` returns.
 
 ### Setting values and running
@@ -405,7 +415,7 @@ the workflow, which the caller already has, and is what `DescribeTemplate` retur
 returns a new workflow; a bad value is a `TemplateInvalid` before anything is queued, with the problem that
 `Graph.validate` reports for it: `WrongKind`, `NotInteger`, `BelowMin`, `AboveMax`, `UnknownChoice` or
 `UnknownOption` (of several choices, the first that is wrong). What only the schema refuses is a `BadValue`:
-a list that a link or a combo of several choices cannot hold, or `{ "__value__": 5 }`, no list wrapped as one. A
+a value that a link cannot hold, or a list that a combo of several choices cannot. A
 required value that neither the workflow nor `params` gives is a `MissingValue` there. The `outputs`
 option names the output nodes the run will ask for; a value is then missed only on the nodes those
 read from. A list in a link's place is a `MissingValue`, and a link or a DynamicCombo a `MissingInput`,
@@ -560,8 +570,9 @@ and checks once more before it fails.
   only (`7`, `-3`, `7.5`, `.5`, `1e-4`), the text `Schema.isStringFinite` takes, as an `RpcCli`
   number flag reads it: `0x10`, `1_000`, `5.` and text with spaces around it stay text, and fail
   as a `WrongKind` whose text asks for decimal digits, and so does `1e999`, which is no finite number.
-  JSON-parsing every value would turn the prompt `007` into `7`. Only an input that takes a list and no
-  choices reads JSON (`--set 'Palette.color_palette=["#F4A261"]'`). A `.png` file is read by
+  JSON-parsing every value would turn the prompt `007` into `7`. Only an input that takes a list reads
+  JSON (`--set 'Palette.color_palette=["#F4A261"]'`), and one of several choices only what is none of
+  them. A `.png` file is read by
   `PngMetadata.workflow`, from its `prompt` chunk.
 
   `--out dir` is made, parents too, before the prompt is queued. When the prompt succeeds, every
@@ -1008,9 +1019,9 @@ export const { workflow, ids } = Graph.compile({ saveImage })
   workflow it makes holds defaults the one it was written from leaves out.
 - **What it does not keep.** `_meta` keys other than the title, and the node ids. `Graph` always
   writes a title, so a node without one gets its class's display name.
-- **What it refuses.** A link to a node or output the workflow lacks, a list that is not a link
-  (ComfyUI reads every list as one), a list value that ComfyUI takes for a link ("Lists" above), and
-  nodes that read from each other in a loop:
+- **What it refuses.** A link to a node or output the workflow lacks, a list that is not a link and
+  a list value that ComfyUI can take for one ("Lists" above), on any input, also one where ComfyUI
+  passes over it, since `Graph` sends neither, and nodes that read from each other in a loop:
   `EditorWorkflow.ConversionFailed` lists them all (`WorkflowProblem.describe` words each), and
   the command prints it as JSON and fails with `RpcCli.ProcedureFailed` (tag `to-ts`).
 
@@ -1127,10 +1138,11 @@ a `MissingModel` for a list of files (or a name that reads as a file), and other
 `UnknownChoice`. A test checks that the two report the same over the fixture classes, generated from
 the same definitions the fake server serves.
 
-`Template`, `EditorWorkflow.fromApi` and `GraphCodegen` take links from `linkProblems` in the same
-file: lists that are no link, links to a node or an output that is not there, and loops, on every
-input of a node, also those its class does not declare. What is wrong with a value that `Template` refuses
-comes from `valueProblem` there.
+`Template.make` runs it too, on the nodes that its output nodes read from, and `Template.apply` checks
+each value it is given with `valueProblem`, in the same file. `EditorWorkflow.fromApi` and
+`GraphCodegen` take links from `linkProblems` there: lists that are no link, links to a node or an
+output that is not there, and loops, on every input of a node, also those its class does not declare.
+`Template.make` takes only the links to an output that is not there from it.
 
 **Against ComfyUI.** Checked against ComfyUI 0.46.4 (`execution.py`: `validate_inputs`,
 `validate_prompt`; `comfy_execution/validation.py`: `validate_node_input`; `comfy_api/latest/_io.py`:
@@ -1171,7 +1183,9 @@ or a value given to an input that takes links, not checked. They differ here:
   (`unlisted`). For an upload input, and `LoadLatent`'s, they do as `LoadImage` does: a name in a
   folder under the input folder (`pets/cat.png`) or annotated as another folder's
   (`ComfyUI_00001_.png [output]`, `[temp]`) passes, since the input folder's list holds only its
-  own files.
+  own files. So does one of a kind that ComfyUI leaves out of the list: any 3D model, since it lists
+  those in `input/3d` alone, and a sound or a film whose ending Python has no type for on a system
+  without a list of them (`.flac`, `.mkv`), unless the list holds another with that ending.
 - **Either way: a custom `*`.** A custom node's type that matches others by overriding Python's
   `__ne__` (the old "any type" trick) matches only itself and `*` here.
 
@@ -1181,8 +1195,8 @@ model files and backends a CPU-only server without models does not list, nodes n
 when a template was out of step with its class.
 
 `Template.make` is the third check, of a workflow as a template: it reads the names and settings
-a template adds, finds a misspelled input name (which ComfyUI and these checks ignore), and does
-not check link types.
+a template adds, checks only what a run reads, finds a misspelled input name (which ComfyUI and
+these checks ignore), and does not check link types.
 
 ### Not built yet: `effect-comfy/nodes`
 
@@ -1253,7 +1267,8 @@ It needs `NodeSpec`s for every class in the file, and:
    saves `["cat.png", "image"]`), the 3D view of `Preview3D` and `SaveGLB`, and a CustomCombo's
    index and options. Like the editor, the converter skips saved values past the widgets of one of
    ComfyUI's classes, such as those of widgets an older editor drew; for a custom node's class it
-   skips only `null`s, since its script can add widgets that hold values before others.
+   skips only `null`s, since its script can add widgets that hold values before others, and the texts
+   that a node without widgets of its own was showing (`ShowText`), which it does not send.
    Editors before 1.16 saved a value for an input with `forceInput` too, in its place. The converter
    leaves those out when there are as many values as such inputs and widgets together, as the
    editor does (`migrateWidgetsValues`); a class with a DynamicCombo or a DynamicGroup is newer than
@@ -1309,8 +1324,10 @@ It needs `NodeSpec`s for every class in the file, and:
    The inner widgets that an instance lists (`properties.proxyWidgets`) get inputs of the subgraph as
    the editor opens the file (`flushProxyWidgetMigration`), innermost definitions first, so every
    other instance has them too. A widget that an input shows already only gives that input its value.
-   A `PrimitiveNode`'s gets one input, called by the node's title, for all the widgets it feeds. An
-   entry for a node or a widget that is not there is dropped.
+   A `PrimitiveNode`'s gets one input, called by the node's title, for all the widgets it feeds, when
+   they are alike: numbers with the same limits, or both texts of several lines. When they are not,
+   the node goes on giving them its own value. An entry for a node or a widget that is not there is
+   dropped.
 
    An input that feeds a DynamicCombo, or a list that grows (an Autogrow), unfolds on the instance: the
    instance holds an option of its own, starts at the one the inner node holds, and has the inputs of
@@ -1346,7 +1363,8 @@ Not supported in the first version, each reported by name:
   and saving the workflow fixes it. A definition in `extra.groupNodes` that no node uses is fine;
 - values the editor computes at queue time: a `{a|b}` choice in a `dynamicPrompts` string, which
   it makes at random, `%date:…%` (the time) and `%Node.widget%` (another node's widget value)
-  patterns in a save class's `filename_prefix`, Load3D's render of its 3D viewer, and
+  patterns in a save class's `filename_prefix`, or in the text of a `PrimitiveNode` whose property
+  `Run widget replace on values` is on, Load3D's render of its 3D viewer, and
   WebcamCapture's picture. A `%Node.widget%` pattern is refused whether or not a node goes by that
   name, since the editor gives nodes titles a workflow does not save.
 
@@ -1355,8 +1373,10 @@ reads from, or that the node disappears. The handlers are a `Context.Reference` 
 as its default (Reroute, PrimitiveNode, Note, MarkdownNote, and KJNodes' `GetNode` and `SetNode`,
 which pair by their name widget), so a caller adds one for another custom node by providing a
 layer, not by editing the converter. A handler wins over a server class of the same name, as in
-the editor, which registers its own classes after the server's. A class that is neither on the
-server nor in the registry still fails by name.
+the editor, which registers its own classes after the server's. A handler gets the nodes of its
+node's graph; when it answers `Unresolved` in a subgraph, it is asked again with those of the graph
+around it, and so on outward, since the editor's `GetNode` finds a `SetNode` there too. A class that
+is neither on the server nor in the registry still fails by name.
 
 `ConversionFailed` lists every unsupported node with its id, title and reason. comfy-cli's
 converter logs and skips nodes it can't convert, and the result then fails or, worse, runs a

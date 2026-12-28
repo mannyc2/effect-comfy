@@ -17,6 +17,8 @@ import { isNoLink } from "../internal/apiGraph.ts"
 import { linkValueSchema } from "../internal/linkValues.ts"
 import { NullAsMissing } from "../internal/nullAsMissing.ts"
 import { bounded, Integer } from "../internal/numbers.ts"
+import { oneOf } from "../internal/oneOf.ts"
+import { typedField } from "../internal/typedField.ts"
 import * as DecimalText from "./internal/decimalText.ts"
 
 // -----------------------------------------------------------------------------
@@ -30,6 +32,12 @@ import * as DecimalText from "./internal/decimalText.ts"
 const copied = <S extends Schema.Top>(schema: S) =>
   Schema.optional(Schema.NullOr(schema)).pipe(Schema.catchDecoding(() => Effect.succeedSome(null)))
 
+// The name of a class or an input. A custom node can use a number or `None`,
+// which JSON writes as text only where it is a key.
+const Name = Schema.Union([Schema.String, Schema.Finite, Schema.Boolean, Schema.Null]).pipe(
+  Schema.decodeTo(Schema.String, { decode: SchemaGetter.String(), encode: SchemaGetter.passthroughSubtype() })
+)
+
 /**
  * One node class from `GET /api/object_info`, keeping ComfyUI's field names.
  * Each input spec is ComfyUI's `[type, options]` pair (or, for a choice list,
@@ -38,14 +46,14 @@ const copied = <S extends Schema.Top>(schema: S) =>
  * every optional field also accepts `null`. Keys not listed here are dropped.
  *
  * ComfyUI sends most fields as the class has them, of whatever type. One that
- * is not of its own type is read as `null`, and an `output` that is no list as
- * an empty one.
+ * is not of its own type is read as `null`, an `output` that is no list as an
+ * empty one, and a class or input named by a number by that number's text.
  *
  * @since 0.0.0
  * @category definitions
  */
 export const NodeDefinition = Schema.Struct({
-  name: Schema.String,
+  name: Name,
   display_name: copied(Schema.String),
   description: copied(Schema.String),
   category: copied(Schema.String),
@@ -61,8 +69,8 @@ export const NodeDefinition = Schema.Struct({
   input_order: Schema.optional(
     Schema.NullOr(
       Schema.Struct({
-        required: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
-        optional: Schema.optional(Schema.NullOr(Schema.Array(Schema.String)))
+        required: Schema.optional(Schema.NullOr(Schema.Array(Name))),
+        optional: Schema.optional(Schema.NullOr(Schema.Array(Name)))
       })
     )
   ),
@@ -100,12 +108,13 @@ export type ObjectInfo = typeof ObjectInfo.Type
 // -----------------------------------------------------------------------------
 
 /**
- * A value in a choice list. Most are strings; a few nodes list numbers.
+ * A value in a choice list. Most are strings; a few nodes list numbers, and
+ * custom ones `true` and `false`, or `null` for Python's `None`.
  *
  * @since 0.0.0
  * @category models
  */
-export const Choice = Schema.Union([Schema.String, Schema.Finite])
+export const Choice = Schema.Union([Schema.String, Schema.Finite, Schema.Boolean, Schema.Null])
 
 /**
  * @since 0.0.0
@@ -463,25 +472,38 @@ export type NodeSpec = typeof NodeSpec.Type
 // Reading ComfyUI's definitions
 // -----------------------------------------------------------------------------
 
+// An option that is on or off. The editor and ComfyUI ask only whether it is
+// truthy, so a custom node's `1` or `"true"` is on.
+const Flag = Schema.optional(
+  Schema.Unknown.pipe(
+    Schema.decodeTo(Schema.Boolean, {
+      decode: SchemaGetter.transform((value) => Predicate.isTruthy(value)),
+      encode: SchemaGetter.passthroughSubtype()
+    })
+  )
+)
+
+// ComfyUI sends the options as the class has them, so each is read on its own:
+// one of another type counts as not given, and takes no other with it.
 const RawOptions = Schema.Struct({
   default: Schema.optional(Schema.Unknown),
-  min: NullAsMissing(Schema.Finite),
-  max: NullAsMissing(Schema.Finite),
-  step: NullAsMissing(Schema.Finite),
-  control_after_generate: NullAsMissing(Schema.Union([Schema.Boolean, Schema.String])),
-  forceInput: NullAsMissing(Schema.Boolean),
-  defaultInput: NullAsMissing(Schema.Boolean),
-  dynamicPrompts: NullAsMissing(Schema.Boolean),
-  multiline: NullAsMissing(Schema.Boolean),
-  options: NullAsMissing(Schema.Array(Choice)),
-  image_upload: NullAsMissing(Schema.Boolean),
-  video_upload: NullAsMissing(Schema.Boolean),
-  animated_image_upload: NullAsMissing(Schema.Boolean),
-  audio_upload: NullAsMissing(Schema.Boolean),
-  file_upload: NullAsMissing(Schema.Boolean),
-  widgetType: NullAsMissing(Schema.String),
-  socketless: NullAsMissing(Schema.Boolean),
-  multiselect: NullAsMissing(Schema.Boolean),
+  min: typedField(Schema.Finite),
+  max: typedField(Schema.Finite),
+  step: typedField(Schema.Finite),
+  control_after_generate: Schema.optional(Schema.Unknown),
+  forceInput: Flag,
+  defaultInput: Flag,
+  dynamicPrompts: Flag,
+  multiline: Flag,
+  options: typedField(Schema.Array(Schema.Unknown)),
+  image_upload: Flag,
+  video_upload: Flag,
+  animated_image_upload: Flag,
+  audio_upload: Flag,
+  file_upload: Flag,
+  widgetType: typedField(Schema.String),
+  socketless: Flag,
+  multiselect: Flag,
   remote: Schema.optional(Schema.Unknown),
   template: Schema.optional(Schema.Unknown)
 })
@@ -496,10 +518,18 @@ const decodeMatchTemplate = Schema.decodeUnknownOption(
 
 type Combo = Extract<InputSpec, { readonly _tag: "Combo" }>
 
-const RawHead = Schema.Union([Schema.String, Schema.Array(Choice)])
+const RawHead = Schema.Union([Schema.String, Schema.Array(Schema.Unknown)])
 
+// A class can give options that are no object, or more after them, which
+// neither ComfyUI nor the editor reads.
 const decodeRawInput = Schema.decodeUnknownOption(
-  Schema.Union([Schema.Tuple([RawHead, RawOptions]), Schema.Tuple([RawHead])])
+  Schema.TupleWithRest(
+    Schema.Tuple([
+      RawHead,
+      Schema.optionalKey(RawOptions.pipe(Schema.catchDecoding(() => Effect.succeedSome<RawOptions>({}))))
+    ]),
+    [Schema.Unknown]
+  )
 )
 
 const RawGroup = NullAsMissing(Schema.Record(Schema.String, Schema.Unknown))
@@ -579,8 +609,6 @@ const autogrowTemplate = (
     )
   )
 
-const decodeHeadType = Schema.decodeUnknownOption(Schema.TupleWithRest(Schema.Tuple([Schema.String]), [Schema.Unknown]))
-
 const decodeFinite = Schema.decodeUnknownOption(Schema.Finite)
 const decodeString = Schema.decodeUnknownOption(Schema.String)
 const decodeBoolean = Schema.decodeUnknownOption(Schema.Boolean)
@@ -609,9 +637,7 @@ const dynamicTypes: ReadonlyArray<string> = [
 // truthy (anything but `false` or `""`), and to an INT named `seed` or
 // `noise_seed` unless the option is falsy.
 const hasControl = (options: RawOptions, seedName: boolean): boolean =>
-  Predicate.isNotNullish(options.control_after_generate)
-    ? options.control_after_generate !== false && options.control_after_generate !== ""
-    : seedName
+  Predicate.isNotNullish(options.control_after_generate) ? Predicate.isTruthy(options.control_after_generate) : seedName
 
 const decodeControlMode = Schema.decodeUnknownOption(ControlMode)
 
@@ -725,29 +751,34 @@ const specOf = (name: string, head: typeof RawHead.Type, options: RawOptions): I
   )
 }
 
-const decodeRemote = Schema.decodeUnknownOption(
-  Schema.Struct({ route: Schema.String, refresh_button: NullAsMissing(Schema.Boolean) })
-)
+const decodeRemote = Schema.decodeUnknownOption(Schema.Struct({ route: Schema.String, refresh_button: Flag }))
 
-// A MultiCombo is marked by `multiselect`, which ComfyUI checks a list by.
-const comboOf = (options: ReadonlyArray<Choice>, raw: RawOptions): InputSpec =>
-  InputSpec.cases.Combo.make({
-    options,
-    default: Option.getOrUndefined(decodeChoice(raw.default)),
-    upload: uploadOf(raw),
-    control: hasControl(raw, false),
-    ...(raw.multiselect === true ? { multiselect: true } : {}),
-    ...Record.getSomes({
-      remote: Option.map(decodeRemote(raw.remote), ({ refresh_button, route }) => ({
-        route,
-        refreshButton: refresh_button === true
-      }))
-    })
+// A MultiCombo is marked by `multiselect`, which ComfyUI checks a list by. ComfyUI
+// takes whatever is listed, so an object or a list among the choices is a value too.
+const comboOf = (options: ReadonlyArray<unknown>, raw: RawOptions): InputSpec =>
+  Option.match(Option.all(Array.map(options, (option) => decodeChoice(option))), {
+    onNone: () => InputSpec.cases.Opaque.make({ type: "unknown" }),
+    onSome: (choices) =>
+      InputSpec.cases.Combo.make({
+        options: choices,
+        default: Option.getOrUndefined(decodeChoice(raw.default)),
+        upload: uploadOf(raw),
+        control: hasControl(raw, false),
+        ...(raw.multiselect === true ? { multiselect: true } : {}),
+        ...Record.getSomes({
+          remote: Option.map(decodeRemote(raw.remote), ({ refresh_button, route }) => ({
+            route,
+            refreshButton: refresh_button === true
+          }))
+        })
+      })
   })
 
 /**
- * Reads one raw input spec, such as `["INT", { "min": 1 }]`. A spec it cannot
- * read becomes `Opaque`, so one odd custom node does not hide the rest.
+ * Reads one raw input spec, such as `["INT", { "min": 1 }]`. An option that is
+ * not of its own type (a `min` that is a text) counts as not given, and a spec
+ * it cannot read at all becomes `Opaque`, so one odd custom node does not hide
+ * the rest.
  *
  * **Example** (Reading an input with its range, and one it cannot read)
  *
@@ -786,15 +817,15 @@ const decodeRawDisplay = Schema.decodeUnknownOption(
     Schema.Tuple([
       Schema.Unknown,
       Schema.Struct({
-        display_name: NullAsMissing(Schema.String),
-        display: NullAsMissing(Schema.String),
-        gradient_stops: NullAsMissing(Schema.Array(ColorStop)),
-        label_on: NullAsMissing(Schema.String),
-        label_off: NullAsMissing(Schema.String),
-        placeholder: NullAsMissing(Schema.String),
-        group_name: NullAsMissing(Schema.String),
-        hidden: NullAsMissing(Schema.Boolean),
-        advanced: NullAsMissing(Schema.Boolean)
+        display_name: typedField(Schema.String),
+        display: typedField(Schema.String),
+        gradient_stops: typedField(Schema.Array(ColorStop)),
+        label_on: typedField(Schema.String),
+        label_off: typedField(Schema.String),
+        placeholder: typedField(Schema.String),
+        group_name: typedField(Schema.String),
+        hidden: Flag,
+        advanced: Flag
       })
     ]),
     [Schema.Unknown]
@@ -1010,9 +1041,7 @@ const plainInputSlot = (name: string, raw: unknown, required: boolean): InputSlo
       name,
       required,
       forceInput: false,
-      spec: InputSpec.cases.Opaque.make({
-        type: Option.match(decodeHeadType(raw), { onNone: () => "unknown", onSome: ([type]) => type })
-      })
+      spec: InputSpec.cases.Opaque.make({ type: "unknown" })
     }),
     onSome: ([head, options = {}]) => ({
       name,
@@ -1201,7 +1230,7 @@ const listValue = <A>(
 }
 
 const comboValue = ({ multiselect, options, unlisted }: Combo): Schema.Codec<unknown, unknown> => {
-  const choice = unlisted === "any" ? Choice : Schema.Literals(options)
+  const choice = unlisted === "any" ? Choice : oneOf(options)
   const list = Schema.Array(choice).check(isNoLink)
   // One choice, for a MultiCombo, is a list of it.
   return multiselect === true ? listValue(list, Schema.Union([choice, list])) : choice
@@ -1358,9 +1387,9 @@ const booleans: Readonly<Record<string, boolean>> = { true: true, false: false }
  * Reads a value typed as text (a command-line flag) the way the input takes
  * it: a number for `Int` and `Float`, `true` or `false` for `Boolean`, the
  * matching choice for `Combo` (whose choices can be numbers), a JSON list for a
- * `Link` that takes a list, and the text itself otherwise. Text that does not
- * read as the input's type is returned unchanged, so the input's own check
- * reports it.
+ * `Combo` that takes several or a `Link` that takes a list, and the text itself
+ * otherwise. Text that does not read as the input's type is returned unchanged,
+ * so the input's own check reports it.
  *
  * A number is read only from decimal text, as `Schema.isStringFinite` takes
  * it: an optional sign, digits with an optional fraction (`7`, `7.5`, `.5`),
@@ -1395,10 +1424,10 @@ export const fromText = (spec: InputSpec, text: string): unknown =>
     Int: () => numberFromText(text),
     Float: () => numberFromText(text),
     Boolean: () => Option.getOrElse(Record.get(booleans, text), () => text),
-    Combo: (combo) =>
-      Option.getOrElse(
-        Array.findFirst(combo.options, (option) => `${option}` === text),
-        () => text
+    Combo: ({ multiselect, options }) =>
+      Array.findFirst(options, (option) => `${option}` === text).pipe(
+        Option.orElse(() => (multiselect === true ? listFromText(text) : Option.none())),
+        Option.getOrElse(() => text)
       ),
     String: () => text,
     Link: () => (takesValue(spec) ? Option.getOrElse(listFromText(text), () => text) : text),

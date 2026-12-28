@@ -159,14 +159,15 @@ const fillsPrefix: ReadonlyArray<string> = [
 
 const patterns = /%([^%]+)%/g
 
-// A pattern of this prefix that the editor fills in when it queues
-// (`applyTextReplacements`): `%date:…%` takes the time, and `%Node.widget%`
-// the value of a widget of the node of that title or search-and-replace name.
-// It leaves any other, such as `%year%` or `%width%`, for ComfyUI to fill in.
-// Whether a node goes by the name is not checked, since the editor gives
-// nodes titles that the workflow does not save.
-const prefixPattern = (prefix: string): Option.Option<string> =>
-  Array.findFirst(Array.fromIterable(String.matchAll(prefix, patterns)), ([, text = ""]) => {
+// A pattern of this text that the editor fills in when it queues, in a save
+// class's prefix and where a PrimitiveNode says so (`applyTextReplacements`):
+// `%date:…%` takes the time, and `%Node.widget%` the value of a widget of the
+// node of that title or search-and-replace name. It leaves any other, such as
+// `%year%` or `%width%`, for ComfyUI to fill in. Whether a node goes by the name
+// is not checked, since the editor gives nodes titles that the workflow does not
+// save.
+export const filledPattern = (saved: string): Option.Option<string> =>
+  Array.findFirst(Array.fromIterable(String.matchAll(saved, patterns)), ([, text = ""]) => {
     if (String.startsWith(text, "date:")) {
       return Option.some("%date:…%")
     }
@@ -187,7 +188,7 @@ export const queued = (classType: string, slot: NodeSpec.InputSlot, value: unkno
     )
   }
   if (slot.name === "filename_prefix" && Array.contains(fillsPrefix, classType)) {
-    return Option.match(prefixPattern(value), {
+    return Option.match(filledPattern(value), {
       onNone: () => Result.succeed(value),
       onSome: (pattern) =>
         Result.fail(`the editor fills in ${pattern} patterns here when it queues; write the prefix it should send`)

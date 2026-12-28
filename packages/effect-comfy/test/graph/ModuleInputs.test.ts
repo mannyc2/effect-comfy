@@ -44,7 +44,7 @@ describe("An input of a class", () => {
       ["INT", { default: 3, forceInput: true }],
       "Graph.int()"
     ],
-    ["one whose settings cannot be read", ["INT", { min: "low" }], 'Graph.opaque("INT")']
+    ["one that cannot be read", [42], 'Graph.opaque("unknown")']
   ])("is written as %s", ([, declared, code]) =>
     Effect.gen(function* () {
       assert.deepStrictEqual(inputsWritten(yield* classOf("Made", { it: declared })), { it: code })
@@ -66,6 +66,7 @@ describe("An input of a class", () => {
     // The server refuses the default, and `Graph.combo` would not compile with it.
     ["nowhere when the default is no choice", combo(["a", "b"], { default: "c" }), 'Graph.combo(["a", "b"])'],
     ["nowhere when the default is a choice as text", combo([1, 2], { default: "1" }), "Graph.combo([1, 2])"],
+    ["at Python's None", combo([null, true, "a"]), 'Graph.combo([null, true, "a"], { default: null })'],
     ["at a number past what is exact", combo([2 ** 64]), `Graph.combo([${2n ** 64n}], { default: ${2n ** 64n} })`],
     ["written the old way", [["a", "b"], { default: "b" }], 'Graph.combo(["a", "b"], { default: "b" })']
   ])("starts a choice %s", ([, declared, code]) =>

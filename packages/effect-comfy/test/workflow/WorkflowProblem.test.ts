@@ -58,7 +58,7 @@ const texts: {
   MalformedLink: [
     [
       cases.MalformedLink.make(model),
-      'Node 3 (KSampler)\'s model holds a list that is not a link, and ComfyUI reads it as one. A link is the id of a node and the number of one of its outputs, such as ["4", 0]. A list value is sent as { "__value__": [...] }, but for one text and one number, which ComfyUI reads as a link even there: write that number as text.'
+      'Node 3 (KSampler)\'s model holds a list that is not a link, and ComfyUI can read it as one. A link is the id of a node and the number of one of its outputs, such as ["4", 0]. A list value is sent as { "__value__": [...] }, but for one text and one number, which ComfyUI reads as a link even there: write that number as text.'
     ]
   ],
   MissingSource: [
@@ -320,7 +320,7 @@ const texts: {
   Unresolved: [
     [
       cases.Unresolved.make({ ...model, reason: 'no SetNode is named "missing"' }),
-      'Node 3 (KSampler)\'s model: no SetNode is named "missing". Reconnect it in ComfyUI and save the workflow again.'
+      'Node 3 (KSampler)\'s model: no SetNode is named "missing". Fix it in ComfyUI and save the workflow again.'
     ]
   ],
   EditorOnlyClass: [
