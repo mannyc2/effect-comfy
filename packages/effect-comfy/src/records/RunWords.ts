@@ -15,7 +15,7 @@ import { isLink } from "../internal/apiGraph.ts"
 import { isModelFile, modelName } from "../internal/modelFiles.ts"
 import { touches } from "./internal/comparing.ts"
 import { isLoraRow } from "./internal/hiding.ts"
-import { ratioOf } from "./internal/inputs.ts"
+import { isLora, ratioOf } from "./internal/inputs.ts"
 import { isFromBetween } from "./internal/troubles.ts"
 import { isNumber, type Json } from "./internal/values.ts"
 import {
@@ -40,7 +40,7 @@ const settingNames: ReadonlyArray<readonly [input: RegExp, name: string]> = [
   [/^(?:cfg|guidance)$/, "guidance"],
   [/^sampler_name$/, "sampler"],
   [/^(?:ckpt|checkpoint)_name$/, "checkpoint"],
-  [/^(?:unet|diffusion_model|gguf)_name$/, "model"],
+  [/^(?:unet|(?:diffusion_)?model|gguf)_name$/, "model"],
   [/^lora(?:_name)?(?:_?\d+)?$/, "LoRA"],
   [/^vae_name$/, "VAE"],
   [/^clip_name\d*$/, "text encoder"],
@@ -52,6 +52,8 @@ const settingNames: ReadonlyArray<readonly [input: RegExp, name: string]> = [
 // What a setting is of, when several kinds of nodes have one of that name.
 const settingOwners: ReadonlyArray<readonly [input: RegExp, classType: RegExp, name: string]> = [
   [/^model_name$/, /upscale/i, "upscaler"],
+  [/^clip_name$/, /vision/i, "CLIP vision model"],
+  [/^guidance$/, /flux/i, "Flux guidance"],
   [/^strength(?:_model)?$/, /lora/i, "LoRA strength"],
   [/^strength$/, /controlnet/i, "ControlNet strength"]
 ]
@@ -226,7 +228,8 @@ export const node = (classType: string): string => nameAs("the", namingOf(classT
 // Differences
 // -----------------------------------------------------------------------------
 
-type Inputs = Extract<Difference, { readonly _tag: "Inputs" }>["inputs"]
+type InputsOf = Extract<Difference, { readonly _tag: "Inputs" }>
+type Inputs = InputsOf["inputs"]
 type Nodes = Extract<Difference, { readonly _tag: "Nodes" }>
 
 // A difference as the other run would tell it.
@@ -238,6 +241,22 @@ const turned = (difference: Difference): Difference =>
     Inputs: (each): Difference => ({ ...each, inputs: turnedInputs(each.inputs) }),
     Nodes: (each): Difference => ({ ...each, own: each.other, other: each.own })
   })
+
+// The LoRA that an input has, as if a node had been put there for it.
+const lorasIn = ({ node: id }: NodeRef, input: string, of: Json | undefined): ReadonlyArray<NodeWithHelpers> => {
+  const file = isLoraRow(of) ? (of.on ? of.lora : null) : Predicate.isString(of) && isLora(input, of) ? of : null
+  return file === null ? [] : [{ node: id, classType: "LoraLoader", model: file, helpers: [] }]
+}
+
+// A LoRA that only one of the runs has is spoken of in one way, also when a node that both have loads it.
+const told = (difference: Difference): Difference => {
+  if (Predicate.isTagged(difference, "Nodes")) {
+    return difference
+  }
+  const [{ input, other: theirs, own: mine }] = difference.inputs
+  const [has, lacks] = [lorasIn(difference.nodes[0], input, mine), lorasIn(difference.nodes[0], input, theirs)]
+  return has.length === lacks.length ? difference : { _tag: "Nodes", own: has, other: lacks, readers: [] }
+}
 
 // A value with what `value` leaves out: its folder, its ending and the last of its digits.
 const inFull = (input: string, of: Json): string =>
@@ -282,7 +301,7 @@ const inputPhrase = (each: InputDifference, classType: string): string => {
   return unit !== undefined && isNumber(of)
     ? `${shown} ${of === 1 ? String.replace(unit, /s$/, "") : unit}`
     : // These say by themselves what they are.
-      isHidden(of) || isLoraRow(of) || input === "sampler_name"
+      isHidden(of) || input === "sampler_name"
       ? shown
       : `${name} ${shown}`
 }
@@ -338,6 +357,20 @@ const valuesOf = (inputs: Inputs): string => {
       )
 }
 
+// Every workflow has a sampler with these settings, so it has to be said when they are those of another node.
+const whereOf = ({
+  inputs: [{ input }],
+  nodes: [{ classType }, ...others]
+}: Pick<InputsOf, "inputs" | "nodes">): string =>
+  others.length === 0 &&
+  /^(?:cfg|denoise|sampler_name|scheduler|steps)$/.test(input) &&
+  !/^$|sampler|scheduler|guider|sigmas/i.test(classType)
+    ? ` in ${node(classType)}`
+    : ""
+
+const inputsPhrase = ({ inputs, nodes }: Pick<InputsOf, "inputs" | "nodes">): string =>
+  isSize(inputs) ? valuesOf(inputs) : listed(Array.map(inputs, (each) => inputPhrase(each, nodes[0].classType)))
+
 /**
  * What the run itself has, of what differs.
  *
@@ -357,9 +390,8 @@ const valuesOf = (inputs: Inputs): string => {
  * @category differences
  */
 export const own = (difference: Difference): string =>
-  Difference.match(difference, {
-    Inputs: ({ inputs, nodes }) =>
-      isSize(inputs) ? valuesOf(inputs) : listed(Array.map(inputs, (each) => inputPhrase(each, nodes[0].classType))),
+  Difference.match(told(difference), {
+    Inputs: (each) => `${inputsPhrase(each)}${whereOf(each)}`,
     Nodes: ({ other: lacks, own: has }) =>
       has.length === 0
         ? `without ${namesOf(lacks, "the extra")}`
@@ -387,9 +419,11 @@ export const own = (difference: Difference): string =>
  */
 export const other = (difference: Difference): string => own(turned(difference))
 
+const isGiven = (of: Json | undefined): of is Json => of !== undefined && of !== ""
+
 // Whether both runs gave the input a value of its own.
-const isPlain = ([first]: Inputs): boolean =>
-  first.own !== undefined && first.other !== undefined && !isLink(first.own) && !isLink(first.other)
+const isPlain = ([{ other: theirs, own: mine }]: Inputs): boolean =>
+  mine !== undefined && theirs !== undefined && !isLink(mine) && !isLink(theirs)
 
 const isSwap = ({ other: theirs, own: mine }: Nodes): boolean => mine.length > 0 && theirs.length > 0
 
@@ -412,10 +446,10 @@ const isSwap = ({ other: theirs, own: mine }: Nodes): boolean => mine.length > 0
  */
 export const instead = (difference: Difference): string => {
   const mine = own(difference)
-  return Difference.match(difference, {
-    Inputs: ({ inputs }) =>
-      isPlain(inputs) && !isHidden(inputs[0].own) && !isHidden(inputs[0].other)
-        ? `${mine} instead of ${valuesOf(turnedInputs(inputs))}`
+  return Difference.match(told(difference), {
+    Inputs: (each) =>
+      isPlain(each.inputs) && !isHidden(each.inputs[0].own) && !isHidden(each.inputs[0].other)
+        ? `${inputsPhrase(each)} instead of ${valuesOf(turnedInputs(each.inputs))}${whereOf(each)}`
         : mine,
     Nodes: (nodes) => {
       const theirs = other(difference)
@@ -426,7 +460,8 @@ export const instead = (difference: Difference): string => {
 
 // How a run was made, or is to be: `at 1152 \u{d7} 768, with guidance 7 and without the upscaler`. Each part says for
 // itself whether it is with or without, so that nobody has to guess how far an `instead of` reaches.
-const how = (differences: ReadonlyArray<Difference>, say: (difference: Difference) => string): string => {
+const how = (all: ReadonlyArray<Difference>, say: (difference: Difference) => string): string => {
+  const differences = Array.map(all, (each) => told(each))
   const nodes = Array.filter(differences, (each) => Predicate.isTagged(each, "Nodes"))
   const inputs = Array.filter(differences, (each) => Predicate.isTagged(each, "Inputs"))
   const settings = Array.dedupe(
@@ -502,18 +537,19 @@ const failedNode = (went: What): string | undefined =>
 const blame = (difference: Difference, went: What, isSure: boolean): string => {
   const is = isSure ? "is most likely" : "may be"
   const worked = `a run with ${other(difference)} worked`
-  return Difference.match(difference, {
+  return Difference.match(told(difference), {
     Inputs: ({ inputs, nodes }) => {
       const [first] = inputs
       const name = setting(first.input, nodes[0].classType)
-      if (!isPlain(inputs)) {
-        return first.other === undefined
+      if (!isPlain(inputs) || !isGiven(first.own) || !isGiven(first.other)) {
+        return !isGiven(first.other)
           ? `it ${is} the ${name}: a run without it worked`
           : `${worked}, so that ${is} the reason`
       }
       const theirs = `${valuesOf(turnedInputs(inputs))} worked`
       if (!isNumber(first.own) || !isNumber(first.other)) {
-        return `it ${is} the ${name}${isHidden(first.own) ? "" : ` ${valuesOf(inputs)}`}: ${theirs}`
+        const its = isHidden(first.own) ? "" : ` ${valuesOf(inputs)}`
+        return `it ${is} the ${name}${its}${whereOf({ inputs, nodes })}: ${theirs}`
       }
       const isMany = counted.has(first.input) && first.own !== 1
       // Of what an error can be about, nobody knows whether it was too much.
@@ -623,19 +659,21 @@ const problemOf = (problem: Problem, because: Why): string => {
     return `${its} has no ${name}`
   }
   if (/^(?:bad_linked_input|return_type_mismatch|MalformedLink|MissingOutput|MissingSource)$/.test(code)) {
-    return `${its} can't use what its ${name} is connected to`
+    return `${its} can't use what is connected to its ${name}`
   }
   // ComfyUI refuses a picture that is not there with a check of the node's own.
   const isLacking =
     /^(?:MissingInputFile|MissingModel|UnknownChoice|value_not_in_list)$/.test(code) ||
     (code === "custom_validation_failed" && /^(?:audio|file|image|mask|video)$/.test(input))
-  const changed = Array.findFirst(here ?? [], (each) =>
-    Predicate.isTagged(each, "Inputs") && isPlain(each.inputs)
-      ? Option.map(
-          Array.findFirst(each.inputs, (one) => one.input === input),
-          (one) => ({ shown: valueOf(one), worked: `: ${valuesOf(turnedInputs(each.inputs))} worked` })
-        )
-      : Option.none()
+  const changed = Array.findFirst(
+    Array.map(here ?? [], (each) => told(each)),
+    (each) =>
+      Predicate.isTagged(each, "Inputs") && isPlain(each.inputs)
+        ? Option.map(
+            Array.findFirst(each.inputs, (one) => one.input === input),
+            (one) => ({ shown: valueOf(one), worked: `: ${valuesOf(turnedInputs(each.inputs))} worked` })
+          )
+        : Option.none()
   )
   const { shown, worked } = Option.getOrElse(changed, () => ({ shown: value(input, given), worked: before }))
   const asked =
@@ -864,7 +902,7 @@ const slowReason = (reason: Reason): string =>
       const isTold = maybe.length > 0 && maybe.length <= mostNamed
       return `${node(first.classType)} took ${insteadOf(first.ms, first.usual)}${isTold ? `, maybe because ${madeOf(maybe)}` : ", and the other runs don't show why"}`
     },
-    More: ({ because }) => `it had more to do${because.length > mostNamed ? "" : `: ${madeOf(because)}`}`
+    More: ({ because }) => `it had more to do: ${madeOf(Array.take(because, mostNamed))}`
   })
 
 /**

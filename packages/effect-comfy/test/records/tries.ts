@@ -19,7 +19,8 @@ export const offers = (own: RunRecord.RunRecord, ...others: ReadonlyArray<RunRec
   offersOf(troubleOf(own, others))
 
 export const picture = (nodes: Workflow = {}) => plainWith({ ...changed("3", { seed: 2 }), ...nodes })
-export const shown = (at: string): Workflow => ({ [at]: node("PreviewImage", { images: ["8", 0] }) })
+/** Another output, which saves what the picture began with. */
+export const saving = (at: string): Workflow => ({ [at]: node("SaveLatent", { samples: ["5", 0] }) })
 
 /** The same picture before it, with another seed. */
 export const seeded = (of: Workflow, seed = 1): Workflow => ({

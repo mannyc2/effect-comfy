@@ -10,7 +10,8 @@ import { isLink } from "../../internal/apiGraph.ts"
 import { isModelFile } from "../../internal/modelFiles.ts"
 import type { Patch } from "../RunHistory.ts"
 import type { RecordedNode, RunId, RunRecord } from "../RunRecord.ts"
-import { isLora, type Kind, kindOf, timeText } from "./inputs.ts"
+import { isLoraRow } from "./hiding.ts"
+import { isApplied, isLora, type Kind, kindOf, timeText } from "./inputs.ts"
 import { type End, isLate, readPrompts, type Sent } from "./sent.ts"
 import { type Link, numbering, type Shape, shapeOf, type Wired } from "./shapes.ts"
 import { type Timing, timingOf } from "./timing.ts"
@@ -101,6 +102,18 @@ const given = (held: Inputs, value: Json): { readonly value: Json; readonly from
     found = next
   }
   return { value: found, from }
+}
+
+const isOff = (value: Json): boolean => Predicate.isObject(value) && isLoraRow(value) && !isApplied(value)
+
+// A row of a LoRA list that is switched off does as much as one that is not there.
+const withoutOff = (inputs: Inputs): Inputs => {
+  for (const value of inputs.values()) {
+    if (isOff(value)) {
+      return new Map(Array.filter(Array.fromIterable(inputs), ([, each]) => !isOff(each)))
+    }
+  }
+  return inputs
 }
 
 const workOf = (inputs: Iterable<readonly [string, Json]>, kinds: ReadonlyMap<string, Kind>): string => {
@@ -200,7 +213,8 @@ export const readAll = (records: ReadonlyArray<RunRecord>, isBlackRun: (run: Run
     return same ?? text
   }
 
-  const nodeOf = (id: string, classType: string, inputs: Inputs): Node => {
+  const nodeOf = (id: string, classType: string, all: Inputs): Node => {
+    const inputs = withoutOff(all)
     const name = `${id}\n${classType}`
     let text = name
     for (const [input, value] of inputs) {

@@ -26,6 +26,8 @@ run. Two runs are of one workflow when at least two thirds of the nodes of eithe
   empty latent comes from another node.
 - The value of a `PrimitiveInt` and its like counts as that of the input it feeds.
 - Another seed is no difference. What the files are called is one only for a node that failed or was refused.
+- A LoRA list, such as rgthree's, has a row for each LoRA. A row that is switched off counts as absent, and so does a
+  text input that says `None`. A row that only one run has on is told as a LoRA that the other did without.
 
 ## What can be the reason (`troubles.ts`, `memory.ts`, `precision.ts`)
 
@@ -50,25 +52,28 @@ else uses the GPU's memory. Held against made-up runs whose reasons are known, g
 answers and no wrong one.
 
 A black picture comes out black again with the same seed. So `Again` is only a fix for it when another run made the same
-with that seed, and it was not black.
+with that seed, and it was not black. If a single run worked, and with another seed, it can just as well have been the
+seed, so the reason is only `Unclear`.
 
 ## What may be on its way already (`troubles.ts`, `results.ts`)
 
 A fix is not offered when a run was to give all that it would, from the same seeds, and one of these is true of it:
 
 - Nobody knows how its prompt ended. It has no end yet, someone stopped it, it was `Lost` or `Dropped`, or it was
-  `NotQueued` under an id that the program had chosen.
+  `NotQueued` under an id that the program had chosen. A run that got no answer was `Lost`, unless its record says that
+  ComfyUI gave none either when it was asked what it is (`answered: false`).
 - It worked, but its record leaves open whether it gave all of that, or nobody can say what it was for.
 
 The trouble has the newest such run as `open`. A run that only looked for a prompt and found none sent nothing, so it
 doesn't count. What has to be the same is all that leads to the results, but not the ids of the nodes, nor what the
-files are called. Texts that another `key` hid may be the same, so they are taken for it.
+files are called. Texts that another `key` hid may be the same, so they are taken for it. What a workflow only shows,
+such as with `PreviewImage`, next to what it saves doesn't count: the other run may save the same without showing it.
 
-`Again` is less strict, since whoever asked for the same after an earlier run wanted it anyway:
+`Again` differs in two ways:
 
-- After a failure by chance, no earlier run counts. A run that only found its prompt can have come long after that had
-  failed, so for that one every other run does.
-- After `NotQueued`, an earlier run counts when nobody knows how it ended or what it was for.
+- Whoever asked for the same after a run had made it wanted it anyway. So an earlier run that worked doesn't count, unless
+  nobody knows what it was for. A run that only found its prompt can have come long after that had failed, so for that
+  one every other run counts.
 - After `Lost`, `Dropped`, or `NotQueued` under an id that the program had chosen (`mayBeThere`), the prompt may have
   run. So `Again` is only offered when another run made the same (`done`).
 
@@ -109,18 +114,18 @@ for only some of the outputs, its record has their ids (`outputs`). Otherwise no
 node counts as one when its class ran in some run with nothing reading from it, or is called like one. It counts as a node
 to spare when it held a value for others somewhere, or when a run that was for everything worked without it.
 
-`done` is the newest run in which all of the outputs ran. After those come runs that had some of them from the cache,
-since ComfyUI didn't save them again, and runs that came too late to see them run.
+`done` is the newest run in which all of the outputs ran, also when it failed or was interrupted in another node later
+on. After those come runs that worked and had some of them from the cache, since ComfyUI didn't save them again, and runs
+that came too late to see them run. An output that only shows something is done when any output showed or saved the same.
 
 ## Where it can still be wrong
 
-- A record from before 0.0.13 doesn't tell that its run asked for only some of the outputs, that it only found its prompt,
-  or that a host was there when it began. So a fix can be offered although a newer run gave just those outputs, and a run
-  can be named as `done` though it lacks one.
+- A record from before 0.0.13 doesn't tell that its run asked for only some of the outputs, or that it only found its
+  prompt. So a fix can be offered although a newer run gave just those outputs, and a run can be named as `done` though it
+  lacks one. Neither does it tell that ComfyUI gave no answer when the run began, so a run that got none is `Lost`.
 - A host with several ComfyUIs answers although all of them are off. Contact then counts as lost, though nothing was sent.
 - After someone cleared ComfyUI's history, a program can send another prompt under an id that ComfyUI had already made
   something for. If no run saw that one end, it looks as if it was never made.
-- A run that failed after it had given one of its results doesn't count as having made it.
 - ComfyUI leaves out an output that it can't make, and no record shows that before it was tried.
 - Runs that differ only in what a node takes from outside count as the same: a picture that was replaced under its name,
   or a random pick without a seed.

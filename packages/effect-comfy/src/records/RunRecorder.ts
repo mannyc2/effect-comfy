@@ -53,8 +53,8 @@ import { RunRecords } from "./RunRecords.ts"
  *   under one id, it can look safe to send again while one of them still makes it.
  * - `comfy`: the client that runs it, to ask ComfyUI for its version and
  *   devices while the run goes on. Without it `RunHistory` can't say why the run
- *   failed or took long, since the GPU isn't known. And when ComfyUI stopped
- *   answering just as it got the workflow, it looks as if it was never there.
+ *   failed or took long, since the GPU isn't known. And when ComfyUI doesn't
+ *   answer, it can't tell whether it got the workflow before that.
  *
  * @since 0.0.7
  * @category models
@@ -110,7 +110,10 @@ const describeServer = Effect.fnUntraced(function* (
   const boot = Effect.flatMap(comfy("GetFeatures"), ({ server_boot_id: bootId }) =>
     found(Predicate.isString(bootId) ? { bootId } : { answered: true })
   )
-  yield* Effect.all([Effect.ignore(stats), Effect.ignore(boot)], { concurrency: 2, discard: true })
+  const answers = yield* Effect.all([Effect.isSuccess(stats), Effect.isSuccess(boot)], { concurrency: 2 })
+  if (!Array.contains(answers, true)) {
+    yield* found({ answered: false })
+  }
 })
 
 const newId = Effect.fnUntraced(function* (startedAt: DateTime.Utc) {

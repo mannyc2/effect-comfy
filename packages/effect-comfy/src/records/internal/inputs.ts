@@ -9,6 +9,7 @@
 import { Array, Number, Option, Predicate, Record } from "effect"
 import { isModelFile } from "../../internal/modelFiles.ts"
 import type { InputDifference } from "../RunHistory.ts"
+import { isHidden } from "../RunRecord.ts"
 import { isLoraRow } from "./hiding.ts"
 import { callsPerStep } from "./samplers.ts"
 import { isNumber, type Json, valueText } from "./values.ts"
@@ -61,7 +62,6 @@ const pictureSizes: Powers = {
 
 const amounts: Powers = {
   ...pictureSizes,
-  amount: 1,
   batch_size: 1,
   duration: 1,
   frames: 1,
@@ -88,6 +88,8 @@ interface Named {
 }
 
 const named: ReadonlyArray<Named> = [
+  // Elsewhere it is how much of an effect.
+  { name: /^amount$/, kind: "amount", of: /^(?:Repeat\w*Batch|LatentCut\w*)$/ },
   { name: /^(?:steps|refine_steps|start_at_step|end_at_step|sigmas)$/, kind: "steps" },
   // It leaves out steps there. A sampler does as many whatever it is.
   { name: /^denoise$/, kind: "steps", of: /^SplitSigmas/ },
@@ -151,9 +153,14 @@ export const kindOf = (classType: string, input: string, value: unknown): Kind =
 // What of a value counts
 // -----------------------------------------------------------------------------
 
-/** Whether something is applied with it: a LoRA that is on, or a strength that is not 0. */
+/**
+ * Whether something is applied with it: a LoRA that is on, or a strength that is not 0. A record shows the file of a
+ * LoRA, so where one is chosen, what it hides is `None`.
+ */
 export const isApplied = (value: Json | undefined): boolean =>
-  isLoraRow(value) ? value.on && value.lora !== null && value.strength !== 0 : value !== undefined && value !== 0
+  isLoraRow(value)
+    ? value.on && value.lora !== null && (value.strength !== 0 || (value.strengthTwo ?? 0) !== 0)
+    : value !== undefined && value !== 0 && !isHidden(value)
 
 const noTime = (): string => ""
 const samplerText = (value: Json | undefined): string =>

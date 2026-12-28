@@ -124,16 +124,20 @@ layer(Layer.empty)("what went wrong with a run", (it) => {
       const trouble = troubleOf(run(20, { seed: 2 }, failed("3")), [run(10, { seed: 1 })])
       assert.deepStrictEqual(trouble.why, { _tag: "NotSettings", like: id(10), isSameSeed: false, differences: [] })
       assert.deepStrictEqual(trouble.fixes, [{ _tag: "Again", patch: {}, done: undefined }])
-      // Someone did. That one still runs, or nobody knows how it ended.
+      // Someone did, before it or after it. That one still runs, or nobody knows how it ended.
       const offered = (other: RunRecord.RunRecord) => fixesOf(tried(20, failed("3")), run(10, { seed: 1 }), other)
       assert.deepStrictEqual(
         Array.map([{ outcome: undefined }, lost], (more) => [offered(tried(30, more)), offered(tried(5, more))]),
         [
-          [[], ["again"]],
-          [[], ["again"]]
+          [[], []],
+          [[], []]
         ]
       )
       assert.deepStrictEqual(offered(tried(30, failed("3"))), ["again"])
+      // Whoever asked for the same after another had made it wanted it anyway.
+      assert.deepStrictEqual(troubleOf(tried(20, failed("3")), [run(10, { seed: 1 }), tried(5, {})]).fixes, [
+        { _tag: "Again", patch: {}, done: id(5) }
+      ])
       // The same workflow with the same seed gives the same picture, so a black one is worth another try only then.
       const black = Array.map([1, 2], (seed) => troubleOf(run(20, { seed }), [run(10, { seed: 1 })], true))
       assert.deepStrictEqual(
@@ -720,8 +724,8 @@ const allTroubles = (...runs: ReadonlyArray<RunRecord.RunRecord>) =>
   ])
 
 layer(Layer.empty)("a run that lost ComfyUI", (it) => {
-  // It did not say what it is when the run started.
-  const unseen: More = { server: { url: server.url } }
+  // It gave no answer when it was asked what it is, as the run started.
+  const unseen: More = { server: { url: server.url, answered: false } }
 
   it.effect("was not queued as long as nothing says so", () =>
     Effect.sync(() => {
@@ -1176,6 +1180,24 @@ const bySampler = (own: string, stepMs: number, other: string, otherMs: number) 
 
 const loading = took({ loading: 6000 })
 
+/** An upscaler that does a step for each tile. */
+const upscaling = (second: number, width: number, tiles: number) =>
+  run(second, { seed: second, width, height: width }, timed({ "3": sampled(28, 100), "11": sampled(tiles, 1000) }))
+
+/** A node that does its steps for each face that it finds. */
+const withFaces = (second: number, width: number, faces: number) =>
+  run(
+    second,
+    plainWith(
+      {
+        "80": node("FaceDetailer", { seed: second, steps: 20, image: ["8", 0], model: ["4", 0] }),
+        ...changed("9", { images: ["80", 0] })
+      },
+      { seed: second, width, height: width }
+    ),
+    timed({ "3": sampled(8, 100), "80": sampled(20 * faces, 200) })
+  )
+
 /** With an upscaler that only runs when a switch asks for it. */
 const switched = (isLarge: boolean): Workflow =>
   plainWith({
@@ -1290,6 +1312,26 @@ layer(Layer.empty)("why a run took long", (it) => {
         Option.some([["More", "3", "5 width 2048 to 1152, height 2048 to 768"]])
       )
     })
+  )
+
+  it.effect(
+    "is a larger picture when a node does a step for each tile, but not for sure when it is one for each face",
+    () =>
+      Effect.sync(() => {
+        const usual = Array.map([20, 21, 22], (second) => upscaling(second, 1024, 9))
+        const size = "5 width 1536 to 1024, height 1536 to 1024"
+        assert.deepStrictEqual(
+          [
+            slowness(upscaling(40, 1536, 16), usual),
+            slowness(upscaling(40, 1024, 16), usual),
+            slowness(
+              withFaces(40, 1536, 3),
+              Array.map([20, 21, 22], (second) => withFaces(second, 1024, 1))
+            )
+          ],
+          [Option.some([["More", "11", size]]), Option.some([["Longer", "11"]]), Option.some([["Longer", "80", size]])]
+        )
+      })
   )
 
   it.effect("is what a switch let it do, and the others not", () =>

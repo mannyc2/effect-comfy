@@ -328,7 +328,7 @@ const Several = ComfyPool.layerComfyClient().pipe(
 layer(Layer.merge(Folder, Network), { buildPerTest: true })("a run through what doesn't say what it is", (it) => {
   it.effect.each<readonly [name: string, client: typeof Several, server: RunRecord.Server]>([
     ["is recorded with that a pool of several ComfyUIs answered", Several, { answered: true }],
-    ["is recorded without it when nothing did", ComfyClient.layer(nowhere), {}]
+    ["is recorded with that nothing did", ComfyClient.layer(nowhere), { answered: false }]
   ])("%s", ([, client, server]) =>
     Effect.gen(function* () {
       const comfy = Context.get(yield* buildNew(client), ComfyClient.ComfyClient)
@@ -357,9 +357,15 @@ layer(Folder, { buildPerTest: true })("a run that something answered", (it) => {
       },
       { answered: true }
     ],
-    ["is recorded without it when that was a proxy", always(() => new Response("", { status: 502 })), {}],
-    ["is recorded without it when that was a tunnel", always(() => new Response("", { status: 404 })), {}],
-    ["is recorded without it when that was a page to sign in", always(() => new Response("<html>Sign in</html>")), {}]
+    ...Array.map(
+      [
+        ["a proxy", () => new Response("", { status: 502 })],
+        ["a tunnel", () => new Response("", { status: 404 })],
+        ["a page to sign in", () => new Response("<html>Sign in</html>")]
+      ] as const,
+      ([name, answer]) =>
+        [`is recorded with that no ComfyUI did when it was ${name}`, always(answer), { answered: false }] as const
+    )
   ])("%s", ([, { features, stats }, server]) =>
     Effect.gen(function* () {
       const comfy = yield* answering(({ url }) => (String.endsWith(url, "/system_stats") ? stats() : features()))

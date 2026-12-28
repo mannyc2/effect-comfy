@@ -69,8 +69,8 @@ export type NodeWithHelpers = typeof NodeWithHelpers.Type
  * An input that two runs gave different values. `own` is the value in the run you
  * asked about, `other` the value in the run that it is compared with. One is absent
  * when that run's node did not have the input, and a link, `[nodeId, outputSlot]`,
- * when another node fed it. Nodes that both runs have go by their ids in the run you
- * asked about. The value of a node that only holds one for others, such as a
+ * when another node fed it. A row of a LoRA list that is switched off counts as absent.
+ * Nodes that both runs have go by their ids in the run you asked about. The value of a node that only holds one for others, such as a
  * `PrimitiveInt`, counts as that of the input it feeds.
  *
  * @since 0.0.13
@@ -232,8 +232,9 @@ export type Why = typeof Why.Type
  *
  * `patch` makes the workflow so. It also sets the other inputs that have their value
  * from the same node, such as a `PrimitiveInt`. Ask for the same outputs as the run
- * did, if it was only for some of them. `done` is a run that did exactly this already, with the same
- * seed: show what it gave instead of running the patch.
+ * did, if it was only for some of them. `done` is a run that made exactly this already,
+ * with the same seed, even if something else failed in it later on: show what it gave
+ * instead of running the patch.
  *
  * What another run may be making already, or may have made with nobody there to see, is
  * not among the fixes, since it would be made twice: a trouble's `open` is that run.
@@ -637,7 +638,8 @@ export const twins = (history: RunHistory, id: RunId): ReadonlyArray<Twin> =>
  *
  * Usual is the middle one of the runs that used the same models and ran the longest of
  * its samplers too, or of its nodes when it has no sampler. There have to be three of
- * them at least. What a run waited in ComfyUI's queue does not count.
+ * them at least. If three of those had the same work, it is the middle one of them. What
+ * a run waited in ComfyUI's queue does not count.
  *
  * **Example** (A run that had to load its model first)
  *

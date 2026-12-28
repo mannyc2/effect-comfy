@@ -28,8 +28,8 @@ import {
   notLetIn,
   offers,
   picture,
+  saving,
   seeded,
-  shown,
   stopped,
   turnedAway
 } from "./tries.ts"
@@ -58,7 +58,7 @@ const looked = (second: number, more: More = {}) =>
 
 const worked: More = { outcome: { _tag: "Succeeded", files: 1 } }
 const large = { width: 1536, height: 1024 }
-const both = picture(shown("12"))
+const both = picture(saving("12"))
 const other = seeded(picture(), 3)
 
 // The size that worked, one that was too large, and what is offered for that.
@@ -208,15 +208,15 @@ layer(Layer.empty)("a run that found its prompt", (it) => {
 
   it.effect("made no more than the one that queued it asked for, or than ComfyUI took of it", () =>
     Effect.sync(() => {
-      const unconnected = picture({ "12": node("PreviewImage", {}) })
-      const taken = sender(25, unconnected, lacking("12", "PreviewImage", "images"))
+      const unconnected = picture({ "12": node("SaveImage", {}) })
+      const taken = sender(25, unconnected, lacking("12", "SaveImage", "images"))
       // The same may have been sent again, without an answer that says what ComfyUI took.
       for (const others of [[], [unanswered(28, unconnected)]]) {
         assert.deepStrictEqual(offersFor(unconnected, taken, ...others, found(30)), [])
         assert.deepStrictEqual(offersFor(picture(), taken, ...others, found(30)), [["again", id(30)]])
       }
       // ComfyUI takes no more of it when someone else sends it again.
-      const lacked = { ...lacking("12", "PreviewImage", "images"), ...interrupted }
+      const lacked = { ...lacking("12", "SaveImage", "images"), ...interrupted }
       assert.deepStrictEqual(offersFor(unconnected, sender(5, unconnected, lacked), found(30)), [])
       // It can by then, when what was wrong with it is not in the workflow.
       const missing = notLetIn(unconnected, { outputs: ["12"] })
@@ -309,10 +309,7 @@ layer(Layer.empty)("a prompt that was sent again under its id", (it) => {
       const turned = [sender(10, both, { outputs: ["9", "12"] }), unanswered(15, both, { outputs: ["12", "9"] })]
       assert.deepStrictEqual(offersFor(both, ...turned, found(30)), isDone)
       // What ComfyUI left out of the first, it can have taken when it was sent again.
-      const [unconnected, lacked] = [
-        picture({ "12": node("PreviewImage", {}) }),
-        lacking("12", "PreviewImage", "images")
-      ]
+      const [unconnected, lacked] = [picture({ "12": node("SaveImage", {}) }), lacking("12", "SaveImage", "images")]
       const again = [sender(10, unconnected, { ...lacked, ...interrupted }), found(30)]
       assert.deepStrictEqual(offers(notLetIn(unconnected, { outputs: ["12"] }), ...again), [])
     })
@@ -563,13 +560,11 @@ layer(Layer.empty)("several runs of one prompt", (it) => {
       const look = found(30, failed("3"))
       const first = sender(10, picture(), failed("3"))
       assert.deepStrictEqual(offers(look, before, first), isNew)
-      // Nobody knows how long ago the prompt had failed that it found.
+      // Another one is under way, from before it or after it.
       for (const at of [8, 20]) {
         assert.deepStrictEqual(offers(look, before, first, run(at, picture(), begun)), [])
+        assert.deepStrictEqual(offers(first, before, run(at, picture(), begun)), [])
       }
-      // Whoever sent it after another wanted it anyway.
-      assert.deepStrictEqual(offers(first, before, run(8, picture(), begun)), isNew)
-      assert.deepStrictEqual(offers(first, before, run(20, picture(), begun)), [])
       // The first lost contact, and was tried again without an answer. Either can be the one that failed, and the other
       // is over too when ComfyUI wasn't started again.
       const untold = { ...look, workflow: picture() }

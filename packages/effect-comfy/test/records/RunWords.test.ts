@@ -356,13 +356,14 @@ layer(Layer.empty)("what is said of a run that did not start", (it) => {
 
   it.effect("or whose end is not known", () =>
     Effect.sync(() => {
-      assert.deepStrictEqual(broken("ComfyUnreachable", undefined, { server: { url: "http://127.0.0.1:8188" } }), [
+      const silent: More = { server: { url: "http://127.0.0.1:8188", answered: false } }
+      assert.deepStrictEqual(broken("ComfyUnreachable", undefined, silent), [
         "It most likely did not start. ComfyUI did not answer.",
         "Make it again"
       ])
       const lost = run(10, {}, { outcome: { _tag: "Broken", error: "ComfyUnreachable" } })
       const after = (error: string, status?: number) =>
-        said([lost, run(20, {}, { outcome: { _tag: "Broken", error, status }, ...unheard, server: {} })])
+        said([lost, run(20, {}, { outcome: { _tag: "Broken", error, status }, ...unheard, ...silent })])
       const lookFirst = "Look in ComfyUI's queue and output folder before you make it again."
       const other = `Another run may be making it already, or may have made it. ${lookFirst}`
       assert.deepStrictEqual(after("ComfyUnreachable"), [
@@ -379,7 +380,7 @@ layer(Layer.empty)("what is said of a run that did not start", (it) => {
         "It ran out of memory. It happened in the sampler. 1536 \u{d7} 1024 is most likely too large: 1152 \u{d7} 768 worked."
       assert.deepStrictEqual(said([run(5, { seed: 2 }), lost, own]), [`${tooLarge} ${other}`])
       // The program gave the prompt its id, and may have sent it before.
-      const told = { server: {}, promptId: "0a0b0c0d-0000-4000-8000-000000000001" }
+      const told = { ...silent, promptId: "0a0b0c0d-0000-4000-8000-000000000001" }
       const before = `ComfyUI may have it from an earlier try. ${lookFirst}`
       assert.deepStrictEqual(broken("ComfyUnreachable", undefined, told), [
         `It most likely did not start. ComfyUI did not answer. ${before}`
@@ -424,12 +425,8 @@ layer(Layer.empty)("what is said of a run that did not start", (it) => {
   )
 })
 
-const instead = (input: string, own: Schema.Json, other: Schema.Json) =>
-  RunWords.instead({
-    _tag: "Inputs",
-    nodes: [{ node: "1", classType: "SomeNode" }],
-    inputs: [{ input, own, other }]
-  })
+const instead = (input: string, own: Schema.Json, other: Schema.Json, classType = "SomeNode") =>
+  RunWords.instead({ _tag: "Inputs", nodes: [{ node: "1", classType }], inputs: [{ input, own, other }] })
 
 const row = (strength: number) => ({ on: true, lora: "ink.safetensors", strength })
 
@@ -509,9 +506,9 @@ layer(Layer.empty)("what is said of a difference", (it) => {
 
   it.effect("shows small numbers and rows of a list, and hides what the record hides", () =>
     Effect.sync(() => {
-      assert.strictEqual(instead("lora_1", row(1), row(0.8)), "ink at 1 instead of ink at 0.8")
+      assert.strictEqual(instead("lora_1", row(1), row(0.8)), "LoRA ink at 1 instead of ink at 0.8")
       assert.strictEqual(instead("learning_rate", 0.0005, 0.0001), "learning rate 0.0005 instead of 0.0001")
-      assert.strictEqual(instead("denoise", 0.30000000000000004, 1), "denoise 0.3 instead of 1")
+      assert.strictEqual(instead("denoise", 0.30000000000000004, 1, "KSampler"), "denoise 0.3 instead of 1")
       assert.strictEqual(instead("image", "~aaaaaaaaaaaa", "~bbbbbbbbbbbb"), "another image")
     })
   )
@@ -522,7 +519,7 @@ layer(Layer.empty)("what is said of a difference", (it) => {
         instead("ckpt_name", "photos/ink.safetensors", "ink.safetensors"),
         "checkpoint photos/ink.safetensors instead of ink.safetensors"
       )
-      assert.strictEqual(instead("cfg", 3.0004, 3.0001), "guidance 3.0004 instead of 3.0001")
+      assert.strictEqual(instead("cfg", 3.0004, 3.0001, "KSampler"), "guidance 3.0004 instead of 3.0001")
     })
   )
 
