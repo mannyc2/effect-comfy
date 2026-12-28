@@ -184,6 +184,36 @@ run(b)
     })
   )
 
+  it.effect("has a file again once it has changed, since a reader goes on from the last one", () =>
+    Effect.gen(function* () {
+      const guide = yield* made
+      const caller = (source: string) => Beside.cases.Code.make({ name: "agent.ts", code: { source, lines: [] } })
+      const step = { words: { blocks: [] }, meant: {} }
+      const text = guideText(
+        {
+          ...guide,
+          steps: [
+            { ...step, id: "a", title: "A", exhibit: program("a", [caller("ask(1)")]) },
+            { ...step, id: "b", title: "B", exhibit: program("b", [caller("ask(4)")]) },
+            { ...step, id: "c", title: "C", exhibit: program("c", [caller("ask(4)")]) },
+            { ...step, id: "d", title: "D", exhibit: program("d", [caller("ask(1)")]) }
+          ]
+        },
+        []
+      )
+      const found = Array.map(Array.fromIterable(text.matchAll(/ask\(\d\)|## [A-D]/g)), ([each]) => each)
+      assert.deepStrictEqual(found, [
+        "## A",
+        "ask(1)",
+        "## B",
+        "ask(4)",
+        "## C",
+        "## D",
+        "ask(1)"
+      ])
+    })
+  )
+
   it.effect("is in the list of what the site has", () =>
     Effect.gen(function* () {
       const text = siteText([yield* made])

@@ -28,13 +28,15 @@ Run `node look.ts`. It starts the server and asks what the tool takes. That is e
 
 ::Program{file="named"}
 
-`params` names the inputs that the agent gets. The others keep the value that you saved, and the agent doesn't hear of them. Only a seed is new for each call. Mind that an empty `params` is the same as none: it gives every input away.
+`params` names the inputs that the agent gets. The others keep the value that you saved, and the tool doesn't mention them. Only a seed is new for each call. Mind that an empty `params` is the same as none: it gives every input away.
 
 `input` is the title of the node and the name of its input, as ComfyUI's editor shows them. Write a space where there is one, as in `Load Checkpoint.ckpt_name`. `look.ts` shows `_` there, because an agent's tools can't have spaces in these names.
 
 A model knows your tool only from its descriptions. Say what comes out and how long it takes, and for each input what to write there.
 
-The agent gets back how the run ended, and up to four of the pictures it saved, each of 8 MiB at most. The workflow is read again for each run, so what you change in the editor is in the next picture. The inputs stay as they were when the server started.
+The agent gets back how the run ended, and up to four of the pictures it saved, each of 8 MiB at most. ComfyUI writes the whole workflow into each PNG, so an agent can still read there what you didn't name. To keep that from it, [write the tool yourself](#write-the-tool-yourself).
+
+The workflow is read again for each run, so what you change in the editor is in the next picture. The inputs stay as they were when the server started.
 
 ## Add it to Claude Code
 
@@ -45,7 +47,7 @@ $? claude mcp get postcards
 
 What comes after `--` is the command that starts your server. Give the whole path, so that it works from every folder. `claude mcp get` says whether it could connect. Then start `claude` and ask for a postcard.
 
-This adds it for you, in this one project. With `--scope user` before the name you have it in all of them. With `--scope project` it goes into `.mcp.json`, for everyone who has the project:
+This adds it for you, in this one project. With `--scope user` before the name you have it in all of them. For everyone who has the project, put the files into it, and this into its `.mcp.json`:
 
 ```json
 {
@@ -68,7 +70,7 @@ Claude Desktop reads the same `mcpServers`, with the whole path in `args`. In th
 
 `parameters` is all that an agent can send. What doesn't fit is refused before your function runs. Here the text can't be longer than 300 characters, the sizes have names, and the style is always yours.
 
-`content` makes the answer, and here that is the pictures alone. But ComfyUI writes the whole workflow into each PNG, your prompt too, and an agent can read it there. To leave it out, have ComfyUI write the picture anew, with `comfy("GetImage", { ...image, channel: "rgb" })`.
+`content` makes the answer, and here that is the pictures alone. `mimeType` has to be what your workflow saves. The workflow is still in each PNG, with your style too. To leave it out, have ComfyUI write the picture anew, with `comfy("GetImage", { ...image, channel: "rgb" })`.
 
 An agent that you write with Effect needs no server for this. `LanguageModel.generateText` takes `tools` as its `toolkit`, and `toModelOutput` on the tool shows the pictures to the model.
 
@@ -90,7 +92,7 @@ An agent goes by what an error says, so say what to do next. It reads the messag
 
 So far each agent starts a server of its own, and each server has its own easel. Over HTTP all agents talk to one, and so they share the limit. `tool.ts` has the tool from before, and only the way in is new.
 
-`McpServer.layerHttp` lets everyone in who can reach the port. `Door` asks them for a token first. That is a password you make up: `openssl rand -base64 32` prints a good one. Set `POSTCARDS_TOKEN` to it before you start `node server.ts`, and again where Claude Code runs. The address goes into `.mcp.json`:
+`McpServer.layerHttp` lets everyone in who can reach the port. `Door` asks them for a token first. That is a password you make up: `openssl rand -base64 32` prints a good one. Set `POSTCARDS_TOKEN` to it before you start `node server.ts`, and again where Claude Code runs. If it isn't set, the server stops with `Expected string at ["POSTCARDS_TOKEN"]`. The address goes into `.mcp.json`:
 
 ```json
 {
@@ -106,6 +108,8 @@ So far each agent starts a server of its own, and each server has its own easel.
 ```
 
 `studio` is the machine that the server runs on. The `timeout` is in milliseconds. Without it Claude Code waits 60 seconds for an answer to begin, and this server answers when the picture is done.
+
+Nothing on this way is encrypted: whoever can listen in on the network reads the token, the texts and the pictures. That is fine in a network that you trust, or in a VPN. Anywhere else, put a proxy with a certificate in front, as in [Before you let others in](/guides/share-one-comfyui#before-you-let-others-in).
 
 ## Give it all of ComfyUI
 
@@ -145,7 +149,7 @@ const Tools = RpcMcp.layer(ComfyRpcs.ComfyRpcs, {
 
 ## What can go wrong
 
-- **Claude Code can't connect.** Run `node postcards.ts` in a terminal, and it says why. If it prints nothing and waits, it is fine: stop it with Ctrl+C. The server looks at the workflow when it starts, so ComfyUI has to run by then, and each name in `params` has to fit.
+- **Claude Code can't connect, or `look.ts` says "Invalid MCP JSON".** The server stopped as it started. Run `node postcards.ts` in a terminal, and it says why. If it prints nothing and waits, it is fine: stop it with Ctrl+C. `TemplateTools.layer` reads the workflow when the server starts, so ComfyUI has to run by then, and each name in `params` has to fit. A tool that you wrote asks ComfyUI only once an agent calls it.
 - **"Tool execution failed due to an internal server error."** The agent hears this for an error that `failure` doesn't name. What it was is in the log.
 - **It paints all night.** One at a time is still hundreds by the morning. Count the calls in your function, and fail with a message that says it is enough.
 - **The picture doesn't arrive.** Claude Code takes no more than 16 MiB in one answer over HTTP, and a picture grows by a third on the way. Send fewer, or smaller ones.
