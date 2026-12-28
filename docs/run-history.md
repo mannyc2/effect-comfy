@@ -60,7 +60,10 @@ those can be the reason.
 
 What is usual is read from one run: the middle one of those on the same ComfyUI and GPU that used the same models, were
 asked for the same outputs and ran the longest of its samplers too. Once three of them had the same work, only those
-count. Each node that ran is held against the same one there. What it took longer went into one of these:
+count. A run that lost contact and heard of its end late has no times to go by (`missedEnd`): it shows in a node that ran
+while nothing that reads from it did, and that node would count as busy until contact was back.
+
+Each node that ran is held against the same one there. What it took longer went into one of these:
 
 - `Loading`. ComfyUI doesn't report it. It is all that a loader took, and what a sampler took longer for its first step
   than for each one after that.

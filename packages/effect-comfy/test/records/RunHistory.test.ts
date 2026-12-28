@@ -1187,6 +1187,10 @@ const bySampler = (own: string, stepMs: number, other: string, otherMs: number) 
 
 const loading = took({ loading: 6000 })
 
+/** ComfyUI finished as fast as always, and the sampler counts as busy until contact was back. */
+const heardLate = (second: number) =>
+  run(second, { seed: second }, { ...timed({ "3": sampled(10, 250, 20_000) }), cached: ["4", "5", "6", "7", "10"] })
+
 /** An upscaler that does a step for each tile. */
 const upscaling = (second: number, width: number, tiles: number) =>
   run(second, { seed: second, width, height: width }, timed({ "3": sampled(28, 100), "11": sampled(tiles, 1000) }))
@@ -1505,6 +1509,16 @@ layer(Layer.empty)("why a run took long", (it) => {
       // On a small GPU the models take turns, and every run loads its own again.
       const [first, ...others] = Array.map([20, 21, 22, 23], (second) => sampling(second, {}, sampled(20, 700, 9000)))
       assert.deepStrictEqual(slowness(first ?? run(20, {}), others), Option.none())
+    })
+  )
+
+  it.effect("is not asked of a run that lost contact and heard of its end late, and no other is held against it", () =>
+    Effect.sync(() => {
+      assert.deepStrictEqual(slowness(heardLate(40)), Option.none())
+      const long = run(50, { seed: 50 }, took({ stepMs: 600 }))
+      const others = Array.map([20, 21, 22], (second) => heardLate(second))
+      assert.deepStrictEqual(slowness(long, others), Option.none())
+      assert.deepStrictEqual(slowness(long, [heardLate(40), ...usually]), Option.some([["Busy", "3"]]))
     })
   )
 

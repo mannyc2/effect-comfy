@@ -580,6 +580,17 @@ layer(Layer.empty)("two runs that were to give the same", (it) => {
     })
   )
 
+  it.effect("gave it too when one lost contact while it ran, and heard later that it had worked", () =>
+    Effect.sync(() => {
+      const late: More = { ...timed({ "3": 20_000 }), cached: ["4", "5", "6", "7"] }
+      assert.deepStrictEqual(doneFor(picture(), run(30, picture(), late)), [id(30)])
+      // Nothing that it didn't see can be what ComfyUI runs nothing for.
+      const uploading = picture({ "12": node("Uploader", { images: ["8", 0] }) })
+      const others = [run(30, uploading, late), run(31, picture())]
+      assert.deepStrictEqual(offers(notLetIn(uploading), ...others), [["again", id(30)]])
+    })
+  )
+
   it.effect("go by all that they end in when none of it seems to be what they ran for", () =>
     Effect.sync(() => {
       const viewed = (seed: number, more: Workflow = {}) => ({

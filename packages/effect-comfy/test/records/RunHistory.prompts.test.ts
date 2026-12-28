@@ -565,10 +565,11 @@ layer(Layer.empty)("several runs of one prompt", (it) => {
         assert.deepStrictEqual(offers(look, before, first, run(at, picture(), begun)), [])
         assert.deepStrictEqual(offers(first, before, run(at, picture(), begun)), [])
       }
-      // An earlier one worked, and its record doesn't show whether it made all of it. Whoever sent the prompt after that
-      // wanted it anyway, but who only found it may have come before.
-      const part = run(8, picture(), { ...timed({ "3": 100, "8": 100 }), cached: ["4", "5", "6", "7"] })
-      assert.deepStrictEqual([offers(first, before, part), offers(look, before, first, part)], [isNew, []])
+      // An earlier one worked, and its record lacks one of two outputs, so it doesn't show whether it made both. Whoever
+      // sent the prompt after that wanted it anyway, but who only found it may have come before.
+      const [usual, sent] = [run(5, seeded(both)), sender(10, both, failed("3"))]
+      const part = run(8, both, { ...timed({ "3": 100, "8": 100, "9": 100 }), cached: ["4", "5", "6", "7"] })
+      assert.deepStrictEqual([offers(sent, usual, part), offers(look, usual, sent, part)], [isNew, []])
       // The first lost contact, and was tried again without an answer. Either can be the one that failed, and the other
       // is over too when ComfyUI wasn't started again.
       const untold = { ...look, workflow: picture() }

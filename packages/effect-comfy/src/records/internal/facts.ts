@@ -62,6 +62,7 @@ export interface Facts extends Sent {
   readonly models: string
   /** Which ComfyUI it ran on, and on which GPU. Not known when ComfyUI never said. */
   readonly machine: string | undefined
+  /** None when its times don't say how long it took. */
   readonly timing: Option.Option<Timing>
 }
 
@@ -181,8 +182,19 @@ export const goesRound = (own: Facts, patch: Patch): boolean =>
   )
 
 /** Whether a run has the result of a node: it ran, or came from the cache. */
-export const hasResult = ({ run }: Facts, id: string): boolean =>
+export const hasResult = ({ run }: Pick<Facts, "run">, id: string): boolean =>
   Record.has(run.nodes, id) || Array.contains(run.cached, id)
+
+/**
+ * Whether a run that worked had lost contact by then, and heard of its end later. ComfyUI runs a node for what reads from
+ * it. When a node ran and nothing of that is there, the run missed it, and all the time since counts as that of the node.
+ */
+export const missedEnd = (own: Pick<Facts, "run" | "shape">): boolean =>
+  Predicate.isTagged(own.run.outcome, "Succeeded") &&
+  Array.some(Record.keys(own.run.nodes), (id) => {
+    const readers = own.shape.readers.get(id) ?? []
+    return readers.length > 0 && !Array.some(readers, (reader) => hasResult(own, reader.id))
+  })
 
 /** Someone's runs. */
 export interface Runs {
@@ -268,7 +280,7 @@ export const readAll = (records: ReadonlyArray<RunRecord>, isBlackRun: (run: Run
       files,
       models: shared(Array.fromIterable(files)),
       machine: machineOf(sent.run),
-      timing: isLate(sent) ? Option.none() : timingOf(sent.run, byId)
+      timing: isLate(sent) || missedEnd({ run: sent.run, shape }) ? Option.none() : timingOf(sent.run, byId)
     }
   }
 

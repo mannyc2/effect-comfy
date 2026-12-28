@@ -6,7 +6,7 @@
  */
 import { Array, Function, Order, Predicate, Record } from "effect"
 import { isLink } from "../../internal/apiGraph.ts"
-import { type Facts, isGood, type Node, type Runs, upstream } from "./facts.ts"
+import { type Facts, isGood, missedEnd, type Node, type Runs, upstream } from "./facts.ts"
 import { withoutMarks } from "./hiding.ts"
 import { isLate } from "./sent.ts"
 import { inTurn, numbering } from "./shapes.ts"
@@ -21,6 +21,7 @@ const hadBy = ({ run }: Facts): ReadonlySet<string> => new Set([...Record.keys(r
  */
 const isWhole = (facts: Facts, had: ReadonlySet<string>): boolean =>
   !isLate(facts) &&
+  !missedEnd(facts) &&
   had.size > 0 &&
   Array.every(Record.keys(facts.run.nodes), (id) =>
     Array.every(Array.fromIterable(facts.byId.get(id)?.links.values() ?? []), ([source]) => had.has(source))
