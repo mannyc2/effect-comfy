@@ -892,7 +892,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
     | ----------------------------------------- | ------------------------------------------------------------------------------------------------- |
     | `model.ts`                                | the schemas of a workflow, its nodes, links and subgraphs                                         |
     | `queuedValues.ts`                         | what the editor makes of a value when it queues: wrapped lists, prompt syntax, file name patterns |
-    | `problems.ts`                             | the error of a conversion, and reading a file and its settings                                    |
+    | `conversionFailed.ts`                     | the error of a conversion                                                                         |
+    | `reading.ts`                              | reading a file and its settings                                                                   |
     | `virtualNodes.ts`                         | the nodes that only the editor has, and what stands in for each                                   |
     | `savedGraph.ts`                           | links in either form, modes and types                                                             |
     | `opening.ts`                              | the ids and links that a workflow has once the editor has opened it                               |

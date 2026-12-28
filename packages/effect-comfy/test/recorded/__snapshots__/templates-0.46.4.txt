@@ -235,7 +235,7 @@ api_minimax_h3_max_turbo_t2v: seeds MinimaxHailuo03TextToVideoNode.seed
 api_minimax_h3_r2v: seeds MinimaxHailuo03ReferenceNode.seed
 api_minimax_h3_t2v: seeds MinimaxHailuo03TextToVideoNode.seed
 api_mirelo_text_to_sfx: seeds MireloTextToSFX.model.seed
-api_mirelo_video_to_sfx: refused: BadValue 4.model.auto_downscale
+api_mirelo_video_to_sfx: refused: WrongKind 4.model.auto_downscale
 api_nano_banana_2_1_image_edit: seeds GeminiNanoBanana2V2.seed; not settable ImageCompare.compare_view
 api_nano_banana_2_1_t2i: seeds GeminiNanoBanana2V2.seed
 api_nano_banana_2_lite_image_edit: seeds GeminiNanoBanana2V2.seed; not settable ImageCompare.compare_view

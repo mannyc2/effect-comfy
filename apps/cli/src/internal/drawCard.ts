@@ -171,7 +171,7 @@ const wouldRun = Effect.fnUntraced(function* (
   }
   const missing = Array.dedupe(
     Array.flatMap(graph.failure.problems, (problem) =>
-      WorkflowProblem.WorkflowProblem.guards.UnknownNodeClass(problem) ? [safe(problem.classType)] : []
+      WorkflowProblem.guards.UnknownNodeClass(problem) ? [safe(problem.classType)] : []
     )
   )
   yield* Console.error(

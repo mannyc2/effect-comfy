@@ -402,8 +402,10 @@ the workflow, which the caller already has, and is what `DescribeTemplate` retur
 ### Setting values and running
 
 `Template.apply(template, params, options?)` decodes each value with that parameter's schema and
-returns a new workflow; a bad value is a `TemplateInvalid` with `BadValue`, or `UnknownChoice` for
-a value missing from a choice list, before anything is queued. A
+returns a new workflow; a bad value is a `TemplateInvalid` before anything is queued, with the problem that
+`Graph.validate` reports for it: `WrongKind`, `NotInteger`, `BelowMin`, `AboveMax`, `UnknownChoice` or
+`UnknownOption` (of several choices, the first that is wrong). What only the schema refuses is a `BadValue`:
+a list that a link or a combo of several choices cannot hold, or `{ "__value__": 5 }`, no list wrapped as one. A
 required value that neither the workflow nor `params` gives is a `MissingValue` there. The `outputs`
 option names the output nodes the run will ask for; a value is then missed only on the nodes those
 read from. A list in a link's place is a `MissingValue`, and a link or a DynamicCombo a `MissingInput`,
@@ -421,7 +423,7 @@ character, so `9` does not suggest `7`), then containing the text (four characte
 the best rank is offered, up to three, so `seed` suggests `KSampler.seed` and not also `seen`, and
 `Positive.txt` suggests `Positive.text` and not also `Negative.text`.
 
-A value missing from a choice list (`UnknownChoice`) carries `choices`: the nearest choices
+A value missing from a choice list (`UnknownChoice`, or `UnknownOption` for a DynamicCombo) carries `choices`: the nearest choices
 (`Closest`), or when none is near, all of them when there are ten or fewer (`All`, empty when the
 server lists none) or how many there are (`Many`). The text repeats the value quoted and escaped,
 cut at 200 characters.
@@ -557,7 +559,7 @@ and checks once more before it fails.
   matching choice for `Combo`, and the text itself otherwise. A number is read from decimal text
   only (`7`, `-3`, `7.5`, `.5`, `1e-4`), the text `Schema.isStringFinite` takes, as an `RpcCli`
   number flag reads it: `0x10`, `1_000`, `5.` and text with spaces around it stay text, and fail
-  with `Expected a decimal number, got "0x10"`; `1e999` fails with `Expected a finite number`.
+  as a `WrongKind` whose text asks for decimal digits, and so does `1e999`, which is no finite number.
   JSON-parsing every value would turn the prompt `007` into `7`. Only an input that takes a list and no
   choices reads JSON (`--set 'Palette.color_palette=["#F4A261"]'`). A `.png` file is read by
   `PngMetadata.workflow`, from its `prompt` chunk.
@@ -1127,7 +1129,8 @@ the same definitions the fake server serves.
 
 `Template`, `EditorWorkflow.fromApi` and `GraphCodegen` take links from `linkProblems` in the same
 file: lists that are no link, links to a node or an output that is not there, and loops, on every
-input of a node, also those its class does not declare.
+input of a node, also those its class does not declare. What is wrong with a value that `Template` refuses
+comes from `valueProblem` there.
 
 **Against ComfyUI.** Checked against ComfyUI 0.46.4 (`execution.py`: `validate_inputs`,
 `validate_prompt`; `comfy_execution/validation.py`: `validate_node_input`; `comfy_api/latest/_io.py`:

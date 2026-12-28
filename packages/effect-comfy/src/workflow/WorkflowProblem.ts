@@ -6,8 +6,9 @@
  *
  * @since 0.0.13
  */
-import { Array, Effect, Formatter, Option, Record, Schema, String } from "effect"
+import { Array, Effect, Formatter, Option, Predicate, Record, Schema, String } from "effect"
 import * as ApiGraph from "../internal/apiGraph.ts"
+import * as JsonValue from "../internal/jsonValue.ts"
 import { listed } from "../internal/listed.ts"
 import * as NodeSpec from "./NodeSpec.ts"
 
@@ -89,7 +90,6 @@ const Nearest = Schema.Array(Schema.String).pipe(Schema.withConstructorDefault(E
  * - `UnknownChoice`: a value that is not one of a combo's choices; `choices`
  *   holds what to offer instead.
  * - `UnknownOption`: a DynamicCombo holds a key that none of its options has.
- *   `Template` reports it as `UnknownChoice`.
  * - `TooFewCopies`: an Autogrow is given fewer than the `min` copies its
  *   template requires; `missing` names those left out.
  * - `TooFewRows`, `TooManyRows`: a DynamicGroup has fewer rows than its `min`,
@@ -118,9 +118,10 @@ const Nearest = Schema.Array(Schema.String).pipe(Schema.withConstructorDefault(E
  *   connection rather than a value, is a DynamicCombo, whose option a
  *   template cannot switch yet, or is one the editor fills itself, or works
  *   another out from (CustomCombo's choice, which its index follows).
- * - `BadValue`: the value fails the input's checks. For text given to an `Int`
- *   or `Float`, the message says why it reads as no number: `Expected a
- *   decimal number, got "0x10"`.
+ * - `BadValue`: a list for a link that takes one (`BOUNDING_BOXES`, `COLORS`,
+ *   `ARRAY`) or for a combo of several choices is not one it can hold, or a
+ *   value that is no list is wrapped as one (`{ "__value__": 5 }`): `message`
+ *   says why.
  * - `Conflict`: several `names` set the same input.
  * - `MissingValue`: a required input that takes a value has none, or none of the
  *   output nodes can run without this list in a link's place, or another one
@@ -180,12 +181,12 @@ export const WorkflowProblem = Schema.TaggedUnion({
   },
   MissingInput: Input,
   UnknownInput: { ...Input, closest: Nearest },
-  WrongKind: { ...Input, type: Schema.String, value: Schema.Unknown },
-  NotInteger: { ...Input, value: Schema.Finite },
-  BelowMin: { ...Input, value: Schema.Finite, min: Schema.Finite },
-  AboveMax: { ...Input, value: Schema.Finite, max: Schema.Finite },
+  WrongKind: { ...Named, type: Schema.String, value: JsonValue.JsonValue },
+  NotInteger: { ...Named, value: Schema.Finite },
+  BelowMin: { ...Named, value: Schema.Finite, min: Schema.Finite },
+  AboveMax: { ...Named, value: Schema.Finite, max: Schema.Finite },
   UnknownChoice: { ...Named, value: NodeSpec.Choice, choices: Choices },
-  UnknownOption: { ...Input, value: Schema.String, choices: Choices },
+  UnknownOption: { ...Named, value: Schema.String, choices: Choices },
   TooFewCopies: { ...Input, min: Schema.Int, missing: Schema.NonEmptyArray(Schema.String) },
   TooFewRows: { ...Input, rows: Schema.Int, min: Schema.Int },
   TooManyRows: { ...Input, row: Schema.Int, max: Schema.Int },
@@ -215,6 +216,15 @@ export const WorkflowProblem = Schema.TaggedUnion({
  * @category models
  */
 export type WorkflowProblem = typeof WorkflowProblem.Type
+
+/**
+ * The union's own functions, to tell its cases apart: `match` takes a function
+ * for each, `matchOrElse` for some, and `guards` and `isAnyOf` narrow.
+ *
+ * @since 0.0.13
+ * @category matching
+ */
+export const { cases, guards, isAnyOf, match, matchOrElse } = WorkflowProblem
 
 // Text longer than this is cut where a problem's text repeats it, so that a long
 // prompt sent to the wrong input does not come back whole.
@@ -275,7 +285,7 @@ const place = (of: {
  * ```ts import.meta.vitest
  * import { WorkflowProblem } from "effect-comfy/workflow"
  *
- * const problem = WorkflowProblem.WorkflowProblem.cases.AboveMax.make({
+ * const problem = WorkflowProblem.cases.AboveMax.make({
  *   nodeId: "3",
  *   classType: "KSampler",
  *   input: "denoise",
@@ -317,7 +327,9 @@ export const describe: (problem: WorkflowProblem) => string = WorkflowProblem.ma
   WrongKind: ({ type, value, ...at }) =>
     `${place(at)} is ${
       type === DYNAMIC_COMBO && ApiGraph.isLink(value) ? `a link to node ${value[0]}` : shown(value)
-    }, but takes ${Option.getOrElse(Record.get(kinds, type), () => type)} (${type}). Give it that.`,
+    }, but takes ${Option.getOrElse(Record.get(kinds, type), () => type)} (${type}). Give it ${
+      Predicate.isString(value) && (type === "INT" || type === "FLOAT") ? "one in decimal digits, not as text" : "that"
+    }.`,
   NotInteger: ({ value, ...at }) =>
     `${place(at)} is ${value}, but takes a whole number: ComfyUI would cut it to ${Math.trunc(value)}. Give it a whole number.`,
   BelowMin: ({ min, value, ...at }) => `${place(at)} is ${value}, below its minimum of ${min}. Give it ${min} or more.`,

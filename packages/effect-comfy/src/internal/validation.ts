@@ -8,7 +8,8 @@
  * this module does the checking, so the two cannot drift: what one finds
  * wrong with a value, a link or a dynamic input, the other finds wrong too,
  * given the same description. `linkProblems` checks links alone, on every input,
- * for `Template`, `EditorWorkflow.fromApi` and `GraphCodegen`.
+ * for `Template`, `EditorWorkflow.fromApi` and `GraphCodegen`, and `valueProblem`
+ * a value that `Template` refuses.
  *
  * Where it differs from ComfyUI (`docs/workflows.md` lists each case):
  *
@@ -187,6 +188,22 @@ export const fromSpec = (spec: NodeSpec.NodeSpec): Class => ({
 
 const { cases } = WorkflowProblem
 
+// A link to a node that is not there, or to an output that its class does not have. A source of a class that
+// `classOf` does not know may have any.
+const brokenLink = (
+  nodes: Readonly<Record<string, ApiNode>>,
+  classOf: (classType: string) => Option.Option<{ readonly outputs: ReadonlyArray<unknown> }>,
+  { slot, ...at }: ApiGraph.Link
+): Option.Option<WorkflowProblem> =>
+  Option.match(Record.get(nodes, at.source), {
+    onNone: () => Option.some(cases.MissingSource.make(at)),
+    onSome: ({ class_type: sourceClass }) =>
+      Option.map(
+        Option.filter(classOf(sourceClass), ({ outputs }) => slot >= outputs.length),
+        ({ outputs }) => cases.MissingOutput.make({ ...at, slot, sourceClass, outputs: outputs.length })
+      )
+  })
+
 /**
  * What ComfyUI refuses in a workflow's links, on every input that has one: lists
  * that are no link, links to a node or an output that is not there, and loops. A
@@ -198,17 +215,7 @@ export const linkProblems = (
   { graph, links, malformed }: ApiGraph.ApiGraph
 ): ReadonlyArray<WorkflowProblem> => [
   ...Array.map(malformed, (at) => cases.MalformedLink.make(at)),
-  ...Array.flatMap(links, ({ slot, ...at }): ReadonlyArray<WorkflowProblem> =>
-    Option.match(Record.get(nodes, at.source), {
-      onNone: () => [cases.MissingSource.make(at)],
-      onSome: ({ class_type: sourceClass }) =>
-        Option.match(Record.get(specs, sourceClass), {
-          onNone: () => [],
-          onSome: ({ outputs: { length: outputs } }) =>
-            slot < outputs ? [] : [cases.MissingOutput.make({ ...at, slot, sourceClass, outputs })]
-        })
-    })
-  ),
+  ...Array.getSomes(Array.map(links, (link) => brokenLink(nodes, (classType) => Record.get(specs, classType), link))),
   ...Array.map(ApiGraph.loops(graph), (nodesInLoop) => cases.Loop.make({ nodes: nodesInLoop }))
 ]
 
@@ -220,8 +227,8 @@ export interface Miss extends ApiGraph.Input {
 }
 
 /** A value not among an input's choices, as a problem that names its nearest choices. */
-export const notInList = ({ classType, input, nodeId, options, value }: Miss): WorkflowProblem =>
-  cases.UnknownChoice.make({ nodeId, classType, input, value, choices: choicesFor(value, options) })
+export const notInList = ({ files: _files, options, ...at }: Miss): WorkflowProblem =>
+  cases.UnknownChoice.make({ ...at, choices: choicesFor(at.value, options) })
 
 interface Context {
   readonly workflow: Readonly<Record<string, ApiNode>>
@@ -229,60 +236,37 @@ interface Context {
   readonly missed: (miss: Miss) => ReadonlyArray<WorkflowProblem>
 }
 
-type At = Omit<ApiGraph.Input, "input">
+// A node, and what the caller called its input when that is not the address.
+type At = Omit<ApiGraph.Input, "input"> & { readonly name?: string | undefined }
 
 const checkLink = (
-  context: Context,
+  { classOf, workflow }: Context,
   at: At,
   input: string,
   value: ReadonlyArray<unknown>,
   expected: string
 ): ReadonlyArray<WorkflowProblem> => {
-  const where = { ...at, input }
   if (!ApiGraph.isLink(value)) {
-    return [cases.MalformedLink.make(where)]
+    return [cases.MalformedLink.make({ ...at, input })]
   }
   const [source, slot] = value
-  return Option.match(Record.get(context.workflow, source), {
-    onNone: () => [cases.MissingSource.make({ ...where, source })],
-    onSome: (sourceNode) =>
-      Option.match(context.classOf(sourceNode.class_type), {
-        // The source's own problem says its class is unknown.
-        onNone: () => [],
-        onSome: (sourceClass) =>
-          Option.match(Array.get(sourceClass.outputs, slot), {
-            onNone: () => [
-              cases.MissingOutput.make({
-                ...where,
-                source,
-                sourceClass: sourceClass.classType,
-                slot,
-                outputs: sourceClass.outputs.length
-              })
-            ],
-            onSome: (received) =>
-              typesMatch(received, expected)
-                ? []
-                : [
-                    cases.TypeMismatch.make({
-                      ...where,
-                      source,
-                      sourceClass: sourceClass.classType,
-                      slot,
-                      received,
-                      expected
-                    })
-                  ]
-          })
-      })
+  const link = { ...at, input, source, slot }
+  const mismatch = Option.gen(function* () {
+    const { class_type: sourceClass } = yield* Record.get(workflow, source)
+    const { outputs } = yield* classOf(sourceClass)
+    const received = yield* Array.get(outputs, slot)
+    return typesMatch(received, expected)
+      ? yield* Option.none()
+      : cases.TypeMismatch.make({ ...link, sourceClass, received, expected })
   })
+  return Option.toArray(Option.orElse(brokenLink(workflow, classOf, link), () => mismatch))
 }
 
 // A list value, which a workflow holds as `{ "__value__": [...] }`: ComfyUI
 // unwraps one before it checks the value of any input.
 const decodeWrapped = Schema.decodeUnknownOption(Schema.Struct({ __value__: Schema.Unknown }))
 
-const unwrapped = (value: unknown): unknown =>
+export const unwrapped = (value: unknown): unknown =>
   Option.match(decodeWrapped(value), {
     onNone: () => value,
     onSome: ({ __value__: inner }) => inner
@@ -291,7 +275,7 @@ const unwrapped = (value: unknown): unknown =>
 const isChoice = Schema.is(NodeSpec.Choice)
 
 const checkChoice = (
-  context: Context,
+  { missed }: Pick<Context, "missed">,
   at: At,
   input: string,
   value: NodeSpec.Choice,
@@ -302,7 +286,7 @@ const checkChoice = (
     onSome: (options) =>
       Array.contains(options, value) || (combo.files === "upload" && FileList.mayExist(value, options))
         ? []
-        : context.missed({ ...at, input, value, options, files: combo.files })
+        : missed({ ...at, input, value, options, files: combo.files })
   })
 
 const wrongKind = (at: At, input: string, type: string, value: unknown): WorkflowProblem =>
@@ -336,18 +320,17 @@ const checkNumber = (
 // The field of an input that is no dynamic one.
 type PlainField = Extract<Field, { readonly _tag: "Link" | "Int" | "Float" | "String" | "Boolean" | "Combo" }>
 
-// A value given to an input that is no dynamic one, which is not a link.
+// A value given to an input, which is not a link: of a dynamic one, only the key a DynamicCombo holds.
 const checkValue = (
-  context: Context,
+  context: Pick<Context, "missed">,
   at: At,
   input: string,
   value: unknown,
-  field: PlainField
+  field: Field
 ): ReadonlyArray<WorkflowProblem> =>
   Match.value(field).pipe(
     Match.withReturnType<ReadonlyArray<WorkflowProblem>>(),
-    Match.tagsExhaustive({
-      Link: () => [],
+    Match.tags({
       Int: (int) => checkNumber(at, input, value, int),
       Float: (float) => checkNumber(at, input, value, float),
       String: () => (Predicate.isString(value) ? [] : [wrongKind(at, input, "STRING", value)]),
@@ -359,8 +342,36 @@ const checkValue = (
           )
         }
         return isChoice(value) ? checkChoice(context, at, input, value, combo) : [wrongKind(at, input, "COMBO", value)]
+      },
+      // ComfyUI compares it with each option's key: anything but a string, a link included, matches none.
+      DynamicCombo: ({ options }) => {
+        const keys = Array.map(options, (option) => option.key)
+        return !Predicate.isString(value)
+          ? [wrongKind(at, input, "COMFY_DYNAMICCOMBO_V3", value)]
+          : Array.contains(keys, value)
+            ? []
+            : [cases.UnknownOption.make({ ...at, input, value, choices: choicesFor(value, keys) })]
       }
-    })
+    }),
+    Match.tag("Autogrow", "Dynamic", "DynamicGroup", "Link", () => []),
+    Match.exhaustive
+  )
+
+/** The first thing that this check finds wrong with a value for an input of `spec`, if any. */
+export const valueProblem = (
+  { input, ...at }: At & ApiGraph.Input,
+  spec: NodeSpec.InputSpec,
+  value: unknown
+): Option.Option<WorkflowProblem> =>
+  Array.head(
+    checkValue(
+      { missed: (miss) => [notInList(miss)] },
+      at,
+      input,
+      // ComfyUI compares the key of a DynamicCombo as it is sent.
+      NodeSpec.InputSpec.guards.DynamicCombo(spec) ? value : unwrapped(value),
+      fieldOf({ name: input, required: true, forceInput: false, spec })
+    )
   )
 
 // Whether `values` give an input anything. A value of `undefined` is not sent:
@@ -457,33 +468,18 @@ const checkInputs = (
           )
         ]
       },
-      // ComfyUI compares the key it holds with each option's own: anything
-      // but a string, a link included, matches none.
-      DynamicCombo: ({ options }) => {
+      DynamicCombo: (combo) => {
         const value = Option.getOrUndefined(Record.get(values, name))
         if (value === undefined) {
           return required ? [cases.MissingInput.make({ ...at, input: name })] : []
         }
-        if (!Predicate.isString(value)) {
-          return [wrongKind(at, name, "COMFY_DYNAMICCOMBO_V3", value)]
-        }
-        return Option.match(
-          Array.findFirst(options, (option) => option.key === value),
-          {
-            onNone: () => [
-              cases.UnknownOption.make({
-                ...at,
-                input: name,
-                value,
-                choices: choicesFor(
-                  value,
-                  Array.map(options, (option) => option.key)
-                )
-              })
-            ],
-            onSome: (option) => checkInputs(context, at, `${name}.`, option.inputs, values)
-          }
-        )
+        return [
+          ...checkValue(context, at, name, value, combo),
+          ...Option.match(
+            Array.findFirst(combo.options, (option) => option.key === value),
+            { onNone: () => [], onSome: (option) => checkInputs(context, at, `${name}.`, option.inputs, values) }
+          )
+        ]
       },
       // A row is there when any of its fields is given; a row's required
       // fields are then required.

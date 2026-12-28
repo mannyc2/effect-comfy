@@ -152,4 +152,3 @@ So give it to those whom you would let use the machine. For all others write an 
 - **The proxy doesn't pass WebSockets on.** Give `ComfyHost.layer` the `protocol` `"http"`, and use `ComfyClient.layerRemoteHttp`. Then a run goes on when you stop your program, so stop it with `Interrupt`.
 - **`UploadStream.direct` doesn't compile.** It needs a `ComfyConnection`, which only a program has that talks to ComfyUI itself. `UploadStream.buffered` goes through the host.
 - **An error says less than it did.** The host leaves out tracebacks and what ComfyUI answered word for word, since they can name files and addresses on its machine. ComfyUI's own log has them.
-- **The browser shows an old picture.** It keeps what `/images` gives it for a year. When someone empties ComfyUI's `output` folder, the numbers begin at 1 again, and a new picture gets an old name. Give each run a `filename_prefix` of its own.

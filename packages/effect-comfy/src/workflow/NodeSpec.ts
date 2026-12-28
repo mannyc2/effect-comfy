@@ -12,7 +12,7 @@
  *
  * @since 0.0.0
  */
-import { Array, Effect, Match, Option, Predicate, Record, Result, Schema, SchemaGetter, String, Struct } from "effect"
+import { Array, Effect, Match, Option, Predicate, Record, Schema, SchemaGetter, String, Struct } from "effect"
 import { isNoLink } from "../internal/apiGraph.ts"
 import { linkValueSchema } from "../internal/linkValues.ts"
 import { NullAsMissing } from "../internal/nullAsMissing.ts"
@@ -1350,7 +1350,7 @@ const listFromText = Schema.decodeUnknownOption(
   )
 )
 
-const numberFromText = (text: string): unknown => Result.getOrElse(DecimalText.decode(text), () => text)
+const numberFromText = (text: string): unknown => Option.getOrElse(DecimalText.decode(text), () => text)
 
 const booleans: Readonly<Record<string, boolean>> = { true: true, false: false }
 

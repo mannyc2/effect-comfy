@@ -1060,7 +1060,11 @@ const makeManagedPool = Effect.fnUntraced(function* <E, R>(
 export const layerWithoutReactivity = <E = never, R = never>(
   backends: Readonly<Record<string, BackendSpec>>,
   options?: PoolOptions<E, R>
-): Layer.Layer<ComfyBackends, E, BackendPlatform | Exclude<R, Scope.Scope>> =>
+): Layer.Layer<
+  ComfyBackends,
+  E,
+  HttpClient.HttpClient | Socket.WebSocketConstructor | Reactivity.Reactivity | Exclude<R, Scope.Scope>
+> =>
   Layer.effect(
     ComfyBackends,
     Effect.gen(function* () {
@@ -1113,7 +1117,11 @@ export const layer = <E = never, R = never>(
 export const layerDynamicWithoutReactivity = <E = never, R = never>(
   initial: Readonly<Record<string, BackendSpec>> = {},
   options?: PoolOptions<E, R>
-): Layer.Layer<ComfyBackends | DynamicComfyBackends, E, BackendPlatform | Exclude<R, Scope.Scope>> =>
+): Layer.Layer<
+  ComfyBackends | DynamicComfyBackends,
+  E,
+  HttpClient.HttpClient | Socket.WebSocketConstructor | Reactivity.Reactivity | Exclude<R, Scope.Scope>
+> =>
   Layer.effectContext(
     Effect.gen(function* () {
       const specsRef = yield* Ref.make(HashMap.empty<BackendId, ValidatedEntry<BackendSpec>>())

@@ -25,7 +25,7 @@
  *   raises raises before its other links are followed. An exception has an
  *   empty traceback.
  */
-import { Array, Option, Predicate, Record, Result, Schema, String } from "effect"
+import { Array, Option, Predicate, Record, Result, String } from "effect"
 import * as Validation from "../../internal/validation.ts"
 import type * as ApiWorkflow from "../../workflow/ApiWorkflow.ts"
 import * as NodeSpec from "../../workflow/NodeSpec.ts"
@@ -161,12 +161,6 @@ const configOf = (raw: unknown): unknown => (Array.isArray(raw) && raw.length ==
 // -----------------------------------------------------------------------------
 // One node's problems, as ComfyUI's issues
 // -----------------------------------------------------------------------------
-
-// A list value, which a workflow holds as `{ "__value__": [...] }`.
-const decodeWrapped = Schema.decodeUnknownOption(Schema.Struct({ __value__: Schema.Unknown }))
-
-const unwrapped = (value: unknown): unknown =>
-  Option.match(decodeWrapped(value), { onNone: () => value, onSome: ({ __value__: inner }) => inner })
 
 // More choices than this, and ComfyUI leaves them out of its report.
 const MAX_REPORTED_CHOICES = 20
@@ -382,7 +376,7 @@ const factsOf = (
       extra_info: {
         input_name: input,
         input_config: many ? null : config(input),
-        received_value: unwrapped(valueOf(input))
+        received_value: Validation.unwrapped(valueOf(input))
       }
     })
   })

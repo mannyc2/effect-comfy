@@ -1,5 +1,5 @@
 /** What the tests of templates share: small workflows, and problems in a few words. */
-import { Array, Effect, Schema } from "effect"
+import { Array, Effect, Formatter, Schema } from "effect"
 import { type ApiWorkflow, Template, WorkflowProblem } from "../src/workflow/index.ts"
 
 const Problem = WorkflowProblem.WorkflowProblem
@@ -27,6 +27,12 @@ const or = (names: ReadonlyArray<string>) => (Array.isReadonlyArrayEmpty(names) 
 const at = (of: { readonly nodeId: string; readonly input: string; readonly name?: string | undefined }) =>
   `${of.name === undefined ? "" : `${of.name} = `}${of.nodeId}.${of.input}`
 
+const offered: (choices: WorkflowProblem.Choices) => string = WorkflowProblem.Choices.match({
+  Closest: ({ choices }) => `near ${or(Array.map(choices, (choice) => `${choice}`))}`,
+  All: ({ choices }) => `of ${or(Array.map(choices, (choice) => `${choice}`))}`,
+  Many: ({ count }) => `of ${count}`
+})
+
 /** A problem in a few words: its kind, where it is, and what it says of it. */
 export const brief = Problem.matchOrElse(
   {
@@ -41,12 +47,12 @@ export const brief = Problem.matchOrElse(
     AmbiguousName: ({ candidates, name }) => `AmbiguousName ${name}: ${or(candidates)}`,
     NotSettable: ({ reason, ...of }) => `NotSettable ${at(of)}: ${reason}`,
     BadValue: ({ message, ...of }) => `BadValue ${at(of)}: ${message}`,
-    UnknownChoice: ({ choices, value, ...of }) =>
-      `UnknownChoice ${at(of)}: ${value}, ${WorkflowProblem.Choices.match(choices, {
-        Closest: (near) => `near ${or(Array.map(near.choices, (choice) => `${choice}`))}`,
-        All: (all) => `of ${or(Array.map(all.choices, (choice) => `${choice}`))}`,
-        Many: ({ count }) => `of ${count}`
-      })}`,
+    WrongKind: ({ type, value, ...of }) => `WrongKind ${at(of)}: ${Formatter.format(value)} for ${type}`,
+    NotInteger: ({ value, ...of }) => `NotInteger ${at(of)}: ${value}`,
+    BelowMin: ({ min, value, ...of }) => `BelowMin ${at(of)}: ${value} < ${min}`,
+    AboveMax: ({ max, value, ...of }) => `AboveMax ${at(of)}: ${value} > ${max}`,
+    UnknownChoice: ({ choices, value, ...of }) => `UnknownChoice ${at(of)}: ${value}, ${offered(choices)}`,
+    UnknownOption: ({ choices, value, ...of }) => `UnknownOption ${at(of)}: ${value}, ${offered(choices)}`,
     Conflict: ({ names, ...of }) => `Conflict ${at(of)}: ${or(names)}`,
     UnknownOutput: ({ closest, name }) => `UnknownOutput ${name}, near ${or(closest)}`
   },

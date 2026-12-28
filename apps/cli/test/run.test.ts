@@ -109,27 +109,9 @@ layer(layerWith({}), { buildPerTest: true })("comfy run", (it) => {
       assert.strictEqual(error.tag, "RunTemplate")
       const { problems } = yield* parsed(Template.TemplateInvalid)(err)
       assert.deepStrictEqual(problems, [
-        {
-          _tag: "BadValue",
-          nodeId: "3",
-          classType: "KSampler",
-          input: "steps",
-          message: "Expected a value greater than or equal to 1"
-        },
-        {
-          _tag: "BadValue",
-          nodeId: "3",
-          classType: "KSampler",
-          input: "seed",
-          message: 'Expected a decimal number, got "0x10"'
-        },
-        {
-          _tag: "BadValue",
-          nodeId: "3",
-          classType: "KSampler",
-          input: "cfg",
-          message: 'Expected a finite number, got "1e999"'
-        },
+        { _tag: "BelowMin", nodeId: "3", classType: "KSampler", input: "steps", value: 0, min: 1 },
+        { _tag: "WrongKind", nodeId: "3", classType: "KSampler", input: "seed", type: "INT", value: "0x10" },
+        { _tag: "WrongKind", nodeId: "3", classType: "KSampler", input: "cfg", type: "FLOAT", value: "1e999" },
         { _tag: "UnknownName", name: "Nowhere.x", closest: [] }
       ])
       assert.deepStrictEqual(yield* queued, [])

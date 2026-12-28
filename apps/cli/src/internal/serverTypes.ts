@@ -7,7 +7,7 @@ import { ComfyClient, ComfyError, ComfySchema } from "effect-comfy"
 import { ModelCodegen, SavedWorkflowCodegen } from "effect-comfy/graph"
 import { NodeSpec, WorkflowProblem } from "effect-comfy/workflow"
 
-const { guards } = WorkflowProblem.WorkflowProblem
+const { guards } = WorkflowProblem
 
 // How many model folders, or saved workflows, are asked for at once.
 const CONCURRENCY = 8

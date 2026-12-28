@@ -213,10 +213,7 @@ const layOut = Effect.fnUntraced(function* (
   }
   return {
     editor: yield* EditorWorkflow.fromApi(workflow, specs, { nodeIds: "keep", unplaceable: "drop" }),
-    lost: Array.filter(
-      whole.failure.problems,
-      (problem) => !WorkflowProblem.WorkflowProblem.guards.QueueTimeValue(problem)
-    )
+    lost: Array.filter(whole.failure.problems, (problem) => !WorkflowProblem.guards.QueueTimeValue(problem))
   }
 })
 

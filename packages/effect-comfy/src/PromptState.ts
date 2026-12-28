@@ -413,15 +413,15 @@ export const folder = (options?: FoldOptions): Folder => ({
  * folded = PromptState.step(folded, cases.Progress.make({ promptId, nodeId: "3", value: 1, max: 4 }), 3000)
  * folded = PromptState.step(folded, cases.Progress.make({ promptId, nodeId: "3", value: 3, max: 4 }), 4000)
  *
- * const { activeNode, overallProgress, progress, timing } = folded.state
- * activeNode // => { nodeId: "3", classType: "KSampler", title: "Sampler", startedAt: 1100 }
- * progress // => { nodeId: "3", value: 3, max: 4, stepsPerSecond: 2 }
- * timing // => { startedAt: 1000, elapsedMs: 3000 }
+ * const running = PromptState.guards.Running(folded.state) ? folded.state : undefined
+ * running?.activeNode // => { nodeId: "3", classType: "KSampler", title: "Sampler", startedAt: 1100 }
+ * running?.progress // => { nodeId: "3", value: 3, max: 4, stepsPerSecond: 2 }
+ * running?.timing // => { startedAt: 1000, elapsedMs: 3000 }
  * // The cached loader is half the nodes; the sampler's 4 steps share the other half.
- * overallProgress // => 0.875
+ * running?.overallProgress // => 0.875
  *
  * const done = PromptState.step(folded, cases.Succeeded.make({ promptId, outputs: {} }), 4600)
- * done.state.nodeMs // => { "3": 3500 }
+ * PromptState.guards.Succeeded(done.state) && done.state.nodeMs // => { "3": 3500 }
  * ```
  *
  * @since 0.0.13

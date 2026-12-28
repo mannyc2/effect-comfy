@@ -23,7 +23,8 @@
  *   `CliError.InvalidValue` on bad syntax), and the merged payload is decoded
  *   with the procedure's own payload schema before anything is sent, so the
  *   CLI rejects what the server would reject, and a field of `--json` that the
- *   payload does not have.
+ *   payload does not have. A workflow is the exception: the call checks it, and
+ *   says what is wrong with it.
  * - A procedure that can change or delete data (`Tool.Destructive`, which
  *   defaults to true, on a procedure that is not `Tool.Readonly`, the same
  *   reading MCP clients give those hints) runs only with `--yes`. Without it

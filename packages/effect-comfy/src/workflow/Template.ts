@@ -23,16 +23,14 @@
 import { Array, Effect, HashSet, Option, Order, Predicate, Random, Record, Result, Schema, String } from "effect"
 import { type ApiNode, ApiWorkflow } from "./ApiWorkflow.ts"
 import * as ApiGraph from "../internal/apiGraph.ts"
-import { choicesFor } from "../internal/choices.ts"
 import * as Closest from "../internal/closest.ts"
 import * as FileList from "../internal/fileList.ts"
 import * as JsonValue from "../internal/jsonValue.ts"
-import * as DecimalText from "./internal/decimalText.ts"
 import * as EditorInputs from "../internal/editorInputs.ts"
 import * as InputNames from "./internal/inputNames.ts"
 import * as InputSlots from "./internal/inputSlots.ts"
 import * as NodeSpec from "./NodeSpec.ts"
-import { linkProblems } from "../internal/validation.ts"
+import { linkProblems, valueProblem } from "../internal/validation.ts"
 import { describe as describeProblem, WorkflowProblem } from "./WorkflowProblem.ts"
 
 const { cases } = WorkflowProblem
@@ -260,10 +258,6 @@ const failIfAny = (problems: ReadonlyArray<WorkflowProblem>): Effect.Effect<void
 // Checking a value
 // -----------------------------------------------------------------------------
 
-const isChoice = Schema.is(NodeSpec.Choice)
-
-const isNumberInput = NodeSpec.InputSpec.isAnyOf(["Int", "Float"])
-
 // An input a value is checked against: a parameter, or a DynamicCombo, whose
 // value `make` checks although a template cannot set it.
 type Checked = InputNames.Input & Pick<Parameter, "spec">
@@ -275,39 +269,6 @@ const at = ({ address, classType, input, nodeId }: InputNames.Input, name = addr
   input,
   ...(name === address ? {} : { name })
 })
-
-// The message for a value that fails its input. Text given for a number, as
-// `valuesFromText` leaves text that reads as no number, says why it does not
-// read as one (`0x10` is not decimal) rather than only that it is no number.
-const messageFor = (input: Checked, value: unknown, message: string): string =>
-  isNumberInput(input.spec) && Predicate.isString(value)
-    ? Result.match(DecimalText.decode(value), {
-        onFailure: (error) => `${error.message}, got "${value}"`,
-        onSuccess: () => message
-      })
-    : message
-
-// The choices an input takes, when it has a list: a combo's, or the keys of
-// a DynamicCombo's options.
-const choicesOf = (spec: NodeSpec.InputSpec): Option.Option<ReadonlyArray<NodeSpec.Choice>> =>
-  NodeSpec.InputSpec.guards.Combo(spec)
-    ? Option.some(spec.options)
-    : NodeSpec.InputSpec.guards.DynamicCombo(spec)
-      ? Option.some(Array.map(spec.options, (option) => option.key))
-      : Option.none()
-
-// Why a value fails its input: missing from its choice list, with the
-// choices to offer instead, or failing another check.
-const badValue = (input: Checked, name: string, value: unknown, message: string): WorkflowProblem => {
-  const options = choicesOf(input.spec)
-  return Option.isSome(options) && isChoice(value)
-    ? cases.UnknownChoice.make({
-        ...at(input, name),
-        value,
-        choices: choicesFor(value, options.value)
-      })
-    : cases.BadValue.make({ ...at(input, name), message: messageFor(input, value, message) })
-}
 
 // A list as a caller gives one, or as a prompt holds it.
 const isList = (value: unknown) => Array.isArray(value) || Predicate.hasProperty(value, "__value__")
@@ -323,10 +284,15 @@ const decodeValue = (input: Checked, name: string, value: unknown): Result.Resul
   }
   return Option.match(NodeSpec.valueSchema(input.spec), {
     onNone: () => Result.fail(cases.NotSettable.make({ ...at(input, name), reason: "it takes no value" })),
-    onSome: (schema) =>
-      Result.mapError(Schema.decodeUnknownResult(schema)(isList(value) ? JsonValue.asJson(value) : value), (error) =>
-        badValue(input, name, value, error.message)
+    onSome: (schema) => {
+      const given = isList(value) ? JsonValue.asJson(value) : value
+      return Result.mapError(Schema.decodeUnknownResult(schema)(given), (error) =>
+        // Only the schema knows the lists that some links take, and which of them ComfyUI reads as links.
+        Option.getOrElse(valueProblem(at(input, name), input.spec, given), () =>
+          cases.BadValue.make({ ...at(input, name), message: error.message })
+        )
       )
+    }
   })
 }
 
@@ -1083,7 +1049,7 @@ const randomSeed = (spec: { readonly min?: number | undefined; readonly max?: nu
  * const template = Effect.runSync(Template.make(Samples.txt2img, specs))
  * const failure = Effect.runSync(Effect.flip(Template.apply(template, { steps: 30, "3.cfg": "high" })))
  *
- * Array.map(failure.problems, (problem) => problem._tag) // => ["UnknownName", "BadValue"]
+ * Array.map(failure.problems, (problem) => problem._tag) // => ["UnknownName", "WrongKind"]
  * ```
  *
  * @since 0.0.0
