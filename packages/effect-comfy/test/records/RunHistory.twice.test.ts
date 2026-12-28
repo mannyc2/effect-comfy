@@ -484,6 +484,7 @@ layer(Layer.empty)("two runs that were to give the same", (it) => {
         "SaveImage",
         "saveImageWithMetadata",
         "PreviewAny",
+        "MaskPreview",
         "ShowText|pysssy",
         "DisplayAny",
         "CheckpointSave",

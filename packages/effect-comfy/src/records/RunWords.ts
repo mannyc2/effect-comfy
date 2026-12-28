@@ -902,7 +902,8 @@ const slowReason = (reason: Reason): string =>
       const isTold = maybe.length > 0 && maybe.length <= mostNamed
       return `${node(first.classType)} took ${insteadOf(first.ms, first.usual)}${isTold ? `, maybe because ${madeOf(maybe)}` : ", and the other runs don't show why"}`
     },
-    More: ({ because }) => `it had more to do: ${madeOf(Array.take(because, mostNamed))}`
+    More: ({ because }) =>
+      `it had more to do: ${madeOf(Array.take(because, mostNamed))}${because.length > mostNamed ? ", among other things" : ""}`
   })
 
 /**

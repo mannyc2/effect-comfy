@@ -53,7 +53,26 @@ answers and no wrong one.
 
 A black picture comes out black again with the same seed. So `Again` is only a fix for it when another run made the same
 with that seed, and it was not black. If a single run worked, and with another seed, it can just as well have been the
-seed, so the reason is only `Unclear`.
+seed, so the reason is only `Unclear`. Only runs that made the same outputs say something about it, and only what leads to
+those can be the reason.
+
+## Why a run took long (`slowness.ts`, `timing.ts`, `costs.ts`)
+
+What is usual is read from one run: the middle one of those on the same ComfyUI and GPU that used the same models, were
+asked for the same outputs and ran the longest of its samplers too. Once three of them had the same work, only those
+count. Each node that ran is held against the same one there. What it took longer went into one of these:
+
+- `Loading`. ComfyUI doesn't report it. It is all that a loader took, and what a sampler took longer for its first step
+  than for each one after that.
+- `Anew`: the other run had the result from an earlier one.
+- `More`: more steps, each at the usual time, and longer steps for a setting that explains them. How much longer it can
+  make them, at most, is in `costs.ts`. A node that isn't a sampler does its steps for tiles or frames, so a larger picture
+  gives it more of them.
+- `Busy`: each step of one of ComfyUI's own samplers took at least 1.5 times as long as in the runs with the same work.
+- `Longer`: the rest. What differs for that node and what nobody knows the cost of is its `maybe`. So is a larger picture
+  for a node pack's own sampler: `FaceDetailer` does its steps for each face that it finds.
+
+What is less than a tenth of the extra time isn't told.
 
 ## What may be on its way already (`troubles.ts`, `results.ts`)
 
@@ -103,7 +122,8 @@ If a run lost contact, another one can tell how its prompt ended: one that follo
 later, or one that asked for the id after the first had given up. `Run` sends a prompt again under its id only when it was
 interrupted, or when ComfyUI doesn't have it any more, so the one before is over by then. But it may have been made if
 ComfyUI was started again in between. From 0.48 on each start has an id (`bootId`). Without it the prompt may still be on
-its way.
+its way. The recorder asks for it when a run begins and each time that its prompt is queued, since a run can wait, or be
+tried again, for longer than ComfyUI takes to start.
 
 If nobody knows the workflow of a run, as when ComfyUI never answered a `comfy run` of a template, it holds nothing back.
 

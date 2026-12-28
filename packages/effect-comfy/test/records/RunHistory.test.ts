@@ -144,6 +144,13 @@ layer(Layer.empty)("what went wrong with a run", (it) => {
         Array.map(black, ({ fixes, why }) => [...whyTold(why), ...Array.map(fixes, (each) => fixTold(each))]),
         [["NotSettings", "again"], ["NotSettings"]]
       )
+      // One run with another seed says less: it can just as well have been the seed.
+      const one = run(10, { seed: 1, cfg: 6 })
+      const tries = [[one], [one, run(11, { seed: 3, cfg: 6 })], [run(10, { seed: 2, cfg: 6 })]]
+      assert.deepStrictEqual(
+        Array.map(tries, (each) => whyTold(troubleOf(run(20, { seed: 2, cfg: 12 }), each, true).why)),
+        Array.map(["Unclear", "Setting", "Setting"], (tag) => [tag, "3 cfg 12 to 6"])
+      )
       // ComfyUI made only a part of the one that came out well, and may be making all of it now.
       const unsaved = Record.keys(Record.filter(workflow(), (_, at) => at !== "9"))
       const partly = run(10, { seed: 1 }, { leftOut: [{ code: "value_not_in_list", node: "9" }], cached: unsaved })
@@ -1198,6 +1205,16 @@ const withFaces = (second: number, width: number, faces: number) =>
     timed({ "3": sampled(8, 100), "80": sampled(20 * faces, 200) })
   )
 
+/** Where the time went when a node took nine seconds with some inputs, and one with others. */
+const byInputs = (classType: string, own: Inputs, other: Inputs) => {
+  const made = (second: number, inputs: Inputs, ms: number) =>
+    run(second, plainWith({ "60": node(classType, inputs) }, { seed: second }), timed({ "60": ms, "3": 1000 }))
+  return slowness(
+    made(40, own, 9000),
+    Array.map([20, 21, 22], (second) => made(second, other, 1000))
+  )
+}
+
 /** With an upscaler that only runs when a switch asks for it. */
 const switched = (isLarge: boolean): Workflow =>
   plainWith({
@@ -1332,6 +1349,26 @@ layer(Layer.empty)("why a run took long", (it) => {
           [Option.some([["More", "11", size]]), Option.some([["Longer", "11"]]), Option.some([["Longer", "80", size]])]
         )
       })
+  )
+
+  it.effect("is an amount of pictures, and may be an amount of anything else", () =>
+    Effect.sync(() => {
+      const [four, one] = [{ amount: 4 }, { amount: 1 }]
+      assert.deepStrictEqual(
+        [byInputs("RepeatLatentBatch", four, one), byInputs("SomeEffect", four, one)],
+        [Option.some([["More", "60", "60 amount 4 to 1"]]), Option.some([["Longer", "60", "60 amount 4 to 1"]])]
+      )
+    })
+  )
+
+  it.effect("may be a longer text, for what speaks it, but not for what only tells a model about it", () =>
+    Effect.sync(() => {
+      const [own, other] = [{ text: "~aaaaaaaaaaaa" }, { text: "~bbbbbbbbbbbb" }]
+      assert.deepStrictEqual(
+        [byInputs("SomeSpeaker", own, other), byInputs("CLIPTextEncode", own, other)],
+        [Option.some([["Longer", "60", "60 text ~aaaaaaaaaaaa to ~bbbbbbbbbbbb"]]), Option.some([["Longer", "60"]])]
+      )
+    })
   )
 
   it.effect("is what a switch let it do, and the others not", () =>

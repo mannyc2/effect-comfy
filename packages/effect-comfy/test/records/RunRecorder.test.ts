@@ -14,6 +14,7 @@ import {
   Fiber,
   FileSystem,
   Layer,
+  MutableRef,
   Option,
   Path,
   Ref,
@@ -371,6 +372,65 @@ layer(Folder, { buildPerTest: true })("a run that something answered", (it) => {
       const comfy = yield* answering(({ url }) => (String.endsWith(url, "/system_stats") ? stats() : features()))
       const record = yield* recordOf(Stream.fail(unanswered), { comfy })
       assert.deepStrictEqual(record.server, server)
+    }).pipe(Effect.scoped)
+  )
+})
+
+const inStart = (bootId: string) => Response.json({ server_boot_id: bootId })
+const nothing = () => new Response("", { status: 502 })
+const [finished, lost] = [Stream.make(queued, started, succeeded), Stream.fail(unanswered)]
+
+layer(Folder, { buildPerTest: true })("a ComfyUI that is started during a run", (it) => {
+  it.effect.each<
+    readonly [
+      name: string,
+      events: Stream.Stream<ComfySchema.RunEvent, typeof unanswered>,
+      answers: ReadonlyArray<Response>,
+      before: RunRecord.Server,
+      after: RunRecord.Server
+    ]
+  >([
+    [
+      "is recorded with the start in which the prompt was queued",
+      finished,
+      [inStart("boot-1"), inStart("boot-2")],
+      { bootId: "boot-1" },
+      { bootId: "boot-2" }
+    ],
+    [
+      "is recorded with the last start that is known",
+      finished,
+      [inStart("boot-1"), nothing()],
+      { bootId: "boot-1" },
+      { bootId: "boot-1" }
+    ],
+    [
+      "may have got a prompt that it gave no answer to",
+      lost,
+      [nothing(), inStart("boot-1")],
+      { answered: false },
+      { bootId: "boot-1" }
+    ],
+    ["got none when it never answers", lost, [nothing(), nothing()], { answered: false }, { answered: false }]
+  ])("%s", ([, events, answers, before, after]) =>
+    Effect.gen(function* () {
+      const next = MutableRef.make(answers)
+      const comfy = yield* answering(({ url }) => {
+        const [answer = nothing(), ...rest] = String.endsWith(url, "/features") ? MutableRef.get(next) : []
+        if (rest.length > 0) {
+          MutableRef.set(next, rest)
+        }
+        return answer
+      })
+      const gate = yield* Deferred.make<void>()
+      const following = yield* Effect.forkChild(recordOf(behind(gate, events), { comfy }))
+      // The first answer is there before ComfyUI has the prompt.
+      const first = yield* asTimePasses(
+        recordWhen(({ server }) => server?.bootId !== undefined || server?.answered !== undefined)
+      )
+      yield* Deferred.succeed(gate, undefined)
+      const last = yield* Fiber.join(following)
+      assert.deepStrictEqual([first.server, last.server], [before, after])
     }).pipe(Effect.scoped)
   )
 })

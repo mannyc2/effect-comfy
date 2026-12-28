@@ -52,11 +52,21 @@ const sourcesOf = ({ byId }: Facts, id: string): ReadonlyArray<string> =>
 // The runs to go by
 // -----------------------------------------------------------------------------
 
-// Those that worked with the same models, on the same ComfyUI and GPU.
+// A run that was asked for other outputs had other things to do.
+const isForTheSame = ({ run: { outputs } }: Facts, { facts, pairs }: Other): boolean => {
+  const theirs = facts.run.outputs
+  return outputs === undefined || theirs === undefined
+    ? outputs === theirs
+    : outputs.length === theirs.length &&
+        Array.every(outputs, (id) => Array.contains(theirs, twinOf(pairs, facts, id)?.id ?? id))
+}
+
+// Those that worked with the same models, on the same ComfyUI and GPU, and were asked for the same.
 const comparable = (runs: Runs, own: Facts): ReadonlyArray<TimedOther> =>
   Array.flatMap(
     othersOf(runs, own, (other) => other.models === own.models && isSameMachine(own, other)),
-    (other) => Option.toArray(Option.map(other.facts.timing, (timing) => ({ ...other, timing })))
+    (other) =>
+      isForTheSame(own, other) ? Option.toArray(Option.map(other.facts.timing, (timing) => ({ ...other, timing }))) : []
   )
 
 // The longest part of a run that enough of the others did too. What counts are its samplers, when it

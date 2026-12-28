@@ -206,6 +206,11 @@ layer(Layer.empty)("what is said of a run that went wrong", (it) => {
         "It stopped with an error. It happened in the sampler: mat1 and mat2 shapes cannot be multiplied (77x768 and 1024x320). It is most likely the checkpoint ghost: ink worked.",
         "Make it with checkpoint ink"
       ])
+      // An empty prompt is none.
+      const empty = run(20, { text: "" }, failed("6", "SomeEncoder"))
+      assert.deepStrictEqual(said([run(10, {}), empty]), [
+        "It stopped with an error. It happened in SomeEncoder. ComfyUI's log has the message. A run with another prompt worked, so that may be the reason."
+      ])
       // What a record hides stays hidden: here the error, and the prompt.
       assert.deepStrictEqual(said([run(10, {}), run(20, { text: "~aaaaaaaaaaaa" }, failed("6", "SomeEncoder"))]), [
         "It stopped with an error. It happened in SomeEncoder. ComfyUI's log has the message. It may be the prompt: another prompt worked."
@@ -513,6 +518,46 @@ layer(Layer.empty)("what is said of a difference", (it) => {
     })
   )
 
+  it.effect("speaks of a LoRA that only one run has on as of a node", () =>
+    Effect.sync(() => {
+      const off = { ...row(1), on: false }
+      const none = "~aaaaaaaaaaaa"
+      assert.deepStrictEqual(
+        [
+          instead("lora_1", row(1), off),
+          instead("lora_1", off, row(1)),
+          instead("lora_1", row(1), none),
+          instead("lora_name", "ink.safetensors", none),
+          instead("lora_name", none, "ink.safetensors")
+        ],
+        ["with the LoRA ink", "without the LoRA ink", "with the LoRA ink", "with the LoRA ink", "without the LoRA ink"]
+      )
+    })
+  )
+
+  it.effect("names the node that has a setting which every sampler has, and what a model is for", () =>
+    Effect.sync(() => {
+      assert.deepStrictEqual(
+        [
+          instead("denoise", 0.5, 0.4, "FaceDetailer"),
+          instead("steps", 20, 8, "BasicScheduler"),
+          instead("guidance", 3.5, 4, "FluxGuidance"),
+          instead("clip_name", "h.safetensors", "g.safetensors", "CLIPVisionLoader"),
+          instead("clip_name", "h.safetensors", "g.safetensors", "CLIPLoader"),
+          instead("model_name", "h.safetensors", "g.safetensors", "SomeLoader")
+        ],
+        [
+          "denoise 0.5 instead of 0.4 in FaceDetailer",
+          "20 steps instead of 8",
+          "Flux guidance 3.5 instead of 4",
+          "CLIP vision model h instead of g",
+          "text encoder h instead of g",
+          "model h instead of g"
+        ]
+      )
+    })
+  )
+
   it.effect("shows in full what would look the same", () =>
     Effect.sync(() => {
       assert.strictEqual(
@@ -579,6 +624,12 @@ layer(Layer.empty)("why a run took long, in words", (it) => {
         "took 17 seconds instead of the usual 9",
         "It had more to do: it was made with 60 steps instead of 28."
       ])
+      // Of more than three it names those that come first. Here it leaves out that there were two pictures.
+      const more = plainWith(changed("5", { ...large, batch_size: 2 }), { ...steps, sampler: "dpmpp_2s_ancestral" })
+      assert.strictEqual(
+        slow(run(30, more, took({ ...steps, stepMs: 900 })))[1],
+        "It had more to do: it was made at 1536 \u{d7} 1024 instead of 1152 \u{d7} 768, and with 60 steps instead of 28 and DPM++ 2S ancestral instead of Euler, among other things."
+      )
       const larger = run(30, { ...steps, ...large, upscale: false }, took({ ...steps, loading: 9000, stepMs: 500 }))
       assert.deepStrictEqual(slow(larger), [
         "took 41 seconds instead of the usual 9",

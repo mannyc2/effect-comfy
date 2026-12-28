@@ -470,9 +470,22 @@ const offered = (runs: Runs, own: Facts, ideas: ReadonlyArray<Idea>): Offer => {
 // Each way to go wrong
 // -----------------------------------------------------------------------------
 
+// The outputs that a run was asked for, or else those that ran.
+const endsIn = ({ byId, run: { nodes, outputs }, shape }: Facts): ReadonlyArray<string> =>
+  Array.filter(outputs ?? Record.keys(nodes), (id) =>
+    outputs === undefined ? byId.has(id) && !shape.readers.has(id) : byId.has(id)
+  )
+
 const black = (runs: Runs, own: Facts): Read => {
-  const evidence = evidenceOf(runs, own, [], { sayOf: (each) => canBlacken(each) })
-  const isInVain = triedInVain(runs, own, {}, ({ isBlack }) => isBlack)
+  // What the run wasn't asked for, it didn't make. So only what leads to its pictures can be the reason, and only a run
+  // that made them too says something.
+  const ends = endsIn(own)
+  const asked: Asked = ends.length === 0 ? {} : { among: upstream(own.byId, ends) }
+  const pictures = Array.flatMap(ends, (id) =>
+    Array.map(Array.fromIterable(own.byId.get(id)?.links.values() ?? []), ([source]) => source)
+  )
+  const evidence = evidenceOf(runs, own, pictures, { ...asked, sayOf: (each) => canBlacken(each) })
+  const isInVain = triedInVain(runs, own, asked, ({ isBlack }) => isBlack)
   // When only one run worked, and with another seed, it can just as well have been the seed.
   const isAlone = (first: Evidence): boolean => evidence.length === 1 && !first.isSameSeed
   const why = whyOf(
