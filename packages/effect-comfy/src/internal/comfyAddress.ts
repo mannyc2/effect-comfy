@@ -38,19 +38,18 @@ const loginOf = ({ password, username }: URL): Headers.Headers =>
     ? Headers.empty
     : Headers.fromInput({ authorization: `Basic ${Base64.encode(`${decoded(username)}:${decoded(password)}`)}` })
 
+/** A URL without the login it may hold, and that login as the header that sends it. */
+export const splitLogin = (url: URL) => ({
+  url: pipe(url, Url.setUsername(""), Url.setPassword("")),
+  login: loginOf(url)
+})
+
 /** Reads a ComfyUI's address, or `None` for a URL whose scheme reaches none. */
 export const fromUrl = (url: URL): Option.Option<ComfyAddress> =>
-  Option.map(Record.get(httpProtocols, url.protocol), (protocol) => ({
-    root: pipe(
-      url,
-      Url.setProtocol(protocol),
-      Url.setUsername(""),
-      Url.setPassword(""),
-      Url.setSearch(""),
-      Url.setHash("")
-    ),
-    login: loginOf(url)
-  }))
+  Option.map(Record.get(httpProtocols, url.protocol), (protocol) => {
+    const { login, url: address } = splitLogin(url)
+    return { root: pipe(address, Url.setProtocol(protocol), Url.setSearch(""), Url.setHash("")), login }
+  })
 
 const trimSlash = String.replace(/\/+$/, "")
 

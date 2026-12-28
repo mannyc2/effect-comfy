@@ -89,10 +89,10 @@ export const failedAnswer = Effect.fnUntraced(function* (response: HttpClientRes
   }
 })
 
-/** ComfyUI answered with `status`, but the body could not be read. */
-export const invalidAnswer = (status: number, problem: string): ComfyRequestError =>
+/** `who` answered with `status`, but the body could not be read. */
+export const invalidAnswer = (status: number, problem: string, who = "ComfyUI"): ComfyRequestError =>
   new ComfyRequestError({
-    reason: new InvalidAnswer({ status, message: `ComfyUI's answer could not be read: ${problem}` })
+    reason: new InvalidAnswer({ status, message: `${who}'s answer could not be read: ${problem}` })
   })
 
 // What an error says, then what each error behind it says: `fetch failed`, then
@@ -156,10 +156,12 @@ export const drain = (response: HttpClientResponse.HttpClientResponse): Effect.E
 
 const parseJson = Schema.decodeEffect(PythonJson)
 
-// What came in place of JSON, by the kind of file it says it is: a proxy's
-// sign-in page is `text/html`. Its text is left out, as it can name ComfyUI's
-// address.
-const notJson = (response: HttpClientResponse.HttpClientResponse): string =>
+/**
+ * What came in place of JSON, by the kind of file it says it is: a proxy's
+ * sign-in page is `text/html`. Its text is left out, as it can name ComfyUI's
+ * address.
+ */
+export const notJson = (response: HttpClientResponse.HttpClientResponse): string =>
   Option.match(Headers.get(response.headers, "content-type"), {
     onNone: () => "it is not JSON",
     onSome: (type) => `it is not JSON, and its content-type is ${type}`

@@ -7,11 +7,7 @@ import { ComfyClient, ComfyConnection, type ComfyError } from "../../src/index.t
 import { Cassette, DryRun, FakeComfy, Samples } from "../../src/testing/index.ts"
 import { NodeSpec } from "../../src/workflow/index.ts"
 import { fakeComfyNodeWith } from "../FakeComfyNode.ts"
-
-// Builds layers as one program does: what they have in common, it builds once.
-const program = Effect.map(Effect.all([Layer.makeMemoMap, Effect.scope]), ([memoMap, scope]) => ({
-  build: <A, E>(built: Layer.Layer<A, E>) => Layer.buildWithMemoMap(built, memoMap, scope)
-}))
+import { program } from "../program.ts"
 
 const inMemory = (name: string) => FakeComfy.layerClientWith({ features: { name } })
 const onServer = (name: string) => fakeComfyNodeWith({ features: { name } })
@@ -38,7 +34,7 @@ describe("two in one program", () => {
     ]
   >([
     ["fakes in memory", (name) => inMemory(name)],
-    ["fakes on servers", (name) => Layer.fresh(ComfyClient.layerFromConnection).pipe(Layer.provide(onServer(name)))],
+    ["fakes on servers", (name) => ComfyClient.layerFromConnection.pipe(Layer.provide(onServer(name)))],
     ["hosts of fakes", (name) => ofHost(name)],
     ["recordings", (name) => Cassette.layerRecord.pipe(Layer.provide(inMemory(name)))],
     ["dry runs", (name) => dryRun(name)],

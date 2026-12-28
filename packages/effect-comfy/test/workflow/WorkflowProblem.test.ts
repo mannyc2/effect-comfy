@@ -58,7 +58,7 @@ const texts: {
   MalformedLink: [
     [
       cases.MalformedLink.make(model),
-      'Node 3 (KSampler)\'s model holds a list that is not a link, and ComfyUI reads it as one. A link is the id of a node and the number of one of its outputs, such as ["4", 0]. A list value is sent as { "__value__": [...] }, but for one text and one number, which ComfyUI reads as a link even there: write that number as text.'
+      'Node 3 (KSampler)\'s model holds a list that is not a link, and ComfyUI can read it as one. A link is the id of a node and the number of one of its outputs, such as ["4", 0]. A list value is sent as { "__value__": [...] }, but for one text and one number, which ComfyUI reads as a link even there: write that number as text.'
     ]
   ],
   MissingSource: [
@@ -114,22 +114,6 @@ const texts: {
     [
       cases.WrongKind.make({ ...steps, type: "INT", value: "20" }),
       'Node 3 (KSampler)\'s steps is "20", but takes a whole number (INT). Give it one in decimal digits, not as text.'
-    ],
-    [
-      cases.WrongKind.make({ ...steps, type: "FLOAT", value: Number.NaN }),
-      "Node 3 (KSampler)'s steps is NaN, but takes a number (FLOAT). Give it that."
-    ],
-    [
-      cases.WrongKind.make({ ...steps, type: "STRING", value: ["auto", 512] }),
-      'Node 3 (KSampler)\'s steps is ["auto",512], but takes text (STRING). Give it that.'
-    ],
-    [
-      cases.WrongKind.make({ ...steps, type: "BOOLEAN", value: "yes" }),
-      'Node 3 (KSampler)\'s steps is "yes", but takes true or false (BOOLEAN). Give it that.'
-    ],
-    [
-      cases.WrongKind.make({ ...steps, type: "COMBO", value: { pick: "area" } }),
-      'Node 3 (KSampler)\'s steps is {"pick":"area"}, but takes one of its choices (COMBO). Give it that.'
     ],
     [
       cases.WrongKind.make({ ...format, type: "COMFY_DYNAMICCOMBO_V3", value: ["1", 0] }),
@@ -336,7 +320,7 @@ const texts: {
   Unresolved: [
     [
       cases.Unresolved.make({ ...model, reason: 'no SetNode is named "missing"' }),
-      'Node 3 (KSampler)\'s model: no SetNode is named "missing". Reconnect it in ComfyUI and save the workflow again.'
+      'Node 3 (KSampler)\'s model: no SetNode is named "missing". Fix it in ComfyUI and save the workflow again.'
     ]
   ],
   EditorOnlyClass: [

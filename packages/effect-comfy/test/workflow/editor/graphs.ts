@@ -33,6 +33,7 @@ export interface Node {
   readonly values?: ReadonlyArray<unknown> | Readonly<Record<string, unknown>>
   /** The values that it saved by name too. */
   readonly named?: Readonly<Record<string, unknown>>
+  readonly properties?: Readonly<Record<string, unknown>>
 }
 
 export const muted = 2
@@ -56,7 +57,7 @@ const saved = (nodes: Nodes, firstLink: number) => {
     Predicate.isIterable(nodes)
       ? nodes
       : Array.map(Record.toEntries(nodes), ([id, node]) => [Number(id), node] as const),
-    ([target, { inputs = {}, mode, named, outputs = [], type, values }]) => {
+    ([target, { inputs = {}, mode, named, outputs = [], properties, type, values }]) => {
       return {
         id: target,
         type,
@@ -75,7 +76,8 @@ const saved = (nodes: Nodes, firstLink: number) => {
         }),
         outputs: Array.map(outputs, (output) => ({ name: output, type: output })),
         ...(values === undefined ? {} : { widgets_values: values }),
-        ...(named === undefined ? {} : { widgets_values_named: named })
+        ...(named === undefined ? {} : { widgets_values_named: named }),
+        ...(properties === undefined ? {} : { properties })
       }
     }
   )

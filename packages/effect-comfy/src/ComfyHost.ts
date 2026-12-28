@@ -342,7 +342,13 @@ export const layer = (
 
       return Layer.mergeAll(rpc, images, livePreviews, health, setup.sessionLayer)
     })
-  ).pipe(Layer.provide([Previews.layer, Files.layer.pipe(Layer.provide(ComfyHttp.layer)), HostCommon.layerCrypto]))
+  ).pipe(
+    Layer.provide([
+      // Fresh, so that a second host in the program does not serve the files and previews of the first one's ComfyUI.
+      Layer.fresh(Layer.merge(Previews.layer, Files.layer.pipe(Layer.provide(ComfyHttp.layer)))),
+      HostCommon.layerCrypto
+    ])
+  )
 
 /**
  * Puts an app's own HTTP routes behind the host's login, such as the pages that

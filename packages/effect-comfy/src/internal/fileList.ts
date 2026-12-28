@@ -4,7 +4,7 @@
  * string, and the checks of a workflow name its misses as files, by this one
  * rule: a name the generated code takes must not fail a check as a fixed choice.
  */
-import { Array, Predicate, String } from "effect"
+import { Array, Option, Predicate, String } from "effect"
 import type { Choice, InputSpec } from "../workflow/NodeSpec.ts"
 
 type Combo = Extract<InputSpec, { readonly _tag: "Combo" }>
@@ -37,16 +37,25 @@ export const isInputFile = (combo: Combo): boolean => combo.upload !== undefined
 // folder it is in (`folder_paths.annotated_filepath`).
 const annotations = [" [input]", " [output]", " [temp]"]
 
+// The sounds and films that Python has no type for where the system gives it no list of them (`python:3.12-slim`).
+// ComfyUI lists an input file by its type (`filter_files_content_types`), so it leaves these out there.
+const untyped = /\.(flac|m4a|ogg|wma|flv|m4v|mkv)$/i
+
 /**
  * Whether ComfyUI may take a value of an `isInputFile` input that is not among
  * its choices: the list holds the files at the top of the input folder, so a
  * file in a folder under it (`pasted/image.png`), or annotated as being in the
- * output or temp folder (`ComfyUI_00001_.png [output]`), may be there.
+ * output or temp folder (`ComfyUI_00001_.png [output]`), may be there. So may one
+ * of a kind that the server does not list.
  */
 export const mayExist = (value: unknown, options: ReadonlyArray<Choice>): boolean =>
   Predicate.isString(value) &&
   (String.includes(value, "/") ||
     String.includes(value, "\\") ||
+    Option.exists(
+      String.match(value, untyped),
+      ([ending]) => !Array.some(options, (option) => Predicate.isString(option) && String.endsWith(option, ending))
+    ) ||
     (String.endsWith(value, " [input]")
       ? Array.contains(options, String.slice(value, 0, -" [input]".length))
       : Array.some(annotations, (annotation) => String.endsWith(value, annotation))))

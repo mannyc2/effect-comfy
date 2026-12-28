@@ -36,6 +36,20 @@ describe("A saved workflow", () => {
     })
   )
 
+  // The editor skips such a field of a node (`configureCanonicalField`) and of the file.
+  it.effect("may hold null in a field it can leave out", () =>
+    Effect.gen(function* () {
+      const nodes = Array.map(txt2imgEditor.nodes, (node) => ({
+        title: null,
+        widgets_values_named: null,
+        ...node,
+        mode: null
+      }))
+      const editor = yield* EditorWorkflow.decode({ ...txt2imgEditor, nodes, extra: null, definitions: null })
+      assert.deepStrictEqual(yield* EditorWorkflow.toApi(editor, yield* samples), txt2imgApi)
+    })
+  )
+
   it.effect("names the classes it uses, those inside its subgraphs too", () =>
     Effect.gen(function* () {
       const editor = yield* EditorWorkflow.decode(nestedEditor)

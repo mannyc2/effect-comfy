@@ -132,7 +132,39 @@ describe("NodeSpec.inputSlot", () => {
       ["COMFY_AUTOGROW_V3", { template: { input: { required: {}, optional: {} }, prefix: "p", max: 3, min: 0 } }],
       { _tag: "Dynamic", type: "COMFY_AUTOGROW_V3" }
     ],
-    ["a range that is no number", "odd", ["INT", { min: "low" }], { _tag: "Opaque", type: "INT" }],
+    // Python lets a custom node give any option anything.
+    [
+      "a bound that is no number as none, and the other bound",
+      "steps",
+      ["INT", { min: "low", max: 9 }],
+      { _tag: "Int", ...plain, max: 9 }
+    ],
+    [
+      "options turned on by a number and a text",
+      "text",
+      ["STRING", { multiline: 1, dynamicPrompts: "true" }],
+      { _tag: "String", default: undefined, multiline: true, dynamicPrompts: true }
+    ],
+    [
+      "choices of True, False and None",
+      "on",
+      [[true, false, null], { default: true }],
+      { _tag: "Combo", options: [true, false, null], ...choices, default: true }
+    ],
+    // ComfyUI takes the object itself as the value.
+    [
+      "choices with an object among them",
+      "on",
+      [["a", { content: "b", image: null }]],
+      { _tag: "Opaque", type: "unknown" }
+    ],
+    [
+      "an input with more after its options",
+      "tiled",
+      ["BOOLEAN", { default: true }, "a note"],
+      { _tag: "Boolean", default: true }
+    ],
+    ["options that are no object, as none", "cfg", ["FLOAT", "a note"], { _tag: "Float", ...plain }],
     ["what is no input at all", "odd", 42, { _tag: "Opaque", type: "unknown" }]
   ])("reads %s", (_, name, raw, spec) => {
     assert.deepStrictEqual<object>(slotOf(name, raw).spec, spec)
@@ -150,6 +182,8 @@ describe("NodeSpec.inputSlot", () => {
     ["seed", undefined, "randomize"],
     ["noise_seed", null, "randomize"],
     ["seed", false, undefined],
+    ["value", 1, "randomize"],
+    ["seed", 0, undefined],
     ["seed", "", undefined]
   ])("starts the control widget of %s given %j at %s", (name, option, starts) => {
     const { spec } = slotOf(name, ["INT", { control_after_generate: option }])
@@ -263,10 +297,10 @@ describe("NodeSpec.inputSlot", () => {
   })
 
   it("reads an input whose tooltip or label is no text", () => {
-    const odd = slotOf("x", ["INT", { default: 3, tooltip: ["Steps"], display_name: 3 }])
+    const odd = slotOf("x", ["INT", { default: 3, tooltip: ["Steps"], display_name: 3, advanced: true }])
     assert.deepStrictEqual<object>(odd.spec, { _tag: "Int", ...plain, default: 3 })
     assert.isUndefined(odd.tooltip)
-    assert.isUndefined(odd.display)
+    assert.deepStrictEqual(odd.display, { advanced: true })
   })
 })
 
@@ -429,6 +463,25 @@ describe("NodeSpec.fromDefinition", () => {
     Effect.gen(function* () {
       const said = { input: { required: { image: ["IMAGE"] } }, output: ["IMAGE"] }
       assert.deepStrictEqual(yield* classOf({ ...said, [field]: sent }), yield* classOf(said))
+    })
+  )
+
+  // `NODE_CLASS_MAPPINGS = {5: Odd}` and `{"required": {"text": ..., 1: ...}}`: JSON has both as text where they are keys.
+  it.effect("reads a class and an input that are named by a number", () =>
+    Effect.gen(function* () {
+      const answer = { Good: { name: "Good", input: {}, output: [] }, "5": { name: 5, output: [] } }
+      const input = { required: { "1": ["INT"], text: ["STRING"] } }
+      const info = yield* Schema.decodeEffect(NodeSpec.ObjectInfo)({
+        ...answer,
+        "5": { ...answer["5"], input, input_order: { required: ["text", 1] } }
+      })
+      const { "5": odd, Good } = NodeSpec.fromObjectInfo(info)
+      assert.strictEqual(Good?.displayName, "Good")
+      assert.strictEqual(odd?.displayName, "5")
+      assert.deepStrictEqual(
+        Array.map(odd?.inputs ?? [], ({ name }) => name),
+        ["text", "1"]
+      )
     })
   )
 
@@ -635,7 +688,7 @@ describe("NodeSpec.valueSchema", () => {
     ["a text", InputSpec.cases.String.make({ multiline: false, dynamicPrompts: false }), ["", "a cat"], [7, null]],
     ["a switch", InputSpec.cases.Boolean.make({}), [true, false], ["true", 1]],
     ["a choice", combo, ["a", 2], ["c", "2", ["a"]]],
-    ["a choice its class takes others for", gpu, ["cpu", "gpu:1"], [["cpu"], true]],
+    ["a choice its class takes others for", gpu, ["cpu", "gpu:1"], [["cpu"]]],
     [
       "an option of a DynamicCombo",
       InputSpec.cases.DynamicCombo.make({ options: [{ key: "auto", required: {}, optional: {} }] }),
@@ -737,6 +790,13 @@ describe("NodeSpec.fromText", () => {
     ["a choice that is a number", InputSpec.cases.Combo.make({ options: [1, 2], control: false }), "2", 2],
     ["a name among the choices", InputSpec.cases.Combo.make({ options: ["euler"], control: false }), "euler", "euler"],
     ["a name not among them", InputSpec.cases.Combo.make({ options: ["euler"], control: false }), "heun", "heun"],
+    ["a list for one choice", InputSpec.cases.Combo.make({ options: ["a"], control: false }), '["a"]', '["a"]'],
+    [
+      "a list for several choices",
+      InputSpec.cases.Combo.make({ options: ["a", "b"], control: false, multiselect: true }),
+      '["a","b"]',
+      ["a", "b"]
+    ],
     ["digits for a text", InputSpec.cases.String.make({ multiline: true, dynamicPrompts: false }), "007", "007"],
     ["a list for a link that takes one", InputSpec.cases.Link.make({ types: ["ARRAY"] }), '[{"a":1}]', [{ a: 1 }]],
     [

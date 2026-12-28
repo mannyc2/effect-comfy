@@ -31,7 +31,7 @@ type Around = Layer.Success<typeof ComfyUI> | Effect.Services<ReturnType<typeof 
 const clientOf = <E, R>(clients: Layer.Layer<ComfyClient.ComfyClient, E, R>) =>
   Effect.map(Layer.build(clients), (built) => Context.get(built, ComfyClient.ComfyClient))
 
-const direct = Layer.fresh(ComfyClient.layerFromConnection)
+const direct = ComfyClient.layerFromConnection
 
 const Posted = Schema.Struct({
   prompt: Schema.Unknown,

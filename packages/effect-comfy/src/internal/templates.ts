@@ -127,6 +127,33 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | Files | Node
         Effect.provideService(EditorWorkflow.NamedValuesRestore, restoreNamed)
       )
 
+    const lookup = {
+      classes: (names: ReadonlyArray<string>) => nodeClasses.specsOf(names),
+      replacements: nodeClasses.replacements
+    }
+
+    // No node pack has a class that ComfyUI has replaced, so what is said of one
+    // names the new class, which the editor offers to put in its place. What is
+    // wrong is known without that name, so a failure to get it hides nothing.
+    const namingNewClasses = Effect.fnUntraced(function* ({ problems }: EditorWorkflow.ConversionFailed) {
+      const { guards } = WorkflowProblem
+      const unknown = Array.filter(problems, (problem) => guards.UnknownNodeClass(problem))
+      const newClasses = yield* lookUp(
+        Array.map(unknown, ({ classType }) => classType),
+        lookup
+      ).pipe(
+        Effect.map((found) => found.newClasses),
+        Effect.catchTag("ComfyRequestError", () => Effect.succeed<Readonly<Record<string, string>>>({}))
+      )
+      return yield* new EditorWorkflow.ConversionFailed({
+        problems: Array.map(problems, (problem) =>
+          guards.UnknownNodeClass(problem)
+            ? { ...problem, closest: Array.fromOption(Record.get(newClasses, problem.classType)) }
+            : problem
+        )
+      })
+    })
+
     const make = Effect.fnUntraced(function* (
       workflow: Workflow.Workflow,
       settings: Template.Settings | undefined,
@@ -135,14 +162,13 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | Files | Node
       if (!Workflow.isEditor(workflow)) {
         // ComfyUI puts another class in for one it renamed or retired, so the
         // template is made of the workflow it runs.
-        const { classes, replace } = yield* lookUp(classTypes(workflow), {
-          classes: (names) => nodeClasses.specsOf(names),
-          replacements: nodeClasses.replacements
-        })
+        const { classes, replace } = yield* lookUp(classTypes(workflow), lookup)
         return { template: yield* Template.make(replace(workflow), classes, settings, options), source: Option.none() }
       }
       const specs = yield* nodeClasses.specsOf(EditorWorkflow.classTypes(workflow))
-      const converted = yield* converting(EditorWorkflow.toApi(workflow, specs))
+      const converted = yield* converting(EditorWorkflow.toApi(workflow, specs)).pipe(
+        Effect.catchTag("ConversionFailed", (error) => namingNewClasses(error))
+      )
       const own = settings ?? Option.getOrUndefined(yield* EditorWorkflow.settings(workflow))
       return {
         template: yield* Template.make(converted, specs, own, options),

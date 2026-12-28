@@ -19,6 +19,8 @@ describe("A legacy group node", () => {
       assert.deepStrictEqual(yield* problemsOf({ ...workflowOf({ 1: load, 2: group }), ...definition }), [
         Problem.cases.GroupNodes.make({})
       ])
+      const inside = workflowOf({ 1: load, 2: { type: "sub" } }, [subgraph("sub", {}, {}, { 3: group })])
+      assert.deepStrictEqual(yield* problemsOf({ ...inside, ...definition }), [Problem.cases.GroupNodes.make({})])
     })
   )
 
@@ -83,7 +85,7 @@ describe("A workflow is refused", () => {
           "Node 2 (ExampleDynamic) saved 2 widget values where its class has 0. Open it in ComfyUI and save it again.",
           "Node 3 (CLIPTextEncode)'s text: the editor picks one option of each {a|b} at random here when it queues; write the text it should send.",
           "Node 4 (SaveImage)'s filename_prefix: the editor fills in %date:…% patterns here when it queues; write the prefix it should send.",
-          'Node 6 (SaveImage)\'s images: no SetNode is named "missing". Reconnect it in ComfyUI and save the workflow again.'
+          'Node 6 (SaveImage)\'s images: no SetNode is named "missing". Fix it in ComfyUI and save the workflow again.'
         ]
       )
     })

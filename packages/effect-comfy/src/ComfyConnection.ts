@@ -291,6 +291,15 @@ export class ComfyConnection extends Context.Service<
     readonly checkAfter: Duration.Duration
     /** How long a stream following a prompt goes without answers from ComfyUI before it fails. */
     readonly unreachableAfter: Duration.Duration
+    /**
+     * What this library's own clients, hosts and pools over the connection share
+     * (`internal/oncePerConnection.ts`). A copy with some members changed
+     * (`{ ...connection, http }`) keeps it. Over a connection made by hand
+     * without it, each has its own.
+     *
+     * @internal
+     */
+    readonly "~effect-comfy/ComfyConnection"?: Layer.MemoMap
   }
 >()("effect-comfy/ComfyConnection") {}
 
@@ -623,7 +632,8 @@ export const layerWithoutReactivity = (
         state: SubscriptionRef.changes(state),
         reactivity,
         checkAfter,
-        unreachableAfter
+        unreachableAfter,
+        "~effect-comfy/ComfyConnection": yield* Layer.makeMemoMap
       })
     })
   )

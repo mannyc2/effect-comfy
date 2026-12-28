@@ -6,9 +6,9 @@
  * keeps for its own frontend, and says not to depend on.
  *
  * ComfyUI holds one subscription per client id, and a connection has one
- * client id, so the streams of a connection share one subscription: the
- * first stream subscribes, and the last to end unsubscribes, as the first to
- * end would otherwise stop every other. ComfyUI drops the subscription of a
+ * client id, so the streams of a connection share one subscription, whichever
+ * client, host or pool they come through: the last to end unsubscribes, as the
+ * first to end would otherwise stop every other. ComfyUI drops the subscription of a
  * client id whose socket is gone when it next writes, and every subscription
  * when it restarts, so while a stream runs, the connection subscribes again
  * each time its socket connects again. What ComfyUI wrote meanwhile is lost.
@@ -22,6 +22,7 @@ import type { LogEntry } from "../ComfySchema.ts"
 import { ComfyHttp } from "./http.ts"
 import { ifRunning } from "./ifRunning.ts"
 import { RawLogEntries } from "./logEntries.ts"
+import { oncePerConnection } from "./oncePerConnection.ts"
 
 /** ComfyUI's console log. */
 export class Logs extends Context.Service<
@@ -84,6 +85,14 @@ export const afterBacklog = <E>(
 // ComfyUI to answer.
 const answerTimeout = Duration.seconds(5)
 
+// Who holds the subscription of a connection's client id, and the turns of the requests that name it.
+class Holders extends Context.Service<
+  Holders,
+  { readonly count: Ref.Ref<number>; readonly oneAtATime: Semaphore.Semaphore }
+>()("effect-comfy/internal/logs/Holders") {}
+
+const layerHolders = Layer.effect(Holders, Effect.all({ count: Ref.make(0), oneAtATime: Semaphore.make(1) }))
+
 /** Needs the connection whose client id subscribes, and its REST API. */
 export const layer: Layer.Layer<Logs, never, ComfyConnection | ComfyHttp> = Layer.effect(
   Logs,
@@ -99,30 +108,32 @@ export const layer: Layer.Layer<Logs, never, ComfyConnection | ComfyHttp> = Laye
 
     // A stream may start while the last one is still unsubscribing, and both
     // requests name one client id. So they go one at a time, and a
-    // subscription given up is left alone once a newer one took its place.
-    const oneAtATime = yield* Semaphore.make(1)
-    const latest = yield* Ref.make(0)
+    // subscription given up is left alone once somebody else holds it.
+    const { count, oneAtATime } = yield* Holders
     const subscribeAlone = oneAtATime.withPermits(1)(subscribe(true))
+    const unsubscribe = oneAtATime
+      .withPermits(1)(Effect.flatMap(Ref.get(count), (holding) => (holding === 0 ? subscribe(false) : Effect.void)))
+      .pipe(
+        Effect.interruptible,
+        Effect.timeout(answerTimeout),
+        Effect.ignore({ log: "Debug", message: "ComfyUI's log could not be unsubscribed from" }),
+        ifRunning
+      )
 
     const subscription = yield* RcRef.make({
       acquire: Effect.gen(function* () {
         // Read before subscribing, so a reconnect that comes in between is seen.
         const events = yield* connection.events
-        const own = yield* Ref.updateAndGet(latest, (count) => count + 1)
-        const unsubscribe = oneAtATime
-          .withPermits(1)(Effect.flatMap(Ref.get(latest), (count) => (count === own ? subscribe(false) : Effect.void)))
-          .pipe(
-            Effect.interruptible,
-            Effect.timeout(answerTimeout),
-            Effect.ignore({ log: "Debug", message: "ComfyUI's log could not be unsubscribed from" }),
-            ifRunning
-          )
-        // Interrupted, the request may have reached ComfyUI all the same.
+        // Given up however the request ends: without an answer, it may have reached ComfyUI all the same.
         yield* Effect.acquireRelease(
-          Effect.onInterrupt(subscribeAlone, () => unsubscribe),
-          () => unsubscribe,
-          { interruptible: true }
+          Ref.update(count, (holding) => holding + 1),
+          () =>
+            Effect.andThen(
+              Ref.update(count, (holding) => holding - 1),
+              unsubscribe
+            )
         )
+        yield* subscribeAlone
         yield* Effect.forkScoped(
           Stream.runForEach(
             Stream.filter(Stream.fromSubscription(events), (event) => ServerEvent.guards.Connected(event)),
@@ -158,4 +169,4 @@ export const layer: Layer.Layer<Logs, never, ComfyConnection | ComfyHttp> = Laye
 
     return Logs.of({ follow })
   })
-)
+).pipe(Layer.provide(oncePerConnection(layerHolders)))

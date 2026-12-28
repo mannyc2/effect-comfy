@@ -14,7 +14,9 @@
  *   would take (`2.5` for an `INT`, which it cuts to 2, text for a `BOOLEAN`,
  *   an option a DynamicCombo does not have) is reported under the issue type
  *   of the nearest check ComfyUI makes, with the check's own reason where
- *   ComfyUI gives a Python exception's.
+ *   ComfyUI gives a Python exception's. So is a link to a node that is not
+ *   there in an input the class does not declare, which ComfyUI ignores until
+ *   it runs the node.
  * - It leaves the file a loader of ComfyUI's checks for itself (`LoadImage`'s
  *   `image`, `LoadVideo`'s `file`: `fileLoaders.ts`) to the fake, which makes
  *   the same check. It runs no other `VALIDATE_INPUTS`: another class's input

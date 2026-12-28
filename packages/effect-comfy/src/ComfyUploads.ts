@@ -180,6 +180,9 @@ const staleFiles = (error: unknown): ReadonlyArray<string> =>
  * build the client with `ComfyClient.layerFromConnection` and provide
  * `ComfyConnection.layer` with `Layer.provideMerge`.
  *
+ * Each place it is provided has a cache of its own, for the client there. To
+ * send a photo once from several places, provide it once, around them all.
+ *
  * @since 0.0.4
  * @category layers
  */
@@ -290,4 +293,5 @@ export const layer: Layer.Layer<ComfyUploads, never, ComfyClient> = Layer.effect
       retryStale
     })
   })
-).pipe(Layer.provide(Digest.layerWebCrypto))
+  // Fresh, so that uploads for a second client do not go to the first one's ComfyUI.
+).pipe(Layer.provide(Digest.layerWebCrypto), Layer.fresh)

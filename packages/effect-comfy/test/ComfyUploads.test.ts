@@ -68,8 +68,7 @@ const Counted = Layer.unwrap(
       )
     })
     return ComfyUploads.layer.pipe(
-      // Fresh: the fake's client is built from the same layer, over its own connection.
-      Layer.provideMerge(Layer.fresh(ComfyClient.layerFromConnection)),
+      Layer.provideMerge(ComfyClient.layerFromConnection),
       Layer.provideMerge(Layer.succeed(ComfyConnection.ComfyConnection, counted)),
       Layer.merge(Layer.succeed(Requests, requests))
     )

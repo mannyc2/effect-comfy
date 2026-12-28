@@ -25,7 +25,18 @@ import { ComfyError, ComfySchema } from "../../src/index.ts"
 import { ComfyBackends, ComfyPool, PoolHooks, PoolRouting, type PoolSchema } from "../../src/pool/index.ts"
 import { Samples } from "../../src/testing/index.ts"
 import { openPoolHost, rpcOf } from "../hosts.ts"
-import { answers, cutShort, type Network, only, passesAfter, proxyError, refused, signInPage, up } from "../network.ts"
+import {
+  answers,
+  cutShort,
+  inTime,
+  type Network,
+  only,
+  passesAfter,
+  proxyError,
+  refused,
+  signInPage,
+  up
+} from "../network.ts"
 import { gpu0, gpu1, gpu2, openPool, Platform, type PoolSetup } from "../pools.ts"
 import { workflow } from "../runs.ts"
 import { keepingLog } from "../telemetry.ts"
@@ -239,7 +250,7 @@ layer(Platform)("The hooks of a pool", (test) => {
       yield* Deferred.await(isAsked)
       assert.deepStrictEqual(yield* told, Array.take(storyOf(call, [gpu0]), 1))
       yield* Fiber.interrupt(waiting)
-      const all = yield* Effect.repeat(told, { until: (lines) => lines.length > 1 })
+      const all = yield* inTime(Effect.repeat(told, { until: (lines) => lines.length > 1 }))
       assert.deepStrictEqual(all, storyOf(call, [gpu0]))
     })
   )

@@ -281,6 +281,22 @@ describe("ComfyPreflight.check of a class of ComfyUI's own that checks a choice 
       assert.deepStrictEqual(tagsOf(report), found)
     }).pipe(against(withClass(classType, { input: { required: { [input]: ["COMBO", { options }] } } })))
   )
+
+  it.effect.each<readonly [upload: string, options: ReadonlyArray<string>, file: string, found: ReadonlyArray<string>]>(
+    [
+      ["file_upload", ["none", "3d/cube.glb"], "toy.glb", []],
+      // A Python that knows no type for these does not list them.
+      ["audio_upload", ["a.mp3"], "song.flac", []],
+      ["video_upload", ["a.mp4"], "clip.mkv", []],
+      ["audio_upload", ["a.flac"], "song.flac", ["MissingInputFile"]],
+      ["audio_upload", [], "song.mp3", ["MissingInputFile"]]
+    ]
+  )("takes the files that no list holds: for %s, with %j, %s", ([upload, options, file, found]) =>
+    Effect.gen(function* () {
+      const report = yield* ComfyPreflight.check({ ...Samples.txt2img, "10": node("Load", { file }) })
+      assert.deepStrictEqual(tagsOf(report), found)
+    }).pipe(against(withClass("Load", { input: { required: { file: ["COMBO", { options, [upload]: true }] } } })))
+  )
 })
 
 describe("ComfyPreflight.check of a class ComfyUI has replaced", () => {

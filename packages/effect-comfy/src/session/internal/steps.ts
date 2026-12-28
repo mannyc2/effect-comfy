@@ -171,6 +171,13 @@ export const makeSteps = Effect.fnUntraced(function* (options: {
       ledger.remember(done)
       return done
     })
-    return yield* awaiting(step, promptId !== undefined, call)
+    const done = yield* awaiting(step, promptId !== undefined, call)
+    // A report holds nothing, but a call with the same id may, or is about to.
+    if (purpose === "report" && waitingFor(step) === 0) {
+      const names = Array.map(Record.keys(done.collected.values), (name) => `${step}.${name}`)
+      const values = Array.filter(names, (name) => !ledger.holds(name))
+      yield* Effect.forkIn(Effect.ignore(routes.release({ values })), scope)
+    }
+    return done
   })
 })

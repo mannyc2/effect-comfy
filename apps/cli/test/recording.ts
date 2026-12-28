@@ -5,7 +5,7 @@ import { SecureRandom } from "effect/crypto"
 import { FetchHttpClient } from "effect/http"
 import { TestClock, TestConsole } from "effect/testing"
 import { ComfyClient, ComfyConnection } from "effect-comfy"
-import { RunRecords } from "effect-comfy/records"
+import { type RunNotes, RunRecords } from "effect-comfy/records"
 import { FakeComfy, Samples } from "effect-comfy/testing"
 import * as Cli from "../src/Cli.ts"
 import { ephemeralLoopbackServer, nodeServer } from "./nodeServer.ts"
@@ -19,8 +19,12 @@ export const Env = ComfyClient.layerFromConnection.pipe(
   )
 )
 
-/** `comfy` with its records in `directory`, or with none. */
-export const comfyIn = (directory: string | undefined, args: ReadonlyArray<string>) =>
+/** `comfy` with its records in `directory`, or with none, and with `notes` in place of ComfyUI's add-on. */
+export const comfyIn = (
+  directory: string | undefined,
+  args: ReadonlyArray<string>,
+  notes?: Layer.Layer<RunNotes.RunNotes>
+) =>
   Effect.andThen(
     // The order of the records is that of when their runs started.
     TestClock.adjust("1 second"),
@@ -30,7 +34,8 @@ export const comfyIn = (directory: string | undefined, args: ReadonlyArray<strin
       client: Layer.effect(ComfyClient.ComfyClient, Effect.service(ComfyClient.ComfyClient)),
       logClient: Layer.effect(ComfyClient.ComfyClient, Effect.service(ComfyClient.ComfyClient)),
       connection: Layer.effect(ComfyConnection.ComfyConnection, Effect.service(ComfyConnection.ComfyConnection)),
-      records: directory === undefined ? undefined : RunRecords.layerWith({ directory })
+      records: directory === undefined ? undefined : RunRecords.layerWith({ directory }),
+      notes
     })(args)
   )
 

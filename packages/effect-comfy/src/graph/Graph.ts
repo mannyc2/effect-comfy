@@ -64,6 +64,7 @@ import { dependencyOrder } from "../internal/dependencyOrder.ts"
 import { type linkValues, linkValueSchema, widgetValueSchema } from "../internal/linkValues.ts"
 import { byNameAndPosition } from "../internal/nodeOutputs.ts"
 import * as Numbers from "../internal/numbers.ts"
+import { oneOf } from "../internal/oneOf.ts"
 import * as Validation from "../internal/validation.ts"
 import { hashOf } from "./internal/fingerprint.ts"
 import type { ModelNames } from "./ModelNames.ts"
@@ -1993,7 +1994,7 @@ const valueSchema = (input: Input): Option.Option<Schema.Top> => {
         Match.when("BOOLEAN", () => Option.some(Schema.Boolean)),
         // A `file` input's choices are the server's, so any name is one.
         Match.when("COMBO", () => {
-          const choice = input.options === undefined ? Schema.String : Schema.Literals(input.options)
+          const choice = input.options === undefined ? Schema.String : oneOf(input.options)
           return Option.some(input.multiselect === true ? Schema.Array(choice).check(ApiGraph.isNoLink) : choice)
         }),
         Match.when("widget", () => Option.some(widgetValueSchema(input.type))),

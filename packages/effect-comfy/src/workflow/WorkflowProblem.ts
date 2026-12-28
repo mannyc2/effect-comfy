@@ -118,10 +118,9 @@ const Nearest = Schema.Array(Schema.String).pipe(Schema.withConstructorDefault(E
  *   connection rather than a value, is a DynamicCombo, whose option a
  *   template cannot switch yet, or is one the editor fills itself, or works
  *   another out from (CustomCombo's choice, which its index follows).
- * - `BadValue`: a list for a link that takes one (`BOUNDING_BOXES`, `COLORS`,
- *   `ARRAY`) or for a combo of several choices is not one it can hold, or a
- *   value that is no list is wrapped as one (`{ "__value__": 5 }`): `message`
- *   says why.
+ * - `BadValue`: a value for a link that takes a list (`BOUNDING_BOXES`, `COLORS`,
+ *   `ARRAY`), or a list for a combo of several choices, is not one it can hold:
+ *   `message` says why.
  * - `Conflict`: several `names` set the same input.
  * - `MissingValue`: a required input that takes a value has none, or none of the
  *   output nodes can run without this list in a link's place, or another one
@@ -139,8 +138,8 @@ const Nearest = Schema.Array(Schema.String).pipe(Schema.withConstructorDefault(E
  *   since the workflow was saved, or a custom node adds widgets). As in the
  *   editor, a save with fewer values is fine when the widgets it lacks have
  *   defaults, and values past the widgets of one of ComfyUI's classes are
- *   skipped. Past those of a custom node's class, only `null`s are, as its
- *   script's display widgets save them.
+ *   skipped. Past those of a custom node's class, only what its script's display
+ *   widgets save is: `null`s, and the texts of a node that shows them.
  * - `QueueTimeValue`: the editor would rewrite this value when it queues
  *   the workflow, so sending it as saved would run something else.
  * - `Unresolved`: a linked input could not be followed to its source.
@@ -310,7 +309,7 @@ export const describe: (problem: WorkflowProblem) => string = WorkflowProblem.ma
   Loop: ({ nodes }) =>
     `${nodes.length === 1 ? `Node ${nodes[0]} feeds itself` : `Nodes ${Array.join(nodes, ", ")} feed each other`} in a loop, which ComfyUI cannot run. Remove one of the links.`,
   MalformedLink: (at) =>
-    `${place(at)} holds a list that is not a link, and ComfyUI reads it as one. A link is the id of a node and the number of one of its outputs, such as ["4", 0]. A list value is sent as { "__value__": [...] }, but for one text and one number, which ComfyUI reads as a link even there: write that number as text.`,
+    `${place(at)} holds a list that is not a link, and ComfyUI can read it as one. A link is the id of a node and the number of one of its outputs, such as ["4", 0]. A list value is sent as { "__value__": [...] }, but for one text and one number, which ComfyUI reads as a link even there: write that number as text.`,
   MissingSource: ({ source, ...at }) =>
     `${place(at)} is linked to node ${source}, which the workflow does not have. Link it to a node that is there.`,
   MissingOutput: ({ outputs, slot, source, sourceClass, ...at }) =>
@@ -384,7 +383,7 @@ export const describe: (problem: WorkflowProblem) => string = WorkflowProblem.ma
   WidgetsMismatch: ({ actual, expected, ...at }) =>
     `${node(at)} saved ${actual} widget values where its class has ${expected}. Open it in ComfyUI and save it again.`,
   QueueTimeValue: ({ reason, ...at }) => `${place(at)}: ${reason}.`,
-  Unresolved: ({ reason, ...at }) => `${place(at)}: ${reason}. Reconnect it in ComfyUI and save the workflow again.`,
+  Unresolved: ({ reason, ...at }) => `${place(at)}: ${reason}. Fix it in ComfyUI and save the workflow again.`,
   EditorOnlyClass: ({ classType, nodeId }) =>
     `Node ${nodeId} is a ${classType}, the name of an editor-only class that replaces the server's in the editor and is never queued, so the editor cannot hold it.`,
   Unplaceable: ({ reason, ...at }) => `${place(at)}: ${reason}.`

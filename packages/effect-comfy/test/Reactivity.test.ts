@@ -184,9 +184,7 @@ layer(ReactiveEnv, { buildPerTest: true })("Reactivity and Events", (it) => {
         )
       })
       const context = yield* Layer.build(
-        Layer.fresh(ComfyClient.layerFromConnection).pipe(
-          Layer.provide(Layer.succeed(ComfyConnection.ComfyConnection, cut))
-        )
+        ComfyClient.layerFromConnection.pipe(Layer.provide(Layer.succeed(ComfyConnection.ComfyConnection, cut)))
       )
       const interrupted = yield* Context.get(context, ComfyClient.ComfyClient)("Run", {
         workflow: { "1": { class_type: "Busy", inputs: {} } }
@@ -252,9 +250,7 @@ layer(ReactiveEnv, { buildPerTest: true })("Reactivity and Events", (it) => {
         )
       })
       const context = yield* Layer.build(
-        Layer.fresh(ComfyClient.layerFromConnection).pipe(
-          Layer.provide(Layer.succeed(ComfyConnection.ComfyConnection, traced))
-        )
+        ComfyClient.layerFromConnection.pipe(Layer.provide(Layer.succeed(ComfyConnection.ComfyConnection, traced)))
       )
       const comfy = Context.get(context, ComfyClient.ComfyClient)
       const started = yield* Deferred.make<void>()

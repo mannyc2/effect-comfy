@@ -37,7 +37,9 @@ const settingOf = ({ name, spec }: NodeSpec.InputSlot): Setting =>
       key: name,
       type: "COMBO",
       ...Record.getSomes({ usual: some(usual) }),
-      ...(files !== true && upload === undefined && options.length <= most && { choices: options })
+      ...(files !== true &&
+        upload === undefined &&
+        options.length <= most && { choices: Array.filter(options, (one) => isValue(one)) })
     }),
     DynamicCombo: ({ options }): Setting => ({
       key: name,

@@ -297,7 +297,7 @@ const ValuedInput = Schema.Union([
   })
 ])
 
-type SpecAndValue = readonly [NodeSpec.InputSpec, string | number | boolean]
+type SpecAndValue = readonly [NodeSpec.InputSpec, NodeSpec.Choice]
 
 const specAndValue: (input: typeof ValuedInput.Type) => SpecAndValue = Match.type<typeof ValuedInput.Type>().pipe(
   Match.discriminatorsExhaustive("kind")({
@@ -315,8 +315,6 @@ const specAndValue: (input: typeof ValuedInput.Type) => SpecAndValue = Match.typ
   })
 )
 
-const Scalar = Schema.Union([Schema.String, Schema.Finite, Schema.Boolean])
-
 describe("NodeSpec.fromText", () => {
   // Planted bug: a Combo choice matched with ===, so the choice 7 typed as "7" was not found.
   it.prop(
@@ -326,7 +324,7 @@ describe("NodeSpec.fromText", () => {
       const [spec, value] = specAndValue(input)
       const text = `${value}`
       const read = NodeSpec.fromText(spec, text)
-      return accepts(spec, read) && Schema.is(Scalar)(read) && `${read}` === text
+      return accepts(spec, read) && Schema.is(NodeSpec.Choice)(read) && `${read}` === text
     }
   )
 })

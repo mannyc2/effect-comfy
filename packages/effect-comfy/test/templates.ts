@@ -37,18 +37,11 @@ const offered: (choices: WorkflowProblem.Choices) => string = WorkflowProblem.Ch
 export const brief = Problem.matchOrElse(
   {
     BadSettings: ({ message }) => `BadSettings: ${message}`,
-    UnknownNodeClass: ({ classType, closest, nodeId }) =>
-      `UnknownNodeClass ${nodeId}: ${classType}${Array.isReadonlyArrayEmpty(closest) ? "" : `, near ${or(closest)}`}`,
+    UnknownNodeClass: ({ classType, nodeId }) => `UnknownNodeClass ${nodeId}: ${classType}`,
     UnknownInput: ({ closest, ...of }) => `UnknownInput ${at(of)}, near ${or(closest)}`,
     MissingSource: ({ source, ...of }) => `MissingSource ${at(of)}: ${source}`,
     MissingOutput: ({ outputs, slot, source, sourceClass, ...of }) =>
       `MissingOutput ${at(of)}: ${slot} of the ${outputs} of ${source} (${sourceClass})`,
-    TypeMismatch: ({ expected, received, slot, source, ...of }) =>
-      `TypeMismatch ${at(of)}: ${received} of ${source}.${slot} for ${expected}`,
-    TooFewCopies: ({ min, missing, ...of }) => `TooFewCopies ${at(of)}: ${or(missing)} of ${min}`,
-    TooFewRows: ({ min, rows, ...of }) => `TooFewRows ${at(of)}: ${rows} < ${min}`,
-    TooManyRows: ({ max, row, ...of }) => `TooManyRows ${at(of)}: row ${row} of ${max}`,
-    UnknownRowInput: ({ fields, group, ...of }) => `UnknownRowInput ${at(of)}: ${group} has ${or(fields)}`,
     Loop: ({ nodes }) => `Loop ${or(nodes)}`,
     UnknownName: ({ closest, name }) => `UnknownName ${name}, near ${or(closest)}`,
     AmbiguousName: ({ candidates, name }) => `AmbiguousName ${name}: ${or(candidates)}`,

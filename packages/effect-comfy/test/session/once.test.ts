@@ -8,6 +8,7 @@ import {
   answers,
   answersAfter,
   first,
+  inTime,
   lost,
   only,
   passes,
@@ -16,7 +17,7 @@ import {
   refused,
   type Router
 } from "../network.ts"
-import { type FakeBridge, hasFinished, heldCount, inTime, openSession } from "./FakeBridge.ts"
+import { type FakeBridge, hasFinished, heldCount, openSession } from "./FakeBridge.ts"
 import { Add, Count, Fail, Loader, Paint, Sample, Save, saved, SaveOn, Wait } from "./nodes.ts"
 
 type Session = NodeSession.NodeSession["Service"]
@@ -330,7 +331,7 @@ describe("a second call with the prompt id of a step", () => {
         fake.until((state) => heldCount(state) === 0)
       )
       yield* fake.reach(only(collect, answersAfter(isGone)))
-      const error = yield* failureOf(session.run(Count(), { promptId }))
+      const error = yield* failureOf(inTime(session.run(Count(), { promptId })))
       assert.deepStrictEqual(error, new SessionError.PromptIdUsed({ promptId }))
     })
   )
@@ -368,7 +369,7 @@ describe("a second call with the prompt id of a step", () => {
       yield* Fiber.interrupt(running)
       yield* fake.until((state) => heldCount(state) === 0)
       yield* fake.reach(routes)
-      const error = yield* Effect.flip(session.run(Count(), { promptId }))
+      const error = yield* Effect.flip(inTime(session.run(Count(), { promptId })))
       assert.deepStrictEqual(error, new SessionError.PromptIdUsed({ promptId }))
       assert.deepStrictEqual((yield* fake.state).runs, { Count: 1 })
     })

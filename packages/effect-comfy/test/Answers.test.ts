@@ -219,21 +219,36 @@ layer(Env, { buildPerTest: true })("A prompt whose answers break off", (test) =>
     }).pipe(Effect.scoped)
   )
 
-  test.effect("is queued once, though the caller gave it no id", () =>
+  test.effect.each<readonly [what: string, route: Network.Route]>([
+    ["breaks off", Network.cutShort],
+    ["is lost", Network.lost],
+    ["is a proxy's 502", Network.proxyError(502, { reaches: true })],
+    ["is a proxy's 504", Network.proxyError(504, { reaches: true })],
+    ["is Cloudflare's 524", Network.proxyError(524, { reaches: true })]
+  ])("is queued once when the answer %s, though the caller gave it no id", ([, route]) =>
     Effect.gen(function* () {
-      const fake = yield* FakeComfy.Fake
       const network = yield* Network.cuttable
-      yield* network.reach({
-        http: ({ path }) => (path === "/api/prompt" ? Network.cutShort : Network.passes),
-        sockets: true
-      })
+      yield* network.reach({ http: Network.only("/api/prompt", route), sockets: true })
       const queued = yield* network.comfy("QueuePrompt", { workflow: waits })
       const { pending, running } = yield* network.comfy("GetQueue")
       assert.deepStrictEqual(
         Array.map([...running, ...pending], (entry) => entry.promptId),
         [queued.promptId]
       )
-      assert.lengthOf(yield* fake.posted("/prompt"), 1)
+      assert.lengthOf(yield* (yield* FakeComfy.Fake).posted("/prompt"), 1)
+    }).pipe(Effect.scoped)
+  )
+
+  test.effect("is sent once more when the proxy never passed it on", () =>
+    Effect.gen(function* () {
+      const network = yield* Network.cuttable
+      yield* network.reach({ http: Network.first("/api/prompt", Network.proxyError(502)), sockets: true })
+      const queued = yield* Network.inTime(network.comfy("QueuePrompt", { workflow: waits }))
+      const { pending, running } = yield* network.comfy("GetQueue")
+      assert.deepStrictEqual(
+        Array.map([...running, ...pending], (entry) => entry.promptId),
+        [queued.promptId]
+      )
     }).pipe(Effect.scoped)
   )
 })

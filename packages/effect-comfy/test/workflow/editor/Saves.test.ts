@@ -62,6 +62,7 @@ describe("A value saved for an input that is only a socket", () => {
 
   it.effect.each<readonly [node: string, required: Inputs, values: Values, sends: Inputs]>([
     ["with no widget", { text: forced("STRING") }, ["hello"], {}],
+    ["with no widget, for each text it showed", { text: forced("STRING") }, ["hello", ["again", ""]], {}],
     ["before the widgets", styled, ["", 0.8, "b"], { strength: 0.8, mode: "b" }],
     ["when the last widget is empty", styled, ["", 0.8, null], { strength: 0.8, mode: null }],
     [
@@ -101,6 +102,12 @@ describe("A value saved for an input that is only a socket", () => {
       const Shown = yield* classOf("Shown", { image: ["IMAGE"] }, pack)
       assert.deepStrictEqual(yield* problemsOf(workflowOf({ 1: { type: "Shown", values: ["hello"] } }), { Shown }), [
         Problem.cases.WidgetsMismatch.make({ nodeId: "1", classType: "Shown", expected: 0, actual: 1 })
+      ])
+      // Nor is what is no text for one that the node showed: its script may send it.
+      const Rows = yield* classOf("Rows", { text: forced("STRING") }, pack)
+      const rows = workflowOf({ 1: { type: "Rows", values: ["hello", { lora: "a.safetensors" }] } })
+      assert.deepStrictEqual(yield* problemsOf(rows, { Rows }), [
+        Problem.cases.WidgetsMismatch.make({ nodeId: "1", classType: "Rows", expected: 0, actual: 2 })
       ])
     })
   )
@@ -156,6 +163,26 @@ describe("A value saved as a text", () => {
         { Own }
       )
       assert.deepStrictEqual(api["2"], { on: false })
+    })
+  )
+
+  it.effect("is read by the widgets that a subgraph's node shows", () =>
+    Effect.gen(function* () {
+      const Own = yield* classOf("Own", { on: BOOLEAN, count: INT })
+      const own: Node = {
+        type: "Own",
+        inputs: { on: widget("BOOLEAN", [outside, 0]), count: widget("INT", [outside, 1]) },
+        values: [true, 1]
+      }
+      const shown = subgraph("shown", { on: "BOOLEAN", count: "INT" }, {}, { 1: own })
+      const node: Node = {
+        type: "shown",
+        inputs: { on: widget("BOOLEAN"), count: widget("INT") },
+        values: ["false", "20"]
+      }
+      assert.deepStrictEqual(yield* sent(workflowOf({ 9: node }, [shown]), { Own }), {
+        "9:1": { on: false, count: 20 }
+      })
     })
   )
 })

@@ -1,7 +1,8 @@
 /** The timeline of a run, as Perfetto is given it. */
 import { assert, describe, it } from "@effect/vitest"
-import { Array, DateTime, Effect, Schema } from "effect"
-import { type RunRecord, RunTimeline } from "../../src/records/index.ts"
+import { Array, DateTime, Effect, Result, Schema, String } from "effect"
+import { type RunInside, type RunRecord, RunTimeline } from "../../src/records/index.ts"
+import { gigabyte, loadedAgain, noted, workflow as notedWorkflow } from "./notes.ts"
 import { allRan, at, failed, runOf } from "./runs.ts"
 
 const trace = (more: Partial<RunRecord.RunRecord>, now = at) => RunTimeline.trace(runOf(10, {}, more), now)
@@ -28,7 +29,7 @@ const argsOf = (of: RunTimeline.Trace) =>
   )
 
 const momentsOf = (of: RunTimeline.Trace) =>
-  Array.map(eventsOf(of, "i"), ({ args = {}, name, tid, ts = 0 }) => [name, tid, ts / 1_000, args.nodes])
+  Array.map(eventsOf(of, "i"), ({ args = {}, name, tid, ts = 0 }) => [name, tid, ts / 1_000, args.nodes] as const)
 
 const unfinished = { ended: undefined, outcome: undefined }
 
@@ -160,6 +161,111 @@ describe("the timeline of a run", () => {
       ["succeeded", 1, 3_000, undefined]
     ])
     assert.deepStrictEqual(momentsOf(trace({ ended: 3_000, outcome: failed })), [["failed", 1, 3_000, undefined]])
+  })
+
+  // This computer hears of the loader 120 ms after ComfyUI began with it.
+  const heard = {
+    workflow: notedWorkflow,
+    running: 100,
+    nodes: { "4": { ms: 33_000, turns: 1 } },
+    turns: [{ node: "4", start: 125, end: 33_125 }],
+    inside: loadedAgain.inside
+  }
+
+  it("has tracks for what the worker did, the steps and the models, by the clock of the run", () => {
+    const inside = Array.filter(nodesOf(trace(heard)), ([track]) => track > 2)
+    assert.deepStrictEqual(
+      Array.filter(inside, ([, name]) => !String.startsWith(name, "step ")),
+      [
+        [3, "makes a model from its file", 125, 32_625],
+        [3, "puts a model in place", 33_220, 34_720],
+        [3, "puts a model in place", 35_220, 39_220],
+        [3, "puts a model in place", 49_720, 50_020],
+        [5, "drawings/ink.safetensors (text encoder)", 33_220, 35_220],
+        [5, "drawings/ink.safetensors", 35_220, 51_120],
+        [6, "drawings/ink.safetensors (VAE)", 49_720, 51_120]
+      ]
+    )
+    const steps = Array.filter(inside, ([, name]) => String.startsWith(name, "step "))
+    assert.deepStrictEqual(
+      [steps.length, steps[0], steps[19]],
+      [20, [4, "step 1", 39_220, 39_720], [4, "step 20", 48_720, 49_220]]
+    )
+    assert.deepStrictEqual(Array.take(momentsOf(trace(heard)), 1), [
+      ["drawings/ink.safetensors (text encoder) had to go", 1, 35_220, undefined]
+    ])
+  })
+
+  describe("a model that had to go", () => {
+    const load = {
+      kind: "model",
+      model: "SDXL",
+      device: "cuda:0",
+      ms: 3_000,
+      size: 5 * gigabyte,
+      was: 0,
+      held: 5 * gigabyte
+    } as const
+    const gone = { kind: "model", model: "SDXL", freed: 5 * gigabyte } as const
+    // Two checkpoints of one class, each with its own sampler.
+    const two = {
+      "1": { class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: "ink.safetensors" } },
+      "2": { class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: "gouache.safetensors" } },
+      "3": { class_type: "KSampler", inputs: { model: ["1", 0] } },
+      "5": { class_type: "KSampler", inputs: { model: ["2", 0], latent_image: ["3", 0] } }
+    }
+    // From when to when each model was there, and what is said to have gone.
+    const placesOf = (more: Pick<RunInside.Inside, "loads" | "out">) => {
+      const nodes = { "3": { at: 0, ms: 20_000 }, "5": { at: 20_000, ms: 20_000 } }
+      const { inside } = noted({ ms: 40_000, nodes, ...more })
+      const made = trace({ workflow: two, running: 0, inside })
+      return [
+        Array.map(nodesOf(made), ([, ...slice]) => slice),
+        Array.filterMap(momentsOf(made), ([name]) =>
+          String.endsWith(name, "had to go") ? Result.succeed(name) : Result.failVoid
+        )
+      ]
+    }
+
+    it("is not the one that came in for it", () => {
+      const loads = [
+        { ...load, node: "3", at: 0 },
+        { ...load, node: "5", at: 20_000 }
+      ]
+      assert.deepStrictEqual(placesOf({ loads, out: [{ ...gone, node: "5", at: 23_000 }] }), [
+        [
+          ["ink.safetensors", 0, 23_000],
+          ["gouache.safetensors", 20_000, 40_000]
+        ],
+        ["ink.safetensors had to go"]
+      ])
+    })
+
+    it("has no name but its class when it was from before the run", () => {
+      const loads = [{ ...load, node: "3", at: 0 }]
+      assert.deepStrictEqual(placesOf({ loads, out: [{ ...gone, node: "3", at: 3_000 }] }), [
+        [["ink.safetensors", 0, 40_000]],
+        ["SDXL had to go"]
+      ])
+    })
+
+    it("stays when a part of it goes, and can come back", () => {
+      const loads = [
+        { ...load, node: "3", at: 0, was: load.held },
+        { ...load, node: "3", at: 30_000, was: gigabyte }
+      ]
+      const parts = [
+        { ...gone, node: "5", at: 21_000, freed: gigabyte },
+        { ...gone, node: "5", at: 25_000, freed: 4 * gigabyte }
+      ]
+      assert.deepStrictEqual(placesOf({ loads, out: parts }), [
+        [
+          ["ink.safetensors", 0, 25_000],
+          ["ink.safetensors", 30_000, 40_000]
+        ],
+        ["ink.safetensors had to go", "ink.safetensors had to go"]
+      ])
+    })
   })
 
   it.effect("is JSON without anything empty in it", () =>
