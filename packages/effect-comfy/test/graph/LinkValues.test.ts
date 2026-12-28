@@ -234,9 +234,9 @@ describe("An input that takes a link or a list", () => {
     // @ts-expect-error a BOUNDING_BOX is no ARRAY
     BuildJsonPrompt({ element: boxes.bboxes })
     // @ts-expect-error a node is no list of its outputs
-    BuildJsonPrompt({ element: boxes })
+    assert.throws(() => BuildJsonPrompt({ element: boxes }), Graph.NodeInValue)
     // @ts-expect-error ComfyUI follows no link within a list
-    BuildJsonPrompt({ element: [boxes.elements] })
+    assert.throws(() => BuildJsonPrompt({ element: [boxes.elements] }), Graph.NodeInValue)
     // @ts-expect-error a list of nothing is not JSON
     BuildJsonPrompt({ element: [undefined] })
     // @ts-expect-error a color is a text

@@ -11,15 +11,18 @@ import { decodeNumber, decodeRecord, decodeText, textField } from "./saved.ts"
 type WidgetKind = WorkflowView.WidgetKind
 export const WidgetKind = Data.taggedEnum<WidgetKind>()
 
-/** What a value is as text, nothing for one that is not text, a number or a list of these. */
-export const asText = (value: unknown): string =>
+/**
+ * What a value is as text, nothing for one that is not text, a number or a list of
+ * these. Lists are read `depth` deep: a file may hold thousands, one in the other.
+ */
+export const asText = (value: unknown, depth = 8): string =>
   Predicate.isString(value)
     ? value
     : Predicate.isNullish(value)
       ? ""
-      : Array.isArray(value)
+      : Array.isArray(value) && depth > 0
         ? Array.join(
-            Array.map(value, (each) => asText(each)),
+            Array.map(value, (each) => asText(each, depth - 1)),
             ", "
           )
         : Predicate.isNumber(value) || Predicate.isBoolean(value)

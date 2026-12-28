@@ -15,17 +15,23 @@ const floatWords: Readonly<Record<string, string>> = {
   "[-Infinity": `[${-Number.MAX_VALUE}`
 }
 
-// An escape is a part of its own, so that `\"` does not end a string.
-const parts = /(\\.|"|\[-Infinity(?=, ")|NaN|-?Infinity)/su
+// An escape is a part of its own, so that `\"` does not end a string. A pattern for
+// a whole string would run out of stack in one with millions of them.
+const parts = /\\.|"|\[-Infinity(?=, ")|NaN|-?Infinity/gsu
 
 const withoutFloatWords = (json: string): string => {
-  const [, read] = Array.mapAccum(String.split(json, parts), false, (isInString, part) => {
-    if (part === '"') {
-      return [!isInString, part]
+  const read: Array<string> = []
+  let isInString = false
+  let end = 0
+  for (const { 0: part, index = 0 } of String.matchAll(json, parts)) {
+    isInString = part === '"' ? !isInString : isInString
+    const word = isInString ? Option.none() : Record.get(floatWords, part)
+    if (Option.isSome(word)) {
+      read.push(String.slice(json, end, index), word.value)
+      end = index + part.length
     }
-    return [isInString, isInString ? part : Option.getOrElse(Record.get(floatWords, part), () => part)]
-  })
-  return Array.join(read, "")
+  }
+  return Array.join(Array.append(read, String.slice(json, end)), "")
 }
 
 const parse = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown))
