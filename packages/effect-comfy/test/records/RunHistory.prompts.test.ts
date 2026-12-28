@@ -353,8 +353,8 @@ layer(Layer.empty)("a prompt that was sent again under its id", (it) => {
       assert.deepStrictEqual([offersFor(picture(), ...runs), offersFor(both, ...runs)], [[], []])
       // It says which run that may be.
       const during = [sender(5), redrawn(8), found(15)]
-      const { fixes, what } = troubleOf(notLetIn(), during)
-      assert.deepStrictEqual([RunHistory.What.guards.NotQueued(what) ? what.open : undefined, fixes], [id(15), []])
+      const { fixes, open } = troubleOf(notLetIn(), during)
+      assert.deepStrictEqual([open, fixes], [id(15), []])
     })
   )
 

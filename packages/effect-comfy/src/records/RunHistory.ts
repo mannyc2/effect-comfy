@@ -47,12 +47,17 @@ export type NodeRef = typeof NodeRef.Type
 
 /**
  * A node of a recorded workflow, and the `helpers` that are only there for it: the
- * loader of an upscaler's model, or the picture that a ControlNet goes by.
+ * loader of an upscaler's model, or the picture that a ControlNet goes by. A LoRA or a
+ * ControlNet has the file it loads as its `model`, unless it loads several.
  *
  * @since 0.0.13
  * @category models
  */
-export const NodeWithHelpers = Schema.Struct({ ...NodeRef.fields, helpers: Schema.Array(NodeRef) })
+export const NodeWithHelpers = Schema.Struct({
+  ...NodeRef.fields,
+  model: Schema.optional(Schema.String),
+  helpers: Schema.Array(NodeRef)
+})
 
 /**
  * @since 0.0.13
@@ -147,7 +152,6 @@ export type Patch = typeof Patch.Type
  *   did not. `value` is what the run gave the input that a problem is about. What is
  *   wrong with a node that only holds a value is told of the inputs that it feeds.
  * - `NotQueued`: ComfyUI never said that it got this, so most likely it didn't.
- *   `open` is another run that may be making the same, or may have made it.
  *   `mayBeThere`: your program chose the prompt's id, so ComfyUI may have it from an
  *   earlier try.
  * - `Dropped`: ComfyUI no longer knows it. Someone took it out of the queue, or ComfyUI
@@ -174,7 +178,6 @@ export const What = Schema.TaggedUnion({
   NotQueued: {
     error: Schema.String,
     status: Schema.optional(Schema.Int),
-    open: Schema.optional(RunId),
     mayBeThere: Schema.Boolean
   },
   Dropped: {},
@@ -233,8 +236,8 @@ export type Why = typeof Why.Type
  * seed: show what it gave instead of running the patch.
  *
  * What another run may be making already, or may have made with nobody there to see, is
- * not among the fixes, since it would be made twice. Neither is what was tried already,
- * and went wrong in the same way.
+ * not among the fixes, since it would be made twice: a trouble's `open` is that run.
+ * Neither is what was tried already, and went wrong in the same way.
  *
  * @since 0.0.13
  * @category models
@@ -258,12 +261,19 @@ export type Fix = typeof Fix.Type
 
 /**
  * A run that did not give what was asked for, why, and what would help, the surest
- * first.
+ * first. `open` is another run that keeps something else from being among the `fixes`,
+ * since it may be making that, or may have made it.
  *
  * @since 0.0.13
  * @category models
  */
-export const Trouble = Schema.Struct({ run: RunId, what: What, why: Why, fixes: Schema.Array(Fix) })
+export const Trouble = Schema.Struct({
+  run: RunId,
+  what: What,
+  why: Why,
+  fixes: Schema.Array(Fix),
+  open: Schema.optional(RunId)
+})
 
 /**
  * @since 0.0.13
@@ -472,8 +482,8 @@ const factsOf = ({ runs }: RunHistory, id: RunId): Option.Option<Facts> => Optio
 export const trouble = (history: RunHistory, id: RunId): Option.Option<Trouble> =>
   Option.flatMap(factsOf(history, id), (own) => troubleOf(history.runs, own))
 
-const classesOf = (nodes: ReadonlyArray<NodeRef>): ReadonlyArray<string> =>
-  Array.map(nodes, ({ classType }) => classType)
+const classesOf = (nodes: ReadonlyArray<NodeRef & Partial<NodeWithHelpers>>): unknown =>
+  Array.map(nodes, ({ classType, model = "" }) => [classType, model])
 
 const valuesOf = (inputs: ReadonlyArray<InputDifference>): unknown =>
   Array.map(inputs, ({ input, other, own }) => [
@@ -494,8 +504,9 @@ const withoutIds = (differences: ReadonlyArray<Difference>): unknown =>
 const saying = (value: unknown): string => String.replaceAll(textOf(value), /~[0-9a-f]{12}/g, "~")
 
 // What the troubles of one kind have in common. How much memory was asked for is not.
-const kindOf = ({ fixes, what, why }: Trouble): string =>
+const kindOf = ({ fixes, open, what, why }: Trouble): string =>
   saying([
+    open !== undefined,
     What.match(what, {
       Black: (each) => each,
       Dropped: (each) => each,
@@ -506,7 +517,7 @@ const kindOf = ({ fixes, what, why }: Trouble): string =>
         String.replaceAll(message, /\d[\d.]*/g, "#")
       ],
       Lost: (each) => each,
-      NotQueued: ({ _tag, error, mayBeThere, open, status }) => [_tag, error, status, mayBeThere, open !== undefined],
+      NotQueued: (each) => each,
       OutOfMemory: ({ _tag, classType }) => [_tag, classType],
       Refused: ({ _tag, error, problems }) => [
         _tag,

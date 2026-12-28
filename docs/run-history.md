@@ -17,7 +17,8 @@ run. Two runs are of one workflow when at least two thirds of the nodes of eithe
 
 - A width and its height are one difference, and so is the same change in several nodes.
 - Of the nodes that only one run has, each thing that can be left out by itself is one. A LoRA and a second pass that
-  uses it are two. An upscaler and the loader of its model are one.
+  uses it are two. An upscaler and the loader of its model are one. A LoRA or a ControlNet is told with its file
+  (`model`), since nothing else tells two of them apart.
 - Nodes that were put in between two others are told by themselves, such as a LoRA after the loader. If what goes through
   them comes from somewhere else than in the other run, they are told from there on: the loader of another model, and the
   LoRA after it.
@@ -56,13 +57,12 @@ with that seed, and it was not black.
 A fix is not offered when a run was to give all that it would, from the same seeds, and one of these is true of it:
 
 - Nobody knows how its prompt ended. It has no end yet, someone stopped it, it was `Lost` or `Dropped`, or it was
-  `NotQueued` under an id that the program had chosen. If it keeps a run that was `NotQueued` from being sent again, that
-  one names it (`open`).
+  `NotQueued` under an id that the program had chosen.
 - It worked, but its record leaves open whether it gave all of that, or nobody can say what it was for.
 
-A run that only looked for a prompt and found none sent nothing, so it doesn't count. What has to be the same is all that
-leads to the results, but not the ids of the nodes, nor what the files are called. Texts that another `key` hid may be
-the same, so they are taken for it.
+The trouble has the newest such run as `open`. A run that only looked for a prompt and found none sent nothing, so it
+doesn't count. What has to be the same is all that leads to the results, but not the ids of the nodes, nor what the
+files are called. Texts that another `key` hid may be the same, so they are taken for it.
 
 `Again` is less strict, since whoever asked for the same after an earlier run wanted it anyway:
 

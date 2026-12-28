@@ -23,6 +23,7 @@ import {
   Fix,
   type InputDifference,
   type NodeRef,
+  type NodeWithHelpers,
   Reason,
   type Slow,
   type Trouble,
@@ -192,7 +193,9 @@ const namingOf = (classType: string): Naming =>
 /** How nodes are spoken of. The extra ones are those that the other run does without, though it can have others of the kind. */
 type Form = "an extra" | "the" | "the extra"
 
-const nameAs = (form: Form, { isClass = false, isInAll = false, one, several }: Naming, count: number): string => {
+const nameAs = (form: Form, naming: Naming, count: number, model = ""): string => {
+  const { isClass = false, isInAll = false, several } = naming
+  const one = model === "" ? naming.one : `${naming.one} ${modelName(model)}`
   if (form === "the" || (count === 1 && !isInAll)) {
     return count > 1 ? `the ${several}` : isClass ? one : `the ${one}`
   }
@@ -294,7 +297,11 @@ const mostNamed = 3
 
 // Nodes in the order that they are in, those that go by one name together. In the place of others, a node
 // goes by its class when its name does not tell them apart: every workflow has a sampler.
-const namesOf = (nodes: ReadonlyArray<NodeRef>, form: Form, others: ReadonlyArray<NodeRef> = []): string => {
+const namesOf = (
+  nodes: ReadonlyArray<NodeRef & Partial<NodeWithHelpers>>,
+  form: Form,
+  others: ReadonlyArray<NodeRef> = []
+): string => {
   const isTaken = (classType: string): boolean =>
     !isHidden(classType) &&
     ((others.length > 0 && namingOf(classType).isInAll === true) ||
@@ -303,13 +310,16 @@ const namesOf = (nodes: ReadonlyArray<NodeRef>, form: Form, others: ReadonlyArra
     Array.groupBy(
       Array.map(
         Array.dedupeWith(nodes, (one, two) => one.node === two.node),
-        ({ classType }) => (isTaken(classType) ? classNaming(classType) : namingOf(classType))
+        ({ classType, model }) => ({
+          model,
+          naming: isTaken(classType) ? classNaming(classType) : namingOf(classType)
+        })
       ),
-      ({ one }) => one
+      ({ naming }) => naming.one
     )
   )
   const [shown, rest] = Array.splitAt(alike, alike.length > mostNamed ? mostNamed - 1 : mostNamed)
-  const names = Array.map(shown, (same) => nameAs(form, same[0], same.length))
+  const names = Array.map(shown, ([{ model, naming }, ...more]) => nameAs(form, naming, 1 + more.length, model))
   return listed(rest.length === 0 ? names : [...names, `${Array.flatten(rest).length} more nodes`])
 }
 
@@ -694,15 +704,17 @@ const placeOf = (classType: string | undefined): string =>
  * @category troubles
  */
 export const why = (trouble: Omit<Trouble, "run">): string => {
-  const { fixes, what: went, why: because } = trouble
-  // Nobody knows whether it was made, and no other run did that.
-  const isOpen = fixes.length === 0
-  return sentencesOf(
-    What.match(went, {
+  const { fixes, open, what: went, why: because } = trouble
+  const isOpen = open !== undefined && fixes.length === 0
+  const isLeft =
+    Predicate.isTagged(went, "Dropped") ||
+    Predicate.isTagged(went, "Lost") ||
+    (Predicate.isTagged(went, "NotQueued") && went.mayBeThere)
+  return sentencesOf([
+    ...What.match(went, {
       Black: () => ["ComfyUI reported no error", reasonOf(trouble)],
       Dropped: () => [
-        "someone may have taken it out of the queue, or ComfyUI was restarted, or it finished before that",
-        ...(isOpen ? [lookFirst] : [])
+        "someone may have taken it out of the queue, or ComfyUI was restarted, or it finished before that"
       ],
       Failed: ({ classType, message }) => [
         ...(Predicate.isTagged(because, "Surroundings")
@@ -715,17 +727,11 @@ export const why = (trouble: Omit<Trouble, "run">): string => {
       Lost: (each) => [
         each.error === "PromptNotFound"
           ? "ComfyUI no longer knows it, so it may have finished, or ComfyUI was restarted"
-          : `${answerOf(each)}, so it may have finished, or may still be running`,
-        ...(isOpen ? [lookFirst] : [])
+          : `${answerOf(each)}, so it may have finished, or may still be running`
       ],
       NotQueued: (each) => [
         answerOf(each),
-        ...(each.open !== undefined
-          ? ["another run may be making the same already, or may have made it"]
-          : each.mayBeThere
-            ? ["ComfyUI may have it from an earlier try"]
-            : []),
-        ...(isOpen && (each.open !== undefined || each.mayBeThere) ? [lookFirst] : [])
+        ...(each.mayBeThere && !isOpen ? ["ComfyUI may have it from an earlier try"] : [])
       ],
       OutOfMemory: ({ classType }) => [
         Array.some(fixes, (each) => Predicate.isTagged(each, "LeaveOut"))
@@ -734,8 +740,10 @@ export const why = (trouble: Omit<Trouble, "run">): string => {
         reasonOf(trouble)
       ],
       Refused: (each) => refusalOf(each, because)
-    })
-  )
+    }),
+    ...(isOpen ? ["another run may be making it already, or may have made it"] : []),
+    ...(isOpen || (isLeft && fixes.length === 0) ? [lookFirst] : [])
+  ])
 }
 
 /**
