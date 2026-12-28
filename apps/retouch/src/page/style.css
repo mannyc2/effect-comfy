@@ -1,0 +1,727 @@
+/* A retoucher's bench: the one neutral grey that colours are judged on, and nothing around the pictures. */
+
+@font-face {
+  font-family: Archivo;
+  src: url("/files/fonts/archivo.woff2") format("woff2");
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+}
+
+:root {
+  --bench: #8c8c8c;
+  --slab: #121212;
+  --press: #2e2e2e;
+  --ink: #f5f5f5;
+  --faint: #a6a6a6;
+  --mark: #ff2f92;
+  color-scheme: dark;
+  font:
+    500 15px/1.35 Archivo,
+    system-ui,
+    sans-serif;
+  color: var(--ink);
+  background: var(--bench);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+body {
+  overflow: hidden;
+}
+
+.app {
+  height: 100%;
+  display: grid;
+}
+
+main {
+  position: relative;
+  min-height: 0;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  border: 0;
+  background: none;
+  cursor: pointer;
+  padding: 11px 14px;
+  white-space: nowrap;
+}
+
+button:hover {
+  background: var(--press);
+}
+
+/* What is on is pink, the colour that marks things. White is only for what brings the work forward. */
+button[aria-pressed="true"] {
+  background: var(--mark);
+  color: #111;
+}
+
+.main,
+.keep:hover {
+  background: var(--ink);
+  color: #111;
+  font-weight: 640;
+}
+
+.main:hover {
+  background: #fff;
+}
+
+.main:disabled {
+  background: #333;
+  color: #888;
+}
+
+button:disabled {
+  color: #777;
+  cursor: default;
+  background: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--mark);
+  outline-offset: -2px;
+}
+
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.faint {
+  color: var(--faint);
+}
+
+.stage {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--bench);
+  touch-action: none;
+}
+
+.stage:focus-visible {
+  outline: 3px solid var(--mark);
+  outline-offset: -3px;
+}
+
+/* Whose picture it is while a press or the space bar lasts. */
+[data-held]::after,
+.holding figure:not(:first-child)::after,
+.large.holding .photo::after {
+  content: "Your photo";
+  position: absolute;
+  left: 0;
+  top: 0;
+  background: var(--ink);
+  color: #111;
+  font-weight: 640;
+  padding: 9px 14px;
+}
+
+/* Start */
+
+.start {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / 1fr auto;
+  background: var(--slab);
+}
+
+.job {
+  padding: 26px 28px 30px;
+}
+
+.start h1 {
+  font-size: clamp(34px, 5.4vw, 84px);
+  font-weight: 640;
+  font-stretch: 88%;
+  letter-spacing: -0.028em;
+  line-height: 0.98;
+  max-width: 13em;
+}
+
+.job p {
+  font-size: 20px;
+  padding-top: 18px;
+  max-width: 34em;
+}
+
+.job .faint {
+  font-size: inherit;
+  padding-top: 8px;
+}
+
+.choose {
+  background: var(--ink);
+  color: #111;
+  font-size: 20px;
+  font-weight: 620;
+  padding: 18px 26px;
+  margin: 28px;
+  cursor: pointer;
+  align-self: start;
+}
+
+.choose:hover {
+  background: #fff;
+}
+
+.choose:focus-within {
+  outline: 3px solid var(--mark);
+  outline-offset: 3px;
+}
+
+.samples {
+  grid-column: 1 / -1;
+  min-height: 0;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 2px;
+}
+
+.samples button {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  padding: 0;
+  min-height: 0;
+  text-align: left;
+}
+
+.samples img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.samples span {
+  padding: 14px 28px 16px;
+  font-size: 20px;
+}
+
+/* The photo, and the words at its part */
+
+.point,
+.large {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+
+.photo {
+  position: relative;
+  min-height: 0;
+}
+
+.point .stage {
+  cursor: crosshair;
+}
+
+/* The canvas says where it hides the least of the part. */
+.say {
+  position: absolute;
+  left: var(--say-x, 0);
+  top: var(--say-y, 46px);
+  width: min(var(--say-wide, 520px), 100%);
+  background: var(--slab);
+  display: grid;
+  grid-template-columns: 1fr auto;
+}
+
+.say #words {
+  background: none;
+  border: 0;
+  outline: none;
+  caret-color: var(--mark);
+  font-size: 24px;
+  font-weight: 560;
+  padding: 16px 18px;
+  min-width: 0;
+}
+
+.say .main {
+  padding: 0 22px;
+}
+
+.kinds {
+  grid-column: 1 / -1;
+  display: flex;
+  border-top: 2px solid #2b2b2b;
+}
+
+/* Always as high as its longest text, so that the words don't jump while someone types. */
+.note {
+  grid-column: 1 / -1;
+  min-height: calc(2lh + 22px);
+  padding: 9px 18px 13px;
+  color: var(--faint);
+}
+
+/* In the empty space beside the photo there is as little room as on a phone, so the words are set as they are there. */
+.say[data-slim] {
+  grid-template-columns: 1fr;
+}
+
+.say[data-slim] .main {
+  grid-column: 1 / -1;
+  order: 1;
+  min-height: 54px;
+  font-size: 18px;
+}
+
+.say[data-slim] .kinds button {
+  flex: 1;
+  padding: 14px 8px;
+  font-size: 14px;
+}
+
+.say[data-slim] .note {
+  min-height: calc(3lh + 22px);
+}
+
+.tools {
+  position: absolute;
+  right: 0;
+  top: 0;
+  display: flex;
+  background: var(--slab);
+}
+
+footer {
+  background: var(--slab);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  min-height: 54px;
+}
+
+footer > div {
+  display: flex;
+  align-self: stretch;
+}
+
+.guide {
+  padding-left: 18px;
+  font-size: 17px;
+}
+
+.history {
+  display: flex;
+  align-self: stretch;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.measured {
+  display: grid;
+  line-height: 1.3;
+  min-width: 0;
+}
+
+.measured b {
+  padding-right: 8px;
+  font-weight: 700;
+}
+
+/* The tries, all at the same spot. The pictures take the room there is, and the words what is left. */
+
+.compare {
+  display: grid;
+  gap: 2px;
+  background: var(--slab);
+  grid-template-columns: repeat(var(--columns, 3), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--rows, 2), minmax(0, 1fr));
+}
+
+.compare.strip {
+  grid-template-rows: repeat(var(--rows, 1), minmax(0, 1fr)) 76px;
+}
+
+figure {
+  position: relative;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  min-width: 0;
+  min-height: 0;
+  container-type: inline-size;
+}
+
+figcaption {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  height: 54px;
+}
+
+/* Too narrow for a line of everything: what is said about it goes below, in all of them, so that the pictures stay
+   equally large. */
+@container (max-width: 440px) {
+  figcaption {
+    flex-wrap: wrap;
+    align-content: start;
+    height: 76px;
+  }
+
+  figcaption b {
+    flex: 1;
+    min-height: 48px;
+    line-height: 48px;
+  }
+
+  figcaption .how {
+    order: 3;
+    flex: 1 0 100%;
+    padding: 0 14px;
+    grid-auto-flow: column;
+    justify-content: start;
+    gap: 8px;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+}
+
+figcaption b {
+  align-self: center;
+  font-size: 26px;
+  font-weight: 640;
+  font-stretch: 88%;
+  letter-spacing: -0.02em;
+  padding: 0 14px;
+  white-space: nowrap;
+}
+
+.how {
+  flex: 1;
+  align-self: center;
+  min-width: 0;
+  display: grid;
+  font-size: 14px;
+  line-height: 1.2;
+}
+
+.asks {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drawing {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.asked,
+.broken {
+  display: grid;
+  align-content: space-between;
+  min-width: 0;
+  min-height: 0;
+}
+
+.asked {
+  grid-column: span var(--rest, 1);
+}
+
+.broken {
+  align-content: center;
+  gap: 26px;
+  padding: 0 28px;
+}
+
+.broken h2,
+.asked textarea {
+  font-size: clamp(26px, 3.4vw, 54px);
+  font-weight: 640;
+  font-stretch: 88%;
+  letter-spacing: -0.022em;
+  line-height: 1.04;
+  text-wrap: balance;
+}
+
+.broken h2 {
+  max-width: 14em;
+}
+
+.broken p {
+  padding-top: 12px;
+  font-size: 18px;
+}
+
+.asked textarea {
+  display: block;
+  width: 100%;
+  field-sizing: content;
+  max-height: 5lh;
+  resize: none;
+  background: none;
+  border: 0;
+  outline: none;
+  color: inherit;
+  caret-color: var(--mark);
+  font-family: inherit;
+  padding: 16px 20px 12px;
+}
+
+.asked textarea:hover,
+.asked textarea:focus {
+  background: #1d1d1d;
+}
+
+.asked .said p {
+  padding: 4px 20px 12px;
+  max-width: 44em;
+}
+
+.acts {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.asked .acts {
+  padding: 0 6px 6px;
+}
+
+.strip .asked {
+  grid-column: 1 / -1;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.strip .asked textarea {
+  font-size: 24px;
+  max-height: 2lh;
+  padding: 6px 14px 2px;
+}
+
+.strip .asked .said p {
+  padding: 0 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.strip .asked .acts {
+  flex-wrap: nowrap;
+  padding: 0 6px 0 0;
+}
+
+progress {
+  appearance: none;
+  width: 90px;
+  height: 6px;
+  border: 0;
+  background: #3a3a3a;
+}
+
+progress::-webkit-progress-bar {
+  background: #3a3a3a;
+}
+
+progress::-webkit-progress-value {
+  background: var(--ink);
+}
+
+progress::-moz-progress-bar {
+  background: var(--ink);
+}
+
+/* What is said over everything */
+
+.slab {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(100%, 62em);
+  background: var(--ink);
+  color: #111;
+  padding: 12px 18px;
+}
+
+.slab.asks {
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 6px 6px 18px;
+}
+
+.slab.asks p {
+  margin-right: 14px;
+}
+
+.slab.asks button:hover {
+  background: #d6d6d6;
+}
+
+.slab.asks .main {
+  background: #111;
+  color: var(--ink);
+}
+
+.slab.cannot {
+  top: 40%;
+  font-size: 20px;
+}
+
+/* A phone: one picture under the other, and the buttons where the thumb is. */
+
+@media (max-width: 700px) {
+  .start {
+    grid-template: auto auto auto / 1fr;
+    align-content: start;
+    overflow-y: auto;
+  }
+
+  .job {
+    padding: 20px 18px 8px;
+  }
+
+  .choose {
+    margin: 12px 18px 22px;
+    text-align: center;
+  }
+
+  .samples {
+    grid-auto-flow: row;
+    grid-auto-rows: 220px;
+  }
+
+  .samples span {
+    padding: 12px 18px 16px;
+  }
+
+  .say {
+    left: 0;
+    top: auto;
+    bottom: 0;
+    width: 100%;
+    grid-template-columns: 1fr;
+  }
+
+  .say .main {
+    grid-column: 1 / -1;
+    order: 1;
+    min-height: 54px;
+    font-size: 18px;
+  }
+
+  .kinds {
+    overflow-x: auto;
+  }
+
+  .kinds button {
+    flex: 1;
+    padding: 14px 8px;
+    font-size: 14px;
+  }
+
+  .note {
+    min-height: calc(3lh + 22px);
+  }
+
+  footer {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+  }
+
+  .guide,
+  .measured {
+    padding: 12px 18px 6px;
+    font-size: 15px;
+  }
+
+  footer > div {
+    flex-wrap: wrap;
+  }
+
+  footer button {
+    min-height: 48px;
+  }
+
+  footer .main {
+    flex: 1 1 100%;
+    min-height: 54px;
+    font-size: 18px;
+  }
+
+  .compare,
+  .compare.strip {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    overflow-y: auto;
+  }
+
+  figure {
+    flex: none;
+    grid-template-rows: auto auto;
+  }
+
+  .compare .stage {
+    height: auto;
+    aspect-ratio: var(--aspect, 1);
+    touch-action: pan-y;
+  }
+
+  /* Closer up, one finger moves the pictures. */
+  .compare .stage[data-close] {
+    touch-action: none;
+  }
+
+  .asked,
+  .strip .asked {
+    display: block;
+    flex: none;
+    padding-bottom: 20px;
+  }
+
+  .asked textarea,
+  .strip .asked textarea {
+    font-size: 30px;
+    max-height: none;
+    padding: 18px 18px 8px;
+  }
+
+  .strip .asked .said p {
+    white-space: normal;
+    padding: 4px 18px 12px;
+  }
+
+  .strip .asked .acts {
+    flex-wrap: wrap;
+  }
+
+  .asked .acts button {
+    min-height: 48px;
+  }
+
+  .broken {
+    flex: none;
+    padding: 34px 18px;
+  }
+}

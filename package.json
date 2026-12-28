@@ -28,6 +28,7 @@
     "check": "bun run typecheck && bun run lint && bun run test && bun run build && bun run check:dist",
     "check:dist": "node scripts/check-dist.ts",
     "comfy": "bun --conditions=@effect-comfy/source apps/cli/src/main.ts",
+    "retouch": "bun --conditions=@effect-comfy/source apps/retouch/src/main.ts",
     "example": "bun --conditions=@effect-comfy/source",
     "fake-comfy": "bun --conditions=@effect-comfy/source scripts/fake-comfy.ts",
     "release:plan": "alchemy plan alchemy.run.ts",
