@@ -22,8 +22,9 @@
  *   `comfy.class_type`, `comfy.cached`, `comfy.duration_ms` and, for a node
  *   that reported steps, `comfy.steps` (the steps it did, over each of its
  *   progress bars) and `comfy.steps_per_second`. The rate is counted from the
- *   node's first step to its last, so the time before the first (a sampler
- *   loading its model) does not count. A cached node's span takes no time.
+ *   node's second reading to its last, or from its first when there are two, so
+ *   the time before (a sampler loading its model) does not count. A cached
+ *   node's span takes no time.
  *
  * A node's span lasts while ComfyUI reports it running (`ProgressState`), so
  * the spans of nodes that run at the same time, as API nodes do, overlap. From

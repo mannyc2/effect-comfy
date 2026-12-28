@@ -72,8 +72,9 @@ export type ActiveNode = typeof ActiveNode.Type
  * The latest step progress a node reported, `nodeId` being ComfyUI's id for it
  * (a loop's copy of a node has its own).
  *
- * `stepsPerSecond` counts from the first step of the bar, so the time before
- * it (a sampler loading its model) does not count. It needs two readings at
+ * `stepsPerSecond` counts from the first reading of the bar, so the time before
+ * it (a sampler loading its model) does not count, and from the second once
+ * there is a third: after a load it comes too soon. It needs two readings at
  * different times. When nodes that run at the same time both report steps,
  * the progress is of the one that did last, and the rate over that one's own
  * readings.

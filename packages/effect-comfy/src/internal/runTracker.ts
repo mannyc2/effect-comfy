@@ -23,7 +23,8 @@ export interface Bar {
  * sampler loads its model before it, and from the second once there is a third:
  * ComfyUI tells of a step when it has given it to the GPU, which is then up to a
  * step behind, but not after a first one that waited for the model's weights. So
- * the second comes too soon after that one.
+ * the second comes too soon after that one. A reading counts when it is of more
+ * steps than the one before, and came later.
  */
 export interface Steps {
   readonly value: number
@@ -95,16 +96,21 @@ export const barOf = ({ nodes, running }: Tracker, id: string): Option.Option<Ba
 export const rateOf = ({ from, lastAt, value }: Steps): number | undefined =>
   value > from.value && lastAt > from.at ? (1_000 * (value - from.value)) / (lastAt - from.at) : undefined
 
-const counted = (before: Steps | undefined, value: number, at: number): Steps =>
-  before === undefined
-    ? { value, readings: 1, firstAt: at, from: { value, at }, lastAt: at }
-    : {
-        ...before,
-        value,
-        readings: before.readings + 1,
-        from: before.readings === 2 ? { value: before.value, at: before.lastAt } : before.from,
-        lastAt: at
-      }
+const counted = (before: Steps | undefined, value: number, at: number): Steps => {
+  if (before === undefined) {
+    return { value, readings: 1, firstAt: at, from: { value, at }, lastAt: at }
+  }
+  if (value === before.value || at === before.lastAt) {
+    return { ...before, value }
+  }
+  return {
+    ...before,
+    value,
+    readings: before.readings + 1,
+    from: before.readings === 2 ? { value: before.value, at: before.lastAt } : before.from,
+    lastAt: at
+  }
+}
 
 // A bar of another length, or one that went back, is the node's next bar.
 const read = (turn: Turn, id: string, { max, value }: Bar, at: number): Turn => {

@@ -267,6 +267,21 @@ layer(Folder, { buildPerTest: true })("the nodes in the record of a run", (it) =
       [["3", 0, 5_130]]
     ],
     [
+      "are timed by the first word of each step, when ComfyUI tells of some twice or of two at once",
+      [
+        [0, executing("3")],
+        ["4 seconds", progress("3", 1, 4)],
+        ["10 millis", progress("3", 1, 4)],
+        ["1 second", progress("3", 2, 4)],
+        ["1 second", progress("3", 3, 4)],
+        [0, progress("3", 4, 4)],
+        ["10 millis", progress("3", 4, 4)],
+        ["1 second", succeeded]
+      ],
+      { "3": { ms: 7_020, turns: 1, steps: 4, firstStepMs: 4_000, timedSteps: 2, timedMs: 1_000 } },
+      [["3", 0, 7_020]]
+    ],
+    [
       "ran several times in a loop, beside the node that starts it",
       [
         [0, reported({ "8": "running", [turn(1)]: ["running", "3"] })],

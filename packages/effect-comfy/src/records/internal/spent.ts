@@ -107,14 +107,17 @@ const partsOf = (
     (group) => {
       const until = nextStep(group[0])
       const from = Math.max(...Array.map(group, ({ at, dynamic, ms: took }) => (dynamic === true ? at + took : -1)))
-      const seen = within(Math.min(...Array.map(group, ({ at }) => at)), until, (what) => what === "casts")
+      const began = Math.min(...Array.map(group, ({ at }) => at))
+      const seen = within(began, until, (what) => what === "casts")
       return {
         seen,
         // The GPU computes the step while its last weights come, so less than was seen of them can be loading.
+        // Those of another model came before.
         early:
           each === undefined || from < 0 || until === Infinity
             ? seen
-            : Math.max(0, until - from - each - within(from, until, (what) => what !== "casts" && what !== "other"))
+            : within(began, from, (what) => what === "casts") +
+              Math.max(0, until - from - each - within(from, until, (what) => what !== "casts" && what !== "other"))
       }
     }
   )

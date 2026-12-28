@@ -247,7 +247,8 @@ const explain = Effect.fnUntraced(function* (id: RunRecord.RunId, workflow: ApiW
 **Which workflow was sent.** Never send the one in the record: ComfyUI would take the marks of its hidden texts for the
 prompt. Keep what you send under the prompt id that the run's `Queued` event tells. The record has the same one as
 `promptId`. Or ask ComfyUI, which keeps it as it was queued until its history is cleared or it is restarted:
-`comfy("GetJob", { promptId })` gives it as `workflow.prompt`. A run that ComfyUI never queued has no such id, and your
+`comfy("GetJob", { promptId })` gives it as `workflow.prompt` once the run has ended, to decode with
+`ApiWorkflow.ApiWorkflow`. A run that ComfyUI never queued has no such id, and your
 program still has its workflow when it fails. Don't put your texts back in place of the marks: a mark doesn't tell a
 text from a list or an object, and what the record leaves out, such as titles, stays away.
 
