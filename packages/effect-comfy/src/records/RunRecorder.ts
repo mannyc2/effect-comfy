@@ -41,10 +41,12 @@ import { RunRecords } from "./RunRecords.ts"
  *   is only some of them. The run tells them itself once ComfyUI has queued it. One
  *   that never gets that far would look as if it was for all of them, and safe to
  *   send again while another makes the same.
- * - `promptId`: the prompt's id, when you chose it for the `Run`, or watch it
- *   with `WatchPrompt`. ComfyUI may have the prompt from before then, which
- *   nobody can tell without the id when a run never gets an answer: it would
- *   look as if it was never queued, and safe to send again.
+ * - `promptId`: the prompt's id, when you watch it with `WatchPrompt`, or chose it
+ *   for the `Run` and may have sent it before. ComfyUI can have the prompt from then,
+ *   which nobody can tell without the id when a run never gets an answer: it would
+ *   look as if it was never queued, and safe to send again. Leave out one that is
+ *   new, such as from `randomPromptId`. The record has it anyway once ComfyUI has
+ *   the prompt, and `RunHistory` doesn't suspect an earlier try.
  * - `source`: where the workflow came from. Give a template of the gallery its
  *   name alone only when ComfyUI ships it, since that name is shown.
  * - `url`, `backend`: the address of the ComfyUI, or of the host, and the

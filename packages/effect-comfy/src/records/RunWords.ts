@@ -242,19 +242,21 @@ const turned = (difference: Difference): Difference =>
     Nodes: (each): Difference => ({ ...each, own: each.other, other: each.own })
   })
 
-// The LoRA that an input has, as if a node had been put there for it.
-const lorasIn = ({ node: id }: NodeRef, input: string, of: Json | undefined): ReadonlyArray<NodeWithHelpers> => {
-  const file = isLoraRow(of) ? (of.on ? of.lora : null) : Predicate.isString(of) && isLora(input, of) ? of : null
-  return file === null ? [] : [{ node: id, classType: "LoraLoader", model: file, helpers: [] }]
-}
+// The file of the LoRA that an input has.
+const loraIn = (input: string, of: Json | undefined): string | null =>
+  isLoraRow(of) ? (of.on ? of.lora : null) : Predicate.isString(of) && isLora(input, of) ? of : null
 
-// A LoRA that only one of the runs has is spoken of in one way, also when a node that both have loads it.
+// A LoRA that only one of the runs has is spoken of as if a node had been put there for it, also when both have the node.
 const told = (difference: Difference): Difference => {
   if (Predicate.isTagged(difference, "Nodes")) {
     return difference
   }
   const [{ input, other: theirs, own: mine }] = difference.inputs
-  const [has, lacks] = [lorasIn(difference.nodes[0], input, mine), lorasIn(difference.nodes[0], input, theirs)]
+  const nodesFor = (of: Json | undefined): ReadonlyArray<NodeWithHelpers> => {
+    const model = loraIn(input, of)
+    return model === null ? [] : [{ node: difference.nodes[0].node, classType: "LoraLoader", model, helpers: [] }]
+  }
+  const [has, lacks] = [nodesFor(mine), nodesFor(theirs)]
   return has.length === lacks.length ? difference : { _tag: "Nodes", own: has, other: lacks, readers: [] }
 }
 
@@ -303,7 +305,8 @@ const inputPhrase = (each: InputDifference, classType: string): string => {
     : // These say by themselves what they are.
       isHidden(of) || input === "sampler_name"
       ? shown
-      : `${name} ${shown}`
+      : // As a node of its own is spoken of: `the LoRA ink`.
+        `${loraIn(input, of) === null ? "" : "the "}${name} ${shown}`
 }
 
 const listed = (parts: ReadonlyArray<string>, and = " and "): string =>
@@ -618,7 +621,10 @@ const reasonOf = ({ what: went, why: because }: Omit<Trouble, "fixes" | "run">):
               Array.map(differences, (each) => turned(each)),
               (each) => instead(each)
             )}, which may be the reason`,
-    Unknown: () => "the other runs don't show why"
+    Unknown: ({ isGpuUnknown = false }) =>
+      isGpuUnknown
+        ? "its record doesn't say which GPU it ran on, so it can't be compared with other runs"
+        : "the other runs don't show why"
   })
 
 type Problem = Extract<What, { readonly _tag: "Refused" }>["problems"][number]
@@ -765,7 +771,7 @@ export const why = (trouble: Omit<Trouble, "run">): string => {
       Lost: (each) => [
         each.error === "PromptNotFound"
           ? "ComfyUI no longer knows it, so it may have finished, or ComfyUI was restarted"
-          : `${answerOf(each)}, so it may have finished, or may still be running`
+          : `${answerOf(each)}, so the run may have finished, or may still be going on`
       ],
       NotQueued: (each) => [
         answerOf(each),

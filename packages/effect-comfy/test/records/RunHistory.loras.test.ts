@@ -186,7 +186,7 @@ layer(Layer.empty)("a LoRA list that was loaded again", (it) => {
       const two = troubleOf(run(20, own), [run(10, listed({ lora_2: mist }))], true)
       assert.strictEqual(
         RunWords.why(two),
-        "ComfyUI reported no error. The most similar run that worked was made with LoRA mist at 1 instead of glow at 1 and without the LoRA ink, which may be the reason."
+        "ComfyUI reported no error. The most similar run that worked was made with the LoRA mist at 1 instead of glow at 1 and without the LoRA ink, which may be the reason."
       )
     })
   )

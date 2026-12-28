@@ -23,7 +23,7 @@ import { isLink } from "../internal/apiGraph.ts"
 import { twinsOf, unusualOf } from "./internal/apart.ts"
 import { type Facts, isCounted, readAll, type Runs } from "./internal/facts.ts"
 import { slownessOf } from "./internal/slowness.ts"
-import { troubleOf } from "./internal/troubles.ts"
+import { lacksClass, troubleOf } from "./internal/troubles.ts"
 import { textOf } from "./internal/values.ts"
 import { Problem, RunId, type RunRecord } from "./RunRecord.ts"
 
@@ -202,7 +202,9 @@ export type What = typeof What.Type
  *   settings, up to the node that failed.
  * - `Surroundings`: for something around the run: the `disk` is full, something on
  *   the `network` did not answer, or ComfyUI has no `access` to a file.
- * - `Unknown`: no run that worked says anything about it.
+ * - `Unknown`: no run that worked says anything about it. With `isGpuUnknown` none can:
+ *   the record doesn't say which GPU it ran on, so nobody knows which runs to compare it
+ *   with. `RunRecorder.record` finds that out when it is given `comfy`.
  *
  * @since 0.0.13
  * @category models
@@ -212,7 +214,7 @@ export const Why = Schema.TaggedUnion({
   Unclear: { like: RunId, differences: Schema.NonEmptyArray(Difference) },
   NotSettings: { like: RunId, isSameSeed: Schema.Boolean, differences: Schema.Array(Difference) },
   Surroundings: { what: Schema.Literals(["disk", "network", "access"]) },
-  Unknown: {}
+  Unknown: { isGpuUnknown: Schema.optional(Schema.Boolean) }
 })
 
 /**
@@ -448,8 +450,9 @@ const factsOf = ({ runs }: RunHistory, id: RunId): Option.Option<Facts> => Optio
 
 /**
  * What went wrong with a run. None when nothing did: it succeeded, someone stopped
- * it, its record has no end yet, or `history` does not have it. Also none when it lost
- * contact but a later run saw how it ended: ask about that run.
+ * it, or `history` does not have it. Also none when its record has no end, since it still
+ * goes on or its program was killed: `RunRecord.statusOf` tells which. And none when it
+ * lost contact but a later run saw how it ended: ask about that run.
  *
  * **Example** (Why a picture came out black, and what to change)
  *
@@ -505,6 +508,10 @@ const withoutIds = (differences: ReadonlyArray<Difference>): unknown =>
 // What it says of two runs is the same when only the text of a prompt differs in it.
 const saying = (value: unknown): string => String.replaceAll(textOf(value), /~[0-9a-f]{12}/g, "~")
 
+// That ComfyUI lacks a node says all, also when a run did without that node.
+const isLackingNodes = (what: What): boolean =>
+  What.guards.Refused(what) && Array.every(what.problems, ({ code }) => Array.contains(lacksClass, code))
+
 // What the troubles of one kind have in common. How much memory was asked for is not.
 const kindOf = ({ fixes, open, what, why }: Trouble): string =>
   saying([
@@ -529,10 +536,11 @@ const kindOf = ({ fixes, open, what, why }: Trouble): string =>
     }),
     Why.match(why, {
       NotSettings: ({ _tag }) => _tag,
-      Setting: ({ _tag, differences }) => [_tag, withoutIds(differences)],
+      Setting: ({ _tag, differences }) =>
+        isLackingNodes(what) ? { _tag: "Unknown" } : [_tag, withoutIds(differences)],
       Surroundings: (each) => each,
       Unclear: ({ _tag, differences }) => [_tag, withoutIds(differences)],
-      Unknown: ({ _tag }) => _tag
+      Unknown: (each) => each
     }),
     Array.map(fixes, (fix) =>
       Fix.match(fix, {
@@ -547,6 +555,9 @@ const kindOf = ({ fixes, open, what, why }: Trouble): string =>
  * All that went wrong, the newest first. Runs that failed for the same reason, and
  * that the same would help, are together. Several runs of one prompt count once.
  *
+ * Whether a fix is `done`, and which run is `open`, is said of each one: what helped the
+ * first was not made for the others yet.
+ *
  * **Example** (Saying what went wrong)
  *
  * ```ts import.meta.vitest
@@ -555,10 +566,10 @@ const kindOf = ({ fixes, open, what, why }: Trouble): string =>
  *
  * // Such as "3 runs ran out of memory. It happened in the upscaler. A run without the upscaler worked."
  * const report = (history: RunHistory.RunHistory) =>
- *   Array.map(
- *     RunHistory.troubles(history),
- *     (same) => `${same.length} runs ${RunWords.what(same[0])}. ${RunWords.why(same[0])}`
- *   )
+ *   Array.map(RunHistory.troubles(history), (same) => {
+ *     const which = same.length === 1 ? "A run" : `${same.length} runs`
+ *     return `${which} ${RunWords.what(same[0])}. ${RunWords.why(same[0])}`
+ *   })
  *
  * report(RunHistory.make([])) // => []
  * ```
@@ -639,8 +650,8 @@ export const twins = (history: RunHistory, id: RunId): ReadonlyArray<Twin> =>
  *
  * Usual is the middle one of the runs that used the same models and ran the longest of
  * its samplers too, or of its nodes when it has no sampler. There have to be three of
- * them at least. If three of those had the same work, it is the middle one of them. What
- * a run waited in ComfyUI's queue does not count.
+ * them at least, or nobody can tell, which gives none too. If three of those had the same
+ * work, it is the middle one of them. What a run waited in ComfyUI's queue does not count.
  *
  * **Example** (A run that had to load its model first)
  *

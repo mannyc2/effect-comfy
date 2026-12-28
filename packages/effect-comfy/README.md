@@ -210,10 +210,10 @@ const whatWentWrong = Effect.gen(function* () {
   // A record that this version can't read is a failure in the list.
   const history = RunHistory.make(Array.getSuccesses(Array.map(recent, ({ record }) => record)))
   // "2 runs ran out of memory. It happened in the sampler. 1536 × 1024 is most likely too large: 1152 × 768 worked."
-  return Array.map(
-    RunHistory.troubles(history),
-    (same) => `${same.length} runs ${RunWords.what(same[0])}. ${RunWords.why(same[0])}`
-  )
+  return Array.map(RunHistory.troubles(history), (same) => {
+    const which = same.length === 1 ? "A run" : `${same.length} runs`
+    return `${which} ${RunWords.what(same[0])}. ${RunWords.why(same[0])}`
+  })
 }).pipe(Effect.provide(RunRecords.layer))
 ```
 

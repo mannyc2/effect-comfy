@@ -172,6 +172,7 @@ const isOne = ({ difference }: Found, failed: string | undefined): boolean => {
 }
 
 const whyOf = (
+  { machine }: Facts,
   evidence: ReadonlyArray<Evidence>,
   isDoubtful: (first: Evidence) => boolean,
   sayOf: (found: Found) => Say,
@@ -179,7 +180,7 @@ const whyOf = (
 ): Why => {
   const [first] = evidence
   if (first === undefined) {
-    return { _tag: "Unknown" }
+    return machine === undefined ? { _tag: "Unknown", isGpuUnknown: true } : { _tag: "Unknown" }
   }
   const { facts, found, suspects } = first
   const [suspect, ...others] = suspects
@@ -511,6 +512,7 @@ const black = (runs: Runs, own: Facts): Read => {
   // When only one run worked, and with another seed, it can just as well have been the seed.
   const isAlone = (first: Evidence): boolean => evidence.length === 1 && !first.isSameSeed
   const why = whyOf(
+    own,
     evidence,
     (first) => isAlone(first) || isInVain(first),
     (each) => canBlacken(each),
@@ -555,7 +557,7 @@ const failed = (runs: Runs, own: Facts, outcome: Ended<"Failed">): Read => {
     { namesOf: asked.namesOf },
     ({ run }) => Outcome.guards.Failed(run.outcome) && run.outcome.exceptionType === exceptionType
   )
-  const why = Option.getOrElse(surroundingsOf(outcome), () => whyOf(evidence, isInVain, (each) => sayOf(each), at))
+  const why = Option.getOrElse(surroundingsOf(outcome), () => whyOf(own, evidence, isInVain, (each) => sayOf(each), at))
   const leftOut = outOfMemory && at !== undefined ? Option.toArray(without(runs, own, at)) : []
   const isLeftOut = ({ patch }: Idea): boolean => Array.some(leftOut, (each) => textOf(each.patch) === textOf(patch))
   const isAgain = isNotSettings(why) || Predicate.isTagged(why, "Surroundings")
@@ -573,7 +575,7 @@ const failed = (runs: Runs, own: Facts, outcome: Ended<"Failed">): Read => {
 }
 
 // ComfyUI looks at the class of every node before anything else, also of one that nothing reads from.
-const lacksClass: ReadonlyArray<string> = ["UnknownNodeClass", "missing_node_type"]
+export const lacksClass: ReadonlyArray<string> = ["UnknownNodeClass", "missing_node_type"]
 
 // What is wrong with a node that only holds a value is wrong with the inputs that it feeds.
 const spread = (own: Facts, problem: Problem): ReadonlyArray<Problem> => {
