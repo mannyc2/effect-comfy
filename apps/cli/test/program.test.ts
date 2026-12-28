@@ -89,12 +89,14 @@ layer(Env)("comfy", (it) => {
   it.effect.each<readonly [what: string, args: string, says: RegExp, env?: Readonly<Record<string, string>>]>([
     ["an address that is none", "get-queue", /Expected a valid URL string/, { COMFYUI_URL: "127.0.0.1:8188" }],
     ["the same for an MCP server", "mcp", /Expected a valid URL string/, { COMFYUI_URL: "127.0.0.1:8188" }],
-    ["a workflow file that is missing", "run missing.json", /missing\.json/]
+    ["a workflow file that is missing", "run missing.json", /missing\.json/],
+    ["a disk that is full", "convert ok.json > /dev/full", /ENOSPC/],
+    ["the same for a longer text", "to-ts ok.json --object-info nodes.json > /dev/full", /ENOSPC/]
   ])("says what is wrong on stderr alone, and once: %s", ([, args, says, env = {}]) =>
     Effect.gen(function* () {
       const { exitCode, stderr, stdout } = yield* ran({
         script: `$comfy ${args}`,
-        files: { "ok.json": Samples.txt2img },
+        files: { "ok.json": Samples.txt2img, "nodes.json": Samples.objectInfo },
         env
       })
       assert.strictEqual(stdout, "")

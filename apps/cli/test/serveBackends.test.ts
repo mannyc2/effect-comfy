@@ -531,7 +531,23 @@ layer(layerWith({}), { buildPerTest: true })("comfy backends", (it) => {
       assert.instanceOf(error, RpcCli.ProcedureFailed)
       const text = Array.join(err, "\n")
       assert.include(text, '"_tag": "RpcClientError"')
+      assert.include(text, "No answer from the comfy serve host at ws://127.0.0.1:1/rpc. COMFY_HOST_URL names the host")
       assert.notInclude(text, "ComfyUnreachable")
+    })
+  )
+
+  it.effect.each<readonly [command: ReadonlyArray<string>]>([
+    [["list-backends"]],
+    [["drain-backend", "--backend-id", "gpu-1", "--yes"]]
+  ])("%j says which host refused the token, and where the token comes from", ([command]) =>
+    Effect.gen(function* () {
+      const { flags } = yield* twoComfyUIs
+      const { caller, url } = yield* serve(flags)
+      const { err, error } = yield* refused(["backends", ...command], { ...caller, COMFY_HOST_TOKEN: "wrong" })
+      assert.instanceOf(error, RpcCli.ProcedureFailed)
+      const text = Array.join(err, "\n")
+      assert.include(text, `The token was refused by the comfy serve host at ${url}. COMFY_HOST_TOKEN holds the token`)
+      assert.notInclude(text, "No answer")
     })
   )
 })

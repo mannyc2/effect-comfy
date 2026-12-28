@@ -54,6 +54,13 @@ const reasonOf = (error: { readonly message: string }): string =>
     { onNone: () => error.message, onSome: ([, says]) => says }
   )
 
+/** Says in one line which file could not be read or written, for a command that has no words of its own for it. */
+export const unusableFile = (error: PlatformError.PlatformError): Unusable =>
+  new Unusable({
+    given: `${(Predicate.isTagged(error.reason, "BadArgument") ? undefined : error.reason.pathOrDescriptor) ?? error.reason.module}`,
+    reason: reasonOf(error)
+  })
+
 /** Says what a failure is about: the file, or whatever else was given. */
 export const about =
   (given: string) =>

@@ -113,7 +113,7 @@ import {
   Layer,
   Option,
   type Path,
-  type PlatformError,
+  PlatformError,
   Schema,
   SchemaGetter,
   SchemaIssue,
@@ -147,7 +147,7 @@ import type { NotDrawn } from "./internal/drawImage.ts"
 import type { InvalidHostConfig } from "./internal/hostConfig.ts"
 import type { UnsafeOutputPath } from "./internal/outputs.ts"
 import { sayUnanswered } from "./internal/unanswered.ts"
-import type { Unusable } from "./internal/unusable.ts"
+import { type Unusable, unusableFile } from "./internal/unusable.ts"
 
 type Tag = RpcGroup.Rpcs<typeof ComfyRpcs.ComfyRpcs>["_tag"]
 
@@ -385,7 +385,6 @@ export type Failure<E> =
   | MissingHostUrl
   | UnsafeOutputPath
   | Cause.IllegalArgumentError
-  | PlatformError.PlatformError
   | Schema.SchemaError
   | RpcCli.DefinitionError
   | RpcCli.InvalidInput
@@ -507,6 +506,7 @@ export const run = <E, EC, RC, EN, RN>(options: Options<E, EC, RC, EN, RN>) => {
     Command.Environment | HttpClient.HttpClient | Socket.WebSocketConstructor | RC | RN
   > =>
     Command.runWith(comfy, { version: options.version })(args).pipe(
-      Effect.tapError((error) => (isProcedureFailed(error) ? sayUnanswered(error.cause) : Effect.void))
+      Effect.mapError((error) => (PlatformError.isPlatformError(error) ? unusableFile(error) : error)),
+      Effect.tapError((error) => sayUnanswered(isProcedureFailed(error) ? error.cause : error))
     )
 }

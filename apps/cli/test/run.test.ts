@@ -7,6 +7,7 @@ import { ComfyError, ComfySchema } from "effect-comfy"
 import { RpcCli } from "effect-comfy/cli"
 import { FakeComfy, Samples } from "effect-comfy/testing"
 import { Template } from "effect-comfy/workflow"
+import { Unusable } from "../src/internal/unusable.ts"
 import { comfy, folderOf, layerWith, nowhere, parsed, printed, queued, refused, until } from "./comfy.ts"
 
 const eventsIn = (lines: ReadonlyArray<string>) => Effect.forEach(lines, (line) => parsed(ComfySchema.RunEvent)([line]))
@@ -48,6 +49,18 @@ layer(layerWith({}), { buildPerTest: true })("comfy run", (it) => {
       assert.strictEqual(error.tag, "Run")
       assert.strictEqual((yield* parsed(ComfyError.RunFailed)(err)).exceptionType, "torch.OutOfMemoryError")
       assert.deepStrictEqual(yield* fs.readDirectory(at("images")), [])
+    })
+  )
+
+  it.effect("says in a line that it may not make the folder for its images, before it runs anything", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const at = yield* folderOf({ "fox.json": Samples.txt2img })
+      yield* fs.makeDirectory(at("locked"), { mode: 0o555 })
+      const { error } = yield* refused(["run", at("fox.json"), "--out", at("locked/today")])
+      assert.instanceOf(error, Unusable)
+      assert.strictEqual(error.message, `${at("locked/today")}: Permission denied`)
+      assert.deepStrictEqual(yield* queued, [])
     })
   )
 
