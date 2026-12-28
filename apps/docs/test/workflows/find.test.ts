@@ -1,9 +1,11 @@
 import { assert, layer } from "@effect/vitest"
 import { Array, Context, Effect, Layer } from "effect"
+import { KeyValueStore } from "effect/persistence"
 import { AtomRegistry } from "effect/reactivity"
 import { Component, Router } from "effect/ui"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
+import { AskForYours, ChooseGpu, ChooseYours } from "../../src/app/Machine.ts"
 import type { Recipe } from "../../src/data/Collection.ts"
 import { DocsRoute } from "../../src/routes.ts"
 import { matches } from "../../src/workflows/Canvas.ts"
@@ -31,6 +33,10 @@ const recipes = [
   recipe("Same edges", "follow", ["ControlNet", "edge detection"]),
   recipe("Same depth", "follow", ["ControlNet"])
 ]
+const machine = Layer.mergeAll(ChooseGpu.layer, ChooseYours.layer, AskForYours.layer).pipe(
+  Layer.provide(KeyValueStore.layerMemory),
+  Layer.provideMerge(AtomRegistry.layer)
+)
 const found = (text: string) =>
   Array.map(
     Array.filter(recipes, (each) => matches(each, text)),
@@ -49,7 +55,7 @@ layer(TestHost.layer(), { buildPerTest: true })("a search among the workflows", 
     Effect.gen(function* () {
       const router = yield* Layer.build(Router.memory({ routes: DocsRoute, url: "/workflows?find=sketch" }))
       const play = yield* HtmlPlay.make(
-        Surface.pipe(Component.provide(Layer.merge(Layer.succeedContext(router), AtomRegistry.layer))),
+        Surface.pipe(Component.provide(Layer.merge(Layer.succeedContext(router), machine))),
         { route: DocsRoute.cases.Workflows.make({ search: { find: "sketch" } }), recipes, own: [] }
       )
       yield* play
