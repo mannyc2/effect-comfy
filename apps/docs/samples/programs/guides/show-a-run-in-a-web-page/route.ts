@@ -4,6 +4,7 @@ import { Effect, Stream } from "effect"
 import { HttpServerResponse } from "effect/http"
 import {
   ComfyClient,
+  ComfyError,
   ComfySchema,
   PromptState,
   RunSse
@@ -12,6 +13,11 @@ import { runtime } from "./comfy.ts"
 
 const source = ComfySchema.TemplateSource.cases.Saved.make({
   path: ComfySchema.WorkflowPath.make("postcards/autumn.json")
+})
+
+/** What the page hears of any error. The real one can list all your models. */
+const hidden = new ComfyError.ComfyRequestError({
+  reason: new ComfyError.ComfyUnreachable({})
 })
 
 /** Makes a picture, and tells how far it is. */
@@ -27,7 +33,8 @@ export const POST = (request: Request) =>
         withWorkflow: true
       })
       const states = PromptState.fold(run).pipe(
-        Stream.tapError((error) => Effect.logError(error.message))
+        Stream.tapError((error) => Effect.logError(error.message)),
+        Stream.mapError(() => hidden)
       )
       const response = yield* RunSse.fromStates(states)
       return HttpServerResponse.toWeb(response, {

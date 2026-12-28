@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Effect } from "effect"
+import { Array, Effect, String } from "effect"
 import { guideText, siteText } from "../../scripts/guides/markdown.ts"
 import { readGuide, withTroubles } from "../../scripts/guides/words.ts"
 import { Exhibit, type Guide, Turn } from "../../src/guides/Guide.ts"
@@ -28,7 +28,8 @@ const made = Effect.gen(function* () {
   const exhibit = Exhibit.cases.Terminal.make({
     turns: [
       Turn.cases.Asked.make({ line: [{ text: "comfy " }, { text: "queue" }], output: [[{ text: "Nothing" }]] }),
-      Turn.cases.Opened.make({ file: "nodes.ts", lines: [[{ text: "const a = 1" }]] })
+      Turn.cases.Opened.make({ file: "nodes.ts", lines: [[{ text: "const a = 1" }]] }),
+      Turn.cases.Opened.make({ file: "index.html", lines: [[{ text: "<p>A page</p>" }]] })
     ]
   })
   const guide: Guide = {
@@ -68,6 +69,9 @@ const program = (name: string, files: Program["files"]): Exhibit =>
     lit: []
   })
 
+/** The program that calls the one of a step. It has the same name in each. */
+const caller = (text: string) => Beside.cases.Code.make({ name: "agent.ts", code: { source: text, lines: [] } })
+
 describe("a guide as Markdown", () => {
   it.effect("has its words, what its commands print, and links to other Markdown", () =>
     Effect.gen(function* () {
@@ -99,6 +103,12 @@ Nothing
 
 \`\`\`ts
 const a = 1
+\`\`\`
+
+\`index.html\`:
+
+\`\`\`html
+<p>A page</p>
 \`\`\`
 
 ## What can go wrong
@@ -181,6 +191,27 @@ run(b)
 \`sketch.png\` is [this picture](/data/files/sketch.png).
 `
       )
+    })
+  )
+
+  it.effect("has a file again once it has changed, since a reader goes on from the last one", () =>
+    Effect.gen(function* () {
+      const guide = yield* made
+      const step = { words: { blocks: [] }, meant: {} }
+      const text = guideText(
+        {
+          ...guide,
+          steps: [
+            { ...step, id: "a", title: "A", exhibit: program("a", [caller("ask(1)")]) },
+            { ...step, id: "b", title: "B", exhibit: program("b", [caller("ask(4)")]) },
+            { ...step, id: "c", title: "C", exhibit: program("c", [caller("ask(4)")]) },
+            { ...step, id: "d", title: "D", exhibit: program("d", [caller("ask(1)")]) }
+          ]
+        },
+        []
+      )
+      const found = Array.map(Array.fromIterable(String.matchAll(text, /ask\(\d\)|## [A-D]/g)), ([each]) => each)
+      assert.deepStrictEqual(found, ["## A", "ask(1)", "## B", "ask(4)", "## C", "## D", "ask(1)"])
     })
   )
 

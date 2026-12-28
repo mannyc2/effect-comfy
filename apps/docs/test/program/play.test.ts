@@ -11,7 +11,7 @@ import { DidNotLoad } from "../../src/app/chunk.ts"
 import { page } from "../../src/program/browser.ts"
 import { Contents, contentsAt } from "../../src/program/comfy.ts"
 import { lineMark } from "../../src/program/forPage.ts"
-import { Output, Seen } from "../../src/program/Output.ts"
+import { Ask, Output, Seen } from "../../src/program/Output.ts"
 import { createServer, NodeHttpServer, NodeServices, NodeSocket } from "../../src/program/platform.ts"
 import { Module, type Part, partOf, play, Site, type Start } from "../../src/program/play.ts"
 import { managed, serve } from "../../src/program/server.ts"
@@ -514,12 +514,15 @@ layer(layerSite)("play", (it) => {
         pause: 0,
         presses: [
           { button: "Paint", after: 0 },
-          { button: "Stop", after: 1500 }
+          { button: "Stop", after: 1500 },
+          // The page has no such button. This only keeps it open for as long as the run would take.
+          { button: "Nothing", after: 4000 }
         ]
       }
-      const outputs = yield* recorded(part(route), { caller: part(script()), visit })
+      const outputs = yield* recorded(part(route), { caller: part(script()), visit, hasTalk: true })
       assert.deepStrictEqual(Array.last(looksOf(outputs)), Option.some("[a storm] (Paint) Stop stopped -"))
       assert.isTrue(Array.some(outputs, (each) => Output.guards.Took(each)))
+      assert.isTrue(Array.some(outputs, (each) => Output.guards.Asked(each) && Ask.guards.Stop(each.ask)))
       assert.isFalse(Array.some(outputs, (each) => Output.guards.Worked(each) && each.node?.name === "SaveImage"))
     })
   )

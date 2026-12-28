@@ -14,7 +14,7 @@ The list should only shrink.
 - `apps/docs/samples/programs/guides/share-one-comfyui/host.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: NodeHttpServer.layer takes Node's createServer
 - `apps/docs/samples/programs/guides/share-one-comfyui/limited.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: NodeHttpServer.layer takes Node's createServer
 - `apps/docs/samples/programs/guides/show-a-run-in-a-web-page/page.ts`, `oxlint-disable no-underscore-dangle, effecttsgo/async-function, effecttsgo/global-fetch`: the script of a web page has no Effect
-- `apps/docs/samples/programs/guides/show-a-run-in-a-web-page/states.ts`, `oxlint-disable no-await-in-loop, effect/noThrowStatement, effect/noNewError, effecttsgo/async-function, effecttsgo/global-json, effecttsgo/prefer-effect-string`: the script of a web page has no Effect
+- `apps/docs/samples/programs/guides/show-a-run-in-a-web-page/states.ts`, `oxlint-disable no-await-in-loop, no-underscore-dangle, effect/noThrowStatement, effect/noNewError, effecttsgo/async-function, effecttsgo/global-json, effecttsgo/prefer-effect-string`: the script of a web page has no Effect
 - `apps/docs/samples/programs/guides/show-a-run-in-a-web-page/stop.ts`, `oxlint-disable no-underscore-dangle, effect/noModuleLevelMutableState, effect/noTryCatch, effecttsgo/async-function, effecttsgo/global-fetch`: the script of a web page has no Effect
 - `apps/docs/samples/programs/guides/show-a-run-in-a-web-page/wait.ts`, `oxlint-disable effecttsgo/async-function, effecttsgo/global-fetch`: the script of a web page has no Effect
 - `apps/docs/samples/programs/guides/test-without-a-gpu/again.test.ts`, `oxlint-disable effecttsgo/strict-effect-provide`: each test has a ComfyUI of its own
