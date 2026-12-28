@@ -23,6 +23,8 @@ import { fileRefOf, filesOf, isAskedFor } from "./uploads.ts"
 const isRejected = Schema.is(PromptValidationError)
 /** Whether a workflow could not be made into a prompt for the backend that was asked. */
 export const isUnreadable = Schema.is(Schema.Union([TemplateInvalid, ConversionFailed]))
+// A name that means nothing on one backend can mean an input of the node's version on the next.
+const isChoiceOrName = WorkflowProblem.isAnyOf(["UnknownChoice", "UnknownName", "AmbiguousName"])
 
 // The file that a value names which is none of an input's choices. Most such values are a model's or a sampler's name.
 const fileIn = (value: unknown): Option.Option<ImageRef> =>
@@ -58,7 +60,8 @@ export const lackedBy = (error: unknown): Option.Option<ReadonlyArray<ImageRef>>
     // With an unknown node class, ComfyUI can't say what else it lacks.
     const isClass = Array.some(problems, (problem) => WorkflowProblem.guards.UnknownNodeClass(problem))
     const choices = Array.filter(problems, (problem) => WorkflowProblem.guards.UnknownChoice(problem))
-    return choices.length === problems.length || isClass
+    const isChoice = Array.isReadonlyArrayNonEmpty(choices) && Array.every(problems, (each) => isChoiceOrName(each))
+    return isChoice || isClass
       ? Option.some(filesOf(Array.getSomes(Array.map(choices, ({ value }) => fileIn(value)))))
       : Option.none()
   }

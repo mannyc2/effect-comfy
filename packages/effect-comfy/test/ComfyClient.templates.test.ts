@@ -32,6 +32,16 @@ const galleryName = (name: string) => ComfySchema.GalleryName.make(name)
 
 const file = (filename: string) => ({ filename, bytes: new Uint8Array([1, 2, 3]) })
 
+// Saved on a server that had another model, in both formats.
+const elsewhere = { ...txt2img, "4": node("CheckpointLoaderSimple", { ckpt_name: "theirs.safetensors" }, "Model") }
+const elsewhereEditor = {
+  ...txt2imgEditor,
+  nodes: Array.map(txt2imgEditor.nodes, (each) =>
+    each.type === "CheckpointLoaderSimple" ? { ...each, widgets_values: ["theirs.safetensors"] } : each
+  )
+}
+const model = "sd_xl_base_1.0.safetensors"
+
 const addressesOf = ({ parameters }: Template.Description) => Array.map(parameters, ({ address }) => address)
 
 // What the prompt of txt2img answers to.
@@ -538,6 +548,12 @@ layer(Arranging, { buildPerTest: true })("RunTemplate", (test) => {
       undefined
     ],
     [
+      "a model in place of one the server lacks",
+      { source: inline(elsewhere), params: { "Model.ckpt_name": model } },
+      { "4": { ckpt_name: model } },
+      undefined
+    ],
+    [
       "a list in a link's place, with an upload too",
       {
         source: arranging,
@@ -611,6 +627,24 @@ layer(Arranging, { buildPerTest: true })("RunTemplate", (test) => {
       "an image the server lacks",
       { source: inline({ ...upscale, "1": load("bird.png") }) },
       ["UnknownChoice 1.image: bird.png, of cat.png, dog.png"]
+    ],
+    [
+      "a model the server lacks, in place of another",
+      { source: inline(elsewhere), params: { "4.ckpt_name": "mine.safetensors" } },
+      [`UnknownChoice 4.ckpt_name: mine.safetensors, of ${model}, v1-5-pruned-emaonly.safetensors`]
+    ],
+    [
+      "a model the server lacks, given nothing in its place",
+      { source: inline(elsewhere), params: { "4.ckpt_name": undefined } },
+      [`UnknownChoice 4.ckpt_name: theirs.safetensors, of ${model}, v1-5-pruned-emaonly.safetensors`]
+    ],
+    [
+      "a model by a name that no input has",
+      { source: inline(elsewhere), params: { "Model.ckpt": model } },
+      [
+        `UnknownChoice 4.ckpt_name: theirs.safetensors, of ${model}, v1-5-pruned-emaonly.safetensors`,
+        "UnknownName Model.ckpt, near Model.ckpt_name"
+      ]
     ]
   ])("refuses %s before it uploads or queues anything", ([, run, problems]) =>
     Effect.gen(function* () {
@@ -755,6 +789,11 @@ layer(Env, { buildPerTest: true })("The workflow a template's run gives ComfyUI 
         params: { "2:4.scale_by": 1.5 }
       },
       { "1": ["cat (1).png", "image"], "2": [1.5] }
+    ],
+    [
+      "a model in place of one the server lacks",
+      { source: inline(elsewhereEditor), params: { "4.ckpt_name": model } },
+      { "4": [model] }
     ]
   ])("holds %s", ([, run, values]) =>
     Effect.gen(function* () {

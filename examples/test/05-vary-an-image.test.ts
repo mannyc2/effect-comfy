@@ -42,6 +42,20 @@ layer(Env, { buildPerTest: true })("05-vary-an-image", (it) => {
     )
   )
 
+  it.effect("runs an image made with a model that this server lacks, with one that it has", () => {
+    const theirs = {
+      ...Samples.txt2img,
+      "4": { ...Samples.txt2img["4"]!, inputs: { ckpt_name: "theirs.safetensors" } }
+    }
+    const ours = { ckpt_name: "sd_xl_base_1.0.safetensors" }
+    return withPng(pngOf(theirs), (file) =>
+      Effect.gen(function* () {
+        yield* vary({ file, texts: { "4.ckpt_name": ours.ckpt_name } })
+        assert.deepStrictEqual(yield* lastQueuedInputs("4"), ours)
+      })
+    )
+  })
+
   it.effect("explains a PNG with no workflow in it", () =>
     withPng(Samples.png(), (file) =>
       Effect.gen(function* () {

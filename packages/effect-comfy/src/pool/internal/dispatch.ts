@@ -545,6 +545,7 @@ export const makeHandlers = (
             handle.procedures.DescribeTemplate({
               source: payload.source,
               settings: payload.settings,
+              replacing: Record.keys(payload.params ?? {}),
               uploading: Record.keys(payload.uploads ?? {}),
               outputs: payload.outputs
             })

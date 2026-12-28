@@ -106,8 +106,10 @@ export const runWorkflow = Effect.fnUntraced(function* (path: string, texts: Rea
   // Values typed as text are read by the type of the input each name means:
   // `KSampler.steps=30` becomes the number 30, `6.text=30` stays a string.
   // Values in code need no reading: pass `{ "KSampler.steps": 30 }`.
+  // `replacing` leaves unchecked what the workflow holds there, such as a model
+  // that this server lacks.
   const source = yield* saved(path)
-  const { parameters } = yield* comfy("DescribeTemplate", { source })
+  const { parameters } = yield* comfy("DescribeTemplate", { source, replacing: Record.keys(texts) })
   const params = Template.valuesFromText(parameters, texts)
 
   // `RunTemplate` checks every value against the server's node definitions

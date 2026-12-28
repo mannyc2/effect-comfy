@@ -34,6 +34,8 @@ So give nodes a title in the editor, by a double click on the one they have. Whe
 
 Each value is checked before ComfyUI gets any of it. A name that no input has, a model that isn't there, a number out of range: the run fails at once and says what to write.
 
+A workflow that someone sent you often names a model you don't have. The error says where, such as node 4's `ckpt_name`. Put the name of one you have in `params`, as `"4.ckpt_name"`, and it runs.
+
 ## Make another picture each time
 
 ::Program{file="save"}

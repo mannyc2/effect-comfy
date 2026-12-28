@@ -13,7 +13,7 @@
  * ComfyUI's save nodes write it into the files they make, which then open in the
  * editor as they were made.
  */
-import { Array, Context, Effect, Layer, Option, Record, Result, Schema, Stream } from "effect"
+import { Array, Context, Effect, Layer, Option, Predicate, Record, Result, Schema, Stream } from "effect"
 import type { Rpc } from "effect/rpc"
 import { ComfyConnection } from "../ComfyConnection.ts"
 import type * as ComfyRpcs from "../ComfyRpcs.ts"
@@ -47,7 +47,7 @@ export class Templates extends Context.Service<
     /**
      * A workflow in the editor's format is converted, and carries its own
      * settings, used when the call gives none. `options` say what a run will
-     * replace, such as the inputs it uploads files for.
+     * replace.
      */
     readonly load: (
       source: TemplateSource,
@@ -218,13 +218,14 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | Files | Node
       Stream.unwrap(
         Effect.gen(function* () {
           const uploads = payload.uploads ?? {}
-          const params = payload.params ?? {}
+          const params = Record.filter(payload.params ?? {}, (value) => Predicate.isNotUndefined(value))
           const fetched = yield* fetchSource(payload.source)
           const { applied, outputs, source, template } = yield* checked(
             Effect.gen(function* () {
-              // An input given a file need not hold one the server has: the
-              // workflow may come from a server that had another image.
+              // An input given a value or a file need not hold one the server
+              // has: the workflow may come from one that had another model.
               const { source: own, template: made } = yield* make(fetched, payload.settings, {
+                replacing: Record.keys(params),
                 uploading: Record.keys(uploads),
                 outputs: payload.outputs
               })

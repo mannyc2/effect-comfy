@@ -816,13 +816,66 @@ describe("a template's settings", () => {
       const photo = { input: "1.image", default: "fish.png" }
       const template = yield* make(elsewhere, params({ photo }), { uploading: ["photo"] })
       assert.strictEqual(inputsOf(template.workflow, "1")["image"], "fish.png")
-      // An input that takes no upload: `apply` reports the name.
+      // An input that takes no upload keeps its value.
       const method = { ...upscale, "2": scale({ image: ["1", 0], upscale_method: "sinc" }) }
       assert.deepStrictEqual(
         yield* problemsOf(make(method, undefined, { uploading: ["2.upscale_method", "nothing"] })),
-        ["UnknownChoice 2.upscale_method: sinc, of nearest-exact, bilinear, area"]
+        ["UnknownChoice 2.upscale_method: sinc, of nearest-exact, bilinear, area", "UnknownName nothing, near nothing"]
       )
+      assert.deepStrictEqual(yield* problemsOf(make(upscale, undefined, { uploading: ["nothing"] })), [])
     })
+  )
+
+  it.effect("leave a value a run replaces unchecked, by whatever name, and nothing else", () =>
+    Effect.gen(function* () {
+      const wrong = withInputs(txt2img, { "3": { steps: 0, sampler_name: "theirs" } })
+      const sampler = { input: "3.sampler_name", default: "also theirs" }
+      const replacing = (...names: ReadonlyArray<string>) =>
+        problemsOf(make(wrong, params({ sampler }), { replacing: names }))
+      assert.lengthOf(yield* replacing(), 3)
+      for (const name of ["3.sampler_name", "KSampler.sampler_name", "sampler"]) {
+        assert.deepStrictEqual(yield* replacing(name), ["BelowMin 3.steps: 0 < 1"])
+      }
+      assert.deepStrictEqual(yield* replacing("sampler", "3.steps"), [])
+    })
+  )
+
+  it.effect.each<
+    readonly [
+      how: string,
+      name: string,
+      workflow: Workflow,
+      settings: Template.Settings,
+      problems: ReadonlyArray<string>
+    ]
+  >([
+    ["not when that is all, as `apply` reports it", "prompt", txt2img, {}, []],
+    ["not while a class is unknown", "prompt", { ...txt2img, "10": node("Gone") }, {}, ["UnknownNodeClass 10: Gone"]],
+    [
+      "with what else is wrong",
+      "prompt",
+      withInputs(txt2img, { "3": { steps: 0 } }),
+      {},
+      ["BelowMin 3.steps: 0 < 1", "UnknownName prompt, near nothing"]
+    ],
+    [
+      "once, when the settings have it wrong",
+      "prompt",
+      txt2img,
+      params({ prompt: { input: "Positive.txt" } }),
+      ["UnknownName Positive.txt, near Positive.text"]
+    ],
+    [
+      "but none for an input of an option that the server lacks",
+      "1.mode.steps",
+      { "1": node("Pick", { mode: "newer", "mode.steps": 4 }) },
+      {},
+      ["UnknownOption 1.mode: newer, of fast, encode, plain"]
+    ]
+  ])("report a wrong name for a value to come %s", ([, name, workflow, settings, problems]) =>
+    Effect.map(problemsOf(make(workflow, settings, { replacing: [name] })), (found) =>
+      assert.deepStrictEqual(found, problems)
+    )
   )
 })
 

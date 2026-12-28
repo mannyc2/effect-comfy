@@ -33,6 +33,7 @@ import * as Validation from "../internal/validation.ts"
 import { describe as describeProblem, WorkflowProblem } from "./WorkflowProblem.ts"
 
 const { cases } = WorkflowProblem
+const isUnclearName = WorkflowProblem.isAnyOf(["UnknownName", "AmbiguousName"])
 
 // -----------------------------------------------------------------------------
 // Settings
@@ -630,8 +631,11 @@ const resolver =
       }
     })
 
-const takesUpload = (parameter: Parameter): boolean =>
+// The input that a file is given for, by `name`, when it takes one.
+const uploadable = (parameter: Parameter, name: string): Result.Result<Parameter, WorkflowProblem> =>
   NodeSpec.InputSpec.guards.Combo(parameter.spec) && parameter.spec.upload !== undefined
+    ? Result.succeed(parameter)
+    : Result.fail(cases.NotUploadable.make(at(parameter, name)))
 
 /** A value for a parameter, by the name it was given. */
 interface Given {
@@ -677,12 +681,15 @@ const withValues = (
 /**
  * How `make` reads a workflow for one run.
  *
- * - `uploading`: names of the inputs a file will be uploaded for, as
- *   `ApplyOptions.uploaded` names them. Their values in the workflow, and
- *   their declared defaults, are not checked against the server's choices:
- *   the upload replaces them, so a workflow saved on a server that had
- *   another image still runs. Names that mean no input taking uploads are
- *   left for `apply` to report.
+ * - `replacing` (since 0.0.14): names of the inputs a value will be given for,
+ *   as `apply` takes them. Their values in the workflow, and their declared
+ *   defaults, are not checked: the run replaces them, so a workflow saved on a
+ *   server that had another model still runs. Name no input that gets none: it
+ *   keeps what the workflow holds, unchecked. A name that means no input, or
+ *   several, is reported with what else is wrong once every class is known, and
+ *   is otherwise left for `apply` to report.
+ * - `uploading`: the same for the inputs a file will be uploaded for, as
+ *   `ApplyOptions.uploaded` names them.
  * - `outputs`: names of the output nodes the run will ask for, by id or
  *   title, as `outputNodes` reads them. Each name must match one output node
  *   (once every class is known), an empty list fails with `NoOutputNode`, and
@@ -693,6 +700,7 @@ const withValues = (
  * @category constructors
  */
 export interface MakeOptions {
+  readonly replacing?: ReadonlyArray<string> | undefined
   readonly uploading?: ReadonlyArray<string> | undefined
   readonly outputs?: ReadonlyArray<string> | undefined
 }
@@ -791,7 +799,8 @@ export const make: (
 ) => Effect.Effect<Template, TemplateInvalid> = Effect.fnUntraced(function* (workflow, specs, settings, options) {
   const { known, links, nodes, unknown } = read(workflow, specs)
   const outputs = outputNodesOf(known)
-  const ends = endsOf(outputs, options?.outputs, Array.isReadonlyArrayEmpty(unknown))
+  const allKnown = Array.isReadonlyArrayEmpty(unknown)
+  const ends = endsOf(outputs, options?.outputs, allKnown)
   const runs = readBy(links, ends.checked)
   const running = Array.filter(known, (node) => runs(node))
 
@@ -803,21 +812,22 @@ export const make: (
   }))
   const meant = resolver(nodes, names, found)
 
-  // The inputs uploads will set, by any name `apply` takes, a declared one too.
+  // The inputs a run gives a value or a file, by any name `apply` takes, a declared one too.
   const declarations = settings?.params ?? {}
-  const uploading = Array.flatMap(options?.uploading ?? [], (name) => {
-    const input = Option.match(Record.get(declarations, name), { onNone: () => name, onSome: (own) => own.input })
-    return Result.match(meant(input), {
-      onFailure: () => [],
-      onSuccess: (parameter) => (takesUpload(parameter) ? [parameter.address] : [])
-    })
-  })
-  // ComfyUI reads no value of a node that does not run, and an upload replaces
-  // its input's: the server need not have either.
+  const meantBy = (name: string) =>
+    meant(Option.match(Record.get(declarations, name), { onNone: () => name, onSome: ({ input }) => input }))
+  const [replaced, wrongNames] = Array.separate([
+    ...Array.map(options?.replacing ?? [], (name) => meantBy(name)),
+    ...Array.map(options?.uploading ?? [], (name) =>
+      Result.flatMap(meantBy(name), (parameter) => uploadable(parameter, name))
+    )
+  ])
+  const isReplaced = ({ input, nodeId }: ApiGraph.Input) =>
+    Array.some(replaced, (parameter) => parameter.nodeId === nodeId && parameter.input === input)
+  // ComfyUI reads no value of a node that does not run, nor one that the run
+  // replaces: the server need not have either.
   const check = (parameter: Parameter, name: string, value: unknown) =>
-    runs(parameter) && !Array.contains(uploading, parameter.address)
-      ? decodeValue(parameter, name, value)
-      : Result.succeed(value)
+    runs(parameter) && !isReplaced(parameter) ? decodeValue(parameter, name, value) : Result.succeed(value)
 
   // Each declared name must mean exactly one settable input and must not
   // already mean another one, and its default must pass the input's checks.
@@ -848,7 +858,7 @@ export const make: (
   const held = withValues(nodes, defaults)
   const classes = Record.fromIterableWith(known, ({ node, spec }) => [node.class_type, Validation.fromSpec(spec)])
   // As the preflight finds them, on the nodes that run, and the links to no output of their source on inputs that a
-  // class does not declare, for which ComfyUI gives it `None`. An upload replaces its input's value.
+  // class does not declare, for which ComfyUI gives it `None`.
   const wrong = Array.filter(
     Array.union(
       Validation.check(held, (classType) => Record.get(classes, classType), []),
@@ -857,7 +867,7 @@ export const make: (
     (problem) =>
       !isLeftToOthers(problem) &&
       Array.some(nodesOf(problem), (each) => runs(each)) &&
-      !("input" in problem && Array.contains(uploading, InputNames.addressOf(problem.nodeId, problem.input)))
+      !("input" in problem && isReplaced(problem))
   )
   const missing = Array.filter(
     Array.flatMap(known, (node) => missingInputsOf(node)),
@@ -873,7 +883,7 @@ export const make: (
     ...Array.flatMap(wrong, (problem) => nodesOf(problem))
   ])
   const missed = Array.isReadonlyArrayEmpty(complete) ? Array.filter(fixed, (each) => runs(each)) : []
-  yield* failIfAny([
+  const problems = [
     ...unknown,
     ...Array.flatMap(running, (each) =>
       Array.getSomes(Array.map(Record.keys(each.node.inputs), (input) => misnamed(each, input)))
@@ -884,7 +894,10 @@ export const make: (
     ...badDeclarations,
     // Two declared defaults for one input leave no way to tell which is meant.
     ...conflictsOf(defaults)
-  ])
+  ]
+  // A name that means no input, or several, may be why the value it was to replace is still there.
+  const unclear = allKnown ? Array.filter(wrongNames, (problem) => isUnclearName(problem)) : []
+  yield* failIfAny(Array.isReadonlyArrayNonEmpty(problems) ? Array.union(problems, unclear) : problems)
   // A list is needed when a run that sets all the others misses it.
   const isNeeded = (list: Parameter) =>
     Array.isReadonlyArrayNonEmpty(missedBy(links, ends.ids, { lists: [list], fixed }))
@@ -1026,10 +1039,9 @@ export const apply: (
     )
   )
   const files = Array.map(Record.toEntries(options?.uploaded ?? {}), ([name, file]) =>
-    Result.flatMap(meant(name), (parameter): Result.Result<Given, WorkflowProblem> =>
-      takesUpload(parameter)
-        ? Result.succeed({ name, parameter, value: file })
-        : Result.fail(cases.NotUploadable.make(at(parameter, name)))
+    Result.map(
+      Result.flatMap(meant(name), (parameter) => uploadable(parameter, name)),
+      (parameter): Given => ({ name, parameter, value: file })
     )
   )
   const [set, refused] = Array.separate([...given, ...files])
