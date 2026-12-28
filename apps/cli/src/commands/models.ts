@@ -32,7 +32,7 @@ import { ignore, isTracked } from "../internal/gitIgnore.ts"
 import { objectInfoFlag } from "../internal/objectInfo.ts"
 import { isDeclared, printDeclared } from "../internal/printError.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
-import type { Unusable } from "../internal/unusable.ts"
+import { about, type Unusable } from "../internal/unusable.ts"
 import { writeOut } from "../internal/writeOut.ts"
 
 /**
@@ -76,7 +76,7 @@ export const models = <E, R, EH = never, RH = never>(
               : Effect.provideServiceEffect(fromServer, RpcClient.CurrentHeaders, headers)
         })
         const { classTypes, source } = ModelCodegen.generate(NodeSpec.fromObjectInfo(objectInfo))
-        yield* fs.makeDirectory(path.dirname(input.out), { recursive: true })
+        yield* about(input.out)(fs.makeDirectory(path.dirname(input.out), { recursive: true }))
         if (yield* isTracked(input.out)) {
           yield* Console.error(
             `git tracks ${input.out}, so the next commit would hold the names of your models. ` +

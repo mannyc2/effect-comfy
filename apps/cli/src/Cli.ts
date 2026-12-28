@@ -507,6 +507,6 @@ export const run = <E, EC, RC, EN, RN>(options: Options<E, EC, RC, EN, RN>) => {
     Command.Environment | HttpClient.HttpClient | Socket.WebSocketConstructor | RC | RN
   > =>
     Command.runWith(comfy, { version: options.version })(args).pipe(
-      Effect.tapError((error) => (isProcedureFailed(error) ? sayUnanswered(error.cause) : Effect.void))
+      Effect.tapError((error) => sayUnanswered(isProcedureFailed(error) ? error.cause : error))
     )
 }

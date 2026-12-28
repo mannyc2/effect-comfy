@@ -1,9 +1,11 @@
 /**
- * What `comfy` says when nothing answers, beside the error: which address it
- * asked, and the variable that names it. The error itself names none, as a
- * host passes it on to its callers.
+ * What `comfy` says when nothing answers, or the host refuses the token, beside
+ * the error: which address it asked, and the variable that names it. The error
+ * itself names none, as a host passes it on to its callers.
  */
-import { Console, Effect, Option, Schema } from "effect"
+import { Console, Effect, Option, Predicate, Schema } from "effect"
+import { HttpClientError } from "effect/http"
+import { RpcClientError } from "effect/rpc"
 import { ComfyError } from "effect-comfy"
 import { hostUrl } from "./config.ts"
 import { comfyTarget } from "./local.ts"
@@ -26,18 +28,38 @@ const why = "Add --log-level debug to see why."
 
 const isRequestError = Schema.is(ComfyError.ComfyRequestError)
 const isUnreachable = Schema.is(ComfyError.ComfyUnreachable)
+const isClientError = Schema.is(RpcClientError.RpcClientError)
 
-/** Says on stderr, for a command that failed with `error`, where nothing answered, if that is why. */
+// What a command that asks the host itself, and no ComfyUI, fails with. A socket that did not open has the status
+// when the host refused it.
+const sayOfHost = ({ reason }: RpcClientError.RpcClientError) =>
+  Effect.flatMap(asked, ({ at }) =>
+    !Predicate.isTagged(reason, "SocketOpenError")
+      ? Effect.void
+      : !(reason.cause instanceof HttpClientError.StatusCodeError)
+        ? Console.error(`Could not connect to ${at}. COMFY_HOST_URL names the host.`)
+        : reason.cause.response.status === 401
+          ? Console.error(
+              `The token was refused by ${at}. COMFY_HOST_TOKEN holds the token, and COMFY_HOST_ADMIN_TOKEN the admin's.`
+            )
+          : Effect.void
+  )
+
+const sayOfComfyUI = Effect.flatMap(asked, ({ at, isHost }) =>
+  Console.error(
+    isHost
+      ? `No answer from ${at}, or from the ComfyUI behind it. COMFY_HOST_URL names the host. ${why}`
+      : `No answer from ${at}. Start it there, or set COMFYUI_URL to the address it runs at. ${why}`
+  )
+)
+
+/**
+ * Says on stderr, for a command that failed with `error`, where nothing
+ * answered, or of `comfy backends` who refused its token, if that is why.
+ */
 export const sayUnanswered = (error: unknown) =>
   isRequestError(error) && isUnreachable(error.reason)
-    ? asked.pipe(
-        Effect.flatMap(({ at, isHost }) =>
-          Console.error(
-            isHost
-              ? `No answer from ${at}, or from the ComfyUI behind it. COMFY_HOST_URL names the host. ${why}`
-              : `No answer from ${at}. Start it there, or set COMFYUI_URL to the address it runs at. ${why}`
-          )
-        ),
-        Effect.ignore
-      )
-    : Effect.void
+    ? Effect.ignore(sayOfComfyUI)
+    : isClientError(error)
+      ? Effect.ignore(sayOfHost(error))
+      : Effect.void

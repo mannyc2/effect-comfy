@@ -185,7 +185,7 @@ export const run: Subcommand<
     // Made before the prompt is queued, so that a directory that cannot be
     // made costs no run.
     if (Option.isSome(out)) {
-      yield* fs.makeDirectory(out.value, { recursive: true })
+      yield* about(out.value)(fs.makeDirectory(out.value, { recursive: true }))
     }
     // A plain run sends an API-format file as it is; anything else, and any
     // template flag, goes through the server's template check, which also
