@@ -37,13 +37,18 @@ const samples = [
       [0.48, 0.545],
       [0.6, 0.555],
       [0.67, 0.6],
-      [0.7, 0.7],
-      [0.665, 0.825],
-      [0.56, 0.91],
-      [0.44, 0.965],
-      [0.3, 0.985],
-      [0.17, 0.94],
-      [0, 0.935]
+      [0.698, 0.68],
+      [0.692, 0.76],
+      [0.65, 0.786],
+      [0.6, 0.846],
+      [0.54, 0.889],
+      [0.47, 0.925],
+      [0.4, 0.949],
+      [0.33, 0.954],
+      [0.25, 0.942],
+      [0.17, 0.915],
+      [0.09, 0.902],
+      [0, 0.899]
     )
   },
   {
@@ -53,16 +58,25 @@ const samples = [
     shows: "/files/samples/bottles-one.jpg",
     words: "Make the bottle red, dark blue and mustard yellow",
     marks: around(
-      [0.83, 0.62],
-      [0.93, 0.62],
+      [0.84, 0.61],
+      [0.918, 0.61],
+      [0.93, 0.63],
       [0.93, 0.7],
-      [0.975, 0.78],
-      [0.995, 0.9],
-      [0.995, 0.999],
-      [0.745, 0.999],
-      [0.745, 0.88],
-      [0.77, 0.77],
-      [0.825, 0.7]
+      [0.953, 0.73],
+      [0.97, 0.77],
+      [0.98, 0.82],
+      [0.985, 0.87],
+      [0.986, 0.92],
+      [0.985, 0.999],
+      [0.756, 0.999],
+      [0.755, 0.92],
+      [0.753, 0.87],
+      [0.756, 0.82],
+      [0.768, 0.77],
+      [0.788, 0.73],
+      [0.818, 0.703],
+      [0.824, 0.68],
+      [0.828, 0.63]
     )
   }
 ]
@@ -83,7 +97,14 @@ const app = Effect.gen(function* () {
   return BrowserHost.mount(
     Retouch,
     { pixels: PIXELS, pretend: setup.pretend, samples },
-    document.querySelector("#app")!
+    document.querySelector("#app")!,
+    {
+      fallback: (_, h) =>
+        h.p
+          .class("slab cannot")
+          .attr("role", "alert")
+          .children("This page broke, and what you hadn\u2019t saved is gone. Load the page again to start over.")
+    }
   ).pipe(
     Layer.provide(Layer.provideMerge(Commands.layer, Runner.layer(setup))),
     Layer.provide(Studio.layer),

@@ -41,6 +41,8 @@ describe("wishesIn", () => {
       ["Make the bottle red", "Make the bottle dark blue", "Make the bottle bottle green"]
     ],
     ["Make the red bottle dark blue, white", ["Make the red bottle dark blue", "Make the red bottle white"]],
+    ["Make the small bottle red, dark blue", ["Make the small bottle red", "Make the small bottle dark blue"]],
+    ["Make a bottle red, bottle green", ["Make a bottle red", "Make a bottle bottle green"]],
     ["Make it black and white", ["Make it black and white"]],
     ["Make the laces cream, and a little shorter", ["Make the laces cream, and a little shorter"]],
     ["Make it leather, black", ["Make it leather, black"]],

@@ -11,9 +11,10 @@ An app for one job: this photo is right, except for one thing.
 5. Keep it, change the next thing, or go back. Save the photo when you're done.
 
 The model never gets to touch the rest of the photo. It is sent a piece around the part, and only the part of
-what it gives back goes into the photo. The page then counts the pixels around the part that differ, and says
-where else the model changed something that was left out: put it in when it is a shadow or a reflection. After
-saving, the file is opened again and counted once more.
+what it gives back goes into the photo, with a soft edge along it. The page then counts the pixels around the part
+that differ, and says where else the model changed something that was left out: put it in when it is a shadow or a
+reflection. After saving, the file is opened again. The page says whether it is exactly what you saw, and how many
+of its pixels are still the first photo's own.
 
 A PNG holds exactly what the page shows, at the photo's own size, and see-through where the photo was. "Save as
 JPEG" rounds colours a little everywhere, as every JPEG does, and puts white behind a cut-out. Neither has what
@@ -42,8 +43,8 @@ Enter is enough for a first look. `--dev` builds the page anew each time it is o
 
 `edit.json` is any workflow that takes a photo and gives one back, saved or exported from ComfyUI. The app looks
 at the names, titles and types of its inputs for the photo, the marked part, the words, the seed, and how many
-pictures a run makes. When it picks the wrong one, name it: `--photo 12.image`, `--mask 14.image`,
-`--words 6.text`, `--seed 3.seed`. A workflow without an input for the marked part gets it in the photo's
+pictures a run makes. When it picks the wrong photo, part, words or seed, name it: `--photo 12.image`,
+`--mask 14.image`, `--words 6.text`, `--seed 3.seed`. A workflow without an input for the marked part gets it in the photo's
 transparency, which `LoadImage` gives as its mask.
 
 How the words should sound is up to the workflow's model. One that follows orders wants the thing named: "Make
@@ -56,7 +57,7 @@ the laces cream" changes them where "cream laces" may change nothing.
 | left, right               | the try before or after it                            |
 | Space, held               | shows your photo instead                              |
 | `X`, `K`                  | throws the open try out, or keeps it                  |
-| `0`                       | zooms out again                                       |
+| `0`                       | zooms out again, next to the tries                    |
 | arrows, Enter (the photo) | move a cross over the photo and mark what is under it |
 | Alt, held while marking   | takes away instead of adding                          |
 

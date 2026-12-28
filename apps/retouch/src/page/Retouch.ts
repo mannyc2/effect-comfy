@@ -72,12 +72,13 @@ export type Try = typeof Try.Type
 export const Tried = Schema.Struct({ marks: Schema.Array(Mark), way: Way, part: Part })
 
 /**
- * The photo after a change. Version 0 is the photo as it was given.
+ * The photo after a change, made to version `from`. Version 0 is the photo as it
+ * was given.
  *
  * @since 0.0.0
  * @category models
  */
-export const Version = Schema.Struct({ number: Schema.Finite, words: Schema.String })
+export const Version = Schema.Struct({ number: Schema.Finite, words: Schema.String, from: Schema.Finite })
 
 /**
  * Where the person wants to go, though something would be lost there: to the
@@ -328,11 +329,18 @@ const marksIn = (marks: Model["marks"], { height, width }: { readonly height: nu
     radius: radius * width
   }))
 
+// The changes that are in a version, the first one first.
+const lineOf = (versions: Model["versions"], version: number): Model["versions"] =>
+  Option.match(
+    Array.findFirst(versions, ({ number: which }) => which === version),
+    { onNone: () => [], onSome: (it) => [...lineOf(versions, it.from), it] }
+  )
+
 // What was changed so far, for the file's name: "laces cream" for "Make the laces cream".
 const changesOf = ({ version: shown, versions }: Model): string =>
   Array.join(
-    Array.map(Array.take(versions, shown), ({ words }) =>
-      String.replace(words, /^\s*(make|turn|paint|colou?r|put|give|change)\s+(it|the|this|my)?\b/iu, "")
+    Array.map(lineOf(versions, shown), ({ words }) =>
+      String.trim(String.replace(words, /^\s*(make|turn|paint|colou?r|put|give|change)\s+(it|the|this|my)?\b/iu, ""))
     ),
     " "
   )
@@ -487,7 +495,7 @@ const start = (h: H, model: Model, props: typeof Props.Type) =>
       .class("job")
       .children(
         h.h1("Which photo is right, except for one thing?"),
-        h.p("Point at it, and say what it should be. Everything else stays your photo, to the pixel."),
+        h.p("Point at it, and say what it should be. Everything else stays your photo."),
         props.pretend && h.p.class("faint").children(PRETEND)
       ),
     h.label.class("choose").children(
@@ -644,7 +652,7 @@ const said = (h: H, it: Try, part: Part) =>
             : elsewhere.length > 0
               ? `${plural(elsewhere.length, "change", "changes")} elsewhere left out`
               : around.reach > SOFT
-                ? `Up to ${around.reach} px past your mark`
+                ? "Only your mark and its edge changed"
                 : "Only what you marked changed"
       ),
     Failed: ({ trouble }) => h.span(trouble.what)
@@ -789,8 +797,12 @@ const broken = (h: H, choice: ReadonlyArray<Try>) =>
 const hintOf = (model: Model) =>
   slowOf(model) ??
   (Array.some(left(model), (it) => isReady(it))
-    ? "Hold a picture to see your photo there. Click it to see it large."
-    : "Four tries, so that you can choose.")
+    ? model.tried?.part.around === true
+      ? "Press a picture and look along the edge. A bit of the old background can stick to it."
+      : "Hold a picture to see your photo there. Press it to see it large."
+    : Array.some(model.tries, ({ label }) => String.isNonEmpty(label))
+      ? "One picture for each colour."
+      : "Four tries, so that you can choose.")
 
 // The words that were said, in the place the pictures leave free. They can be changed right there.
 const asking = (h: H, model: Model, part: Part) => {
@@ -832,7 +844,7 @@ const asking = (h: H, model: Model, part: Part) => {
           !part.around &&
           toggle(
             h,
-            "Keep its surface",
+            "Only its colour",
             Array.every(choice, ({ surface }) => surface === "photo"),
             Message.ChoseWay({ way: Array.every(choice, ({ surface }) => surface === "photo") ? "new" : "color" })
           ),
@@ -841,7 +853,7 @@ const asking = (h: H, model: Model, part: Part) => {
         Array.some(model.tries, ({ label }) => String.isNonEmpty(label)) &&
           Array.some(choice, (it) => isReady(it)) &&
           button(h, "Save each one", Message.ClickedSaveEach()),
-        Option.isSome(thrown) && button(h, `Bring back ${nameOf(thrown.value)}`, Message.TookBack()),
+        Option.isSome(thrown) && button(h, "Bring back the last one", Message.TookBack()),
         button(h, "Back to the photo", Message.ClickedBack())
       )
     )
@@ -923,7 +935,7 @@ const savedSays = ({ different, files, own, pixels, type }: typeof Saved.Type) =
       : ["Your browser is saving the file.", "it is"]
   if (different > 0) {
     return type === "image/jpeg"
-      ? `${handed} It looks as it does here, but a JPEG rounds colours a little everywhere, in your photo too. If nothing at all may change, save the PNG.`
+      ? `${handed} It looks as it does here, but a JPEG rounds colours a little everywhere, in your photo too. If nothing at all may change, use \u201cSave the photo\u201d.`
       : `${handed} But opened again, ${number(different)} of its ${number(pixels)} pixels differ from what you see here.`
   }
   return `${handed} Opened again, ${each} exactly what you saw here: ${number(own)} of the ${number(pixels)} pixels are your photo\u2019s own, and the rest is what you changed.`
@@ -957,7 +969,9 @@ const question = (h: H, model: Model, going: Going) => {
     .children(
       h.p(says),
       button(h, "Stay here", Message.ClickedStay()).class("main").onMount(FocusHere()),
+      // What is saved is what is shown, so an older version would leave the changes behind.
       hasChanges &&
+        model.version === model.versions.length &&
         !Going.guards.Version(going) &&
         button(h, "Save the photo", Message.ClickedSave({ type: "image/png" })),
       button(h, leave, Message.ClickedLeave())
@@ -1196,7 +1210,7 @@ export const Retouch = Html.component({ name: "Retouch", props: Props, model: Mo
       ),
     KeptTry: ($, { version: kept, words }) =>
       $.evolve({
-        versions: [...$.model.versions, { number: kept, words }],
+        versions: [...$.model.versions, { number: kept, words, from: $.model.version }],
         version: kept,
         keeping: null,
         unsaved: true,
@@ -1218,7 +1232,12 @@ export const Retouch = Html.component({ name: "Retouch", props: Props, model: Mo
       ),
     ClickedSave: ($, { type }) =>
       $.evolve({ going: null }).run(
-        SaveFile.make({ name: $.model.photo?.name ?? "photo", label: changesOf($.model), type })
+        SaveFile.make({
+          name: $.model.photo?.name ?? "photo",
+          label: changesOf($.model),
+          type,
+          version: $.model.version
+        })
       ),
     ClickedSaveEach: ($) =>
       $.run(
@@ -1227,10 +1246,12 @@ export const Retouch = Html.component({ name: "Retouch", props: Props, model: Mo
           tries: Array.map(
             Array.filter(left($.model), (it) => isReady(it)),
             (it) => ({ id: it.id, label: String.isNonEmpty(it.label) ? it.label : `${it.number}` })
-          )
+          ),
+          version: $.model.version
         })
       ),
-    SavedFile: ($, saved) => $.evolve({ saved, unsaved: false }),
+    // An older version was saved, or another try was kept since: the newest change is in no file yet.
+    SavedFile: ($, saved) => $.evolve({ saved, unsaved: $.model.unsaved && saved.version !== $.model.versions.length }),
     FailedWork: ($, { trouble }) => $.evolve({ trouble, finding: false, wanted: false, keeping: null })
   },
   view: (h, model) => {

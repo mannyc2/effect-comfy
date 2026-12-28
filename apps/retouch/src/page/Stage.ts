@@ -92,7 +92,7 @@ export type Scene = typeof Scene.Type
  * What the pointer did.
  *
  * - `Marked`: a tap, a rub or a loop, in the photo's pixels.
- * - `Moved`: the picture was moved or enlarged to another look.
+ * - `Moved`: the picture was moved or enlarged. No look is how it was at first.
  * - `Pressed`: a short press, on a canvas that doesn't mark.
  *
  * @since 0.0.0
@@ -105,7 +105,7 @@ export const StageEvent = UiSchema.TaggedEnum({
     points: Schema.Array(Schema.Tuple([Schema.Finite, Schema.Finite])),
     radius: Schema.Finite
   },
-  Moved: { look: Look },
+  Moved: { look: Schema.NullOr(Look) },
   Pressed: {}
 })
 
@@ -528,7 +528,7 @@ export const ShowScene = Mount.makeStream(
           const { x, y, zoom } = looking()
           if (look.x !== x || look.y !== y || look.zoom !== zoom) {
             sent = look
-            send(StageEvent.Moved({ look }))
+            send(StageEvent.Moved({ look: look.zoom === frame().first.zoom ? null : look }))
           }
         }
         // A line around something at the photo's edge may go past it. What lies wholly beside the photo marks nothing.

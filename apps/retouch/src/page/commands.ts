@@ -70,7 +70,8 @@ export const Saved = Schema.Struct({
   pixels: Schema.Finite,
   own: Schema.Finite,
   different: Schema.Finite,
-  most: Schema.Finite
+  most: Schema.Finite,
+  version: Schema.Finite
 })
 
 /**
@@ -102,7 +103,7 @@ export const Message = UiSchema.TaggedEnum({
   ProgressedTry: { id: Schema.String, progress: Progress },
   RelaidTry: { id: Schema.String, facts: Facts },
   ToldSlow: { slow: Schema.Array(Slow) },
-  Looked: { look: Look },
+  Looked: { look: Schema.NullOr(Look) },
   OpenedTry: { id: Schema.String },
   PressedNumber: { number: Schema.Finite },
   SteppedTry: { by: Schema.Finite },
@@ -318,11 +319,14 @@ export class Forget extends Command.Service<Forget>()("retouch/Forget", {
     Effect.gen(function* () {
       const studio = yield* Studio
       return Effect.fnUntraced(function* ({ ids }) {
-        yield* Effect.forEach(ids, (id) =>
+        const dropped = Effect.forEach(ids, (id) =>
           Effect.forEach(["patch", "changed", "sketch"], (kind) => studio.drop(`${kind}:${id}`))
         )
+        yield* dropped
         // A worker that broke has forgotten them already.
         yield* Effect.ignore(studio.ask("forget", ids))
+        // One that was being laid in again has brought its pictures once more by now.
+        yield* dropped
       })
     })
   )
@@ -336,16 +340,16 @@ export class Forget extends Command.Service<Forget>()("retouch/Forget", {
  * @category commands
  */
 export class SaveFile extends Command.Service<SaveFile>()("retouch/SaveFile", {
-  args: { name: Schema.String, label: Schema.String, type: FileType },
+  args: { name: Schema.String, label: Schema.String, type: FileType, version: Schema.Finite },
   success: Message
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const studio = yield* Studio
-      return Effect.fnUntraced(function* ({ label, name, type }) {
+      return Effect.fnUntraced(function* ({ label, name, type, version }) {
         const { file, ...checked } = yield* studio.ask("save", type, null)
         yield* HtmlFiles.download(new File([file], called(name, label, type), { type }))
-        return Message.SavedFile({ files: 1, type, ...checked })
+        return Message.SavedFile({ files: 1, type, version, ...checked })
       }, orSay)
     })
   )
@@ -359,13 +363,17 @@ export class SaveFile extends Command.Service<SaveFile>()("retouch/SaveFile", {
  * @category commands
  */
 export class SaveEach extends Command.Service<SaveEach>()("retouch/SaveEach", {
-  args: { name: Schema.String, tries: Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.String })) },
+  args: {
+    name: Schema.String,
+    tries: Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.String })),
+    version: Schema.Finite
+  },
   success: Message
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const studio = yield* Studio
-      return Effect.fnUntraced(function* ({ name, tries }) {
+      return Effect.fnUntraced(function* ({ name, tries, version }) {
         const saved = yield* Effect.forEach(
           tries,
           Effect.fnUntraced(function* ({ id, label }) {
@@ -377,6 +385,7 @@ export class SaveEach extends Command.Service<SaveEach>()("retouch/SaveEach", {
         return Message.SavedFile({
           files: saved.length,
           type: "image/png",
+          version,
           pixels: Array.reduce(saved, Infinity, (least, { pixels }) => Math.min(least, pixels)),
           own: Array.reduce(saved, Infinity, (least, { own }) => Math.min(least, own)),
           different: Array.reduce(saved, 0, (sum, { different }) => sum + different),

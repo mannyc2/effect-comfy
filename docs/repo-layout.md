@@ -204,7 +204,7 @@ Why this shape:
   pre-commit hook runs its typecheck, lint and test, leaving the build and `check:dist` to CI.
   CI's `node-22` job runs the tests and `check:dist` on Node 22.19, the oldest the packages
   support; `alchemy.repo.ts` makes `main` require it too, once the owner applies it
-  (`repo:deploy`). The Effect UI apps (`apps/console`, `apps/tui`, `apps/native`, `apps/docs`) are type-checked
+  (`repo:deploy`). The Effect UI apps (`apps/console`, `apps/tui`, `apps/native`, `apps/docs`, `apps/retouch`) are type-checked
   and tested in the same jobs: they use `effect/ui` and the `@effect/ui-*` hosts, all on npm, and
   are private, so a release never publishes them.
 - **No Turborepo.** ratstack uses it; at two packages Bun's `--filter` and root scripts are enough.

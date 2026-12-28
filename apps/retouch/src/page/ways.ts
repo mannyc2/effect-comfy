@@ -4,7 +4,7 @@
  *
  * @since 0.0.0
  */
-import { Array, Option, Schema, String } from "effect"
+import { Array, Option, Record, Schema, String } from "effect"
 
 /**
  * What is to change.
@@ -44,8 +44,17 @@ const SHADES = new Set(
   )
 )
 
-// Things that do so too: bottle green, ice blue.
-const NAMESAKES = new Set(["baby", "bottle", "forest", "ice", "midnight", "powder", "racing", "sea"])
+// Things that do so too, each for colours of its own: bottle green, ice blue. A bottle red is a bottle.
+const NAMESAKES: Record.ReadonlyRecord<string, RegExp> = {
+  baby: /^(?:blue|pink)$/u,
+  bottle: /^green$/u,
+  forest: /^green$/u,
+  ice: /^blue$/u,
+  midnight: /^(?:black|blue)$/u,
+  powder: /^(?:blue|pink)$/u,
+  racing: /^(?:green|red)$/u,
+  sea: /^(?:blue|green)$/u
+}
 
 // Words with the thing right behind them: "the bottle green" is a bottle.
 const POINTERS = new Set(["the", "this", "that", "these", "those", "my", "our", "its", "their", "both", "all", "each"])
@@ -70,7 +79,12 @@ const PLACES =
 const isColor = (word: string) =>
   COLORS.has(word) || COLORS.has(String.replace(word, /(?:ish|y)$/u, "")) || SHADE.test(word)
 
-const isShade = (word: string) => isColor(word) || SHADES.has(word) || NAMESAKES.has(word)
+const isNamesake = (word: string, next: Option.Option<string>) =>
+  Option.exists(Record.get(NAMESAKES, word), (colors) => Option.exists(next, (color) => colors.test(color)))
+
+// Whether each of the words is a colour or tells how one is meant.
+const shadesIn = (words: ReadonlyArray<string>) =>
+  Array.map(words, (word, i) => isColor(word) || SHADES.has(word) || isNamesake(word, Array.get(words, i + 1)))
 
 const wordsIn = (words: string) =>
   Array.filter(String.split(String.toLowerCase(words), /[^a-z]+/u), (word) => String.isNonEmpty(word))
@@ -79,21 +93,14 @@ const wordsIn = (words: string) =>
  * Whether the words ask for another colour and nothing else, so that the part
  * can keep its own surface: its grain, its seams and its shadows.
  *
- * **Example** (A colour, and a thing)
- *
- * ```ts
- * asksForColor("a darker green") // true
- * asksForColor("Make the laces cream") // true
- * asksForColor("Make the laces cream leather") // false
- * ```
- *
  * @since 0.0.0
  * @category guards
  */
 export const asksForColor = (words: string): boolean => {
   const said = wordsIn(words)
   const isOnlyColor =
-    Array.some(said, (word) => isColor(word)) && Array.every(said, (word) => isShade(word) || FILLERS.has(word))
+    Array.some(said, (word) => isColor(word)) &&
+    Array.every(Array.zip(said, shadesIn(said)), ([word, isShade]) => isShade || FILLERS.has(word))
   const isColoring =
     Option.exists(Array.head(said), (word) => CHANGES.has(word)) &&
     Option.exists(Array.last(said), (word) => isColor(word))
@@ -143,7 +150,7 @@ const colorAtEnd = (spoken: ReadonlyArray<string>): number => {
   if (last === undefined || !isColor(last)) {
     return 0
   }
-  const count = 1 + Array.takeWhile(before, (word) => isShade(word)).length
+  const count = Array.takeWhile(Array.reverse(shadesIn(spoken)), (isShade) => isShade).length
   const isThing = Option.exists(Array.get(reversed, count), (word) => POINTERS.has(word))
   return isThing ? 1 + Array.takeWhile(before, (word) => SHADES.has(word)).length : count
 }
@@ -151,13 +158,6 @@ const colorAtEnd = (spoken: ReadonlyArray<string>): number => {
 /**
  * One wish for each colour in a list, since a list asks for so many pictures and
  * not for one in all those colours. Other words are one wish.
- *
- * **Example** (Three colours)
- *
- * ```ts
- * wishesIn("Make the laces black, navy and dark green")
- * // Make the laces black, Make the laces navy, Make the laces dark green
- * ```
  *
  * @since 0.0.0
  * @category reading
@@ -175,7 +175,7 @@ export const wishesIn = (words: string): Array.NonEmptyReadonlyArray<Wish> => {
   )
   const isListed = Array.every(others, (piece) => {
     const said = wordsIn(piece)
-    return Array.some(said, (word) => isColor(word)) && Array.every(said, (word) => isShade(word))
+    return Array.some(said, (word) => isColor(word)) && Array.every(shadesIn(said), (isShade) => isShade)
   })
   if (first === undefined || others.length === 0 || !isListed) {
     return [one]

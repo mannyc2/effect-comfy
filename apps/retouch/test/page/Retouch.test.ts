@@ -41,6 +41,8 @@ const facts = (elsewhere: Facts["elsewhere"] = []): Facts => ({
   seam: null
 })
 
+const saved = { type: "image/png" as const, pixels: 280_000, own: 270_000, different: 0, most: 0 }
+
 const ready = (id: string, elsewhere: Facts["elsewhere"] = []) =>
   Message.ProgressedTry({
     id,
@@ -219,13 +221,11 @@ describe("Retouch", () => {
             tries: [
               { id: "try-1", label: "cream" },
               { id: "try-3", label: "red" }
-            ]
+            ],
+            version: 0
           })
         )
-      story.resolve(
-        SaveEach,
-        Message.SavedFile({ files: 2, type: "image/png", pixels: 280_000, own: 270_000, different: 0, most: 0 })
-      )
+      story.resolve(SaveEach, Message.SavedFile({ files: 2, ...saved, version: 0 }))
     })
   )
 
@@ -307,10 +307,7 @@ describe("Retouch", () => {
         .resolve(Forget, forgotten)
         .resolve(PointAt, Message.PointedAt({ part: null }))
         .send(Message.ClickedSave({ type: "image/png" }))
-        .resolve(
-          SaveFile,
-          Message.SavedFile({ files: 1, type: "image/png", pixels: 280_000, own: 270_000, different: 0, most: 0 })
-        )
+        .resolve(SaveFile, Message.SavedFile({ files: 1, ...saved, version: 1 }))
         .send(Message.ChoseFile({ file: other }))
         .expectExact(OpenFile)
       story
@@ -320,6 +317,40 @@ describe("Retouch", () => {
         )
         .resolve(PointAt, Message.PointedAt({ part: null }))
       assert.lengthOf(story.model.versions, 0)
+    })
+  )
+
+  it.effect("names a file after the changes in it, and still asks about those that were left out", () =>
+    Effect.gen(function* () {
+      const nothing = Message.PointedAt({ part: null })
+      const story = yield* asked("Make the laces cream")
+      story
+        .send(ready("try-1"))
+        .resolve(AskSlow, nothingSlow)
+        .send(Message.ClickedKeep({ id: "try-1" }))
+        .resolve(KeepTry, Message.KeptTry({ version: 1, words: "Make the laces cream" }))
+        .resolve(Forget, forgotten)
+        .resolve(PointAt, nothing)
+        .send(Message.KeptTry({ version: 2, words: "Make the sole white" }))
+        .resolve(PointAt, nothing)
+        .send(Message.ShowedVersion({ version: 1 }))
+        .resolve(PointAt, nothing)
+        .send(Message.KeptTry({ version: 3, words: "Make the heel black" }))
+        .resolve(PointAt, nothing)
+        .send(Message.ShowedVersion({ version: 0 }))
+        .resolve(PointAt, nothing)
+        .send(Message.ClickedSave({ type: "image/png" }))
+        .resolve(SaveFile, Message.SavedFile({ files: 1, ...saved, version: 0 }))
+      assert.isTrue(story.model.unsaved)
+      story
+        .send(Message.ShowedVersion({ version: 3 }))
+        .resolve(PointAt, nothing)
+        .send(Message.ClickedSave({ type: "image/png" }))
+        .expectExact(
+          SaveFile.make({ name: "shoes.jpg", label: "laces cream heel black", type: "image/png", version: 3 })
+        )
+      story.resolve(SaveFile, Message.SavedFile({ files: 1, ...saved, version: 3 }))
+      assert.isFalse(story.model.unsaved)
     })
   )
 

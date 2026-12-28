@@ -314,13 +314,16 @@ export const makeBench = (): Bench => {
     open: Effect.fnUntraced(function* (file) {
       const bitmap = yield* bitmapOf(file)
       const reduced = yield* hasMoreColours(yield* bytesOf(file))
+      const pixels = pixelsOf(bitmap)
+      const opened = yield* setPhoto(pixels, bitmap)
+      // Only now, since a photo that can't be opened leaves the page with the one it has.
       asked.clear()
       tries.clear()
       versions.clear()
       part = undefined
       current = undefined
-      original = pixelsOf(bitmap)
-      return { ...(yield* setPhoto(original, bitmap)), reduced }
+      original = pixels
+      return { ...opened, reduced }
     }),
     point: Effect.fnUntraced(function* (gestures, pixels, around) {
       const from = yield* needed(photo, "photo")
@@ -370,7 +373,8 @@ export const makeBench = (): Bench => {
       return pointed
     }),
     inputs: Effect.fnUntraced(function* (id, { transparent }) {
-      const at = yield* placeNow
+      // One that is started again keeps its part, though another one may be marked by now.
+      const at = asked.get(id) ?? (yield* placeNow)
       asked.set(id, at)
       return yield* Semaphore.withPermit(preparing, sentFor(at, transparent))
     }),
@@ -386,9 +390,11 @@ export const makeBench = (): Bench => {
     }),
     keep: Effect.fnUntraced(function* (id, version) {
       const { laid, place: at } = yield* needed(tries.get(id), "such try")
+      const kept = yield* setPhoto(paste(yield* needed(photo, "photo"), laid, at.region))
+      // Only now: a version whose photo failed would be its own parent once it is kept again.
       versions.set(version, { parent: current, region: at.region, after: laid })
       current = version
-      return yield* setPhoto(paste(yield* needed(photo, "photo"), laid, at.region))
+      return kept
     }),
     show: Effect.fnUntraced(function* (version) {
       current = versions.has(version) ? version : undefined
