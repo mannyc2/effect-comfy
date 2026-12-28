@@ -4,7 +4,7 @@
  * its words instead. What comes after the last program has the whole width.
  */
 import { Array, Option, Record, Schema } from "effect"
-import { Component, Mount, UiSchema } from "effect/ui"
+import { Component, Mount, type Renderer, UiSchema } from "effect/ui"
 import { Html, HtmlCommand } from "effect/ui/html"
 import type { Code } from "../data/Doc.ts"
 import { saysAll } from "../peek/Following.ts"
@@ -63,6 +63,9 @@ type Blocks = Record.ReadonlyRecord<string, Code>
 const TitleRef = Html.ref("GuideTitle", "h1")
 const HeadingRef = Html.ref("GuideHeading", "a")
 const BesideRef = Html.ref("GuideBeside", "aside")
+
+const focus = <N extends HTMLElement>(ref: Renderer.Ref<N>) =>
+  HtmlCommand.focus(ref, () => Component.noop, { preventScroll: true })
 
 const Title = (h: Html.H<Message>, { id, title }: Step) =>
   Heading(h, { level: 2, id, words: title, link: HeadingRef.at(id) })
@@ -162,13 +165,8 @@ export const GuideView = Html.component({
     Reached: ($, { step }) => $.evolve({ at: step }),
     Pointed: ($, pointed) => $.evolve({ pointed }),
     Left: ($) => $.evolve({ pointed: null }),
-    WentBeside: ($, { step }) =>
-      $.evolve({ at: step }).run(HtmlCommand.focus(BesideRef, () => Component.noop, { preventScroll: true })),
-    WentBack: ($) => {
-      const { at } = $.model
-      const words = at === start ? TitleRef : HeadingRef.at(at)
-      return $.run(HtmlCommand.focus(words, () => Component.noop, { preventScroll: true }))
-    }
+    WentBeside: ($, { step }) => $.evolve({ at: step }).run(focus(BesideRef)),
+    WentBack: ($) => $.run($.model.at === start ? focus(TitleRef) : focus(HeadingRef.at($.model.at)))
   },
   view: (h, { at, pointed }) => {
     const { guide, guides } = h.props
