@@ -5,7 +5,7 @@ import { Array, Clock, Effect, Layer, Option, Record, Ref, Stream, String } from
 import { HttpClient, HttpClientResponse } from "effect/http"
 import { ComfyConnection, ComfySchema } from "../../src/index.ts"
 import { type RunInside, RunNotes, RunRecord, RunRecorder } from "../../src/records/index.ts"
-import { gigabyte, otherPrompt, ownPrompt } from "./notes.ts"
+import { gigabyte, looked, otherPrompt, ownPrompt } from "./notes.ts"
 import { asTimePasses, endOf, Folder, pass, provideNew, recordOf, recordWhen } from "./recording.ts"
 
 const { RunEvent } = ComfySchema
@@ -171,11 +171,27 @@ layer(Folder)("the record of a run", (it) => {
           out: [{ node: secret, kind: "vae", model: secret, at: 0, freed: 1 }],
           spans: [{ node: secret, what: "moves", at: 0, ms: 1 }],
           memory: { gpu: { least: 1, total: 2, node: secret } },
+          profile: {
+            ...looked,
+            node: secret,
+            ops: [
+              ["aten::mm", 1, 1],
+              [secret, 1, 1]
+            ],
+            names: ["aten::mm", `aten::${secret}`, `/home/${secret}/node.py`]
+          },
           off: [secret]
         })
       )
       assert.lengthOf(Record.keys(record.inside?.nodes ?? {}), 1)
       assert.notInclude(yield* RunRecord.encode(record), "Zanzibar")
+    })
+  )
+
+  it.effect("keeps the names of operations in a close look", () =>
+    Effect.gen(function* () {
+      const record = yield* recordedWith(() => Effect.succeedSome({ ...inside, profile: looked }))
+      assert.deepStrictEqual(record.inside?.profile, looked)
     })
   )
 })

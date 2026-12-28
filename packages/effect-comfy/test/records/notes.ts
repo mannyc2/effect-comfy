@@ -1,7 +1,6 @@
 /** Notes as ComfyUI's add-on takes them, for the tests of what reads them. */
 import { Array } from "effect"
-import type { RunInside } from "../../src/records/index.ts"
-import type { RunRecord } from "../../src/records/index.ts"
+import type { RunInside, RunProfile, RunRecord } from "../../src/records/index.ts"
 import { begun, idAt } from "./runs.ts"
 
 /** The prompts of this run, and of the one before it. */
@@ -78,6 +77,32 @@ export const loadedAgain = noted({
   ],
   out: [{ node: "3", kind: "clip", model: "SDXLClipModel", at: 35_100, freed: 1.6 * gigabyte }]
 })
+
+/** A close look at two steps of 400 ms, of which the first three operations are kept one by one. */
+export const looked: RunProfile.Looked = {
+  node: "3",
+  steps: 2,
+  at: 40_100,
+  ms: 800,
+  computes: 680,
+  moves: 80,
+  waits: 40,
+  arrives: 300,
+  stalls: 80,
+  ops: [
+    ["aten::mm", 420, 500],
+    ["copy to the GPU", 200, 360],
+    ["aten::mul", 800, 160],
+    ["aten::addmm", 8, 20]
+  ],
+  names: ["aten::mm", "copy to the GPU", "aten::mul"],
+  each: [
+    [0, 0, 1_200],
+    [1, 1_000, 900],
+    [2, 1_250, 300]
+  ],
+  more: 1_425
+}
 
 /** The same run while the models were still there: 12 seconds. */
 export const stillLoaded = noted(

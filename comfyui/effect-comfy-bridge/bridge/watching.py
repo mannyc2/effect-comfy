@@ -10,6 +10,7 @@ Times are seconds of `time.perf_counter` inside, and milliseconds since the prom
 began in what `look` gives.
 """
 
+import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterable
@@ -166,6 +167,10 @@ class Prompt:
     own: float = 0.0
     # The add-on took too much of its time, so it goes on without being looked at.
     unseen: bool = False
+    # What a close look at some steps saw, or why there was none, when the prompt asked for one (`profiling.py`). Its
+    # `reading` is there from the end of the look on, and set once it is read.
+    profile: dict[str, Any] | None = None
+    reading: threading.Event | None = None
 
 
 def _ms(seconds: float) -> int:
@@ -436,6 +441,12 @@ class Watching:
 
     # --- For whoever asks, on another thread ---
 
+    def wait(self, prompt_id: str, seconds: float) -> None:
+        """Until a close look at a prompt that has ended is read, which takes a moment."""
+        prompt = self._prompts.get(prompt_id)
+        if prompt is not None and prompt.reading is not None:
+            prompt.reading.wait(seconds)
+
     def look(self, prompt_id: str) -> dict[str, Any]:
         """All that is known of a prompt, as JSON has it."""
         prompt = self._prompts.get(prompt_id)
@@ -507,6 +518,8 @@ class Watching:
         }
         if prompt.memory:
             found["memory"] = {kind: least(each) for kind, each in dict(prompt.memory).items()}
+        if prompt.profile is not None:
+            found["profile"] = prompt.profile
         loading = self._loading
         if loading is not None and prompt.ended is None and loading[0] == prompt_id and loading[1] in found["nodes"]:
             _, node_id, at = loading

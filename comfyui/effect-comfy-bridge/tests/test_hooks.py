@@ -11,7 +11,7 @@ import pytest
 import torch
 
 from bridge import hooks
-from bridge.hooks import watch
+from bridge.hooks import _before_each_pass, watch
 from bridge.looking import Looker
 
 MB = 1024 * 1024
@@ -298,6 +298,50 @@ def test_models_that_comfyui_unloads_after_a_run(comfyui, before_the_end):
     comfyui.run("q", n=comfyui.load(patcher))
     # It was last seen at the end of the first run, and nothing tells when it went.
     assert comfyui.look("q")["loads"][0]["gone"] == {"why": "other", "ago": 3_600_000}
+
+
+def samples(comfyui, steps):
+    """What a sampler does: it tells of each step, from a file that is called as ComfyUI's samplers are."""
+    space = {}
+    exec(compile("def call(work, *given):\n    return work(*given)", "/app/ComfyUI/comfy/samplers.py", "exec"), space)
+
+    def work():
+        for step in range(1, steps + 1):
+            space["call"](comfyui.tell, "update_handler", "n", step, steps, {}, "p")
+
+    return work
+
+
+@pytest.mark.parametrize("asked, seen", [({"effect_comfy_profile": 2}, {"missing": "gpu"}), ({}, None), (None, None)])
+def test_a_prompt_that_asks_for_a_close_look(comfyui, monkeypatch, asked, seen):
+    monkeypatch.setattr("torch.cuda.is_available", lambda: False)
+    comfyui.start()
+    comfyui.queue.currently_running = {
+        3: (1, "other", {}, {"effect_comfy_profile": 2}, []),
+        4: (2, "p", {}, asked, []),
+    }
+    comfyui.run("p", n=samples(comfyui, 4))
+    found = comfyui.look("p")
+    assert (found.get("profile"), found["off"], list(found["nodes"])) == (seen, [], ["n"])
+
+
+def test_something_before_each_pass_through_a_model(comfyui, monkeypatch):
+    class BaseModel:
+        def apply_model(self, given, more=0):
+            return given + more
+
+    comfyui._module(monkeypatch, "comfy.model_base").BaseModel = BaseModel
+    own, told = BaseModel.apply_model, []
+    undo = _before_each_pass(lambda: told.append("first"))
+    assert (BaseModel().apply_model(1, more=2), told) == (3, ["first"])
+    undo()
+    assert BaseModel.apply_model is own
+    # Someone else came to stand in front of it, and stays there.
+    undo = _before_each_pass(lambda: None)
+    ours = BaseModel.apply_model
+    theirs = BaseModel.apply_model = lambda self, given: ours(self, given) * 10
+    undo()
+    assert BaseModel.apply_model is theirs and BaseModel().apply_model(1) == 10
 
 
 def raises(*_, **__):

@@ -1,8 +1,8 @@
 /** The timeline of a run, as Perfetto is given it. */
 import { assert, describe, it } from "@effect/vitest"
-import { Array, DateTime, Effect, Result, Schema, String } from "effect"
+import { Array, DateTime, Effect, Predicate, Result, Schema, String } from "effect"
 import { type RunInside, type RunRecord, RunTimeline } from "../../src/records/index.ts"
-import { gigabyte, loadedAgain, noted, workflow as notedWorkflow } from "./notes.ts"
+import { gigabyte, loadedAgain, looked, noted, notes, workflow as notedWorkflow } from "./notes.ts"
 import { allRan, at, failed, runOf } from "./runs.ts"
 
 const trace = (more: Partial<RunRecord.RunRecord>, now = at) => RunTimeline.trace(runOf(10, {}, more), now)
@@ -194,6 +194,31 @@ describe("the timeline of a run", () => {
     assert.deepStrictEqual(Array.take(momentsOf(trace(heard)), 1), [
       ["drawings/ink.safetensors (text encoder) had to go", 1, 35_220, undefined]
     ])
+  })
+
+  it("has every operation of a close look, those at the same time on tracks of their own", () => {
+    const profiled = { ...heard, inside: notes({ ...loadedAgain.inside, profile: looked }) }
+    const made = trace(profiled)
+    const tracks = Array.filterMap(eventsOf(made, "M"), ({ args, tid }) =>
+      Predicate.isString(args?.name) && String.startsWith(args.name, "GPU, looked at closely")
+        ? Result.succeed(tid)
+        : Result.failVoid
+    )
+    assert.lengthOf(tracks, 2)
+    const [first = 0, second = 0] = tracks
+    assert.deepStrictEqual(
+      Array.filter(slicesOf(made), ([track]) => Array.contains(tracks, track)),
+      [
+        [first, "aten::mm", 40_220, 40_221.2],
+        [first, "aten::mul", 40_221.25, 40_221.55],
+        [second, "copy to the GPU", 40_221, 40_221.9]
+      ]
+    )
+  })
+
+  it("has no track for a close look that found nothing", () => {
+    const made = trace({ ...heard, inside: notes({ ...loadedAgain.inside, profile: { missing: "gpu" } }) })
+    assert.deepStrictEqual(made, trace(heard))
   })
 
   describe("a model that had to go", () => {

@@ -15,6 +15,7 @@ import { isModelFile, modelFile } from "../../internal/modelFiles.ts"
 import { ApiNode, type ApiWorkflow } from "../../workflow/ApiWorkflow.ts"
 import type { WorkflowProblem } from "../../workflow/WorkflowProblem.ts"
 import type { Gone, Inside, Load } from "../RunInside.ts"
+import { isLooked, type Profile } from "../RunProfile.ts"
 import type { Problem, RecordedNode, Source } from "../RunRecord.ts"
 import { isSetting } from "./settings.ts"
 
@@ -229,6 +230,24 @@ const gone = Effect.fnUntraced(function* (mark: Mark, of: Gone) {
 const placed = <A extends { readonly node: string }>(mark: Mark, all: ReadonlyArray<A>): Effect.Effect<Array<A>> =>
   Effect.forEach(all, (each) => Effect.map(nodeId(mark, each.node), (id) => ({ ...each, node: id })))
 
+// An operation of PyTorch or of a library (`aten::mm`), or what the add-on calls the rest.
+const operation = shownIf((name) =>
+  /^(?:[\w.]{1,64}::[\w.]{1,100}|other|compiled|copy(?: (?:to|from) the GPU)?)$/.test(name)
+)
+
+const profile = Effect.fnUntraced(function* (mark: Mark, of: Profile) {
+  return isLooked(of)
+    ? {
+        ...of,
+        node: yield* nodeId(mark, of.node),
+        ops: yield* Effect.forEach(of.ops, ([name, count, ms]) =>
+          Effect.map(operation(mark, name), (shown) => [shown, count, ms] as const)
+        ),
+        names: yield* Effect.forEach(of.names, (name) => operation(mark, name))
+      }
+    : of
+})
+
 /**
  * What the add-on noted. It has no text of a run, but the ids of nodes and prompts, and names from code,
  * which are hidden when they are not made as such.
@@ -262,6 +281,7 @@ export const inside = Effect.fnUntraced(function* (mark: Mark, notes: Inside) {
     out: yield* Effect.forEach(yield* placed(mark, notes.out), (each) => model(mark, each)),
     spans: yield* placed(mark, notes.spans),
     memory: memory === undefined ? undefined : { ram: yield* least(memory.ram), gpu: yield* least(memory.gpu) },
+    profile: notes.profile === undefined ? undefined : yield* profile(mark, notes.profile),
     off: yield* Effect.forEach(notes.off, (part) => fromCode(mark, part))
   }
   return hidden

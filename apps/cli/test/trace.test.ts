@@ -2,7 +2,7 @@
 import { assert, layer } from "@effect/vitest"
 import { Array, DateTime, Effect, Exit, FileSystem, Layer, Option, Predicate, Schema, String } from "effect"
 import { TestClock, TestConsole } from "effect/testing"
-import { RunDiff, type RunInside, RunNotes, RunRecord, RunRecords } from "effect-comfy/records"
+import { RunDiff, type RunInside, RunNotes, type RunProfile, RunRecord, RunRecords } from "effect-comfy/records"
 import { comfyIn, Env, provideNew, setUp } from "./recording.ts"
 
 const lines = Effect.map(TestConsole.logLines, (logged) => Array.filter(logged, (line) => Predicate.isString(line)))
@@ -167,6 +167,31 @@ const inside = (by: string): RunInside.Inside => ({
   off: []
 })
 
+// A close look at two steps of a model that does not fit on the GPU, with the numbers of a real one.
+const looked: RunProfile.Looked = {
+  node: "3",
+  steps: 2,
+  at: 39_900,
+  ms: 782,
+  computes: 714,
+  moves: 56,
+  waits: 12,
+  arrives: 356,
+  stalls: 56,
+  ops: [
+    ["aten::mm", 420, 494],
+    ["copy to the GPU", 960, 356],
+    ["aten::mul", 800, 120],
+    ["sageattention_sm89::qk_int8_sv_f8_accum_f16_fuse_v_scale_attn_inst_buf", 88, 44],
+    ["aten::tanh", 88, 44],
+    ["other", 40, 10],
+    ["aten::copy_", 12, 2]
+  ],
+  names: [],
+  each: [],
+  more: 0
+}
+
 // The run with this prompt, which used another model than `sample`.
 const between = (promptId: string): RunRecord.RunRecord => ({
   ...later,
@@ -302,6 +327,43 @@ Timeline
                               ▒ loading a model   █ at work
 `
       )
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("shows what the GPU did in a step that was looked at closely", () =>
+    Effect.gen(function* () {
+      const { directory } = yield* setUp
+      const noted = inside("00000000-0000-4000-8000-000000000002")
+      const show = (profile: RunProfile.Profile) =>
+        Effect.andThen(
+          save(directory, { ...sample, outcome: later.outcome, inside: { ...noted, profile } }),
+          traced(directory, "show", "5f0c1a")
+        )
+      const text = yield* show(looked)
+      const from = Option.getOrElse(String.indexOf(text, "One step of"), () => 0)
+      const to = Option.getOrElse(String.indexOf(text, "\n\nTimeline\n"), () => text.length)
+      assert.strictEqual(
+        `\n${String.slice(text, from, to)}\n`,
+        `
+One step of KSampler (3), on the GPU
+  Data was copied to the GPU for 178 of 391 ms of a step, and for 28 ms of that the GPU computed nothing. Most likely not all of the model fits there: a lighter version of it, or more of the GPU's memory free, makes a step faster.
+
+  391 ms       on average over 2 steps
+  247 ms  63%  multiplying matrices                   210 x mm
+   82 ms  21%  activations, scaling, adding           400 x mul, 44 x tanh
+   28 ms   7%  waiting for a copy to or from the GPU
+   22 ms   6%  attention                              44 x qk_int8_sv_f8_accum_f16_fus…
+    6 ms   2%  waiting for the rest of the computer
+    5 ms   1%  other
+`
+      )
+      assert.include(
+        yield* show({ missing: "steps" }),
+        "No close look at the steps\n  None of ComfyUI's own samplers ran for more than one step"
+      )
+      // The run went on, and may have been looked at after that.
+      yield* save(directory, { ...sample, inside: { ...noted, profile: { missing: "steps" }, unfinished: true } })
+      assert.notInclude(yield* traced(directory, "show", "5f0c1a"), "close look")
     }).pipe(Effect.scoped)
   )
 

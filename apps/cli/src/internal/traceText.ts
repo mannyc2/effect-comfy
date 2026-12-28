@@ -3,7 +3,7 @@
  * answer; none of them reads anything.
  */
 import { Array, DateTime, Number, Option, Order, Predicate, Record, Result, Schema, String } from "effect"
-import { type RunDiff, RunInside, RunRecord, type RunRecords, RunWords } from "effect-comfy/records"
+import { type RunDiff, RunInside, RunProfile, RunRecord, type RunRecords, RunWords } from "effect-comfy/records"
 import * as traceChart from "./traceChart.ts"
 import { safe } from "./unusable.ts"
 
@@ -451,6 +451,72 @@ const insideRows = (record: Run, now: DateTime.DateTime, others: RunWords.Others
     }
   })
 
+const kindNames: Record.ReadonlyRecord<RunProfile.Kind, string> = {
+  attention: "attention",
+  matrices: "multiplying matrices",
+  convolution: "convolution",
+  normalization: "normalization",
+  elements: "activations, scaling, adding",
+  rewriting: "copying and converting within the GPU",
+  copies: "copying",
+  compiled: "compiled code",
+  other: "other"
+}
+
+// The operations that most of `ms` went on, three at most: `210 x mm, 4 x addmm`.
+const operationsOf = (operations: ReadonlyArray<RunProfile.Operation>, ms: number): string =>
+  listed(
+    Array.map(
+      Array.take(
+        Array.filter(operations, (each) => each.ms >= ms / 20),
+        3
+      ),
+      ({ count, name }) => {
+        const short = Option.getOrElse(Array.last(String.split(name, "::")), () => name)
+        return `${Math.round(count)} x ${short.length > 28 ? `${String.slice(short, 0, 27)}…` : short}`
+      }
+    )
+  )
+
+// A close look at a few steps, or why there is none. What took less than a hundredth of a step is left out.
+const lookedRows = (record: Run): readonly [heading: string, lines: Lines] => {
+  const profile = record.inside?.profile
+  if (profile === undefined) {
+    return ["", []]
+  }
+  if (!RunProfile.isLooked(profile)) {
+    // While a run goes on, there is no look yet.
+    return record.inside?.unfinished === true ? ["", []] : ["No close look at the steps", [RunProfile.why(profile)]]
+  }
+  const step = RunProfile.step(profile)
+  const rows = [
+    ...Array.map(step.kinds, ({ kind, ms, operations }) => ({
+      ms,
+      cells: [kindNames[kind], kind === "other" ? "" : operationsOf(operations, ms)]
+    })),
+    { ms: step.moves, cells: ["waiting for a copy to or from the GPU"] },
+    { ms: step.waits, cells: ["waiting for the rest of the computer"] }
+  ]
+  const shown = Array.sort(
+    Array.filter(rows, ({ ms }) => ms >= step.ms / 100),
+    Order.mapInput(Order.flip(Order.Number), ({ ms }: { readonly ms: number }) => ms)
+  )
+  return [
+    `One step of ${nodeOf(record, profile.node)}, on the GPU`,
+    [
+      RunProfile.means(step),
+      "",
+      ...columns(
+        [
+          [duration(step.ms), "", profile.steps === 1 ? "" : `on average over ${plural(profile.steps, "step")}`],
+          ...Array.map(shown, ({ cells, ms }) => [duration(ms), `${Math.round((100 * ms) / step.ms)}%`, ...cells])
+        ],
+        [0, 1]
+      )
+    ]
+  ]
+}
+
 // What to do about a wait that ComfyUI does not explain.
 const addOnRows = (record: Run, now: DateTime.DateTime): Lines =>
   record.inside === undefined && traceChart.beforeFirstStep(record, now) >= 2_000
@@ -487,6 +553,7 @@ export const show = (record: Run, now: DateTime.DateTime, others: RunWords.Other
       Array.map(leftOut, (problem) => problemOf(problem))
     ),
     ...section("Where the time went, inside ComfyUI", insideRows(record, now, others)),
+    ...section(...lookedRows(record)),
     ...section("Timeline", [
       ...columns(traceChart.rows(record, now, (node) => nodeOf(record, node))),
       ...addOnRows(record, now)

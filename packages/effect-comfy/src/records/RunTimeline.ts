@@ -8,7 +8,8 @@
  * when its record ended says so in its name.
  *
  * With what the add-on noted inside ComfyUI (`RunInside`), more tracks show what its
- * worker was busy with, each step, and which models were in place, from when to when.
+ * worker was busy with, each step, and which models were in place, from when to when. A run that
+ * was looked at closely (`RunProfile`) has a track with each operation of the GPU in those steps.
  *
  * @since 0.0.7
  */
@@ -126,11 +127,12 @@ const insideEvents = (record: RunRecord, firstTrack: number): ReadonlyArray<Trac
   if (record.inside === undefined) {
     return []
   }
-  const { busy, models, out, steps } = InsideTracks.tracksOf(record, record.inside)
+  const { busy, gpu, models, out, steps } = InsideTracks.tracksOf(record, record.inside)
   const lanes = Array.flatMap(
     [
       ["inside ComfyUI", busy],
       ["steps", steps],
+      ["GPU, looked at closely", gpu],
       ["models in place", models]
     ] as const,
     ([name, slices]) =>

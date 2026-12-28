@@ -13,6 +13,7 @@ comfy search-templates --query "remove background"  # find one in ComfyUI's temp
 comfy draw workflow.json                 # a picture of a workflow to share, laid out to be read
 comfy draw ComfyUI_00001_.png --card     # the image, large, with the prompt, model and settings that made it
 comfy trace show                         # how the last run went: each node's time, or why it failed
+comfy run workflow.json --profile        # looks at what the GPU does in a step, for comfy trace show
 comfy mcp                                # MCP tools over stdio
 ```
 
@@ -22,7 +23,9 @@ exports one as a timeline for [Perfetto](https://ui.perfetto.dev). `--no-record`
 ([what is in one](https://github.com/mannyc2/effect-comfy/blob/main/docs/run-records.md)).
 With this repository's [add-on](https://github.com/mannyc2/effect-comfy/blob/main/comfyui/effect-comfy-bridge/README.md)
 in ComfyUI, `comfy trace show` also says where the time went: "38 of 51 seconds went on loading a model that ComfyUI had
-just dropped from memory." `comfy trace list` says how much of all your runs went on that.
+just dropped from memory." `comfy trace list` says how much of all your runs went on that. After `comfy run --profile` it
+says what the GPU did in one step of the sampler and what limits it, on an NVIDIA GPU
+([an example](https://github.com/mannyc2/effect-comfy/blob/main/docs/run-records.md#a-close-look-at-one-step)).
 
 `COMFYUI_URL` (default `http://127.0.0.1:8188`) picks the ComfyUI server; one behind a login is
 `https://user:password@comfy.example.com`. Or let the commands start the one on
