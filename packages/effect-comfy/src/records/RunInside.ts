@@ -221,7 +221,10 @@ export const Inside = Schema.Struct({
   out: Schema.Array(Out),
   spans: Schema.Array(Span),
   memory: Schema.optional(Schema.Struct({ ram: Schema.optional(Least), gpu: Schema.optional(Least) })),
-  profile: Schema.optional(Profile),
+  // One that can't be read costs a run none of its other notes.
+  profile: Schema.optional(Profile).pipe(
+    Schema.catchDecoding(() => Effect.succeedSome({ missing: "failed" as const }))
+  ),
   off: Schema.Array(Schema.String)
 })
 

@@ -91,14 +91,10 @@ export const Looked = Schema.Struct({
 export type Looked = typeof Looked.Type
 
 /**
- * One that can't be read counts as failed, and costs a run none of its other notes.
- *
  * @since 0.0.16
  * @category models
  */
-export const Profile = Schema.Union([Missing, Looked]).pipe(
-  Schema.catchDecoding(() => Effect.succeedSome({ missing: "failed" as const }))
-)
+export const Profile = Schema.Union([Missing, Looked])
 
 /**
  * @since 0.0.16

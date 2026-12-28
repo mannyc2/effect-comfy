@@ -103,4 +103,12 @@ describe("what the add-on answers", () => {
       assert.deepStrictEqual(inside, notes({ ms: 900, profile: { missing: "failed" } }))
     })
   )
+
+  it.effect("is not there for a run that did not ask, however its notes were kept", () =>
+    Effect.gen(function* () {
+      const json = Schema.toCodecJson(RunInside.Inside)
+      const kept = yield* Schema.encodeEffect(json)(notes({ ms: 900, profile: undefined }))
+      assert.isUndefined((yield* Schema.decodeEffect(json)(kept)).profile)
+    })
+  )
 })
