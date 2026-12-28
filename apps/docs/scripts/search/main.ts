@@ -2,7 +2,7 @@
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
 import { Array, Effect, FileSystem, Option, Record, Schema, String } from "effect"
 import { NodeSpec } from "effect-comfy/workflow"
-import { Collection } from "../../src/data/Collection.ts"
+import { Collection, type Task } from "../../src/data/Collection.ts"
 import {
   CommandsData,
   ErrorsData,
@@ -170,12 +170,36 @@ const layersOf = ({ services }: LayersData): ReadonlyArray<Entry> =>
       : []
   )
 
+/** What people who know ComfyUI call each task. The site itself says it in plain words. */
+const alsoCalled: Readonly<Record<Task, string>> = {
+  image: "text to image txt2img t2i",
+  edit: "image to image img2img i2i",
+  follow: "image to image img2img i2i",
+  fill: "inpainting",
+  enlarge: "upscaler upscaling super resolution",
+  separate: "",
+  video: "text to video txt2vid t2v",
+  animate: "image to video img2vid i2v",
+  restage: "video to video vid2vid v2v",
+  sound: "text to music song audio",
+  shape: "image to 3d mesh",
+  other: ""
+}
+
+/** What follows the edges of a picture can follow the lines of a drawing. */
+const edges = "canny line art lineart scribble sketch drawing"
+
 const workflowsOf = ({ recipes }: Collection): ReadonlyArray<Entry> =>
-  Array.map(recipes, ({ family, id, parts, summary, title }) => ({
+  Array.map(recipes, ({ family, id, parts, summary, task, title }) => ({
     title,
     section: family ?? "",
     href: DocsRoute.Recipe.href({ params: { id } }),
-    words: Array.join(parts, " "),
+    words: Array.join(
+      Array.filter([...parts, alsoCalled[task], Array.contains(parts, "edge detection") ? edges : ""], (each) =>
+        String.isNonEmpty(each)
+      ),
+      " "
+    ),
     says: short(summary)
   }))
 
