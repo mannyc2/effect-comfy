@@ -21,7 +21,8 @@ export const GuideNoDeps = Html.component({
 }).make({
   init: () => null,
   update: ($) => $.model,
-  subscriptions: ({ queries }) => [untilRead(queries.guide), untilRead(queries.guides)],
+  // One for both: a page may not say twice that it waits.
+  subscriptions: ({ queries }) => [untilRead(AsyncResult.all({ guide: queries.guide, guides: queries.guides }))],
   head: ({ queries }) =>
     AsyncResult.isSuccess(queries.guide)
       ? [
