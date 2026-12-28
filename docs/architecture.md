@@ -806,10 +806,21 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   ends the open spans with it. It wraps any stream of `RunEvent` (`ComfyClient`, a pool, a remote host).
 - `src/records/` (`effect-comfy/records`): a file for each run, that says how it went. `RunRecorder.record` is
   an opt-in stream combinator like `ComfyTrace.run`. It reads events the same way (`internal/runTracker.ts`)
-  and hands each one to a detached fiber that folds and writes, so a slow disk never holds
-  up the run. What may be written is decided in one file, `internal/hiding.ts`. `RunRecords` keeps the files:
-  each is written whole and renamed, so runs at the same time need no lock. `docs/run-records.md` says what is
-  shown, where the files are and how to change the format.
+  and hands each one to a detached fiber that folds and writes, so a slow disk never holds up the run. What may be written is decided in one file, `internal/hiding.ts`. `RunRecords` keeps the
+  files: each is written whole and renamed, so runs at the same time need no lock. `RunHistory` compares one
+  record with the others and gives what it finds as data. `internal/facts.ts` reads each record once, and
+  records with the same nodes share them (`internal/shapes.ts`), so comparing a few hundred is fast.
+  `internal/pairing.ts` finds which node of the one run each node of the other is, by its place and not only
+  by its id. `internal/groups.ts` puts the nodes that only one of them has into groups that can be left out by
+  themselves, and `internal/comparing.ts` says what differs. What an input can do to a run is in one file,
+  `internal/inputs.ts`, what a difference can cost in time in another, `internal/costs.ts`, and in memory in
+  `internal/memory.ts`, which takes how much of a model is kept from `internal/precision.ts`.
+  `internal/sent.ts` tells what the prompt of a run was for, which isn't always known when the run only found it,
+  and `internal/results.ts` which runs were to give the same and which gave it. Both are there so that
+  nothing is offered to be made twice. `internal/troubles.ts`, `internal/slowness.ts` and `internal/apart.ts`
+  draw the conclusions, and only `RunWords` has words for them. `docs/run-records.md` says what is shown, where
+  the files are, what runs tell about each other and how to change the format, and `docs/run-history.md` how
+  `RunHistory` decides.
 - `src/ComfyClient.ts`, `src/ComfyHost.ts`: the client's layers (`layer`, `layerFromConnection`,
   `layerReplacing`, `layerRemote`, and `layerRemoteHttp`) and the host. Both `ComfyHost.layer` and remote clients
   accept an optional `serialization` layer (default `RpcSerialization.layerJson` for WebSocket,

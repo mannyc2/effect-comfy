@@ -64,7 +64,8 @@ export type Source = typeof Source.Type
  * a login. What ComfyUI says of itself is there when it answered in time;
  * through a host with several backends it is known only for a run pinned to
  * one. `bootId` is another each time ComfyUI starts, which empties its cache,
- * from a version that reports it (0.48).
+ * from a version that reports it (0.48). `answered` is true when ComfyUI or such
+ * a host was there, but gave no `bootId` (since 0.0.13).
  *
  * @since 0.0.7
  * @category models
@@ -72,6 +73,7 @@ export type Source = typeof Source.Type
 export const Server = Schema.Struct({
   url: Schema.optional(Schema.String),
   backend: Schema.optional(Schema.String),
+  answered: Schema.optional(Schema.Boolean),
   comfyui: Schema.optional(Schema.String),
   pytorch: Schema.optional(Schema.String),
   python: Schema.optional(Schema.String),
@@ -162,8 +164,10 @@ export type Problem = typeof Problem.Type
  *   known wording of PyTorch's or ComfyUI's (`mat1 and mat2 shapes cannot be
  *   multiplied (77x768 and 1024x320)`), and hidden when there is none.
  * - `Interrupted`: someone interrupted the prompt.
- * - `Stopped`: whoever followed the run stopped, as Ctrl-C does, which takes
- *   the prompt off ComfyUI too.
+ * - `Stopped`: whoever followed the run stopped, as Ctrl-C does. That takes the
+ *   prompt off ComfyUI too, but not one that the run had only `found` there, nor
+ *   when ComfyUI can't be told, nor over plain HTTP to a `ComfyHost`. The record
+ *   doesn't say whether it did, so the prompt may have gone on.
  * - `Refused`: it was never queued, for its `problems`.
  * - `Broken`: contact with ComfyUI was lost, or something else than the
  *   workflow went wrong. How the prompt ended is not known when it had been
@@ -220,10 +224,21 @@ export type RecordedNode = typeof RecordedNode.Type
  *   while the run lasts.
  * - `key`: names the key the hidden texts are marked with. Marks of different
  *   keys say nothing about each other.
- * - `workflow`: what was queued. Absent until it is known, and for a prompt
- *   that was in the queue before the run.
+ * - `promptId`: what ComfyUI calls it. Several runs have the same one when a
+ *   program followed its prompt again, or sent it again under that id.
+ * - `workflow`: what the run was to queue. Absent until it is known, and when
+ *   nobody told the run, such as one that only watched its prompt.
+ * - `outputs`: the output nodes that the run asked for, when it was only some of
+ *   them. Absent when it was all of them, and when nobody told the run, such as one
+ *   from before 0.0.13.
+ * - `found`: true when ComfyUI had the prompt already, under an id that the program
+ *   chose or watched. It may have been queued with another `workflow`, or for other
+ *   `outputs`, than this run was told. A run that found it finished has no `queued`
+ *   instead, and one from before 0.0.13 says nothing of it.
  * - `queued`, `running`: when ComfyUI took the prompt, and when it was first
  *   seen running.
+ * - `began`: when a run that `found` its prompt heard ComfyUI start it. Without
+ *   that it may have come later, and `nodes` and `cached` can lack what was before.
  * - `lastEvent`: when ComfyUI was last heard from about it.
  * - `ended` and `outcome`: absent while it runs.
  * - `cached`: the nodes whose results came from the cache.
@@ -247,8 +262,11 @@ export const RunRecord = Schema.Struct({
   promptId: Schema.optional(Schema.String),
   queueNumber: Schema.optional(Schema.Finite),
   workflow: Schema.optional(Schema.Record(Schema.String, RecordedNode)),
+  outputs: Schema.optional(Schema.Array(Schema.String)),
+  found: Schema.optional(Schema.Boolean),
   queued: Schema.optional(ms),
   running: Schema.optional(ms),
+  began: Schema.optional(ms),
   lastEvent: Schema.optional(ms),
   ended: Schema.optional(ms),
   outcome: Schema.optional(Outcome),
@@ -401,7 +419,7 @@ export const timesOf = (record: RunRecord, now: DateTime.DateTime): Times => {
  * @since 0.0.7
  * @category getters
  */
-export const modelsOf = ({ workflow = {} }: RunRecord): ReadonlyArray<string> =>
+export const modelsOf = ({ workflow = {} }: Pick<RunRecord, "workflow">): ReadonlyArray<string> =>
   Array.dedupe(
     Array.flatMap(Record.values(workflow), ({ inputs }) =>
       Array.getSomes(

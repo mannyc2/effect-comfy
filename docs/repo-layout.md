@@ -116,7 +116,7 @@ packages/
       draw/index.ts       "effect-comfy/draw": WorkflowView, WorkflowImage, WorkflowGeometry, Layout, Look, Theme, Frame, Card, Backdrop and Fonts
       pool/index.ts       "effect-comfy/pool": in-process ComfyBackends, ComfyPool, ComfyRouter, PromptDirectory, PoolRouting, PoolAffinity, PoolLifecycle
       host/index.ts       "effect-comfy/host": multi-backend MultiHost, ClusterRpcs, ClusterControl, HostObservability
-      records/index.ts    "effect-comfy/records": RunRecord, RunRecorder, RunRecords, RunDiff and RunTimeline
+      records/index.ts    "effect-comfy/records": RunRecord, RunRecorder, RunRecords, RunDiff, RunHistory, RunTimeline and RunWords
       cli/index.ts        "effect-comfy/cli": RpcCli
       mcp/index.ts        "effect-comfy/mcp": RpcMcp and TemplateTools
       eval/index.ts       "effect-comfy/eval": Eval, Step, Scorer, Compare, ComfyEval (not published yet)
@@ -244,7 +244,7 @@ anything. The library now has twelve entry points, chosen by what each one needs
 | `effect-comfy/draw`     | `Backdrop`, `Card`, `Fonts`, `Frame`, `Layout`, `Look`, `Theme`, `WorkflowGeometry`, `WorkflowImage`, `WorkflowView`                                                                                                                                                                        | `workflow`; effect-diagram and resvg, optional peers                                        |
 | `effect-comfy/pool`     | `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PoolAffinity`, `PoolError`, `PoolHooks`, `PoolLifecycle`, `PoolRouting`, `PoolSchema`, `PromptDirectory`                                                                                                                                      | the client, `workflow`                                                                      |
 | `effect-comfy/host`     | `ClusterControl`, `ClusterRpcs`, `HostObservability`, `HostSchema`, `MultiHost`                                                                                                                                                                                                             | the client, `pool`, `workflow`                                                              |
-| `effect-comfy/records`  | `RunRecord`, `RunRecorder`, `RunRecords`, `RunDiff`, `RunTimeline`                                                                                                                                                                                                                          | the client, `workflow`; a `FileSystem`                                                      |
+| `effect-comfy/records`  | `RunRecord`, `RunRecorder`, `RunRecords`, `RunDiff`, `RunHistory`, `RunTimeline`, `RunWords`                                                                                                                                                                                                | the client, `workflow`; a `FileSystem`                                                      |
 | `effect-comfy/cli`      | `RpcCli`                                                                                                                                                                                                                                                                                    | `effect/cli`, any `RpcGroup`                                                                |
 | `effect-comfy/mcp`      | `RpcMcp`, `TemplateTools`                                                                                                                                                                                                                                                                   | `effect/ai`; the client for `TemplateTools`                                                 |
 | `effect-comfy/eval`     | `Artifact`, `ComfyEval`, `Compare`, `Eval`, `EvalError`, `Report`, `Scorer`, `Step` (not published yet)                                                                                                                                                                                     | `effect/ai`; the client and `workflow` for `ComfyEval`                                      |
@@ -512,15 +512,19 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `test/ImageInfo.test.ts`, then drop the export line in `src/index.ts`, the test "the image ComfyUI
   saved has the size its EmptyImage made" and its import in `test/recorded/Recorded.test.ts`, the
   paragraph in the package README and the `ImageInfo` line in `docs/effect-audit.md`'s `Bytes` row.
-- **Run records (`effect-comfy/records`: `RunRecord`, `RunRecorder`, `RunRecords`, `RunDiff`, `RunTimeline`).** Delete
+- **Run records (`effect-comfy/records`: `RunRecord`, `RunRecorder`, `RunRecords`, `RunDiff`, `RunHistory`,
+  `RunTimeline`, `RunWords`).** Delete
   `packages/effect-comfy/src/records/`, `packages/effect-comfy/test/records/`,
   `packages/effect-comfy/test/fixtures/records/`, `packages/effect-comfy/test/recorded/RecordSettings.test.ts`,
+  `packages/effect-comfy/test/recorded/OutputNames.test.ts`,
   `apps/cli/test/records.test.ts`, `apps/cli/test/trace.test.ts`, `apps/cli/test/recording.ts`,
-  `apps/cli/src/commands/trace.ts`, `apps/cli/src/internal/traceText.ts` and `docs/run-records.md`. Then drop the `./records` entry from the
+  `apps/cli/src/commands/trace.ts`, `apps/cli/src/internal/traceText.ts`, `docs/run-records.md` and
+  `docs/run-history.md`. Then drop the `./records` entry from the
   package's `exports`; the `src/records/**` override and the `**/records/**` groups in `.oxlintrc.json`; the
   `records` option in `apps/cli/src/Cli.ts` and `main.ts`; in `apps/cli/src/commands/run.ts` the `--record`
   flag, `sourceOf`, `destination`, `asPrinted` and `recorded`, with `comfyRecord` in `internal/config.ts`; and
-  the sections on records in the READMEs. `RunTemplate`'s `withWorkflow` can stay: it is the client's own.
+  the sections on records in the READMEs. `RunTemplate`'s `withWorkflow` and the `outputs` and `found` of a
+  `Queued` event can stay: they are the client's own.
   `src/internal/runTracker.ts` stays for `PromptState` and `ComfyTrace`.
 - **Run tracing (`ComfyTrace`).** Delete `packages/effect-comfy/src/ComfyTrace.ts` and
   `packages/effect-comfy/test/ComfyTrace.test.ts`, drop its line in `src/index.ts` and its mention

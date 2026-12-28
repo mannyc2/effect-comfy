@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "id": "20261226-141512800-9b1d4e",
+  "startedAt": "2026-12-26T14:15:12.800Z",
+  "writtenAt": "2026-12-26T14:15:17.300Z",
+  "key": "1c0ffee5",
+  "server": {
+    "url": "http://127.0.0.1:8188"
+  },
+  "promptId": "00000000-0000-4000-8000-000000000002",
+  "queueNumber": 13,
+  "found": true,
+  "queued": 21.6,
+  "running": 1630.2,
+  "lastEvent": 4475.9,
+  "ended": 4475.9,
+  "outcome": {
+    "_tag": "Succeeded",
+    "files": 1
+  },
+  "cached": [],
+  "nodes": {
+    "9": {
+      "ms": 85.9,
+      "turns": 1
+    }
+  },
+  "turns": [
+    {
+      "node": "9",
+      "start": 4390,
+      "end": 4475.9
+    }
+  ]
+}

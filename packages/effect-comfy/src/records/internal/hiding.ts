@@ -9,7 +9,7 @@
 import { Array, Effect, Option, Predicate, Record, Result, Schema, String, Struct } from "effect"
 import { Url } from "effect/http"
 import type { NodeErrors } from "../../ComfySchema.ts"
-import { validationIssues } from "../../ComfyError.ts"
+import { type PromptValidationError, validationIssues } from "../../ComfyError.ts"
 import { isLink } from "../../internal/apiGraph.ts"
 import { isModelFile, modelFile } from "../../internal/modelFiles.ts"
 import { ApiNode, type ApiWorkflow } from "../../workflow/ApiWorkflow.ts"
@@ -25,6 +25,9 @@ export type Mark = (text: string) => Effect.Effect<string>
 
 /** What a mark starts with. A text that starts with it is never shown, so a mark can be told from a text. */
 export const markPrefix = "~"
+
+/** A text with all marks in it made the same, since those of two keys can't be compared. */
+export const withoutMarks = (text: string): string => String.replace(text, /~[0-9a-f]{12}/g, markPrefix)
 
 const shownIf =
   (isShown: (text: string) => boolean) =>
@@ -193,6 +196,16 @@ export const reported = (mark: Mark, nodeErrors: NodeErrors | undefined): Effect
       input: issue.extraInfo?.inputName
     })
   )
+
+/**
+ * Why ComfyUI refused a workflow as a whole, as it does one without an output node.
+ * Which class it does not have, and of which node, it says only here.
+ */
+export const refused = (
+  mark: Mark,
+  { errorType, extraInfo = {} }: Pick<PromptValidationError, "errorType" | "extraInfo">
+): Effect.Effect<Problem> =>
+  problem(mark, { code: errorType, nodeId: extraInfo.nodeId, classType: extraInfo.classType })
 
 /** The problems this library's own checks of a workflow found, without their words. */
 export const checked = (mark: Mark, problems: ReadonlyArray<WorkflowProblem>): Effect.Effect<ReadonlyArray<Problem>> =>

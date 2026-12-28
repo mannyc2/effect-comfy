@@ -108,7 +108,7 @@ layer(Env, { buildPerTest: true })("A run that fails while its prompt may run", 
       const promptId = yield* ComfySchema.randomPromptId
       const queued = yield* comfy("QueuePrompt", { workflow: workflow("Waits"), promptId })
       const run = yield* inBackground(network.comfy("Run", { workflow: workflow("Waits"), promptId }))
-      assert.deepStrictEqual(yield* Queue.take(run), ComfySchema.RunEvent.cases.Queued.make(queued))
+      assert.deepStrictEqual(yield* Queue.take(run), ComfySchema.RunEvent.cases.Queued.make({ ...queued, found: true }))
       // Its next look at the prompt fails for good.
       yield* network.reach({ http: Network.only("/api/queue", Network.proxyError(404)), sockets: true })
       yield* TestClock.adjust("5 seconds")

@@ -13,7 +13,10 @@ layer(Env, { buildPerTest: true })("WatchPrompt", (it) => {
       const comfy = yield* ComfyClient.ComfyClient
       const queued = yield* comfy("QueuePrompt", { workflow: workflow("Waits") })
       const watch = yield* inBackground(comfy("WatchPrompt", { promptId: queued.promptId }))
-      assert.deepStrictEqual(yield* Queue.take(watch), ComfySchema.RunEvent.cases.Queued.make(queued))
+      assert.deepStrictEqual(
+        yield* Queue.take(watch),
+        ComfySchema.RunEvent.cases.Queued.make({ ...queued, found: true })
+      )
       yield* (yield* FakeComfy.Fake).release
       const events = names(yield* Queue.collect(watch))
       assert.deepStrictEqual([events[0], events.at(-1)], ["Started", "Succeeded"])
