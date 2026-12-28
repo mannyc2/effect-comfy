@@ -98,8 +98,8 @@
  * - `COMFY_DRAW_BACKDROP`: what `comfy draw` puts behind the window, for `--backdrop`.
  * - `COMFY_DRAW_PADDING`: how much of the backdrop `comfy draw` leaves around the
  *   window, for `--padding`.
- * - `COMFY_DRAW_FONT`: the font file of `comfy draw` for Chinese, Japanese and
- *   Korean text, for `--font`.
+ * - `COMFY_DRAW_FONT`: the font file of `comfy draw` for text that is not in the
+ *   Latin, Greek or Cyrillic alphabet, for `--font`.
  *
  * @since 0.0.0
  */
@@ -459,7 +459,9 @@ export const run = <E, EC, RC, EN, RN>(options: Options<E, EC, RC, EN, RN>) => {
     (sub) => Command.withGlobalFlags(sub, clientRoutingFlags)
   )
   const comfy = Command.make("comfy").pipe(
-    Command.withDescription("ComfyUI from the terminal, as MCP tools, or behind an RPC host"),
+    Command.withDescription(
+      "ComfyUI from the terminal, as MCP tools, or behind an RPC host. COMFYUI_URL says where ComfyUI is (default: http://127.0.0.1:8188). COMFY_HOST_URL names a `comfy serve` to ask instead, with its token in COMFY_HOST_TOKEN."
+    ),
     Command.withSubcommands([
       ...derived,
       withRoutingFlags(Command.provide(runCommand, Layer.merge(options.client, options.records ?? Layer.empty))),

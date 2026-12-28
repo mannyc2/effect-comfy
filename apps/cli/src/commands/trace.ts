@@ -9,10 +9,9 @@ import {
   Console,
   DateTime,
   Effect,
-  FileSystem,
+  type FileSystem,
   Option,
-  Path,
-  type PlatformError,
+  type Path,
   Record,
   Result,
   Schema
@@ -22,6 +21,8 @@ import { RunDiff, RunRecord, RunRecords, RunTimeline } from "effect-comfy/record
 import { comfyRecord } from "../internal/config.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
 import * as Text from "../internal/traceText.ts"
+import type { Unusable } from "../internal/unusable.ts"
+import { writeOut } from "../internal/writeOut.ts"
 
 const Json = { space: 2 }
 
@@ -192,15 +193,12 @@ const exportRun = Command.make(
     )
   },
   Effect.fnUntraced(function* (input) {
-    const fs = yield* FileSystem.FileSystem
-    const path = yield* Path.Path
     const record = yield* find(input.run)
     const trace = yield* Schema.encodeEffect(TraceJson)(RunTimeline.trace(record, yield* DateTime.now))
     if (Option.isNone(input.out)) {
       return yield* Console.log(trace)
     }
-    yield* fs.makeDirectory(path.dirname(input.out.value), { recursive: true })
-    yield* fs.writeFileString(input.out.value, trace)
+    yield* writeOut(input.out.value, trace)
     return yield* Console.error(`wrote run ${record.id} to ${input.out.value}: open it at https://ui.perfetto.dev`)
   })
 ).pipe(
@@ -212,7 +210,7 @@ const exportRun = Command.make(
 /** The command, which reads the records in `RunRecords`. */
 export const trace: Subcommand<
   "trace",
-  CliError.CliError | TraceUnavailable | Schema.SchemaError | PlatformError.PlatformError | Config.ConfigError,
+  CliError.CliError | TraceUnavailable | Schema.SchemaError | Unusable | Config.ConfigError,
   RunRecords.RunRecords | FileSystem.FileSystem | Path.Path
 > = Command.make("trace").pipe(
   Command.withDescription("Look into the runs that comfy run recorded on this computer."),

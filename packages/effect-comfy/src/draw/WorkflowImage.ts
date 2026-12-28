@@ -301,11 +301,12 @@ export const png = Effect.fnUntraced(function* (
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))
 
 // A face for Chinese, Japanese or Korean is 20 MB and more, too large to put in
-// every SVG, so whoever looks at one sees such text in a face of their own.
+// every SVG, so whoever looks at one sees such text in a face of their own, as
+// they do any other text that this package has no typeface for.
+const ofViewer: ReadonlyArray<string> = [Fonts.wide, Fonts.korean, Fonts.other]
 const withoutLarge = (fonts: Text.Fonts["Service"]): Text.Fonts["Service"] => ({
   ...fonts,
-  inline: (font) =>
-    font.family === Fonts.wide || font.family === Fonts.korean ? Effect.succeed(font) : fonts.inline(font)
+  inline: (font) => (Array.contains(ofViewer, font.family) ? Effect.succeed(font) : fonts.inline(font))
 })
 
 // Every typeface by its name alone.

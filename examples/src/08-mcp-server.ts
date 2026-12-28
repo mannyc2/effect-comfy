@@ -9,9 +9,12 @@
  *
  *   "comfyui": {
  *     "command": "bun",
- *     "args": ["/path/to/08-mcp-server.ts", "portrait.json"],
+ *     "args": ["--conditions=@effect-comfy/source", "/path/to/08-mcp-server.ts", "portrait.json"],
  *     "env": { "COMFYUI_URL": "http://127.0.0.1:8188" }
  *   }
+ *
+ * The condition makes Bun read effect-comfy from this repository's source. Leave
+ * it out in a project of your own that has effect-comfy installed.
  *
  * The agent then sees `GetSystemStats`, `ListModels`, `GetQueue` and
  * `Interrupt`, plus `portrait` and `upscale`, each taking that workflow's

@@ -4,7 +4,17 @@
  * `--object-info` the node classes come from a saved node list, so no ComfyUI
  * needs to be running.
  */
-import { Console, Effect, FileSystem, Option, Path, type PlatformError, Record, Schema, type Scope } from "effect"
+import {
+  Console,
+  Effect,
+  type FileSystem,
+  Option,
+  type Path,
+  type PlatformError,
+  Record,
+  Schema,
+  type Scope
+} from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import type { Headers } from "effect/http"
 import type { ComfyClient } from "effect-comfy"
@@ -16,6 +26,7 @@ import { isDeclared, printDeclared } from "../internal/printError.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
 import type { Unusable } from "../internal/unusable.ts"
 import { readWorkflowFile } from "../internal/workflows.ts"
+import { writeOut } from "../internal/writeOut.ts"
 
 const WorkflowJson = Schema.fromJsonString(Schema.Unknown, { space: 2 })
 
@@ -62,16 +73,13 @@ export const convert = <E, R, EH = never, RH = never>(
     },
     Effect.fnUntraced(
       function* (input) {
-        const fs = yield* FileSystem.FileSystem
-        const path = yield* Path.Path
         const workflow = yield* readWorkflowFile(input.workflow)
         const api = Workflow.isEditor(workflow) ? yield* toApi(workflow, input.objectInfo, client, headers) : workflow
         const json = yield* Schema.encodeEffect(WorkflowJson)(api)
         if (Option.isNone(input.out)) {
           return yield* Console.log(json)
         }
-        yield* fs.makeDirectory(path.dirname(input.out.value), { recursive: true })
-        yield* fs.writeFileString(input.out.value, json)
+        yield* writeOut(input.out.value, json, input.workflow)
         return yield* Console.error(`wrote ${Record.size(api)} nodes to ${input.out.value}`)
       },
       Effect.catchIf(

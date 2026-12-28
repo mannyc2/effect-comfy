@@ -77,7 +77,7 @@
  *
  * @since 0.0.0
  */
-import { type ByteSize, Effect, Layer, Option, type Redacted } from "effect"
+import { type ByteSize, Effect, Layer, Option, type Redacted, String } from "effect"
 import { Headers, HttpRouter, HttpServerResponse } from "effect/http"
 import { RpcMiddleware, type RpcSerialization } from "effect/rpc"
 import * as ComfyConnection from "./ComfyConnection.ts"
@@ -93,20 +93,28 @@ import * as IfRunning from "./internal/ifRunning.ts"
 import * as Previews from "./internal/previews.ts"
 import * as RpcGuards from "./RpcGuards.ts"
 
-// A call for a named backend (`PoolRouting.withBackend`, `comfy --backend`) is
-// for one of several ComfyUIs, and must not reach the only one here instead:
-// it may empty a queue.
+// A call for a named backend, or for one with some tags (`comfy --backend`,
+// `comfy --tags`), is for one of several ComfyUIs, and must not reach the only
+// one here instead: it may empty a queue.
 class OneComfyUI extends RpcMiddleware.Service<OneComfyUI>()("effect-comfy/ComfyHost/OneComfyUI", {
   error: ComfyRequestError
 }) {}
 
-const layerOneComfyUI = Layer.succeed(OneComfyUI, (call, { headers }) =>
-  Option.match(Headers.get(headers, CallHeaders.backend), {
-    onNone: () => call,
-    onSome: (id) =>
-      Effect.fail(errorStatus(404, `Unknown ComfyUI backend "${id}": this host serves a single ComfyUI, unnamed`))
-  })
-)
+const layerOneComfyUI = Layer.succeed(OneComfyUI, (call, { headers }) => {
+  const named = Option.map(Headers.get(headers, CallHeaders.backend), (id) => `Unknown ComfyUI backend "${id}"`)
+  const tagged = Headers.get(headers, CallHeaders.tags).pipe(
+    Option.filter((tags) => String.trim(tags) !== ""),
+    Option.map((tags) => `No ComfyUI backend has the tags "${tags}"`)
+  )
+  return Option.match(
+    Option.orElse(named, () => tagged),
+    {
+      onNone: () => call,
+      onSome: (what) =>
+        Effect.fail(errorStatus(404, `${what}: this host serves a single ComfyUI, without a name or tags`))
+    }
+  )
+})
 
 /**
  * `ComfyRpcs` as the host serves it: behind optional `RpcGuards.RateLimit`,

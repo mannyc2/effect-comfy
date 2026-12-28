@@ -58,11 +58,15 @@ layer(Page, { buildPerTest: true })("the page of the kit", (it) => {
     assert.deepStrictEqual(blocksInParagraphs("<p>On <span>A100</span></p><div><p>it</p></div>"), [])
   })
 
-  it.effect("has no paragraph that a browser would end early, nor has the question to the reference", () =>
-    Effect.gen(function* () {
-      assert.deepStrictEqual(blocksInParagraphs((yield* ssr(Design, {})).html), [])
-      assert.deepStrictEqual(blocksInParagraphs((yield* ssr(Question, {})).html), [])
-    }).pipe(Effect.scoped)
+  it.effect(
+    "has no paragraph that a browser would end early, nor has the question to the reference",
+    () =>
+      Effect.gen(function* () {
+        assert.deepStrictEqual(blocksInParagraphs((yield* ssr(Design, {})).html), [])
+        assert.deepStrictEqual(blocksInParagraphs((yield* ssr(Question, {})).html), [])
+      }).pipe(Effect.scoped),
+    // The first to render the whole page, which can take a busy machine over five seconds.
+    30_000
   )
 
   it.effect("has each id once, and a name for whatever opens", () =>

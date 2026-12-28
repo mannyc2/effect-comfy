@@ -37,7 +37,7 @@ import {
   Effect,
   FileSystem,
   Option,
-  Path,
+  type Path,
   Record,
   Schema,
   type Scope,
@@ -64,6 +64,7 @@ import { isDeclared, printDeclared } from "../internal/printError.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
 import { about, safe, safeLines, Unusable } from "../internal/unusable.ts"
 import { workflowArgument } from "../internal/workflows.ts"
+import { writeOut } from "../internal/writeOut.ts"
 
 // A file to write, and what its name says to write in it.
 interface Target {
@@ -266,7 +267,9 @@ const flags = {
   ),
   objectInfo: objectInfoFlag,
   font: Flag.File("font").pipe(
-    Flag.withDescription("A TrueType or OpenType file for Chinese, Japanese and Korean text (default: the system's)"),
+    Flag.withDescription(
+      "A TrueType or OpenType file for all text that is not in the Latin, Greek or Cyrillic alphabet (default: the system's, for Chinese, Japanese and Korean, which this file then replaces)"
+    ),
     Flag.withFallbackConfig(Config.String("COMFY_DRAW_FONT")),
     Flag.optional
   ),
@@ -317,7 +320,8 @@ const fontsOf = Effect.fnUntraced(function* (font: Option.Option<string>) {
   const fs = yield* FileSystem.FileSystem
   return yield* Option.match(font, {
     onNone: () => Fonts.systemFiles,
-    onSome: (file) => Effect.as(about(file)(fs.access(file, { readable: true })), { wide: font, korean: font })
+    onSome: (file) =>
+      Effect.as(about(file)(fs.access(file, { readable: true })), { wide: font, korean: font, other: font })
   })
 })
 
@@ -473,8 +477,6 @@ export const draw = <E, R, EH = never, RH = never>(
     place: Source.Place,
     comfy: Effect.Effect<ComfyClient.ComfyClient["Service"], E2, R2>
   ) {
-    const fs = yield* FileSystem.FileSystem
-    const path = yield* Path.Path
     yield* refuseMixed(input)
     // A card is made to be shown to others, so it has the workflow in it only when that is asked for.
     const embed = Option.getOrElse(input.embed, () => !input.card)
@@ -566,9 +568,7 @@ export const draw = <E, R, EH = never, RH = never>(
     if (Option.isSome(out)) {
       const { file } = out.value
       const bytes = Option.getOrThrow(isSvg ? svg : png)
-      yield* about(file)(
-        Effect.andThen(fs.makeDirectory(path.dirname(file), { recursive: true }), fs.writeFile(file, bytes))
-      )
+      yield* writeOut(file, bytes, input.workflow)
       yield* Console.log(file)
     }
     if (input.copy) {

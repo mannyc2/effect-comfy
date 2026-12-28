@@ -199,8 +199,9 @@ makes the files, and `coverage.ts` lists what one face has and the other lacks.
 - **Pictures in a note** show as their descriptions in Nodes 2.0, and not at all in the classic look,
   whose editor leaves them out too. Drawing never uses the network.
 - **HTML in a note** is read for what it says and for how its words are set (`b`, `i`, `u`, `s`, `code`,
-  `kbd`, `mark`, `sub`, `sup`, `font` with a color, a link, a line break). Nothing is centered, a list
-  written in HTML has no bullets, and `<details>` is open.
+  a link, a line break). The words in any other tag, such as `kbd`, `mark`, `sub`, `sup` or a colored
+  `font`, are drawn plain. Nothing is centered, a list written in HTML has no bullets, and `<details>`
+  is open.
 - **There are no scroll bars.** A text too long for its box ends where the box does.
 
 ## Limits

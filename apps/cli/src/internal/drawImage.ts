@@ -15,7 +15,13 @@ export class NotDrawn extends Schema.TaggedError<NotDrawn, { readonly brand: uni
   }
 }
 
-const languages = { wide: "Chinese and Japanese", korean: "Korean" }
+const notFound = "this machine has no typeface for it where one is usually kept"
+/** What a PNG leaves blank, by the font file it lacks, and why. */
+export const blanks: Readonly<Record<keyof Fonts.Files, string>> = {
+  wide: `The Chinese and Japanese text is left blank: ${notFound}.`,
+  korean: `The Korean text is left blank: ${notFound}.`,
+  other: "The text in Arabic, Hebrew, Thai, Hindi or another such script is left blank: comfy has no typeface for it."
+}
 
 /** What a drawing can be written as. */
 export type Format = "png" | "svg"
@@ -76,10 +82,7 @@ const pngOf = Effect.fnUntraced(function* (
   files: Fonts.Files
 ) {
   for (const name of Fonts.missing(yield* WorkflowImage.scene(placed, settled), files)) {
-    yield* Console.error(
-      `The ${languages[name]} text is left blank: this machine has no typeface for it where one is usually kept. ` +
-        "Pass a font file that has it with --font."
-    )
+    yield* Console.error(`${blanks[name]} Pass a font file with --font that has it and the picture's other scripts.`)
   }
   return yield* WorkflowImage.png(placed, settled)
 })

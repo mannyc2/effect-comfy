@@ -1,6 +1,24 @@
 import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Cause, DateTime, Effect, Exit, Layer, Option, Predicate, Ref, Runtime, Schema, String } from "effect"
+import {
+  Array,
+  Cause,
+  DateTime,
+  Effect,
+  Exit,
+  FileSystem,
+  Layer,
+  Option,
+  Path,
+  Predicate,
+  Record,
+  Ref,
+  Runtime,
+  Schema,
+  Stdio,
+  Stream,
+  String
+} from "effect"
 import { Tool } from "effect/ai"
 import { CliError, Command } from "effect/cli"
 import { Base64 } from "effect/encoding"
@@ -498,17 +516,116 @@ layer(Layer.mergeAll(SearchRpcs.toLayer({ Search: () => Effect.void }), NodeServ
             )
         )
         assert.deepStrictEqual(shown, [
-          "Words to look for",
-          "Where to look",
+          "Words to look for (required)",
+          "Where to look (required)",
           "How many to return",
           "Nothing older than this",
           "Match whole words",
-          "Tags it must have (JSON)",
+          "Tags it must have (one, or a JSON list, or @file, or @- for stdin) (required)",
           "sortBy",
-          "reverse",
-          "skipIds (JSON)"
+          "reverse (required)",
+          "skipIds (one, or a JSON list, or @file, or @- for stdin) (required)"
         ])
       }).pipe(Effect.scoped)
+    )
+  }
+)
+
+class ShowRpcs extends RpcGroup.make(
+  Rpc.make("Show", {
+    payload: {
+      tags: Schema.optional(Schema.Array(Schema.String)),
+      ids: Schema.optional(Schema.NonEmptyArray(Schema.Int)),
+      either: Schema.optionalKey(Schema.Union([Schema.Array(Schema.String), Schema.Struct({ sides: Schema.Int })])),
+      shape: Schema.optional(Schema.Struct({ sides: Schema.Int }))
+    },
+    success: Schema.Unknown
+  }).annotate(Tool.Readonly, true),
+  Rpc.make("Pair", { payload: { from: Schema.String, sortTo: Schema.String }, success: Schema.Unknown }).annotate(
+    Tool.Readonly,
+    true
+  )
+) {}
+
+const ShowHandlers = ShowRpcs.toLayer({
+  Show: (given) => Effect.succeed(given),
+  Pair: (given) => Effect.succeed(given)
+})
+
+layer(Layer.mergeAll(ShowHandlers, NodeServices.layer, TestConsole.layer), { buildPerTest: true })(
+  "flags of a JSON value",
+  (it) => {
+    // `$` stands for a folder with these files.
+    const files = {
+      "square.json": '{"sides":4}',
+      "tags.json": '["a","b"]',
+      "cut.json": '{"sides":',
+      "all.json": '{"ids":[1]}'
+    }
+    const show = Effect.fnUntraced(function* (args: ReadonlyArray<string>, stdin = "") {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const folder = yield* fs.makeTempDirectoryScoped()
+      for (const [name, text] of Record.toEntries(files)) {
+        yield* fs.writeFileString(path.join(folder, name), text)
+      }
+      const cli = RpcCli.make(ShowRpcs, {
+        name: "shapes",
+        client: RpcTest.makeClient(ShowRpcs, { flatten: true }),
+        expose: ["Show", "Pair"]
+      })
+      yield* Command.runWith(cli, { version: "0.0.0" })(
+        Array.map(args, (arg) => String.replace(arg, "$", `${folder}/`))
+      ).pipe(
+        Effect.provideServiceEffect(
+          Stdio.Stdio,
+          Effect.map(Stdio.Stdio, (stdio) => ({ ...stdio, stdin: Stream.make(new TextEncoder().encode(stdin)) }))
+        )
+      )
+      return yield* parseJson((yield* TestConsole.logLines)[0])
+    })
+    const refused = (args: ReadonlyArray<string>) => Effect.flip(Effect.asVoid(show(args)))
+
+    it.effect.each<readonly [args: ReadonlyArray<string>, given: unknown, stdin?: string]>([
+      [["--tags", "fox"], { tags: ["fox"] }],
+      [["--tags", "12"], { tags: ["12"] }],
+      [["--tags", '["a", "b"]'], { tags: ["a", "b"] }],
+      [["--tags", "@$tags.json"], { tags: ["a", "b"] }],
+      [["--ids", "7"], { ids: [7] }],
+      [["--either", "fox"], { either: ["fox"] }],
+      [["--either", '{"sides":3}'], { either: { sides: 3 } }],
+      [["--shape", '{"sides":3}'], { shape: { sides: 3 } }],
+      [["--shape", "@$square.json"], { shape: { sides: 4 } }],
+      [["--shape", "@-"], { shape: { sides: 5 } }, '{"sides":5}'],
+      [["--json", "@$all.json", "--tags", "fox"], { ids: [1], tags: ["fox"] }]
+    ])("%j", ([args, given, stdin]) =>
+      Effect.gen(function* () {
+        assert.deepStrictEqual(yield* show(["show", ...args], stdin), given)
+      })
+    )
+
+    it.effect.each<readonly [args: ReadonlyArray<string>, says: RegExp]>([
+      [["--shape", "@$missing.json"], /--shape: "@.*missing\.json".*File does not exist: .*missing\.json/],
+      [["--shape", "@$cut.json"], /--shape: "@.*cut\.json".*valid JSON/],
+      [["--tags", "[fox]"], /--tags: "\[fox\]".*valid JSON/],
+      [["--tags", "fox,owl"], /--tags: "fox,owl".*valid JSON/],
+      [["--tags", ""], /--tags\. .*valid JSON/],
+      [["--ids", "seven"], /--ids: "seven".*a finite number/]
+    ])("%j is refused by name", ([args, says]) =>
+      Effect.gen(function* () {
+        const error = yield* refused(["show", ...args])
+        assert.instanceOf(error, CliError.ShowHelp)
+        assert.match(error.errors[0]?.message ?? "", says)
+      })
+    )
+
+    it.effect("names every flag that is missing, unless --json has its field", () =>
+      Effect.gen(function* () {
+        const none = yield* refused(["pair"])
+        assert.strictEqual(none.message, "Missing --from, --sort-to")
+        const one = yield* refused(["pair", "--json", '{"from":"a"}'])
+        assert.strictEqual(one.message, "Missing --sort-to")
+      })
     )
   }
 )

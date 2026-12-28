@@ -323,4 +323,8 @@ export const serve = <E, EN, RN>(options: {
         )
       )
     })
-  ).pipe(Command.withDescription("Serve ComfyUI over a WebSocket behind a bearer token (single or multi-backend)."))
+  ).pipe(
+    Command.withDescription(
+      "Serve the ComfyUI at COMFYUI_URL, or several (--backend), over a WebSocket. Set COMFY_HOST_TOKEN to the token callers must send; without it the host does not start."
+    )
+  )

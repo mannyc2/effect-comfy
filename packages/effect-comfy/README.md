@@ -38,8 +38,10 @@ const program = Effect.gen(function* () {
   const events = comfy("RunTemplate", { source }).pipe(Stream.tap((event) => Console.log(event._tag)))
   const outputs = yield* ComfySchema.outputsOf(events)
   for (const image of ComfySchema.imagesOf(outputs)) {
-    // ComfyUI names the file: keep its last part, so a name with a folder in it lands here too.
-    yield* fs.writeFile(path.basename(image.filename), yield* comfy("GetImage", image))
+    // ComfyUI names the file and its folder. Joined to "/" first, a ".." in either stays in this folder.
+    const file = path.join(".", path.join("/", image.subfolder, image.filename))
+    yield* fs.makeDirectory(path.dirname(file), { recursive: true })
+    yield* fs.writeFile(file, yield* comfy("GetImage", image))
   }
 })
 
@@ -466,6 +468,11 @@ drives the adapters:
 `RpcMcp.layer(ComfyRpcs.ComfyRpcs, { client: Effect.service(ComfyClient.ComfyClient), expose })`.
 `ComfyClient.layerFromConnection` runs the client over a `ComfyConnection` you provide, so it can
 share one connection with a `ComfyHost` in the same process.
+
+`rateLimit` limits how often a host is called, for example to
+`{ limit: 2, window: "1 minute", procedures: ["Run", "RunTemplate", "QueuePrompt"] }`. Its `key` says who is
+counted together; without one, everyone shares the limit. A call too many fails with status 429, for which
+`ComfyError.isTransient` is true.
 
 Update a host's clients along with it. The `Events` stream of a 0.0.4 client ends at the first event
 0.0.4 does not know, which a newer host sends as soon as it connects to ComfyUI (`FeatureFlags`). It
@@ -900,17 +907,18 @@ What is not in the picture:
   a few colors;
 - links that end in the air, price and BETA badges, warnings about missing models, and the pictures in
   a note, which show as their descriptions;
-- in a PNG, Chinese, Japanese and Korean text, unless you give it a typeface, since those are too large
-  to ship: `Fonts.systemFiles` finds the system's, for `WorkflowImage.layerWith`.
+- in a PNG, text in any other script than Latin, Greek and Cyrillic, unless you give
+  `WorkflowImage.layerWith` a font file for it: `Fonts.systemFiles` finds the system's for Chinese,
+  Japanese and Korean, and `Fonts.missing` says what a drawing lacks.
 
 ## Entry points
 
 | Import                  | What it holds                                                                                                                                                                                                                    |
 | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `effect-comfy`          | The client: `ComfyClient`, `ComfyConnection`, `ComfyRpcs`, `ComfyError`, `ComfyHost`, `ComfyUploads`, `SavedWorkflow`, `RunSse`, `ComfyLifecycle`, ...                                                                           |
-| `effect-comfy/pool`     | In-process multi-backend pooling: `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PromptDirectory`, `PoolRouting`, `PoolAffinity`, `PoolLifecycle`                                                                                 |
-| `effect-comfy/host`     | Multi-backend fleet host & control plane: `MultiHost`, `ClusterControl`, `ClusterRpcs`, `HostObservability`                                                                                                                      |
-| `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `NodeSuggestions`, `PngMetadata`, `PromptElement`, `Recipe`, `Template`, `Workflow`                                                          |
+| `effect-comfy`          | The client: `ComfyClient`, `ComfyConnection`, `ComfyRpcs`, `ComfyError`, `ComfyHost`, `ComfyUploads`, `SavedWorkflow`, `RunSse`, `ComfyLifecycle`, and those named below                                                         |
+| `effect-comfy/pool`     | In-process multi-backend pooling: `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PromptDirectory`, `PoolRouting`, `PoolAffinity`, `PoolLifecycle`, `PoolHooks`, `PoolSchema`, `PoolError`                                         |
+| `effect-comfy/host`     | Multi-backend fleet host & control plane: `MultiHost`, `ClusterControl`, `ClusterRpcs`, `HostObservability`, `HostSchema`                                                                                                        |
+| `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `NodeSuggestions`, `PngMetadata`, `PromptElement`, `Recipe`, `Template`, `Workflow`, `WorkflowProblem`                                       |
 | `effect-comfy/draw`     | A workflow as a picture: `WorkflowView`, `WorkflowImage`, `WorkflowGeometry`, `Layout`, `Look`, `Theme`, `Frame`, `Card`, `Backdrop` and `Fonts`, with the packages named under [Drawing a workflow](#drawing-a-workflow)        |
 | `effect-comfy/graph`    | `Graph` (the typed builder), `NodeCodegen` (what `comfy codegen` writes), `ModelCodegen` (what `comfy models` writes), `SavedWorkflowCodegen` (the types of your saved workflows) and `GraphCodegen` (what `comfy to-ts` writes) |
 | `effect-comfy/records`  | `RunRecorder` writes and `RunRecords` keeps a file for each run. `RunRecord` is the format, `RunDiff` compares two, `RunTimeline` exports one, `RunHistory` finds why one failed or was slow, and `RunWords` says it in English  |
@@ -919,6 +927,12 @@ What is not in the picture:
 | `effect-comfy/cli`      | `RpcCli`: any `RpcGroup` as command-line subcommands                                                                                                                                                                             |
 | `effect-comfy/mcp`      | `RpcMcp` and `TemplateTools`: any `RpcGroup`, and workflows, as MCP tools                                                                                                                                                        |
 | `effect-comfy/testing`  | `FakeComfy`, a fake ComfyUI to test against, on your server or in memory, `Samples`, the data it serves, `DryRun`, your code run without a GPU, and `Cassette`, a ComfyUI's answers recorded and replayed                        |
+
+`effect-comfy` also has `ComfySchema` (the types of every call), `ComfyEvents` (what ComfyUI sends over
+its WebSocket), `ComfyPreflight` (checks a workflow before it is queued), `ComfyTrace` (a run as tracing
+spans), `PromptState` and `QueueState` (a prompt and the queue as they stand, for a UI), `ImageInfo` (a
+picture's format and size), `UploadStream` (an upload read as it is sent), `RpcGuards` (what a host asks
+of its callers) and `ComfyHandlers` (the calls themselves, for a server of your own).
 
 `effect-comfy/workflow` and `effect-comfy/graph` need no HTTP client or socket, so they suit a
 browser bundle or a build script.
