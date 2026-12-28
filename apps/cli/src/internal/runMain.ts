@@ -1,24 +1,30 @@
 /** How the programs of this package run on Node. */
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime"
-import { Cause, Effect, type Layer, Predicate, Runtime } from "effect"
+import { Cause, Effect, type Layer, MutableRef, Predicate, Runtime } from "effect"
 import * as Platform from "./platform.ts"
 
 // Interrupts what it races with once nobody reads what the program writes, as
 // after `| head -1`, or when an MCP client is gone: Node tells it with an error
-// of the stream, and ends a program that does not listen for it. Any other
-// error, such as a full disk, fails the program. It listens until the process
-// ends, since Node can tell it after the last line.
-const outputGone = Effect.callback<never>((resume) => {
-  process.stdout.on("error", (error) => resume(notWritten(error)))
-  process.stderr.on("error", (error) => resume(notWritten(error)))
-})
+// of the stream, and ends a program that does not listen for it. That is no
+// matter to one that has ended by itself. Any other error, such as a full disk,
+// fails the program. It listens until the process ends, since Node can tell it
+// after the last line.
+const outputGone = (hasEnded: MutableRef.MutableRef<boolean>) =>
+  Effect.callback<void>((resume) => {
+    const onError = (error: NodeJS.ErrnoException) =>
+      resume(error.code !== "EPIPE" ? Effect.die(error) : MutableRef.get(hasEnded) ? Effect.void : Effect.interrupt)
+    process.stdout.on("error", (error) => onError(error))
+    process.stderr.on("error", (error) => onError(error))
+  })
 
-const notWritten = (error: NodeJS.ErrnoException) => (error.code === "EPIPE" ? Effect.interrupt : Effect.die(error))
-
-// Waits until what the program wrote is out: Node tells what went wrong with it
-// only later, when a command that printed one text has already succeeded.
+// Waits until what the program wrote is out. When it can't be written, Node
+// tells `outputGone`, which may be after a command that printed one text.
 const written = Effect.callback<void>((resume) => {
-  process.stdout.write("", (error) => resume(Predicate.isNullish(error) ? Effect.void : notWritten(error)))
+  process.stdout.write("", (error) => {
+    if (Predicate.isNullish(error)) {
+      resume(Effect.void)
+    }
+  })
 })
 
 /**
@@ -27,7 +33,11 @@ const written = Effect.callback<void>((resume) => {
  * `NodeRuntime.runMain` would log it outside `Platform.layer`, on stdout.
  */
 export const runMain = <A, E>(program: Effect.Effect<A, E, Layer.Success<typeof Platform.layer>>): void =>
-  Effect.raceFirst(Effect.andThen(program, written), outputGone).pipe(
+  Effect.suspend(() => {
+    const hasEnded = MutableRef.make(false)
+    const whole = Effect.tap(program, () => Effect.sync(() => MutableRef.set(hasEnded, true)))
+    return Effect.raceFirst(Effect.andThen(whole, written), outputGone(hasEnded))
+  }).pipe(
     Effect.tapCause((cause) =>
       Cause.hasInterruptsOnly(cause) || !Runtime.getErrorReported(Cause.squash(cause))
         ? Effect.void

@@ -48,21 +48,31 @@ const troubles: ReadonlyArray<readonly [tag: string, says: string]> = [
   ["BadResource", "This is not a file"]
 ]
 
-const reasonOf = (error: { readonly message: string }): string =>
-  Option.match(
-    Array.findFirst(troubles, ([tag]) => PlatformError.isPlatformError(error) && Predicate.isTagged(error.reason, tag)),
-    { onNone: () => error.message, onSome: ([, says]) => says }
+// What the system says of any other, such as a full disk, is in the cause.
+const reasonOf = (error: { readonly message: string }): string => {
+  if (!PlatformError.isPlatformError(error)) {
+    return error.message
+  }
+  const { reason } = error
+  return Option.match(
+    Array.findFirst(troubles, ([tag]) => Predicate.isTagged(reason, tag)),
+    {
+      onNone: () => (Predicate.isError(reason.cause) ? reason.cause.message : error.message),
+      onSome: ([, says]) => says
+    }
   )
-
-/** Says in one line which file could not be read or written, for a command that has no words of its own for it. */
-export const unusableFile = (error: PlatformError.PlatformError): Unusable =>
-  new Unusable({
-    given: `${(Predicate.isTagged(error.reason, "BadArgument") ? undefined : error.reason.pathOrDescriptor) ?? error.reason.module}`,
-    reason: reasonOf(error)
-  })
+}
 
 /** Says what a failure is about: the file, or whatever else was given. */
 export const about =
   (given: string) =>
   <A, E extends { readonly message: string }, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, Unusable, R> =>
     Effect.mapError(self, (error) => new Unusable({ given, reason: reasonOf(error) }))
+
+/** The same for `file`, of work that can also fail for what is no file's matter: that error stays as it is. */
+export const aboutFile =
+  (file: string) =>
+  <A, E, R>(self: Effect.Effect<A, E | PlatformError.PlatformError, R>): Effect.Effect<A, E | Unusable, R> =>
+    Effect.mapError(self, (error) =>
+      PlatformError.isPlatformError(error) ? new Unusable({ given: file, reason: reasonOf(error) }) : error
+    )

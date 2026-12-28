@@ -1,6 +1,6 @@
 /** `comfy serve` in front of several ComfyUIs, the flags that route a call to one, and `comfy backends`. */
 import { assert, layer } from "@effect/vitest"
-import { Array, Config, Effect, Record, Result, Schedule, Schema, String } from "effect"
+import { Array, Config, Effect, Fiber, Record, Result, Schedule, Schema, String } from "effect"
 import { CliError } from "effect/cli"
 import { Cookies, HttpClient, HttpClientRequest } from "effect/http"
 import { TestClock } from "effect/testing"
@@ -16,6 +16,7 @@ import {
   layerWith,
   nowhere,
   parsed,
+  printed,
   refused,
   serve,
   until
@@ -531,7 +532,10 @@ layer(layerWith({}), { buildPerTest: true })("comfy backends", (it) => {
       assert.instanceOf(error, RpcCli.ProcedureFailed)
       const text = Array.join(err, "\n")
       assert.include(text, '"_tag": "RpcClientError"')
-      assert.include(text, "No answer from the comfy serve host at ws://127.0.0.1:1/rpc. COMFY_HOST_URL names the host")
+      assert.include(
+        text,
+        "Could not connect to the comfy serve host at ws://127.0.0.1:1/rpc. COMFY_HOST_URL names the host."
+      )
       assert.notInclude(text, "ComfyUnreachable")
     })
   )
@@ -547,7 +551,26 @@ layer(layerWith({}), { buildPerTest: true })("comfy backends", (it) => {
       assert.instanceOf(error, RpcCli.ProcedureFailed)
       const text = Array.join(err, "\n")
       assert.include(text, `The token was refused by the comfy serve host at ${url}. COMFY_HOST_TOKEN holds the token`)
-      assert.notInclude(text, "No answer")
+      assert.notInclude(text, "Could not connect")
+    })
+  )
+
+  it.effect("don't say that they could not connect when the host goes away in the middle", () =>
+    Effect.gen(function* () {
+      const { flags } = yield* twoComfyUIs
+      const { caller, stop } = yield* serve(flags)
+      const before = (yield* printed).out.length
+      const watching = yield* Effect.forkChild(refused(["backends", "watch-backends"], caller))
+      yield* printed.pipe(
+        Effect.filterOrFail(({ out }) => out.length > before),
+        Effect.retry({ times: 1000, schedule: Schedule.spaced("10 millis") }),
+        TestClock.withLive
+      )
+      yield* stop
+      const { err } = yield* Fiber.join(watching)
+      const text = Array.join(err, "\n")
+      assert.include(text, '"_tag": "RpcClientError"')
+      assert.notInclude(text, "Could not connect")
     })
   )
 })

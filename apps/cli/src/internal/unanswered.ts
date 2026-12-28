@@ -30,22 +30,20 @@ const isRequestError = Schema.is(ComfyError.ComfyRequestError)
 const isUnreachable = Schema.is(ComfyError.ComfyUnreachable)
 const isClientError = Schema.is(RpcClientError.RpcClientError)
 
-// What a command that asks the host itself, and no ComfyUI, fails with has a
-// status when the host answered with nothing else.
+// What a command that asks the host itself, and no ComfyUI, fails with. A socket that did not open has the status
+// when the host refused it.
 const sayOfHost = ({ reason }: RpcClientError.RpcClientError) =>
-  Effect.flatMap(asked, ({ at }) => {
-    const cause = Predicate.hasProperty(reason, "cause") ? reason.cause : undefined
-    if (cause instanceof HttpClientError.StatusCodeError) {
-      return cause.response.status === 401
-        ? Console.error(
-            `The token was refused by ${at}. COMFY_HOST_TOKEN holds the token, and COMFY_HOST_ADMIN_TOKEN the admin's.`
-          )
-        : Effect.void
-    }
-    return Predicate.isTagged(reason, "RpcClientDefect")
+  Effect.flatMap(asked, ({ at }) =>
+    !Predicate.isTagged(reason, "SocketOpenError")
       ? Effect.void
-      : Console.error(`No answer from ${at}. COMFY_HOST_URL names the host. ${why}`)
-  })
+      : !(reason.cause instanceof HttpClientError.StatusCodeError)
+        ? Console.error(`Could not connect to ${at}. COMFY_HOST_URL names the host.`)
+        : reason.cause.response.status === 401
+          ? Console.error(
+              `The token was refused by ${at}. COMFY_HOST_TOKEN holds the token, and COMFY_HOST_ADMIN_TOKEN the admin's.`
+            )
+          : Effect.void
+  )
 
 const sayOfComfyUI = Effect.flatMap(asked, ({ at, isHost }) =>
   Console.error(
@@ -57,7 +55,7 @@ const sayOfComfyUI = Effect.flatMap(asked, ({ at, isHost }) =>
 
 /**
  * Says on stderr, for a command that failed with `error`, where nothing
- * answered or who refused the token of `comfy backends`, if that is why.
+ * answered, or of `comfy backends` who refused its token, if that is why.
  */
 export const sayUnanswered = (error: unknown) =>
   isRequestError(error) && isUnreachable(error.reason)

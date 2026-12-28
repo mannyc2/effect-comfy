@@ -3,18 +3,7 @@
  * `--tags` already picks a backend on every client command, so an asset's are
  * `--tag`, repeated, or arguments.
  */
-import {
-  Array,
-  Console,
-  Effect,
-  FileSystem,
-  Option,
-  Path,
-  type PlatformError,
-  Schema,
-  type Scope,
-  Stream
-} from "effect"
+import { Array, Console, Effect, FileSystem, Option, Path, Schema, type Scope, Stream } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import type { Headers } from "effect/http"
 import { RpcClient } from "effect/rpc"
@@ -23,6 +12,7 @@ import { RpcCli } from "effect-comfy/cli"
 import { writeDownload } from "../internal/download.ts"
 import { printDeclared } from "../internal/printError.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
+import { about, type Unusable } from "../internal/unusable.ts"
 
 const CreatedAssetJson = Schema.fromJsonString(Schema.toCodecJson(ComfySchema.CreatedAsset), { space: 2 })
 const TagsAddedJson = Schema.fromJsonString(Schema.toCodecJson(ComfySchema.AssetTagsAdded), { space: 2 })
@@ -72,7 +62,7 @@ const mimeTypeFlag = (description: string) =>
  */
 export const getAssetContent: Subcommand<
   "get-asset-content",
-  PlatformError.PlatformError | Schema.SchemaError | RpcCli.ProcedureFailed,
+  Unusable | Schema.SchemaError | RpcCli.ProcedureFailed,
   ComfyClient.ComfyClient | FileSystem.FileSystem | Path.Path
 > = Command.make(
   "get-asset-content",
@@ -96,7 +86,7 @@ export const getAssetContent: Subcommand<
  */
 export const uploadAsset: Subcommand<
   "upload-asset",
-  PlatformError.PlatformError | Schema.SchemaError | RpcCli.ProcedureFailed,
+  Unusable | Schema.SchemaError | RpcCli.ProcedureFailed,
   ComfyClient.ComfyClient | FileSystem.FileSystem | Path.Path
 > = Command.make(
   "upload-asset",
@@ -120,7 +110,7 @@ export const uploadAsset: Subcommand<
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const asset = yield* comfy("UploadAsset", {
-      content: yield* fs.readFile(file),
+      content: yield* about(file)(fs.readFile(file)),
       filename: path.basename(file),
       tags,
       hash: Option.getOrUndefined(hash),

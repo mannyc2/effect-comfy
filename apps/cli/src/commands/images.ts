@@ -2,13 +2,14 @@
  * `comfy get-image` and `comfy upload-image`: binary file transfer commands
  * that read and write local files rather than passing raw bytes as JSON.
  */
-import { Console, Effect, FileSystem, Option, Path, type PlatformError, Schema, Stream } from "effect"
+import { Console, Effect, FileSystem, Option, Path, Schema, Stream } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { ComfyClient, ComfySchema } from "effect-comfy"
 import type { RpcCli } from "effect-comfy/cli"
 import { writeDownload } from "../internal/download.ts"
 import { printDeclared } from "../internal/printError.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
+import { about, type Unusable } from "../internal/unusable.ts"
 
 const ImageRefJson = Schema.fromJsonString(Schema.toCodecJson(ComfySchema.ImageRef), { space: 2 })
 
@@ -18,7 +19,7 @@ const ImageRefJson = Schema.fromJsonString(Schema.toCodecJson(ComfySchema.ImageR
  */
 export const getImage: Subcommand<
   "get-image",
-  PlatformError.PlatformError | Schema.SchemaError | RpcCli.ProcedureFailed,
+  Unusable | Schema.SchemaError | RpcCli.ProcedureFailed,
   ComfyClient.ComfyClient | FileSystem.FileSystem | Path.Path
 > = Command.make(
   "get-image",
@@ -57,7 +58,7 @@ export const getImage: Subcommand<
  */
 export const uploadImage: Subcommand<
   "upload-image",
-  PlatformError.PlatformError | Schema.SchemaError | RpcCli.ProcedureFailed,
+  Unusable | Schema.SchemaError | RpcCli.ProcedureFailed,
   ComfyClient.ComfyClient | FileSystem.FileSystem | Path.Path
 > = Command.make(
   "upload-image",
@@ -81,7 +82,7 @@ export const uploadImage: Subcommand<
     const comfy = yield* ComfyClient.ComfyClient
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
-    const image = yield* fs.readFile(file)
+    const image = yield* about(file)(fs.readFile(file))
     const filename = Option.getOrElse(name, () => path.basename(file))
     const ref = yield* comfy("UploadImage", {
       image,
@@ -100,7 +101,7 @@ export const uploadImage: Subcommand<
  */
 export const uploadMask: Subcommand<
   "upload-mask",
-  PlatformError.PlatformError | Schema.SchemaError | RpcCli.ProcedureFailed,
+  Unusable | Schema.SchemaError | RpcCli.ProcedureFailed,
   ComfyClient.ComfyClient | FileSystem.FileSystem | Path.Path
 > = Command.make(
   "upload-mask",
@@ -144,7 +145,7 @@ export const uploadMask: Subcommand<
     const comfy = yield* ComfyClient.ComfyClient
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
-    const image = yield* fs.readFile(file)
+    const image = yield* about(file)(fs.readFile(file))
     const filename = Option.getOrElse(name, () => path.basename(file))
     const ref = yield* comfy("UploadMask", {
       image,

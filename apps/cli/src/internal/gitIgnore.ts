@@ -3,6 +3,7 @@
  */
 import { Array, Effect, FileSystem, Option, Path, String } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
+import { about } from "./unusable.ts"
 
 /**
  * Run from a git hook, git would answer for the repository the hook names in
@@ -52,11 +53,13 @@ export const ignore = Effect.fnUntraced(function* (file: string) {
   const path = yield* Path.Path
   const ignores = path.join(path.dirname(file), ".gitignore")
   const entry = `/${String.replace(path.basename(file), /[\\*?[\]]/g, "\\$&")}`
-  const present = (yield* fs.exists(ignores)) ? yield* fs.readFileString(ignores) : ""
+  const present = yield* about(ignores)(
+    Effect.flatMap(fs.exists(ignores), (isThere) => (isThere ? fs.readFileString(ignores) : Effect.succeed("")))
+  )
   if (Array.contains(String.split(present, /\r?\n/), entry)) {
     return Option.none<string>()
   }
   const start = present === "" || String.endsWith(present, "\n") ? present : `${present}\n`
-  yield* fs.writeFileString(ignores, `${start}${entry}\n`)
+  yield* about(ignores)(fs.writeFileString(ignores, `${start}${entry}\n`))
   return Option.some(ignores)
 })
