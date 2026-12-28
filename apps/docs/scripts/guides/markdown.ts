@@ -72,13 +72,16 @@ const exhibit = (shown: Exhibit, others: ReadonlyArray<Beside>): string =>
     }
   })
 
-/** The files beside each step's program that no step before it had, or that are no longer as they were there. */
+/** The files beside each step's program that no step before it showed, or that are no longer as they were there. */
 const othersOf = (steps: ReadonlyArray<Step>): ReadonlyArray<ReadonlyArray<Beside>> => {
   const [, all] = Array.mapAccum(steps, Record.empty<string, string>(), (before, { exhibit: shown }) => {
-    const files = shown !== undefined && Exhibit.guards.Program(shown) ? (shown.program.files ?? []) : []
+    if (shown === undefined || !Exhibit.guards.Program(shown)) {
+      return [before, []]
+    }
+    const { code, file: name, files = [] } = shown.program
     const now = Record.fromIterableWith(files, (each) => [each.name, beside(each)])
     const others = Array.filter(files, (each) => !Option.contains(Record.get(before, each.name), beside(each)))
-    return [{ ...before, ...now }, others]
+    return [{ ...before, ...now, [name]: file(name, code.source) }, others]
   })
   return all
 }

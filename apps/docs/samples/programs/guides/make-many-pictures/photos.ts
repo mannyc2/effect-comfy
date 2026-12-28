@@ -77,6 +77,7 @@ const program = Effect.gen(function* () {
         Effect.catchTags({
           NoSuchElementError: () =>
             giveUp(name, "It saved no picture"),
+          PlatformError: ({ message }) => giveUp(name, message),
           PromptValidationError: (error) =>
             giveUp(name, ComfyError.formatValidationError(error)),
           RunFailed: ({ message }) => giveUp(name, message)

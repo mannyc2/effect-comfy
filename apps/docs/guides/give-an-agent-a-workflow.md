@@ -68,7 +68,7 @@ Claude Desktop reads the same `mcpServers`, with the whole path in `args`. In th
 
 `params` can give an input a name, but not a limit: a width goes as far as the node allows. For limits, for choices, or to add words of your own, write the tool as a function.
 
-`parameters` is all that an agent can send. What doesn't fit is refused before your function runs. Here the text can't be longer than 300 characters, the sizes have names, and the style is always yours.
+`parameters` is all that an agent can send. What doesn't fit is refused before your function runs. Here the text can't be longer than 300 characters, the sizes have names, and the style is always yours. The three names under `params` are from `postcards/autumn.json` again, so put those of your workflow there.
 
 `content` makes the answer, and here that is the pictures alone. `mimeType` has to be what your workflow saves. The workflow is still in each PNG, with your style too. To leave it out, have ComfyUI write the picture anew, with `comfy("GetImage", { ...image, channel: "rgb" })`.
 
@@ -90,9 +90,9 @@ An agent goes by what an error says, so say what to do next. It reads the messag
 
 ::Program{file="http"}
 
-So far each agent starts a server of its own, and each server has its own easel. Over HTTP all agents talk to one, and so they share the limit. `tool.ts` has the tool from before, and only the way in is new.
+So far each agent starts a server of its own, and each server has its own easel. Over HTTP all agents talk to one, and so they share the limit. `tool.ts` has the tool from before, with the ten seconds of this page again, so put your minutes there too. Only the way in is new.
 
-`McpServer.layerHttp` lets everyone in who can reach the port. `Door` asks them for a token first. That is a password you make up: `openssl rand -base64 32` prints a good one. Set `POSTCARDS_TOKEN` to it before you start `node server.ts`, and again where Claude Code runs. If it isn't set, the server stops with `Expected string at ["POSTCARDS_TOKEN"]`. The address goes into `.mcp.json`:
+`McpServer.layerHttp` lets everyone in who can reach the port. `Door` asks them for a token first. That is a password you make up: `node -p "crypto.randomUUID()"` prints a good one. Set `POSTCARDS_TOKEN` to it before you start `node server.ts`, and again where Claude Code runs. If it isn't set, the server stops with `Expected string at ["POSTCARDS_TOKEN"]`. The address goes into `.mcp.json`:
 
 ```json
 {

@@ -69,8 +69,9 @@ const program = (name: string, files: Program["files"]): Exhibit =>
     lit: []
   })
 
+const codeOf = (name: string, text: string) => Beside.cases.Code.make({ name, code: { source: text, lines: [] } })
 /** The program that calls the one of a step. It has the same name in each. */
-const caller = (text: string) => Beside.cases.Code.make({ name: "agent.ts", code: { source: text, lines: [] } })
+const caller = (text: string) => codeOf("agent.ts", text)
 
 describe("a guide as Markdown", () => {
   it.effect("has its words, what its commands print, and links to other Markdown", () =>
@@ -212,6 +213,26 @@ run(b)
       )
       const found = Array.map(Array.fromIterable(String.matchAll(text, /ask\(\d\)|## [A-D]/g)), ([each]) => each)
       assert.deepStrictEqual(found, ["## A", "ask(1)", "## B", "ask(4)", "## C", "## D", "ask(1)"])
+    })
+  )
+
+  it.effect("doesn't repeat a program that the step after it has beside its own", () =>
+    Effect.gen(function* () {
+      const guide = yield* made
+      const step = { words: { blocks: [] }, meant: {} }
+      const text = guideText(
+        {
+          ...guide,
+          steps: [
+            { ...step, id: "a", title: "A", exhibit: program("a", []) },
+            { ...step, id: "b", title: "B", exhibit: program("b", [codeOf("a.ts", "run(a)")]) },
+            { ...step, id: "c", title: "C", exhibit: program("c", [codeOf("a.ts", "run(again)")]) }
+          ]
+        },
+        []
+      )
+      const found = Array.map(Array.fromIterable(String.matchAll(text, /run\(\w+\)/g)), ([each]) => each)
+      assert.deepStrictEqual(found, ["run(a)", "run(b)", "run(c)", "run(again)"])
     })
   )
 

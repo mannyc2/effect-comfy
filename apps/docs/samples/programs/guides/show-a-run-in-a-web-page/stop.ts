@@ -26,6 +26,8 @@ paint.addEventListener("click", async () => {
   run = new AbortController()
   paint.disabled = true
   stop.disabled = false
+  bar.value = 0
+  note.textContent = "Sent"
   try {
     const response = await fetch("/api/picture", {
       method: "POST",

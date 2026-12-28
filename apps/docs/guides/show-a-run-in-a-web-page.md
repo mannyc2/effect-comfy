@@ -144,7 +144,7 @@ Nobody guesses the address of a picture, since the id in it is random. But whoev
 
 ComfyUI writes the whole workflow into each PNG, with the words. `comfy("GetImage", { ...image, channel: "rgb" })` gets one without it, and without transparency.
 
-The states tell the page the titles of your nodes, the names of the files, and what a node says when it fails. They don't have the address of ComfyUI, nor the token of a [host](/guides/share-one-comfyui).
+The states tell the page the titles of your nodes, the names of the files, and what a node says when it fails. If ComfyUI refuses a part of your workflow, they say why, and that can name your models. They don't have the address of ComfyUI, nor the token of a [host](/guides/share-one-comfyui).
 
 ## What can go wrong
 

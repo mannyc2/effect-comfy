@@ -52,13 +52,15 @@ This program is killed after a few seconds, and started again. ComfyUI doesn't n
 
 So `store.ts`, a new file next to `night.ts`, gives each picture an id. It saves the id in a file such as `pictures/storm.id` before anything is queued. After the second start `Run` finds both prompts by their ids, and nothing is made twice.
 
+To see that with your own ComfyUI, empty the folder `pictures` first, since all pictures are in it by now. Start the program, and end it a few seconds later from a second terminal, with `pkill -9 -f "node night.ts"` or in the Task Manager of Windows. Then start it again.
+
 The id goes last, when the picture is on your disk. As long as it is there the picture counts as `left`, even if there is a file with its name, since the program may have been killed while it wrote that. [Stop, retry, and never run twice](/guides/stop-and-retry) shows all that `Run` does with an id.
 
 ## Wait when ComfyUI is away
 
 ::Program{file="crash"}
 
-Now ComfyUI itself crashes, and is started again. It has forgotten its queue, so `Run` fails with `PromptNotFound`. `isBack` waits until ComfyUI answers, and `retry` queues the same prompt once more, with the same id.
+Now ComfyUI itself crashes, and is started again. It has forgotten its queue, so `Run` fails with `PromptNotFound`. `isBack` waits until ComfyUI answers, and `retry` queues the same prompt once more, with the same id. To try it, empty `pictures` once more, and restart ComfyUI while the program runs.
 
 The same lines get you through a night without network. `Run` gives up after 30 seconds without an answer. It fails with a `ComfyRequestError` then, and `waitUntilReady` asks once a second for up to 12 hours. ComfyUI makes what is in its queue meanwhile, and the next try only fetches it. If your network is often down, raise `concurrency`, so that more is in the queue by then.
 
@@ -85,9 +87,9 @@ Start it on a computer that stays awake, best on the one that has ComfyUI. When 
 
 ::Program{file="photos"}
 
-Your list can also be a folder. This program goes through the photos in `photos`, and sends each one to ComfyUI before its run. The rest is as in the last program, so it gets through a night in the same way.
+Your list can also be a folder. This program goes through the photos in `photos`, and sends each one to ComfyUI before its run. It takes PNG, JPEG and WebP. An iPhone saves HEIC, so export those as JPEG first. The rest is as in the last program, so it gets through a night in the same way.
 
-`photo.ts` takes the place of `workflow.ts`, and says what happens to a photo. Here it is painted over. `LoadImage` loads it by the path that `UploadImage` gives back. `store.ts` stays as it is, and you don't need `jobs.json`.
+`photo.ts` takes the place of `workflow.ts`, and says what happens to a photo. Here it is painted over. `LoadImage` loads it by the path that `UploadImage` gives back, and `ImageScaleToTotalPixels` brings it to one megapixel. That is what this model makes, and at the size a phone takes them the card would run out of memory. `store.ts` stays as it is, and you don't need `jobs.json`. `PlatformError` is new among the errors: a photo couldn't be read.
 
 The picture of `sailboat.webp` is called `sailboat.webp.png`, so that two photos never share one name.
 
@@ -114,7 +116,7 @@ One thing is different. When your program starts again, the pool doesn't know wh
 | Somebody stops it in the editor                | It is left for the next start                   |
 | Your disk is full                              | The program ends. Make room, and start it again |
 
-A program is killed when it has no time to stop anything: with `kill -9`, in a crash, or when the power goes. And Ctrl+C stops only what this start has queued. A picture from an earlier one goes on in ComfyUI, and the next start fetches it.
+A program is killed when it has no time to stop anything, as with `kill -9` or in a crash. And Ctrl+C stops only what this start has queued. A picture from an earlier one goes on in ComfyUI, and the next start fetches it.
 
 ## What can go wrong
 
