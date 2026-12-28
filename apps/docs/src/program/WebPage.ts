@@ -17,6 +17,8 @@ interface Options<M> {
   /** Where the browser has it open. */
   readonly address: string
   readonly page: ReadonlyArray<Seen>
+  /** What it needs is on its way. */
+  readonly isLoading?: boolean
   readonly on: Handlers<M>
 }
 
@@ -75,14 +77,16 @@ const PartOf = <M>(h: Html.H<M>, part: Seen, key: string, on: Handlers<M>) =>
         )
   })
 
-export const WebPage = <M>(h: Html.H<M>, { address, on, page }: Options<M>) => {
+export const WebPage = <M>(h: Html.H<M>, { address, isLoading = false, on, page }: Options<M>) => {
   const parts = Array.map(page, (part, index) => ({ part, key: `${index}` }))
   const isPicture = ({ part }: (typeof parts)[number]) => Seen.guards.Picture(part)
   return h.div
     .class("web-page")
     .attrs({ role: "group", "aria-label": `The page at ${address}` })
     .children(
-      h.div.class("web-page-address").children(h.span.children(address)),
+      h.div
+        .class("web-page-address")
+        .children(h.span.children(address), isLoading && h.span.class("web-page-loading").children("Loading")),
       h.div.class("web-page-body").children(
         h.div.class("web-page-parts").children(
           Array.map(

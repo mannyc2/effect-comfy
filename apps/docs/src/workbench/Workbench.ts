@@ -290,7 +290,14 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
             : { address: yours.address, nodes: needsFor(setupOf(props, model.changes).workflow) }
         }
       }
-    }
+    },
+    // What goes on ends when someone leaves the page or loads it again. A run that the page plays can go on from there.
+    restore: (model) => ({
+      ...model,
+      stepsBack: false,
+      file: model.file === "writing" ? null : model.file,
+      ...(model.run?.mode === "live" && (model.run.isReal ? { run: null, watched: false } : { run: paused(model.run) }))
+    })
   }).make({
     init: ($) => {
       const step = $.set({

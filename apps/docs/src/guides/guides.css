@@ -266,7 +266,10 @@
     flex-direction: column;
     max-height: 100%;
   }
-  .guide-words > .step {
+  .guide-beside > [hidden] {
+    display: none;
+  }
+  .guide-words > :is(.guide-head, .step) {
     position: relative;
   }
   .across {

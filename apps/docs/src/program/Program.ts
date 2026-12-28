@@ -124,7 +124,9 @@ export const Program = Html.component({
     pointed: Schema.NullOr(Schema.String),
     look: Look
   }),
-  message: Message
+  message: Message,
+  // The run ends when someone leaves the page or loads it again.
+  restore: (model) => (model.run?.isRunning === true ? { ...model, run: ended(model.run, "stopped") } : model)
 }).make({
   init: () => ({
     run: null,

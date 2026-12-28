@@ -76,7 +76,9 @@ export const PoolNoDeps = Html.component({
     form: Schema.optional(Schema.Literals(["wide", "narrow"])),
     isStill: Schema.Boolean
   }),
-  message: Message
+  message: Message,
+  // The run ends when someone leaves the page or loads it again.
+  restore: (model) => ({ ...model, live: undefined })
 }).make({
   init: ({ props }) => ({
     router: "load",

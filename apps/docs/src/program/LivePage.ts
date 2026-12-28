@@ -31,7 +31,9 @@ export const LivePage = Html.component({
     run: Schema.NullOr(Schema.Struct({ outputs: Schema.Array(Output), isRunning: Schema.Boolean })),
     problem: Schema.NullOr(Schema.String)
   }),
-  message: Message
+  message: Message,
+  // The run ends when someone leaves the page or loads it again.
+  restore: (model) => (model.run?.isRunning === true ? { ...model, run: null } : model)
 }).make({
   init: () => ({ words: null, run: null, problem: null }),
   update: {
@@ -70,6 +72,7 @@ export const LivePage = Html.component({
       WebPage(h, {
         address,
         page: Option.getOrElse(seen, () => (run === null ? after : withoutButtons(before))),
+        isLoading: isRunning && Option.isNone(seen),
         on: {
           words: isRunning && Option.isSome(seen) ? undefined : (words ?? first),
           isAtWork: isRunning,
