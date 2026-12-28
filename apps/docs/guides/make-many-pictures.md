@@ -8,7 +8,7 @@ next: several-gpus, stop-and-retry, when-a-run-fails
 
 ::Result{file="crash"}
 
-You have a list of a hundred pictures to make, and a night to make them in. By morning ComfyUI may have crashed, the network may have been down, and one of the pictures may be too large for the card. You want to find all the others, none of them twice, and a word on each that is missing.
+You have a list of a hundred pictures to make, and a night to make them in. By morning ComfyUI may have crashed, the network may have been down, and one of the pictures may be too large for the card. You want to find all the others, none of them twice, and a word on each that is missing. In the run shown here ComfyUI crashes once, with two pictures in its queue.
 
 The program for that grows here in four steps. It uses `nodes.ts` and `comfy.ts` from [Get started](/guides/get-started). Put three more files next to them: `night.ts`, `workflow.ts` and `jobs.json`. You see them at the top of the program below, and a click on a name opens the file.
 
@@ -48,7 +48,7 @@ ComfyUI runs out of memory, and the first program would end there. This one writ
 
 ::Program{file="kill"}
 
-This program is killed after a few seconds, and started again. ComfyUI doesn't notice, and goes on with the two pictures that it has. The last program would now queue both once more.
+Here the program is killed after a few seconds, and started again. ComfyUI doesn't notice, and goes on with the two pictures that it has. The last program would now queue both once more.
 
 So `store.ts`, a new file next to `night.ts`, gives each picture an id. It saves the id in a file such as `pictures/storm.id` before anything is queued. After the second start `Run` finds both prompts by their ids, and nothing is made twice.
 
@@ -87,9 +87,9 @@ Start it on a computer that stays awake, best on the one that has ComfyUI. When 
 
 ::Program{file="photos"}
 
-Your list can also be a folder. This program goes through the photos in `photos`, and sends each one to ComfyUI before its run. It takes PNG, JPEG and WebP. An iPhone saves HEIC, so export those as JPEG first. The rest is as in the last program, so it gets through a night in the same way.
+Your list can also be a folder. This program goes through the photos in `photos`, and sends each one to ComfyUI before its run. It takes PNG, JPEG and WebP, and names the files that it skips. An iPhone saves HEIC, so export those as JPEG first. The rest is as in the last program, so it gets through a night in the same way.
 
-`photo.ts` takes the place of `workflow.ts`, and says what happens to a photo. Here it is painted over. `LoadImage` loads it by the path that `UploadImage` gives back, and `ImageScaleToTotalPixels` brings it to one megapixel. That is what this model makes, and at the size a phone takes them the card would run out of memory. `store.ts` stays as it is, and you don't need `jobs.json`. `PlatformError` is new among the errors: a photo couldn't be read.
+`photo.ts` takes the place of `workflow.ts`, and says what happens to a photo. Here it is painted over. `LoadImage` loads it by the path that `UploadImage` gives back, and `ImageScaleToTotalPixels` brings it to one megapixel. That is what this model makes, and at the size a phone takes them the card would run out of memory. `store.ts` stays as it is, and you don't need `jobs.json`. `PlatformError` is new among the errors: a photo couldn't be read, so it is left for the next start.
 
 The picture of `sailboat.webp` is called `sailboat.webp.png`, so that two photos never share one name.
 
@@ -105,7 +105,7 @@ One thing is different. When your program starts again, the pool doesn't know wh
 
 | What happens                                   | To the picture                                  |
 | ---------------------------------------------- | ----------------------------------------------- |
-| You press Ctrl+C, or end it with `kill`        | ComfyUI stops it, and the next start makes it   |
+| You press Ctrl+C                               | ComfyUI stops it, and the next start makes it   |
 | The program is killed before it queues it      | The next start makes it                         |
 | The program is killed after that               | ComfyUI makes it, and the next start fetches it |
 | The program is killed while it writes the file | The next start fetches it again                 |
@@ -116,7 +116,7 @@ One thing is different. When your program starts again, the pool doesn't know wh
 | Somebody stops it in the editor                | It is left for the next start                   |
 | Your disk is full                              | The program ends. Make room, and start it again |
 
-A program is killed when it has no time to stop anything, as with `kill -9` or in a crash. And Ctrl+C stops only what this start has queued. A picture from an earlier one goes on in ComfyUI, and the next start fetches it.
+A program is killed when it has no time to stop anything, as with `kill -9`, in the Task Manager or in a crash. And Ctrl+C stops only what this start has queued. A picture from an earlier one goes on in ComfyUI, and the next start fetches it.
 
 ## What can go wrong
 

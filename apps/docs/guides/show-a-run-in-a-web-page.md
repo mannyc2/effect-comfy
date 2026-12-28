@@ -44,7 +44,7 @@ $? npx esbuild page.ts --bundle --outfile=page.js
 $? node server.ts
 ```
 
-Put `index.html` and `server.ts` in the folder where `comfy.ts`, `route.ts` and `page.ts` are. Then run the three commands and open `http://localhost:3000`. It looks plainer than the page here, since it has no styles yet.
+Put `index.html` and `server.ts` in the folder where `comfy.ts`, `route.ts` and `page.ts` are. Then run the three commands and open `http://localhost:3000`. It looks plainer than the page here, since it has no styles yet. If the picture is broken, the terminal with your server says why, and most often ComfyUI isn't running.
 
 A browser can't run TypeScript, so esbuild makes `page.js` out of `page.ts`. Whenever you change a file, run the last two commands again.
 
@@ -62,11 +62,11 @@ With a framework you need neither `index.html` nor `server.ts`. Put `route.ts` w
 
 ::Program{file="route"}
 
-The first version keeps the visitor waiting, and nobody knows how long. Now the answer begins at once, and goes on for as long as the run does. The page can't read that yet, so change `page.ts` too, in the next step, before you try it.
+The first version keeps the visitor waiting, and nobody knows how long. Now the answer begins at once, and goes on for as long as the run does. The page can't read that yet. So before you try it, take the new `page.ts` too, and `states.ts`. The next step is about them.
 
 `PromptState.fold` makes states of what happens: `Queued`, then `Running` each time that something is new, and at the end `Succeeded`, `Failed` or `Interrupted`. With `withWorkflow` they know the workflow, and so how much of it is done. `RunSse.fromStates` sends each one as it comes, as a server-sent event.
 
-These are words, not a picture. So the page asks for that with a second request. `GET` finds the run by its id in ComfyUI's history, and sends what it made.
+The states are text, and have no picture in them. So the page asks for that with a second request. `GET` finds the run by its id in ComfyUI's history, and sends what it made.
 
 If ComfyUI can't be reached, or refuses the workflow, the page only hears that it didn't work. `Stream.tapError` writes the reason to your own log, and `Stream.mapError` keeps it from the browser: it can have the names of all your models in it.
 

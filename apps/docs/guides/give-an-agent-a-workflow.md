@@ -22,7 +22,9 @@ Agents find their tools on an MCP server. Yours is a small program, `postcards.t
 
 `McpServer.layerStdio` serves the tools over standard input and output: the agent starts `node postcards.ts` itself, and talks to it there. So your program can't print anything of its own, and its logs go to stderr.
 
-Run `node look.ts`. It starts the server and asks what the tool takes. That is every input you could set, because nothing says which ones it should be. An agent could ask for 4096 pictures at once, or for another model.
+Run `node look.ts`. It starts the server and asks what the tool takes. If it says `Invalid MCP JSON`, the server couldn't start: `node postcards.ts` tells you why, and most often ComfyUI isn't running.
+
+The tool takes every input you could set, because nothing says which ones it should be. An agent could ask for 4096 pictures at once, or for another model.
 
 ## Choose what it may set
 
@@ -30,7 +32,7 @@ Run `node look.ts`. It starts the server and asks what the tool takes. That is e
 
 `params` names the inputs that the agent gets. The others keep the value that you saved, and the tool doesn't mention them. Only a seed is new for each call. Mind that an empty `params` is the same as none: it gives every input away.
 
-`input` is the title of the node and the name of its input, as ComfyUI's editor shows them. Write a space where there is one, as in `Load Checkpoint.ckpt_name`. `look.ts` shows `_` there, because an agent's tools can't have spaces in these names.
+`input` is the title of the node and the name of its input, as ComfyUI's editor shows them. Write a space where there is one, as in `Load Checkpoint.ckpt_name`. `look.ts` had a `_` in its place, because an agent's tools can't have spaces in these names.
 
 A model knows your tool only from its descriptions. Say what comes out and how long it takes, and for each input what to write there.
 
@@ -45,9 +47,9 @@ $? claude mcp add postcards -- node ~/postcards/postcards.ts
 $? claude mcp get postcards
 ```
 
-What comes after `--` is the command that starts your server. Give the whole path, so that it works from every folder. `claude mcp get` says whether it could connect. Then start `claude` and ask for a postcard.
+What comes after `--` is the command that starts your server, here from a folder `postcards` in your home folder. Give the whole path, so that it works from everywhere, and on Windows without `~`. ComfyUI has to be running, because the server reads your workflow when it starts. `claude mcp get` says whether it could connect. If it couldn't, run `node ~/postcards/postcards.ts` yourself: it prints the reason. Then start `claude` and ask for a postcard.
 
-This adds it for you, in this one project. With `--scope user` before the name you have it in all of them. For everyone who has the project, put the files into it, and this into its `.mcp.json`:
+So it is there for you alone, and in this one project. With `--scope user` before the name you have it in all of them. For everyone who has the project, put the files into it, and this into its `.mcp.json`:
 
 ```json
 {
@@ -82,7 +84,7 @@ An agent can call a tool many times at once, and then its prompts are in the que
 
 The time limit counts the wait too. When it is over the run stops in ComfyUI, as it does when the agent takes its call back. Ten seconds are for this page. Give your workflow a few minutes.
 
-`agent.ts` now asks for four postcards at once. One has a shape that doesn't exist, so it never gets to ComfyUI. The last one waits too long.
+`agent.ts` now asks for four postcards at once. One has a shape that doesn't exist, so it never gets to ComfyUI. On this page the last one waits too long.
 
 An agent goes by what an error says, so say what to do next. It reads the message of an error that `failure` names. Any other error goes to your log, and the agent only hears that there was one.
 
@@ -92,7 +94,7 @@ An agent goes by what an error says, so say what to do next. It reads the messag
 
 So far each agent starts a server of its own, and each server has its own easel. Over HTTP all agents talk to one, and so they share the limit. `tool.ts` has the tool from before, with the ten seconds of this page again, so put your minutes there too. Only the way in is new.
 
-`McpServer.layerHttp` lets everyone in who can reach the port. `Door` asks them for a token first. That is a password you make up: `node -p "crypto.randomUUID()"` prints a good one. Set `POSTCARDS_TOKEN` to it before you start `node server.ts`, and again where Claude Code runs. If it isn't set, the server stops with `Expected string at ["POSTCARDS_TOKEN"]`. The address goes into `.mcp.json`:
+`McpServer.layerHttp` lets everyone in who can reach the port. `Door` asks them for a token first. That is a password you make up: `node -p "crypto.randomUUID()"` prints a good one. Set `POSTCARDS_TOKEN` to it before you start `node server.ts`, and again where the agent runs, be it `agent.ts` or Claude Code. If it isn't set, the server stops with `Expected string at ["POSTCARDS_TOKEN"]`. The address goes into `.mcp.json`:
 
 ```json
 {
@@ -107,7 +109,9 @@ So far each agent starts a server of its own, and each server has its own easel.
 }
 ```
 
-`studio` is the machine that the server runs on. The `timeout` is in milliseconds. Without it Claude Code waits 60 seconds for an answer to begin, and this server answers when the picture is done.
+If you added `postcards` with `claude mcp add` before, take that one out with `claude mcp remove postcards --scope local`. Claude Code would go on with it, and never ask the one in `.mcp.json`.
+
+`studio` is the machine that the server runs on, here and in `agent.ts`. If that is your own, write `localhost`. The `timeout` is in milliseconds. Without it Claude Code waits 60 seconds for an answer to begin, and this server answers when the picture is done.
 
 Nothing on this way is encrypted: whoever can listen in on the network reads the token, the texts and the pictures. That is fine in a network that you trust, or in a VPN. Anywhere else, put a proxy with a certificate in front, as in [Before you let others in](/guides/share-one-comfyui#before-you-let-others-in).
 
@@ -130,7 +134,7 @@ To give an agent a few calls, name them in a server of your own, in place of `Te
 import { Effect } from "effect"
 import { ComfyClient, ComfyRpcs } from "effect-comfy"
 import { RpcMcp } from "effect-comfy/mcp"
-// ---cut---
+
 const Tools = RpcMcp.layer(ComfyRpcs.ComfyRpcs, {
   client: Effect.service(ComfyClient.ComfyClient),
   expose: ["GetQueue", "ListModels"]

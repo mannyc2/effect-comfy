@@ -130,17 +130,19 @@ export const guideList = (guides: ReadonlyArray<Pick<Guide, "id" | "title" | "su
 
 /** One guide, with the others to go on with. */
 export const guideText = (
-  { code, intro, next, opening, steps, summary, title }: Guide,
+  { code, id, intro, next, opening, steps, summary, title }: Guide,
   all: ReadonlyArray<Guide>
 ): string => {
-  const following = Array.getSomes(Array.map(next, (id) => Array.findFirst(all, (each) => each.id === id)))
+  const following = Array.getSomes(Array.map(next, (after) => Array.findFirst(all, (each) => each.id === after)))
   return `${joined([
     `# ${title}`,
     summary,
+    // The words are written for the page, so they speak of what one sees there.
+    `[The page of this guide](${DocsRoute.Guide.href({ params: { id } })}) runs its programs, and shows a timeline of each run.`,
     textOf(intro, { link: (to) => link(to) }),
     opening === undefined
       ? ""
-      : `${Exhibit.guards.WebPage(opening) ? "" : "You run the finished program like this:\n\n"}${exhibit(opening, [])}`,
+      : `${Exhibit.guards.WebPage(opening) ? "" : "A run looks like this:\n\n"}${exhibit(opening, [])}`,
     ...Array.zipWith(steps, othersOf(steps), (each, others) => step(each, others, code)),
     following.length > 0 ? `## Go on with\n\n${guideList(following)}` : ""
   ])}\n`

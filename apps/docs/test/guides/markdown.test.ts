@@ -84,6 +84,8 @@ describe("a guide as Markdown", () => {
 
 What happens then.
 
+[The page of this guide](/guides/retry) runs its programs, and shows a timeline of each run.
+
 \`Run\` waits.
 
 ## Try again
@@ -151,9 +153,11 @@ const a = 1
 
 What happens then.
 
+[The page of this guide](/guides/retry) runs its programs, and shows a timeline of each run.
+
 \`Run\` waits.
 
-You run the finished program like this:
+A run looks like this:
 
 \`\`\`sh
 node b.ts
