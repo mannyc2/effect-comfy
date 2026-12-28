@@ -119,7 +119,9 @@ export const DropsNoDeps = Html.component({
                 })
             })
     }
-  }
+  },
+  // Nobody reads the file any more once the page has been loaded again.
+  restore: false
 }).make({
   init: () => ({ state: State.Idle() }),
   update: ($, message) => {

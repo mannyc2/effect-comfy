@@ -8,6 +8,7 @@ import type { HttpClient } from "effect/http"
 import type { Socket } from "effect/socket"
 import { ComfyClient, ComfyConnection } from "effect-comfy"
 import { LocalComfy } from "effect-comfy/local"
+import { RunNotes } from "effect-comfy/records"
 import { clientToken, comfyUser, hostToken, hostUrl } from "./config.ts"
 import { comfyTarget, type InvalidLocalFile } from "./local.ts"
 
@@ -48,6 +49,18 @@ const clientLayer = (
  * It never sends `COMFY_HOST_ADMIN_TOKEN`, which these commands do not need.
  */
 export const layerClient: Layer.Layer<ComfyClient.ComfyClient, Unreadable, Reaching> = clientLayer(hostToken)
+
+/**
+ * What ComfyUI's add-on notes of a run, asked over `layerConnection`. Through a host
+ * there is none.
+ */
+export const layerNotes: Layer.Layer<RunNotes.RunNotes, Unreadable, Reaching> = Layer.unwrap(
+  Effect.map(hostUrl, (host) =>
+    Option.isNone(host)
+      ? RunNotes.layer.pipe(Layer.provide(layerConnection))
+      : Layer.succeed(RunNotes.RunNotes, { look: () => Effect.succeedNone })
+  )
+)
 
 /**
  * The client of `subscribe-logs`: `layerClient`, but with

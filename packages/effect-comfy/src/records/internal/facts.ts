@@ -9,11 +9,11 @@ import { Array, Option, Order, Predicate, Record } from "effect"
 import { isLink } from "../../internal/apiGraph.ts"
 import { isModelFile } from "../../internal/modelFiles.ts"
 import type { Patch } from "../RunHistory.ts"
-import type { RecordedNode, RunId, RunRecord } from "../RunRecord.ts"
+import { isHidden, type RecordedNode, type RunId, type RunRecord } from "../RunRecord.ts"
 import { isLoraRow } from "./hiding.ts"
-import { isApplied, isLora, type Kind, kindOf, timeText } from "./inputs.ts"
-import { type End, isLate, readPrompts, type Sent } from "./sent.ts"
-import { type Link, numbering, type Shape, shapeOf, type Wired } from "./shapes.ts"
+import { isApplied, isLora, type Kind, kindOf, rowless, timeText } from "./inputs.ts"
+import { type End, isLate, isSameEnd, readPrompts, sawEnd, type Sent } from "./sent.ts"
+import { type Link, type Shape, shaping, type Wired } from "./shapes.ts"
 import { type Timing, timingOf } from "./timing.ts"
 import { type Json, textOf, valueText } from "./values.ts"
 
@@ -27,6 +27,8 @@ export interface Node extends Wired {
   readonly kinds: ReadonlyMap<string, Kind>
   /** The model files it names, without those of LoRAs. */
   readonly models: ReadonlyArray<string>
+  /** The files and the hidden texts it was given, as one text. They tell it from others of its class. */
+  readonly holds: string
   /** Its place, and what of it can make it take longer, each as one text. */
   readonly place: string
   readonly work: string
@@ -46,7 +48,7 @@ export interface Holder {
 }
 
 export interface Facts extends Sent {
-  /** What its prompt gave is black. */
+  /** What its prompt gave is black, or some of what it gave before it failed. */
   readonly isBlack: boolean
   readonly shape: Shape
   /** In the order of the shape. */
@@ -121,7 +123,7 @@ const workOf = (inputs: Iterable<readonly [string, Json]>, kinds: ReadonlyMap<st
   let text = ""
   for (const [input, value] of inputs) {
     const counts = timeText(kinds.get(input) ?? "other", value)
-    text += counts === "" ? "" : `\n${input} ${counts}`
+    text += counts === "" ? "" : `\n${rowless(input, value)} ${counts}`
   }
   return text
 }
@@ -213,7 +215,7 @@ export const readAll = (records: ReadonlyArray<RunRecord>, isBlackRun: (run: Run
   const known = new Map<string, Node>()
   const shapes = new Map<string, Shape>()
   const texts = new Map<string, string>()
-  const numberOf = numbering()
+  const shapeOf = shaping()
 
   // Two texts that are the same are one then, and need no more than a look to compare.
   const shared = (parts: ReadonlyArray<string>): string => {
@@ -248,6 +250,12 @@ export const readAll = (records: ReadonlyArray<RunRecord>, isBlackRun: (run: Run
       models: Array.flatMap(entries, ([input, value]) =>
         Predicate.isString(value) && isModelFile(value) && !isLora(input, value) ? [value] : []
       ),
+      holds: Array.join(
+        Array.flatMap(entries, ([, value]) =>
+          Predicate.isString(value) && (isModelFile(value) || isHidden(value)) ? [value] : []
+        ),
+        "\n"
+      ),
       place: Array.join(
         [name, ...Array.map(Array.fromIterable(links), ([input, link]) => `${input} ${valueText(link)}`)],
         "\n"
@@ -267,7 +275,7 @@ export const readAll = (records: ReadonlyArray<RunRecord>, isBlackRun: (run: Run
       Array.map(nodes, ({ place }) => place),
       "\n\n"
     )
-    const shape = shapes.get(places) ?? shapeOf(nodes, numberOf)
+    const shape = shapes.get(places) ?? shapeOf(nodes)
     shapes.set(places, shape)
     const files = new Set(Array.flatMap(nodes, ({ models }) => models))
     return {
@@ -335,15 +343,16 @@ export const readAll = (records: ReadonlyArray<RunRecord>, isBlackRun: (run: Run
 
   const newestFirst = Array.sortWith(records, ({ id }) => id, Order.flip(Order.String))
   const { ends, jobs, sent } = readPrompts(newestFirst)
-  // What one run of a prompt gave is what the others of it did.
-  const black = new Set(
-    Array.zipWith(newestFirst, sent, (run, { sender }) =>
-      Predicate.isTagged(run.outcome, "Succeeded") && isBlackRun(run) ? sender : undefined
-    )
-  )
+  const black = Array.flatMap(sent, (each, at) => {
+    const run = newestFirst[at]
+    return run !== undefined && sawEnd(run) && isBlackRun(run) ? [each] : []
+  })
+  // What one run of a prompt gave is what the others of it did. One that saw another end followed it once it was sent again.
+  const isBlack = ({ run, sender }: Sent): boolean =>
+    Array.some(black, (each) => each.sender === sender && isSameEnd(each.run, run))
 
   return {
-    byId: new Map(Array.map(sent, (each) => [each.run.id, read(each, black.has(each.sender))])),
+    byId: new Map(Array.map(sent, (each) => [each.run.id, read(each, isBlack(each))])),
     ends,
     jobs: new Map(
       Array.map(Array.fromIterable(jobs), ([promptId, each]) => [promptId, Array.map(each, (job) => read(job, false))])

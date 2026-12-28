@@ -10,7 +10,7 @@
  *
  * @since 0.0.13
  */
-import { Array, Number, Option, Predicate, Record, String } from "effect"
+import { Array, Number, Option, Order, Predicate, Record, String } from "effect"
 import { isLink } from "../internal/apiGraph.ts"
 import { isModelFile, modelName } from "../internal/modelFiles.ts"
 import { touches } from "./internal/comparing.ts"
@@ -30,6 +30,7 @@ import {
   What,
   Why
 } from "./RunHistory.ts"
+import { compare, type Gone, type Loaded, Part, type PartChange, type Spent, type Where } from "./RunInside.ts"
 import { isHidden } from "./RunRecord.ts"
 
 // -----------------------------------------------------------------------------
@@ -242,19 +243,21 @@ const turned = (difference: Difference): Difference =>
     Nodes: (each): Difference => ({ ...each, own: each.other, other: each.own })
   })
 
-// The LoRA that an input has, as if a node had been put there for it.
-const lorasIn = ({ node: id }: NodeRef, input: string, of: Json | undefined): ReadonlyArray<NodeWithHelpers> => {
-  const file = isLoraRow(of) ? (of.on ? of.lora : null) : Predicate.isString(of) && isLora(input, of) ? of : null
-  return file === null ? [] : [{ node: id, classType: "LoraLoader", model: file, helpers: [] }]
-}
+// The file of the LoRA that an input has.
+const loraIn = (input: string, of: Json | undefined): string | null =>
+  isLoraRow(of) ? (of.on ? of.lora : null) : Predicate.isString(of) && isLora(input, of) ? of : null
 
-// A LoRA that only one of the runs has is spoken of in one way, also when a node that both have loads it.
+// A LoRA that only one of the runs has is spoken of as if a node had been put there for it, also when both have the node.
 const told = (difference: Difference): Difference => {
   if (Predicate.isTagged(difference, "Nodes")) {
     return difference
   }
   const [{ input, other: theirs, own: mine }] = difference.inputs
-  const [has, lacks] = [lorasIn(difference.nodes[0], input, mine), lorasIn(difference.nodes[0], input, theirs)]
+  const nodesFor = (of: Json | undefined): ReadonlyArray<NodeWithHelpers> => {
+    const model = loraIn(input, of)
+    return model === null ? [] : [{ node: difference.nodes[0].node, classType: "LoraLoader", model, helpers: [] }]
+  }
+  const [has, lacks] = [nodesFor(mine), nodesFor(theirs)]
   return has.length === lacks.length ? difference : { _tag: "Nodes", own: has, other: lacks, readers: [] }
 }
 
@@ -303,7 +306,8 @@ const inputPhrase = (each: InputDifference, classType: string): string => {
     : // These say by themselves what they are.
       isHidden(of) || input === "sampler_name"
       ? shown
-      : `${name} ${shown}`
+      : // As a node of its own is spoken of: `the LoRA ink`.
+        `${loraIn(input, of) === null ? "" : "the "}${name} ${shown}`
 }
 
 const listed = (parts: ReadonlyArray<string>, and = " and "): string =>
@@ -618,7 +622,10 @@ const reasonOf = ({ what: went, why: because }: Omit<Trouble, "fixes" | "run">):
               Array.map(differences, (each) => turned(each)),
               (each) => instead(each)
             )}, which may be the reason`,
-    Unknown: () => "the other runs don't show why"
+    Unknown: ({ isGpuUnknown = false }) =>
+      isGpuUnknown
+        ? "its record doesn't say which GPU it ran on, so it can't be compared with other runs"
+        : "the other runs don't show why"
   })
 
 type Problem = Extract<What, { readonly _tag: "Refused" }>["problems"][number]
@@ -765,7 +772,7 @@ export const why = (trouble: Omit<Trouble, "run">): string => {
       Lost: (each) => [
         each.error === "PromptNotFound"
           ? "ComfyUI no longer knows it, so it may have finished, or ComfyUI was restarted"
-          : `${answerOf(each)}, so it may have finished, or may still be running`
+          : `${answerOf(each)}, so the run may have finished, or may still be going on`
       ],
       NotQueued: (each) => [
         answerOf(each),
@@ -924,3 +931,493 @@ export const whySlow = ({ reasons }: Pick<Slow, "reasons">): string =>
   reasons.length === 0
     ? "The other runs don't show why."
     : sentencesOf(Array.map(Array.take(reasons, 2), (each) => slowReason(each)))
+
+// -----------------------------------------------------------------------------
+// Where the time went
+// -----------------------------------------------------------------------------
+
+type Loading = Extract<Part, { readonly _tag: "Loading" }>
+
+const isLoading = (part: Part): part is Loading => Predicate.isTagged(part, "Loading")
+
+const sumOf = (parts: ReadonlyArray<Part>): number => Number.sumAll(Array.map(parts, ({ ms }) => ms))
+
+const thousandths: Unit = { name: "ms", ms: 1, digits: 0 }
+
+// The unit for someone who compares two times: a few of a unit are told to the tenth, and 100 seconds are not 2 minutes.
+const nearUnit = (ms: number): Unit => {
+  if (ms < 0.9995 * seconds.ms) {
+    return thousandths
+  }
+  const unit = ms < 2 * minutes.ms ? seconds : unitOf(ms)
+  return ms < 10 * unit.ms ? { ...unit, digits: 1 } : unit
+}
+
+const inNearUnit = (ms: number, unit: Unit): string =>
+  unit === thousandths ? `${Math.round(ms)} ms` : inUnit(ms, unit)
+
+// `400 ms`, `3.8 seconds`, `38 seconds`, `2.5 minutes`.
+const lasting = (ms: number): string => inNearUnit(ms, nearUnit(ms))
+
+// `38 of 51 seconds`, `40 seconds of 3.5 minutes`, `38 of 40 ms`, or `all 51 seconds`.
+const outOf = (ms: number, all: number): string => {
+  const unit = nearUnit(all)
+  const whole = inNearUnit(all, unit)
+  if (inNearUnit(ms, unit) === whole) {
+    return `all ${whole}`
+  }
+  return `${
+    ms < unit.ms ? lasting(ms) : Number.round(ms / unit.ms, ms < 10 * unit.ms && unit !== thousandths ? 1 : unit.digits)
+  } of ${whole}`
+}
+
+// `took 140 seconds instead of 100`, or `took 13 seconds instead of 20 ms` when they are far apart.
+const tookInstead = (ms: number, before: number): string => {
+  const [less, more] = [Math.min(ms, before), Math.max(ms, before)]
+  if (more >= seconds.ms && more >= 5 * less) {
+    return `took ${lasting(ms)} instead of ${lasting(before)}`
+  }
+  const near = nearUnit(less)
+  const unit = near === thousandths && more >= seconds.ms ? { ...seconds, digits: 1 } : near
+  return `took ${inNearUnit(ms, unit)} instead of ${Number.round(before / unit.ms, unit.digits)}`
+}
+
+// What comes from a disk is counted as files are, and what is in the memory of a GPU as that is.
+const bytesRead = (count: number): string =>
+  count >= 1e9 ? `${Number.round(count / 1e9, 1)} GB` : `${Math.max(1, Math.round(count / 1e6))} MB`
+const bytesHeld = (count: number): string => `${Number.round(count / 1024 ** 3, 1)} GB`
+
+const whereName = ({ classType, node: id }: Where): string => (classType === undefined ? `node ${id}` : node(classType))
+
+// A model by its file, or else by what it is for, and by its class (`Flux`) where ComfyUI has one for each family.
+const modelOf = ({ files, kind, model }: Pick<Loading, "files" | "kind" | "model">): string =>
+  Option.match(
+    Option.filter(Array.last(files), (file) => !isHidden(file)),
+    {
+      onNone: () =>
+        ({
+          clip: "the text encoder",
+          model: model === undefined ? "the model" : `the ${model} model`,
+          other: "a model",
+          vae: "the VAE"
+        })[kind],
+      onSome: (file) => modelName(file)
+    }
+  )
+
+// ComfyUI had it a moment ago, and not in some other session.
+const justNow = 30 * minutes.ms
+
+const partName = (part: Part): string =>
+  Part.match(part, {
+    Between: () => "ComfyUI's own work between the nodes",
+    Busy: ({ node: at, what: cause }) =>
+      ({
+        compiles: `compiling a model for ${whereName(at)}`,
+        downloads: `a download in ${whereName(at)}`,
+        program: `another program that ${whereName(at)} started`,
+        waits: `an answer from elsewhere that ${whereName(at)} waited for`
+      })[cause],
+    Loading: (load) => `loading ${modelOf(load)}`,
+    Moving: ({ held, kind }) =>
+      held === undefined
+        ? `moving the weights of ${modelOf({ files: [], kind })} to the GPU again in every step`
+        : `moving the part of ${modelOf({ files: [], kind })} that did not fit on the GPU`,
+    Steps: ({ node: at, steps }) => `the ${steps} steps of ${whereName(at)}`,
+    Work: ({ isOutsideSteps = false, node: at }) =>
+      isOutsideSteps ? `what ${whereName(at)} did outside its steps` : whereName(at)
+  })
+
+// Behind a model that was loaded, and `that` or `which`.
+const hadBefore = ({ ago, from, why: cause }: NonNullable<Loading["gone"]>): string =>
+  ({
+    emptied: "ComfyUI had been told to drop",
+    idle: "ComfyUI had dropped while nobody used it",
+    other: "ComfyUI had had before",
+    room: `ComfyUI had ${ago < justNow ? "just " : ""}${from === "GPU" ? "moved off the GPU" : "dropped from memory"}`
+  })[cause]
+
+/**
+ * What most of a run's time went on, as one sentence without its full stop. It is empty when
+ * there are no parts.
+ *
+ * **Example** (A model that ComfyUI had, and dropped)
+ *
+ * ```ts import.meta.vitest
+ * import { RunWords } from "effect-comfy/records"
+ *
+ * const nodes = [{ node: "4", classType: "CheckpointLoaderSimple" }] as const
+ * const gone = { why: "room", ago: 60_000, from: "memory" } as const
+ *
+ * RunWords.went({
+ *   ms: 51_000,
+ *   parts: [{ _tag: "Loading", ms: 38_000, nodes, files: ["ink.safetensors"], kind: "model", gone }],
+ *   again: [],
+ *   always: []
+ * }) // => "38 of 51 seconds went on loading a model that ComfyUI had just dropped from memory"
+ * ```
+ *
+ * @since 0.0.14
+ * @category times
+ */
+export const went = ({ ms, parts }: Spent): string => {
+  const all = Array.filter(parts, (part) => isLoading(part))
+  // A small VAE next to a checkpoint is not worth counting.
+  const loads = Array.filter(all, (part) => part.ms >= sumOf(all) / 20)
+  const loading = sumOf(loads)
+  // A run can sample in several nodes, and what matters is all of it. The tiles of an upscaler are no such steps.
+  const steps = Array.filter(
+    Array.filter(parts, (part) => Predicate.isTagged(part, "Steps")),
+    (part) => /sampler|detailer/i.test(part.node.classType ?? "")
+  )
+  const sampling =
+    steps.length > 1
+      ? [
+          {
+            ms: sumOf(steps),
+            said: `the ${Number.sumAll(Array.map(steps, (each) => each.steps))} steps of ${steps.length} nodes`
+          }
+        ]
+      : []
+  const others = Array.map(
+    Array.filter(parts, (part) => !isLoading(part)),
+    (part) => ({ ms: part.ms, said: partName(part) })
+  )
+  const [longest = { ms: 0, said: "" }] = Array.sortWith([...sampling, ...others], (each) => -each.ms, Order.Number)
+  const most = Math.max(loading, longest.ms)
+  if (most < ms / 10) {
+    return most > 0 ? `no part of the ${lasting(ms)} took longer than ${lasting(most)}` : ""
+  }
+  if (longest.ms > loading) {
+    return `${outOf(longest.ms, ms)} went on ${longest.said}`
+  }
+  const headline = `${outOf(loading, ms)} went on loading ${loads.length === 1 ? "a model" : `${loads.length} models`}`
+  // What is said of the models that ComfyUI had is said of them alone, and why they went when that is the same for all.
+  const again = Array.filter(loads, ({ gone }) => gone !== undefined)
+  const reasons = Array.dedupe(Array.flatMap(again, ({ gone }) => (gone === undefined ? [] : [hadBefore(gone)])))
+  const reason = reasons.length === 1 ? reasons[0] : "ComfyUI had had before"
+  return again.length === 0 || 2 * sumOf(again) < loading
+    ? headline
+    : again.length === loads.length
+      ? `${headline} that ${reason}`
+      : `${headline}, ${lasting(sumOf(again))} of it on ${again.length === 1 ? "one" : again.length} that ${reason}`
+}
+
+/**
+ * What the words about a run need to know of others: the id of its own prompt, and of the run of
+ * another prompt what to call it and whether it used other models (`RunInside.hasOtherModels`), when
+ * that is known.
+ *
+ * @since 0.0.14
+ * @category models
+ */
+export interface Others {
+  readonly prompt?: string | undefined
+  readonly nameOf?: ((prompt: string) => string | undefined) | undefined
+  readonly hasOtherModels?: ((prompt: string) => boolean) | undefined
+}
+
+const isOthers = ({ by, why: cause }: Gone, { prompt }: Others): boolean =>
+  cause === "room" && by !== undefined && by !== prompt
+
+const whyGone = (name: string, gone: Gone & { readonly from?: "memory" | "GPU" }, others: Others): string => {
+  const place = gone.from === "GPU" ? "on the GPU" : "in memory"
+  const before = `${duration(gone.ago)} before`
+  const needed =
+    gone.for === undefined
+      ? undefined
+      : { clip: "the text encoder", model: "another model", other: "another model", vae: "the VAE" }[gone.for.kind]
+  if (gone.why === "room" && gone.by === undefined) {
+    return `ComfyUI had ${name} ${place} until it needed the room${needed === undefined ? "" : ` for ${needed}`}, ${before}`
+  }
+  const run = (gone.by === undefined ? undefined : others.nameOf?.(gone.by)) ?? "another run"
+  return {
+    emptied: `ComfyUI had ${name} ${place} until it was told to free its memory, ${before}`,
+    idle: `ComfyUI had ${name} ${place} until nobody had used it for a while`,
+    other: `ComfyUI still had ${name} ${place} ${before}`,
+    room: isOthers(gone, others)
+      ? // It can be the very run that made it.
+        `ComfyUI had ${name} ${place} until ${run}${needed === undefined ? "" : ` needed the room for ${needed}`}, ${before}`
+      : `earlier in the same run, ${name} had to make room for ${needed ?? "something else"}`
+  }[gone.why]
+}
+
+// Two models that the run needed, and that had to make room for each other: `ink's text encoder and model`.
+const bothOf = (load: Loading, rival: NonNullable<Loading["rival"]>): string => {
+  const [mine, its] = [modelOf(load), modelOf(rival)]
+  const parts = { clip: "text encoder", model: "model", other: "model", vae: "VAE" }
+  return mine === its && load.files.length > 0
+    ? `the ${parts[load.kind]} and the ${parts[rival.kind]} of ${mine}`
+    : `${mine} and ${its}`
+}
+
+// A file that Linux still had in memory says nothing of the disk, and nor does the time that the model then took to get
+// to the GPU.
+const fromDisk = ({ read = 0, reading = 0, size = 0 }: Loading): ReadonlyArray<string> =>
+  read < 1e8 || read < size * 0.4
+    ? []
+    : [
+        `${bytesRead(read)} came from the disk${
+          reading < 100 ? "" : `, at ${bytesRead(read / (reading / seconds.ms))} a second`
+        }`
+      ]
+
+const whyMoved = (part: Extract<Part, { readonly _tag: "Moving" }>, isTold: boolean): ReadonlyArray<string> => {
+  const { held, kind, ms, size } = part
+  const model = modelOf({ files: [], kind })
+  return held === undefined || size === undefined
+    ? isTold
+      ? []
+      : [`${partName(part)} took ${lasting(ms)}`]
+    : [
+        `only ${bytesHeld(held)} of the ${bytesHeld(size)} of ${model} fitted on the GPU`,
+        `the rest was moved there again in every step${isTold ? "" : `, which took ${lasting(ms)}`}`
+      ]
+}
+
+/**
+ * Why a run's time went there, in a few short sentences: how long it had waited in ComfyUI's queue
+ * before, what had become of the model, how fast it came from the disk, how much of it fitted on the GPU, and what was made again though nothing about
+ * it had changed. It can be empty.
+ *
+ * **Example** (Why the model had to be loaded)
+ *
+ * ```ts import.meta.vitest
+ * import { RunWords } from "effect-comfy/records"
+ *
+ * const nodes = [{ node: "4", classType: "CheckpointLoaderSimple" }] as const
+ * const gone = { why: "emptied", ago: 60_000, from: "memory" } as const
+ *
+ * RunWords.whyWent({
+ *   ms: 51_000,
+ *   parts: [{ _tag: "Loading", ms: 38_000, nodes, files: ["ink.safetensors"], kind: "model", gone }],
+ *   again: [],
+ *   always: []
+ * }) // => "ComfyUI had ink in memory until it was told to free its memory, 60 seconds before."
+ * ```
+ *
+ * @since 0.0.14
+ * @category times
+ */
+export const whyWent = ({ again, always, ms, parts, waited = 0 }: Spent, others: Others = {}): string => {
+  // What is said first is not said again.
+  const most = went({ again, always, ms, parts })
+  // What is less than this of a run is not worth a sentence.
+  const isMuch = (part: { readonly ms: number }): boolean => part.ms >= ms / 20
+  const loads = Array.take(
+    Array.filter(
+      Array.filter(parts, (part) => isLoading(part)),
+      (part) => isMuch(part)
+    ),
+    2
+  )
+  const isTold = new Set(Array.flatMap(loads, ({ nodes }) => Array.map(nodes, ({ node: id }) => id)))
+  const madeAgain = Array.filter(again, (each) => isMuch(each) && !isTold.has(each.node))
+  // Of two that took turns, that is said once.
+  const isSaid = (load: Loading): boolean =>
+    loads[1] === load && loads[0]?.rival !== undefined && modelOf(loads[0].rival) === modelOf(load)
+  const isForOthers = ({ gone }: Loading): boolean =>
+    gone?.from === "memory" && isOthers(gone, others) && others.hasOtherModels?.(gone.by ?? "") === true
+  return sentencesOf([
+    ...(waited >= Math.max(seconds.ms, ms / 5) ? [`before that it waited ${lasting(waited)} in ComfyUI's queue`] : []),
+    ...Array.flatMap(loads, (load) => [
+      ...(loads.length === 1 && load === parts[0] ? [] : [`loading ${modelOf(load)} took ${lasting(load.ms)}`]),
+      ...(load.gone === undefined
+        ? []
+        : load.gone.from !== "GPU" || load.rival === undefined
+          ? [whyGone(modelOf(load), load.gone, others)]
+          : isSaid(load)
+            ? []
+            : [`on the GPU, ${bothOf(load, load.rival)} took turns`]),
+      ...fromDisk(load)
+    ]),
+    ...Array.flatMap(parts, (part) =>
+      Predicate.isTagged(part, "Moving") && isMuch(part) ? whyMoved(part, String.endsWith(most, partName(part))) : []
+    ),
+    ...Array.map(Array.take(madeAgain, 1), (each) => {
+      const result = `the result of ${whereName(each)}`
+      return `${whyGone(result, each.gone, others)}, and making it again took ${lasting(each.ms)}`
+    }),
+    ...(Array.some(loads, (load) => isForOthers(load))
+      ? ["runs with the same models one after another load them once"]
+      : []),
+    ...Array.flatMap(Array.take(always, 1), (each) =>
+      each.ms >= ms / 4
+        ? [
+            `${whereName(each)} runs every time, because ${
+              each.check === "always" ? "its own code asks for it" : "its check for changes fails"
+            }, and it took ${lasting(each.ms)} with all that comes after it`
+          ]
+        : []
+    )
+  ])
+}
+
+// What made the difference, after `nearly all of it`.
+const becauseOf = ({ after, before }: PartChange): string => {
+  const both = tookInstead(after?.ms ?? 0, before?.ms ?? 0)
+  if (after === undefined) {
+    return before === undefined
+      ? ""
+      : Part.match(before, {
+          Between: () => "without the time between the nodes",
+          Busy: (part) => `without ${partName(part)}`,
+          Loading: (part) => `as ${modelOf(part)} did not have to be loaded`,
+          Moving: (part) => `without ${partName(part)}`,
+          Steps: (part) => `without ${partName(part)}`,
+          Work: (part) => `without ${part.isOutsideSteps === true ? "" : "the work of "}${partName(part)}`
+        })
+  }
+  if (Predicate.isTagged(after, "Loading")) {
+    const { gone } = after
+    return before === undefined
+      ? `for loading ${modelOf(after)}${gone === undefined ? "" : `, which ${hadBefore(gone)}`}`
+      : `as loading ${modelOf(after)} ${both}`
+  }
+  if (Predicate.isTagged(after, "Steps") && before !== undefined && Predicate.isTagged(before, "Steps")) {
+    // The time of all steps is their number times that of one, and what changed it more is said.
+    const towards = Math.sign(after.ms - before.ms)
+    const byCount = towards * (after.steps - before.steps) * before.perStep
+    const byTime = towards * (after.perStep - before.perStep) * after.steps
+    const [is, was] = [lasting(after.perStep), lasting(before.perStep)]
+    const fewOrMany = `for ${after.steps} steps instead of ${before.steps}`
+    if (is !== was && Math.min(byCount, byTime) > (towards * (after.ms - before.ms)) / 5) {
+      return `${fewOrMany}, which took ${is} each instead of ${was}`
+    }
+    if (byCount > byTime) {
+      return fewOrMany
+    }
+    if (is !== was) {
+      return `as each step of ${whereName(after.node)} took ${is} instead of ${was}`
+    }
+  }
+  return before === undefined ? `for ${partName(after)}` : `as ${partName(after)} ${both}`
+}
+
+interface Cause {
+  readonly difference: number
+  readonly said: string
+}
+
+const nodeOf = (part: Part | undefined): Where | undefined =>
+  part === undefined || isLoading(part) || Predicate.isTagged(part, "Between") ? undefined : part.node
+
+// The nodes that a run was in, those that only loaded a model before it was stopped as well.
+const ranIn = (parts: ReadonlyArray<Part | undefined>): ReadonlySet<string> =>
+  new Set(
+    Array.flatMap(parts, (part) =>
+      part !== undefined && isLoading(part)
+        ? Array.map(part.nodes, ({ node: id }) => id)
+        : Array.map(Array.fromNullishOr(nodeOf(part)), ({ node: id }) => id)
+    )
+  )
+
+// All that a node did is one cause when it ran in one of the two alone: ComfyUI kept its result, say.
+const causesOf = (changes: ReadonlyArray<PartChange>): ReadonlyArray<Cause> => {
+  const ranBefore = ranIn(Array.map(changes, ({ before }) => before))
+  const ranAfter = ranIn(Array.map(changes, ({ after }) => after))
+  // A workflow that was numbered anew has the same node under another id.
+  const earlier = new Map(
+    Array.flatMap(changes, (change) => {
+      const [was, is] = [nodeOf(change.before), nodeOf(change.after)]
+      return was === undefined || is === undefined ? [] : [[is.node, was.node] as const]
+    })
+  )
+  const idOf = (change: PartChange): string => {
+    const id = nodeOf(change.after)?.node ?? ""
+    return nodeOf(change.before)?.node ?? earlier.get(id) ?? id
+  }
+  return Array.sortWith(
+    Array.flatMap(Record.values(Array.groupBy(changes, (change) => idOf(change))), (ofNode): ReadonlyArray<Cause> => {
+      const [{ after, before }] = ofNode
+      const difference = Number.sumAll(Array.map(ofNode, (change) => change.difference))
+      const [was, is] = [nodeOf(before), nodeOf(after)]
+      return was !== undefined && !ranAfter.has(was.node) && Array.every(ofNode, (change) => change.after === undefined)
+        ? [{ difference, said: `as ${whereName(was)} did not run` }]
+        : is !== undefined && !ranBefore.has(is.node) && Array.every(ofNode, (change) => change.before === undefined)
+          ? [{ difference, said: `for ${whereName(is)}, which did not run in the earlier one` }]
+          : Array.map(ofNode, (change) => ({ difference: change.difference, said: becauseOf(change) }))
+    }),
+    ({ difference }) => -Math.abs(difference),
+    Order.Number
+  )
+}
+
+/**
+ * How much longer or shorter the later of two runs took, its wait in ComfyUI's queue included, and
+ * what made most of the difference, as one sentence without its full stop.
+ *
+ * **Example** (The model had to be loaded again)
+ *
+ * ```ts import.meta.vitest
+ * import { RunWords } from "effect-comfy/records"
+ *
+ * const node = { node: "3", classType: "KSampler" }
+ * const steps = { _tag: "Steps", ms: 10_000, node, steps: 20, perStep: 500 } as const
+ * const gone = { why: "room", ago: 60_000, from: "memory" } as const
+ * const loading = { _tag: "Loading", ms: 38_000, nodes: [node], files: ["ink.safetensors"], kind: "model", gone } as const
+ *
+ * const before = { ms: 10_000, parts: [steps], again: [], always: [] }
+ * const after = { ms: 48_000, parts: [loading, steps], again: [], always: [] }
+ *
+ * RunWords.differed(before, after) // => "the later run took 38 seconds longer, nearly all of it for loading ink, which ComfyUI had just dropped from memory"
+ * ```
+ *
+ * @since 0.0.14
+ * @category times
+ */
+export const differed = (before: Spent, after: Spent): string => {
+  // What it waited is known of both, or it is left out.
+  const queue =
+    before.waited === undefined || after.waited === undefined
+      ? { difference: 0, said: "" }
+      : {
+          difference: after.waited - before.waited,
+          said: `as the wait in ComfyUI's queue ${tookInstead(after.waited, before.waited)}`
+        }
+  const longer = after.ms - before.ms + queue.difference
+  // Two runs of the same are never equally long.
+  if (Math.abs(longer) < Math.max(before.ms / 20, seconds.ms / 2)) {
+    return "both runs took about as long"
+  }
+  const all = `the later run took ${lasting(Math.abs(longer))} ${longer > 0 ? "longer" : "less"}`
+  const causes = Array.sortWith(
+    [queue, ...causesOf(compare(before, after))],
+    ({ difference }) => -Math.abs(difference),
+    Order.Number
+  )
+  return Option.match(
+    Array.findFirst(causes, ({ difference }) => Math.sign(difference) === Math.sign(longer)),
+    {
+      onNone: () => all,
+      onSome: (most) => {
+        const share = most.difference / longer
+        const part = share > 0.9 ? "nearly all" : share > 0.5 ? "most" : lasting(Math.abs(most.difference))
+        return `${all}, ${part} of it ${most.said}`
+      }
+    }
+  )
+}
+
+/**
+ * How much of several runs' time went on loading models, as one sentence without its full stop.
+ *
+ * **Example** (Two workflows in turn)
+ *
+ * ```ts import.meta.vitest
+ * import { RunWords } from "effect-comfy/records"
+ *
+ * RunWords.loaded({ runs: 40, ms: 51 * 60_000, loading: 22 * 60_000, again: 18 * 60_000 }) // => "22 of 51 minutes in 40 runs went on loading models, 18 minutes of it on models that ComfyUI had dropped for those of another run"
+ * ```
+ *
+ * @since 0.0.14
+ * @category times
+ */
+export const loaded = ({ again, loading, ms, runs }: Loaded): string => {
+  const part = again >= loading * 0.95 ? "all" : lasting(again)
+  return `${outOf(loading, ms)} in ${runs === 1 ? "one run" : `${runs} runs`} went on loading models${
+    again >= seconds.ms && again >= loading / 10
+      ? `, ${part} of it on models that ComfyUI had dropped for those of another run`
+      : ""
+  }`
+}

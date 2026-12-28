@@ -162,6 +162,15 @@ export const isApplied = (value: Json | undefined): boolean =>
     ? value.on && value.lora !== null && (value.strength !== 0 || (value.strengthTwo ?? 0) !== 0)
     : value !== undefined && value !== 0 && !isHidden(value)
 
+/** Whether an input belongs to a row that another input switches off: `lora_name_2`, when `switch_2` is `Off`. */
+export const isSwitchedOff = (inputs: ReadonlyMap<string, Json>, input: string): boolean => {
+  const [, row = ""] = /_(\d+)$/.exec(input) ?? []
+  return row !== "" && input !== `switch_${row}` && inputs.get(`switch_${row}`) === "Off"
+}
+
+/** The name that counts for what an input does. The rows of a LoRA list have numbers that say nothing. */
+export const rowless = (input: string, value: Json): string => (isLoraRow(value) ? "lora" : input)
+
 const noTime = (): string => ""
 const samplerText = (value: Json | undefined): string =>
   Predicate.isString(value) ? `${Option.getOrElse(callsPerStep(value), () => value)}` : valueText(value)

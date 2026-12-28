@@ -2,8 +2,9 @@
  * What `comfy trace` prints for people. Each function gives the lines of one
  * answer; none of them reads anything.
  */
-import { Array, DateTime, Number, Option, Order, Record, Result, Schema, String } from "effect"
-import { type RunDiff, RunRecord, type RunRecords } from "effect-comfy/records"
+import { Array, DateTime, Number, Option, Order, Predicate, Record, Result, Schema, String } from "effect"
+import { type RunDiff, RunInside, RunRecord, type RunRecords, RunWords } from "effect-comfy/records"
+import * as traceChart from "./traceChart.ts"
 import { safe } from "./unusable.ts"
 
 type Lines = ReadonlyArray<string>
@@ -76,7 +77,7 @@ const columns = (rows: ReadonlyArray<Lines>, right: ReadonlyArray<number> = []):
   )
 }
 
-const indented = (lines: Lines): Lines => Array.map(lines, (line) => `  ${line}`)
+const indented = (lines: Lines): Lines => Array.map(lines, (line) => (String.isEmpty(line) ? line : `  ${line}`))
 
 /** A part of an answer under its heading, or nothing when it has no lines. */
 const section = (heading: string, lines: Lines): Lines =>
@@ -114,9 +115,25 @@ const unreadable: Record<RunRecord.UnreadableRecord["reason"], string> = {
   newer: "a newer comfy wrote its record"
 }
 
-/** The runs, newest first. */
-export const list = (runs: ReadonlyArray<RunRecords.Listed>, now: DateTime.DateTime): Lines =>
-  columns(
+// Loading is worth a word from this part of all the time on.
+const muchLoading = 1 / 20
+
+const loadedRows = (runs: ReadonlyArray<RunRecords.Listed>): Lines => {
+  const loaded = RunInside.loaded(Array.getSuccesses(Array.map(runs, ({ record }) => record)))
+  const isAgain = loaded.again >= loaded.ms * muchLoading
+  return loaded.loading < loaded.ms * muchLoading || loaded.runs === 0
+    ? []
+    : [
+        "",
+        `${String.capitalize(RunWords.loaded(loaded))}.${
+          isAgain ? " Runs with the same models one after another load them once." : ""
+        }`
+      ]
+}
+
+/** The runs, newest first, and what loading models took of them. */
+export const list = (runs: ReadonlyArray<RunRecords.Listed>, now: DateTime.DateTime): Lines => [
+  ...columns(
     [
       ["RUN", "STARTED", "STATUS", "TOOK", "QUEUED", "WORKFLOW", "MODELS"],
       ...Array.map(runs, ({ id, record }) =>
@@ -138,7 +155,9 @@ export const list = (runs: ReadonlyArray<RunRecords.Listed>, now: DateTime.DateT
       )
     ],
     [3, 4]
-  )
+  ),
+  ...loadedRows(runs)
+]
 
 // -----------------------------------------------------------------------------
 // show and now
@@ -230,13 +249,18 @@ const why = (record: Run, now: DateTime.DateTime): Lines => {
   })
 }
 
-const stepsOf = (run: RunRecord.NodeRun): string => {
+const stepsOf = (run: RunRecord.NodeRun, isNoted: boolean): string => {
   const speed = RunRecord.stepsPerSecond(run)
   return listed([
     run.turns > 1 ? `${run.turns} times` : undefined,
     run.steps === undefined ? undefined : plural(run.steps, "step"),
-    speed === undefined ? undefined : rate(speed),
-    run.steps === undefined || run.firstStepMs === undefined ? undefined : `first after ${duration(run.firstStepMs)}`
+    // The add-on's times are told already, and those of ComfyUI's messages are less exact.
+    ...(isNoted || run.steps === undefined
+      ? []
+      : [
+          speed === undefined ? undefined : rate(speed),
+          run.firstStepMs === undefined ? undefined : `first after ${duration(run.firstStepMs)}`
+        ])
   ])
 }
 
@@ -246,10 +270,12 @@ const active = (record: Run, now: DateTime.DateTime): Lines =>
     Array.map(Record.toEntries(record.nodes), ([id, run]) =>
       Option.map(Option.fromUndefinedOr(run.since), (since) => {
         const speed = RunRecord.stepsPerSecond(run)
+        const busy = run.bar === undefined ? traceChart.busyAtLast(record, id) : undefined
         return listed([
           `${nodeOf(record, id)}, for ${duration(Math.max(0, RunRecord.lastedMs(record, now) - since))}`,
           run.bar === undefined ? undefined : `${run.bar.value} of ${run.bar.max}`,
-          speed === undefined ? undefined : rate(speed)
+          speed === undefined ? undefined : rate(speed),
+          busy
         ])
       })
     )
@@ -296,7 +322,7 @@ const nodeRows = (record: Run, now: DateTime.DateTime): Lines => {
         nodeOf(record, id),
         duration(ms),
         running > 0 ? `${Math.round((100 * ms) / running)}%` : "",
-        stepsOf(run)
+        stepsOf(run, Option.isSome(Record.get(record.inside?.nodes ?? {}, id)))
       ]),
       [1, 2]
     ),
@@ -322,8 +348,121 @@ const timeRows = ({ outsideNodes, preparing, running, waiting }: RunRecord.Times
     [1]
   )
 
+// To the tenth, as `RunWords` says it.
+const amount = (bytes: number): string => `${Number.round(bytes / 1024 ** 3, 1)} GB`
+
+const partName = (record: Run, part: RunInside.Part): Lines => {
+  const whereOf = ({ node }: RunInside.Where): string => nodeOf(record, node)
+  return RunInside.Part.match(part, {
+    Between: () => ["between the nodes", ""],
+    Busy: ({ node, what }) => [
+      {
+        compiles: "compiling a model",
+        downloads: "a download",
+        program: "another program",
+        waits: "an answer from elsewhere"
+      }[what],
+      whereOf(node)
+    ],
+    Loading: ({ files, kind, model, nodes, read }) => [
+      `loading ${Option.getOrElse(
+        Option.filter(Array.last(files), (file) => !RunRecord.isHidden(file)),
+        () =>
+          ({
+            clip: "a text encoder",
+            model: model === undefined ? "a model" : `the ${model} model`,
+            other: "a model",
+            vae: "a VAE"
+          })[kind]
+      )}`,
+      listed([
+        ...Array.map(nodes, (node) => whereOf(node)),
+        read === undefined || read < 1e8 ? undefined : `${Number.round(read / 1e9, 1)} GB from the disk`
+      ])
+    ],
+    Moving: ({ held, node, size }) =>
+      held === undefined || size === undefined
+        ? ["moving weights in every step", whereOf(node)]
+        : ["moving what did not fit on the GPU", `${whereOf(node)}, ${amount(held)} of ${amount(size)} fitted`],
+    Steps: ({ node, perStep, steps }) => [plural(steps, "step"), `${whereOf(node)}, ${duration(perStep)} each`],
+    Work: ({ isOutsideSteps = false, node }) => [isOutsideSteps ? "outside its steps" : "its own work", whereOf(node)]
+  })
+}
+
+// How much of the memory was left when the least was free, once that is little of it. ComfyUI fills a GPU with models
+// as far as it can, so of that it says something only when it was not enough.
+const memoryRows = (record: Run): Lines => {
+  const { inside, outcome } = record
+  const ranOut = Predicate.isTagged(outcome, "Failed") && outcome.outOfMemory
+  return Array.flatMap(
+    [
+      ["The GPU", ranOut ? inside?.memory?.gpu : undefined],
+      ["The computer", inside?.memory?.ram]
+    ] as const,
+    ([name, found]) =>
+      found === undefined || found.least > found.total / 10
+        ? []
+        : [
+            `${name} had only ${amount(found.least)} of ${gigabytes(found.total)} free${
+              found.node === undefined ? "" : ` during ${nodeOf(record, found.node)}`
+            }.`
+          ]
+  )
+}
+
+// The parts of the add-on without which the time cannot be told, and which it switched off.
+const offRows = ({ inside }: Run): Lines => {
+  const off = Array.intersection(["nodes", "models"], inside?.off ?? [])
+  return Array.isReadonlyArrayNonEmpty(off)
+    ? [`ComfyUI's add-on could not note the ${Array.join(off, " and the ")} of this run. ComfyUI's log says why.`]
+    : []
+}
+
+const insideRows = (record: Run, now: DateTime.DateTime, others: RunWords.Others): Lines =>
+  Option.match(RunInside.spent(record), {
+    onNone: () => offRows(record),
+    onSome: (spent) => {
+      const memory = [
+        ...memoryRows(record),
+        ...offRows(record),
+        ...(record.inside?.unfinished === true && RunRecord.statusOf(record, now) !== "running"
+          ? [
+              `This is only of the first ${duration(spent.ms)}${
+                record.outcome === undefined ? "" : ": ComfyUI's add-on did not answer at the end"
+              }.`
+            ]
+          : [])
+      ]
+      const reasons = RunWords.whyWent(spent, others)
+      const said = RunWords.went(spent)
+      const shown = Array.filter(spent.parts, (part) => part.ms >= spent.ms / 100)
+      return [
+        ...Array.filter([String.isEmpty(said) ? "" : `${said}.`, reasons], (line) => !String.isEmpty(line)),
+        "",
+        ...columns(
+          Array.map(Array.take(shown, maxNodes), (part) => {
+            const [what = "", where = ""] = partName(record, part)
+            return [duration(part.ms), `${Math.round((100 * part.ms) / spent.ms)}%`, what, where]
+          }),
+          [0, 1]
+        ),
+        ...(Array.isReadonlyArrayNonEmpty(memory) ? ["", ...memory] : [])
+      ]
+    }
+  })
+
+// What to do about a wait that ComfyUI does not explain.
+const addOnRows = (record: Run, now: DateTime.DateTime): Lines =>
+  record.inside === undefined && traceChart.beforeFirstStep(record, now) >= 2_000
+    ? [
+        "",
+        "With its add-on, ComfyUI also tells what it did before the first step, such as loading a model:",
+        "https://github.com/mannyc2/effect-comfy/tree/main/comfyui/effect-comfy-bridge"
+      ]
+    : []
+
 /** One run, on a screen. */
-export const show = (record: Run, now: DateTime.DateTime): Lines => {
+export const show = (record: Run, now: DateTime.DateTime, others: RunWords.Others = {}): Lines => {
   const status = RunRecord.statusOf(record, now)
   const models = modelsOf(record)
   const { cached, leftOut = [], turnsLeftOut } = record
@@ -347,6 +486,11 @@ export const show = (record: Run, now: DateTime.DateTime): Lines => {
       "Outputs ComfyUI left out",
       Array.map(leftOut, (problem) => problemOf(problem))
     ),
+    ...section("Where the time went, inside ComfyUI", insideRows(record, now, others)),
+    ...section("Timeline", [
+      ...columns(traceChart.rows(record, now, (node) => nodeOf(record, node))),
+      ...addOnRows(record, now)
+    ]),
     ...section("Time", timeRows(RunRecord.timesOf(record, now))),
     ...section("Nodes", nodeRows(record, now)),
     ...section(
@@ -515,28 +659,88 @@ const guesses: Record<RunDiff.Guess, string> = {
   upstream: "probably because of changes before it in the workflow",
   otherServer: "probably because the runs went to different ComfyUIs, each with its own cache",
   restarted: "probably because ComfyUI was restarted, which empties its cache",
+  dropped: "ComfyUI had its result, and dropped it",
+  always: "runs every time",
   unknown:
     "not known. Such a node may always run, or read a file that changed, or ComfyUI dropped its result, for want of memory or for another prompt in between"
 }
 
-const ranAgain = (after: Run, { ranAgain: again }: RunDiff.RunDiff): Lines => {
+// Why ComfyUI did not have a result any more, as the add-on noted it.
+const whyDropped = ({ by, why: cause }: RunInside.Gone, { nameOf, prompt }: RunWords.Others): string =>
+  ({
+    emptied: "ComfyUI had its result until it was told to free its memory",
+    idle: "ComfyUI had its result until nobody had used it for a while",
+    other: guesses.dropped,
+    room:
+      by === undefined || by === prompt
+        ? "ComfyUI had its result, and dropped it to make room"
+        : `ComfyUI had its result until ${nameOf?.(by) ?? "another run"}`
+  })[cause]
+
+const ranAgain = (after: Run, { ranAgain: again }: RunDiff.RunDiff, others: RunWords.Others): Lines => {
   const nodesOf = (ids: ReadonlyArray<string>) =>
     Array.join(
       Array.map(ids, (id) => nodeOf(after, id)),
       ", "
     )
+  const whyOf = ({ from, gone, guess }: RunDiff.RanAgain): string =>
+    from === undefined
+      ? gone === undefined
+        ? guesses[guess]
+        : whyDropped(gone, others)
+      : `${guess === "always" ? "reads from what runs every time" : guesses[guess]}: ${nodesOf(from)}`
   // One line for the nodes with the same reason.
   return Array.map(
-    Record.values(Array.groupBy(again, ({ from = [], guess }) => Array.join([guess, ...from], " "))),
-    (group) => {
-      const [{ from, guess }] = group
-      return `${nodesOf(Array.map(group, ({ node }) => node))}: ${guesses[guess]}${from === undefined ? "" : `: ${nodesOf(from)}`}`
-    }
+    Record.toEntries(Array.groupBy(again, (each) => whyOf(each))),
+    ([reason, group]) => `${nodesOf(Array.map(group, ({ node }) => node))}: ${reason}`
   )
 }
 
+const partTime = (part: RunInside.Part | undefined): string => (part === undefined ? "-" : duration(part.ms))
+
+const insideChanges = (before: Run, after: Run, { inside = [] }: RunDiff.RunDiff): Lines => {
+  const said = Option.zipWith(RunInside.spent(before), RunInside.spent(after), (was, is) => RunWords.differed(was, is))
+  // Less than a hundredth of the run is noise.
+  const least = Math.max(before.inside?.ms ?? 0, after.inside?.ms ?? 0) / 100
+  const shown = Array.filter(inside, (change) => Math.max(change.before?.ms ?? 0, change.after?.ms ?? 0) >= least)
+  const rows = Array.map(shown, (change) => {
+    const [name = "", details = ""] =
+      change.after === undefined
+        ? change.before === undefined
+          ? []
+          : partName(before, change.before)
+        : partName(after, change.after)
+    return [name, partTime(change.before), partTime(change.after), signed(change.difference), details]
+  })
+  // A run that was stopped says little of how long it takes.
+  const cut = Array.getSomes(
+    Array.map([["It", after] as const, ["The earlier one", before] as const], ([name, { outcome }]) =>
+      outcome !== undefined && Predicate.isTagged(outcome, "Succeeded")
+        ? Option.none()
+        : Option.some(`${name} did not get to its end.`)
+    )
+  )
+  return Option.match(said, {
+    onNone: () => [],
+    onSome: (sentence) => [
+      Array.join([`${String.capitalize(sentence)}.`, ...cut], " "),
+      "",
+      ...columns([["", "BEFORE", "AFTER", "", ""], ...Array.take(rows, maxNodes)], [1, 2, 3])
+    ]
+  })
+}
+
+// What the add-on noted is no guess.
+const isKnown = (guess: RunDiff.Guess): boolean => guess === "dropped" || guess === "always"
+
 /** Two runs next to each other. */
-export const diff = (before: Run, after: Run, compared: RunDiff.RunDiff, now: DateTime.DateTime): Lines => [
+export const diff = (
+  before: Run,
+  after: Run,
+  compared: RunDiff.RunDiff,
+  now: DateTime.DateTime,
+  others: RunWords.Others = {}
+): Lines => [
   ...columns([statusRow("before", before, now), statusRow("after", after, now)]),
   ...section(
     "ComfyUI",
@@ -546,8 +750,14 @@ export const diff = (before: Run, after: Run, compared: RunDiff.RunDiff, now: Da
     )
   ),
   ...section("Workflow", workflowChanges(before, after, compared)),
+  ...section("Where the time went, inside ComfyUI", insideChanges(before, after, compared)),
   ...section("Time", timeChanges(before, after, compared)),
-  ...section("Ran again (ComfyUI does not say why, so these are guesses)", ranAgain(after, compared))
+  ...section(
+    Array.some(compared.ranAgain, ({ guess }) => isKnown(guess))
+      ? "Ran again"
+      : "Ran again (ComfyUI does not say why, so these are guesses)",
+    ranAgain(after, compared, others)
+  )
 ]
 
 /** Lines as one text that is safe to print. */

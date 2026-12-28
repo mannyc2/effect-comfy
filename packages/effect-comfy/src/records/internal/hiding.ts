@@ -14,6 +14,7 @@ import { isLink } from "../../internal/apiGraph.ts"
 import { isModelFile, modelFile } from "../../internal/modelFiles.ts"
 import { ApiNode, type ApiWorkflow } from "../../workflow/ApiWorkflow.ts"
 import type { WorkflowProblem } from "../../workflow/WorkflowProblem.ts"
+import type { Gone, Inside, Load } from "../RunInside.ts"
 import type { Problem, RecordedNode, Source } from "../RunRecord.ts"
 import { isSetting } from "./settings.ts"
 
@@ -210,6 +211,61 @@ export const refused = (
 /** The problems this library's own checks of a workflow found, without their words. */
 export const checked = (mark: Mark, problems: ReadonlyArray<WorkflowProblem>): Effect.Effect<ReadonlyArray<Problem>> =>
   Effect.forEach(problems, ({ _tag: code, ...at }) => problem(mark, { code, ...at }))
+
+// A model's class in ComfyUI's code, a device (`cuda:0`), a part of the add-on, its version.
+const fromCode = shownIf((name) => /^[A-Za-z0-9][\w.:+-]{0,63}$/.test(name))
+
+const model = <A extends Pick<Load, "kind" | "model">>(mark: Mark, of: A): Effect.Effect<A> =>
+  Effect.map(maybe(fromCode, mark, of.model), (name) => ({ ...of, model: name }))
+
+const gone = Effect.fnUntraced(function* (mark: Mark, of: Gone) {
+  return {
+    ...of,
+    by: yield* maybe(promptId, mark, of.by),
+    for: of.for === undefined ? undefined : yield* model(mark, of.for)
+  }
+})
+
+const placed = <A extends { readonly node: string }>(mark: Mark, all: ReadonlyArray<A>): Effect.Effect<Array<A>> =>
+  Effect.forEach(all, (each) => Effect.map(nodeId(mark, each.node), (id) => ({ ...each, node: id })))
+
+/**
+ * What the add-on noted. It has no text of a run, but the ids of nodes and prompts, and names from code,
+ * which are hidden when they are not made as such.
+ */
+export const inside = Effect.fnUntraced(function* (mark: Mark, notes: Inside) {
+  const least = <A extends { readonly node?: string | undefined }>(of: A | undefined) =>
+    of === undefined ? Effect.undefined : Effect.map(maybe(nodeId, mark, of.node), (id) => ({ ...of, node: id }))
+  const { memory } = notes
+  const hidden: Inside = {
+    ...notes,
+    addOn: yield* fromCode(mark, notes.addOn),
+    nodes: Record.fromEntries(
+      yield* Effect.forEach(Record.toEntries(notes.nodes), ([id, noted]) =>
+        Effect.all([
+          nodeId(mark, id),
+          noted.had === undefined
+            ? Effect.succeed(noted)
+            : Effect.map(gone(mark, noted.had), (had) => ({ ...noted, had }))
+        ])
+      )
+    ),
+    loads: yield* Effect.forEach(yield* placed(mark, notes.loads), (load) =>
+      Effect.gen(function* () {
+        return {
+          ...(yield* model(mark, load)),
+          device: yield* fromCode(mark, load.device),
+          gone: load.gone === undefined ? undefined : yield* gone(mark, load.gone)
+        }
+      })
+    ),
+    out: yield* Effect.forEach(yield* placed(mark, notes.out), (each) => model(mark, each)),
+    spans: yield* placed(mark, notes.spans),
+    memory: memory === undefined ? undefined : { ram: yield* least(memory.ram), gpu: yield* least(memory.gpu) },
+    off: yield* Effect.forEach(notes.off, (part) => fromCode(mark, part))
+  }
+  return hidden
+})
 
 /** The name of a workflow: that of a template ComfyUI ships is no one's own. */
 export const sourceName = (mark: Mark, { kind, name }: Source): Effect.Effect<string> =>

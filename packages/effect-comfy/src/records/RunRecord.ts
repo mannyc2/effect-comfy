@@ -20,8 +20,9 @@
  * @since 0.0.7
  */
 import { Array, DateTime, Effect, Option, Order, Predicate, Record, Schema, String } from "effect"
-import { isModelFile } from "../internal/modelFiles.ts"
-import { isLoraRow, markPrefix } from "./internal/hiding.ts"
+import { markPrefix } from "./internal/hiding.ts"
+import { filesIn } from "./internal/models.ts"
+import { Inside } from "./RunInside.ts"
 
 const ms = Schema.Finite
 
@@ -201,8 +202,8 @@ export type Outcome = typeof Outcome.Type
 
 /**
  * A node of the recorded workflow. It has the shape of ComfyUI's API format,
- * for `ApiWorkflow`'s functions to read, but hidden texts keep it from running
- * again.
+ * for `ApiWorkflow`'s functions to read. It is not for running again: ComfyUI
+ * would take the mark of a hidden text for the prompt.
  *
  * @since 0.0.7
  * @category models
@@ -249,6 +250,8 @@ export type RecordedNode = typeof RecordedNode.Type
  *   more than are kept: `turnsLeftOut` counts the rest, whose times are still
  *   in `nodes`.
  * - `leftOut`: why ComfyUI queued the workflow without some of its outputs.
+ * - `inside`: what ComfyUI's add-on noted of the run (`RunInside`), when it has the
+ *   add-on. Its times count from when ComfyUI began with the prompt.
  *
  * @since 0.0.7
  * @category models
@@ -276,7 +279,8 @@ export const RunRecord = Schema.Struct({
   nodes: Schema.Record(Schema.String, NodeRun),
   turns: Schema.Array(Turn),
   turnsLeftOut: Schema.optional(Schema.Int),
-  leftOut: Schema.optional(Schema.Array(Problem))
+  leftOut: Schema.optional(Schema.Array(Problem)),
+  inside: Schema.optional(Inside)
 })
 
 /**
@@ -422,17 +426,7 @@ export const timesOf = (record: RunRecord, now: DateTime.DateTime): Times => {
  * @category getters
  */
 export const modelsOf = ({ workflow = {} }: Pick<RunRecord, "workflow">): ReadonlyArray<string> =>
-  Array.dedupe(
-    Array.flatMap(Record.values(workflow), ({ inputs }) =>
-      Array.getSomes(
-        Array.map(Record.values(inputs), (value) => {
-          // A row of a LoRA list holds its file one level down.
-          const file = isLoraRow(value) ? (value.on ? value.lora : null) : value
-          return Predicate.isString(file) && isModelFile(file) ? Option.some(file) : Option.none()
-        })
-      )
-    )
-  )
+  Array.dedupe(Array.flatMap(Record.values(workflow), (node) => filesIn(node)))
 
 /**
  * The steps a node did in a second, from its first step on, or `undefined`

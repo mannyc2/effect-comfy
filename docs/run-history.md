@@ -11,7 +11,9 @@ And nothing is offered that another run may still be making, or may have made un
 
 A node of one run is the same as one of the other when it has the same class and the same place: what it reads from, and
 what reads from it. Its id says so too, unless the ids were given anew, as by a program that builds the workflow for each
-run. Two runs are of one workflow when at least two thirds of the nodes of either are in both.
+run. When one run has more nodes of a class than the other, such as a second ControlNet, the files and texts that they
+hold tell which are the same. Two runs are of one workflow when at least two thirds of the nodes of either are in both.
+What goes together is kept for each two arrangements of nodes, so new ids in each run cost little.
 
 ## What a difference is (`comparing.ts`, `groups.ts`)
 
@@ -27,7 +29,10 @@ run. Two runs are of one workflow when at least two thirds of the nodes of eithe
 - The value of a `PrimitiveInt` and its like counts as that of the input it feeds.
 - Another seed is no difference. What the files are called is one only for a node that failed or was refused.
 - A LoRA list, such as rgthree's, has a row for each LoRA. A row that is switched off counts as absent, and so does a
-  text input that says `None`. A row that only one run has on is told as a LoRA that the other did without.
+  text input that says `None`. A row that only one run has on is told as a LoRA that the other did without. Such a list
+  numbers its rows anew when its workflow is loaded again. So rows go together by their files, whatever they are called,
+  and a fix names them as the run itself does. Comfyroll's list switches a row by an input of its own (`switch_2`). What
+  else belongs to a row that the other run had off isn't told.
 
 ## What can be the reason (`troubles.ts`, `memory.ts`, `precision.ts`)
 
@@ -54,7 +59,8 @@ answers and no wrong one.
 A black picture comes out black again with the same seed. So `Again` is only a fix for it when another run made the same
 with that seed, and it was not black. If a single run worked, and with another seed, it can just as well have been the
 seed, so the reason is only `Unclear`. Only runs that made the same outputs say something about it, and only what leads to
-those can be the reason.
+those can be the reason. An output from the cache counts too, since the black one can be from an earlier run. A run that
+failed may have saved a black picture before that, and is never told to have made it (`done`).
 
 ## Why a run took long (`slowness.ts`, `timing.ts`, `costs.ts`)
 
@@ -65,8 +71,9 @@ while nothing that reads from it did, and that node would count as busy until co
 
 Each node that ran is held against the same one there. What it took longer went into one of these:
 
-- `Loading`. ComfyUI doesn't report it. It is all that a loader took, and what a sampler took longer for its first step
-  than for each one after that.
+- `Loading`. ComfyUI doesn't report it. With the notes of its add-on in the record (`docs/run-records.md`) it is what they
+  say. Without them it is all that a loader took, and what a sampler took longer for its first step than for each one
+  after that.
 - `Anew`: the other run had the result from an earlier one.
 - `More`: more steps, each at the usual time, and longer steps for a setting that explains them. How much longer it can
   make them, at most, is in `costs.ts`. A node that isn't a sampler does its steps for tiles or frames, so a larger picture
@@ -85,6 +92,8 @@ A fix is not offered when a run was to give all that it would, from the same see
   `NotQueued` under an id that the program had chosen. A run that got no answer was `Lost`, unless its record says that
   ComfyUI gave none either when it was asked what it is (`answered: false`).
 - It worked, but its record leaves open whether it gave all of that, or nobody can say what it was for.
+- It failed or was interrupted, and nobody saw what it had made by then, because it had lost contact or came late. That
+  can be all that doesn't need the node in which it ended (`unseen`).
 
 The trouble has the newest such run as `open`. A run that only looked for a prompt and found none sent nothing, so it
 doesn't count. What has to be the same is all that leads to the results, but not the ids of the nodes, nor what the

@@ -100,7 +100,9 @@ const UseView = Html.component({
     failed: Schema.NullOr(Schema.String)
   }),
   message: Message,
-  queries: { samples: { query: GetSamples, args: () => ({}) } }
+  queries: { samples: { query: GetSamples, args: () => ({}) } },
+  // Nobody writes the file any more for someone who comes back. Opened again, the sheet asks for it.
+  restore: (model) => ({ ...model, open: model.open && (model.file !== null || model.failed !== null) })
 }).make({
   init: () => ({ open: false, way: "typescript", isNarrow: false, file: null, failed: null }),
   update: ($, message) => {

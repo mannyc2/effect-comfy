@@ -1,0 +1,209 @@
+{
+  "version": 1,
+  "id": "20260314-150926535-5f0c1a",
+  "startedAt": "2026-03-14T15:09:26.535Z",
+  "writtenAt": "2026-03-14T15:10:18.035Z",
+  "key": "3f2a9c01",
+  "promptId": "363b6a69-59c2-4d20-ab59-ec7e646868b3",
+  "workflow": {
+    "4": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+        "ckpt_name": "drawings/ink.safetensors"
+      }
+    },
+    "6": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+        "text": "~3f2a9c01b2c3",
+        "clip": ["4", 1]
+      }
+    },
+    "3": {
+      "class_type": "KSampler",
+      "inputs": {
+        "steps": 4,
+        "model": ["4", 0],
+        "positive": ["6", 0]
+      }
+    },
+    "9": {
+      "class_type": "SaveImage",
+      "inputs": {
+        "images": ["3", 0]
+      }
+    }
+  },
+  "queued": 210,
+  "running": 480,
+  "ended": 51480,
+  "lastEvent": 51480,
+  "cached": [],
+  "nodes": {
+    "4": {
+      "ms": 33000,
+      "turns": 1
+    },
+    "6": {
+      "ms": 2000,
+      "turns": 1
+    },
+    "3": {
+      "ms": 15900,
+      "turns": 1
+    },
+    "9": {
+      "ms": 100,
+      "turns": 1
+    }
+  },
+  "turns": [
+    {
+      "node": "4",
+      "start": 485,
+      "end": 33485
+    },
+    {
+      "node": "6",
+      "start": 33485,
+      "end": 35485
+    },
+    {
+      "node": "3",
+      "start": 35485,
+      "end": 51385
+    },
+    {
+      "node": "9",
+      "start": 51385,
+      "end": 51485
+    }
+  ],
+  "outcome": {
+    "_tag": "Succeeded",
+    "files": 1
+  },
+  "inside": {
+    "addOn": "0.3.0",
+    "ms": 51000,
+    "unfinished": true,
+    "nodes": {
+      "4": {
+        "at": 5,
+        "ms": 33000,
+        "had": {
+          "why": "room",
+          "ago": 60000,
+          "by": "0b6c1c1e-8b0f-4a53-9a53-0f7a3c6b8f10"
+        },
+        "spent": {
+          "reads": 32500,
+          "moves": 0.4
+        },
+        "read": 9750000000,
+        "reading": 30000
+      },
+      "6": {
+        "at": 33005,
+        "ms": 2000,
+        "check": "always",
+        "spent": {
+          "moves": 1500
+        }
+      },
+      "3": {
+        "at": 35005,
+        "ms": 15900,
+        "steps": [
+          [1, 40700],
+          [2, 43900],
+          [3, 47100],
+          [4, 50300]
+        ],
+        "spent": {
+          "moves": 2500,
+          "casts": 300
+        }
+      },
+      "9": {
+        "at": 50905
+      }
+    },
+    "loads": [
+      {
+        "node": "6",
+        "kind": "clip",
+        "model": "SDXLClipModel",
+        "device": "cuda:0",
+        "at": 33100,
+        "ms": 1500,
+        "size": 1600000000,
+        "was": 0,
+        "held": 1600000000
+      },
+      {
+        "node": "3",
+        "kind": "model",
+        "model": "SDXL",
+        "device": "cuda:0",
+        "at": 35100,
+        "ms": 2500,
+        "size": 5100000000,
+        "was": 0,
+        "held": 5100000000,
+        "dynamic": false,
+        "gone": {
+          "why": "room",
+          "ago": 61500,
+          "by": "0b6c1c1e-8b0f-4a53-9a53-0f7a3c6b8f10",
+          "for": {
+            "kind": "vae",
+            "model": "AutoencoderKL"
+          }
+        }
+      }
+    ],
+    "out": [
+      {
+        "node": "3",
+        "kind": "clip",
+        "model": "SDXLClipModel",
+        "at": 37600,
+        "freed": 1600000000
+      }
+    ],
+    "spans": [
+      {
+        "node": "4",
+        "what": "reads",
+        "at": 5,
+        "ms": 32500
+      },
+      {
+        "node": "6",
+        "what": "moves",
+        "at": 33100,
+        "ms": 1500
+      },
+      {
+        "node": "3",
+        "what": "moves",
+        "at": 35100,
+        "ms": 2500
+      }
+    ],
+    "memory": {
+      "ram": {
+        "least": 2100000000,
+        "total": 33554432000,
+        "node": "4"
+      },
+      "gpu": {
+        "least": 900000000,
+        "total": 25757220864,
+        "node": "3"
+      }
+    },
+    "off": ["places"]
+  }
+}

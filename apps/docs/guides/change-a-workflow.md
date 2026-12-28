@@ -50,6 +50,7 @@ A link is the number of a node, and which of its outputs, counted from 0.
 
 ```sh beside
 $$ cp $SITE/samples/files/poster.json .
+$? npm install --global effect-comfy-cli
 $ comfy to-ts poster.json
 ```
 

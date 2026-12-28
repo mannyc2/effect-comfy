@@ -3,6 +3,7 @@ import { assert, layer } from "@effect/vitest"
 import { Array, Effect, Layer, Option, Record, Result } from "effect"
 import { RunHistory, type RunRecord } from "../../src/records/index.ts"
 import { ApiWorkflow } from "../../src/workflow/index.ts"
+import { notes } from "./notes.ts"
 import {
   changed,
   editing,
@@ -306,7 +307,11 @@ layer(Layer.empty)("the runs that tell why another failed", (it) => {
       assert.deepStrictEqual(whyOf(own(), run(10, {}, { server: faster })), ["Unknown"])
       // A host with several ComfyUIs behind it does not say which one it was.
       const unknown = { server: { url: "https://comfy.example" } }
-      assert.deepStrictEqual(whyOf(own(unknown), run(10, {}, unknown)), ["Unknown"])
+      assert.deepStrictEqual(troubleOf(own(unknown), [run(10, {}, unknown)]).why, {
+        _tag: "Unknown",
+        isGpuUnknown: true
+      })
+      assert.deepStrictEqual(troubleOf(own(), [run(10, {}, unknown)]).why, { _tag: "Unknown" })
       assert.deepStrictEqual(whyOf(own(), run(10, large, { server: faster }), run(11, {})), ["Setting", toUsualSize])
     })
   )
@@ -622,6 +627,8 @@ const toInk = "4 ckpt_name gone.safetensors to ink.safetensors"
 const guided = (cfg: number): Workflow =>
   plainWith({ "20": node("PrimitiveFloat", { value: cfg }), ...changed("3", { cfg: ["20", 0] }) })
 
+const lacking = (at: string) => refused({ code: "missing_node_type", node: at, classType: "SomeNode" })
+
 layer(Layer.empty)("a run that ComfyUI refused", (it) => {
   it.effect("has the reason in the inputs that it named", () =>
     Effect.sync(() => {
@@ -695,6 +702,33 @@ layer(Layer.empty)("a run that ComfyUI refused", (it) => {
       const seed = refused({ code: "value_smaller_than_min", node: "3", classType: "KSampler", input: "seed" })
       const trouble = troubleOf(run(20, { seed: -1 }, seed), [run(10, {})])
       assert.deepStrictEqual([trouble.why, trouble.fixes], [{ _tag: "Unknown" }, []])
+    })
+  )
+
+  it.effect("is said once of a node that ComfyUI lacks, whether or not a run did without it", () =>
+    Effect.sync(() => {
+      const added = plainWith({ "30": node("SomeNode", { image: ["8", 0] }), ...changed("9", { images: ["30", 0] }) })
+      const alone = {
+        "1": node("LoadImage", { image: "~aaaaaaaaaaaa" }),
+        "2": node("SomeNode", { image: ["1", 0] }),
+        "3": node("SaveImage", { images: ["2", 0] })
+      }
+      const history = RunHistory.make([
+        run(10, plainWith()),
+        run(20, added, lacking("30")),
+        run(21, alone, lacking("2"))
+      ])
+      assert.deepStrictEqual(
+        Array.map(RunHistory.troubles(history), (same) =>
+          Array.map(same, ({ run: its, why: { _tag: tag } }) => [its, tag])
+        ),
+        [
+          [
+            [id(21), "Unknown"],
+            [id(20), "Setting"]
+          ]
+        ]
+      )
     })
   )
 
@@ -1278,6 +1312,46 @@ layer(Layer.empty)("why a run took long", (it) => {
       assert.deepStrictEqual(
         slowness(run(50, { seed: 50 }, enlarging), [...usually, plain]),
         Option.some([["Loading", 5700, 0, undefined]])
+      )
+    })
+  )
+
+  it.effect("is loading for as long as ComfyUI's add-on noted it", () =>
+    Effect.sync(() => {
+      // The loader downloaded its file first, and the sampler compiled the model that it got.
+      const inside = notes({
+        ms: 15_400,
+        nodes: {
+          "4": { at: 0, ms: 3000, spent: { downloads: 2500, reads: 500 } },
+          "3": { at: 3300, ms: 10_000, spent: { moves: 1000, compiles: 2000 } }
+        }
+      })
+      assert.deepStrictEqual(
+        slowness(run(10, { seed: 10 }, { ...loading, inside })),
+        Option.some([
+          ["Anew", "4"],
+          ["Longer", "3"],
+          ["Loading", 1500, 0, undefined]
+        ])
+      )
+      // Of another library's loader the add-on can't tell what it does.
+      const other = notes({ ms: 15_400, nodes: { "4": { at: 0, ms: 3000 }, "3": { at: 3300, ms: 10_000 } } })
+      assert.deepStrictEqual(
+        slowness(run(10, { seed: 10 }, { ...loading, inside: other })),
+        Option.some([
+          ["Loading", 3000, 0, undefined],
+          ["Longer", "3"]
+        ])
+      )
+      // A first step that took ten times as long is no sign of loading then.
+      const quick = Array.map([20, 21, 22], (second) => sampling(second, { steps: 1 }, sampled(1, 400)))
+      const inNode = notes({ ms: 15_400, nodes: { "3": { at: 0, ms: 4000, spent: { moves: 500 } } } })
+      assert.deepStrictEqual(
+        slowness(sampling(10, { steps: 1 }, sampled(1, 4000), { inside: inNode }), quick),
+        Option.some([
+          ["Longer", "3"],
+          ["Loading", 500, 0, undefined]
+        ])
       )
     })
   )

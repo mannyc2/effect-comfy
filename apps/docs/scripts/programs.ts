@@ -4,7 +4,7 @@
  * `runMain` and no test is only there for others to import.
  */
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
-import { Array, Effect, FileSystem, Layer, Option, Schema, String } from "effect"
+import { Array, Effect, FileSystem, Layer, Option, Order, Schema, String } from "effect"
 import { Digest } from "effect/crypto"
 import { Fonts } from "effect-comfy/draw"
 import { linesOf } from "../src/engine/tokens.ts"
@@ -93,7 +93,8 @@ const program = Effect.gen(function* () {
         })
       )
     )
-    return [...given, ...imported]
+    // The one that the page opens comes first, for its name to be in sight.
+    return Array.sortWith([...given, ...imported], ({ name }) => !Option.contains(setup.open, name), Order.Boolean)
   })
 
   // What there is to read comes first, for the runs to have the machine to themselves.

@@ -85,6 +85,11 @@ layer(Layer.empty)("what is said of a run that went wrong", (it) => {
       assert.deepStrictEqual(said([first, second]), [
         "It ran out of memory. It happened in the sampler. It may be the image: another image worked."
       ])
+      // The recorder was not given `comfy`, so nobody knows which runs were on the same GPU.
+      const unknown = { server: undefined }
+      assert.deepStrictEqual(said([run(10, {}, unknown), run(20, large, { ...outOfMemory("3"), ...unknown })]), [
+        "It ran out of memory. It happened in the sampler. Its record doesn't say which GPU it ran on, so it can't be compared with other runs."
+      ])
     })
   )
 
@@ -398,33 +403,33 @@ layer(Layer.empty)("what is said of a run that did not start", (it) => {
       ])
       // It had answered when the run started.
       assert.deepStrictEqual(broken("ComfyUnreachable"), [
-        `It lost the connection to ComfyUI. ComfyUI did not answer, so it may have finished, or may still be running. ${lookFirst}`
+        `It lost the connection to ComfyUI. ComfyUI did not answer, so the run may have finished, or may still be going on. ${lookFirst}`
       ])
       assert.deepStrictEqual(broken("ErrorStatus", 401), ["It most likely did not start. ComfyUI wants a login (401)."])
       assert.deepStrictEqual(broken("PlatformError"), [
         "It most likely did not start. Something went wrong on the way to ComfyUI."
       ])
       assert.deepStrictEqual(broken("ComfyUnreachable", undefined, { queued: 200 }), [
-        `It lost the connection to ComfyUI. ComfyUI did not answer, so it may have finished, or may still be running. ${lookFirst}`
+        `It lost the connection to ComfyUI. ComfyUI did not answer, so the run may have finished, or may still be going on. ${lookFirst}`
       ])
       assert.deepStrictEqual(broken("ErrorStatus", 502, { queued: 200 }), [
-        `It lost the connection to ComfyUI. A server in front of ComfyUI got no answer from it (502), so it may have finished, or may still be running. ${lookFirst}`
+        `It lost the connection to ComfyUI. A server in front of ComfyUI got no answer from it (502), so the run may have finished, or may still be going on. ${lookFirst}`
       ])
       // It was never told that it is queued, but it can be.
       assert.deepStrictEqual(broken("ErrorStatus", 504), [
-        `It lost the connection to ComfyUI. A server in front of ComfyUI got no answer from it (504), so it may have finished, or may still be running. ${lookFirst}`
+        `It lost the connection to ComfyUI. A server in front of ComfyUI got no answer from it (504), so the run may have finished, or may still be going on. ${lookFirst}`
       ])
       assert.deepStrictEqual(broken("PromptNotFound", undefined, { queued: 200, running: 210 }), [
         `It lost the connection to ComfyUI. ComfyUI no longer knows it, so it may have finished, or ComfyUI was restarted. ${lookFirst}`
       ])
       assert.deepStrictEqual(broken("RpcClientError", undefined, { queued: 200 }), [
-        `It lost the connection to ComfyUI. Something went wrong on the way to ComfyUI, so it may have finished, or may still be running. ${lookFirst}`
+        `It lost the connection to ComfyUI. Something went wrong on the way to ComfyUI, so the run may have finished, or may still be going on. ${lookFirst}`
       ])
       assert.deepStrictEqual(broken("PromptNotFound", undefined, { queued: 200 }), [
         `It disappeared from ComfyUI. Someone may have taken it out of the queue, or ComfyUI was restarted, or it finished before that. ${lookFirst}`
       ])
       assert.deepStrictEqual(broken("InvalidAnswer", 200), [
-        `It lost the connection to ComfyUI. What ComfyUI answered could not be read, so it may have finished, or may still be running. ${lookFirst}`
+        `It lost the connection to ComfyUI. What ComfyUI answered could not be read, so the run may have finished, or may still be going on. ${lookFirst}`
       ])
     })
   )
@@ -511,7 +516,7 @@ layer(Layer.empty)("what is said of a difference", (it) => {
 
   it.effect("shows small numbers and rows of a list, and hides what the record hides", () =>
     Effect.sync(() => {
-      assert.strictEqual(instead("lora_1", row(1), row(0.8)), "LoRA ink at 1 instead of ink at 0.8")
+      assert.strictEqual(instead("lora_1", row(1), row(0.8)), "the LoRA ink at 1 instead of ink at 0.8")
       assert.strictEqual(instead("learning_rate", 0.0005, 0.0001), "learning rate 0.0005 instead of 0.0001")
       assert.strictEqual(instead("denoise", 0.30000000000000004, 1, "KSampler"), "denoise 0.3 instead of 1")
       assert.strictEqual(instead("image", "~aaaaaaaaaaaa", "~bbbbbbbbbbbb"), "another image")

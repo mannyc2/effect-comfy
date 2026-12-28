@@ -2,7 +2,7 @@
 import { assert, layer } from "@effect/vitest"
 import { Array, Effect, Layer, Predicate, Record } from "effect"
 import { isLink } from "../../src/internal/apiGraph.ts"
-import type { RunRecord } from "../../src/records/index.ts"
+import { RunHistory, type RunRecord } from "../../src/records/index.ts"
 import {
   changed,
   failed,
@@ -19,7 +19,7 @@ import {
   type Workflow,
   workflow
 } from "./pictures.ts"
-import { fixesOf, fixTold, troubleOf } from "./telling.ts"
+import { fixesOf, fixTold, only, troubleOf } from "./telling.ts"
 import {
   begun,
   broken,
@@ -256,6 +256,15 @@ const scaled = (inputs: Workflow[string]["inputs"], seed = 2) =>
 
 const preview = (at: string, from = "8"): Workflow => ({ [at]: node("PreviewImage", { images: [from, 0] }) })
 
+/** It saves the picture, and then an enlarged one. */
+const enlarged = picture({
+  "10": node("UpscaleModelLoader", { model_name: "4x.pth" }),
+  "11": node("ImageUpscaleWithModel", { upscale_model: ["10", 0], image: ["8", 0] }),
+  "12": node("SaveImage", { images: ["11", 0] })
+})
+const enlargingFailed = outOfMemory("11", "ImageUpscaleWithModel")
+const isNew = [["again", undefined]]
+
 /** The picture isn't saved, and these nodes get it. */
 const unsaved = (nodes: Workflow): Workflow => Record.filter(picture(nodes), (_, at) => at !== "9")
 
@@ -375,20 +384,14 @@ layer(Layer.empty)("two runs that were to give the same", (it) => {
 
   it.effect("were made by a run that failed or was interrupted later on", () =>
     Effect.sync(() => {
-      // It saves the picture, and then an enlarged one.
-      const both = picture({
-        "10": node("UpscaleModelLoader", { model_name: "4x.pth" }),
-        "11": node("ImageUpscaleWithModel", { upscale_model: ["10", 0], image: ["8", 0] }),
-        "12": node("SaveImage", { images: ["11", 0] })
-      })
       const ran = timed({ "3": 100, "8": 100, "9": 100, "11": 100 })
       const [broke, cut] = [
-        { ...outOfMemory("11", "ImageUpscaleWithModel"), ...ran },
+        { ...enlargingFailed, ...ran },
         { outcome: { _tag: "Interrupted", node: "11" }, ...ran }
       ] as const
-      const wanted = [picture(), both]
+      const wanted = [picture(), enlarged]
       assert.deepStrictEqual(
-        Array.map([broke, cut], (more) => Array.map(wanted, (each) => doneFor(each, run(30, both, more)))),
+        Array.map([broke, cut], (more) => Array.map(wanted, (each) => doneFor(each, run(30, enlarged, more)))),
         Array.replicate([[id(30)], [undefined]], 2)
       )
       // It had come to the node that saves the picture, or nobody knows how far it came, or that was there from before.
@@ -398,8 +401,46 @@ layer(Layer.empty)("two runs that were to give the same", (it) => {
         { outcome: { _tag: "Interrupted" }, ...ran },
         { ...broke, ...timed({ "11": 100 }), cached: ["3", "8", "9"] }
       ] as const) {
-        assert.deepStrictEqual(doneFor(picture(), run(30, both, more)), [undefined])
+        assert.deepStrictEqual(doneFor(picture(), run(30, enlarged, more)), [undefined])
       }
+      // A picture that came out black before that isn't what anyone wanted.
+      const [black, own] = [run(10, enlarged, { ...broke }), notLetIn()]
+      const history = RunHistory.make([black, own], { isBlack: (each) => each.id === black.id })
+      assert.deepStrictEqual(offersOf(only(RunHistory.trouble(history, own.id))), [["again", undefined]])
+    })
+  )
+
+  it.effect("may have been made before a run failed in something else, when nobody saw that", () =>
+    Effect.sync(() => {
+      const promptId = "0a0b0c0d-0000-4000-9000-000000000099"
+      const asked = run(10, enlarged, { ...lost, promptId, running: undefined, cached: [] })
+      const unseen: ReadonlyArray<ReadonlyArray<RunRecord.RunRecord>> = [
+        // It lost contact, and another run heard later how the prompt had ended.
+        [asked, run(15, enlarged, { ...enlargingFailed, ...unheard, promptId, cached: [] })],
+        // That one had come while the last node was running.
+        [
+          asked,
+          run(15, enlarged, {
+            ...enlargingFailed,
+            ...timed({ "11": 100 }),
+            promptId,
+            queued: 200,
+            found: true,
+            cached: []
+          })
+        ],
+        // It lost contact while the sampler ran, and heard itself.
+        [run(15, enlarged, { ...enlargingFailed, ...timed({ "3": 100 }) })]
+      ]
+      for (const others of unseen) {
+        assert.deepStrictEqual(offers(notLetIn(), ...others), [])
+        // It can't have made what needs the node that failed.
+        for (const of of [enlarged, Record.filter(enlarged, (_, at) => at !== "9")]) {
+          assert.deepStrictEqual(offers(notLetIn(of), ...others), isNew)
+        }
+      }
+      const seen = run(15, enlarged, { ...enlargingFailed, ...timed({ "3": 100, "8": 100, "11": 100 }) })
+      assert.deepStrictEqual(offers(notLetIn(), seen), isNew)
     })
   )
 
@@ -552,7 +593,6 @@ layer(Layer.empty)("two runs that were to give the same", (it) => {
           []
         ])
         // ComfyUI said nothing of it to one that it didn't let in. But it would leave out the same again.
-        const isNew = [["again", undefined]]
         assert.deepStrictEqual(offeredTo({ ...turnedAway, cached: [] }), [[], isNew, [], isNew])
       }
     })

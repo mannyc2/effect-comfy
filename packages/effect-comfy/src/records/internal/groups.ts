@@ -10,7 +10,7 @@ import { Array, Function, Order, Record } from "effect"
 import type { NodeRef, NodeWithHelpers } from "../RunHistory.ts"
 import { type Spot, upstream } from "./facts.ts"
 import { stuffOf } from "./inputs.ts"
-import { otherOf, ownOf, type Pairs } from "./pairing.ts"
+import { mineIn, otherOf, ownOf, type Pairs, theirsIn } from "./pairing.ts"
 import type { Link, Shape } from "./shapes.ts"
 
 /** An input that nodes of a group feed. */
@@ -45,6 +45,12 @@ interface View {
   readonly side: Side
   readonly shape: Shape
   readonly only: ReadonlySet<string>
+}
+
+/** Both of them. */
+interface Views {
+  readonly own: View
+  readonly other: View
 }
 
 /** An input of a node in both that a node in only one of them feeds, and what each run has there. */
@@ -241,14 +247,13 @@ const lineOf = (pairs: Pairs, heads: ReadonlyArray<Head>): Line => {
   }
 }
 
-const groupsOf = (pairs: Pairs, fed: ReadonlyArray<Fed>): ReadonlyArray<Group> => {
-  const own: View = { side: "own", shape: pairs.own, only: pairs.mine }
+const groupsOf = (pairs: Pairs, { other, own }: Views, fed: ReadonlyArray<Fed>): ReadonlyArray<Group> => {
   const mine = headsOf(own, fed)
-  const heads = [...mine, ...headsOf({ side: "other", shape: pairs.other, only: pairs.theirs }, fed)]
+  const heads = [...mine, ...headsOf(other, fed)]
   const byName = new Map(Array.map(heads, (head) => [head.name, head]))
   const { join, rootOf } = joining()
   for (const each of fed) {
-    if (pairs.mine.has(each.own?.[0] ?? "") && pairs.theirs.has(each.other?.[0] ?? "")) {
+    if (own.only.has(each.own?.[0] ?? "") && other.only.has(each.other?.[0] ?? "")) {
       join(nameOf("own", each.own?.[0] ?? ""), nameOf("other", each.other?.[0] ?? ""))
     }
   }
@@ -268,7 +273,7 @@ const groupsOf = (pairs: Pairs, fed: ReadonlyArray<Fed>): ReadonlyArray<Group> =
   // What nothing else reads from only gives a result of its own.
   const needed = union(Array.map(mine, ({ cone }) => cone))
   const ids = new Set(Array.map(mine, ({ id }) => id))
-  const ends = Array.flatMap(Array.fromIterable(pairs.mine), (id) =>
+  const ends = Array.flatMap(Array.fromIterable(own.only), (id) =>
     needed.has(id) || pairs.own.readers.has(id) ? [] : [{ name: nameOf("own", id), id, ...reachOf(own, id, ids) }]
   )
   for (const { cone, name } of ends) {
@@ -329,9 +334,9 @@ const groupsOf = (pairs: Pairs, fed: ReadonlyArray<Fed>): ReadonlyArray<Group> =
 }
 
 // By id, the run's own nodes that are there instead of one of the other's. Only where it is one for one.
-const swapsOf = ({ mine, theirs }: Pairs, fed: ReadonlyArray<Fed>): ReadonlyMap<string, string> => {
+const swapsOf = (views: Views, fed: ReadonlyArray<Fed>): ReadonlyMap<string, string> => {
   const all = Array.flatMap(fed, ({ other, own }) =>
-    own !== undefined && other !== undefined && mine.has(own[0]) && theirs.has(other[0])
+    own !== undefined && other !== undefined && views.own.only.has(own[0]) && views.other.only.has(other[0])
       ? [[own[0], other[0]] as const]
       : []
   )
@@ -354,17 +359,18 @@ export interface Rewired {
 
 /** What two runs link differently. */
 export const rewiredOf = Function.memoize((pairs: Pairs): Rewired => {
-  const { mine, own, theirs } = pairs
+  const own: View = { side: "own", shape: pairs.own, only: mineIn(pairs) }
+  const other: View = { side: "other", shape: pairs.other, only: theirsIn(pairs) }
   const fed = Array.empty<Fed>()
   const readers = new Map<string, ReadonlySet<string>>()
-  for (const { classType, id, links } of own.places) {
+  for (const { classType, id, links } of pairs.own.places) {
     const twin = otherOf(pairs, id)
     const inputs = new Set<string>()
     let isMoved = false
     for (const input of twin === undefined ? [] : new Set([...links.keys(), ...twin.links.keys()])) {
       const [link, theirLink] = [links.get(input), twin?.links.get(input)]
       const [source, theirSource] = [link?.[0] ?? "", theirLink?.[0] ?? ""]
-      if (mine.has(source) || theirs.has(theirSource)) {
+      if (own.only.has(source) || other.only.has(theirSource)) {
         inputs.add(input)
         fed.push({ node: id, classType, input, own: link, other: theirLink })
       }
@@ -374,5 +380,6 @@ export const rewiredOf = Function.memoize((pairs: Pairs): Rewired => {
       readers.set(id, inputs)
     }
   }
-  return { groups: groupsOf(pairs, fed), swaps: swapsOf(pairs, fed), readers }
+  const views = { own, other }
+  return { groups: groupsOf(pairs, views, fed), swaps: swapsOf(views, fed), readers }
 })

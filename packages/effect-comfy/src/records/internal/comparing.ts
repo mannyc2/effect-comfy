@@ -5,15 +5,15 @@
  * Runs whose texts were hidden with different keys are not to be compared here:
  * their marks say nothing about each other.
  */
-import { Array, Equal, Number, Option, Order, Predicate, Record } from "effect"
+import { Array, Equal, Number, Option, Order, Predicate, Record, String } from "effect"
 import { isLink } from "../../internal/apiGraph.ts"
 import type { Difference, InputDifference, NodeRef, NodeWithHelpers, Patch } from "../RunHistory.ts"
 import { isHidden, modelsOf, type Problem } from "../RunRecord.ts"
 import { isLoraRow } from "./hiding.ts"
 import { type Facts, goesRound, type Node, runningWith, type Spot } from "./facts.ts"
 import { type Group, rewiredOf, type Side } from "./groups.ts"
-import { isApplied, type Kind, ratioOf } from "./inputs.ts"
-import { ownOf, type Pairs, twinOf } from "./pairing.ts"
+import { isApplied, isSwitchedOff, type Kind, ratioOf } from "./inputs.ts"
+import { mineIn, ownOf, type Pairs, theirsIn, twinOf } from "./pairing.ts"
 import { isNumber, type Json, textOf, valueText } from "./values.ts"
 
 const isSame = (one: Json | undefined, two: Json | undefined): boolean => one === two || Equal.equals(one, two)
@@ -37,7 +37,7 @@ export const isSameSeed = (own: Facts, other: Facts, pairs: Pairs): boolean => {
       }
     }
   }
-  const [mine, theirs] = [seedsOf(own, pairs.mine), seedsOf(other, pairs.theirs)]
+  const [mine, theirs] = [seedsOf(own, mineIn(pairs)), seedsOf(other, theirsIn(pairs))]
   // One sampler in the place of another drew this one's noise, or some of its own.
   return mine.length === 0 || theirs.length === 0 || Equal.equals(mine, theirs)
 }
@@ -129,6 +129,59 @@ const together = (changes: ReadonlyArray<Changed>, runs: Found["runs"]): Readonl
     }
   )
 
+type Row = readonly [name: string, value: Json | undefined]
+
+const rowsOf = ({ inputs }: Node): ReadonlyArray<Row> =>
+  Array.filter(Array.fromIterable(inputs), ([, value]) => isLoraRow(value))
+
+const fileOf = (value: Json | undefined): string | null => (isLoraRow(value) ? value.lora : null)
+
+// Which row of two lists is the same one, the surest first.
+const sameRow: ReadonlyArray<(mine: Row, theirs: Row) => boolean> = [
+  (mine, theirs) => fileOf(mine[1]) === fileOf(theirs[1]),
+  (mine, theirs) => mine[0] === theirs[0],
+  () => true
+]
+
+/**
+ * A node of the other run with the rows of its LoRA list named as in the run's own. Such a list names them anew once its
+ * workflow was loaded again, so that `lora_2` can be what `lora_1` was before.
+ */
+const withRowsLike = (own: Node, twin: Node): Node => {
+  const rows = rowsOf(twin)
+  if (Array.every(rows, ([name, value]) => isSame(own.inputs.get(name), value))) {
+    return twin
+  }
+  const names = new Map<string, string>()
+  let open = rowsOf(own)
+  for (const isIt of sameRow) {
+    for (const row of rows) {
+      const mine = names.has(row[0]) ? Option.none() : Array.findFirst(open, (each) => isIt(each, row))
+      if (Option.isSome(mine)) {
+        names.set(row[0], mine.value[0])
+        open = Array.filter(open, (each) => each !== mine.value)
+      }
+    }
+  }
+  // One that the run has no row for keeps its name, or gets one that is free.
+  for (const [name] of rows) {
+    if (!names.has(name)) {
+      const isFree = (each: string): boolean => !own.inputs.has(each) && !Array.contains(names.values(), each)
+      const others = Array.makeBy(own.inputs.size + rows.length, (at) => String.replace(name, /\d+$/, `${at + 1}`))
+      names.set(
+        name,
+        Option.getOrElse(
+          Array.findFirst([name, ...others], (each) => isFree(each)),
+          () => name
+        )
+      )
+    }
+  }
+  const renamed = <A>(each: ReadonlyMap<string, A>): ReadonlyMap<string, A> =>
+    new Map(Array.map(Array.fromIterable(each), ([name, value]) => [names.get(name) ?? name, value]))
+  return { ...twin, inputs: renamed(twin.inputs), kinds: renamed(twin.kinds) }
+}
+
 // Doing without a LoRA only looks different.
 const withoutLora: Kind = "look"
 
@@ -184,8 +237,9 @@ export const differencesOf = (
   }
 
   const changes = Array.empty<Changed>()
-  const compare = (node: Node, twin: Node, isMeant: (input: string) => boolean = () => true) => {
+  const compare = (node: Node, their: Node, isMeant: (input: string) => boolean = () => true) => {
     const { id, inputs, kinds } = node
+    const twin = withRowsLike(node, their)
     const fed = readers.get(id)
     const given = (input: string): InputDifference => ({
       input,
@@ -195,7 +249,9 @@ export const differencesOf = (
     const changed = Array.empty<InputDifference>()
     const look = (input: string) => {
       const each = given(input)
-      if (!isSame(each.own, each.other) && fed?.has(input) !== true && isMeant(input)) {
+      // What the other had switched off says nothing.
+      const isTold = fed?.has(input) !== true && !isSwitchedOff(twin.inputs, input)
+      if (!isSame(each.own, each.other) && isTold && isMeant(input)) {
         changed.push(each)
       }
     }

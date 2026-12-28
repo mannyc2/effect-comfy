@@ -89,7 +89,7 @@ Start it on a computer that stays awake, best on the one that has ComfyUI. When 
 
 Your list can also be a folder. This program goes through the photos in `photos`, and sends each one to ComfyUI before its run. It takes PNG, JPEG and WebP, and names the files that it skips. An iPhone saves HEIC, so export those as JPEG first. The rest is as in the last program, so it gets through a night in the same way.
 
-`photo.ts` takes the place of `workflow.ts`, and says what happens to a photo. Here it is painted over. `LoadImage` loads it by the path that `UploadImage` gives back, and `ImageScaleToTotalPixels` brings it to one megapixel. That is what this model makes, and at the size a phone takes them the card would run out of memory. `store.ts` stays as it is, and you don't need `jobs.json`. `PlatformError` is new among the errors: a photo couldn't be read, so it is left for the next start.
+`photo.ts` takes the place of `workflow.ts`, and says what happens to a photo. Here it is painted over. `LoadImage` loads it by the path that `UploadImage` gives back, and `ImageScaleToTotalPixels` brings it to one megapixel. That is what this model makes. A phone's photo has twelve: it would take many times as long, if it fits on the card at all. `store.ts` stays as it is, and you don't need `jobs.json`. `PlatformError` is new among the errors: a photo couldn't be read, so it is left for the next start.
 
 The picture of `sailboat.webp` is called `sailboat.webp.png`, so that two photos never share one name.
 
@@ -122,6 +122,6 @@ A program is killed when it has no time to stop anything, as with `kill -9`, in 
 
 - **You changed a text, and the old picture stays.** The program goes by the name. Give the picture a new name, or delete all its files in `pictures`. When you change `workflow.ts`, begin with an empty folder.
 - **A picture is made twice.** Two copies of the program ran at once. Each looks for an id before it makes one, but at the same moment both find none.
-- **Everything is left at once.** ComfyUI answers, but not to you: the password or the API key in `comfy.ts` is wrong. The line of each picture says so.
+- **Everything is left at once.** ComfyUI answers, but not to you (status 401 or 403): the password or the API key in `comfy.ts` is wrong. The line of each picture says so.
 - **One picture is left each time.** Its line says why. With status 404, somebody deleted the file on ComfyUI's side. Restart ComfyUI, and start the program again. Until then ComfyUI takes the picture for made, and names the file that is gone.
 - **All of them failed for one reason.** A model is missing, or a node. Put that right, and delete the notes with `rm pictures/*.txt`.

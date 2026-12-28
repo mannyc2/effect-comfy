@@ -100,6 +100,7 @@ So tell it. `tags` are words of yours for a server, and `PoolRouting.withTags` s
 ```sh beside
 $? export COMFY_HOST_TOKEN=$(openssl rand -base64 32)
 $? export COMFY_BACKENDS=gpu-0=http://gpu-0:8188,gpu-1=http://gpu-1:8188
+$? npm install --global effect-comfy-cli
 $? comfy serve --port 8200
 $$ comfy serve --port 8200 --backend gpu-0=$COMFYUI_URL --backend gpu-1=$COMFYUI_URL &
 $$ cp $SITE/samples/files/poster.json .

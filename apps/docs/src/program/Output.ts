@@ -157,3 +157,16 @@ export const Program = Schema.Struct({
   )
 })
 export type Program = typeof Program.Type
+
+/** The web page that a program is the script of, or that calls it, without the code. */
+export const Page = Schema.Struct({
+  /** The program's. */
+  id: Schema.String,
+  address: Schema.String,
+  /** What was typed into it when the site was built. */
+  words: Schema.String,
+  /** What it looked like then, before anyone pressed a button and in the end. */
+  before: Schema.Array(Seen),
+  after: Schema.Array(Seen)
+})
+export type Page = typeof Page.Type

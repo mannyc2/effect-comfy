@@ -41,8 +41,22 @@ export interface Reader {
   readonly slot: number
 }
 
+/**
+ * What of a shape doesn't depend on the ids. Two workflows share one when they have the same nodes, in the same order
+ * and linked in the same way. A program that gives its nodes new ids in each run has as many shapes as runs, of a few
+ * forms.
+ */
+export interface Form {
+  readonly places: ReadonlyArray<Pick<Place, "above" | "below" | "classType" | "rank" | "whole">>
+  /** How many nodes of each class there are. */
+  readonly counts: ReadonlyMap<string, number>
+  /** The classes that have several nodes in the same place. */
+  readonly doubled: ReadonlySet<string>
+}
+
 /** The nodes of a workflow without their settings. Runs that have the same share one. */
 export interface Shape {
+  readonly form: Form
   readonly places: ReadonlyArray<Place>
   readonly byId: ReadonlyMap<string, Place>
   /** Which nodes read from each. */
@@ -106,10 +120,8 @@ export const readersIn = (nodes: ReadonlyArray<Wired>): ReadonlyMap<string, Read
   return readers
 }
 
-/** Reads where each node is. Shapes that are to be compared need the same `numberOf`. */
-export const shapeOf = (nodes: ReadonlyArray<Wired>, numberOf: NumberOf): Shape => {
+const formOf = (nodes: ReadonlyArray<Wired>, readers: Shape["readers"], numberOf: NumberOf): Form => {
   const known = new Map(Array.map(nodes, (node) => [node.id, node]))
-  const readers = readersIn(nodes)
   const classOf = (id: string): string => known.get(id)?.classType ?? ""
   const linksOf = (id: string): ReadonlyArray<readonly [string, Link]> => Array.fromIterable(known.get(id)?.links ?? [])
   const readersOf = (id: string): ReadonlyArray<Reader> => readers.get(id) ?? []
@@ -135,16 +147,47 @@ export const shapeOf = (nodes: ReadonlyArray<Wired>, numberOf: NumberOf): Shape 
       )
   )
   const ranks = new Map(Array.map(Array.fromIterable(above.keys()), (id, rank) => [id, rank]))
-  const places = Array.map(nodes, ({ classType, id, links }, index): Place => {
+  const places = Array.map(nodes, ({ classType, id }) => {
     const [over, under] = [above.get(id) ?? 0, below.get(id) ?? 0]
-    const whole = numberOf(`whole ${over} ${under}`)
-    return { id, classType, links, index, rank: ranks.get(id) ?? 0, above: over, below: under, whole }
+    return { classType, rank: ranks.get(id) ?? 0, above: over, below: under, whole: numberOf(`whole ${over} ${under}`) }
   })
-  const alike = new Map<number, Array<Place>>()
-  for (const place of places) {
-    const others = alike.get(place.whole) ?? []
-    others.push(place)
-    alike.set(place.whole, others)
+  const [counts, taken, doubled] = [new Map<string, number>(), new Set<number>(), new Set<string>()]
+  for (const { classType, whole } of places) {
+    counts.set(classType, (counts.get(classType) ?? 0) + 1)
+    if (taken.has(whole)) {
+      doubled.add(classType)
+    }
+    taken.add(whole)
   }
-  return { places, byId: new Map(Array.map(places, (place) => [place.id, place])), readers, alike }
+  return { places, counts, doubled }
+}
+
+/** Reads where each node is in a workflow. Only shapes that were read by the same function can be compared. */
+export const shaping = (): ((nodes: ReadonlyArray<Wired>) => Shape) => {
+  const numberOf = numbering()
+  const forms = new Map<string, Form>()
+  return (nodes) => {
+    const readers = readersIn(nodes)
+    const at = new Map(Array.map(nodes, ({ id }, index) => [id, index]))
+    let text = ""
+    for (const { classType, links } of nodes) {
+      text += `\n\n${classType}`
+      for (const [input, [source, slot]] of links) {
+        text += `\n${input} ${at.get(source) ?? `missing ${source}`} ${slot}`
+      }
+    }
+    const form = forms.get(text) ?? formOf(nodes, readers, numberOf)
+    forms.set(text, form)
+    const places = Array.flatMap(form.places, (its, index): ReadonlyArray<Place> => {
+      const node = nodes[index]
+      return node === undefined ? [] : [{ ...its, id: node.id, links: node.links, index }]
+    })
+    const alike = new Map<number, Array<Place>>()
+    for (const place of places) {
+      const others = alike.get(place.whole) ?? []
+      others.push(place)
+      alike.set(place.whole, others)
+    }
+    return { form, places, byId: new Map(Array.map(places, (place) => [place.id, place])), readers, alike }
+  }
 }

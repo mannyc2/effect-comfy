@@ -53,6 +53,7 @@ A JSON file works the same, in both formats that the editor writes: Save, and Ex
 ## From a terminal
 
 ```sh beside
+$? npm install --global effect-comfy-cli
 $ comfy run saved:postcards/autumn.json --set Positive.text="a fox in the snow" --out . | tail -n 1
 $ comfy run saved:postcards/autumn.json --set Positive.txt="a fox in the snow" || true
 ```

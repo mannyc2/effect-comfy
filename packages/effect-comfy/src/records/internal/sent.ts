@@ -70,10 +70,11 @@ export const foundNone = (run: RunRecord): boolean =>
 const endTags = ["Succeeded", "Failed", "Interrupted"] as const
 const isEnd = Outcome.isAnyOf(endTags)
 
-// The prompt of a run that someone stopped can go on.
-const sawEnd = ({ outcome }: RunRecord): boolean => outcome !== undefined && isEnd(outcome)
+/** Whether a run saw its prompt end. That of a run that someone stopped can go on. */
+export const sawEnd = ({ outcome }: RunRecord): boolean => outcome !== undefined && isEnd(outcome)
 
-const isSameEnd = (one: RunRecord, other: RunRecord): boolean =>
+/** Whether two runs saw a prompt end, and in the same way. */
+export const isSameEnd = (one: RunRecord, other: RunRecord): boolean =>
   Array.some(endTags, (tag) => Predicate.isTagged(one.outcome, tag) && Predicate.isTagged(other.outcome, tag))
 
 const isTold = ({ workflow }: RunRecord): boolean => workflow !== undefined

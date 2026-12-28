@@ -4,7 +4,7 @@
  * its words instead. What comes after the last program has the whole width.
  */
 import { Array, Option, Record, Schema } from "effect"
-import { Component, Mount, UiSchema } from "effect/ui"
+import { Component, Mount, type Renderer, UiSchema } from "effect/ui"
 import { Html, HtmlCommand } from "effect/ui/html"
 import type { Code } from "../data/Doc.ts"
 import { saysAll } from "../peek/Following.ts"
@@ -15,7 +15,7 @@ import { Heading } from "../ui/Heading.ts"
 import { Goes } from "../ui/Goes.ts"
 import { InlineCode, Prose } from "../ui/Prose.ts"
 import { ExhibitView } from "./ExhibitView.ts"
-import { Entries, type Entry, Guide, type Step, type Trouble } from "./Guide.ts"
+import { Entries, type Entry, Exhibit, Guide, type Step, type Trouble } from "./Guide.ts"
 import { Rail } from "./Rail.ts"
 import { FollowReading } from "./Reading.ts"
 
@@ -60,8 +60,12 @@ const namedIn = (steps: Guide["steps"], id: string): ReadonlyArray<number> =>
 
 type Blocks = Record.ReadonlyRecord<string, Code>
 
+const TitleRef = Html.ref("GuideTitle", "h1")
 const HeadingRef = Html.ref("GuideHeading", "a")
 const BesideRef = Html.ref("GuideBeside", "aside")
+
+const focus = <N extends HTMLElement>(ref: Renderer.Ref<N>) =>
+  HtmlCommand.focus(ref, () => Component.noop, { preventScroll: true })
 
 const Title = (h: Html.H<Message>, { id, title }: Step) =>
   Heading(h, { level: 2, id, words: title, link: HeadingRef.at(id) })
@@ -161,9 +165,8 @@ export const GuideView = Html.component({
     Reached: ($, { step }) => $.evolve({ at: step }),
     Pointed: ($, pointed) => $.evolve({ pointed }),
     Left: ($) => $.evolve({ pointed: null }),
-    WentBeside: ($, { step }) =>
-      $.evolve({ at: step }).run(HtmlCommand.focus(BesideRef, () => Component.noop, { preventScroll: true })),
-    WentBack: ($) => $.run(HtmlCommand.focus(HeadingRef.at($.model.at), () => Component.noop, { preventScroll: true }))
+    WentBeside: ($, { step }) => $.evolve({ at: step }).run(focus(BesideRef)),
+    WentBack: ($) => $.run($.model.at === start ? focus(TitleRef) : focus(HeadingRef.at($.model.at)))
   },
   view: (h, { at, pointed }) => {
     const { guide, guides } = h.props
@@ -178,6 +181,8 @@ export const GuideView = Html.component({
       (): ReadonlyArray<number> => []
     )
     const following = Array.getSomes(Array.map(next, (id) => Array.findFirst(guides, (each) => each.id === id)))
+    /** What the guide begins with is there to be used, so it stays as someone left it while they read on. */
+    const isUsed = opening !== undefined && Exhibit.guards.WebPage(opening)
     const [shown, rest] = Array.splitAt(
       steps,
       Option.match(
@@ -197,28 +202,37 @@ export const GuideView = Html.component({
               .class("guide-head")
               .attr("data-part", start)
               .children(
-                h.h1(title),
+                h.h1.ref(TitleRef).attr("tabindex", "-1").children(title),
                 h.p.class("guide-summary").children(summary),
                 AsText(h, { key: "as-text", props: { href: DocsRoute.Guide.href({ params: { id: guide.id } }) } }),
                 Prose(h, intro, { code }),
                 opening !== undefined &&
                   h.div
                     .class("step-exhibit")
-                    .children(ExhibitView(h, opening, { key: "opening", named: [], meant: [], folds: false }))
+                    .children(ExhibitView(h, opening, { key: "opening", named: [], meant: [], folds: false })),
+                isUsed && Across(h, "Go to the page", Message.WentBeside({ step: start }))
               ),
             Array.map(shown, (step) => StepView(h, step, code, at === step.id))
           ),
           Option.match(besideOf(guide, at), {
             onNone: () => null,
-            onSome: (exhibit) =>
-              h.aside
+            onSome: (exhibit) => {
+              const isOpening = exhibit === opening
+              return h.aside
                 .ref(BesideRef)
                 .class("guide-beside")
                 .attrs({ "aria-label": "What this step is about", tabindex: "-1" })
                 .children(
-                  ExhibitView(h, exhibit, { key: "beside", named: namedIn(steps, at), meant, folds: false }),
-                  at !== start && Across(h, "Back to the text", Message.WentBack())
+                  isUsed &&
+                    h.div
+                      .key("used")
+                      .attr("hidden", isOpening ? undefined : "")
+                      .children(ExhibitView(h, opening, { key: "used", named: [], meant: [], folds: false })),
+                  !(isUsed && isOpening) &&
+                    ExhibitView(h, exhibit, { key: "beside", named: namedIn(steps, at), meant, folds: false }),
+                  (at !== start || isUsed) && Across(h, "Back to the text", Message.WentBack())
                 )
+            }
           })
         ),
         h.div.class("guide-rest").children(

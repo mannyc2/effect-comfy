@@ -125,13 +125,14 @@ export const About = <M>(
   }
 ) => {
   const { card, handlers } = options
-  const { category, code, fields, inputs, name, title } = card
+  const { category, code, fields, inputs, name, purpose, title } = card
   return h.div
     .key(name)
     .class("about")
     .children(
       h.h1.children(title),
       h.p.class("about-name").children(h.code.children(name), category !== "" && ` in ${category}`),
+      purpose !== undefined && h.p.class("about-purpose").children(purpose),
       h.p.class("about-usage").children(usage(card)),
       code.length > 0 && Statement(h, code, handlers),
       inputs.length + fields.length > 0 &&
