@@ -186,7 +186,15 @@ const nodesOf = ({ entries }: NodeIndex): ReadonlyArray<Entry> =>
     section: category,
     href: DocsRoute.ToolNode.href({ params: { name } }),
     words: `node ${title}`,
-    ...said(short(Option.getOrElse(Record.get(purposes, name), () => "")))
+    // Only its first sentence. The page has the others.
+    ...said(
+      short(
+        String.split(
+          Option.getOrElse(Record.get(purposes, name), () => ""),
+          /(?<=\.) /
+        )[0]
+      )
+    )
   }))
 
 const program = Effect.gen(function* () {

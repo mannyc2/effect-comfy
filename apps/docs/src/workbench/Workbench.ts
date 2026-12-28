@@ -276,7 +276,9 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
       /** What the runs so far made, the last one first. */
       made: Schema.Array(Made),
       /** What was set in the last run that got through, which is what ComfyUI still has. */
-      ran: Schema.NullOr(Changes)
+      ran: Schema.NullOr(Changes),
+      /** Someone left it and came back: what it does by itself at first, it has done. */
+      wasLeft: Schema.Boolean
     }),
     message: Message,
     reads: { machine: { owner: Machine, onChange: (_: Chosen) => Message.ChangedMachine() } },
@@ -294,6 +296,7 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
     // What goes on ends when someone leaves the page or loads it again. A run that the page plays can go on from there.
     restore: (model) => ({
       ...model,
+      wasLeft: true,
       stepsBack: false,
       file: model.file === "writing" ? null : model.file,
       ...(model.run?.mode === "live" && (model.run.isReal ? { run: null, watched: false } : { run: paused(model.run) }))
@@ -313,11 +316,10 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
         run: null,
         watched: false,
         made: [],
-        ran: null
+        ran: null,
+        wasLeft: false
       })
-      return options.plays === true || (options.tidies === true && $.props.doc.arrangement === "saved")
-        ? step.run(HtmlCommand.waitForPaint(() => Message.Started()))
-        : step
+      return step.run(HtmlCommand.waitForPaint(() => Message.Started()))
     },
     update: ($, message) => {
       const { arrangement, changes, look, made, run } = $.model
@@ -395,13 +397,19 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
         !Equal.equals(look, whole) || ($.model.watched && run !== null && run.mode === "still" && isAtEnd(run))
       return Message.match(message, {
         Started: () => {
-          if (options.plays !== true) {
-            return arrange("tidy")
+          if ($.model.wasLeft) {
+            // A drawing that was on its way when they left never came.
+            return Record.isEmptyRecord(changes) && arrangement === doc.arrangement
+              ? $.model
+              : $.run(draw({ changes, arrangement }))
           }
-          const { recording } = clockOf($.props, $.model, gpu)
-          return run === null
-            ? $.evolve({ run: { ...begin(1, recording, false), mode: "replay", isMade: true }, watched: true })
-            : $.model
+          if (options.plays === true) {
+            const { recording } = clockOf($.props, $.model, gpu)
+            return run === null
+              ? $.evolve({ run: { ...begin(1, recording, false), mode: "replay", isMade: true }, watched: true })
+              : $.model
+          }
+          return options.tidies === true && doc.arrangement === "saved" ? arrange("tidy") : $.model
         },
         Looked: ({ look: next }) => {
           const isMoved = next.chosen === look.chosen && next.level === look.level && next.moved !== null

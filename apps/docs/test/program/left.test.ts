@@ -16,6 +16,8 @@ const { Began, Printed, Shown } = Output.cases
 const Message = UiSchema.TaggedEnum({ Changed: { route: DocsRoute } })
 type Message = typeof Message.Type
 
+const field = Locator.className("web-page-field")
+
 /** A site of two pages: the list of guides, which has this in its place, and the reference with nothing. */
 const siteOf = <R>(shown: (h: Html.H<Message>) => View.Content<Message, R>) =>
   Html.component({
@@ -33,6 +35,8 @@ const siteOf = <R>(shown: (h: Html.H<Message>) => View.Content<Message, R>) =>
 /** Has someone leave the page once this much of a run has come, and go back to it. */
 const comeBack = Effect.fnUntraced(function* (options: {
   readonly shown: (h: Html.H<Message>) => View.Content<Message, RunProgram | PressInPage>
+  /** What they type into the page of the program first. */
+  readonly types?: string
   readonly press: string
   readonly outputs: ReadonlyArray<Output>
 }) {
@@ -43,6 +47,9 @@ const comeBack = Effect.fnUntraced(function* (options: {
   )
   const { back, navigate } = yield* Router.Router
   const play = yield* HtmlPlay.make(siteOf(options.shown).pipe(Component.provide(programs)), {})
+  if (options.types !== undefined) {
+    yield* play.type(field, options.types)
+  }
   yield* play.click(HtmlLocator.role("button", { name: options.press }))
   yield* Queue.offerAll(does, options.outputs)
   yield* TestHost.settle
@@ -80,12 +87,36 @@ layer(site, { buildPerTest: true })("a page that someone left in the middle of a
     Effect.gen(function* () {
       const play = yield* comeBack({
         shown: (h) => LivePage(h, { key: "page", props: page }),
+        types: "a boat",
         press: "Paint",
         outputs
       })
       yield* play.expect(Locator.className("web-page-parts")).toHaveText("PaintStopSucceeded")
+      yield* play.expect(field).toHaveValue("a boat")
       yield* play.click(button("Paint"))
       yield* play.expect(button("Paint")).toBeDisabled()
+    })
+  )
+
+  it.effect("can be used again: a program with a web page, which doesn't say any more how far it is", () =>
+    Effect.gen(function* () {
+      const recorded = [Shown.make({ at: 0, page: page.before }), Shown.make({ at: 9, page: page.after })]
+      const { address, words } = page
+      const play = yield* comeBack({
+        shown: (h) =>
+          Program(h, {
+            key: "program",
+            props: { id: "fox", file: "fox.ts", code, outputs: recorded, settings: [], page: { address, words } }
+          }),
+        types: "a boat",
+        press: "Paint",
+        outputs: [Began.make({ at: 0 }), Shown.make({ at: 9, page: looks("a boat", "Step 8 of 20", true) })]
+      })
+      yield* play.expect(Locator.className("web-page-parts")).toHaveText("PaintStopSucceeded")
+      yield* play.expect(field).toHaveValue("a boat")
+      yield* play.expect(Locator.className("is-running")).toBeAbsent()
+      yield* play.click(button("Paint"))
+      yield* play.expect(Locator.className("is-running")).toExist()
     })
   )
 

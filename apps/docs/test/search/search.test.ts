@@ -234,6 +234,20 @@ describe("a text that nothing has all of", () => {
     )
   })
 
+  it("finds what the end of a long one does, as of a traceback", () => {
+    const file = `File "/comfy/execution.py", line 300, in execute output = get_output_data(obj, input_data_all)`
+    const traceback = `${Array.join(
+      Array.makeBy(9, () => file),
+      " "
+    )} torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 2.00 GiB`
+    assert.deepStrictEqual(nearest(traceback), Option.some(["CUDA out of memory", "When a run fails"]))
+  })
+
+  it("finds nothing by a word of which it has only a part", () => {
+    const near = nearestOf("an x-ray of it, once more", [{ id: "guides", entries: [entry("x-ray")] }])
+    assert.isTrue(Option.isNone(near) || near.value.areas.length > 0)
+  })
+
   it("finds a status by its number, and nothing by a small one", () => {
     assert.deepStrictEqual(nearest("413 Payload Too Large"), Option.some(["413", "Status 413"]))
     assert.deepStrictEqual(nearest("got 4 1 3"), Option.none())

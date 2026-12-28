@@ -1,5 +1,5 @@
 /** The answers to what someone typed: a few of each area, and first those of the area with the best one. */
-import { Array, Option, Order, String } from "effect"
+import { Array, Option, Order, pipe, String } from "effect"
 import type { AreaId, Entry } from "./Entry.ts"
 import { isCalled, isFiller, rank } from "./rank.ts"
 
@@ -40,7 +40,7 @@ export const resultsOf = (typed: string, areas: ReadonlyArray<Area>): ReadonlyAr
   }))
 }
 
-/** How many words of a text to look at. A message says what it is about at its beginning. */
+/** How many words to look at. A message says at its beginning what it is about, and a traceback at its end. */
 const longest = 24
 
 /** The words of a text, without the signs around each. */
@@ -61,29 +61,37 @@ export interface Nearest {
   readonly areas: ReadonlyArray<Area>
 }
 
-/**
- * What the longest part of a text finds, for when nothing has all of it.
- * People paste what ComfyUI told them, with paths and numbers that no page has.
- */
-export const nearestOf = (typed: string, areas: ReadonlyArray<Area>): Option.Option<Nearest> => {
-  const entries = Array.flatMap(areas, (area) => area.entries)
-  const all = wordsIn(typed)
-  const words = Array.map(Array.take(all, longest), (word) => ({
+/** A word of a text, and all that is called so. */
+interface Word {
+  readonly word: string
+  /** Null for one that says nothing: one that only fills, or a small number. */
+  readonly having: ReadonlySet<Entry> | null
+}
+
+const textOf = (words: ReadonlyArray<Word>): string =>
+  Array.join(
+    Array.map(words, ({ word }) => word),
+    " "
+  )
+
+const haveAll = (part: ReadonlyArray<Word>): boolean => {
+  const [first, ...others] = Array.getSomes(Array.map(part, ({ having }) => Option.fromNullOr(having)))
+  return (
+    first !== undefined &&
+    others.length > 0 &&
+    Array.some(Array.fromIterable(first), (each) => Array.every(others, (having) => having.has(each)))
+  )
+}
+
+/** The longest part that something has all of, or else the word that tells most. */
+const partOf = (text: ReadonlyArray<string>, entries: ReadonlyArray<Entry>): Option.Option<ReadonlyArray<Word>> => {
+  const words = Array.map(text, (word): Word => ({
     word,
-    // One that only fills says nothing, and neither does a small number.
     having:
       isFiller(String.toLowerCase(word)) || /^\P{L}{1,2}$/u.test(word)
         ? null
         : new Set(Array.filter(entries, (each) => isCalled(each, word)))
   }))
-  const haveAll = (part: typeof words): boolean => {
-    const [first, ...others] = Array.getSomes(Array.map(part, ({ having }) => Option.fromNullOr(having)))
-    return (
-      first !== undefined &&
-      others.length > 0 &&
-      Array.some(Array.fromIterable(first), (each) => Array.every(others, (having) => having.has(each)))
-    )
-  }
   const parts = Array.flatMap(
     Array.makeBy(words.length, (index) => words.length - index),
     (size) => Array.makeBy(words.length - size + 1, (start) => words.slice(start, start + size))
@@ -94,21 +102,33 @@ export const nearestOf = (typed: string, areas: ReadonlyArray<Area>): Option.Opt
     ({ having, word }) => (having?.size ?? 0) - Math.min(word.length, 99) / 100,
     Order.Number
   )
-  const ends = (part: typeof words) => part[0]?.having !== null && part.at(-1)?.having !== null
-  const textOf = (part: typeof words) =>
-    Array.join(
-      Array.map(part, ({ word }) => word),
-      " "
-    )
-  return Option.map(
-    Option.orElse(
-      Array.findFirst(parts, (part) => ends(part) && haveAll(part)),
-      () => Option.map(Array.head(alone), (one) => [one])
-    ),
-    (part) => ({
+  return Option.orElse(
+    Array.findFirst(parts, (part) => part[0]?.having !== null && part.at(-1)?.having !== null && haveAll(part)),
+    () => Option.map(Array.head(alone), (one) => [one])
+  )
+}
+
+/**
+ * What the longest part of a text finds, for when nothing has all of it.
+ * People paste what ComfyUI told them, with paths and numbers that no page has.
+ */
+export const nearestOf = (typed: string, areas: ReadonlyArray<Area>): Option.Option<Nearest> => {
+  const entries = Array.flatMap(areas, (area) => area.entries)
+  const all = wordsIn(typed)
+  const places = all.length > longest ? [Array.take(all, longest), Array.takeRight(all, longest)] : [all]
+  const found = Array.sortWith(
+    Array.getSomes(Array.map(places, (words) => partOf(words, entries))),
+    (part) => -part.length,
+    Order.Number
+  )
+  return pipe(
+    Array.head(found),
+    Option.map((part) => ({
       words: textOf(part),
       isAll: part.length === all.length,
       areas: resultsOf(textOf(Array.filter(part, ({ having }) => having !== null)), areas)
-    })
+    })),
+    // The search asks for more than that where a word has a sign in it, as `x-ray` does.
+    Option.filter((nearest) => nearest.areas.length > 0)
   )
 }

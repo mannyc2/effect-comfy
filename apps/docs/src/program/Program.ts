@@ -125,8 +125,12 @@ export const Program = Html.component({
     look: Look
   }),
   message: Message,
-  // The run ends when someone leaves the page or loads it again.
-  restore: (model) => (model.run?.isRunning === true ? { ...model, run: ended(model.run, "stopped") } : model)
+  // The run ends when someone leaves the page or loads it again. What it printed stays. A web page that it
+  // showed doesn't, since that would still say how far it is.
+  restore: (model) =>
+    model.run?.isRunning === true
+      ? { ...model, run: Array.some(model.run.outputs, isShown) ? null : ended(model.run, "stopped") }
+      : model
 }).make({
   init: () => ({
     run: null,

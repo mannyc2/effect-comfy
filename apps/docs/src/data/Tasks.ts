@@ -1,6 +1,6 @@
 /** What people come to make, in words. */
 import { Array, Record, Schema, String } from "effect"
-import { Task } from "./Collection.ts"
+import { type Recipe, Task } from "./Collection.ts"
 
 interface Words {
   /** After `Make`. */
@@ -25,7 +25,7 @@ const words: Readonly<Record<Task, Words>> = {
   video: { made: "a video", name: "Video from words", also: "text to video txt2vid t2v" },
   animate: { made: "a video from a picture", name: "Video from a picture", also: "image to video img2vid i2v" },
   restage: { made: "a video from another one", name: "Video from a video", also: "video to video vid2vid v2v" },
-  sound: { made: "music or speech", name: "Music or speech", also: "text to music song audio" },
+  sound: { made: "music or sounds", name: "Music or sounds", also: "text to music song audio" },
   shape: { made: "a 3D model", name: "3D model", also: "image to 3d mesh" },
   other: { made: "something else", name: "Something else" }
 }
@@ -39,13 +39,14 @@ export const nameOf = (task: Task): string => words[task].name
 export const tasks: ReadonlyArray<Task> = Record.keys(words)
 
 /** Words that someone may look for a workflow by, next to those that the site has for it. */
-export const alsoCalled = ({ parts, task }: { readonly parts: ReadonlyArray<string>; readonly task: Task }): string =>
+export const alsoCalled = ({ parts, task, title }: Pick<Recipe, "parts" | "task" | "title">): string =>
   Array.join(
     Array.filter(
       [
         words[task].also ?? "",
         // What follows the edges of a picture can follow the lines of a drawing.
-        Array.contains(parts, "edge detection") ? "canny line art lineart scribble sketch drawing" : ""
+        Array.contains(parts, "edge detection") ? "canny line art lineart scribble sketch drawing" : "",
+        String.includes(title, "Remove Background") ? "background removal rembg matting cutout" : ""
       ],
       (each) => String.isNonEmpty(each)
     ),

@@ -31,7 +31,9 @@ const recipes = [
   recipe("Portrait", "image"),
   recipe("New clothes", "edit"),
   recipe("Same edges", "follow", ["ControlNet", "edge detection"]),
-  recipe("Same depth", "follow", ["ControlNet"])
+  recipe("Same depth", "follow", ["ControlNet"]),
+  recipe("Remove Background: BiRefNet", "separate", ["mask"]),
+  recipe("Depth of a room", "separate", ["mask"])
 ]
 const machine = Layer.mergeAll(ChooseGpu.layer, ChooseYours.layer, AskForYours.layer).pipe(
   Layer.provide(KeyValueStore.layerMemory),
@@ -49,6 +51,7 @@ layer(TestHost.layer(), { buildPerTest: true })("a search among the workflows", 
     assert.deepStrictEqual(found("img2img"), ["New clothes", "Same edges", "Same depth"])
     assert.deepStrictEqual(found("sketch"), ["Same edges"])
     assert.deepStrictEqual(found("sketch depth"), [])
+    assert.deepStrictEqual(found("background removal"), ["Remove Background: BiRefNet"])
   })
 
   it.effect("leads from those that make one thing to those that make another, if only they have it", () =>
@@ -62,6 +65,8 @@ layer(TestHost.layer(), { buildPerTest: true })("a search among the workflows", 
         .expect(Locator.className("none-found"))
         .toHaveText("Nothing that makes an image has “sketch”. Show the one that does")
       yield* play.click(HtmlLocator.role("button", { name: "Show the one that does" }))
+      // The button is gone, and the keyboard goes on from what it has shown.
+      yield* play.expect(HtmlLocator.role("region", { name: "All recipes" })).toBeFocused()
       assert.strictEqual(Context.get(router, Router.Router).location().url, "/workflows?make=anything&find=sketch")
     })
   )
