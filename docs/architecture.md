@@ -808,7 +808,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   an opt-in stream combinator like `ComfyTrace.run`. It reads events the same way (`internal/runTracker.ts`)
   and hands each one to a detached fiber that folds and writes, so a slow disk never holds up the run. What may be written is decided in one file, `internal/hiding.ts`. `RunRecords` keeps the
   files: each is written whole and renamed, so runs at the same time need no lock. `RunHistory` compares one
-  record with the others and gives what it finds as data. `internal/facts.ts` reads each record once, and
+  record with the others and gives what it finds as data. With `RunNotes` in the context a record also has what the
+  `effect-comfy-bridge` add-on noted inside ComfyUI, which `RunInside.spent` divides into parts. `internal/facts.ts` reads each record once, and
   records with the same nodes share them (`internal/shapes.ts`), so comparing a few hundred is fast.
   `internal/pairing.ts` finds which node of the one run each node of the other is, by its place and not only
   by its id. `internal/groups.ts` puts the nodes that only one of them has into groups that can be left out by

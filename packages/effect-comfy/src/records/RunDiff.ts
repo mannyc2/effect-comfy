@@ -3,7 +3,8 @@
  * went.
  *
  * ComfyUI does not say why it ran a node again whose result it had, so
- * `ranAgain` holds guesses, drawn from what else changed.
+ * `ranAgain` holds guesses, drawn from what else changed. What the add-on noted
+ * inside ComfyUI (`RunInside`) takes the place of some.
  *
  * @since 0.0.7
  */
@@ -11,6 +12,7 @@ import { Array, type DateTime, HashSet, Option, Order, Record, Schema } from "ef
 import * as ApiGraph from "../internal/apiGraph.ts"
 import * as ApiWorkflow from "../workflow/ApiWorkflow.ts"
 import { markPrefix } from "./internal/hiding.ts"
+import { compare as compareInside, Gone, PartChange, spent } from "./RunInside.ts"
 import {
   isHidden,
   type RecordedNode,
@@ -72,6 +74,10 @@ export type NodeTime = typeof NodeTime.Type
  * - `upstream`: a node that it reads from, directly or through others, changed.
  * - `otherServer`: the runs went to two ComfyUIs, and each has its own cache.
  * - `restarted`: ComfyUI was restarted in between, which empties its cache.
+ * - `dropped`: ComfyUI had this very result and dropped it. That is no guess, as
+ *   the add-on in ComfyUI noted it.
+ * - `always`: the node runs every time, or one that it reads from does. The
+ *   add-on noted that too.
  * - `unknown`: nothing in the records explains it. The node may be one that
  *   always runs, a file it reads may have changed, or ComfyUI dropped its
  *   result, for want of memory or for another prompt in between.
@@ -79,7 +85,15 @@ export type NodeTime = typeof NodeTime.Type
  * @since 0.0.7
  * @category models
  */
-export const Guess = Schema.Literals(["changed", "upstream", "otherServer", "restarted", "unknown"])
+export const Guess = Schema.Literals([
+  "changed",
+  "upstream",
+  "otherServer",
+  "restarted",
+  "dropped",
+  "always",
+  "unknown"
+])
 
 /**
  * @since 0.0.7
@@ -89,7 +103,9 @@ export type Guess = typeof Guess.Type
 
 /**
  * A node that ran in the later run although the earlier one had its result.
- * `from` names the changed nodes that it reads from, for `upstream`.
+ * `from` names the changed nodes that it reads from, for `upstream`, and those
+ * that run every time, for `always`, unless that is the node itself. `gone` says
+ * why ComfyUI `dropped` it.
  *
  * @since 0.0.7
  * @category models
@@ -98,7 +114,8 @@ export const RanAgain = Schema.Struct({
   node: Schema.String,
   classType: Schema.String,
   guess: Guess,
-  from: Schema.optional(Schema.Array(Schema.String))
+  from: Schema.optional(Schema.Array(Schema.String)),
+  gone: Schema.optional(Gone)
 })
 
 /**
@@ -139,6 +156,8 @@ export type ServerChange = typeof ServerChange.Type
  * - `nodes`: the nodes that ran, those whose time differs the most first.
  * - `ranAgain`: the nodes that ran again, in the order of the workflow. None
  *   when `before` is not the earlier run.
+ * - `inside`: what the time of both went on inside ComfyUI, when the add-on noted
+ *   both.
  *
  * @since 0.0.7
  * @category models
@@ -151,7 +170,8 @@ export const RunDiff = Schema.Struct({
   workflow: Schema.optional(ApiWorkflow.Diff),
   notCompared: Schema.Array(Schema.Struct({ node: Schema.String, classType: Schema.String, input: Schema.String })),
   nodes: Schema.Array(NodeTime),
-  ranAgain: Schema.Array(RanAgain)
+  ranAgain: Schema.Array(RanAgain),
+  inside: Schema.optional(Schema.Array(PartChange))
 })
 
 /**
@@ -263,6 +283,8 @@ const ranAgain = ({ after, before, now, server, workflow }: Compared): ReadonlyA
   const isElsewhere = Array.some(server, ({ what }) => what === "url" || what === "backend")
   const boots = [before.server?.bootId, after.server?.bootId]
   const isRestarted = Array.every(boots, (boot) => boot !== undefined) && boots[0] !== boots[1]
+  const notes = after.inside?.nodes ?? {}
+  const always = Record.keys(Record.filter(notes, ({ check }) => check !== undefined))
   return Array.map(
     Array.filter(workflow.paired, (pair) => HashSet.has(had, pair.before) && Record.has(after.nodes, pair.after)),
     ({ after: node }): RanAgain => {
@@ -270,10 +292,21 @@ const ranAgain = ({ after, before, now, server, workflow }: Compared): ReadonlyA
       if (Array.contains(changed, node)) {
         return { ...again, guess: "changed" }
       }
-      const from = Array.intersection(changed, ApiGraph.upstream(graph, [node]))
-      return Array.isReadonlyArrayNonEmpty(from)
-        ? { ...again, guess: "upstream", from }
-        : { ...again, guess: isElsewhere ? "otherServer" : isRestarted ? "restarted" : "unknown" }
+      // The node itself, and all that it reads from.
+      const above = ApiGraph.upstream(graph, [node])
+      const from = Array.intersection(changed, above)
+      if (Array.isReadonlyArrayNonEmpty(from)) {
+        return { ...again, guess: "upstream", from }
+      }
+      const gone = get(notes, node)?.had
+      if (gone !== undefined) {
+        return { ...again, guess: "dropped", gone }
+      }
+      if (Array.isReadonlyArrayNonEmpty(Array.intersection(always, above))) {
+        const others = Array.filter(always, (id) => id !== node && Array.contains(above, id))
+        return { ...again, guess: "always", ...(Array.isReadonlyArrayNonEmpty(others) ? { from: others } : {}) }
+      }
+      return { ...again, guess: isElsewhere ? "otherServer" : isRestarted ? "restarted" : "unknown" }
     }
   )
 }
@@ -346,6 +379,7 @@ export const compare = (before: RunRecord, after: RunRecord, now: DateTime.DateT
     workflow,
     notCompared,
     nodes: compared === undefined ? [] : nodeTimes(compared),
-    ranAgain: compared === undefined ? [] : ranAgain(compared)
+    ranAgain: compared === undefined ? [] : ranAgain(compared),
+    inside: Option.getOrUndefined(Option.zipWith(spent(before), spent(after), (was, is) => compareInside(was, is)))
   }
 }

@@ -3,6 +3,7 @@ import { assert, layer } from "@effect/vitest"
 import { Array, Effect, Layer, Option, Record, Result } from "effect"
 import { RunHistory, type RunRecord } from "../../src/records/index.ts"
 import { ApiWorkflow } from "../../src/workflow/index.ts"
+import { notes } from "./notes.ts"
 import {
   changed,
   editing,
@@ -1311,6 +1312,46 @@ layer(Layer.empty)("why a run took long", (it) => {
       assert.deepStrictEqual(
         slowness(run(50, { seed: 50 }, enlarging), [...usually, plain]),
         Option.some([["Loading", 5700, 0, undefined]])
+      )
+    })
+  )
+
+  it.effect("is loading for as long as ComfyUI's add-on noted it", () =>
+    Effect.sync(() => {
+      // The loader downloaded its file first, and the sampler compiled the model that it got.
+      const inside = notes({
+        ms: 15_400,
+        nodes: {
+          "4": { at: 0, ms: 3000, spent: { downloads: 2500, reads: 500 } },
+          "3": { at: 3300, ms: 10_000, spent: { moves: 1000, compiles: 2000 } }
+        }
+      })
+      assert.deepStrictEqual(
+        slowness(run(10, { seed: 10 }, { ...loading, inside })),
+        Option.some([
+          ["Anew", "4"],
+          ["Longer", "3"],
+          ["Loading", 1500, 0, undefined]
+        ])
+      )
+      // Of another library's loader the add-on can't tell what it does.
+      const other = notes({ ms: 15_400, nodes: { "4": { at: 0, ms: 3000 }, "3": { at: 3300, ms: 10_000 } } })
+      assert.deepStrictEqual(
+        slowness(run(10, { seed: 10 }, { ...loading, inside: other })),
+        Option.some([
+          ["Loading", 3000, 0, undefined],
+          ["Longer", "3"]
+        ])
+      )
+      // A first step that took ten times as long is no sign of loading then.
+      const quick = Array.map([20, 21, 22], (second) => sampling(second, { steps: 1 }, sampled(1, 400)))
+      const inNode = notes({ ms: 15_400, nodes: { "3": { at: 0, ms: 4000, spent: { moves: 500 } } } })
+      assert.deepStrictEqual(
+        slowness(sampling(10, { steps: 1 }, sampled(1, 4000), { inside: inNode }), quick),
+        Option.some([
+          ["Longer", "3"],
+          ["Loading", 500, 0, undefined]
+        ])
       )
     })
   )

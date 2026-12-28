@@ -1,12 +1,16 @@
 """What a program asks of the add-on, over HTTP.
 
 Every route is a POST under /effect_comfy, and ComfyUI serves each one under
-/api/effect_comfy too. `sessions/open` gives a key, and all others want it in the
-`X-Effect-Comfy-Key` header. It is in a header because proxies and ComfyUI write
-URLs in their logs.
+/api/effect_comfy too. `sessions/open` gives a key, and all others but `runs/look`
+want it in the `X-Effect-Comfy-Key` header. It is in a header because proxies and
+ComfyUI write URLs in their logs.
 
 A caller names only things its own session holds. No route takes a path, a class
 or any code, and none writes a file.
+
+`runs/look` tells what a prompt did inside ComfyUI, to whoever has the prompt's id.
+ComfyUI's own /history gives the same callers all prompts, with their texts and
+results. What this tells has neither.
 """
 
 import asyncio
@@ -21,6 +25,7 @@ from . import describe, pictures
 from .idle import Idle
 from .sessions import MAX_NAME, Sessions, TooManySessions, UnknownSession, UnknownValue
 from .version import PROTOCOL, VERSION
+from .watching import Watching
 
 PREFIX = "/effect_comfy"
 KEY = "X-Effect-Comfy-Key"
@@ -139,7 +144,9 @@ class Sweeper:
             await asyncio.sleep(max(wait, 1.0))
 
 
-def add_routes(routes: web.RouteTableDef, sessions: Sessions, idle: Idle | None = None) -> None:
+def add_routes(
+    routes: web.RouteTableDef, sessions: Sessions, idle: Idle | None = None, watching: Watching | None = None
+) -> None:
     sweeper = Sweeper(sessions)
 
     def post(path: str) -> Callable[[Handler], Handler]:
@@ -152,7 +159,17 @@ def add_routes(routes: web.RouteTableDef, sessions: Sessions, idle: Idle | None 
     async def greet(_request: web.Request) -> web.Response:
         """Says that a program is about to use this ComfyUI, and asks whether it stays."""
         stays = idle is None or idle.greet()
-        return _answer({"version": VERSION, "protocol": PROTOCOL, "onDemand": idle is not None, "stays": stays})
+        about = {"version": VERSION, "protocol": PROTOCOL, "onDemand": idle is not None, "stays": stays}
+        return _answer({**about, "watches": watching is not None})
+
+    @post("runs/look")
+    async def look(request: web.Request) -> web.Response:
+        """What a prompt has done so far. ComfyUI tells anyone who asks as much of its prompts, so this wants no key."""
+        prompt = _text(await _body(request), "prompt")
+        if watching is None:
+            return _answer({"addOn": VERSION, "state": "unknown"})
+        found = await _aside(lambda: json.dumps({"addOn": VERSION, **watching.look(prompt)}))
+        return web.Response(text=found, content_type="application/json", headers={"Cache-Control": "no-store"})
 
     @post("sessions/open")
     async def open_session(request: web.Request) -> web.Response:

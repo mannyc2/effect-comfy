@@ -217,6 +217,7 @@ const partsOf = (
   // A sampler that did a single step tells no speed. That it had to load its model shows when the step
   // took several times as long as usual.
   const isLoadingStep =
+    !time.isNoted &&
     time.perStep === undefined &&
     time.firstStep !== undefined &&
     usual.firstStep !== undefined &&

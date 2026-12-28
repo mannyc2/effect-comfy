@@ -116,7 +116,7 @@ packages/
       draw/index.ts       "effect-comfy/draw": WorkflowView, WorkflowImage, WorkflowGeometry, Layout, Look, Theme, Frame, Card, Backdrop and Fonts
       pool/index.ts       "effect-comfy/pool": in-process ComfyBackends, ComfyPool, ComfyRouter, PromptDirectory, PoolRouting, PoolAffinity, PoolLifecycle
       host/index.ts       "effect-comfy/host": multi-backend MultiHost, ClusterRpcs, ClusterControl, HostObservability
-      records/index.ts    "effect-comfy/records": RunRecord, RunRecorder, RunRecords, RunDiff, RunHistory, RunTimeline and RunWords
+      records/index.ts    "effect-comfy/records": RunRecord, RunRecorder, RunRecords, RunDiff, RunHistory, RunInside, RunNotes, RunTimeline and RunWords
       cli/index.ts        "effect-comfy/cli": RpcCli
       mcp/index.ts        "effect-comfy/mcp": RpcMcp and TemplateTools
       eval/index.ts       "effect-comfy/eval": Eval, Step, Scorer, Compare, ComfyEval (not published yet)
@@ -140,8 +140,8 @@ apps/                     composition roots: wire layers to a platform and run
                           stack is alchemy.docs.ts
 
 comfyui/                  what runs inside ComfyUI, in Python
-  effect-comfy-bridge/    the add-on ./session and ./local need: a ComfyUI custom node, installed by copying the
-                          folder, or loaded from the npm package by ./local
+  effect-comfy-bridge/    the add-on ./session and ./local need, and RunNotes in ./records asks: a ComfyUI custom node,
+                          installed by copying the folder, or loaded from the npm package by ./local
 ```
 
 Why this shape:
@@ -244,7 +244,7 @@ anything. The library now has twelve entry points, chosen by what each one needs
 | `effect-comfy/draw`     | `Backdrop`, `Card`, `Fonts`, `Frame`, `Layout`, `Look`, `Theme`, `WorkflowGeometry`, `WorkflowImage`, `WorkflowView`                                                                                                                                                                        | `workflow`; effect-diagram and resvg, optional peers                                        |
 | `effect-comfy/pool`     | `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PoolAffinity`, `PoolError`, `PoolHooks`, `PoolLifecycle`, `PoolRouting`, `PoolSchema`, `PromptDirectory`                                                                                                                                      | the client, `workflow`                                                                      |
 | `effect-comfy/host`     | `ClusterControl`, `ClusterRpcs`, `HostObservability`, `HostSchema`, `MultiHost`                                                                                                                                                                                                             | the client, `pool`, `workflow`                                                              |
-| `effect-comfy/records`  | `RunRecord`, `RunRecorder`, `RunRecords`, `RunDiff`, `RunHistory`, `RunTimeline`, `RunWords`                                                                                                                                                                                                | the client, `workflow`; a `FileSystem`                                                      |
+| `effect-comfy/records`  | `RunRecord`, `RunRecorder`, `RunRecords`, `RunDiff`, `RunHistory`, `RunInside`, `RunNotes`, `RunTimeline`, `RunWords`                                                                                                                                                                       | the client, `workflow`; a `FileSystem`                                                      |
 | `effect-comfy/cli`      | `RpcCli`                                                                                                                                                                                                                                                                                    | `effect/cli`, any `RpcGroup`                                                                |
 | `effect-comfy/mcp`      | `RpcMcp`, `TemplateTools`                                                                                                                                                                                                                                                                   | `effect/ai`; the client for `TemplateTools`                                                 |
 | `effect-comfy/eval`     | `Artifact`, `ComfyEval`, `Compare`, `Eval`, `EvalError`, `Report`, `Scorer`, `Step` (not published yet)                                                                                                                                                                                     | `effect/ai`; the client and `workflow` for `ComfyEval`                                      |
@@ -344,7 +344,8 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
 - **Single nodes (`effect-comfy/session`: `NodeSession`, `SessionError`, `ValueInfo`; the `effect-comfy-bridge` add-on).**
   Delete `packages/effect-comfy/src/session/`, `packages/effect-comfy/test/session/`, `docs/single-nodes.md`,
   and `comfyui/`, of which `effect-comfy/local` needs `bridge/idle.py`, `bridge/install.py`, the greeting in
-  `bridge/routes.py` and `on_demand/`. Then drop the `./session` entry from the package's `exports`, the
+  `bridge/routes.py` and `on_demand/`, and `RunNotes` needs `bridge/watching.py`, `bridge/looking.py`, `bridge/hooks.py` and
+  `runs/look` in `bridge/routes.py`. Then drop the `./session` entry from the package's `exports`, the
   `src/session/**` override and the `**/session/**` patterns from `.oxlintrc.json`, `comfyui/**` from
   `.oxfmtrc.json`, and the section and the table row in the package README. In `Graph.ts`, `Call`'s
   `outputs` has no other reader, and `src/internal/nodeOutputs.ts` and `src/internal/dependencyOrder.ts`
@@ -512,16 +513,26 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `test/ImageInfo.test.ts`, then drop the export line in `src/index.ts`, the test "the image ComfyUI
   saved has the size its EmptyImage made" and its import in `test/recorded/Recorded.test.ts`, the
   paragraph in the package README and the `ImageInfo` line in `docs/effect-audit.md`'s `Bytes` row.
+- **What went on inside ComfyUI (`RunInside`, `RunNotes`).** Delete both in `packages/effect-comfy/src/records/`, with
+  `spent.ts`, `whose.ts`, `partChanges.ts` and `insideTracks.ts` in its `internal/` (in `models.ts` only `filesIn` stays),
+  and `RunInside`, `RunNotes`, `RunWords.inside`, `notes.ts` and `v1-inside.json` in the package's tests, and in `comfyui/effect-comfy-bridge/`
+  `bridge/watching.py`, `bridge/looking.py`, `bridge/hooks.py`, their tests, the nodes behind the second heading in
+  `tests/probe_nodes/`, `runs/look` in `bridge/routes.py` and `_watching` in `bridge/install.py`. Then drop `inside` from
+  `RunRecord`, `RunDiff` (with its reasons `dropped` and `always`), `RunTimeline` and `internal/hiding.ts`; `look` and
+  `looking` from `RunRecorder`; `heldUpIn` and `isNoted` from `internal/timing.ts` and `internal/slowness.ts`, with their test
+  in `RunHistory.test.ts`; what is under "Where the time went" in `RunWords`; and in `apps/cli/src/` `layerNotes`, the
+  `notes` option, `othersOf` in `commands/trace.ts` and what reads `RunInside` in `internal/traceText.ts` and
+  `internal/traceChart.ts`; and the section of that name in `docs/run-records.md` and in the three READMEs what names it.
 - **Run records (`effect-comfy/records`: `RunRecord`, `RunRecorder`, `RunRecords`, `RunDiff`, `RunHistory`,
-  `RunTimeline`, `RunWords`).** Delete
+  `RunInside`, `RunNotes`, `RunTimeline`, `RunWords`).** Delete
   `packages/effect-comfy/src/records/`, `packages/effect-comfy/test/records/`,
   `packages/effect-comfy/test/fixtures/records/`, `packages/effect-comfy/test/recorded/RecordSettings.test.ts`,
   `packages/effect-comfy/test/recorded/OutputNames.test.ts`,
   `apps/cli/test/records.test.ts`, `apps/cli/test/trace.test.ts`, `apps/cli/test/recording.ts`,
-  `apps/cli/src/commands/trace.ts`, `apps/cli/src/internal/traceText.ts`, `docs/run-records.md` and
+  `apps/cli/src/commands/trace.ts`, `apps/cli/src/internal/traceText.ts`, `apps/cli/src/internal/traceChart.ts`, `docs/run-records.md` and
   `docs/run-history.md`. Then drop the `./records` entry from the
   package's `exports`; the `src/records/**` override and the `**/records/**` groups in `.oxlintrc.json`; the
-  `records` option in `apps/cli/src/Cli.ts` and `main.ts`; in `apps/cli/src/commands/run.ts` the `--record`
+  `records` and `notes` options in `apps/cli/src/Cli.ts` and `main.ts`, with `layerNotes` in `internal/client.ts`; in `apps/cli/src/commands/run.ts` the `--record`
   flag, `sourceOf`, `destination`, `asPrinted` and `recorded`, with `comfyRecord` in `internal/config.ts`; and
   the sections on records in the READMEs. `RunTemplate`'s `withWorkflow` and the `outputs` and `found` of a
   `Queued` event can stay: they are the client's own.
