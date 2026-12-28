@@ -8,9 +8,9 @@
 import {
   Console,
   Effect,
-  FileSystem,
+  type FileSystem,
   Option,
-  Path,
+  type Path,
   type PlatformError,
   Record,
   type Schema,
@@ -29,6 +29,7 @@ import { isDeclared, printDeclared } from "../internal/printError.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
 import type { Unusable } from "../internal/unusable.ts"
 import { readWorkflowFile } from "../internal/workflows.ts"
+import { writeOut } from "../internal/writeOut.ts"
 
 /**
  * The workflow in the API format, and the classes it uses: from `saved`, or
@@ -89,8 +90,6 @@ export const toTs = <E, R, EH = never, RH = never>(
     },
     Effect.fnUntraced(
       function* (input) {
-        const fs = yield* FileSystem.FileSystem
-        const path = yield* Path.Path
         const { api, specs } = yield* readWorkflow(input.workflow, input.objectInfo, client, headers)
         const { source, unchecked } = yield* GraphCodegen.generate(api, specs, {
           importFrom: input.importFrom,
@@ -106,8 +105,7 @@ export const toTs = <E, R, EH = never, RH = never>(
         if (Option.isNone(input.out)) {
           return yield* Console.log(String.trimEnd(source))
         }
-        yield* fs.makeDirectory(path.dirname(input.out.value), { recursive: true })
-        yield* fs.writeFileString(input.out.value, source)
+        yield* writeOut(input.out.value, source, input.workflow)
         return yield* Console.error(`wrote ${Record.size(api)} nodes to ${input.out.value}`)
       },
       Effect.catchIf(

@@ -1,7 +1,7 @@
 # Repository layout: following Effect's conventions, and an apps/packages split
 
 Status: the move into `packages/effect-comfy` and the workspace tooling are done (PR #3), and
-`apps/cli` (the `comfy` command, published as `effect-comfy-cli`) is the first app. The library is split into ten
+`apps/cli` (the `comfy` command, published as `effect-comfy-cli`) is the first app. The library is split into twelve
 entry points (see "The library's entry points" below); the second published package comes with its
 milestone. Answers "are we following Effect's folder conventions, and how should we split apps
 and packages?"
@@ -164,8 +164,7 @@ Why this shape:
 - **`apps/` for products, `examples/` for demonstrations.** `apps/` holds what we ship;
   `examples/` holds single-file programs that show library users how to use the packages, as
   Effect's examples do. They import only through entry points and are tested against `FakeComfy`.
-  `console-data` is in `packages/` because two apps share it, but stays private while Effect UI is
-  not on npm.
+  `console-data` is in `packages/` because two apps share it, but stays private, as they are.
 - **`comfyui/` for what runs inside ComfyUI.** `effect-comfy-bridge` is a Python project that people
   install by copying its folder into `custom_nodes`, or from ComfyUI's registry, which packs that
   folder. So it needs nothing from outside it: it has its own `pyproject.toml`, `uv.lock`, tests, README

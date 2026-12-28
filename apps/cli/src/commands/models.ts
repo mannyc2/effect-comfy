@@ -32,6 +32,8 @@ import { ignore, isTracked } from "../internal/gitIgnore.ts"
 import { objectInfoFlag } from "../internal/objectInfo.ts"
 import { isDeclared, printDeclared } from "../internal/printError.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
+import type { Unusable } from "../internal/unusable.ts"
+import { writeOut } from "../internal/writeOut.ts"
 
 /**
  * The command, which builds `client` only to ask the server for its node
@@ -43,7 +45,7 @@ export const models = <E, R, EH = never, RH = never>(
   headers?: Effect.Effect<Headers.Headers, EH, RH>
 ): Subcommand<
   "models",
-  Schema.SchemaError | PlatformError.PlatformError | RpcCli.ProcedureFailed | E | EH,
+  Unusable | Schema.SchemaError | PlatformError.PlatformError | RpcCli.ProcedureFailed | E | EH,
   FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner | Exclude<R, Scope.Scope> | RH
 > =>
   Command.make(
@@ -86,7 +88,7 @@ export const models = <E, R, EH = never, RH = never>(
         if (Option.isSome(ignores)) {
           yield* Console.error(`added ${path.basename(input.out)} to ${ignores.value}, to keep the names out of git`)
         }
-        yield* fs.writeFileString(input.out, source)
+        yield* writeOut(input.out, source)
         return yield* Console.error(
           Array.isReadonlyArrayNonEmpty(classTypes)
             ? `wrote the model names of ${classTypes.length} node classes to ${input.out}`

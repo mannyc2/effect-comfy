@@ -38,6 +38,11 @@ const fromLabel = 4
 // How far each label sticks out from under the one before it, down and to the right.
 const step = 3
 
+// As high as the tallest label, so one that starts in some row can only be in the
+// way of those that start in the same row or in one beside it.
+const rowHeight = height + 2 * step
+const rowOf = (y: number): number => Math.floor(y / rowHeight)
+
 const numeric = (id: string): number => Option.getOrElse(Number.parse(id), () => Infinity)
 
 /** Everything a label covers, with those behind it. */
@@ -104,6 +109,9 @@ export const labelsOf = (wires: ReadonlyArray<Wire>, measure: Measure): Readonly
 /** The labels of these ends of hidden links. */
 export const labelsAt = (ends: ReadonlyArray<HiddenEnd>, measure: Measure): ReadonlyArray<Label> => {
   const labels: Array<Label> = []
+  // Hundreds can be tied to one place, and a new one goes down past all of them.
+  const rows = new Map<number, ReadonlyArray<readonly [placed: number, label: Label]>>()
+  const inRow = (row: number) => rows.get(row) ?? []
   for (const stack of stacksOf(ends)) {
     const { end, link, side, socket } = stack
     const text = textOf(stack)
@@ -116,14 +124,21 @@ export const labelsAt = (ends: ReadonlyArray<HiddenEnd>, measure: Measure): Read
       socket.y - height / 2,
       Option.match(above, { onNone: () => -Infinity, onSome: (last) => last.box.y })
     )
-    const inTheWay = () =>
-      Array.findFirst(labels, (label) => Geometry.overlaps(boxOf(label), boxOf({ behind, box: box(y) })))
+    // The first placed of those in its way.
+    const inTheWay = () => {
+      const own = boxOf({ behind, box: box(y) })
+      const near = Array.flatMap([rowOf(y) - 1, rowOf(y), rowOf(y) + 1], (row) => inRow(row))
+      const taken = Array.filter(near, ([, label]) => Geometry.overlaps(boxOf(label), own))
+      return Array.head(Array.sortWith(taken, ([placed]) => placed, Order.Number))
+    }
     for (let taken = inTheWay(); Option.isSome(taken); taken = inTheWay()) {
-      const { height: tall, y: top } = boxOf(taken.value)
+      const { height: tall, y: top } = boxOf(taken.value[1])
       y = top + tall + fromLabel
     }
     const faded = Array.every(stack.links, (each) => each.faded)
-    labels.push({ link, side, end, socket, text, box: box(y), behind, faded })
+    const label = { link, side, end, socket, text, box: box(y), behind, faded }
+    rows.set(rowOf(y), [...inRow(rowOf(y)), [labels.length, label]])
+    labels.push(label)
   }
   return labels
 }

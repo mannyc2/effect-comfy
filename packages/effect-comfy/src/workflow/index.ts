@@ -44,7 +44,7 @@ export * as PngMetadata from "./PngMetadata.ts"
 /**
  * What goes where in a picture, as ComfyUI's layout nodes read it.
  *
- * @since 0.0.12
+ * @since 0.0.13
  */
 export * as PromptElement from "./PromptElement.ts"
 

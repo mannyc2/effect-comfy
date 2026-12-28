@@ -31,7 +31,7 @@ import { EditorWorkflow, NodeSpec, Workflow } from "effect-comfy/workflow"
 import { objectInfoFlag } from "../internal/objectInfo.ts"
 import { isDeclared, printDeclared } from "../internal/printError.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
-import type { Unusable } from "../internal/unusable.ts"
+import { about, type Unusable } from "../internal/unusable.ts"
 import { readWorkflowFile } from "../internal/workflows.ts"
 
 // The library's errors say to generate the file again; the CLI says how.
@@ -158,27 +158,33 @@ export const codegen = <E, R, EH = never, RH = never>(
               ? fromServer
               : Effect.provideServiceEffect(fromServer, RpcClient.CurrentHeaders, headers)
         })
-        // Beside classes someone named, a module keeps those of them that it has,
-        // which can be none.
-        const unknown = picked
-          ? []
-          : Array.filter(input.module, (name) => Record.isEmptyRecord(NodeCodegen.selectModules(specs, [name])))
-        if (Array.isReadonlyArrayNonEmpty(unknown)) {
+        const selected = NodeCodegen.selectModules(specs, input.module)
+        const without = Array.filter(input.module, (name) =>
+          Record.isEmptyRecord(NodeCodegen.selectModules(specs, [name]))
+        )
+        // Of classes someone named, one of several modules may have none. A file
+        // without any class would replace one that works.
+        if (Record.isEmptyRecord(selected) || (!picked && Array.isReadonlyArrayNonEmpty(without))) {
           yield* Console.error(
-            `--module ${Array.join(unknown, ", ")}: none of the ${Record.size(specs)} node classes is in it`
+            Array.isReadonlyArrayEmpty(without)
+              ? "the node list has no node class"
+              : `--module ${Array.join(without, ", ")}: none of the ${
+                  picked ? "node classes asked for" : `${Record.size(specs)} node classes`
+                } is in it`
           )
           return yield* new RpcCli.ProcedureFailed({ tag: "codegen" })
         }
-        const selected = NodeCodegen.selectModules(specs, input.module)
         const classes = Record.size(selected)
         if (!input.check) {
           const fs = yield* FileSystem.FileSystem
           const path = yield* Path.Path
-          yield* fs.makeDirectory(path.dirname(input.out), { recursive: true })
-          const written = yield* NodeCodegen.sync(input.out, selected, {
+          const sync = NodeCodegen.sync(input.out, selected, {
             importFrom: input.importFrom,
             ...(comfyui === undefined ? {} : { comfyui })
           })
+          const written = yield* about(input.out)(
+            Effect.andThen(fs.makeDirectory(path.dirname(input.out), { recursive: true }), sync)
+          )
           return yield* Console.error(
             written
               ? `wrote ${classes} node classes to ${input.out}`

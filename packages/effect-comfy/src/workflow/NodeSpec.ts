@@ -128,13 +128,13 @@ export type Choice = typeof Choice.Type
  * `audio_upload` and `file_upload` options. `model` is a 3D model, as
  * ComfyUI's `UploadType.model` names `file_upload`.
  *
- * @since 0.0.0
+ * @since 0.0.5
  * @category models
  */
 export const UploadKind = Schema.Literals(["image", "video", "audio", "model"])
 
 /**
- * @since 0.0.0
+ * @since 0.0.5
  * @category models
  */
 export type UploadKind = typeof UploadKind.Type
@@ -1001,7 +1001,7 @@ const rowCount = (group: Extract<InputSpec, { readonly _tag: "DynamicGroup" }>, 
  * Array.map(NodeSpec.expandedInputs(images, undefined), (slot) => [slot.name, slot.required]) // => [["images.image0", true], ["images.image1", false]]
  * ```
  *
- * @since 0.0.0
+ * @since 0.0.5
  * @category decoding
  */
 export const expandedInputs = (slot: InputSlot, value: unknown): ReadonlyArray<InputSlot> =>

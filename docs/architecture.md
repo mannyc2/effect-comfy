@@ -62,9 +62,9 @@ framework, announced on November 26, 2026 and in public preview. What the launch
   refetch on focus and reconnect), implemented with `toLayer`. Results are `AsyncResult` from
   `effect/reactivity`.
 - **Devtools with an MCP server**, so an agent can read a running app's message log and state.
-- **Not on npm yet** (snapshot builds from pkg.pr.new only). The site states no license and no
-  Effect version (its docs link points at Effect v4). It lists RPC as a planned integration; today
-  it names a shared `HttpApi` for server rendering.
+- **On npm** since then: as `effect/ui` in Effect itself, with its hosts as `@effect/ui-*`. The
+  private apps of this repo use them. The article lists RPC as a planned integration, and names a
+  shared `HttpApi` for server rendering.
 
 What it changes here (the full plan is in [effect-ui-plan.md](effect-ui-plan.md)):
 
@@ -124,7 +124,6 @@ copy under `/api`, and `/ws`, which ComfyUI says stays where it is.
 | `GET /api/models`, `/api/models/{folder}`, `/api/embeddings` | `ListModelFolders`, `ListModels({ folder })`, `ListEmbeddings`                         |                                                                             |
 | `GET /api/view_metadata/{folder}?filename`                   | `GetModelMetadata({ folder, filename })` → `ModelMetadata`                             | 404 → `ModelMetadataNotFound`, which the folder's listing tells apart       |
 | `POST /api/prompt`                                           | `QueuePrompt({ workflow, front?, promptId? })`                                         | 400 → `PromptValidationError`; outputs it leaves out → `Queued.nodeErrors`  |
-| `GET /api/prompt`                                            | `GetQueueRemaining`                                                                    |                                                                             |
 | `GET /api/queue`, `POST /api/queue {delete \| clear}`        | `GetQueue`, `CancelQueued({ promptIds })`, `ClearQueue`                                |                                                                             |
 | `POST /api/interrupt`                                        | `Interrupt({ promptId })`, or `Interrupt({ any: true })` for whatever runs             | `Tool.Destructive`                                                          |
 | `POST /api/free`                                             | `FreeMemory({ unloadModels?, freeMemory? })`                                           |                                                                             |
@@ -576,8 +575,8 @@ The contract decides the operations; the client keeps its plain service API.
 - `RpcCli` (`effect-comfy/cli`), `RpcMcp` (`effect-comfy/mcp`): the generic adapters. They could
   later move to their own package, since they work for any `RpcGroup`.
 - One binary, `comfy` in `apps/cli`, with `@effect/platform-node`: the derived subcommands, `run`,
-  `mcp` and `serve`. It is published on its own, as `effect-comfy-cli`, so the library keeps
-  `effect` as its only peer dependency.
+  `mcp` and `serve`. It is published on its own, as `effect-comfy-cli`, so the library brings no
+  platform: `effect` is the only peer dependency it always needs, and drawing has four optional ones.
 
 ## What we take from Alchemy
 
@@ -671,7 +670,7 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
 `effect-comfy` entry point; each folder under `src/` is a subpath (`src/graph/` is
 `effect-comfy/graph`).
 
-- `src/ComfyRpcs.ts`: 52 procedures (the table above, without `GetQueueRemaining`, plus
+- `src/ComfyRpcs.ts`: 52 procedures (the table above, plus
   `SearchNodes`, `SuggestNodes`, `ListModelFolders`, `ListJobs`, `GetJob`, `UploadMask`, `Run`,
   `WatchPrompt`, `QueueStatus`, `Events`, and the template and saved workflow procedures in
   [workflows.md](workflows.md)), annotated with `OpenRpc.Description` and MCP hints, plus
@@ -981,7 +980,9 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   and `liveTypes.ts` keeps them current for the projects that are open.
 - `src/cli/RpcCli.ts`: `RpcCli.make(group, { name, client, expose, headers? })` derives
   `comfy get-system-stats` and `comfy queue-prompt --workflow '{...}' --front`, one
-  subcommand per procedure in `expose`. Every command with a payload takes `--json '{...}'`, and
+  subcommand per procedure in `expose`. A flag that takes JSON reads it from `@file` or, as `@-`, from
+  stdin, since one argument holds 128 KB at most, and one that takes a list of plain values takes one of
+  them as it is. Every command with a payload takes `--json '{...}'`, and
   flags override its fields; the flags are the fields of the payload's encoded form, so a
   `Schema.Class` payload has them too and a union of objects has those of them all
   (`comfy interrupt --prompt-id ID` or `comfy interrupt --any`), and a payload that is not an object

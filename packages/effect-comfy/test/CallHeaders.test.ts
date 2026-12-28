@@ -62,12 +62,18 @@ layer(FakeComfyNode, { buildPerTest: true })("A call for a named backend", (test
     Effect.gen(function* () {
       const host = yield* openHost({ protocol })
       const comfy = yield* host.client()
-      const refused = yield* Effect.flip(comfy("ClearQueue").pipe(PoolRouting.withBackend("gpu-2")))
-      assert.instanceOf(refused, ComfyError.ComfyRequestError)
-      assert.strictEqual(refused.status, 404)
-      assert.include(refused.message, 'Unknown ComfyUI backend "gpu-2": this host serves a single ComfyUI')
+      const clear = comfy("ClearQueue")
+      for (const [call, says] of [
+        [PoolRouting.withBackend(clear, "gpu-2"), 'Unknown ComfyUI backend "gpu-2": this host serves a single ComfyUI'],
+        [PoolRouting.withTags(clear, ["a100"]), 'No ComfyUI backend has the tags "a100": this host serves a single']
+      ] as const) {
+        const refused = yield* Effect.flip(call)
+        assert.instanceOf(refused, ComfyError.ComfyRequestError)
+        assert.strictEqual(refused.status, 404)
+        assert.include(refused.message, says)
+      }
       assert.deepStrictEqual(yield* (yield* FakeComfy.Fake).posted("/queue"), [])
-      yield* comfy("ClearQueue")
+      yield* PoolRouting.withTags(clear, [])
       assert.lengthOf(yield* (yield* FakeComfy.Fake).posted("/queue"), 1)
     }).pipe(Effect.scoped)
   )

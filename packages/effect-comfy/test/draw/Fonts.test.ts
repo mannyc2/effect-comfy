@@ -56,6 +56,12 @@ describe("text in several typefaces", () => {
       { text: "\u{D55C}", family: Fonts.korean },
       { text: "\u{6F22}\u{3002}", family: Fonts.wide }
     ])
+    // Arabic runs from right to left, so what stands between its words stays with them.
+    assert.deepStrictEqual(Typeset.stretches("a \u{642}\u{637}\u{60C} 3 \u{643}\u{644}!", Fonts.sans), [
+      { text: "a ", family: Fonts.sans },
+      { text: "\u{642}\u{637}\u{60C} 3 \u{643}\u{644}", family: Fonts.other },
+      { text: "!", family: Fonts.sans }
+    ])
   })
 
   it("sets an emoji without what only shapes it, and a line of box drawing in the face that has it", () => {
@@ -125,17 +131,36 @@ layer(Layer.provideMerge(Fonts.layer, NodeServices.layer))("Fonts", (fonts) => {
     })
   )
 
+  const missing = Effect.fnUntraced(function* (text: string, files: Fonts.Files) {
+    return Fonts.missing(yield* WorkflowImage.scene(yield* note(text)), files)
+  })
+
   fonts.effect("tells which text a PNG leaves blank for lack of a file", () =>
     Effect.gen(function* () {
-      const missing = Effect.fnUntraced(function* (text: string, files: Fonts.Files) {
-        return Fonts.missing(yield* WorkflowImage.scene(yield* note(text)), files)
-      })
       const cat = "\u{732B} \u{ACE0}\u{C591}\u{C774}"
       assert.deepStrictEqual(yield* missing("a cat", Fonts.noFiles), [])
       assert.deepStrictEqual(yield* missing(cat, Fonts.noFiles), ["wide", "korean"])
       assert.deepStrictEqual(yield* missing(cat, { ...Fonts.noFiles, wide: Option.some("han.ttc") }), ["korean"])
       assert.deepStrictEqual(yield* missing("\u{732B}", Fonts.noFiles), ["wide"])
       assert.deepStrictEqual(yield* missing("\u{ACE0}", Fonts.noFiles), ["korean"])
+    })
+  )
+
+  fonts.effect.each<readonly [script: string, text: string, lacks: ReadonlyArray<keyof Fonts.Files>]>([
+    ["Greek and Cyrillic", "\u{3B3}\u{3AC}\u{3C4}\u{3B1} \u{43A}\u{43E}\u{442}", []],
+    ["Vietnamese", "con m\u{E8}o \u{111}\u{1EB9}p", []],
+    ["Arabic", "\u{642}\u{637}\u{629}", ["other"]],
+    ["Hebrew", "\u{5D7}\u{5EA}\u{5D5}\u{5DC}", ["other"]],
+    ["Thai", "\u{E41}\u{E21}\u{E27}", ["other"]],
+    ["Hindi", "\u{92C}\u{93F}\u{932}\u{94D}\u{932}\u{940}", ["other"]],
+    ["Georgian", "\u{10D9}\u{10D0}\u{10E2}\u{10D0}", ["other"]],
+    ["halfwidth katakana", "\u{FF88}\u{FF7A}", ["wide"]],
+    ["Korean in separate letters", "\u{1100}\u{1169}", ["korean"]]
+  ])("tells whether %s needs a file", ([, text, lacks]) =>
+    Effect.gen(function* () {
+      assert.deepStrictEqual(yield* missing(text, Fonts.noFiles), lacks)
+      const file = Option.some("every.ttf")
+      assert.deepStrictEqual(yield* missing(text, { wide: file, korean: file, other: file }), [])
     })
   )
 

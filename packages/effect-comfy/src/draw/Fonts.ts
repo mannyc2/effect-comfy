@@ -5,8 +5,9 @@
  * come with this package, cut down to Latin, Greek, Cyrillic and common
  * symbols, so an image is the same on every machine.
  *
- * Chinese, Japanese and Korean faces are too large to bring along. Name files
- * for them with `layerWith`, or let `systemFiles` find those the system has.
+ * Chinese, Japanese and Korean faces are too large to bring along, and those of
+ * all other scripts, such as Arabic and Hindi, too many. Name files for them with
+ * `layerWith`, or let `systemFiles` find the system's for the first three.
  * Without one a PNG leaves such text blank, which `missing` tells; an SVG shows
  * it in a face of whoever looks at it.
  *
@@ -15,7 +16,7 @@
 import type * as Scene from "@effect-diagram/scene/Scene"
 import * as FontFiles from "@effect-diagram/text/FontFiles"
 import * as Text from "@effect-diagram/text/Text"
-import { Array, Cache, Effect, FileSystem, Layer, Option, Path, Predicate, Record } from "effect"
+import { Array, Cache, Effect, FileSystem, Layer, Option, Path, Predicate, Record, Struct } from "effect"
 import { Base64 } from "effect/encoding"
 
 /**
@@ -57,6 +58,15 @@ export const wide = "Noto Sans CJK SC"
  * @category families
  */
 export const korean = "Noto Sans CJK KR"
+
+/**
+ * The family of text in any other script than Latin, Greek and Cyrillic, such
+ * as Arabic, Hebrew, Thai and Hindi.
+ *
+ * @since 0.0.14
+ * @category families
+ */
+export const other = "Noto Sans"
 
 // The weights of Inter, upright or italic.
 interface Cuts<A> {
@@ -139,8 +149,9 @@ const fromPackage = Effect.fnUntraced(
 
 /**
  * TrueType or OpenType files, collections too, for the text that this package
- * brings no typeface for: `wide` for Chinese and Japanese, `korean` for Korean.
- * One file that has all of it can be both.
+ * brings no typeface for: `wide` for Chinese and Japanese, `korean` for Korean,
+ * and `other` (since 0.0.14) for any script besides these, Latin, Greek and
+ * Cyrillic. One file that has all of it can be all three.
  *
  * @since 0.0.5
  * @category models
@@ -148,23 +159,28 @@ const fromPackage = Effect.fnUntraced(
 export interface Files {
   readonly wide: Option.Option<string>
   readonly korean: Option.Option<string>
+  readonly other?: Option.Option<string> | undefined
 }
 
+const fileFor = (files: Files, name: keyof Files): Option.Option<string> =>
+  Option.flatten(Option.fromUndefinedOr(files[name]))
+
 /**
- * No files, so that a PNG leaves Chinese, Japanese and Korean text blank.
+ * No files, so that a PNG leaves blank what the package has no typeface for.
  *
  * @since 0.0.5
  * @category files
  */
 export const noFiles: Files = { wide: Option.none(), korean: Option.none() }
 
-// Every character of a face for Chinese is as wide as it is tall. Korean faces
-// make theirs from 0.86 to 0.94 of that.
+// Every character of a face for Chinese is as wide as it is tall, or half that if
+// it is a halfwidth one. Korean faces make theirs from 0.86 to 0.94 of that. For
+// the letters of other scripts it is a guess.
 const even = (advance: number): Text.Table => ({
   unitsPerEm: 1000,
   ascent: 880,
   descent: -120,
-  advance: () => advance,
+  advance: (codePoint) => (codePoint >= 0xff61 && codePoint <= 0xffdc ? advance / 2 : advance),
   kern: () => 0
 })
 
@@ -185,7 +201,7 @@ const inFamily = (font: Text.Font, family: string, src: string | undefined): Tex
 })
 
 // The font service: Inter with its weights, the other families as `faces` has
-// them, and for Chinese, Japanese and Korean text the file that `sourceOf` gives.
+// them, and for text that none of these has the file that `sourceOf` gives.
 const serviceOf = Effect.fnUntraced(function* (
   sourceOf: (family: string) => Effect.Effect<string | undefined, Text.FontError>
 ) {
@@ -204,15 +220,16 @@ const serviceOf = Effect.fnUntraced(function* (
   })
   const uprights = yield* inter(upright)
   const italics = yield* inter(italic)
-  const large = new Map([
+  const fromFile = new Map([
     [wide, even(1000)],
-    [korean, even(900)]
+    [korean, even(900)],
+    [other, even(600)]
   ])
   return Text.Fonts.of({
     table: (font) =>
       font.family === sans
         ? Effect.succeed(font.style === "italic" ? italics : uprights)
-        : Option.match(Option.fromUndefinedOr(large.get(font.family)), {
+        : Option.match(Option.fromUndefinedOr(fromFile.get(font.family)), {
             onNone: () => faces.table(font),
             onSome: (table) => Effect.succeed(table)
           }),
@@ -222,7 +239,7 @@ const serviceOf = Effect.fnUntraced(function* (
             faces.inline(inFamily(font, ofWeight(font.style === "italic" ? italic : upright, font.weight), undefined)),
             (face) => inFamily(font, sans, face.src)
           )
-        : large.has(font.family)
+        : fromFile.has(font.family)
           ? Effect.map(sourceOf(font.family), (src) => inFamily(font, font.family, src))
           : faces.inline(font)
   })
@@ -230,7 +247,7 @@ const serviceOf = Effect.fnUntraced(function* (
 
 /**
  * The typefaces as effect-diagram's font service, read from this package's
- * files, and from the ones given for Chinese, Japanese and Korean text.
+ * files, and from the ones given for text that these do not have.
  *
  * @since 0.0.5
  * @category layers
@@ -242,9 +259,9 @@ export const layerWith = (given: Files): Layer.Layer<Text.Fonts, Text.FontError,
       const fs = yield* FileSystem.FileSystem
       // Read when a drawing first has such text, and once for all drawings.
       const sources = yield* Cache.make({
-        capacity: 2,
+        capacity: 3,
         lookup: Effect.fnUntraced(function* (family: string) {
-          const file = family === korean ? given.korean : given.wide
+          const file = fileFor(given, family === korean ? "korean" : family === other ? "other" : "wide")
           if (Option.isNone(file)) {
             return undefined
           }
@@ -267,8 +284,9 @@ export const layerWith = (given: Files): Layer.Layer<Text.Fonts, Text.FontError,
  * they are in this package as `effect-comfy/fonts/inter-400.ttf` and so on, 1.6 MB
  * in all. It needs all of them, and asks for each once.
  *
- * Chinese, Japanese and Korean text is in no typeface of this layer, so an SVG
- * shows it in one that the viewer has.
+ * Text in Chinese, Japanese, Korean, Arabic and other scripts than Latin, Greek
+ * and Cyrillic is in no typeface of this layer, so an SVG shows it in one that
+ * the viewer has.
  *
  * **Example** (Drawing with fonts that are read some other way)
  *
@@ -339,7 +357,8 @@ const koreanFiles = [
 
 /**
  * The files for Chinese, Japanese and Korean text that this machine has where
- * macOS, Linux distributions and Windows usually keep them.
+ * macOS, Linux distributions and Windows usually keep them. For `other` it has
+ * none: which file has a script, only its name tells.
  *
  * @since 0.0.5
  * @category files
@@ -377,9 +396,9 @@ export const systemFiles: Effect.Effect<Files, never, FileSystem.FileSystem> = E
  */
 export const missing = (scene: Scene.Scene, given: Files): ReadonlyArray<keyof Files> => {
   const families = Array.flatMap(scene.marks, (mark) => (Predicate.isTagged(mark, "Text") ? [mark.font.family] : []))
-  const needed: ReadonlyArray<keyof Files> = ["wide", "korean"]
+  const familyOf = { wide, korean, other }
   return Array.filter(
-    needed,
-    (name) => Option.isNone(given[name]) && Array.contains(families, name === "wide" ? wide : korean)
+    Struct.keys(familyOf),
+    (name) => Option.isNone(fileFor(given, name)) && Array.contains(families, familyOf[name])
   )
 }

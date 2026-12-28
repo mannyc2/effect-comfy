@@ -37,9 +37,10 @@ bun run comfy run workflow.json --no-embed       # images without the workflow i
 bun run comfy upload-image ./cat.png             # upload a local image to ComfyUI's input folder
 bun run comfy get-image ComfyUI_00001_.png --out ./cat-out.png  # download a stored file from ComfyUI
 bun run comfy codegen --out src/nodes.ts         # the server's node classes, as functions to call
-bun run comfy codegen --out src/nodes.ts --from-workflows workflow.json --classes KSampler  # just those
+bun run comfy codegen --out src/few-nodes.ts --from-workflows workflow.json --classes KSampler  # just those
 bun run comfy models --out src/models.d.ts       # the server's model names, for your editor to suggest; git ignores it
 bun run comfy convert workflow.json --out workflow.api.json  # editor format to API format
+bun run comfy queue-prompt --workflow "@workflow.api.json"  # a flag that takes JSON reads a file too, or stdin with @-
 bun run comfy to-ts workflow.json --out src/workflow.ts  # a workflow as code that calls src/nodes.ts
 bun run comfy draw workflow.json                 # a picture of a workflow to share: workflow.workflow.png
 bun run comfy draw job:last --copy               # the last run with its images, on the clipboard
@@ -179,7 +180,8 @@ line of yours above it all. The file of a card does not have the workflow in it,
 `--no-embed`, and then what its nodes show can still be read. With `--only` or `--subgraph` the file has just that part. What
 other programs wrote in the pictures it shows, such as the workflow in a PNG that ComfyUI saved, is left out. The names of a node's values come from
 ComfyUI or `--object-info`, and without either the picture shows the values alone. Chinese, Japanese and
-Korean text takes a typeface of your system, or `--font`.
+Korean text takes a typeface of your system, or `--font`. Other scripts, such as Arabic or Hindi, need `--font` in a PNG: without it they are
+left blank, and `comfy draw` says so.
 
 `COMFY_DRAW_LAYOUT`, `COMFY_DRAW_LOOK`, `COMFY_DRAW_THEME`, `COMFY_DRAW_SIZE`, `COMFY_DRAW_CAPTION`,
 `COMFY_DRAW_BACKDROP`, `COMFY_DRAW_PADDING` and `COMFY_DRAW_FONT` set those flags when you leave them out. The library's

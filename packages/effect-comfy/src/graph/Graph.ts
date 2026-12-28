@@ -185,7 +185,7 @@ export interface Dynamic extends Input<never, true> {
  * How an Autogrow names the inputs it grows: from a list of names, or as a
  * `prefix` numbered from 0 to below `max` (`image0`, `image1`, ...).
  *
- * @since 0.0.4
+ * @since 0.0.5
  * @category models
  */
 export type CopyNames = ReadonlyArray<string> | { readonly prefix: string; readonly max: number }
@@ -1258,7 +1258,7 @@ export class NoNodeId extends Schema.TaggedError<NoNodeId, { readonly brand: uni
  * list, so it cannot be sent: it would give the node that output instead, or,
  * with no such node, stop ComfyUI. `input` is the name it is sent under.
  *
- * @since 0.0.12
+ * @since 0.0.13
  * @category errors
  */
 export class ListReadsAsLink extends Schema.TaggedError<ListReadsAsLink, { readonly brand: unique symbol }>()(

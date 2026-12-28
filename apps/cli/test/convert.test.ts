@@ -66,6 +66,21 @@ layer(layerWith({}), { buildPerTest: true })("comfy convert", (it) => {
     })
   )
 
+  it.effect.each(["convert", "to-ts"])("%s keeps the file it reads, and says so", (command) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const { at, saved } = yield* folder
+      const before = yield* fs.readFileString(at("editor.json"))
+      yield* fs.symlink(at("editor.json"), at("link.json"))
+      for (const out of [at("made/../editor.json"), at("link.json")]) {
+        const { error } = yield* refused([command, at("editor.json"), ...saved, "--out", out], nowhere)
+        assert.instanceOf(error, Unusable)
+        assert.match(error.message, /(editor|link)\.json: This is the file it is made from\. Give --out another name$/)
+        assert.strictEqual(yield* fs.readFileString(at("editor.json")), before)
+      }
+    })
+  )
+
   it.effect("passes the API format through", () =>
     Effect.gen(function* () {
       const { at } = yield* folder

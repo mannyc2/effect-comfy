@@ -41,7 +41,7 @@ export const backendHeader = CallHeaders.backend
  * @since 0.0.3
  * @category constants
  */
-export const tagsHeader = "x-comfy-tags"
+export const tagsHeader = CallHeaders.tags
 
 /**
  * RPC header carrying an optional model/checkpoint affinity key for

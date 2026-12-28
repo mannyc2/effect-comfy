@@ -108,11 +108,12 @@ const opened = Effect.fnUntraced(function* (lab: Bench.Lab<Router, Seen, Bench.F
   )
   yield* letRunsEnd
   const has = (name: string): boolean => root.query(button(name)) !== undefined
-  const pass = Effect.gen(function* () {
-    yield* TestClock.adjust(every)
-    yield* TestAnimationFrames.fire(every)
+  const passOf = Effect.fnUntraced(function* (milliseconds: number) {
+    yield* TestClock.adjust(milliseconds)
+    yield* TestAnimationFrames.fire(milliseconds)
     yield* TestHost.settle
   })
+  const pass = passOf(every)
   const textsOf = (name: string) => Array.map(root.all(Locator.inside(wide, Locator.className(name))), Locator.textOf)
   return {
     log,
@@ -121,9 +122,10 @@ const opened = Effect.fnUntraced(function* (lab: Bench.Lab<Router, Seen, Bench.F
     run: Effect.gen(function* () {
       start = undefined
       yield* play.click(button(has("Run it") ? "Run it" : "Start over"))
-      for (let waited = 0; !hasBegun(); waited += every) {
+      // In short steps, since a part of the start takes real time, which a slow machine needs more of.
+      for (let waited = 0; !hasBegun(); waited += 10) {
         assert.isTrue(waited < 1000, "The run doesn't begin.")
-        yield* pass
+        yield* passOf(10)
       }
     }),
     clickCable: (server: number, isIn: boolean) =>
