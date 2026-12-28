@@ -40,7 +40,13 @@ tiles. How much of a model is kept is read from its file's name and from an opti
 
 A fix that changes the model also takes over the option that kept less of it. There is no fix when a patch would keep
 more nodes from running than those it is about, or leave nodes that read from each other in a circle, as when two of them
-changed places.
+changed places. If one `PrimitiveInt` feeds the input that a fix changes, all that it feeds is changed with it, also after
+the node that failed.
+
+What was tried already is no fix: the same picture, with the same seed, that went wrong in the same way and never worked.
+The reason is only `Unclear` then. A run with another seed doesn't count, since a small picture fails too while something
+else uses the GPU's memory. Held against made-up runs whose reasons are known, going by those as well took back 56 right
+answers and no wrong one.
 
 A black picture comes out black again with the same seed. So `Again` is only a fix for it when another run made the same
 with that seed, and it was not black.
@@ -52,7 +58,7 @@ A fix is not offered when a run was to give all that it would, from the same see
 - Nobody knows how its prompt ended. It has no end yet, someone stopped it, it was `Lost` or `Dropped`, or it was
   `NotQueued` under an id that the program had chosen. If it keeps a run that was `NotQueued` from being sent again, that
   one names it (`open`).
-- It worked, but its record leaves open whether it gave all of that.
+- It worked, but its record leaves open whether it gave all of that, or nobody can say what it was for.
 
 A run that only looked for a prompt and found none sent nothing, so it doesn't count. What has to be the same is all that
 leads to the results, but not the ids of the nodes, nor what the files are called. Texts that another `key` hid may be
@@ -60,8 +66,9 @@ the same, so they are taken for it.
 
 `Again` is less strict, since whoever asked for the same after an earlier run wanted it anyway:
 
-- After a failure by chance, no earlier run counts. After `NotQueued`, only those count of which nobody knows the end. In
-  both cases one counts too that most likely made the same but can't be named for it.
+- After a failure by chance, no earlier run counts. A run that only found its prompt can have come long after that had
+  failed, so for that one every other run does.
+- After `NotQueued`, an earlier run counts when nobody knows how it ended or what it was for.
 - After `Lost`, `Dropped`, or `NotQueued` under an id that the program had chosen (`mayBeThere`), the prompt may have
   run. So `Again` is only offered when another run made the same (`done`).
 
@@ -72,28 +79,28 @@ interrupted on ComfyUI instead, while the run still follows it, its end is known
 ## Several runs of one prompt (`sent.ts`)
 
 ComfyUI calls a queued job a prompt. A program that lost contact can find its prompt again by the id, and another can
-watch it. These runs count as one. A prompt gives what it was queued for, so a run that only found it (`found`) goes by
-the workflow and the outputs of the run that queued it. It may have come late, so how long the nodes took isn't read from
-it unless it heard ComfyUI start the prompt (`began`). ComfyUI tells that only the client that queued it.
+watch it. These runs count as one.
 
-Once a run saw the prompt end after another had last heard of it, nothing is said of the one that lost contact. Neither
-an earlier end nor one at another address counts for that. `Run` sends a prompt again under its id when it was
-interrupted, or when ComfyUI doesn't have it any more. So whatever is found under an id after ComfyUI said that it has
-none is another prompt.
+A prompt gives what it was queued for, and a run that only found it (`found`) may have been told something else: a
+program that tries again can have drawn another seed by then, or ask for only one of the outputs. So its workflow only
+counts as known when all runs that asked for this id were told the same workflow and the same outputs, and each that may
+have queued it was told one. Otherwise nobody can say what the prompt was for. Then no reason is given for what went wrong
+with that run, nothing is offered for it, and all that was ever asked for under this id may be there already.
 
-Which run queued a prompt, and for what, can't always be told. Then the more careful answer counts:
+It would be tempting to work out from the times, the numbers in the queue and the addresses which prompt a run found. An
+earlier version did, and was wrong now and then: an answer can come late, and a host has several ComfyUIs.
+`RunHistory.unseen.test.ts` plays such histories by the thousand, and holds what is offered against what really happened.
 
-- **It was sent twice, for different things, and one got no answer.** A later run can have found either. Its workflow
-  counts as unknown, and its end says nothing of those two.
-- **No run is known to have queued it.** The first that was told what it is for is taken at its word. If several were told
-  different things, none is. The prompt may have been for more, and from before all of them.
-- **A run asked for it by its id, got no answer, and didn't say what it is for.** It can have sent anything. So all that was
-  ever asked for under this id may be on its way, and a run that finds the prompt after that isn't named as `done`, unless
-  the number in the queue tells which one it found.
-- **Nobody knows its workflow**, as when ComfyUI never answered a `comfy run` of a template. Then it holds nothing back.
-- **Nobody can tell which ComfyUI had it, or whether that was restarted.** From 0.48 on each start has an id. Without it,
-  only the address (`url`) and the ComfyUI that a run asked a host for (`backend`) tell two apart. What a run finds at
-  another one may be another prompt, so it counts for what that run was told itself, and the first may still go on.
+A run that found its prompt may have come late, so how long the nodes took isn't read from it unless it heard ComfyUI
+start the prompt (`began`). ComfyUI tells that only the client that queued it.
+
+If a run lost contact, another one can tell how its prompt ended: one that followed the same prompt and heard of the end
+later, or one that asked for the id after the first had given up. `Run` sends a prompt again under its id only when it was
+interrupted, or when ComfyUI doesn't have it any more, so the one before is over by then. But it may have been made if
+ComfyUI was started again in between. From 0.48 on each start has an id (`bootId`). Without it the prompt may still be on
+its way.
+
+If nobody knows the workflow of a run, as when ComfyUI never answered a `comfy run` of a template, it holds nothing back.
 
 ## What a run gives (`results.ts`)
 

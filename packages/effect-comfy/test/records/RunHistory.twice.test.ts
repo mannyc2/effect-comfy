@@ -94,7 +94,7 @@ layer(Layer.empty)("a change that would help", (it) => {
     Effect.sync(() => {
       const promptId = "0a0b0c0d-0000-4000-8000-000000000001"
       // One run queued it. Another found it, and was stopped at 16 seconds.
-      const watched = run(15, { seed: 2 }, { ...stopped, promptId })
+      const watched = run(15, { seed: 2 }, { ...stopped, promptId, found: true })
       const until = (ended: number, of = promptId) => run(5, { seed: 2 }, { ...interrupted, promptId: of, ended })
       assert.deepStrictEqual(offered(watched, until(12_000)), [[toUsualSize, undefined]])
       // It was queued again since, or it was another prompt.

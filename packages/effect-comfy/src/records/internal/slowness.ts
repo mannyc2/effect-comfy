@@ -14,6 +14,7 @@ import { canResize, isAbout, mostPerStep, sizing } from "./costs.ts"
 import { type Facts, hasResult, isGood, type Node, type Runs, upstream } from "./facts.ts"
 import { stuffOf } from "./inputs.ts"
 import { isSameMachine, type Other, othersOf, twinOf } from "./pairing.ts"
+import { isLate } from "./sent.ts"
 import type { NodeTime, Timing } from "./timing.ts"
 import { isNumber } from "./values.ts"
 
@@ -274,7 +275,7 @@ const usedOthers = ({ byId }: Runs, own: Timed, parts: ReadonlyArray<Part>): Run
     // One without a model leaves those of others where they are.
     const isIdle = other.run.workflow !== undefined && modelsOf(other.run).length === 0
     // One that found its prompt finished says nothing of when that ran.
-    const hasRun = other.run.running !== undefined && !(other.isLate && other.run.queued === undefined)
+    const hasRun = other.run.running !== undefined && !(isLate(other) && other.run.queued === undefined)
     return isBefore(other.run.id, run.id) && other.machine === machine && hasRun && !isIdle
   })
   return Option.getOrUndefined(

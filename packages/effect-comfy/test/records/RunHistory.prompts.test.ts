@@ -22,7 +22,6 @@ import { fixTold, troubleOf } from "./telling.ts"
 import {
   begun,
   broken,
-  dropped,
   interrupted,
   lacking,
   lost,
@@ -84,9 +83,6 @@ const behindHost = (backend: string): More => ({ server: { ...server, bootId: un
 /** It left it to the host which of them to ask, so it doesn't know what that one is. */
 const byHost: More = { server: { url: server.url, answered: true } }
 
-/** One of them, when the host says of it when it was started. */
-const pinned: More = { server: { ...server, backend: "gpu-1" } }
-
 /** The same ComfyUI by another address. */
 const around: More = { server: { ...server, url: "http://10.0.0.9:8188" } }
 
@@ -105,6 +101,9 @@ const followed = (second: number, more: More) => [
 const isSlow = (own: RunRecord.RunRecord, ...others: ReadonlyArray<RunRecord.RunRecord>) =>
   Option.isSome(RunHistory.slow(RunHistory.make([...others, own]), own.id))
 
+const isNew = [["again", undefined]]
+const isDone = [["again", id(30)]]
+
 /** What is offered to one that was to make this, and that ComfyUI didn't let in. */
 const offersFor = (wanted: Workflow, ...runs: ReadonlyArray<RunRecord.RunRecord>) => offers(notLetIn(wanted), ...runs)
 
@@ -112,14 +111,14 @@ const offersFor = (wanted: Workflow, ...runs: ReadonlyArray<RunRecord.RunRecord>
 const offersForEach = (...runs: ReadonlyArray<RunRecord.RunRecord>) =>
   Array.map([picture(), other], (wanted) => offersFor(wanted, ...runs))
 
+/** It saw that the prompt was interrupted. */
+const sawEnd = (second: number, more: More = {}) => run(second, picture(), { ...interrupted, promptId, ...more })
+
 /** The runs that something went wrong with, those for the same reason together. */
 const troubled = (...runs: ReadonlyArray<RunRecord.RunRecord>) =>
   Array.map(RunHistory.troubles(RunHistory.make(runs)), (same) =>
     Array.map(same, ({ run: its, what: { _tag } }) => [its, _tag])
   )
-
-/** An earlier run of the prompt, which saw it end after this many milliseconds. */
-const until = (ended: number) => run(5, picture(), { ...interrupted, promptId, ended })
 
 layer(Layer.empty)("a run that found its prompt", (it) => {
   it.effect("made what the one that queued it was to make", () =>
@@ -146,28 +145,29 @@ layer(Layer.empty)("a run that found its prompt", (it) => {
     })
   )
 
-  it.effect("made that whatever it was told, since a program that tries again can ask for something else", () =>
+  it.effect("is for nothing that is known when it was told something else than the one that queued it", () =>
     Effect.sync(() => {
       for (const come of [found, inQueue]) {
-        // Another seed.
-        const drawn = [sender(25), come(30, { workflow: other })]
-        assert.deepStrictEqual(offersForEach(...drawn), [[["again", id(30)]], [["again", undefined]]])
-        // More outputs, or fewer.
+        // A program that tries again can have drawn another seed by then. Either picture may be there already.
+        assert.deepStrictEqual(offersForEach(sender(25), come(30, { workflow: other })), [[], []])
+        // It can also ask for only one of the outputs, or for more of them.
         const fewer = [sender(25, both), come(30, { workflow: both, outputs: ["9"] })]
-        assert.deepStrictEqual(offersFor(both, ...fewer), [["again", id(30)]])
         const more = [sender(25, both, { outputs: ["9"] }), come(30, { workflow: both })]
-        assert.deepStrictEqual(
-          [offersFor(both, ...more), offersFor(picture(), ...more)],
-          [[["again", undefined]], [["again", id(30)]]]
-        )
+        for (const runs of [fewer, more]) {
+          assert.deepStrictEqual([offersFor(both, ...runs), offersFor(picture(), ...runs)], [[], []])
+        }
+        // What went wrong isn't put down to its own settings, and neither its own try nor the first is offered.
+        const own = come(30, { ...outOfMemory("3"), workflow: wide })
+        const { fixes, why } = troubleOf(own, [run(5, small), sender(25)])
+        assert.deepStrictEqual([why, fixes], [{ _tag: "Unknown" }, []])
       }
-      // It is on its way as long as nobody saw it end.
-      const going = [sender(25, both), inQueue(30, { ...lost, workflow: both, outputs: ["9"] })]
-      assert.deepStrictEqual(offersFor(both, ...going), [])
+      // The first can hear late that ComfyUI has it, when another has found it already.
+      const late = sender(10, picture(), { queued: 8_000 })
+      assert.deepStrictEqual(offersForEach(late, found(12, { workflow: other })), [[], []])
     })
   )
 
-  it.effect("goes by what the first was told that was told what it is, when no record says it of the one before", () =>
+  it.effect("goes by what others were told when nobody told it, and all of them were told the same", () =>
     Effect.sync(() => {
       const [went, untold] = [outOfMemory("3"), { workflow: undefined }]
       const [own, before] = [found(30, { ...went, workflow: wide }), run(5, small)]
@@ -176,13 +176,13 @@ layer(Layer.empty)("a run that found its prompt", (it) => {
         assert.deepStrictEqual(offersFor(picture(), come(25), found(30, { workflow: picture() })), [["again", id(25)]])
         assert.deepStrictEqual(offers(own, before, come(25, { ...went, ...untold })), smaller)
       }
-      // The program that queued it can have kept to itself what it was.
-      const first = sender(25, picture(), { ...went, ...untold })
-      assert.deepStrictEqual([offers(own, before, first), offers(first, before, own)], [smaller, smaller])
-      assert.deepStrictEqual(offers(own, before, redrawn(25)), smaller)
-      // One that was told something else after that changes nothing, but that may be what it was for.
+      // One that was told something else may be right as well.
       const each = [found(25), found(28, { workflow: picture() }), found(30, { workflow: other })]
-      assert.deepStrictEqual(offersForEach(...each), [[["again", id(25)]], []])
+      assert.deepStrictEqual(offersForEach(...each), [[], []])
+      // So may one that can have queued it, and wasn't told what it was.
+      for (const first of [sender(25, picture(), { ...went, ...untold }), redrawn(25)]) {
+        assert.deepStrictEqual(offers(own, before, first), [])
+      }
     })
   )
 
@@ -243,46 +243,25 @@ layer(Layer.empty)("a run that found its prompt", (it) => {
     })
   )
 
-  it.effect(
-    "can have made any of what was asked for under its id when none of the others can have queued the prompt",
-    () =>
-      Effect.sync(() => {
-        // The one that finished was sent by someone else. Whose picture it is, nobody can say.
-        const others = [sender(10, picture(), interrupted), sender(30, other, interrupted)]
-        const third = seeded(picture(), 4)
-        for (const at of [25, 40]) {
-          assert.deepStrictEqual(offersForEach(...others, found(at)), [[], []])
-          assert.deepStrictEqual(offersFor(third, ...others, found(at)), [["again", undefined]])
-        }
-        // Whoever asks for the same after it was made wants it anyway.
-        assert.deepStrictEqual(offersForEach(...others, found(5)), [[["again", undefined]], [["again", undefined]]])
-        // What it was told itself counts, and the others still can't be ruled out.
-        assert.deepStrictEqual(offersForEach(...others, found(40, { workflow: other })), [[], [["again", id(40)]]])
-        assert.deepStrictEqual(offersForEach(...others, found(40, { ...failed("3"), workflow: other })), [
-          [["again", undefined]],
-          [["again", undefined]]
-        ])
-        // So does what another was told that had found it before.
-        const [over, watching] = [sender(10, picture(), interrupted), inQueue(15, { ...stopped, workflow: other })]
-        assert.deepStrictEqual(offersForEach(over, watching, found(40)), [[], [["again", id(40)]]])
-      })
+  it.effect("can have made any of what was asked for under its id", () =>
+    Effect.sync(() => {
+      // Someone else may have sent the one that finished. Whose picture it is, nobody can say.
+      const others = [sender(10, picture(), interrupted), sender(30, other, interrupted)]
+      for (const at of [5, 25, 40]) {
+        assert.deepStrictEqual(offersForEach(...others, found(at)), [[], []])
+        assert.deepStrictEqual(offersFor(seeded(picture(), 4), ...others, found(at)), [["again", undefined]])
+      }
+    })
   )
 
-  it.effect(
-    "can have made what was asked for before when a call that nobody knows may have been for something else",
-    () =>
-      Effect.sync(() => {
-        const first = sender(5, picture(), interrupted)
-        const isNew = [["again", undefined]]
-        assert.deepStrictEqual(offersForEach(first, redrawn(8), found(15)), [isNew, isNew])
-        assert.deepStrictEqual(offersForEach(first, redrawn(8), found(30)), [[], isNew])
-        // What the first gave was black, and ComfyUI was started again. It isn't known that another gave the same.
-        const history = RunHistory.make([sender(5, picture(), worked), redrawn(8, restarted), found(15, restarted)], {
-          isBlack: (each) => each.id === id(5)
-        })
-        const { fixes, why } = Option.getOrThrow(RunHistory.trouble(history, id(5)))
-        assert.deepStrictEqual([why, fixes], [{ _tag: "Unknown" }, []])
+  it.effect("isn't held to be black for what may have been another prompt", () =>
+    Effect.sync(() => {
+      const history = RunHistory.make([sender(5, picture(), worked), redrawn(8, restarted), found(15, restarted)], {
+        isBlack: (each) => each.id === id(5)
       })
+      const { fixes, why } = Option.getOrThrow(RunHistory.trouble(history, id(5)))
+      assert.deepStrictEqual([why, fixes], [{ _tag: "Unknown" }, []])
+    })
   )
 
   it.effect("says nothing of what it made when the one that queued it wasn't told, but may have made the same", () =>
@@ -308,244 +287,51 @@ layer(Layer.empty)("a run that found its prompt", (it) => {
 })
 
 layer(Layer.empty)("a prompt that was sent again under its id", (it) => {
-  const isNew = [["again", undefined]]
-  const isDone = [["again", id(30)]]
-
-  it.effect("is the one that has the number in the queue", () =>
+  it.effect("isn't told from the one before by its number, its time or its address", () =>
     Effect.sync(() => {
-      const runs = [sender(5, picture(), { queueNumber: 4 }), sender(10, other, { queueNumber: 6 })]
-      assert.deepStrictEqual(offersForEach(...runs, inQueue(30, { queueNumber: 6 })), [isNew, isDone])
-      // Another number can only be that of one that got no answer.
-      const since = unanswered(15)
-      assert.deepStrictEqual(offersForEach(...runs, since, inQueue(30, { queueNumber: 6 })), [isNew, isDone])
-      const seventh = inQueue(30, { queueNumber: 7, workflow: other })
-      assert.deepStrictEqual(offersForEach(...runs, since, seventh), [isDone, isNew])
-      // Someone else found it with that number before the program sent another.
-      const known = [unanswered(10), inQueue(12, { ...stopped, queueNumber: 7 }), unanswered(15, other)]
-      assert.deepStrictEqual(offersForEach(...known, seventh), [isDone, isNew])
-      // Whoever finds it later finds the same.
-      const later = [inQueue(28, { ...stopped, queueNumber: 7 }), found(30)]
-      assert.deepStrictEqual(offersForEach(...runs, since, ...later), [isDone, isNew])
-      // The program gave both the same number, and the first is over.
-      const again = [sender(5, picture(), { queueNumber: 4, ...interrupted }), unanswered(15, other)]
-      assert.deepStrictEqual(offersForEach(...again, inQueue(30, { queueNumber: 4 })), [isNew, isDone])
-    })
-  )
-
-  it.effect("can be another one with the same number, unless ComfyUI says that it wasn't started again", () =>
-    Effect.sync(() => {
-      const runs = [sender(10), unanswered(15, other)]
-      assert.deepStrictEqual(offersForEach(...runs, inQueue(30)), [isDone, isNew])
-      assert.deepStrictEqual(offersForEach(...runs, inQueue(30, older)), [[], []])
-      // Whoever found the first in the queue got to know both, though the call that sent it got no answer.
-      const [first, seen] = [unanswered(10, picture(), older), inQueue(12, stopped)]
-      assert.deepStrictEqual(offersForEach(first, seen, unanswered(15, other), inQueue(30)), [isDone, isNew])
-      const fifth = inQueue(30, { queueNumber: 5 })
-      assert.deepStrictEqual(offersForEach(first, seen, unanswered(15, other), fifth), [[], isDone])
-    })
-  )
-
-  it.effect("leaves the one there that was sent to another address", () =>
-    Effect.sync(() => {
-      const [first, second] = [sender(10), sender(15, other, { ...elsewhere, queueNumber: 6 })]
-      // It is at the address where the first was sent to, or nobody knows whether that is the same ComfyUI.
-      assert.deepStrictEqual(offersForEach(first, second, inQueue(30)), [isDone, []])
-      assert.deepStrictEqual(offersForEach(first, second, found(30, older)), [[], []])
-      assert.deepStrictEqual(offersForEach(first, second, inQueue(30, { ...elsewhere, queueNumber: 6 })), [[], isDone])
-      // Two ComfyUIs whose address nobody told are still two when each told its start.
-      const [here, there] = [nameless("boot-1"), nameless("boot-2")]
-      const each = [sender(10, picture(), { ...lost, ...here }), sender(15, other, { ...failed("3"), ...there })]
-      assert.deepStrictEqual(offersForEach(...each, found(30, here)), [isDone, isNew])
-      // It isn't there any more when ComfyUI took the second under the same id, by whichever address.
-      const again = sender(15, other, { ...older, queueNumber: 6 })
-      assert.deepStrictEqual(offersForEach(first, again, found(30, older)), [[], isDone])
-      assert.deepStrictEqual(offersForEach(first, sender(15, other, around), found(30)), [isNew, isDone])
-      const hosted = [
-        sender(10, picture(), { ...lost, ...behindHost("gpu-1") }),
-        sender(15, other, { ...lost, ...behindHost("gpu-2") })
-      ]
-      assert.deepStrictEqual(offersForEach(...hosted, found(30, behindHost("gpu-1"))), [[], []])
-    })
-  )
-
-  it.effect("isn't the one that was sent to another address, where another ComfyUI can have got its own", () =>
-    Effect.sync(() => {
-      const before = seeded(picture())
-      for (const [here, there, isNamed] of [
-        [{}, startedElsewhere, true],
-        [older, elsewhere, false]
-      ] as const) {
-        const first = sender(10, picture(), here)
-        // What the second was told counts. It isn't named as the one that made it when it may be of the same ComfyUI.
-        for (const come of [found, inQueue]) {
-          const drawn = come(30, { ...worked, ...there, workflow: other })
-          assert.deepStrictEqual(offersForEach(first, drawn), [[], isNamed ? isDone : []])
-        }
-        const tooLarge = found(30, { ...outOfMemory("3"), ...there, workflow: wide })
-        assert.deepStrictEqual(offers(tooLarge, run(5, small, there), sender(10, other, here)), smaller)
-        // The first can still be on its way when the second failed by chance.
-        const look = found(30, { ...failed("3"), ...there, workflow: picture() })
-        assert.deepStrictEqual(offers(look, run(5, before, there)), isNew)
-        assert.deepStrictEqual(offers(look, run(5, before, there), first), [])
-        // So can what was asked for before the first, since nobody knows when the second was sent.
-        const earlier = run(8, picture(), { ...begun, ...there })
-        const over = found(15, { ...failed("3"), ...here })
-        assert.deepStrictEqual(offers(look, run(5, before, there), first, over), isNew)
-        assert.deepStrictEqual(offers(look, run(5, before, there), earlier, first, over), [])
-      }
-      // It is either of them when one was sent there too, whichever came first.
-      for (const same of [
-        [sender(10, picture(), elsewhere), sender(15, picture(), older)],
-        [unanswered(10, picture(), older), sender(15, picture(), elsewhere)]
-      ]) {
-        assert.deepStrictEqual(offersForEach(...same, found(30, older)), [isDone, isNew])
-      }
-      // By whichever address, it is the same ComfyUI when it tells the same start. It then has the first one, whatever
-      // the second was told.
-      const second = found(30, { ...around, workflow: other })
-      assert.deepStrictEqual(offersForEach(sender(10, picture(), pinned), second), [isDone, isNew])
-      const byBoth = [sender(10, picture(), around), inQueue(12, { ...lost, ...pinned })]
-      const third = found(30, { ...elsewhere, workflow: other })
-      assert.deepStrictEqual(offersForEach(...byBoth, third), [isDone, isNew])
-    })
-  )
-
-  it.effect("is the one that a run sent to a certain ComfyUI of a host, when the host finds it by the id", () =>
-    Effect.sync(() => {
-      const [one, two] = [behindHost("gpu-1"), behindHost("gpu-2")]
-      for (const [there, asked] of [
-        [one, byHost],
-        [byHost, one]
-      ] as const) {
-        const first = sender(10, picture(), there)
-        for (const more of [{}, { workflow: picture() }]) {
-          assert.deepStrictEqual(offersForEach(first, found(30, { ...asked, ...more })), [isDone, isNew])
-          // Another ComfyUI there can have had one under this id too. So the first may still go on when that one failed.
-          const went = found(30, { ...failed("3"), ...asked, ...more })
-          assert.deepStrictEqual(offersForEach(first, went), [[], isNew])
-        }
-        // It can be another one when that run was told something else.
-        assert.deepStrictEqual(offersForEach(first, found(30, { ...asked, workflow: other })), [[], []])
-        // Whoever only looked at it sent none that could still go on.
-        const [failing, watching] = [
-          sender(10, picture(), { ...failed("3"), ...there }),
-          inQueue(12, { ...lost, ...asked })
-        ]
-        assert.deepStrictEqual(offersFor(picture(), watching, { ...failing, ended: 9_000 }), isNew)
-      }
-      // Once someone found it at one of them, what another has is another one.
-      const [first, last] = [sender(10, picture(), byHost), found(30, two)]
-      assert.deepStrictEqual(offersFor(picture(), first, last), isDone)
-      assert.deepStrictEqual(offersFor(picture(), first, inQueue(12, { ...lost, ...one }), last), [])
-      // A prompt is still there when another was sent to a certain ComfyUI since, so the host can find either.
-      const over = [sender(10, picture(), { ...failed("3"), ...byHost }), sender(15, other, two)]
-      assert.deepStrictEqual(offersForEach(...over, found(30, { ...failed("3"), ...byHost })), [isNew, []])
-    })
-  )
-
-  it.effect("goes by what the first was told, of those that can have sent it or found it", () =>
-    Effect.sync(() => {
-      const [call, last] = [unanswered(15, other), inQueue(30, { workflow: picture() })]
-      assert.deepStrictEqual(offersForEach(call, last), [isNew, isDone])
-      // Someone who wasn't told had seen it in the queue before the call.
-      const seen = inQueue(10, lost)
-      for (const more of [{}, { workflow: other }]) {
-        assert.deepStrictEqual(offersForEach(seen, call, inQueue(30, more)), [isNew, isDone])
-      }
-      // One that wasn't told either says nothing.
-      assert.deepStrictEqual(offersForEach(seen, redrawn(14), call, inQueue(30)), [isNew, isDone])
-      // Nobody can say who of them is right when they were told different things.
-      assert.deepStrictEqual(offersForEach(seen, call, last), [[], []])
-      assert.deepStrictEqual(offersForEach(seen, call, unanswered(18), inQueue(30)), [[], []])
-      const hosted = [inQueue(10, { ...lost, ...pinned }), unanswered(15, other, byHost)]
-      assert.deepStrictEqual(offersForEach(...hosted, inQueue(30, { ...pinned, workflow: picture() })), [[], []])
-      // One that queued its own since says nothing of it, since that is at another ComfyUI of the host.
-      const queued = [inQueue(10, { ...lost, ...pinned }), sender(15, picture(), byHost)]
-      assert.deepStrictEqual(offersForEach(...queued, inQueue(30, pinned)), [[], isNew])
-      // A call says nothing of it when it wasn't told either, or went to another address.
-      assert.deepStrictEqual(offersForEach(seen, redrawn(15), last), [isDone, isNew])
-      assert.deepStrictEqual(offersForEach(seen, unanswered(15, other, elsewhere), last), [isDone, []])
-      // Nor when someone found what it had sent, with another number.
-      const late = [
-        unanswered(10, other, { ended: 60_000 }),
-        inQueue(12, lost),
-        inQueue(15, { ...lost, queueNumber: 5 })
-      ]
-      const fifth = inQueue(30, { queueNumber: 5, workflow: picture() })
-      assert.deepStrictEqual(offersForEach(...late, fifth), [isDone, []])
-    })
-  )
-
-  it.effect("isn't one that ComfyUI didn't have any more by then", () =>
-    Effect.sync(() => {
-      const last = inQueue(30, { workflow: picture() })
-      const call = unanswered(15, other, { ended: 1000 })
-      // The program gives each the same number, so that doesn't tell them apart.
-      const missed = sender(5, picture(), { ...dropped, ended: 1000 })
-      const forgotten = [sender(5, picture(), { ended: 1000 }), looked(10, { ended: 3000 })]
-      for (const gone of [[missed], forgotten, [...forgotten, inQueue(12, { ...lost, ended: 500 })]]) {
-        assert.deepStrictEqual(offersForEach(...gone, call, inQueue(30)), [isNew, isDone])
-        // Nobody knows who sent the last one. All that was asked for under this id can be on its way.
-        assert.deepStrictEqual(offersForEach(...gone, inQueue(30)), [[], isNew])
-      }
-      // Nor did a call send it that had given up before someone looked.
-      const look = looked(18, { ended: 1000 })
-      assert.deepStrictEqual(offersForEach(call, look, last), [isDone, []])
-      for (const waited of [3500, 9000]) {
-        assert.deepStrictEqual(offersForEach({ ...call, ended: waited }, look, last), [isNew, isDone])
-      }
-      // One that still waits can have sent it after another with this id was gone.
-      const seen = inQueue(16, { ...lost, ended: 500 })
-      assert.deepStrictEqual(offersForEach({ ...call, ended: 9000 }, seen, look, inQueue(30)), [isNew, isDone])
-      // What came while a run was looking, or is at another address, can still be there.
-      const sent = sender(10, picture(), { queued: 500 })
-      assert.deepStrictEqual(offersForEach(looked(9, { ended: 1600 }), sent, inQueue(30)), [isDone, isNew])
-      assert.deepStrictEqual(offersForEach(sent, looked(18, startedElsewhere), inQueue(30)), [isDone, isNew])
-      const there = [sender(3, other, elsewhere), missed]
-      assert.deepStrictEqual(offersForEach(...there, inQueue(30, elsewhere)), [[], isDone])
-    })
-  )
-
-  it.effect("was found when a run got to it, and not when that run began", () =>
-    Effect.sync(() => {
-      // It waited for ComfyUI, and another program sent the prompt meanwhile.
-      const waited = found(8, { workflow: other, ended: 22_000 })
-      assert.deepStrictEqual(offersForEach(sender(10), waited), [[["again", id(8)]], isNew])
-      // The call that sent it was still waiting for an answer.
-      for (const more of [{}, stopped, begun]) {
-        const waiting = unanswered(10, picture(), { ended: 30_000, ...more })
-        assert.deepStrictEqual(offersForEach(waiting, inQueue(30, { workflow: other })), [isDone, isNew])
+      const [first, second] = [sender(5, picture(), { queueNumber: 4 }), sender(10, other, { queueNumber: 6 })]
+      for (const more of [{ queueNumber: 6 }, { queueNumber: 4 }, older, elsewhere, startedElsewhere, around]) {
+        assert.deepStrictEqual(offersForEach(first, second, inQueue(30, more)), [[], []])
+        assert.deepStrictEqual(offersForEach(first, unanswered(15, other), inQueue(30, more)), [[], []])
       }
     })
   )
 
-  it.effect("isn't known when it can be one of two, so neither is offered", () =>
+  it.effect("is the same picture when both were for that", () =>
     Effect.sync(() => {
-      const [first, second] = [sender(10), unanswered(15, other)]
-      for (const more of [{}, { workflow: other }]) {
-        assert.deepStrictEqual(offersForEach(first, second, found(30, more)), [[], []])
+      for (const second of [sender(15), unanswered(15)]) {
+        assert.deepStrictEqual(offersForEach(sender(10), second, found(30)), [isDone, isNew])
       }
-      assert.deepStrictEqual(offersForEach(unanswered(10), second, inQueue(30)), [[], []])
-      // That it ended says nothing of the two.
-      assert.deepStrictEqual(offersForEach(sender(5), unanswered(8, other), found(15)), [[], []])
-      const fewer = [sender(10, both), unanswered(15, both, { outputs: ["9"] }), found(30)]
-      assert.deepStrictEqual(offersFor(both, ...fewer), [])
-      // It is, when both are the same, or when the second had given up before the first was queued.
-      assert.deepStrictEqual(offersForEach(first, unanswered(15), found(30)), [isDone, isNew])
       const turned = [sender(10, both, { outputs: ["9", "12"] }), unanswered(15, both, { outputs: ["12", "9"] })]
       assert.deepStrictEqual(offersFor(both, ...turned, found(30)), isDone)
-      assert.deepStrictEqual(offersForEach(unanswered(8, other, { ended: 1_000 }), first, found(30)), [isDone, isNew])
-      for (const more of [{ ended: 9_000 }, begun]) {
-        assert.deepStrictEqual(offersForEach(unanswered(8, other, more), first, found(30)), [[], []])
+      // What ComfyUI left out of the first, it can have taken when it was sent again.
+      const [unconnected, lacked] = [
+        picture({ "12": node("PreviewImage", {}) }),
+        lacking("12", "PreviewImage", "images")
+      ]
+      const again = [sender(10, unconnected, { ...lacked, ...interrupted }), found(30)]
+      assert.deepStrictEqual(offers(notLetIn(unconnected, { outputs: ["12"] }), ...again), [])
+    })
+  )
+
+  it.effect("isn't known to be at one ComfyUI of a host when a run left it to the host which to ask", () =>
+    Effect.sync(() => {
+      const [one, two] = [behindHost("gpu-1"), behindHost("gpu-2")]
+      const went = (more: More) => found(30, { ...failed("3"), ...more, workflow: picture() })
+      // Each of them can have one with this id. So the first may still go on when that one failed.
+      for (const [there, asked] of [
+        [one, byHost],
+        [byHost, one],
+        [one, two]
+      ] as const) {
+        assert.deepStrictEqual(offersFor(picture(), sender(10, picture(), there), went(asked)), [])
       }
-      // So it is when the first was seen to end in another way, or its ComfyUI was restarted since.
-      assert.deepStrictEqual(offersForEach(sender(10, picture(), interrupted), second, found(30)), [isNew, isDone])
-      assert.deepStrictEqual(offersForEach(first, unanswered(15, other, restarted), found(30, restarted)), [[], isDone])
-      // Or ComfyUI said that it queued the second, so it didn't have the first any more, or that it refused the first.
-      const killed = [sender(10, picture(), begun), sender(15, other, { ...begun, queueNumber: 6 })]
-      assert.deepStrictEqual(offersForEach(...killed, found(30)), [isNew, isDone])
-      const refusal = { ...refused({ code: "invalid_prompt" }), queued: undefined, running: undefined }
-      assert.deepStrictEqual(offersForEach(sender(10, picture(), refusal), second, found(30)), [isNew, isDone])
+      // The host finds a prompt by its id, so two that asked it the same way found the same one.
+      assert.deepStrictEqual(offersFor(picture(), sender(10, picture(), byHost), went(byHost)), isNew)
+      // What one of them left out, the other can have made.
+      const first = sender(5, both, { ...worked, ...byHost, outputs: ["9"], ...timed({ "3": 1, "9": 1 }) })
+      const others = [looked(20, { ...one, workflow: both }), found(40, { ...two, workflow: both })]
+      assert.deepStrictEqual(offersFor(both, first, ...others), [])
     })
   )
 
@@ -556,46 +342,15 @@ layer(Layer.empty)("a prompt that was sent again under its id", (it) => {
     })
   )
 
-  it.effect("was for nothing that was asked for before when all that can have sent it are for the same", () =>
-    Effect.sync(() => {
-      const [before, first, second] = [sender(5, other, interrupted), sender(10), unanswered(15)]
-      assert.deepStrictEqual(offersForEach(before, first, second, found(30)), [isDone, isNew])
-      // A call that nobody knows can have been for that again, and so can one that found it, whatever it was told.
-      assert.deepStrictEqual(offersForEach(before, first, second, redrawn(18), found(30)), [[], []])
-      const told = inQueue(10, { ...lost, workflow: picture() })
-      assert.deepStrictEqual(offersForEach(before, told, second, found(30)), [isDone, []])
-    })
-  )
-
-  it.effect("isn't the one that was seen to end when it ended in another way", () =>
-    Effect.sync(() => {
-      const runs = [unanswered(10, picture(), { ended: 60_000 }), found(15)]
-      const last = found(30, { ...failed("3"), workflow: other })
-      assert.deepStrictEqual(offersForEach(...runs, last), [[["again", id(15)]], isNew])
-    })
-  )
-
-  it.effect("is still the first when the call without an answer wasn't told what it is, as one that watches", () =>
+  it.effect("isn't named as the one that made it when a call may have sent something else", () =>
     Effect.sync(() => {
       const runs = [sender(10, both, { outputs: ["9"] }), unanswered(15, both, { workflow: undefined }), found(30)]
       assert.deepStrictEqual(troubled(...runs), [])
-      // It isn't named as the one that made it, though: that call may have sent something else, or for more outputs.
       assert.deepStrictEqual([offersFor(picture(), ...runs), offersFor(both, ...runs)], [[], []])
-      // It most likely did, so the same isn't offered as new to one from after it either.
-      const [before, during] = [run(2, seeded(picture())), [sender(5), redrawn(8), found(15)]]
+      // It says which run that may be.
+      const during = [sender(5), redrawn(8), found(15)]
       const { fixes, what } = troubleOf(notLetIn(), during)
-      assert.deepStrictEqual(
-        [RunHistory.What.guards.NotQueued(what) ? what.open : undefined, fixes, offersFor(other, ...during)],
-        [id(15), [], isNew]
-      )
-      assert.deepStrictEqual(offers(run(20, picture(), failed("3")), before, ...during), [])
-      // One that found it before that call is, however often others look at it later.
-      const seen = [sender(5), inQueue(10), redrawn(15), found(28), found(30)]
-      assert.deepStrictEqual(offersForEach(...seen), [[["again", id(10)]], isNew])
-      // The first knows what it was for itself.
-      const first = sender(10, both, { ...worked, outputs: ["9"], ended: 15_000 })
-      const watching = inQueue(12, { ...lost, queueNumber: undefined })
-      assert.deepStrictEqual(offersFor(both, first, redrawn(11), watching), isNew)
+      assert.deepStrictEqual([RunHistory.What.guards.NotQueued(what) ? what.open : undefined, fixes], [id(15), []])
     })
   )
 
@@ -615,27 +370,6 @@ layer(Layer.empty)("a prompt that was sent again under its id", (it) => {
     })
   )
 
-  it.effect("is for what the one that found it was told, unless one before it was told something else", () =>
-    Effect.sync(() => {
-      const own = found(30, { ...outOfMemory("3"), ...older, workflow: wide })
-      const untold: More = { workflow: undefined }
-      const first = sender(10, wide, { ...older, ...untold })
-      for (const of of [wide, small]) {
-        // ComfyUI doesn't say whether it was started again, and so whether it still had the first.
-        const since = [sender(10, of, older), redrawn(15, older)]
-        // It had either of these, and nobody knows what one of them was for.
-        const either = [first, unanswered(15, of, older)]
-        for (const runs of [since, either]) {
-          assert.deepStrictEqual(offers(own, run(5, small), ...runs), of === wide ? smaller : [])
-          assert.deepStrictEqual(offers({ ...own, ...untold }, run(5, small), ...runs), [])
-        }
-      }
-      // Of neither is known what it was for.
-      const second = sender(15, wide, { ...elsewhere, ...untold, queueNumber: 6 })
-      assert.deepStrictEqual(offers(own, run(5, small), first, second), smaller)
-    })
-  )
-
   it.effect("may be going on, though the one before it is over", () =>
     Effect.sync(() => {
       const first = sender(5, both, { ...interrupted, outputs: ["9"] })
@@ -647,16 +381,20 @@ layer(Layer.empty)("a prompt that was sent again under its id", (it) => {
     })
   )
 
-  it.effect("is settled by an end from after it had last heard of it, or had given up", () =>
+  it.effect("is settled by the end of one that was asked for since it had last heard of it, or had given up", () =>
     Effect.sync(() => {
-      const early = sender(10, picture(), { queued: undefined, running: undefined, lastEvent: undefined })
+      const early = sender(10, picture(), { queued: undefined, running: undefined, lastEvent: undefined, ended: 4_000 })
       // It gave up at 14 seconds, and can have sent the prompt again until then.
       assert.deepStrictEqual(
-        Array.map([8_000, 9_000, 10_000], (ended) => offers(notLetIn(), { ...early, ended: 4_000 }, until(ended))),
+        Array.map([12, 14, 15], (second) => offers(notLetIn(), early, sawEnd(second))),
         [[], [], isNew]
       )
+      // One from before can hear late how its own ended.
+      assert.deepStrictEqual(offers(notLetIn(), sawEnd(5, { ended: 10_000 }), early), [])
+      // So can one that had found a prompt while that call was still open.
+      assert.deepStrictEqual(offers(notLetIn(), early, inQueue(12, { ...interrupted, ended: 10_000 })), [])
       // Of one that broke off without a word nobody knows until when.
-      assert.deepStrictEqual(offers(notLetIn(), { ...early, ...begun }, until(10_000)), [])
+      assert.deepStrictEqual(offers(notLetIn(), { ...early, ...begun }, sawEnd(15)), [])
     })
   )
 
@@ -667,10 +405,10 @@ layer(Layer.empty)("a prompt that was sent again under its id", (it) => {
           offersFor(picture(), ...runs, sender(25, picture(), { ...interrupted, ...more }))
         )
       assert.deepStrictEqual(after(sender(10)), [isNew, [], []])
-      // Of a call that got no answer it is known when others got one before and after it, at the same address.
+      // Neither is it known of a call that got no answer, also when others got one before and after it.
       const [here, there] = [unanswered(15, picture(), older), unanswered(15, picture(), elsewhere)]
       assert.deepStrictEqual(after(here), [[], [], []])
-      assert.deepStrictEqual(after(sender(10), here), [isNew, [], []])
+      assert.deepStrictEqual(after(sender(10), here), [[], [], []])
       assert.deepStrictEqual(after(sender(10), there), [[], [], []])
       // Without an address, those can have been of another ComfyUI.
       const nobody = unanswered(15, picture(), nameless())
@@ -749,15 +487,11 @@ layer(Layer.empty)("several runs of one prompt", (it) => {
       }
       assert.deepStrictEqual(troubled(sender(10), found(30, startedElsewhere)), isLost)
       assert.deepStrictEqual(troubled(sender(10, picture(), older), found(30, elsewhere)), isLost)
-      // A host finds the prompt by its id, whichever of its ComfyUIs has it. It can be another one when that run was told
-      // something else.
-      const hosted = sender(10, picture(), behindHost("gpu-1"))
-      for (const first of [hosted, inQueue(10, { ...lost, ...behindHost("gpu-1") })]) {
-        assert.deepStrictEqual(troubled(first, found(30, byHost)), [])
-        assert.deepStrictEqual(troubled(first, found(30, { ...byHost, workflow: picture() })), [])
+      // One that left it to a host which of its ComfyUIs to ask doesn't know where it was.
+      for (const more of [byHost, behindHost("gpu-2")]) {
+        assert.deepStrictEqual(troubled(sender(10, picture(), behindHost("gpu-1")), found(30, more)), isLost)
       }
-      assert.deepStrictEqual(troubled(hosted, found(30, { ...byHost, workflow: other })), isLost)
-      assert.deepStrictEqual(troubled(hosted, found(30, behindHost("gpu-2"))), isLost)
+      assert.deepStrictEqual(troubled(sender(10, picture(), byHost), found(30, byHost)), [])
       // Whoever asks each of them for the prompt finds it at one only.
       assert.deepStrictEqual(troubled(looked(10), found(30, startedElsewhere)), [])
     })
@@ -819,52 +553,29 @@ layer(Layer.empty)("several runs of one prompt", (it) => {
     })
   )
 
-  it.effect("can be tried again only when nothing did that since the first failed, however late one looks", () =>
+  it.effect("can be tried again only when nothing else may have done that, however late one looks", () =>
     Effect.sync(() => {
       const before = run(5, seeded(picture()))
-      const went = failed("3")
-      const look = found(30, went)
-      const first = sender(10, picture(), went)
-      assert.deepStrictEqual(offers(look, before, first), [["again", undefined]])
-      assert.deepStrictEqual(offers(look, before, first, run(20, picture(), begun)), [])
-      // Whoever sent it after another wanted it anyway. When no record tells who did, it can have failed before that.
-      const earlier = run(8, picture(), begun)
-      assert.deepStrictEqual(offers(look, before, first, earlier), [["again", undefined]])
+      const look = found(30, failed("3"))
+      const first = sender(10, picture(), failed("3"))
+      assert.deepStrictEqual(offers(look, before, first), isNew)
+      // Nobody knows how long ago the prompt had failed that it found.
+      for (const at of [8, 20]) {
+        assert.deepStrictEqual(offers(look, before, first, run(at, picture(), begun)), [])
+      }
+      // Whoever sent it after another wanted it anyway.
+      assert.deepStrictEqual(offers(first, before, run(8, picture(), begun)), isNew)
+      assert.deepStrictEqual(offers(first, before, run(20, picture(), begun)), [])
+      // The first lost contact, and was tried again without an answer. Either can be the one that failed, and the other
+      // is over too when ComfyUI wasn't started again.
       const untold = { ...look, workflow: picture() }
-      assert.deepStrictEqual([offers(untold, before), offers(untold, before, earlier)], [[["again", undefined]], []])
-      // A call that got no answer can have asked for one that was there before.
-      for (const more of [{}, older]) {
-        for (const call of [unanswered(15, picture(), more), redrawn(15, more)]) {
-          const own = { ...untold, ...more }
-          assert.deepStrictEqual(
-            [offers(own, before, call), offers(own, before, earlier, call)],
-            [[["again", undefined]], []]
-          )
-        }
-      }
-      // The same holds when another may have sent it again, but not the one that no record tells of.
-      const either = [inQueue(12, { ...stopped, workflow: picture() }), unanswered(15)]
-      assert.deepStrictEqual(offers(look, before, ...either), [["again", undefined]])
-      assert.deepStrictEqual(offers(look, before, earlier, ...either), [])
-      // The first lost contact, and was tried again without an answer. Either can be the one that failed.
-      for (const more of [{}, older]) {
-        const tries = [sender(10, picture(), more), unanswered(15, picture(), more)]
-        assert.deepStrictEqual(offers({ ...look, ...more }, before, ...tries), [["again", undefined]])
-      }
+      assert.deepStrictEqual(offers(untold, before, unanswered(15)), isNew)
+      assert.deepStrictEqual(offers(untold, before, sender(10), unanswered(15)), isNew)
+      const unsure = [sender(10, picture(), older), unanswered(15, picture(), older)]
+      assert.deepStrictEqual(offers({ ...untold, ...older }, before, ...unsure), [])
       // When it was sent to another address the second time, it can be on its way there.
       const twice = [sender(10, picture(), older), unanswered(15, picture(), elsewhere)]
-      assert.deepStrictEqual(offers({ ...look, ...older }, before, ...twice), [])
-      // A program that tells no address has one ComfyUI. Whatever it sent there since is over.
-      const [here, nowhere] = [nameless("boot-1"), nameless()]
-      for (const since of [unanswered(15, picture(), nowhere), redrawn(15, nowhere)]) {
-        assert.deepStrictEqual(
-          offers({ ...look, ...here }, { ...before, ...here }, sender(10, picture(), { ...lost, ...here }), since),
-          [["again", undefined]]
-        )
-      }
-      // The one that nobody knows can have sent it, and then what was asked for after that call is the later try.
-      const [silent, between] = [redrawn(5, { ended: 7_000 }), run(8, picture(), lost)]
-      assert.deepStrictEqual(offers(look, run(3, seeded(picture())), silent, between, sender(10)), [])
+      assert.deepStrictEqual(offers({ ...untold, ...older }, before, ...twice), [])
     })
   )
 

@@ -338,6 +338,16 @@ const blended = (first: string, second: string): Workflow =>
     ...changed("8", { samples: ["12", 0] })
   })
 
+/** One number is the width of the picture, and what it is scaled to afterwards. */
+const rescaled = (width: number, seed: number): Workflow =>
+  plainWith({
+    "20": node("PrimitiveInt", { value: width }),
+    "30": node("ImageScale", { image: ["8", 0], width: ["20", 0], height: 768, upscale_method: "lanczos" }),
+    "9": node("SaveImage", { images: ["30", 0] }),
+    ...changed("5", { width: ["20", 0] }),
+    ...changed("3", { seed })
+  })
+
 layer(Layer.empty)("what would help", (it) => {
   it.effect("is a patch that makes the workflow like the one that worked", () =>
     Effect.sync(() => {
@@ -346,6 +356,52 @@ layer(Layer.empty)("what would help", (it) => {
       assert.deepStrictEqual([shorter.added, shorter.changed, shorter.removed], [["31"], [], []])
       const other = patched(chain("a", "x", "c"), chain("a", "b", "c"))
       assert.deepStrictEqual([other.added, other.changed, other.removed], [[], [], []])
+    })
+  )
+
+  it.effect("changes all that one node gives its value to, also after the node that failed", () =>
+    Effect.sync(() => {
+      const [fix] = troubleOf(run(20, rescaled(1536, 2), outOfMemory("3")), [run(10, rescaled(1152, 1))]).fixes
+      assert.deepStrictEqual(fix?.patch, {
+        "5": { inputs: { width: 1152, height: 768 } },
+        "30": { inputs: { width: 1152 } }
+      })
+      // It would give what the program gives with the smaller number.
+      const made = troubleOf(run(20, rescaled(1536, 1), outOfMemory("3")), [run(10, rescaled(1152, 1))]).fixes
+      assert.deepStrictEqual(made[0]?.done, id(10))
+    })
+  )
+
+  it.effect("is not what was tried already, and went wrong in the same way", () =>
+    Effect.sync(() => {
+      const plain = { upscale: false }
+      const own = run(20, { ...plain, seed: 2, ...large }, outOfMemory("3"))
+      const worked = run(10, { ...plain, seed: 1 })
+      const again = (seed: number, more: More) => run(30 + seed, { ...plain, seed }, more)
+      assert.deepStrictEqual([whyOf(own, worked), fixesOf(own, worked)], [["Setting", toUsualSize], [toUsualSize]])
+      const tries = [worked, again(2, outOfMemory("3"))]
+      assert.deepStrictEqual([whyOf(own, ...tries), fixesOf(own, ...tries)], [["Unclear", toUsualSize], []])
+      // The next smaller size that worked is still to try.
+      const smaller = run(5, { ...plain, seed: 1, width: 832, height: 576 })
+      assert.deepStrictEqual(fixesOf(own, smaller, ...tries), ["5 width 1536 to 832, height 1024 to 576"])
+      // Something else can have used the memory when it was another picture, when it failed for another reason, or when
+      // it worked another time.
+      for (const others of [
+        [again(3, outOfMemory("3"))],
+        [again(2, failed("3"))],
+        [again(2, outOfMemory("3")), run(40, { ...plain, seed: 2 })]
+      ]) {
+        assert.deepStrictEqual(fixesOf(own, worked, ...others), [toUsualSize])
+      }
+      const strong = run(20, { ...plain, seed: 2, cfg: 30 })
+      const isBlack = (each: RunRecord.RunRecord) => each.id !== worked.id
+      for (const [others, count] of [
+        [[], 1],
+        [[again(2, {})], 0]
+      ] as const) {
+        const { fixes } = only(RunHistory.trouble(RunHistory.make([worked, strong, ...others], { isBlack }), strong.id))
+        assert.strictEqual(fixes.length, count)
+      }
     })
   )
 
@@ -589,6 +645,22 @@ layer(Layer.empty)("a run that ComfyUI refused", (it) => {
     })
   )
 
+  it.effect("is not helped by a value that was refused as well", () =>
+    Effect.sync(() => {
+      const missing: RunRecord.Problem = {
+        code: "value_not_in_list",
+        node: "4",
+        classType: "CheckpointLoaderSimple",
+        input: "ckpt_name"
+      }
+      const own = run(20, { model: "oil.safetensors" }, refused(missing))
+      const worked = run(10, { seed: 5 })
+      assert.deepStrictEqual(fixesOf(own, worked), ["4 ckpt_name oil.safetensors to ink.safetensors"])
+      // The file is gone since the run that had it.
+      assert.deepStrictEqual(fixesOf(own, worked, run(30, {}, refused(missing))), [])
+    })
+  )
+
   it.effect("is not helped by a setting when a node or a seed was refused", () =>
     Effect.sync(() => {
       const added = plainWith({ "30": node("SomeNode", { image: ["8", 0] }), ...changed("9", { images: ["30", 0] }) })
@@ -778,13 +850,15 @@ layer(Layer.empty)("a run that lost ComfyUI", (it) => {
       ])
       // It may go on when only whoever followed it stopped.
       assert.deepStrictEqual(allTroubles(first, seen({ outcome: { _tag: "Stopped" } })), [[id(10), "Lost"]])
-      // One that began to follow it before can have seen it too. When it ended before this one last heard of it,
-      // it was queued again.
+      // When the one that queued it saw it end before this one last heard of it, it was queued again.
       const before = (ended: number) => tried(5, { outcome: { _tag: "Interrupted" }, promptId, ended })
-      assert.deepStrictEqual(allTroubles(before(6_100), first), [])
-      assert.deepStrictEqual(allTroubles(before(5_900), first), [[id(10), "Lost"]])
-      const later = tried(10, { ...lost, promptId, lastEvent: 1_200 })
+      const finder = tried(10, { ...lost, promptId, found: true })
+      assert.deepStrictEqual(allTroubles(before(6_100), finder), [])
+      assert.deepStrictEqual(allTroubles(before(5_900), finder), [[id(10), "Lost"]])
+      const later = tried(10, { ...lost, promptId, found: true, lastEvent: 1_200 })
       assert.deepStrictEqual(allTroubles(before(6_100), later), [[id(10), "Lost"]])
+      // It doesn't say how the prompt ended that this one queued itself.
+      assert.deepStrictEqual(allTroubles(before(6_100), first), [[id(10), "Lost"]])
       // Another prompt says nothing of this one.
       assert.deepStrictEqual(
         allTroubles(first, run(30, { seed: 3 }, { promptId: "0a0b0c0d-0000-4000-8000-000000000002" })),

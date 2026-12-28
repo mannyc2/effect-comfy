@@ -11,7 +11,7 @@ import { isModelFile } from "../../internal/modelFiles.ts"
 import type { Patch } from "../RunHistory.ts"
 import type { RecordedNode, RunId, RunRecord } from "../RunRecord.ts"
 import { isLora, type Kind, kindOf, timeText } from "./inputs.ts"
-import { type End, readPrompts, type Sent } from "./sent.ts"
+import { type End, isLate, readPrompts, type Sent } from "./sent.ts"
 import { type Link, numbering, type Shape, shapeOf, type Wired } from "./shapes.ts"
 import { type Timing, timingOf } from "./timing.ts"
 import { type Json, textOf, valueText } from "./values.ts"
@@ -254,7 +254,7 @@ export const readAll = (records: ReadonlyArray<RunRecord>, isBlackRun: (run: Run
       files,
       models: shared(Array.fromIterable(files)),
       machine: machineOf(sent.run),
-      timing: sent.isLate ? Option.none() : timingOf(sent.run, byId)
+      timing: isLate(sent) ? Option.none() : timingOf(sent.run, byId)
     }
   }
 

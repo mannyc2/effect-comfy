@@ -163,29 +163,28 @@ export interface Other {
 }
 
 /**
- * The runs of the same workflow that worked, the newest first, and one for each prompt: at least two thirds of the nodes
- * of either are in both. Of texts that were hidden with another key, one can't tell whether they are the same.
+ * The runs of the same workflow, the newest first, and one for each prompt: at least two thirds of the nodes of either
+ * are in both. Of texts that were hidden with another key, one can't tell whether they are the same.
  *
  * The runs of one workflow have a few arrangements of its nodes between them, so what goes together is worked out once for
  * each two of those.
  */
-export const othersOf = (
-  { byId }: Runs,
-  own: Facts,
-  isMeant: (other: Facts) => boolean = () => true
-): ReadonlyArray<Other> =>
+export const pairedWith = ({ byId }: Runs, own: Facts, isMeant: (other: Facts) => boolean): ReadonlyArray<Other> =>
   Array.flatMap(Array.fromIterable(byId.values()), (facts) => {
     const isComparable =
-      facts.sender !== own.sender &&
-      isCounted(facts) &&
-      isGood(facts) &&
-      facts.run.key === own.run.key &&
-      isMeant(facts)
+      facts.sender !== own.sender && isCounted(facts) && facts.run.key === own.run.key && isMeant(facts)
     return Array.map(Option.toArray(isComparable ? pairsOf(own.shape)(facts.shape) : Option.none()), (pairs) => ({
       facts,
       pairs
     }))
   })
+
+/** Those of them that worked. */
+export const othersOf = (
+  runs: Runs,
+  own: Facts,
+  isMeant: (other: Facts) => boolean = () => true
+): ReadonlyArray<Other> => pairedWith(runs, own, (other) => isGood(other) && isMeant(other))
 
 /** Whether two runs were on the same ComfyUI and GPU, as far as both tell. */
 export const isSameMachine = (own: Facts, other: Facts): boolean =>

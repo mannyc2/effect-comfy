@@ -8,6 +8,7 @@ import { Array, Function, Option, Order, Record } from "effect"
 import { isLink } from "../../internal/apiGraph.ts"
 import { type Facts, isGood, type Runs, upstream } from "./facts.ts"
 import { withoutMarks } from "./hiding.ts"
+import { isLate } from "./sent.ts"
 import { inTurn, numbering } from "./shapes.ts"
 import { type Json, valueText } from "./values.ts"
 
@@ -18,11 +19,11 @@ const hadBy = ({ run }: Facts): ReadonlySet<string> => new Set([...Record.keys(r
  * Whether a record has all that its run did. One that found its prompt may have come late, and lost contact can cost
  * another a part, which shows in a node that ran without a result of what it reads from.
  */
-const isWhole = ({ byId, isLate, run }: Facts, had: ReadonlySet<string>): boolean =>
-  !isLate &&
+const isWhole = (facts: Facts, had: ReadonlySet<string>): boolean =>
+  !isLate(facts) &&
   had.size > 0 &&
-  Array.every(Record.keys(run.nodes), (id) =>
-    Array.every(Array.fromIterable(byId.get(id)?.links.values() ?? []), ([source]) => had.has(source))
+  Array.every(Record.keys(facts.run.nodes), (id) =>
+    Array.every(Array.fromIterable(facts.byId.get(id)?.links.values() ?? []), ([source]) => had.has(source))
   )
 
 /**
@@ -88,7 +89,7 @@ export const resultsIn = Function.memoize((runs: Runs) => {
   const numberOf = numbering()
 
   const read = (facts: Facts, shown: (text: string) => string): Results => {
-    const { byId, holders, mayBeOlder, nodes, run, seeds, shape } = facts
+    const { byId, holders, isSure, nodes, run, seeds, shape } = facts
     const givenTo = (id: string): ReadonlyArray<readonly [input: string, value: Json]> => {
       const node = byId.get(id)
       const settings = Array.filter(
@@ -144,7 +145,7 @@ export const resultsIn = Function.memoize((runs: Runs) => {
     const likely = withRole("output", "unknown")
     const all = [...byId.keys()]
     const surely = isForAll ? all : [...upstream(byId, targets)]
-    const asked = mayBeOlder ? all : surely
+    const asked = isSure ? surely : all
     const had = hadBy(facts)
     const isShown = isUnclear || isWhole(facts, had)
     return {

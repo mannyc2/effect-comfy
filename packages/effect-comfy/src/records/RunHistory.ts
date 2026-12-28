@@ -227,12 +227,14 @@ export type Why = typeof Why.Type
  * - `Change`: make these `changes`, each from its own value to the other. The run
  *   `because` worked with them.
  *
- * `patch` makes the workflow so. Ask for the same outputs as the run did, if it was
- * only for some of them. `done` is a run that did exactly this already, with the same
+ * `patch` makes the workflow so. It also sets the other inputs that have their value
+ * from the same node, such as a `PrimitiveInt`. Ask for the same outputs as the run
+ * did, if it was only for some of them. `done` is a run that did exactly this already, with the same
  * seed: show what it gave instead of running the patch.
  *
  * What another run may be making already, or may have made with nobody there to see, is
- * not among the fixes, since it would be made twice.
+ * not among the fixes, since it would be made twice. Neither is what was tried already,
+ * and went wrong in the same way.
  *
  * @since 0.0.13
  * @category models

@@ -9,7 +9,7 @@ import { Array, Equal, Number, Option, Order, Predicate, Record } from "effect"
 import { isLink } from "../../internal/apiGraph.ts"
 import type { Difference, InputDifference, NodeRef, NodeWithHelpers, Patch } from "../RunHistory.ts"
 import { isHidden, type Problem } from "../RunRecord.ts"
-import { type Facts, goesRound, type Node, runningWith } from "./facts.ts"
+import { type Facts, goesRound, type Node, runningWith, type Spot } from "./facts.ts"
 import { type Group, rewiredOf, type Side } from "./groups.ts"
 import { type Kind, ratioOf } from "./inputs.ts"
 import { ownOf, type Pairs, twinOf } from "./pairing.ts"
@@ -338,6 +338,14 @@ const takesOut = (own: Facts, patch: Patch, nodes: ReadonlyArray<Nodes>): boolea
   )
 }
 
+// The inputs that have their value from the same node as this one, but for seeds.
+const besides = ({ holders, seeds }: Facts, node: string, input: string): ReadonlyArray<Spot> =>
+  Array.flatMap(Array.fromIterable(holders.values()), ({ feeds }) =>
+    Array.some(feeds, (each) => each.node === node && each.input === input)
+      ? Array.filter(feeds, (each) => seeds.get(each.node)?.has(each.input) !== true)
+      : []
+  )
+
 /**
  * The patch that makes a run's workflow like the other's in these respects. None
  * when there is no such patch, or when it is not known: a patch can't add a node
@@ -347,11 +355,23 @@ const takesOut = (own: Facts, patch: Patch, nodes: ReadonlyArray<Nodes>): boolea
  * circle, as when two nodes changed places and only one of them is to move.
  */
 export const patchOf = (own: Facts, found: ReadonlyArray<Found>): Option.Option<Patch> => {
-  const set = Array.flatMap(found, ({ difference }) =>
+  const changed = Array.flatMap(found, ({ difference }) =>
     Predicate.isTagged(difference, "Nodes")
       ? Array.map(difference.readers, ({ inputs, node }) => ({ node, inputs }))
       : Array.map(difference.nodes, ({ node }) => ({ node, inputs: difference.inputs }))
   )
+  // What one node gives its value to stays the same, also after the node that failed.
+  const along = Array.flatMap(changed, ({ inputs, node }) =>
+    Array.flatMap(inputs, (each) =>
+      isLink(each.other) || isSame(each.own, each.other)
+        ? []
+        : Array.map(besides(own, node, each.input), (spot) => ({
+            node: spot.node,
+            inputs: [{ ...each, input: spot.input }]
+          }))
+    )
+  )
+  const set = [...along, ...changed]
   const isKnown = Array.every(
     set,
     ({ inputs, node }) =>

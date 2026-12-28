@@ -125,8 +125,9 @@ the guess. About settings and nodes in general it knows only what the names of C
 prompt takes no memory and that `fp8` keeps less of a model than `fp16`. For anything else it says that it isn't sure.
 
 It compares runs of the same workflow: those that share at least two thirds of their nodes, and whose texts were hidden
-with the same `key`. To say why one failed or was slow, they also have to be from the same ComfyUI and GPU. No record
-tells what else used the GPU, which of two models is larger, or that a picture was replaced under its old name.
+with the same `key`. To say why one failed or was slow, they also have to be from the same ComfyUI and GPU. Through a
+host with several ComfyUIs, a record only knows which one it was when the run asked for one of them. No record tells what
+else used the GPU, which of two models is larger, or that a picture was replaced under its old name.
 
 **Why it failed** is one of five answers, here with what `RunWords` says:
 
@@ -141,7 +142,8 @@ tells what else used the GPU, which of two models is larger, or that a picture w
 **What would help.** A fix changes at most three settings to what they were in a run that worked, leaves out a node
 that ran out of memory once the picture itself was made, or makes the same again. There is none when:
 
-- nobody knows the reason, or it would go wrong the same way again,
+- nobody knows the reason, or what the run was for: several runs asked for one prompt id, each for something else,
+- it would go wrong the same way again, or did already,
 - a patch can't do it, such as adding a node,
 - another run may be making the same already, or may have finished it with nobody there to see. So nothing runs twice.
 
