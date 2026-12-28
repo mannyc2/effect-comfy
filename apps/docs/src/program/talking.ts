@@ -1,5 +1,5 @@
 /** What a program and ComfyUI say to each other, line by line, and how long each prompt is there. */
-import { Array, Option, Schema, Predicate, String } from "effect"
+import { Array, Equal, Option, Schema, Predicate, String } from "effect"
 import { Ask, Output, Reply } from "./Output.ts"
 
 /** One asks and gets an answer, or ComfyUI tells something by itself. */
@@ -58,10 +58,19 @@ interface Aside extends Line {
 }
 type Entry = Asking | Steps | Knocks | Aside
 
+/** A look into the queue. Which prompt it is for is only clear from what comes after it. */
+interface Look {
+  readonly call: number
+  readonly at: number
+  readonly told: Option.Option<{ readonly at: number; readonly reply: Reply }>
+}
+
 interface So {
   readonly lines: ReadonlyArray<Entry>
   readonly stays: ReadonlyArray<Stay>
   readonly isOut: boolean
+  /** Those that no line has yet. */
+  readonly looks: ReadonlyArray<Look>
   /** The prompts that the program knows to be done. What it still asks is where the picture is. */
   readonly known: ReadonlyArray<string>
 }
@@ -77,8 +86,7 @@ const listOf = (prompts: ReadonlyArray<string>): string =>
 const wordsOf = (ask: Ask): string =>
   Ask.match(ask, {
     Look: () => "What is in the queue?",
-    // It can be that it hasn't said yet which.
-    Find: ({ prompt }) => (prompt === "" ? "Do you have this prompt?" : `Do you have prompt ${shortId(prompt)}?`),
+    Find: ({ prompt }) => `Do you have prompt ${shortId(prompt)}?`,
     Run: ({ prompt }) => `Run this as prompt ${shortId(prompt)}`,
     Cancel: ({ prompts }) => `Take ${listOf(prompts)} out of the queue`,
     Stop: ({ prompt }) => `Stop prompt ${shortId(prompt)}`,
@@ -92,8 +100,7 @@ const answerOf = (ask: Ask, reply: Reply): string | null =>
     Found: ({ isThere }) => (isThere ? "It’s done" : "No"),
     Queue: ({ running, waiting }) => {
       if (Ask.guards.Find(ask)) {
-        const isIn = (prompts: ReadonlyArray<string>) =>
-          ask.prompt === "" ? prompts.length > 0 : Array.contains(prompts, ask.prompt)
+        const isIn = (prompts: ReadonlyArray<string>) => Array.contains(prompts, ask.prompt)
         return isIn(running) ? "It runs" : isIn(waiting) ? "It waits" : null
       }
       const parts = [
@@ -114,6 +121,7 @@ const stepsOf = (from: number, to: number, isDone: boolean): string => {
 const isAsking = (entry: Entry): entry is Asking => Predicate.isTagged(entry, "Asking")
 const isKnocks = (entry: Entry): entry is Knocks => Predicate.isTagged(entry, "Knocks")
 const isWhere = Ask.isAnyOf(["Look", "Find"])
+const isQuestion = (entry: Entry): entry is Asking => isAsking(entry) && isWhere(entry.ask)
 
 const added = (so: So, entry: Entry): So => ({ ...so, lines: Array.append(so.lines, entry) })
 const changed = <E extends Entry>(so: So, entry: E, change: Partial<E>): So => ({
@@ -158,32 +166,130 @@ const knocks = (so: So, at: number): So =>
     }
   )
 
-const asks = (so: So, { ask, at, call }: { readonly ask: Ask; readonly at: number; readonly call: number }): So => {
+const isOpen = ({ to }: Stay): boolean => to === null
+/** Changes the stay that a prompt is in. One that ComfyUI has forgotten can come back, for another. */
+const stays = (so: So, prompt: string, change: (stay: Stay) => Stay): So => ({
+  ...so,
+  stays: Array.map(so.stays, (stay) => (stay.prompt === prompt && isOpen(stay) ? change(stay) : stay))
+})
+const leaves = (so: So, prompt: string, to: number, isDone: boolean): So =>
+  stays(so, prompt, (stay) => ({ ...stay, to: Math.max(stay.from, to), isDone }))
+
+const callOf = (so: So, call: number): Option.Option<Asking> =>
+  Array.findFirst(so.lines, (each): each is Asking => isAsking(each) && Array.contains(each.calls, call))
+
+interface Answer {
+  readonly at: number
+  readonly call: number
+  readonly reply: Reply
+}
+
+const answers = (so: So, { at, call, reply }: Answer): So =>
+  Option.match(callOf(so, call), {
+    onNone: () => ({
+      ...so,
+      looks: Array.map(so.looks, (look) => (look.call === call ? { ...look, told: Option.some({ at, reply }) } : look))
+    }),
+    onSome: (line) => {
+      const after = changed(so, line, { tells: answerOf(line.ask, reply) ?? line.tells, toldAt: at })
+      const to = so.lines.indexOf(line)
+      return Ask.matchOrElse(
+        line.ask,
+        {
+          Cancel: ({ prompts }) => Array.reduce(prompts, after, (each, prompt) => leaves(each, prompt, to, false)),
+          Stop: ({ prompt }) => leaves(after, prompt, to, false)
+        },
+        () => after
+      )
+    }
+  })
+
+/** Asks for a prompt, or goes on with the same question if nothing but others was asked since. */
+const finds = (so: So, prompt: string, at: number, calls: ReadonlyArray<number>): So => {
+  const ask = Ask.cases.Find.make({ prompt })
+  const others = Array.takeWhile(Array.reverse(so.lines), (line) => isQuestion(line))
+  return Option.match(
+    Array.findFirst(others, (line) => Equal.equals(line.ask, ask)),
+    {
+      onNone: () => added(so, asking(ask, at, calls, false)),
+      onSome: (line) => changed(so, line, { calls: Array.appendAll(line.calls, calls) })
+    }
+  )
+}
+
+/** Which prompt `Run` looked for and found in the queue: most often the last that it asked to be run. */
+const soughtIn = (so: So, reply: Reply): Option.Option<string> => {
+  const own = Option.map(Array.last(so.stays), ({ prompt }) => prompt)
+  return Reply.matchOrElse(
+    reply,
+    {
+      Queue: ({ running, waiting }) => {
+        const all = Array.appendAll(running, waiting)
+        return Option.orElse(
+          Option.filter(own, (prompt) => Array.contains(all, prompt)),
+          () => Array.head(all)
+        )
+      }
+    },
+    () => own
+  )
+}
+
+/**
+ * `Run` asks the history at once if a prompt isn't in the queue. So a look that
+ * no such question came after has found what it was for. `isOwn` is for a
+ * program that looks into the queue itself, for all that is there.
+ */
+const settled = (so: So, now: number, isOwn: boolean): So => {
+  const isOver = ({ told }: Look) => Option.exists(told, ({ at }) => now - at > 10)
+  const start: So = { ...so, looks: Array.filter(so.looks, (look) => !isOver(look)) }
+  return Array.reduce(
+    Array.filter(so.looks, (look) => isOver(look)),
+    start,
+    (each: So, { at, call, told }) =>
+      Option.match(told, {
+        onNone: () => each,
+        onSome: ({ at: toldAt, reply }) => {
+          const last = Option.filter(Array.last(each.lines), (line) => isQuestion(line))
+          const asked = isOwn
+            ? Option.match(last, {
+                onNone: () => added(each, asking(Ask.cases.Look.make({}), at, [call], false)),
+                onSome: (line) => changed(each, line, { calls: Array.append(line.calls, call) })
+              })
+            : Option.match(soughtIn(each, reply), {
+                onNone: () => each,
+                onSome: (prompt) => finds(each, prompt, at, [call])
+              })
+          return answers(asked, { at: toldAt, call, reply })
+        }
+      })
+  )
+}
+
+const asks = (
+  so: So,
+  { ask, at, call }: { readonly ask: Ask; readonly at: number; readonly call: number },
+  isOwn: boolean
+): So => {
   if (!isWhere(ask)) {
-    return added(so, asking(ask, at, [call], so.isOut))
+    // What it does now, it does because of what it saw.
+    return added(settled(so, Infinity, isOwn), asking(ask, at, [call], so.isOut))
   }
   if (so.isOut) {
     return knocks(so, at)
   }
-  const before = Array.last(so.lines).pipe(
-    Option.filter((last) => isAsking(last)),
-    Option.filter((last) => isWhere(last.ask)),
-    Option.getOrUndefined
-  )
-  if (before === undefined) {
-    return Ask.guards.Find(ask) && Array.contains(so.known, ask.prompt) ? so : added(so, asking(ask, at, [call], false))
-  }
-  const calls = Array.append(before.calls, call)
   if (Ask.guards.Look(ask)) {
-    return changed(so, before, { calls })
+    return { ...so, looks: Array.append(so.looks, { call, at, told: Option.none() }) }
   }
-  // Of several looks into the queue, only the last was for this prompt.
-  return Ask.guards.Look(before.ask) && before.calls.length > 1
-    ? added(
-        changed(so, before, { calls: Array.dropRight(before.calls, 1) }),
-        asking(ask, at, Array.takeRight(calls, 2), false)
-      )
-    : changed(so, before, { calls, ask, asks: wordsOf(ask) })
+  const look = Array.findFirst(so.looks, ({ told }) => Option.isSome(told))
+  const rest: So = { ...so, looks: Array.filter(so.looks, (each) => !Option.contains(look, each)) }
+  if (!isOwn && Array.contains(so.known, ask.prompt)) {
+    return rest
+  }
+  return Option.match(look, {
+    onNone: () => finds(rest, ask.prompt, at, [call]),
+    onSome: (before) => finds(rest, ask.prompt, before.at, [before.call, call])
+  })
 }
 
 /** One more step of a prompt, or that it is done. */
@@ -219,7 +325,8 @@ const tells = (
         tells: stepsOf(first, first, isDone),
         toldAt: at,
         isLost,
-        isOut: isLost,
+        // Of a prompt that was queued before a kill, ComfyUI tells only the program that is gone.
+        isOut: isLost && so.isOut,
         isAside: false
       })
     },
@@ -230,20 +337,12 @@ const tells = (
   })
 }
 
-const isOpen = ({ to }: Stay): boolean => to === null
-/** Changes the stay that a prompt is in. One that ComfyUI has forgotten can come back, for another. */
-const stays = (so: So, prompt: string, change: (stay: Stay) => Stay): So => ({
-  ...so,
-  stays: Array.map(so.stays, (stay) => (stay.prompt === prompt && isOpen(stay) ? change(stay) : stay))
-})
 /** The last line that is what `is` says, or else the last one. */
 const lineWhere = ({ lines }: So, is: (line: Entry) => boolean): number =>
   Option.getOrElse(
     Array.findLastIndex(lines, (line) => is(line)),
     () => Math.max(0, lines.length - 1)
   )
-const leaves = (so: So, prompt: string, to: number, isDone: boolean): So =>
-  stays(so, prompt, (stay) => ({ ...stay, to: Math.max(stay.from, to), isDone }))
 
 const aside = (so: So, at: number, words: string): So =>
   added(so, {
@@ -257,10 +356,7 @@ const aside = (so: So, at: number, words: string): So =>
     isAside: true
   })
 
-const callOf = (so: So, call: number): Option.Option<Asking> =>
-  Array.findFirst(so.lines, (each): each is Asking => isAsking(each) && Array.contains(each.calls, call))
-
-const next = (so: So, output: Output, looks: boolean): So =>
+const next = (so: So, output: Output, isOwn: boolean): So =>
   Output.matchOrElse(
     output,
     {
@@ -271,37 +367,20 @@ const next = (so: So, output: Output, looks: boolean): So =>
       },
       Joined: () => ({ ...so, isOut: false }),
       Stopped: ({ at, by }) =>
-        by === "kill" ? aside({ ...so, isOut: true }, at, "It is killed") : aside(so, at, "You press Ctrl+C"),
+        by === "kill"
+          ? aside({ ...so, isOut: true, looks: [] }, at, "It is killed")
+          : aside(so, at, "You press Ctrl+C"),
       // What the first one knew, the next one has to ask.
       Started: ({ at }) => aside({ ...so, isOut: false, known: [] }, at, "You start it again"),
       Knocked: ({ at }) => knocks(so, at),
-      Asked: (each) => {
-        const own = Option.match(Array.last(so.stays), { onNone: () => "", onSome: ({ prompt }) => prompt })
-        return asks(
-          so,
-          Ask.guards.Look(each.ask) && !looks ? { ...each, ask: Ask.cases.Find.make({ prompt: own }) } : each
-        )
-      },
-      Answered: ({ at, call, reply }) =>
-        Option.match(callOf(so, call), {
-          onNone: () => so,
-          onSome: (line) => {
-            const after = changed(so, line, { tells: answerOf(line.ask, reply) ?? line.tells, toldAt: at })
-            const to = so.lines.indexOf(line)
-            return Ask.matchOrElse(
-              line.ask,
-              {
-                Cancel: ({ prompts }) =>
-                  Array.reduce(prompts, after, (each, prompt) => leaves(each, prompt, to, false)),
-                Stop: ({ prompt }) => leaves(after, prompt, to, false)
-              },
-              () => after
-            )
-          }
-        }),
+      Asked: (each) => asks(so, each, isOwn),
+      Answered: (each) => answers(so, each),
       Unanswered: ({ at, call }) =>
         Option.match(callOf(so, call), {
-          onNone: () => so,
+          onNone: () => {
+            const looks = Array.filter(so.looks, (look) => look.call !== call)
+            return looks.length === so.looks.length ? so : knocks({ ...so, looks }, at)
+          },
           onSome: (line) =>
             // It was on its way when the way was cut.
             isWhere(line.ask)
@@ -343,8 +422,10 @@ const next = (so: So, output: Output, looks: boolean): So =>
  * a prompt there.
  */
 export const talkOf = (outputs: ReadonlyArray<Output>, looks = false): Talk => {
-  const start: So = { lines: [], stays: [], isOut: false, known: [] }
-  const { lines, stays: all } = Array.reduce(outputs, start, (so, output) => next(so, output, looks))
+  const start: So = { lines: [], stays: [], isOut: false, looks: [], known: [] }
+  const { lines, stays: all } = Array.reduce(outputs, start, (so, output) =>
+    next(settled(so, Output.guards.Ended(output) ? Infinity : output.at, looks), output, looks)
+  )
   return {
     lines: Array.map(lines, (each) => ({
       at: each.at,
