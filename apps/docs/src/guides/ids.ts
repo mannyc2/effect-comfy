@@ -11,6 +11,7 @@ export const ids = [
   "stop-and-retry",
   "test-without-a-gpu",
   "share-one-comfyui",
+  "show-a-run-in-a-web-page",
   "several-gpus",
   "give-an-agent-a-workflow"
 ] as const

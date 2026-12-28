@@ -2,7 +2,7 @@
 title: Share one ComfyUI
 summary: Let a team or an app use one GPU, through a small server that asks for a token.
 section: When others depend on it
-next: several-gpus, stop-and-retry
+next: several-gpus, show-a-run-in-a-web-page, stop-and-retry
 ---
 
 ::Result{file="paint"}
@@ -116,7 +116,7 @@ await fetch("/session", {
 picture.src = `/images/${image.filename}`
 ```
 
-If your app has a server of its own, that server is the one who calls the host. It gets a picture with `GetImage` and hands it on, and your users see neither the host nor the token.
+If your app has a server of its own, that server is the one who calls the host. It gets a picture with `GetImage` and hands it on, and your users see neither the host nor the token. [Show a run in a web page](/guides/show-a-run-in-a-web-page) has the whole of it.
 
 A page can also load pictures from the host itself. `/images` has every file that ComfyUI saved, by its name, with `?subfolder=` and `?type=` if it has them. `/previews` has the last preview of a run that was started with `previews`, by its prompt id. Both want the token, and an `<img>` can't send one.
 

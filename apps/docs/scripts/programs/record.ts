@@ -9,7 +9,9 @@ import { Module, partOf, play, Site } from "../../src/program/play.ts"
 
 const modules = {
   platform: `${process.cwd()}/src/program/platform.ts`,
-  tests: `${process.cwd()}/src/program/tests.ts`
+  tests: `${process.cwd()}/src/program/tests.ts`,
+  browser: `${process.cwd()}/src/program/browser.ts`,
+  server: `${process.cwd()}/src/program/server.ts`
 }
 
 Bun.plugin({
@@ -55,6 +57,9 @@ export const record = Effect.fnUntraced(function* (folder: string, id: string) {
       caller: Option.getOrUndefined(Option.map(caller, (each) => each.part)),
       files: setup.files,
       away: setup.away,
+      visit: Option.getOrUndefined(
+        Option.orElse(setup.visit, () => Option.flatMap(caller, (each) => each.setup.visit))
+      ),
       hasTalk: Option.isSome(setup.talk),
       onTaken: (workflow) => {
         taken = Option.some(workflow)

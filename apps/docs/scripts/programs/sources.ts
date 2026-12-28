@@ -1,6 +1,6 @@
 /** The files of `samples`, and which of them belong to a program. */
 import { Array, Effect, FileSystem, HashMap, Option, Path, String } from "effect"
-import { setupOf } from "../../src/program/forPage.ts"
+import { isProgram, setupOf } from "../../src/program/forPage.ts"
 
 /** Every file of code and of data in a folder, by its path. */
 export const textsIn = Effect.fnUntraced(function* (place: string) {
@@ -59,7 +59,7 @@ export const read = Effect.fnUntraced(function* (folder: string) {
     programs: Array.map(
       Array.filter(
         Array.fromIterable(HashMap.toEntries(texts)),
-        ([file, text]) => String.startsWith(file, `${folder}/`) && /\brunMain\b|\bit\.effect\(/.test(text)
+        ([file, text]) => String.startsWith(file, `${folder}/`) && isProgram(text)
       ),
       ([file, text]): Source => ({ id: idOf(file), text })
     ),

@@ -175,7 +175,7 @@ const pulled = (host: string) => Traffic.cases.Pulled.make({ host })
 /** The way over the network, one way. It is long enough to be seen. */
 const usual = 45
 
-class Wires extends Context.Service<
+export class Wires extends Context.Service<
   Wires,
   { readonly to: (host: string) => Cable; readonly note: (traffic: Traffic) => void; readonly latency: number }
 >()("docs/Network/Wires") {}

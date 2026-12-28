@@ -1,16 +1,17 @@
 import { assert, describe, it, layer } from "@effect/vitest"
-import { Array, Effect, Queue, Stream } from "effect"
+import { Array, Effect, Layer, Queue, Stream } from "effect"
 import { Component } from "effect/ui"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 
-import { Output } from "../../src/program/Output.ts"
+import { Output, Seen } from "../../src/program/Output.ts"
 import { Program } from "../../src/program/Program.ts"
-import { RunProgram } from "../../src/program/Programs.ts"
+import { PressInPage, RunProgram } from "../../src/program/Programs.ts"
 import { sayingOf } from "../../src/program/saying.ts"
 
-const { Began, Ended, Printed } = Output.cases
+const { Began, Ended, Printed, Shown } = Output.cases
 const began = Began.make({ at: 0 })
+const words = (text: string) => Seen.cases.Words.make({ text })
 const printed = (...texts: ReadonlyArray<string>) => Array.map(texts, (text) => Printed.make({ at: 100, text }))
 
 describe("what is read aloud of a run", () => {
@@ -21,6 +22,15 @@ describe("what is read aloud of a run", () => {
     assert.strictEqual(saying(), "Done in 4.3 seconds. It printed nothing.")
     assert.strictEqual(saying("a"), "Done in 4.3 seconds. It printed one line.")
     assert.strictEqual(saying("a", "b\nc"), "Done in 4.3 seconds. It printed 3 lines.")
+  })
+
+  it("is the last words of its web page, if it has one", () => {
+    const outputs = [
+      began,
+      Shown.make({ at: 0, page: [words("Queued")] }),
+      Shown.make({ at: 900, page: [words("Made")] })
+    ]
+    assert.strictEqual(sayingOf([...outputs, Ended.make({ at: 4300 })]), "Done in 4.3 seconds. Made")
   })
 
   it("is what it failed with, or that someone stopped it", () => {
@@ -37,10 +47,17 @@ layer(TestHost.layer(), { buildPerTest: true })("a program that runs", (test) =>
   test.effect("says so in a place that was there before", () =>
     Effect.gen(function* () {
       const does = yield* Queue.unbounded<Output>()
-      const play = yield* HtmlPlay.make(
-        Program.pipe(Component.provide(RunProgram.toLayer(() => Stream.fromQueue(does)))),
-        { id: "fox", file: "fox.ts", code: { source: "", lines: [[]] }, outputs: [], settings: [] }
+      const programs = Layer.merge(
+        RunProgram.toLayer(() => Stream.fromQueue(does)),
+        PressInPage.toLayer(() => Effect.void)
       )
+      const play = yield* HtmlPlay.make(Program.pipe(Component.provide(programs)), {
+        id: "fox",
+        file: "fox.ts",
+        code: { source: "", lines: [[]] },
+        outputs: [],
+        settings: []
+      })
       const tell = (output: Output) => Effect.andThen(Queue.offer(does, output), TestHost.settle)
       const status = Locator.className("aloud")
       yield* play.expect(status).toHaveAttribute("role", "status")
