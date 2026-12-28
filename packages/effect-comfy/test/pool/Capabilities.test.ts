@@ -13,7 +13,7 @@ layer(Platform)("A pool that knows which classes its backends have", (test) => {
       const { objectInfo } = Samples
       const opened = yield* openPool(
         [{ fake: { objectInfo: Record.remove(objectInfo, "KSampler") } }, { fake: { objectInfo } }],
-        { probeCapabilities: true, router: ComfyRouter.layerCapabilityFilter() }
+        { probeCapabilities: true, router: ComfyRouter.capabilityFilter() }
       )
       yield* Effect.forEach([gpu0, gpu1], (id) => opened.backends.probe(id))
       const queue = (classType: string) => opened.pool("QueuePrompt", { workflow: workflow(classType) })

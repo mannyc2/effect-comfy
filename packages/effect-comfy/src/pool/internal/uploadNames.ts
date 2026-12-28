@@ -53,7 +53,7 @@ export const keepsNames = (uploading: Pick<Uploading, "overwrite" | "type">): bo
 
 export const makeUploader = (
   backends: ComfyBackends["Service"],
-  directory: PromptDirectory["Service"],
+  directory: PromptDirectory,
   { knownHolders, withGuardedRead }: Scatter
 ) => {
   // Sends the upload while no copy of a file of that name is written to `id`:

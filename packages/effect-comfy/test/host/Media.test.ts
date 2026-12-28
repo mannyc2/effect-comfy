@@ -55,7 +55,7 @@ layer(Platform)("A file asked of a host of several ComfyUIs", (test) => {
 
   test.effect("answers 502 while its backend is down, and 503 once the pool has given it up", () =>
     Effect.gen(function* () {
-      const pool = yield* openPool([{}, {}], { breaker: { tripPolicy: CircuitBreaker.consecutive(1) } })
+      const pool = yield* openPool([{}, {}], { circuitBreaker: { tripPolicy: CircuitBreaker.consecutive(1) } })
       const { send } = yield* openPoolHost(pool)
       yield* pool.reach(gpu1, down)
       const image = `/backends/gpu-1/images/${FakeComfy.outputImage.filename}`

@@ -3,7 +3,7 @@
  * ComfyUI says of its devices to where work goes.
  */
 import { assert, layer } from "@effect/vitest"
-import { Array, Context, Effect, Layer } from "effect"
+import { Array, Effect } from "effect"
 import { ComfyRouter, PoolError, type PoolSchema } from "../../src/pool/index.ts"
 import { FakeComfy } from "../../src/testing/index.ts"
 import withoutGpu from "../fixtures/comfyui/0.48.0/system_stats.json" with { type: "json" }
@@ -27,9 +27,7 @@ const having = (...devices: ReadonlyArray<ReturnType<typeof device>>) => ({
 const cpu = { fake: { systemStats: withoutGpu } }
 const smallCard = having(device("cuda", 12, 10))
 
-const leastLoaded = Effect.map(Layer.build(ComfyRouter.layerLeastLoaded()), (context) =>
-  Context.get(context, ComfyRouter.ComfyRouter)
-)
+const leastLoaded = ComfyRouter.leastLoaded()
 
 const run: ComfyRouter.RoutingRequest = { procedure: "Run", kind: "write" }
 

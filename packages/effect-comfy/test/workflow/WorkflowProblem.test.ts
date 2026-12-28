@@ -5,10 +5,10 @@
  * `editor/Refusals.test.ts` for what only those look at.
  */
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Record, String } from "effect"
+import { Array, Effect, Record, Redacted, Schema, String } from "effect"
 import { WorkflowProblem } from "../../src/workflow/index.ts"
 
-const { cases } = WorkflowProblem.WorkflowProblem
+const { cases } = WorkflowProblem
 const { All, Closest, Many } = WorkflowProblem.Choices.cases
 
 const node = { nodeId: "3", classType: "KSampler" }
@@ -113,7 +113,7 @@ const texts: {
   WrongKind: [
     [
       cases.WrongKind.make({ ...steps, type: "INT", value: "20" }),
-      'Node 3 (KSampler)\'s steps is "20", but takes a whole number (INT). Give it that.'
+      'Node 3 (KSampler)\'s steps is "20", but takes a whole number (INT). Give it one in decimal digits, not as text.'
     ],
     [
       cases.WrongKind.make({ ...format, type: "COMFY_DYNAMICCOMBO_V3", value: ["1", 0] }),
@@ -276,8 +276,8 @@ const texts: {
   ],
   BadValue: [
     [
-      cases.BadValue.make({ ...steps, message: "Expected a value greater than or equal to 1" }),
-      "Node 3 (KSampler)'s steps: Expected a value greater than or equal to 1. Give it a value the input takes."
+      cases.BadValue.make({ ...steps, message: "Expected a list" }),
+      "Node 3 (KSampler)'s steps: Expected a list. Give it a value the input takes."
     ]
   ],
   Conflict: [
@@ -378,3 +378,20 @@ describe("WorkflowProblem.describe", () => {
     )
   })
 })
+
+it.effect.each<readonly [what: string, value: unknown, sent: unknown]>([
+  ["a number that is none", Number.NaN, null],
+  ["an endless one", Number.POSITIVE_INFINITY, null],
+  ["a secret", Redacted.make("key"), "<redacted>"],
+  ["what holds nothing by a name", { pick: undefined }, {}]
+])("WorkflowProblem sends %s, which JSON has none of, as JSON.stringify writes it", ([, value, sent]) =>
+  Effect.gen(function* () {
+    const json = Schema.toCodecJson(WorkflowProblem.WorkflowProblem)
+    const encoded = yield* Schema.encodeEffect(json)(cases.WrongKind.make({ ...steps, type: "INT", value }))
+    assert.deepStrictEqual<unknown>(encoded, { _tag: "WrongKind", ...steps, type: "INT", value: sent })
+    assert.deepStrictEqual(
+      yield* Schema.decodeEffect(json)(encoded),
+      cases.WrongKind.make({ ...steps, type: "INT", value: sent })
+    )
+  })
+)

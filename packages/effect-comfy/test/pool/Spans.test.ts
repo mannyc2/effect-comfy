@@ -5,7 +5,7 @@
 import { assert, layer } from "@effect/vitest"
 import { Array, Context, Effect, Formatter, Layer, Order, Record, Stream, String } from "effect"
 import { ComfyClient, ComfyRpcs, ComfySchema } from "../../src/index.ts"
-import { ComfyRouter, PoolRouting, type PoolSchema } from "../../src/pool/index.ts"
+import { type ComfyRouter, PoolAffinity, PoolRouting, type PoolSchema } from "../../src/pool/index.ts"
 import { FakeComfy, Samples } from "../../src/testing/index.ts"
 import { answers, down, type Network, only, up } from "../network.ts"
 import { gpu0, gpu1, openFake, openPool, Platform } from "../pools.ts"
@@ -254,13 +254,10 @@ layer(Platform)("The span of a call to a pool", (test) => {
     Effect.gen(function* () {
       const { spans, tracer } = recording()
       // Has a template read on the first backend and run on the second.
-      const apart = Layer.succeed(
-        ComfyRouter.ComfyRouter,
-        ComfyRouter.ComfyRouter.of({
-          usesAffinity: true,
-          route: ({ kind }) => Effect.succeed(kind === "read" ? [gpu0, gpu1] : [gpu1])
-        })
-      )
+      const apart: Effect.Effect<ComfyRouter.ComfyRouter> = Effect.succeed({
+        affinity: PoolAffinity.defaults,
+        route: ({ kind }) => Effect.succeed(kind === "read" ? [gpu0, gpu1] : [gpu1])
+      })
       const opened = yield* openPool([gpu, gpu], { router: apart })
       yield* uploadTo(opened, gpu0, "photo.png", "a photo")
       const runs = Effect.andThen(

@@ -8,10 +8,10 @@
  * sharing outer platform services (`HttpClient`, `Socket.WebSocketConstructor`,
  * `Reactivity`) and one bounded live preview cache.
  *
- * Provide optional `CircuitBreaker.CircuitBreaker` (via `layerCircuitBreaker`)
- * and `PoolHooks` to the pool layer itself so health probes, snapshots, and
- * downstream consumers (`ComfyPool`, `MultiHost`) share one immutable circuit
- * breaker configuration.
+ * Its `circuitBreaker` and `promptDirectory` are options of the pool, so that
+ * its health probes and snapshots go by the same ones as its clients
+ * (`ComfyPool`, `MultiHost`, `ClusterControl`). `PoolHooks.layer` attaches
+ * callbacks to it.
  *
  * Requests never touch `LayerMap` with unvalidated client input: membership is
  * checked against the registered pool first, preventing key-cardinality DoS.
@@ -44,7 +44,7 @@ import {
   TxSubscriptionRef
 } from "effect"
 import { HttpClient } from "effect/http"
-import { CircuitBreaker } from "effect/persistence"
+import type { CircuitBreaker } from "effect/persistence"
 import { Reactivity } from "effect/reactivity"
 import { Socket } from "effect/socket"
 import * as ComfyConnection from "../ComfyConnection.ts"
@@ -63,10 +63,11 @@ import {
   makeBackendLayer,
   makeBackendLayerFromConnection
 } from "./internal/backendHandle.ts"
-import { type CircuitBreakerOptions, circuitKey, layerCircuitBreaker } from "./internal/circuit.ts"
+import { type CircuitBreakerOptions, circuitKey, makeCircuitBreaker } from "./internal/circuit.ts"
 import * as Calls from "./internal/calls.ts"
 import { eligibleAmong } from "./internal/eligibility.ts"
-import { makeFileHolders } from "./internal/fileHolders.ts"
+import { poolDirectory } from "./internal/fileHolders.ts"
+import { makeAttached, runHook } from "./internal/hooks.ts"
 import {
   type CircuitStateOptions,
   type MonitorConfig,
@@ -94,13 +95,12 @@ import {
   withCalls
 } from "./internal/poolState.ts"
 import { type NoAvailableBackend, UnknownBackend } from "./PoolError.ts"
-import { PoolHooks, runHook } from "./PoolHooks.ts"
 import * as PromptDirectory from "./PromptDirectory.ts"
 import type { BackendInternals } from "./internal/backendInternals.ts"
 import { BackendHealth, BackendId, type BackendSnapshot, type CircuitState } from "./PoolSchema.ts"
 
 export type { BackendHandle, BackendProcedures, CircuitBreakerOptions, ProcedureFn }
-export { circuitKey, layerCircuitBreaker }
+export { circuitKey }
 
 /**
  * One cached live preview frame observed from any backend in the pool.
@@ -137,12 +137,13 @@ export interface BackendSpec {
 }
 
 /**
- * Pool-wide options for `ComfyBackends.layer`.
+ * Pool-wide options for `ComfyBackends.layer`. `E` and `R` are those of its
+ * `promptDirectory`.
  *
  * @since 0.0.3
  * @category models
  */
-export interface PoolOptions {
+export interface PoolOptions<E = never, R = never> {
   /**
    * How long an idle backend layer stays cached before closing. Defaults to
    * `Duration.infinity` so finishing a call never tears down the WebSocket or
@@ -180,10 +181,32 @@ export interface PoolOptions {
   readonly initialProbe?: boolean | undefined
   /**
    * Whether health probes should also fetch `/object_info` once per backend to
-   * populate `capabilities` for `ComfyRouter.layerCapabilityFilter`.
+   * populate `capabilities` for `ComfyRouter.capabilityFilter`.
    * Default: `false`.
    */
   readonly probeCapabilities?: boolean | undefined
+  /**
+   * Stops calling a backend that keeps failing, for a while: `{}` for one with
+   * the defaults. Left out, there is none.
+   *
+   * It keeps its circuits in memory, or in the `CircuitBreakerStore`
+   * (`effect/persistence`) provided around the pool, which several pools of
+   * the same backends can share.
+   *
+   * @since 0.0.13
+   */
+  readonly circuitBreaker?: CircuitBreakerOptions | undefined
+  /**
+   * Makes the pool's record of which backend has which prompt and file.
+   *
+   * It is kept in memory (`PromptDirectory.memory()`), or, with
+   * `PromptDirectory.keyValueStore()`, in the `KeyValueStore`
+   * (`effect/persistence`) provided around the pool too, and then outlives a
+   * restart. A program without that store doesn't compile.
+   *
+   * @since 0.0.13
+   */
+  readonly promptDirectory?: Effect.Effect<PromptDirectory.PromptDirectory, E, R> | undefined
 }
 
 /**
@@ -192,7 +215,7 @@ export interface PoolOptions {
  * @since 0.0.3
  * @category models
  */
-export interface ConnectionPoolOptions extends Omit<PoolOptions, "idleTimeToLive"> {
+export interface ConnectionPoolOptions<E = never, R = never> extends Omit<PoolOptions<E, R>, "idleTimeToLive"> {
   /** Opaque backend id for this single connection. Defaults to `defaultBackendId` (`"default"`). */
   readonly id?: string | undefined
 }
@@ -372,6 +395,9 @@ export class DynamicComfyBackends extends Context.Service<
   }
 >()("effect-comfy/pool/DynamicComfyBackends") {}
 
+// The age at which the record of a prompt that is still in a queue is written again.
+const recordAge = Duration.minutes(5)
+
 const isConnecting = ComfyConnection.ConnectionState.isAnyOf(["Connecting", "Reconnecting"])
 
 interface HealthChangeOptions {
@@ -395,17 +421,22 @@ const buildPool = Effect.fnUntraced(function* <R>(
   makeLayerMap: (
     bindCallbacks: (id: BackendId, eagerConnect: boolean) => Effect.Effect<BackendCallbacks>
   ) => Effect.Effect<LayerMap.LayerMap<BackendId, BackendEntry, UnknownBackend>, never, Scope.Scope | R>,
-  { breaker, hooks, monitorConfig, previewStore, unhealthyThreshold }: PoolSetup,
+  { breaker, monitorConfig, previewStore, promptDirectory, unhealthyThreshold }: PoolSetup,
   reactivity: Reactivity.Reactivity
 ) {
   const stateRef = yield* TxSubscriptionRef.make(HashMap.fromIterable(initial))
+  const directory = yield* poolDirectory(promptDirectory, (id) =>
+    Effect.map(TxSubscriptionRef.get(stateRef), (records) =>
+      Option.map(HashMap.get(records, id), ({ server }) => server)
+    )
+  )
   const generationsRef = yield* TxRef.make(HashMap.empty<BackendId, number>())
   // Pool-wide monotonic floor per BackendId (never cleared on removal) so a
   // reset or re-registered backend never collides with old breaker keys.
   const circuitEpochFloorRef = yield* TxRef.make(HashMap.empty<BackendId, number>())
   const capabilitiesRef = yield* TxRef.make(HashMap.empty<BackendId, HashSet.HashSet<string>>())
   const cursorRef = yield* TxRef.make(0)
-  const breakerEffect = Effect.succeed(breaker)
+  const attachedHooks = yield* makeAttached
   // Of a backend whose calls the breaker has yet to count.
   const newCircuit: CircuitState | undefined = Option.isSome(breaker) ? "Closed" : undefined
 
@@ -469,8 +500,13 @@ const buildPool = Effect.fnUntraced(function* <R>(
     Option.isSome(transition)
       ? Effect.andThen(
           refreshOnRecovery && recoveredToHealthy(transition) ? refreshAll : Effect.void,
-          runHook(hooks, (service) =>
-            service.onBackendHealthChange?.({ backendId: id, from: transition.value[0], to: transition.value[1] })
+          Effect.flatMap(Ref.get(attachedHooks), (told) =>
+            // One that interrupts itself would end the watch on the backends that it runs in.
+            Effect.ignoreCause(
+              runHook(told, (hooks) =>
+                hooks.onBackendHealthChange?.({ backendId: id, from: transition.value[0], to: transition.value[1] })
+              )
+            )
           )
         )
       : Effect.void
@@ -805,11 +841,9 @@ const buildPool = Effect.fnUntraced(function* <R>(
       })
     )
 
-  const directory = Context.get(yield* Layer.build(PromptDirectory.layerMemory()), PromptDirectory.PromptDirectory)
-
   const monitorHost: MonitorHost = {
     get,
-    getBreaker: breakerEffect,
+    breaker,
     circuitKeyAndEpoch,
     onProbeSuccess: Effect.fnUntraced(function* (id, result, expectedEpoch) {
       yield* onProbeSuccess(id, result, expectedEpoch)
@@ -817,11 +851,28 @@ const buildPool = Effect.fnUntraced(function* <R>(
       if (Option.isNone(record) || record.value.circuitEpoch !== expectedEpoch) {
         return
       }
-      // A pool that starts anew learns here which backend has a prompt sent before.
+      // A pool that starts anew learns here which backend has a prompt sent before. A record says so
+      // for a while after the prompt has left the queue, so one that ages is written again, though not
+      // on each check: the directory may keep its records on disk.
       yield* Effect.forEach(
         result.promptIds,
-        (promptId) => directory.set(promptId, { backendId: id, uncertain: false, recordedAt: result.observedAt }),
+        Effect.fnUntraced(function* (promptId) {
+          const known = Option.exists(
+            yield* directory.get(promptId),
+            ({ backendId, recordedAt, uncertain }) =>
+              backendId === id &&
+              !uncertain &&
+              Duration.isLessThan(DateTime.distance(recordedAt, result.observedAt), recordAge)
+          )
+          if (!known) {
+            yield* directory.set(promptId, { backendId: id, uncertain: false, recordedAt: result.observedAt })
+          }
+        }),
         { discard: true }
+      ).pipe(
+        // A directory of the program's own may break or hang. The checks go on.
+        Effect.timeout(monitorConfig.healthCheckTimeout),
+        Effect.ignoreCause({ log: true, message: "Could not note which prompts a backend has" })
       )
       // A WebSocket that gave up leaves the backend unhealthy, so no call would
       // open it again though ComfyUI answers.
@@ -874,19 +925,16 @@ const buildPool = Effect.fnUntraced(function* <R>(
     resetCircuit,
     preview: (promptId) => previewStore.get(promptId),
     "~effect-comfy/pool/ComfyBackends": {
+      hooks: attachedHooks,
+      observers: yield* Layer.makeMemoMap,
       startCall,
       countQueued,
       servers,
       reportQueue,
       reportCapabilities,
-      circuitBreaker: breakerEffect,
+      breaker,
       circuitKeyFor,
       directory,
-      fileHolders: yield* makeFileHolders((id) =>
-        Effect.map(TxSubscriptionRef.get(stateRef), (records) =>
-          Option.map(HashMap.get(records, id), ({ server }) => server)
-        )
-      ),
       queueGate: yield* makeGate<ComfySchema.PromptId>(),
       copyGate: yield* makeGate<string>()
     }
@@ -912,12 +960,12 @@ interface PoolSetup {
   readonly previewStore: Previews.PreviewStore["Service"]
   readonly monitorConfig: MonitorConfig
   readonly unhealthyThreshold: number
-  readonly hooks: Option.Option<PoolHooks["Service"]>
   readonly breaker: Option.Option<CircuitBreaker.CircuitBreaker>
+  readonly promptDirectory: PromptDirectory.PromptDirectory
 }
 
-const resolvePoolSetup = Effect.fnUntraced(function* (
-  options: Omit<PoolOptions, "idleTimeToLive"> | undefined,
+const resolvePoolSetup = Effect.fnUntraced(function* <E, R>(
+  options: Omit<PoolOptions<E, R>, "idleTimeToLive"> | undefined,
   eagerIds: HashSet.HashSet<BackendId>,
   defaultHealthCheckEnabled: boolean
 ) {
@@ -932,8 +980,10 @@ const resolvePoolSetup = Effect.fnUntraced(function* (
   const unhealthyThreshold = yield* CheckOption.positiveInteger("unhealthyThreshold", options?.unhealthyThreshold ?? 2)
   const existingPreviews = yield* Effect.serviceOption(Previews.PreviewStore)
   const previewStore = Option.isSome(existingPreviews) ? existingPreviews.value : yield* Previews.make()
-  const hooks = yield* Effect.serviceOption(PoolHooks)
-  const breaker = yield* Effect.serviceOption(CircuitBreaker.CircuitBreaker)
+  const breaker = yield* Effect.transposeOption(
+    Option.map(Option.fromUndefinedOr(options?.circuitBreaker), (settings) => makeCircuitBreaker(settings))
+  )
+  const promptDirectory = yield* options?.promptDirectory ?? PromptDirectory.memory()
   const monitorConfig: MonitorConfig = {
     healthCheckInterval,
     healthCheckTimeout,
@@ -942,7 +992,7 @@ const resolvePoolSetup = Effect.fnUntraced(function* (
     eagerIds,
     probeCapabilities: options?.probeCapabilities ?? false
   }
-  return { previewStore, hooks, breaker, unhealthyThreshold, monitorConfig }
+  return { previewStore, breaker, promptDirectory, unhealthyThreshold, monitorConfig }
 })
 
 const backendEntryLayerFor = (
@@ -960,9 +1010,9 @@ const backendEntryLayerFor = (
       )
   })
 
-const makeManagedPool = Effect.fnUntraced(function* (
+const makeManagedPool = Effect.fnUntraced(function* <E, R>(
   entries: ReadonlyArray<readonly [string, BackendSpec]>,
-  options: PoolOptions | undefined,
+  options: PoolOptions<E, R> | undefined,
   buildLayerMap: (
     validated: ReadonlyArray<ValidatedEntry<BackendSpec>>,
     previewStore: Previews.PreviewStore["Service"],
@@ -1007,10 +1057,14 @@ const makeManagedPool = Effect.fnUntraced(function* (
  * @since 0.0.5
  * @category layers
  */
-export const layerWithoutReactivity = (
+export const layerWithoutReactivity = <E = never, R = never>(
   backends: Readonly<Record<string, BackendSpec>>,
-  options?: PoolOptions
-): Layer.Layer<ComfyBackends, never, HttpClient.HttpClient | Socket.WebSocketConstructor | Reactivity.Reactivity> =>
+  options?: PoolOptions<E, R>
+): Layer.Layer<
+  ComfyBackends,
+  E,
+  HttpClient.HttpClient | Socket.WebSocketConstructor | Reactivity.Reactivity | Exclude<R, Scope.Scope>
+> =>
   Layer.effect(
     ComfyBackends,
     Effect.gen(function* () {
@@ -1036,10 +1090,8 @@ export const layerWithoutReactivity = (
 /**
  * Static pool of named ComfyUI backends.
  *
- * Reads optional `PoolHooks` and `CircuitBreaker.CircuitBreaker` from context
- * via `Effect.serviceOption` when provided. Invalidates in Effect's
- * `Reactivity.layer`: merge that layer into the program to read or listen to
- * the same one.
+ * Invalidates in Effect's `Reactivity.layer`: merge that layer into the
+ * program to read or listen to the same one.
  *
  * Dies with `ComfyConnection.InvalidOption` when `backends` is empty, any key
  * is not a valid `BackendId`, any `weight` is not finite and positive, any
@@ -1049,10 +1101,10 @@ export const layerWithoutReactivity = (
  * @since 0.0.3
  * @category layers
  */
-export const layer = (
+export const layer = <E = never, R = never>(
   backends: Readonly<Record<string, BackendSpec>>,
-  options?: PoolOptions
-): Layer.Layer<ComfyBackends, never, HttpClient.HttpClient | Socket.WebSocketConstructor> =>
+  options?: PoolOptions<E, R>
+): Layer.Layer<ComfyBackends, E, HttpClient.HttpClient | Socket.WebSocketConstructor | Exclude<R, Scope.Scope>> =>
   layerWithoutReactivity(backends, options).pipe(Layer.provide(Reactivity.layer))
 
 /**
@@ -1062,13 +1114,13 @@ export const layer = (
  * @since 0.0.5
  * @category layers
  */
-export const layerDynamicWithoutReactivity = (
+export const layerDynamicWithoutReactivity = <E = never, R = never>(
   initial: Readonly<Record<string, BackendSpec>> = {},
-  options?: PoolOptions
+  options?: PoolOptions<E, R>
 ): Layer.Layer<
   ComfyBackends | DynamicComfyBackends,
-  never,
-  HttpClient.HttpClient | Socket.WebSocketConstructor | Reactivity.Reactivity
+  E,
+  HttpClient.HttpClient | Socket.WebSocketConstructor | Reactivity.Reactivity | Exclude<R, Scope.Scope>
 > =>
   Layer.effectContext(
     Effect.gen(function* () {
@@ -1076,7 +1128,7 @@ export const layerDynamicWithoutReactivity = (
       const mutationLock = yield* Semaphore.make(1)
       // A change to the pool's members is several steps, and stopping between
       // two would leave the spec, the record and the monitor at odds.
-      const mutate = <A, E>(change: Effect.Effect<A, E>): Effect.Effect<A, E> =>
+      const mutate = <A, E2>(change: Effect.Effect<A, E2>): Effect.Effect<A, E2> =>
         mutationLock.withPermits(1)(Effect.uninterruptible(change))
       // Numbers for registrations and servers; the initial ones have 0.
       const lastNumber = yield* Ref.make(0)
@@ -1290,11 +1342,14 @@ export const layerDynamicWithoutReactivity = (
  * @since 0.0.3
  * @category layers
  */
-export const layerDynamic = (
+export const layerDynamic = <E = never, R = never>(
   initial: Readonly<Record<string, BackendSpec>> = {},
-  options?: PoolOptions
-): Layer.Layer<ComfyBackends | DynamicComfyBackends, never, HttpClient.HttpClient | Socket.WebSocketConstructor> =>
-  layerDynamicWithoutReactivity(initial, options).pipe(Layer.provide(Reactivity.layer))
+  options?: PoolOptions<E, R>
+): Layer.Layer<
+  ComfyBackends | DynamicComfyBackends,
+  E,
+  HttpClient.HttpClient | Socket.WebSocketConstructor | Exclude<R, Scope.Scope>
+> => layerDynamicWithoutReactivity(initial, options).pipe(Layer.provide(Reactivity.layer))
 
 /**
  * Adapts a single `ComfyConnection` into a one-backend `ComfyBackends` pool so
@@ -1307,9 +1362,9 @@ export const layerDynamic = (
  * @since 0.0.3
  * @category layers
  */
-export const layerFromConnection = (
-  options?: ConnectionPoolOptions
-): Layer.Layer<ComfyBackends, never, ComfyConnection.ComfyConnection> =>
+export const layerFromConnection = <E = never, R = never>(
+  options?: ConnectionPoolOptions<E, R>
+): Layer.Layer<ComfyBackends, E, ComfyConnection.ComfyConnection | Exclude<R, Scope.Scope>> =>
   Layer.effect(
     ComfyBackends,
     Effect.gen(function* () {

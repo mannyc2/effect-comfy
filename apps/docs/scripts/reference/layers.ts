@@ -48,10 +48,6 @@ export const asked: Readonly<Record<string, Asked>> = {
   "ComfyConnection.layerWithoutReactivity": comfy,
   "ComfyPool.layerRemote": overSocket,
   "ComfyPool.layerRemoteHttp": overHttp,
-  "ComfyRouter.layerPinned": {
-    args: `PoolSchema.BackendId.make("gpu-0")`,
-    uses: [{ name: "PoolSchema", from: "effect-comfy/pool" }]
-  },
   "DryRun.layer": { args: "{ objectInfo }" },
   "FakeComfy.layerClientWith": files,
   "FakeComfy.layerWith": files,

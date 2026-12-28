@@ -134,7 +134,7 @@ layer(Env, { buildPerTest: true })("DescribeTemplate", (test) => {
           filename_prefix: "big"
         })
       })
-      const outOfRange = "BadValue 2.scale_by: Expected a value less than or equal to 8"
+      const outOfRange = "AboveMax 2.scale_by: 100 > 8"
       assert.deepStrictEqual(yield* problemsOf(comfy("DescribeTemplate", { source: inline(built) })), [
         "UnknownChoice 1.image: bird.png, of cat.png, dog.png",
         outOfRange
@@ -576,10 +576,7 @@ layer(Arranging, { buildPerTest: true })("RunTemplate", (test) => {
         params: { "Upscale.scale_by": 100 },
         uploads: { ...uploading, "Upscale.upscale_method": file("b.png") }
       },
-      [
-        "BadValue Upscale.scale_by = 2.scale_by: Expected a value less than or equal to 8",
-        "NotUploadable Upscale.upscale_method = 2.upscale_method"
-      ]
+      ["AboveMax Upscale.scale_by = 2.scale_by: 100 > 8", "NotUploadable Upscale.upscale_method = 2.upscale_method"]
     ],
     [
       "only an output that misses a link",

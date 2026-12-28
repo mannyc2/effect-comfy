@@ -3,9 +3,9 @@
  * what it knows those, and what it costs to find out.
  */
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, Layer, Order, Record, Ref, Schema, Stream } from "effect"
+import { Array, Effect, Order, Record, Ref, Schema, Stream } from "effect"
 import { type ComfyClient, ComfySchema } from "../../src/index.ts"
-import { ComfyRouter, PoolRouting, PoolSchema, PromptDirectory } from "../../src/pool/index.ts"
+import { ComfyRouter, PoolAffinity, PoolRouting, PoolSchema, PromptDirectory } from "../../src/pool/index.ts"
 import { Template } from "../../src/workflow/index.ts"
 import { down } from "../network.ts"
 import { gpu0, gpu1, openPool, Platform } from "../pools.ts"
@@ -80,7 +80,7 @@ const says = {
 }
 
 // However much it has to do, so that only the models count.
-const byModel = ComfyRouter.layerConsistentHash({ maxLoadFactor: Number.POSITIVE_INFINITY })
+const byModel = ComfyRouter.consistentHash({ maxLoadFactor: Number.POSITIVE_INFINITY })
 
 const Painted = Schema.Struct({
   "1": Schema.Struct({ inputs: Schema.Struct({ ckpt_name: Schema.String }) }),
@@ -147,7 +147,7 @@ layer(Platform)("A pool whose router goes by the models a run loads", (test) => 
 
   test.effect("does so among the backends that have a run's classes", () =>
     Effect.gen(function* () {
-      const router = ComfyRouter.layerCapabilityFilter({ base: byModel })
+      const router = ComfyRouter.capabilityFilter({ base: byModel })
       const pool = yield* openPool([having(models), having(models)], { router })
       yield* Effect.forEach([...models, ...models], (model) => sends.RunTemplate(pool.comfy, model))
       yield* assertSplit(pool)
@@ -157,7 +157,11 @@ layer(Platform)("A pool whose router goes by the models a run loads", (test) => 
   test.effect.each(["Run", "RunTemplate"] as const)("moves a %s for another LoRA only when it is told to", (call) =>
     Effect.gen(function* () {
       const split = Effect.fnUntraced(function* (tiers: ReadonlyArray<"model" | "adapter">) {
-        const pool = yield* openPool([having(models), having(models)], { router: byModel, affinity: { tiers } })
+        const router = ComfyRouter.consistentHash({
+          affinity: PoolAffinity.make({ tiers }),
+          maxLoadFactor: Number.POSITIVE_INFINITY
+        })
+        const pool = yield* openPool([having(models), having(models)], { router })
         yield* Effect.forEach(loras, (lora) => {
           const workflow = painting(other, lora)
           return call === "Run"
@@ -188,23 +192,18 @@ layer(Platform)("A pool whose router goes by the models a run loads", (test) => 
 })
 
 /** `router`, and what it is asked, with the key it is given. */
-const noting = Effect.fnUntraced(function* (router: Layer.Layer<ComfyRouter.ComfyRouter>) {
+const noting = Effect.fnUntraced(function* (router: Effect.Effect<ComfyRouter.ComfyRouter>) {
   const asked = yield* Ref.make<ReadonlyArray<readonly [procedure: string, key: string | undefined]>>([])
   return {
     asked: Ref.get(asked),
-    router: Layer.effect(
-      ComfyRouter.ComfyRouter,
-      Effect.map(ComfyRouter.ComfyRouter, (inner) =>
-        ComfyRouter.ComfyRouter.of({
-          ...inner,
-          route: (request, candidates) =>
-            Effect.andThen(
-              Ref.update(asked, (all) => Array.append(all, [request.procedure, request.affinityKey] as const)),
-              inner.route(request, candidates)
-            )
-        })
-      )
-    ).pipe(Layer.provide(router))
+    router: Effect.map(router, (inner): ComfyRouter.ComfyRouter => ({
+      ...inner,
+      route: (request, candidates) =>
+        Effect.andThen(
+          Ref.update(asked, (all) => Array.append(all, [request.procedure, request.affinityKey] as const)),
+          inner.route(request, candidates)
+        )
+    }))
   }
 })
 
@@ -262,13 +261,10 @@ layer(Platform)("The models of a template", (test) => {
   test.effect("are asked for when the pool has its prompt's backend no more", () =>
     Effect.gen(function* () {
       const { asked, router } = yield* noting(byModel)
-      const directory = Layer.effect(
-        PromptDirectory.PromptDirectory,
-        Effect.tap(PromptDirectory.PromptDirectory, (memory) =>
-          memory.set(promptId, { backendId: PoolSchema.BackendId.make("gpu-9"), uncertain: false })
-        )
-      ).pipe(Layer.provide(PromptDirectory.layerMemory()))
-      const pool = yield* openPool([having(models), having(models)], { router, directory })
+      const promptDirectory = Effect.tap(PromptDirectory.memory(), (memory) =>
+        memory.set(promptId, { backendId: PoolSchema.BackendId.make("gpu-9"), uncertain: false })
+      )
+      const pool = yield* openPool([having(models), having(models)], { router, promptDirectory })
       const source = ComfySchema.TemplateSource.cases.Inline.make({ workflow: painting(other) })
       yield* Stream.runDrain(pool.comfy("RunTemplate", { source, promptId }))
       assert.deepStrictEqual(yield* asked, [
@@ -279,11 +275,11 @@ layer(Platform)("The models of a template", (test) => {
   )
 
   test.effect.each<
-    readonly [when: string, router: Layer.Layer<ComfyRouter.ComfyRouter>, backends: number, key: string | undefined]
+    readonly [when: string, router: Effect.Effect<ComfyRouter.ComfyRouter>, backends: number, key: string | undefined]
   >([
     ["its caller has a key of its own", byModel, 2, "mine"],
     ["there is one backend", byModel, 1, undefined],
-    ["the router goes by something else", ComfyRouter.layerLeastLoaded(), 2, undefined]
+    ["the router goes by something else", ComfyRouter.leastLoaded(), 2, undefined]
   ])("are not asked for when %s", ([, inner, backends, key]) =>
     Effect.gen(function* () {
       const { asked, router } = yield* noting(inner)

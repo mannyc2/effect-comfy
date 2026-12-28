@@ -15,7 +15,7 @@ const run = { workflow: workflow("Busy"), promptId }
 layer(Platform)("A run whose caller goes away", (test) => {
   test.effect.each([
     ["without circuit breakers", {}],
-    ["with circuit breakers", { breaker: {} }]
+    ["with circuit breakers", { circuitBreaker: {} }]
   ] as const)("goes on when the network took them, on a pool %s", ([, setup]) =>
     Effect.gen(function* () {
       const pool = yield* openPool([{}, {}], setup)
@@ -36,7 +36,7 @@ layer(Platform)("A run whose caller goes away", (test) => {
 
   test.effect.each([
     ["without circuit breakers", {}],
-    ["with circuit breakers", { breaker: {} }]
+    ["with circuit breakers", { circuitBreaker: {} }]
   ] as const)("is cancelled when they stopped it, on a pool %s", ([, setup]) =>
     Effect.gen(function* () {
       const comfy = yield* (yield* openPoolHost(yield* openPool([{}, {}], setup))).poolClient()

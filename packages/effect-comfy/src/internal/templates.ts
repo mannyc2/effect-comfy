@@ -75,11 +75,11 @@ interface Made {
 // The classes whose kept definitions may be stale, given these problems: one that
 // a custom node was added for (`UnknownNodeClass`), one that changed since
 // (`WidgetsMismatch`), and one that lists a file uploaded or a model downloaded
-// since (`UnknownChoice`).
+// since (`UnknownChoice`, and `UnknownOption` when that is a DynamicCombo's key).
 const staleClasses = (problems: ReadonlyArray<WorkflowProblem>): ReadonlyArray<string> =>
   Array.dedupe(
     Array.filterMap(problems, (problem) =>
-      WorkflowProblem.isAnyOf(["UnknownNodeClass", "WidgetsMismatch", "UnknownChoice"])(problem)
+      WorkflowProblem.isAnyOf(["UnknownNodeClass", "WidgetsMismatch", "UnknownChoice", "UnknownOption"])(problem)
         ? Result.succeed(problem.classType)
         : Result.failVoid
     )

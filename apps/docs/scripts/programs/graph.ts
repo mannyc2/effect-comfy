@@ -16,7 +16,7 @@ const picture = { width: 1024, height: 1024 }
 
 /** Whether the editor can't hold an input because it is a list, such as the boxes of a layout node. */
 const isList = (workflow: ApiWorkflow.ApiWorkflow, problem: WorkflowProblem.WorkflowProblem): boolean =>
-  WorkflowProblem.WorkflowProblem.guards.Unplaceable(problem) &&
+  WorkflowProblem.guards.Unplaceable(problem) &&
   Option.exists(
     Option.flatMap(Record.get(workflow, problem.nodeId), ({ inputs }) => Record.get(inputs, problem.input)),
     (value) => Predicate.hasProperty(value, "__value__")

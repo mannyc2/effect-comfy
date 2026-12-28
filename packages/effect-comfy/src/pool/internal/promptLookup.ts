@@ -42,7 +42,7 @@ const placeOn = (handle: BackendHandle, promptId: PromptId) =>
 
 export const makePromptLookup = (
   backends: ComfyBackends["Service"],
-  directory: PromptDirectory["Service"],
+  directory: PromptDirectory,
   { askBackend, search }: Scatter
 ) => {
   // Where the pool sent the prompt, or saw it, on a backend it still has. It is

@@ -36,7 +36,7 @@ export const copyKey = (file: ImageRef, to: BackendId): string =>
  */
 export const makeCopier = (
   backends: ComfyBackends["Service"],
-  directory: PromptDirectory["Service"],
+  directory: PromptDirectory,
   { withGuardedRead }: Scatter
 ) => {
   const holds = (file: ImageRef, to: BackendId): Effect.Effect<boolean> =>

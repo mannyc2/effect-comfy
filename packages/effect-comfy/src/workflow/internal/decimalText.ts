@@ -1,6 +1,6 @@
 /**
  * Reads a number from decimal text, as `NodeSpec.fromText` does for `Int` and
- * `Float` inputs, and says why other text does not read as one.
+ * `Float` inputs.
  *
  * `Schema.FiniteFromString` reads text with `Number()`, which also takes
  * `0x10`, `0b11`, `0o7`, `5.`, padded text such as ` 12 ` and the empty
@@ -13,10 +13,7 @@
  */
 import { Schema } from "effect"
 
-const DecimalText = Schema.String.check(Schema.isStringFinite({ expected: "a decimal number" }))
+const DecimalText = Schema.String.check(Schema.isStringFinite())
 
-/**
- * The number that `text` reads as, or why it reads as none: "Expected a
- * decimal number" or "Expected a finite number".
- */
-export const decode = Schema.decodeUnknownResult(DecimalText.pipe(Schema.decodeTo(Schema.FiniteFromString)))
+/** The number that `text` reads as, if it does. */
+export const decode = Schema.decodeUnknownOption(DecimalText.pipe(Schema.decodeTo(Schema.FiniteFromString)))

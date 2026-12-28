@@ -26,8 +26,6 @@ import { internalsOf } from "./backendInternals.ts"
 /** Maximum number of backends probed or fanned out to concurrently. */
 export const SCATTER_CONCURRENCY = 8
 
-type DirectoryService = PromptDirectory["Service"]
-
 const isUnknownBackend = Schema.is(UnknownBackend)
 const isComfyRequestError = Schema.is(ComfyRequestError)
 const isAssetRefused = Schema.is(AssetRefused)
@@ -116,7 +114,7 @@ export const scatter = <Item, A, E>(
 
 /** Records that `backendId` has every file of `outputs`. */
 export const recordFiles = (
-  directory: DirectoryService,
+  directory: PromptDirectory,
   backendId: BackendId,
   outputs: HistoryEntry["outputs"]
 ): Effect.Effect<void> =>
@@ -124,7 +122,7 @@ export const recordFiles = (
 
 /** Records that `backendId` has every file that the prompts of `entries` made. */
 export const recordOutputs = (
-  directory: DirectoryService,
+  directory: PromptDirectory,
   backendId: BackendId,
   entries: ReadonlyArray<Pick<HistoryEntry, "outputs">>
 ): Effect.Effect<void> =>
@@ -191,7 +189,7 @@ export type Scatter = ReturnType<typeof makeScatter>
 
 export const makeScatter = (
   backends: ComfyBackends["Service"],
-  directory: DirectoryService,
+  directory: PromptDirectory,
   breaker: Option.Option<CircuitBreaker.CircuitBreaker>
 ) => {
   /** Runs `use` of the backend `id` through its circuit, by the circuit's key as it is before. */

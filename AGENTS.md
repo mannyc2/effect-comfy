@@ -69,7 +69,9 @@ when a subpath gains a user.
   ones we use and why not the others.
 - The owner approved Effect's unstable and experimental APIs, so use them without asking.
 - Callers choose behaviour by the `Layer` they provide (a server, a fake), not by an option that names
-  an implementation. Read a service that may be missing with `Effect.serviceOption`.
+  an implementation. Read a service that may be missing with `Effect.serviceOption`. But what a single layer
+  uses, such as the router of a pool, is an option of that layer: provided in the wrong place it would do
+  nothing and say nothing.
 - Every failure a caller can cause is a `Schema.TaggedError` that carries what they need to act on it.
 - Parse everything from outside (HTTP, WebSocket, JSON) with `Schema`, with no type assertions.
 - For one operation, call a dual API data-first, `Effect.map(effect, (x) => f(x))`. Inside `pipe`, call

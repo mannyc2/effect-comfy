@@ -15,7 +15,8 @@ import {
   Predicate,
   Record,
   type Redacted,
-  Schema
+  Schema,
+  type Scope
 } from "effect"
 import { CliError } from "effect/cli"
 import type { HttpClient, HttpRouter } from "effect/http"
@@ -163,59 +164,60 @@ const stateDirectory = (port: number) =>
   ).pipe(Layer.provide(UserDirectories.layer))
 
 /** Keeps which backend has which prompt where `--prompt-directory` says: by default on disk, if it can. */
-const promptDirectoryLayer = (
+const promptDirectoryOf = (
   where: string | undefined,
   port: number
-): Layer.Layer<PromptDirectory.PromptDirectory, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> => {
+): Effect.Effect<
+  PromptDirectory.PromptDirectory,
+  PlatformError.PlatformError,
+  FileSystem.FileSystem | Path.Path | Scope.Scope
+> => {
   if (where === "memory") {
-    return PromptDirectory.layerMemory()
+    return PromptDirectory.memory()
   }
-  const onDisk = PromptDirectory.layerKeyValueStore().pipe(
-    Layer.provide(where === undefined || where === "auto" ? stateDirectory(port) : KeyValueStore.layerFileSystem(where))
+  const onDisk = Effect.flatMap(
+    Layer.build(where === undefined || where === "auto" ? stateDirectory(port) : KeyValueStore.layerFileSystem(where)),
+    (store) => Effect.provideContext(PromptDirectory.keyValueStore(), store)
   )
   return where === undefined
-    ? Layer.catchTag(onDisk, "PlatformError", (error) =>
-        Layer.unwrap(
-          Effect.as(
-            Effect.logWarning(
-              "Which backend has which prompt is kept in memory, so a restart forgets it (--prompt-directory)",
-              error
-            ),
-            PromptDirectory.layerMemory()
-          )
+    ? Effect.catchTag(onDisk, "PlatformError", (error) =>
+        Effect.andThen(
+          Effect.logWarning(
+            "Which backend has which prompt is kept in memory, so a restart forgets it (--prompt-directory)",
+            error
+          ),
+          PromptDirectory.memory()
         )
       )
     : onDisk
 }
 
-const routerLayerOf = (strategy: RoutingStrategy): Layer.Layer<ComfyRouter.ComfyRouter> =>
+const routerOf = (strategy: RoutingStrategy): Effect.Effect<ComfyRouter.ComfyRouter> =>
   Match.value(strategy).pipe(
-    Match.when("least-loaded", () => ComfyRouter.layerLeastLoaded()),
-    Match.when("p2c", () => ComfyRouter.layerLeastLoaded({ powerOfTwoChoices: true })),
-    Match.when("round-robin", () => ComfyRouter.layerRoundRobin),
-    Match.when("consistent-hash", () => ComfyRouter.layerConsistentHash()),
+    Match.when("least-loaded", () => ComfyRouter.leastLoaded()),
+    Match.when("p2c", () => ComfyRouter.leastLoaded({ powerOfTwoChoices: true })),
+    Match.when("round-robin", () => ComfyRouter.roundRobin),
+    Match.when("consistent-hash", () => ComfyRouter.consistentHash()),
     Match.exhaustive
   )
 
-const breakerLayerOf = (
+const breakerOf = (
   cliOverride: Option.Option<boolean>,
   fileSetting: HostFileConfig["circuitBreaker"]
-): Option.Option<Layer.Layer<CircuitBreaker.CircuitBreaker>> => {
+): ComfyBackends.CircuitBreakerOptions | undefined => {
   const fileConfig = Predicate.isObject(fileSetting) ? fileSetting : undefined
   const fileEnabled = Predicate.isBoolean(fileSetting) ? fileSetting : (fileConfig?.enabled ?? true)
   const enabled = Option.getOrElse(cliOverride, () => fileEnabled)
   if (!enabled) {
-    return Option.none()
+    return undefined
   }
-  return Option.some(
-    ComfyBackends.layerCircuitBreaker({
-      tripPolicy:
-        fileConfig?.consecutiveFailures === undefined
-          ? undefined
-          : CircuitBreaker.consecutive(fileConfig.consecutiveFailures),
-      openDuration: fileConfig?.openSeconds === undefined ? undefined : Duration.seconds(fileConfig.openSeconds)
-    })
-  )
+  return {
+    tripPolicy:
+      fileConfig?.consecutiveFailures === undefined
+        ? undefined
+        : CircuitBreaker.consecutive(fileConfig.consecutiveFailures),
+    openDuration: fileConfig?.openSeconds === undefined ? undefined : Duration.seconds(fileConfig.openSeconds)
+  }
 }
 
 /**
@@ -296,7 +298,7 @@ export const buildMultiHostLayer = Effect.fnUntraced(function* (
     () => file?.promptDirectory ?? (merged.size > 1 ? undefined : "memory")
   )
 
-  const poolOptions: ComfyBackends.PoolOptions = {
+  const backends = ComfyBackends.layer(backendRecord, {
     healthCheckInterval:
       file?.healthCheckIntervalSeconds === undefined
         ? undefined
@@ -307,37 +309,25 @@ export const buildMultiHostLayer = Effect.fnUntraced(function* (
       file?.healthCheckTimeoutSeconds === undefined ? undefined : Duration.seconds(file.healthCheckTimeoutSeconds),
     unhealthyThreshold: file?.unhealthyThreshold,
     initialProbe: file?.initialProbe,
-    probeCapabilities: capabilityFilterEnabled
-  }
-
-  const baseBackends = ComfyBackends.layer(backendRecord, poolOptions)
-  const breaker = breakerLayerOf(input.circuitBreaker, file?.circuitBreaker)
-  const backendsWithBreaker = Option.match(breaker, {
-    onNone: () => baseBackends,
-    onSome: (breakerLayer) => baseBackends.pipe(Layer.provideMerge(breakerLayer))
+    probeCapabilities: capabilityFilterEnabled,
+    circuitBreaker: breakerOf(input.circuitBreaker, file?.circuitBreaker),
+    promptDirectory: promptDirectoryOf(promptDirectory, input.port)
   })
-  const backendsLayer = metricsEnabled
-    ? backendsWithBreaker.pipe(Layer.provideMerge(HostObservability.layerMetrics))
-    : backendsWithBreaker
+  const router = routerOf(routing)
 
   const coreHost = MultiHost.layer({
     token: input.token,
     adminToken: Option.getOrUndefined(input.adminToken),
     storage,
     userdataBackend,
+    router: capabilityFilterEnabled ? ComfyRouter.capabilityFilter({ base: router }) : router,
     backendRoutes: backendRoutesEnabled ? "/backends" : false,
     healthEndpoints,
     cluster: clusterEnabled,
     ...browserAccess(input, file)
   })
 
-  const baseRouter = routerLayerOf(routing)
-  const coreAndPrometheus = metricsEnabled ? Layer.merge(coreHost, HostObservability.layerPrometheus()) : coreHost
-  // Stage router above backendsLayer so ComfyBackends is constructed once and
-  // shared cleanly between MultiHost, layerPrometheus, and layerCapabilityFilter.
-  const withRouter = capabilityFilterEnabled
-    ? coreAndPrometheus.pipe(Layer.provide(ComfyRouter.layerCapabilityFilter({ base: baseRouter })))
-    : coreAndPrometheus.pipe(Layer.provide(baseRouter))
-
-  return withRouter.pipe(Layer.provide([backendsLayer, promptDirectoryLayer(promptDirectory, input.port)]))
+  return (metricsEnabled ? Layer.merge(coreHost, HostObservability.layerPrometheus()) : coreHost).pipe(
+    Layer.provide(backends)
+  )
 })

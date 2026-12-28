@@ -282,11 +282,11 @@ describe("Template.make", () => {
         "5": node("Odd", { odd: likeLink })
       },
       [
-        'BadValue 3.mode: Expected "fast" | "encode" | "plain"',
+        'WrongKind 3.mode: {"__value__":["1",0]} for COMFY_DYNAMICCOMBO_V3',
         "MalformedLink 1.editor_state",
         "MalformedLink 1.last_incoming",
         "MalformedLink 5.odd",
-        "BadValue 2.scale_by: Expected number"
+        'WrongKind 2.scale_by: ["1",0] for FLOAT'
       ]
     ],
     ["a link to no node", { "1": save(["9", 0]) }, ["MissingSource 1.images: 9"]],
@@ -613,19 +613,25 @@ describe("the inputs a dynamic input expands into", () => {
       "with an option that is none",
       "Pick",
       { mode: "medium" },
-      ["UnknownChoice 1.mode: medium, of fast, encode, plain"]
+      ["UnknownOption 1.mode: medium, of fast, encode, plain"]
+    ],
+    [
+      "with an option wrapped as a list's value is, which ComfyUI does not unwrap",
+      "Pick",
+      { mode: { __value__: "plain" } },
+      ['WrongKind 1.mode: {"__value__":"plain"} for COMFY_DYNAMICCOMBO_V3']
     ],
     [
       "with one that is near another's",
       "Pick",
       { mode: "encode", "mode.codec": "h265" },
-      ["UnknownChoice 1.mode.codec: h265, near h264"]
+      ["UnknownOption 1.mode.codec: h265, near h264"]
     ],
     [
       "with values its option's inputs do not take",
       "Pick",
       { mode: "fast", "mode.steps": 0, "mode.seed": 7 },
-      ["BadValue 1.mode.steps: Expected a value greater than or equal to 1"]
+      ["BelowMin 1.mode.steps: 0 < 1"]
     ],
     [
       "with values a row past the fewest does not take",
@@ -638,7 +644,7 @@ describe("the inputs a dynamic input expands into", () => {
       },
       [
         "UnknownChoice 1.loras.1.name: missing.safetensors, of a.safetensors, b.safetensors",
-        "BadValue 1.loras.1.strength: Expected a value less than or equal to 10"
+        "AboveMax 1.loras.1.strength: 99 > 10"
       ]
     ]
   ])("are refused %s", ([, classType, inputs, problems]) =>
@@ -654,7 +660,7 @@ describe("the inputs a dynamic input expands into", () => {
         "mode.seed": 7
       })
       assert.deepStrictEqual(yield* problemsOf(Template.apply(template, { "1.mode.steps": 0, "1.mode": "plain" })), [
-        "BadValue 1.mode.steps: Expected a value greater than or equal to 1",
+        "BelowMin 1.mode.steps: 0 < 1",
         "NotSettable 1.mode: it chooses which other inputs the node has, which a template cannot change yet"
       ])
     })
@@ -726,7 +732,7 @@ describe("a template's settings", () => {
     [
       "an input with a default it does not take",
       { steps: { input: "3.steps", default: 0 } },
-      ["BadValue steps = 3.steps: Expected a value greater than or equal to 1"]
+      ["BelowMin steps = 3.steps: 0 < 1"]
     ],
     [
       "one input twice, each with a default",
@@ -920,7 +926,7 @@ describe("Template.apply", () => {
       { "3.model": "nope", "3.steps": 0, denoise: 0.5, "KSampler.cfg": 7, "3.cfg": 6 },
       [
         "NotSettable 3.model: it is connected to node 4",
-        "BadValue 3.steps: Expected a value greater than or equal to 1",
+        "BelowMin 3.steps: 0 < 1",
         "UnknownName denoise, near KSampler.denoise",
         "Conflict 3.cfg: KSampler.cfg, 3.cfg"
       ]
@@ -935,17 +941,14 @@ describe("Template.apply", () => {
       { "3.sampler_name": "ddim" },
       ["UnknownChoice 3.sampler_name: ddim, of euler, euler_ancestral, dpmpp_2m"]
     ],
-    ["text for a number", { "3.steps": "12" }, ["BadValue 3.steps: Expected number"]],
-    ["what is no number", { "3.cfg": Number.NaN }, ["BadValue 3.cfg: Expected a finite number"]],
+    ["text for a number", { "3.steps": "12" }, ['WrongKind 3.steps: "12" for INT']],
+    ["what is no number", { "3.cfg": Number.NaN }, ["WrongKind 3.cfg: NaN for FLOAT"]],
     // As JSON it is the text "<redacted>", which would be drawn.
-    ["a secret for a text", { "6.text": Redacted.make("key") }, ["BadValue 6.text: Expected string"]],
+    ["a secret for a text", { "6.text": Redacted.make("key") }, ["WrongKind 6.text: <redacted> for STRING"]],
     [
-      "text that reads as no number, and why",
+      "text that reads as no number",
       { "3.steps": "0x10", "3.cfg": " 8 " },
-      [
-        'BadValue 3.steps: Expected a decimal number, got "0x10"',
-        'BadValue 3.cfg: Expected a decimal number, got " 8 "'
-      ]
+      ['WrongKind 3.steps: "0x10" for INT', 'WrongKind 3.cfg: " 8 " for FLOAT']
     ]
   ])("reports %s", ([, values, problems]) =>
     Effect.gen(function* () {
@@ -1307,7 +1310,7 @@ describe("the seeds of a run", () => {
       assert.deepStrictEqual(yield* problemsOf(Template.apply(template, {})), ["MissingValue 1.seed"])
       const refused = Template.apply(template, { "1.noise_seed": -1 }, drawing)
       assert.deepStrictEqual(yield* problemsOf(Effect.provideService(refused, Random.Random, unused)), [
-        "BadValue 1.noise_seed: Expected a value greater than or equal to 0"
+        "BelowMin 1.noise_seed: -1 < 0"
       ])
     })
   )

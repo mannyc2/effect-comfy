@@ -55,16 +55,15 @@ const poolOfTwo = Effect.fnUntraced(function* (server: typeof FakeComfy.layer) {
       (context) => Context.get(context, ComfyConnection.ComfyConnection).baseUrl
     )
   )
-  return ComfyPool.layerComfyClient().pipe(
-    Layer.provide([
+  return ComfyPool.layerComfyClient({ router: ComfyRouter.roundRobin }).pipe(
+    Layer.provide(
       ComfyBackends.layer(
         Record.fromEntries(
           Array.map(urls, (baseUrl, index) => [PoolSchema.BackendId.make(`gpu-${index}`), { connection: { baseUrl } }])
         ),
         { healthCheckInterval: false }
-      ),
-      ComfyRouter.layerRoundRobin
-    ])
+      )
+    )
   )
 })
 

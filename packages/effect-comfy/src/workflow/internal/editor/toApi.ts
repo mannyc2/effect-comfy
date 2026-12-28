@@ -18,7 +18,7 @@ import {
 } from "./nodeWidgets.ts"
 import { openNodes } from "./openNodes.ts"
 import { isUnder, settled, widgetOf } from "./opening.ts"
-import { ConversionFailed } from "./problems.ts"
+import { ConversionFailed } from "./conversionFailed.ts"
 import { WorkflowProblem } from "../../WorkflowProblem.ts"
 import { queued, wrapList } from "./queuedValues.ts"
 import { BYPASSED, isGroupNodeType, MUTED, typeName } from "./savedGraph.ts"

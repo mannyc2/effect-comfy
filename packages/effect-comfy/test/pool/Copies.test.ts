@@ -151,7 +151,7 @@ layer(NodeSocket.layerWebSocketConstructor)("A run on another ComfyUI than its u
     ["download", gpu1, unreadable, ["Closed", "Open"], `reading it from "gpu-1" failed`]
   ])("fails at the %s when it may go nowhere else, and is not queued", ([step, failing, failsAs, circuits, message]) =>
     Effect.gen(function* () {
-      const opened = yield* openPool([{}, {}], { breaker: { tripPolicy: CircuitBreaker.consecutive(1) } })
+      const opened = yield* openPool([{}, {}], { circuitBreaker: { tripPolicy: CircuitBreaker.consecutive(1) } })
       yield* uploadTo(opened, gpu1, "photo.png", "a photo")
       yield* opened.reach(failing, failsAs)
       const run = PoolRouting.withBackend(opened.pool("QueuePrompt", { ...loadsPhoto, promptId }), gpu0)

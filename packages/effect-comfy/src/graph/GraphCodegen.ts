@@ -61,7 +61,7 @@ import { typesMatch } from "../internal/linkTypes.ts"
 import { listed } from "../internal/listed.ts"
 import { linkProblems } from "../internal/validation.ts"
 import type { ApiNode } from "../workflow/ApiWorkflow.ts"
-import { ConversionFailed } from "../workflow/internal/editor/problems.ts"
+import { ConversionFailed } from "../workflow/internal/editor/conversionFailed.ts"
 import { titleOf } from "../workflow/internal/inputNames.ts"
 import {
   AutogrowNames,

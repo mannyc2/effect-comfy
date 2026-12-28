@@ -2,13 +2,11 @@
  * Opt-in Effect `Metric` and `PrometheusMetrics` layers for `ComfyBackends`
  * and `MultiHost`.
  *
- * - `layerMetrics` provides `PoolHooks` recording which backend took each call,
- *   failovers, and health transitions into Effect's `Metric` registry (tagged only with
- *   opaque `BackendId`, `procedure`, `pinned`, `from`, `to`, `reason` — never
- *   URLs).
- * - `layerBackendMetrics` keeps per-backend pool gauges synced from
- *   `ComfyBackends.changes`.
- * - `layerPrometheus` pairs `layerBackendMetrics` with `GET /metrics` via
+ * - `layerMetrics` records which backend took each call, failovers, and health
+ *   transitions into Effect's `Metric` registry, and keeps gauges of each
+ *   backend (tagged only with opaque `BackendId`, `procedure`, `pinned`,
+ *   `from`, `to`, `reason` — never URLs).
+ * - `layerPrometheus` pairs `layerMetrics` with `GET /metrics` via
  *   `effect/observability/PrometheusMetrics`.
  *
  * @since 0.0.3
@@ -18,7 +16,8 @@ import type { HttpRouter } from "effect/http"
 import { PrometheusMetrics } from "effect/observability"
 import { ComfyBackends } from "../pool/ComfyBackends.ts"
 import { isReadyBackend, isWithoutGpu } from "../pool/internal/eligibility.ts"
-import { PoolHooks, runHook } from "../pool/PoolHooks.ts"
+import { oncePerPool } from "../pool/internal/oncePerPool.ts"
+import * as PoolHooks from "../pool/PoolHooks.ts"
 import { BackendHealth, type BackendId, type BackendSnapshot } from "../pool/PoolSchema.ts"
 
 const healthLabel = (health: BackendHealth): string =>
@@ -33,9 +32,9 @@ const healthLabel = (health: BackendHealth): string =>
 const isHealthyMetric = (snapshot: BackendSnapshot): number => (isReadyBackend(snapshot) ? 1 : 0)
 
 /**
- * Standard Effect `Metric` instruments recorded by `layerMetrics` and
- * `layerBackendMetrics`. Every metric attribute uses opaque `BackendId`s and
- * wire-safe labels — never internal backend URLs or hostnames.
+ * Standard Effect `Metric` instruments recorded by `layerMetrics`. Every metric
+ * attribute uses opaque `BackendId`s and wire-safe labels — never internal
+ * backend URLs or hostnames.
  *
  * @since 0.0.3
  * @category metrics
@@ -70,59 +69,37 @@ export const metrics = {
   })
 } as const
 
-/**
- * Provides `PoolHooks` that records which backend took each routed call,
- * failovers, and health transitions into Effect's `Metric` registry (preserving
- * any outer `PoolHooks` already in context).
- *
- * @since 0.0.3
- * @category layers
- */
-export const layerMetrics: Layer.Layer<PoolHooks> = Layer.effect(
-  PoolHooks,
-  Effect.map(Effect.serviceOption(PoolHooks), (outer) =>
-    PoolHooks.of({
-      onRouteDecision: (decision) => runHook(outer, (service) => service.onRouteDecision?.(decision)),
-      // Not at the decision: a failover can still move the call to another backend.
-      onRouteSettled: (decision) =>
-        Effect.andThen(
-          Metric.update(
-            Metric.withAttributes(metrics.routesTotal, {
-              backend: decision.backendId,
-              procedure: decision.procedure,
-              pinned: decision.pinned ? "true" : "false"
-            }),
-            1
-          ),
-          runHook(outer, (service) => service.onRouteSettled?.(decision))
-        ),
-      onFailover: (failover) =>
-        Effect.andThen(
-          Metric.update(
-            Metric.withAttributes(metrics.failoversTotal, {
-              from: failover.from,
-              to: failover.to,
-              reason: failover.reason
-            }),
-            1
-          ),
-          runHook(outer, (service) => service.onFailover?.(failover))
-        ),
-      onBackendHealthChange: (change) =>
-        Effect.andThen(
-          Metric.update(
-            Metric.withAttributes(metrics.healthTransitionsTotal, {
-              backend: change.backendId,
-              from: healthLabel(change.from),
-              to: healthLabel(change.to)
-            }),
-            1
-          ),
-          runHook(outer, (service) => service.onBackendHealthChange?.(change))
-        )
-    })
-  )
-)
+// Counts what the pool did.
+const layerCounters = PoolHooks.layer({
+  // Not at the decision: a failover can still move the call to another backend.
+  onRouteSettled: (decision) =>
+    Metric.update(
+      Metric.withAttributes(metrics.routesTotal, {
+        backend: decision.backendId,
+        procedure: decision.procedure,
+        pinned: decision.pinned ? "true" : "false"
+      }),
+      1
+    ),
+  onFailover: (failover) =>
+    Metric.update(
+      Metric.withAttributes(metrics.failoversTotal, {
+        from: failover.from,
+        to: failover.to,
+        reason: failover.reason
+      }),
+      1
+    ),
+  onBackendHealthChange: (change) =>
+    Metric.update(
+      Metric.withAttributes(metrics.healthTransitionsTotal, {
+        backend: change.backendId,
+        from: healthLabel(change.from),
+        to: healthLabel(change.to)
+      }),
+      1
+    )
+})
 
 const removeBackendGauges = (id: BackendId): Effect.Effect<void> => {
   const attrs = { backend: id }
@@ -195,41 +172,53 @@ const syncBackendGauges = (
     )
   })
 
+// Says how each backend is, from `ComfyBackends.changes`.
+const layerGauges = oncePerPool(
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const backends = yield* ComfyBackends
+      const trackedRef = yield* Ref.make<TrackedGauges>({
+        activeIds: HashSet.empty(),
+        vramIds: HashSet.empty()
+      })
+      // Register cleanup BEFORE forking so LIFO scope close stops the stream
+      // fiber first, then removes every gauge series cleanly without racing.
+      yield* Effect.addFinalizer(() =>
+        Effect.flatMap(Ref.get(trackedRef), ({ activeIds }) =>
+          Effect.forEach(activeIds, (id) => removeBackendGauges(id), { discard: true })
+        )
+      )
+      yield* backends.changes.pipe(
+        Stream.runForEach((snapshots) => syncBackendGauges(trackedRef, snapshots)),
+        Effect.forkScoped({ startImmediately: true })
+      )
+    })
+  )
+)
+
 /**
- * Observes `ComfyBackends.changes` in the background and keeps per-backend
- * Effect `Metric` gauges (`queue_running`, `queue_pending`, `in_flight`,
- * `vram_free_bytes`, `healthy`) updated for the lifetime of the pool scope,
- * removing stale series when a backend deregisters, stops reporting VRAM, or
- * the layer scope closes. A backend without a GPU has no `vram_free_bytes`.
+ * Records what the pool does in Effect's `Metric` registry (`metrics`): which
+ * backend took each routed call, failovers, and health transitions, from when
+ * it is built (see `PoolHooks.layerEffect`), and gauges of each backend.
+ *
+ * It counts once for each pool, however many hosts and servers over that pool
+ * have it, in the `Metric.MetricRegistry` of the first. Servers in one program
+ * share that unless they are given their own, so `GET /metrics` of each tells of
+ * the whole pool.
+ *
+ * A gauge's series ends when its backend deregisters, stops reporting VRAM, or
+ * the last layer over the pool closes. A backend without a GPU has no
+ * `vram_free_bytes`.
  *
  * @since 0.0.3
  * @category layers
  */
-export const layerBackendMetrics: Layer.Layer<never, never, ComfyBackends> = Layer.effectDiscard(
-  Effect.gen(function* () {
-    const backends = yield* ComfyBackends
-    const trackedRef = yield* Ref.make<TrackedGauges>({
-      activeIds: HashSet.empty(),
-      vramIds: HashSet.empty()
-    })
-    // Register cleanup BEFORE forking so LIFO scope close stops the stream
-    // fiber first, then removes every gauge series cleanly without racing.
-    yield* Effect.addFinalizer(() =>
-      Effect.flatMap(Ref.get(trackedRef), ({ activeIds }) =>
-        Effect.forEach(activeIds, (id) => removeBackendGauges(id), { discard: true })
-      )
-    )
-    yield* backends.changes.pipe(
-      Stream.runForEach((snapshots) => syncBackendGauges(trackedRef, snapshots)),
-      Effect.forkScoped({ startImmediately: true })
-    )
-  })
-)
+export const layerMetrics: Layer.Layer<never, never, ComfyBackends> = Layer.merge(layerCounters, layerGauges)
 
 /**
  * Exposes Effect metrics in Prometheus text exposition format on `GET /metrics`
- * (or `options.path`) via `effect/observability/PrometheusMetrics` while
- * continuously syncing per-backend pool gauges from `ComfyBackends`.
+ * (or `options.path`) via `effect/observability/PrometheusMetrics`, `layerMetrics`
+ * among them, which it brings along.
  *
  * The `/metrics` route is unauthenticated (matching standard Prometheus scrape
  * targets) and intended for private scrape networks or sidecars. Every metric
@@ -241,4 +230,4 @@ export const layerBackendMetrics: Layer.Layer<never, never, ComfyBackends> = Lay
 export const layerPrometheus = (
   options?: PrometheusMetrics.HttpOptions
 ): Layer.Layer<never, never, HttpRouter.HttpRouter | ComfyBackends> =>
-  Layer.merge(PrometheusMetrics.layerHttp(options), layerBackendMetrics)
+  Layer.merge(PrometheusMetrics.layerHttp(options), layerMetrics)

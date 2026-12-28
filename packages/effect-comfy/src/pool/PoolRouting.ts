@@ -45,7 +45,7 @@ export const tagsHeader = "x-comfy-tags"
 
 /**
  * RPC header carrying an optional model/checkpoint affinity key for
- * consistent-hashing routers (`ComfyRouter.layerConsistentHash`).
+ * consistent-hashing routers (`ComfyRouter.consistentHash`).
  *
  * @since 0.0.3
  * @category constants
@@ -114,7 +114,7 @@ export const withTags: {
 /**
  * Attaches `x-comfy-affinity` to every outgoing RPC call made inside `self`
  * (either an `Effect` or a `Stream`), hinting consistent-hashing routers
- * (`ComfyRouter.layerConsistentHash`) to prefer the same warm GPU for matching
+ * (`ComfyRouter.consistentHash`) to prefer the same warm GPU for matching
  * keys.
  *
  * **Example** (Attaching a model affinity key to pooled RPC calls)

@@ -237,7 +237,7 @@ writes a line per rejected input, `missingInputFiles` lists the files a loader n
 
 ```ts
 comfy("Run", { workflow }).pipe(
-  Effect.tapErrorTag("PromptValidationError", (error) => Console.error(ComfyError.formatValidationError(error)))
+  Stream.tapErrorTag("PromptValidationError", (error) => Console.error(ComfyError.formatValidationError(error)))
 )
 ```
 

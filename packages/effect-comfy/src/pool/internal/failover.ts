@@ -26,8 +26,9 @@ import * as EditorWorkflow from "../../workflow/EditorWorkflow.ts"
 import * as Template from "../../workflow/Template.ts"
 import { WorkflowProblem } from "../../workflow/WorkflowProblem.ts"
 import { type NoAvailableBackend, UploadNotCopied } from "../PoolError.ts"
-import { type Failover as FailoverEvent, type PoolHooks, runHook } from "../PoolHooks.ts"
+import type { Failover as FailoverEvent } from "../PoolHooks.ts"
 import type { BackendId } from "../PoolSchema.ts"
+import type { Listeners } from "./hooks.ts"
 import { startRoute } from "./routeReport.ts"
 import { isCircuitBreakerError, isCircuitRejection, openStream, withoutCircuitError } from "./circuit.ts"
 import type { Scatter } from "./scatter.ts"
@@ -132,8 +133,8 @@ interface Failover<Attempt> {
   readonly onAttemptFailure?: (id: BackendId, error: unknown) => Effect.Effect<void>
 }
 
-/** Makes the two ways to try a call on several backends, which report it to `hooks`. */
-export const makeFailover = ({ throughCircuit }: Scatter, hooks: Option.Option<PoolHooks["Service"]>) => {
+/** Makes the two ways to try a call on several backends, which report it to `listeners`. */
+export const makeFailover = ({ throughCircuit }: Scatter, listeners: Listeners) => {
   /**
    * Tries the call on the first of `candidates`, each through its circuit, and
    * on the next one only when `shouldFailover` says so of the error. Fires
@@ -150,7 +151,7 @@ export const makeFailover = ({ throughCircuit }: Scatter, hooks: Option.Option<P
   }: Failover<Effect.Effect<A, E>>): Effect.Effect<A, E | NoAvailableBackend> =>
     Effect.gen(function* () {
       const { procedure } = call
-      const route = yield* startRoute(hooks, { procedure, backendId: candidates[0], candidates, pinned })
+      const route = yield* startRoute(listeners, { procedure, backendId: candidates[0], candidates, pinned })
       const tryFrom = ([id, ...later]: Array.NonEmptyReadonlyArray<BackendId>): Effect.Effect<
         A,
         E | CircuitBreaker.CircuitBreakerError
@@ -165,9 +166,7 @@ export const makeFailover = ({ throughCircuit }: Scatter, hooks: Option.Option<P
               (error) => shouldFailover(error),
               (error) =>
                 Effect.andThen(
-                  runHook(hooks, (service) =>
-                    service.onFailover?.({ ...call, from: id, to: later[0], reason: failoverReasonLabel(error) })
-                  ).pipe(Effect.ignoreCause, Effect.uninterruptible),
+                  route.movedOn({ ...call, from: id, to: later[0], reason: failoverReasonLabel(error) }),
                   tryFrom(later)
                 )
             )

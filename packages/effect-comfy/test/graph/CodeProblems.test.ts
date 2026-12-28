@@ -5,7 +5,7 @@ import { GraphCodegen } from "../../src/graph/index.ts"
 import { EditorWorkflow, WorkflowProblem } from "../../src/workflow/index.ts"
 import { classOf } from "../classes.ts"
 
-const { Loop, MalformedLink, MissingOutput, MissingSource } = WorkflowProblem.WorkflowProblem.cases
+const { Loop, MalformedLink, MissingOutput, MissingSource } = WorkflowProblem.cases
 
 const load = { class_type: "Load", inputs: {} }
 const showing = (link: unknown) => ({ class_type: "Show", inputs: { it: link } })

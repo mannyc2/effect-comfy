@@ -165,12 +165,14 @@ describe("Graph.validate", () => {
     [
       "text for a whole number",
       changed("3", { steps: "20" }),
-      [`Node 3 (KSampler)'s steps is "20", but takes a whole number (INT). Give it that.`]
+      [`Node 3 (KSampler)'s steps is "20", but takes a whole number (INT). Give it one in decimal digits, not as text.`]
     ],
     [
       "text for a number",
       scaled({ scale_by: "2" }),
-      [`Node 2 (ImageScaleBy)'s scale_by is "2", but takes a number (FLOAT). Give it that.`]
+      [
+        `Node 2 (ImageScaleBy)'s scale_by is "2", but takes a number (FLOAT). Give it one in decimal digits, not as text.`
+      ]
     ],
     [
       "a number that is none",

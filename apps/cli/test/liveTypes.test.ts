@@ -32,7 +32,7 @@ import {
 import { TestClock } from "effect/testing"
 import { ComfyClient, ComfyConnection, ComfySchema } from "effect-comfy"
 import { MultiHost } from "effect-comfy/host"
-import { ComfyBackends, ComfyRouter, PoolSchema } from "effect-comfy/pool"
+import { ComfyBackends, PoolSchema } from "effect-comfy/pool"
 import { FakeComfy, Samples } from "effect-comfy/testing"
 import { EditorWorkflow } from "effect-comfy/workflow"
 import * as LiveTypes from "../src/internal/liveTypes.ts"
@@ -71,14 +71,12 @@ const serveTwo = Effect.gen(function* () {
     ),
     (built) => Context.get(built, ComfyConnection.ComfyConnection)
   )
-  const backends = Layer.merge(
-    ComfyBackends.layer({ mine: { connection: { baseUrl } }, other: { connection: { baseUrl: other.baseUrl } } }),
-    Layer.succeed(
-      ComfyRouter.ComfyRouter,
-      ComfyRouter.ComfyRouter.of({ route: () => Effect.succeed([otherId, mineId]) })
-    )
-  )
-  const host = HttpRouter.serve(MultiHost.layer({ token: FakeComfy.token, userdataBackend: mineId }), {
+  const backends = ComfyBackends.layer({
+    mine: { connection: { baseUrl } },
+    other: { connection: { baseUrl: other.baseUrl } }
+  })
+  const router = Effect.succeed({ route: () => Effect.succeed([otherId, mineId] as const) })
+  const host = HttpRouter.serve(MultiHost.layer({ token: FakeComfy.token, router, userdataBackend: mineId }), {
     disableListenLog: true,
     disableLogger: true
   })

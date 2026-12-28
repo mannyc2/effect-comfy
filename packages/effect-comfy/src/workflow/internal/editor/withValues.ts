@@ -18,7 +18,7 @@ import {
   withoutForced
 } from "./nodeWidgets.ts"
 import { settled } from "./opening.ts"
-import { ConversionFailed } from "./problems.ts"
+import { ConversionFailed } from "./conversionFailed.ts"
 import { WorkflowProblem } from "../../WorkflowProblem.ts"
 import { holdingFor, unwrapList } from "./queuedValues.ts"
 import { typeName } from "./savedGraph.ts"

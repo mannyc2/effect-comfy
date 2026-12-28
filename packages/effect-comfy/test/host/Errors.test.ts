@@ -59,7 +59,7 @@ layer(Platform)("A pool with no server to give a call", (test) => {
   test.effect.each(["websocket", "http"] as const)("says how long to wait, over %s too", (protocol) =>
     Effect.gen(function* () {
       const pool = yield* openPool([{}], {
-        breaker: { tripPolicy: CircuitBreaker.consecutive(1), openDuration: "10 seconds" }
+        circuitBreaker: { tripPolicy: CircuitBreaker.consecutive(1), openDuration: "10 seconds" }
       })
       yield* Effect.flip(pool.inCircuit(gpu0, Effect.fail("down")))
       const host = yield* openPoolHost(pool, { protocol })

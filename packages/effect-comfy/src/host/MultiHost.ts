@@ -12,11 +12,11 @@
  *
  * - **Explicit targeting:** callers send `x-comfy-backend` (via
  *   `PoolRouting.withBackend`) or connect to `/backends/:backend/rpc`.
- * - **Pluggable pooling & routing:** provide `ComfyBackends` (with optional
- *   `ComfyBackends.layerCircuitBreaker()`), `ComfyRouter` (defaults to
- *   `ComfyRouter.layerLeastLoaded()`), `PromptDirectory` (defaults to
- *   `PromptDirectory.layerMemory()`), and `PoolHooks` layers from
- *   `effect-comfy/pool`.
+ * - **Pluggable pooling & routing:** its `router`, `rateLimit` and `hooks` are
+ *   options of the host, and `circuitBreaker` and `promptDirectory` of the
+ *   `ComfyBackends` it serves. Merge `PoolHooks.layer` and
+ *   `HostObservability.layerPrometheus` (or its `layerMetrics` alone, without
+ *   the page) beside the host, over the same pool.
  * - **Zero backend leakage:** internal URLs, hostnames, ports, error bodies
  *   (`KeepErrorBodies = false`), and Python tracebacks (`KeepTracebacks = false`)
  *   never leave the host. Unauthenticated callers are refused before rate
@@ -25,7 +25,7 @@
  *
  * @since 0.0.3
  */
-import { Array, Effect, Layer, Option, Predicate, Schema } from "effect"
+import { Array, Effect, Layer, Option, Predicate, Schema, type Scope } from "effect"
 import { Headers, HttpRouter, type HttpServerRequest } from "effect/http"
 import type * as ComfyHost from "../ComfyHost.ts"
 import type { ComfyRequestError } from "../ComfyError.ts"
@@ -70,12 +70,12 @@ export class MultiHostRpcs extends PooledHostRpcs {}
 export class MultiHostClusterRpcs extends MultiHostRpcs.merge(ClusterRpcs.HostAllClusterRpcs) {}
 
 /**
- * Options for `MultiHost.layer`.
+ * Options for `MultiHost.layer`. `E` and `R` are those of its `router`.
  *
  * @since 0.0.3
  * @category models
  */
-export interface Options extends ComfyHost.Options, PoolDispatchConfig {
+export interface Options<E = never, R = never> extends ComfyHost.Options, PoolDispatchConfig<E, R> {
   /**
    * Prefix for pinned per-backend WebSocket and image routes:
    * `GET <backendRoutes>/:backend/rpc` and
@@ -126,23 +126,16 @@ const respondPoolErrors = (image: Effect.Effect<Uint8Array, ComfyRequestError | 
  * auth-gated `/images/:filename` and `/previews/:promptId` routes, and
  * operational `/healthz` + `/readyz` endpoints to the `HttpRouter`.
  *
- * Reads optional services via `Effect.serviceOption`:
- * - `PromptDirectory` (defaults to `PromptDirectory.layerMemory()`)
- * - `ComfyRouter` (defaults to `ComfyRouter.layerLeastLoaded()`)
- * - `PoolHooks` (opt-in observability callbacks)
+ * It goes by the pool's own `PromptDirectory` and circuit breaker
+ * (`ComfyBackends.PoolOptions`), and queues a prompt id through the pool's own
+ * gate, so every client of one pool (`ComfyPool.layerClient`,
+ * `ComfyPool.layerComfyClient`, `MultiHost.layer`, `ClusterControl.layer`)
+ * sends a prompt id to one backend, once, whichever of them sends it.
  *
- * Without a `PromptDirectory`, it uses the one `ComfyBackends` holds, and it
- * queues a prompt id through the pool's own gate, so every client of one
- * pool (`ComfyPool.layerClient`, `ComfyPool.layerComfyClient`,
- * `MultiHost.layer`, `ClusterControl.layer`) sends a prompt id to one
- * backend, once, whichever of them sends it.
- *
- * Uses only the `CircuitBreaker` attached when `ComfyBackends` was built
- * (`ComfyBackends.layerCircuitBreaker()`); one provided to this layer alone,
- * such as an app's own for its other calls, is ignored. Dies with
- * `ComfyConnection.InvalidOption` when `userdataBackend` names an unregistered
- * backend id, or `rateLimit`, `allowedOrigins`, `cookieName` or `maxBodySize` is
- * invalid, and with `IllegalArgumentError` when `token` or `adminToken` is.
+ * Dies with `ComfyConnection.InvalidOption` when `userdataBackend` names an
+ * unregistered backend id, or `rateLimit`, `allowedOrigins`, `cookieName` or
+ * `maxBodySize` is invalid, and with `IllegalArgumentError` when `token` or
+ * `adminToken` is.
  *
  * `adminToken` is accepted wherever `token` is: `/rpc`, the pinned
  * routes, `/images`, `/previews` and `POST sessionPath`, as a bearer token
@@ -153,7 +146,9 @@ const respondPoolErrors = (image: Effect.Effect<Uint8Array, ComfyRequestError | 
  * @since 0.0.3
  * @category layers
  */
-export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.HttpRouter | ComfyBackends> =>
+export const layer = <E = never, R = never>(
+  options: Options<E, R>
+): Layer.Layer<never, E, HttpRouter.HttpRouter | ComfyBackends | Exclude<R, Scope.Scope>> =>
   Layer.unwrap(
     Effect.gen(function* () {
       // Until 0.0.13 it held the admin token: ignored, every user could drain the pool.

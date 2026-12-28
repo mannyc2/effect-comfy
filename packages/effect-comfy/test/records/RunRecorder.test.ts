@@ -316,14 +316,13 @@ const Network = Layer.merge(FetchHttpClient.layer, NodeSocket.layerWebSocketCons
 // Nothing answers there.
 const nowhere = { baseUrl: new URL("http://127.0.0.1:9") }
 
-const Several = ComfyPool.layerComfyClient().pipe(
-  Layer.provide([
+const Several = ComfyPool.layerComfyClient({ router: ComfyRouter.roundRobin }).pipe(
+  Layer.provide(
     ComfyBackends.layer(
       { "gpu-0": { connection: nowhere }, "gpu-1": { connection: nowhere } },
       { healthCheckInterval: false }
-    ),
-    ComfyRouter.layerRoundRobin
-  ])
+    )
+  )
 )
 
 layer(Layer.merge(Folder, Network), { buildPerTest: true })("a run through what doesn't say what it is", (it) => {

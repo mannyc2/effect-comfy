@@ -10,18 +10,22 @@
  * Its key is a string, as Effect's own are (`"~effect/Effect"`): a symbol that
  * is not exported stops a caller's declaration files from naming the service.
  */
-import { type Effect, type HashMap, Option, type Stream } from "effect"
+import { type Effect, type HashMap, type Layer, Option, type Stream } from "effect"
 import type { CircuitBreaker } from "effect/persistence"
 import { InvalidOption } from "../../ComfyConnection.ts"
 import type { PromptId } from "../../ComfySchema.ts"
 import type { Gate } from "../../internal/gate.ts"
 import type { ComfyBackends } from "../ComfyBackends.ts"
 import type { BackendId } from "../PoolSchema.ts"
-import type * as PromptDirectory from "../PromptDirectory.ts"
+import type { PromptDirectory } from "../PromptDirectory.ts"
 import type { PooledCall } from "./calls.ts"
-import type { FileHolders } from "./fileHolders.ts"
+import type { AttachedHooks } from "./hooks.ts"
 
 export interface BackendInternals {
+  /** The `PoolHooks` that hear of what the pool and its clients do. */
+  readonly hooks: AttachedHooks
+  /** Has each layer that watches the pool once (`oncePerPool.ts`). */
+  readonly observers: Layer.MemoMap
   /** Starts a pooled call, which then takes slots of the backends that run it. */
   readonly startCall: Effect.Effect<PooledCall>
   /**
@@ -47,19 +51,16 @@ export interface BackendInternals {
     nodeClasses: ReadonlyArray<string>,
     askedUnder?: string
   ) => Effect.Effect<void>
-  /** Optional `CircuitBreaker` provided when building this pool. */
-  readonly circuitBreaker: Effect.Effect<Option.Option<CircuitBreaker.CircuitBreaker>>
+  /** The `CircuitBreaker` of a pool whose options ask for one. */
+  readonly breaker: Option.Option<CircuitBreaker.CircuitBreaker>
   /** Current epoch-qualified `CircuitBreaker` key for `id`. */
   readonly circuitKeyFor: (id: BackendId) => Effect.Effect<string>
   /**
-   * The pool's own in-memory `PromptDirectory`. Its clients
-   * (`ComfyPool`, `MultiHost`, `ClusterControl.layer`) use it when no
-   * `PromptDirectory` is provided, so every client of this pool agrees on
-   * where each prompt and upload went, and no two pools share one.
+   * The pool's `PromptDirectory`, which its probes and every client of it
+   * (`ComfyPool`, `MultiHost`, `ClusterControl.layer`) go by, so they agree on
+   * where each prompt and upload went.
    */
-  readonly directory: PromptDirectory.PromptDirectory["Service"]
-  /** Which of the holders a `PromptDirectory` gives for an upload to go by. */
-  readonly fileHolders: FileHolders
+  readonly directory: PromptDirectory
   /**
    * Holds a call that queues `promptId` while another call through this
    * pool queues it, until `settled` says the prompt has a settled owner or
