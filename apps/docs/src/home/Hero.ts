@@ -1,10 +1,10 @@
 /** The first thing on the site: a workflow as code and as a graph, with a prompt to change and a run to watch. */
 import { DocsRoute } from "../routes.ts"
-import { ButtonLink } from "../ui/Button.ts"
+import { Button, ButtonLink } from "../ui/Button.ts"
 import { Sample } from "../ui/Sample.ts"
 import { shellLines } from "../engine/shell.ts"
 import { Composer } from "../workbench/Composer.ts"
-import { makeWorkbench } from "../workbench/Workbench.ts"
+import { ask, makeWorkbench } from "../workbench/Workbench.ts"
 
 const install = "npm install effect-comfy effect @effect/platform-node"
 
@@ -32,6 +32,17 @@ export const Hero = makeWorkbench({
         h.div
           .class("hero-install")
           .children(Sample(h, { key: "install", props: { code: { source: install, lines: shellLines(install) } } })),
-        Composer(h, bench)
+        Composer(h, bench),
+        h.p
+          .class("honest")
+          .children(
+            ...(bench.yours === undefined
+              ? [
+                  "This page has no image model, so a small painter draws what it understands. ",
+                  Button(h, { look: "word", onPress: ask.connect }).children("Connect ComfyUI"),
+                  " to use a real one."
+                ]
+              : ["Runs go to your ComfyUI."])
+          )
       )
 })

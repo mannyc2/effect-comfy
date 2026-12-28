@@ -89,7 +89,7 @@ Start it on a computer that stays awake, best on the one that has ComfyUI. When 
 
 Your list can also be a folder. This program goes through the photos in `photos`, and sends each one to ComfyUI before its run. It takes PNG, JPEG and WebP, and names the files that it skips. An iPhone saves HEIC, so export those as JPEG first. The rest is as in the last program, so it gets through a night in the same way.
 
-`photo.ts` takes the place of `workflow.ts`, and says what happens to a photo. Here it is painted over. `LoadImage` loads it by the path that `UploadImage` gives back, and `ImageScaleToTotalPixels` brings it to one megapixel. That is what this model makes, and at the size a phone takes them the card would run out of memory. `store.ts` stays as it is, and you don't need `jobs.json`. `PlatformError` is new among the errors: a photo couldn't be read, so it is left for the next start.
+`photo.ts` takes the place of `workflow.ts`, and says what happens to a photo. Here it is painted over. `LoadImage` loads it by the path that `UploadImage` gives back, and `ImageScaleToTotalPixels` brings it to one megapixel. That is what this model makes. A phone's photo has twelve: it would take many times as long, if it fits on the card at all. `store.ts` stays as it is, and you don't need `jobs.json`. `PlatformError` is new among the errors: a photo couldn't be read, so it is left for the next start.
 
 The picture of `sailboat.webp` is called `sailboat.webp.png`, so that two photos never share one name.
 

@@ -1,7 +1,7 @@
 ---
 title: When a run fails
 summary: Know what went wrong from the error alone, and do something about it in your program.
-search: errors, exceptions, catch, crash, out of memory
+search: errors, exceptions, catch, crash, CUDA out of memory, OOM, allocation on device, prompt outputs failed validation, value not in list, missing node, node does not exist, connection refused, ECONNREFUSED
 section: Runs you can rely on
 next: stop-and-retry, test-without-a-gpu
 ---
