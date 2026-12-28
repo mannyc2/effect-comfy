@@ -6,7 +6,10 @@ how long it took shows only in where the worker is. Looking from another thread
 also puts nothing in the way of a run, and tells of a node that says nothing.
 
 Only names of files and functions are looked at. A frame has the tensors of its
-function, so none is kept.
+function, and when that returns, whoever still holds the frame is the one that
+frees them. On a GPU that must not be this thread: with DynamicVRAM it has aborted
+ComfyUI ("CUDA error: invalid argument"). So no frame is ever held where Python
+could go on with another thread, see `codes_of`.
 """
 
 import logging
@@ -14,8 +17,10 @@ import re
 import sys
 import threading
 import time
-from collections.abc import Callable
-from types import FrameType
+from collections.abc import Callable, Iterable
+from itertools import accumulate, chain, islice, repeat, takewhile
+from operator import attrgetter, itemgetter
+from types import CodeType, FrameType
 
 from .watching import Prompt, Watching
 
@@ -72,6 +77,27 @@ OUTSIDE = re.compile(r"/(?:comfy_)?execution\.py:")
 WAITING = re.compile(r"/(?:selectors\.py:select|asyncio/windows_events\.py:_poll)$")
 
 
+def codes_of(worker: int, frames: Callable[[], dict[int, FrameType]] = sys._current_frames) -> list[CodeType]:
+    """The functions that a thread is in, the innermost first.
+
+    Python goes on with another thread only between two of its own instructions, and the call of `list` is one. What it
+    goes through is all written in C, gets the first frame only then, and lets go of the last one before the call is
+    over. So the worker can't return from a function meanwhile. A loop here, a name for a frame, or `frames` written in
+    Python would undo that.
+    """
+    first = map(itemgetter(worker), islice(iter(frames, None), 1))
+    try:
+        # The first frame, and then each time the one that called it.
+        return list(
+            map(
+                attrgetter("f_code"),
+                takewhile(bool, islice(accumulate(chain(first, repeat("f_back")), getattr), DEEPEST)),
+            )
+        )
+    except KeyError:
+        return []
+
+
 class Places:
     """What a stack says of what its thread is busy with. It remembers each function."""
 
@@ -80,8 +106,8 @@ class Places:
         # loop, or waits.
         self._known: dict[tuple[str, str], tuple[str | None, bool, bool]] = {}
 
-    def _about(self, frame: FrameType) -> tuple[str | None, bool, bool]:
-        key = (frame.f_code.co_filename, frame.f_code.co_name)
+    def _about(self, code: CodeType) -> tuple[str | None, bool, bool]:
+        key = (code.co_filename, code.co_name)
         known = self._known.get(key)
         if known is None:
             name = ":".join(key).replace("\\", "/")
@@ -91,20 +117,17 @@ class Places:
                 self._known[key] = known
         return known
 
-    def of(self, frame: FrameType | None) -> str | None:
+    def of(self, codes: Iterable[CodeType]) -> str | None:
         """None when it is the node's own work, or nothing that has a name here."""
         found = None
-        for depth in range(DEEPEST):
-            if frame is None:
-                break
-            what, is_outside, is_waiting = self._about(frame)
+        for depth, code in enumerate(codes):
+            what, is_outside, is_waiting = self._about(code)
             if what == "waits" or (is_waiting and depth == 0):
                 found = "waits"
             elif what is not None:
                 return what
             if is_outside:
                 break
-            frame = frame.f_back
         return found
 
 
@@ -191,7 +214,7 @@ class Looker:
         busy = self._watching.busy()
         what = None
         if busy is not None and not self.timed:
-            what = self._places.of(self._frames().get(self._worker))
+            what = self._places.of(codes_of(self._worker, self._frames))
             # The worker may have gone on between the two.
             if self._watching.busy() != busy:
                 return

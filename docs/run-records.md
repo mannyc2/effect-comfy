@@ -84,7 +84,8 @@ timeline, and `RunHistory` compares one run with all the others.
 ### What went on inside ComfyUI
 
 ComfyUI tells which node is at work, and no more. With the [add-on](../comfyui/effect-comfy-bridge/README.md)
-(0.3.0 or later) in its `custom_nodes` folder, the record also has `inside`: what the add-on noted of the run.
+(0.3.1 or later) in its `custom_nodes` folder, the record also has `inside`: what the add-on noted of the run.
+0.3.0 notes the same, but can crash a ComfyUI that computes on a GPU, so update it.
 `comfy trace show` then begins with where the time went:
 
 ```

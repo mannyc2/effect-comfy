@@ -6,7 +6,7 @@ from types import CodeType
 import pytest
 
 from bridge import looking
-from bridge.looking import Looker, Places
+from bridge.looking import Looker, Places, codes_of
 from bridge.watching import Watching
 
 
@@ -82,7 +82,7 @@ SAMPLER = (*LOOP, "/comfyui/nodes.py:sample", "/comfyui/comfy/samplers.py:sample
     ],
 )
 def test_a_stack_says_what_its_thread_is_busy_with(names, what):
-    assert Places().of(frame_of(*names)) == what
+    assert Places().of(codes_of(0, lambda: {0: frame_of(*names)})) == what
 
 
 class Worker:
@@ -234,6 +234,47 @@ def test_the_thread_looks_while_a_prompt_runs_and_then_rests():
         watching.end(prompt, None, [])
         until(lambda: not looker._going.is_set())
     assert [thread.name for thread in threading.enumerate() if thread not in others] == ["effect-comfy-looks"]
+
+
+def test_nothing_of_the_workers_is_let_go_on_the_thread_that_looks(monkeypatch):
+    """A frame has the tensors of its function. Whoever holds one when the function returns frees them, and ComfyUI can
+    abort when that is not its worker."""
+    monkeypatch.setattr(looking, "EVERY", 0.0)
+    monkeypatch.setattr(looking, "MOMENT", float("inf"))
+    # The two threads take turns as often as they can, as on a computer that has too much to do.
+    interval = sys.getswitchinterval()
+    freed, looks, over = set(), [], threading.Event()
+
+    class Tensor:
+        def __del__(self):
+            freed.add(threading.current_thread().name)
+
+    def layer(depth):
+        held = Tensor()
+        return layer(depth - 1) if depth else held
+
+    watching = Watching()
+    looker = Looker(watching, read=lambda: looks.append(1))
+
+    def work():
+        watching.begin("p")
+        watching.start("p", "3", None, None, [])
+        looker.wake()
+        while not over.is_set():
+            layer(20)
+        watching.end("p", None, [])
+
+    worker = threading.Thread(target=work, name="worker")
+    sys.setswitchinterval(1e-6)
+    try:
+        worker.start()
+        until(lambda: len(looks) > 8000 or watching.off)
+    finally:
+        over.set()
+        worker.join()
+        sys.setswitchinterval(interval)
+    assert watching.off == {}
+    assert freed == {"worker"}
 
 
 def test_an_error_of_its_own_ends_the_looking_and_nothing_else(caplog):
