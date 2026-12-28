@@ -136,6 +136,24 @@ layer(Layer.merge(TestHost.layer(), TestFiles.layer), { buildPerTest: true })("E
     })
   )
 
+  it.effect("starts with the picture that the page came with, and tells what is set from there on", () =>
+    Effect.gen(function* () {
+      const before = yield* HtmlPlay.make(Panel, { title: "cat", editor })
+      const first = yield* Effect.orDie(Effect.fromNullishOr(before.root.model()?.drew))
+      const play = yield* HtmlPlay.make(Panel, { title: "cat", editor, first })
+      yield* play.expect(HtmlLocator.role("img", { name: first.drawn.scene.description })).toHaveCount(1)
+      assert.deepStrictEqual(play.root.emitted, [])
+
+      yield* play.click(radio("Rows"))
+      yield* play.click(HtmlLocator.role("switch", { name: "Put the workflow in the file" }))
+      const { chosen } = Option.getOrThrow(Array.last(play.root.emitted))
+      assert.strictEqual(chosen.settings.arrangement, "rows")
+      assert.isFalse(chosen.holdsWorkflow)
+      assert.isTrue(chosen.hasNotes)
+      assert.deepStrictEqual(chosen.about, first.about)
+    })
+  )
+
   it.effect("says why there is no picture, and has none to save", () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(Panel, { title: "cat", editor: { nodes: "none" } })

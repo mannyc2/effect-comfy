@@ -3,7 +3,7 @@
  * you choose, and the file. All of it happens in the page, so a workflow that
  * someone opens here goes nowhere.
  *
- * Give it a `key` that changes with the workflow. It runs in a browser only, and
+ * Give it a `key` that changes with the workflow. It draws in a browser only, and
  * is worth loading late (`Component.lazy`).
  */
 import { Array, Layer, Option, Schema } from "effect"
@@ -20,7 +20,8 @@ import { LayoutArt } from "../ui/LayoutArt.ts"
 import { OnOff } from "../ui/OnOff.ts"
 import { Segments } from "../ui/Segments.ts"
 import { SizeArt } from "./art.ts"
-import { Copy, Download, Draw, HoldPicture, layer as commands, Picture } from "./commands.ts"
+import { Chosen, usualSharpness } from "./Chosen.ts"
+import { Copy, Download, Draw, HoldPicture, layer as commands, Picture, WakeUp } from "./commands.ts"
 import * as Drawer from "./Drawer.ts"
 import { About, Drawn } from "./Drawing.ts"
 import { pixelsOf } from "./pixels.ts"
@@ -30,6 +31,8 @@ import { type Tile, Tiles } from "./Tiles.ts"
 const Format = Schema.Literals(["png", "svg"])
 
 const Message = UiSchema.TaggedEnum({
+  /** Someone is about to use what takes a while to load. */
+  CameNear: {},
   Changed: { settings: Settings },
   ChosePicture: { file: Schema.instanceOf(File) },
   /** With these on its nodes. */
@@ -126,9 +129,15 @@ export const ExportPanelNoDeps = Html.component({
     /** The workflow's file, as ComfyUI's editor saves it. */
     editor: Schema.Unknown,
     /** The pictures that its nodes show, such as the one that it made. */
-    pictures: Schema.optionalKey(Schema.Array(Picture))
+    pictures: Schema.optionalKey(Schema.Array(Picture)),
+    /** The first picture, for a page that comes with one. Then what draws loads only for the next. */
+    first: Schema.optionalKey(Schema.Struct({ about: About, drawn: Drawn })),
+    /** The page opens a file that is dropped here. Only on the line of the result it is the picture on a node. */
+    leavesDrops: Schema.optionalKey(Schema.Boolean)
   }),
   model: Schema.Struct({
+    /** What draws has begun to load. */
+    isAwake: Schema.Boolean,
     settings: Settings,
     pictures: Schema.Array(Picture),
     /** The last picture, which stays until there is the next one. */
@@ -141,29 +150,48 @@ export const ExportPanelNoDeps = Html.component({
     holdsWorkflow: Schema.Boolean,
     saved: Schema.NullOr(Schema.Literals(["downloaded", "copied"]))
   }),
-  message: Message
+  message: Message,
+  /** Something was set, or is known now that wasn't before. */
+  events: UiSchema.TaggedEnum({ Chose: { chosen: Chosen } })
 }).make({
   init: ($) => {
-    const { editor, pictures = [], title } = $.props
+    const { editor, first, pictures = [], title } = $.props
     const settings = usual(title, pictures.length > 0)
-    return $.set({
+    const start = $.set({
+      isAwake: first === undefined,
       settings,
       pictures,
-      drew: null,
+      drew: first ?? null,
       problem: null,
       zoomed: false,
-      sharpness: 2,
+      sharpness: usualSharpness,
       holdsWorkflow: true,
       saved: null
-    }).run(drawing({ editor, pictures, settings }))
+    })
+    return first === undefined ? start.run(drawing({ editor, pictures, settings })) : start
   },
   update: ($, message) => {
     const { drew, holdsWorkflow, pictures, settings, sharpness } = $.model
     const order = { editor: $.props.editor, pictures, settings }
     const pixels = drew === null ? null : pixelsOf(drew.drawn.scene, sharpness)
+    const chose = (change: Partial<Chosen>, drawn = drew?.drawn) => {
+      const all = { settings, pictures, sharpness, holdsWorkflow, about: drew?.about ?? null, ...change }
+      const chosen: Chosen = {
+        ...all,
+        pictures: Array.filter(all.pictures, ({ node }) => !Array.contains(drawn?.absent ?? [], node)),
+        hasNotes: drawn?.hasNotes ?? false
+      }
+      return { _tag: "Chose" as const, chosen }
+    }
     return Message.match(message, {
+      CameNear: () =>
+        $.model.isAwake
+          ? $.model
+          : $.evolve({ isAwake: true }).run(WakeUp.make({ editor: $.props.editor }).pipe(Command.asNoop)),
       Changed: ({ settings: next }) =>
-        $.evolve({ settings: next, saved: null }).run(drawing({ ...order, settings: next })),
+        $.evolve({ settings: next, saved: null })
+          .run(drawing({ ...order, settings: next }))
+          .emit(chose({ settings: next })),
       ChosePicture: ({ file }) =>
         Option.match(showing(drew?.about, pictures), {
           onNone: () => $.evolve({ problem: "No node of this workflow shows a picture that it made." }),
@@ -174,19 +202,21 @@ export const ExportPanelNoDeps = Html.component({
         }),
       Showed: ({ pictures: next }) => {
         const changed: Settings = { ...settings, ground: groundWith(settings.ground, pictures, next) }
-        return $.evolve({ pictures: next, settings: changed, saved: null }).run(
-          drawing({ ...order, pictures: next, settings: changed })
-        )
+        return $.evolve({ pictures: next, settings: changed, saved: null })
+          .run(drawing({ ...order, pictures: next, settings: changed }))
+          .emit(chose({ pictures: next, settings: changed }))
       },
       ClickedZoom: () => $.evolve({ zoomed: !$.model.zoomed }),
       Drew: ({ about, drawn, lacksPicture }) =>
         $.evolve({
           drew: { about, drawn },
           problem: lacksPicture ? "The picture could not be read, so this is drawn without it." : null
-        }),
+        }).emit(chose({ about }, drawn)),
       Failed: ({ reason }) => $.evolve({ problem: reason }),
-      PickedSharpness: ({ sharpness: next }) => $.evolve({ sharpness: Number(next), saved: null }),
-      ToggledWorkflow: ({ holds }) => $.evolve({ holdsWorkflow: holds, saved: null }),
+      PickedSharpness: ({ sharpness: next }) =>
+        $.evolve({ sharpness: Number(next), saved: null }).emit(chose({ sharpness: Number(next) })),
+      ToggledWorkflow: ({ holds }) =>
+        $.evolve({ holdsWorkflow: holds, saved: null }).emit(chose({ holdsWorkflow: holds })),
       ClickedDownload: ({ format }) =>
         pixels === null
           ? $.model
@@ -232,8 +262,11 @@ export const ExportPanelNoDeps = Html.component({
         Rejected: () =>
           Message.Failed({ reason: "That is no picture this page can show. Choose a PNG, JPEG, WebP, GIF or AVIF." })
       },
-      view: ({ root, trigger }) =>
-        root(h.div.class("export")).children(
+      view: ({ root, trigger }) => {
+        const { leavesDrops = false } = h.props
+        const all = h.div.class("export").on("pointerenter", Message.CameNear()).on("focusin", Message.CameNear())
+        const made = h.span.class("export-made")
+        return (leavesDrops ? all : root(all)).children(
           h.div
             .class("export-stage canvas-scope")
             .attr("aria-busy", isDrawing ? "true" : undefined)
@@ -333,7 +366,7 @@ export const ExportPanelNoDeps = Html.component({
             canShow &&
               h.div.class("export-line").children(
                 "Result",
-                h.span.class("export-made").children(
+                (leavesDrops ? root(made) : made).children(
                   first !== undefined &&
                     isMovable &&
                     Choice(h, {
@@ -403,6 +436,7 @@ export const ExportPanelNoDeps = Html.component({
               .children(problem ?? (saved === "downloaded" ? "Saved to your downloads." : ""))
           )
         )
+      }
     })
   }
 })
@@ -411,5 +445,5 @@ export const ExportPanelNoDeps = Html.component({
 export const ExportPanel = Component.provide(
   ExportPanelNoDeps,
   commands.pipe(Layer.provide([Drawer.layer, FetchHttpClient.layer])),
-  { onFailure: () => Message.Failed({ reason: "This browser did not start what draws the picture." }), server: false }
+  { onFailure: () => Message.Failed({ reason: "This browser did not start what draws the picture." }) }
 )

@@ -1,0 +1,107 @@
+/* The picture tool: the export panel from one side of the page to the other, and under it the same as a command and as files. */
+.picture-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 1.25rem 3rem;
+  padding: 1.75rem var(--gutter) 1.5rem;
+}
+.picture-head > div {
+  flex: 1 1 28rem;
+}
+.picture-lead {
+  max-width: 46rem;
+  margin-top: 0.6rem;
+  color: var(--soft);
+}
+/* No taller than what is left of the window. */
+.picture-stage {
+  background: var(--canvas);
+  color: var(--ink);
+}
+.picture-stage > .export {
+  height: clamp(36rem, 100svh - 17.5rem, 50rem);
+}
+@media (min-width: 56.01rem) {
+  .picture-stage :is(.export-settings, .export-save) {
+    border-left: 1px solid var(--edge);
+  }
+}
+.picture-why {
+  max-width: 40rem;
+  margin-inline: auto;
+  padding: 2rem var(--gutter) 0;
+  text-align: center;
+}
+.picture-wait {
+  display: grid;
+  place-items: center;
+  height: clamp(36rem, 100svh - 17.5rem, 50rem);
+  color: var(--soft);
+}
+.picture-command {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.1rem var(--gutter);
+  border-bottom: 1px solid var(--edge);
+}
+.picture-command code {
+  padding-top: 0.35rem;
+  font-size: var(--note);
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+.picture-flag {
+  border-radius: 0.3em;
+}
+.picture-remarks {
+  margin-top: 0.35rem;
+  color: var(--soft);
+  font-size: var(--note);
+}
+.picture-files {
+  display: grid;
+  gap: 2rem 3.5rem;
+  max-width: 90rem;
+  margin-inline: auto;
+  padding: 3.5rem var(--gutter) 4.5rem;
+}
+.picture-files > * {
+  min-width: 0;
+}
+.picture-words {
+  display: grid;
+  align-content: start;
+  gap: 0.9rem;
+  min-width: 0;
+}
+@media (min-width: 64rem) {
+  .picture-files {
+    grid-template-columns: minmax(0, 26rem) minmax(0, 1fr);
+  }
+}
+@media (max-width: 56rem) {
+  .picture-stage > .export {
+    height: auto;
+  }
+  /* Most pictures are wide, and this is as high as one that is square. */
+  .picture-stage .export-stage {
+    height: min(60vh, 92vw);
+    min-height: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .picture-flag.is-new {
+    animation: picture-flag 1.6s var(--ease);
+  }
+}
+@keyframes picture-flag {
+  0%,
+  30% {
+    background: color-mix(in srgb, var(--ink) 20%, transparent);
+    box-shadow: 0 0 0 0.25em color-mix(in srgb, var(--ink) 20%, transparent);
+  }
+}
