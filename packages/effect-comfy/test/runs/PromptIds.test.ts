@@ -193,6 +193,23 @@ layer(Env, { buildPerTest: true })("A run with the id of an earlier prompt", (it
     }).pipe(Effect.scoped)
   )
 
+  // The history has the interrupted prompt still, under the same number.
+  it.effect("does not find it interrupted when it was, was queued again, and was taken off the queue", () =>
+    Effect.gen(function* () {
+      const comfy = yield* ComfyClient.ComfyClient
+      const promptId = yield* ComfySchema.randomPromptId
+      const run = comfy("Run", { workflow: workflow("Busy"), promptId, queueNumber: 5 })
+      yield* stoppedOnceStarted(run)
+      yield* comfy("QueuePrompt", { workflow: workflow("Busy") })
+      const again = yield* inBackground(run)
+      assert.deepStrictEqual(names([yield* Queue.take(again)]), ["Queued 5"])
+      yield* comfy("CancelQueued", { promptIds: [promptId] })
+      const ended = yield* Effect.forkScoped(Effect.flip(Queue.collect(again)))
+      yield* TestClock.adjust("5 seconds")
+      assert.instanceOf(yield* Fiber.join(ended), ComfyError.PromptNotFound)
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("follows it as before when an Interrupt of it never reached ComfyUI", () =>
     Effect.gen(function* () {
       const fake = yield* FakeComfy.Fake

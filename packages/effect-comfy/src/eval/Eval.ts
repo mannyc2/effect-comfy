@@ -416,11 +416,15 @@ export function run<Case extends Identified, ArmId extends string, Arm, Trial ex
  * `KeyValueStore.layerFileSystem` writes each file in place, so a run stopped
  * in the middle of a write leaves half a file, which later runs fail on.
  *
+ * It is built anew in each place it is provided, so two evals of one program can
+ * keep theirs in two stores.
+ *
  * @since 0.0.5
  * @category layers
  */
-export const layer: Layer.Layer<Step.StepCache | Artifact.Artifacts, never, KeyValueStore.KeyValueStore> =
+export const layer: Layer.Layer<Step.StepCache | Artifact.Artifacts, never, KeyValueStore.KeyValueStore> = Layer.fresh(
   Layer.mergeAll(Step.layer.pipe(Layer.provide(Persistence.layerKvs)), Artifact.layer)
+)
 
 /**
  * Keeps results and pictures in memory, for tests and for a dry run, whose

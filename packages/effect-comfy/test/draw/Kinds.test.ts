@@ -192,3 +192,26 @@ describe("a Primitive", () => {
     })
   )
 })
+
+describe("a value that is a list", () => {
+  it.effect.each<readonly [what: string, value: unknown, text: string]>([
+    [
+      "what its lists hold",
+      [
+        [0, 0],
+        [1, 0.5]
+      ],
+      "0, 0, 1, 0.5"
+    ],
+    [
+      "nothing of thousands of them, one in the other",
+      Array.reduce<number, unknown>(Array.range(0, 5_000), 0, (inner) => [inner]),
+      ""
+    ]
+  ])("shows %s", ([, value, text]) =>
+    Effect.gen(function* () {
+      const kinds = yield* kindsOf({ type: "Counter", widgets_values: [0, "fixed", "slow", value] })
+      assert.deepStrictEqual(Array.last(kinds), Option.some(Text({ text })))
+    })
+  )
+})

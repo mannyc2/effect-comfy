@@ -999,7 +999,8 @@ type NoNodes<I> = {
  * Makes a node by class name alone, for a class without generated types, or to
  * send a node as it is given: its inputs are not checked and get no defaults.
  * Another node is linked by its output, never by a `["4", 0]` as a workflow has
- * it, which throws `ListReadsAsLink`.
+ * it, which throws `ListReadsAsLink`. An input that takes several has a name for
+ * each (`images.image0`), and a list of outputs throws `NodeInValue`.
  *
  * **Example** (Using a node class that has no generated types)
  *
@@ -1271,6 +1272,28 @@ export class ListReadsAsLink extends Schema.TaggedError<ListReadsAsLink, { reado
   override get message(): string {
     const [text, number] = this.value
     return `${this.classType}'s ${this.input} was given ${Formatter.format(this.value)}, which ComfyUI reads as a link to output ${number} of node ${Formatter.format(text)}, not as a list. To send a list, write its number as text; to link to a node, give one of its outputs.`
+  }
+}
+
+/**
+ * A node was given another node where ComfyUI takes a value or one output, or
+ * a list or an object that holds a node or an output. Only an input itself can
+ * be linked, so it would be sent as an empty object. The types let one through
+ * for a node made by class name alone, and behind `unknown`. `input` is the
+ * name it is sent under.
+ *
+ * @since 0.0.16
+ * @category errors
+ */
+export class NodeInValue extends Schema.TaggedError<NodeInValue, { readonly brand: unique symbol }>()("NodeInValue", {
+  classType: Schema.String,
+  input: Schema.String
+}) {
+  /**
+   * @since 0.0.16
+   */
+  override get message(): string {
+    return `${this.classType}'s ${this.input} was given a node, or a list or an object that holds a node or an output, which ComfyUI cannot read. Give each input one output of a node, such as loader.VAE or node.output(0). An input that takes several has a name for each, such as images.image0.`
   }
 }
 
@@ -1576,13 +1599,29 @@ const sentAll = (prefix: string, inputs: Inputs, values: Readonly<Record<string,
   )
 ]
 
+const isNode = (value: unknown): boolean =>
+  isOutput(value) || Predicate.hasProperty(value, CallTypeId) || Predicate.hasProperty(value, NodeTypeId)
+
+// Whether a value is a node with no output of its own, or has a node or an
+// output right inside it, in the list that `toApiValue` wrapped too.
+const holdsNode = (value: unknown): boolean => {
+  if (isOutput(value) || !Predicate.isObject(value)) {
+    return false
+  }
+  const { __value__: list } = value
+  return isNode(value) || Array.some(Array.isArray(list) ? list : Record.values(value), (each) => isNode(each))
+}
+
 // What a node of a class sends for `values` given to `inputs`, which are none
 // when nothing describes them.
 const sentBy = (classType: string, inputs: Inputs, values: Readonly<Record<string, unknown>>): ReadonlyArray<Sent> =>
   Result.getOrThrow(
     Result.all(
-      Array.map(sentAll("", inputs, values), (sent): Result.Result<Sent, ListReadsAsLink> => {
+      Array.map(sentAll("", inputs, values), (sent): Result.Result<Sent, ListReadsAsLink | NodeInValue> => {
         const [input, value] = sent
+        if (holdsNode(value)) {
+          return Result.fail(new NodeInValue({ classType, input }))
+        }
         return Option.match(ApiGraph.asMisread(value), {
           onNone: () => Result.succeed(sent),
           onSome: (list) => Result.fail(new ListReadsAsLink({ classType, input, value: list }))

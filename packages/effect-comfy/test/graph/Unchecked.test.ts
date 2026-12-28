@@ -3,7 +3,7 @@
  * (`graph.node`), for a class without generated types.
  */
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Record } from "effect"
+import { Array, Record, Result } from "effect"
 import { Graph } from "../../src/graph/index.ts"
 import * as Nodes from "../fixtures/nodes.ts"
 import { titleOf } from "./canonical.ts"
@@ -61,6 +61,36 @@ describe("A node made by class name alone", () => {
       Array.map(Record.values(workflow), (node) => titleOf(node)),
       ["MadeUp", "Mine"]
     )
+  })
+})
+
+// The types let these through: all are within a list or an object, or behind `unknown`.
+describe("A node made by class name alone and given a node for a value", () => {
+  const photo = Nodes.LoadImage({ image: "cat.png" })
+  const added = Graph.buildWith((graph) => graph.add(Nodes.LoadImage, { image: "cat.png" }))
+  const latent = Nodes.EmptyLatentImage()
+  it.for<readonly [what: string, value: unknown]>([
+    ["a node with several outputs", photo],
+    ["one that was added", added],
+    ["one made by name", Graph.unchecked("Other")],
+    ["one without outputs", Nodes.SaveImage({ images: photo.IMAGE })],
+    ["outputs in a list", [photo.IMAGE, photo.IMAGE]],
+    ["a node of one output in a list", [latent]],
+    ["a node of several in a list", [photo]],
+    ["an output in an object", { image0: photo.IMAGE }]
+  ])("is refused, since ComfyUI would be sent empty objects: %s", ([, images]) => {
+    const refused = Result.succeed(new Graph.NodeInValue({ classType: "BatchImagesNode", input: "images" }))
+    const calling = Result.try(() => Graph.unchecked("BatchImagesNode", { images }))
+    const adding = Result.try(() => Graph.build((graph) => graph.node("BatchImagesNode", { images })))
+    assert.deepStrictEqual([Result.flip(calling), Result.flip(adding)], [refused, refused])
+  })
+
+  it("is told how to name them", () => {
+    const each = { "images.image0": photo.IMAGE, "images.image1": latent }
+    const { workflow } = Graph.compile({ batch: Graph.unchecked("BatchImagesNode", each) })
+    assert.deepStrictEqual(sentTo("BatchImagesNode", workflow), [
+      { "images.image0": ["1", 0], "images.image1": ["2", 0] }
+    ])
   })
 })
 

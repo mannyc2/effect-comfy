@@ -102,6 +102,7 @@ export const mishaps: ReadonlyArray<{ readonly title: string; readonly errors: R
       "PoolError.BackendRequired",
       "Graph.NoNodeId",
       "Graph.ListReadsAsLink",
+      "Graph.NodeInValue",
       "Cassette.NoRecording",
       "RpcCli.DefinitionError"
     ]
@@ -118,6 +119,7 @@ const defects = [
   "ComfyClient.ClientClosed",
   "Graph.NoNodeId",
   "Graph.ListReadsAsLink",
+  "Graph.NodeInValue",
   "Cassette.NoRecording"
 ]
 
