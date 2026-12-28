@@ -6,7 +6,7 @@ import { DocsRoute } from "../../src/routes.ts"
 import type { Entry } from "../../src/search/Entry.ts"
 import { isFiller } from "../../src/search/rank.ts"
 import { firstSentence } from "../reference/docs.ts"
-import { inlineCode, proseOf } from "./words.ts"
+import { inlineCode, proseOf, type Text } from "./words.ts"
 
 const first = (words: Markdown.Document): string =>
   String.trim(
@@ -31,8 +31,11 @@ const withText = (entry: Entry, blocks: ReadonlyArray<Markdown.Block>): Entry =>
   return rest.length === 0 ? entry : { ...entry, text: Array.join(rest, " ") }
 }
 
-/** `search` is what readers may call it. */
-export const entriesOf = ({ id, intro, steps, summary, title }: Guide, search = ""): ReadonlyArray<Entry> => {
+/** `search` is what readers may call it, and `messages` what they may have been told. */
+export const entriesOf = (
+  { id, intro, steps, summary, title }: Guide,
+  { messages, search }: Pick<Text, "messages" | "search">
+): ReadonlyArray<Entry> => {
   const page = DocsRoute.Guide.href({ params: { id } })
   const entry = (name: string, place: string, words: Markdown.Document): Entry => {
     const says = first(words)
@@ -48,7 +51,15 @@ export const entriesOf = ({ id, intro, steps, summary, title }: Guide, search = 
   }
   return [
     withText(
-      { title, section: "", href: page, ...(search !== "" && { about: search }), says: summary, isWhole: true },
+      {
+        title,
+        section: "",
+        href: page,
+        ...(search !== "" && { about: search }),
+        ...(messages !== "" && { words: messages }),
+        says: summary,
+        isWhole: true
+      },
       intro.blocks
     ),
     ...Array.flatMap(steps, ({ id: place, title: name, troubles = [], words }) =>

@@ -31,7 +31,7 @@ effect-comfy is built on [Effect](https://effect.website), a TypeScript library 
 
 If Effect is new to you: an Effect is a piece of work that hasn't started. `yield*` runs one and gives you its result, as `await` does for a promise. So `program` reads from top to bottom, and nothing happens before `runMain`.
 
-`Comfy` says where your ComfyUI is and what to call it with. If yours is on another machine or port, change `baseUrl`. If it asks for a password or an API key, give `layer` the `headers` for that too.
+`Comfy` says where your ComfyUI is and what to call it with. If yours is on another port or machine, such as one that you rent at RunPod, change `baseUrl` to its address. If it asks for authentication, such as a password, a token or an API key, give `layer` the `headers` for that too.
 
 Put the program in `picture.ts`, and run it with `node picture.ts`.
 

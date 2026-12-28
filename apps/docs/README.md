@@ -12,8 +12,9 @@ DOCS_DATA=kept bun run build                  # with the data of the last build
 bun run test apps/docs                        # from the root
 ```
 
-A whole build writes about 1,500 pages. It takes two minutes and needs the network: it fetches ComfyUI's
-template gallery, at the commit in `scripts/gallery.ts`.
+A whole build writes about 1,500 pages. It needs the network: it fetches ComfyUI's template gallery, at
+the commit in `scripts/gallery.ts`. The first one runs every program of the guides, which takes more than
+seven minutes on three cores. A later one keeps what has not changed, and takes about three.
 
 | Setting        | What it does                                                                  |
 | -------------- | ----------------------------------------------------------------------------- |

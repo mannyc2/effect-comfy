@@ -1,5 +1,5 @@
 /** How well a name goes with what someone typed. */
-import { Array, Option, Order, pipe, String } from "effect"
+import { Array, Iterable, Option, Order, pipe, String } from "effect"
 
 /** Something to be found: by its title first, then by the words that also belong to it, and last by what it is. */
 export interface Findable {
@@ -164,7 +164,10 @@ export const rank = (typed: string): ((each: Findable) => Option.Option<number>)
             own: Option.getOrUndefined(Option.map(Option.fromUndefinedOr(each.own), (own) => joined(own)))
           })
         : Option.none()
-    const found = Option.all(Array.map(wanted, (word) => bestOf(Array.map(formsOf(word), (form) => wayOf(form, each)))))
+    const found = Option.all(
+      // One at a time: at the first that isn't there, a text of many words is done.
+      Iterable.map(wanted, (word) => bestOf(Array.map(formsOf(word), (form) => wayOf(form, each))))
+    )
     const every = Option.map(
       // A sign alone, such as `-`, is no word.
       Option.filter(found, (all) => all.length > 0),
@@ -176,6 +179,17 @@ export const rank = (typed: string): ((each: Findable) => Option.Option<number>)
     )
   }
 }
+
+/** Whether the word itself is in what something is called, and not only in what is said of it. */
+export const isCalled = (each: Findable, word: string): boolean =>
+  Array.some(
+    formsOf(String.toLowerCase(word)),
+    (form) =>
+      // Most don't even have its letters, and that is quick to see.
+      Array.some([each.title, each.about ?? "", each.words ?? ""], (text) =>
+        String.includes(String.toLowerCase(text), form)
+      ) && Option.exists(wayOf(form, each), (way) => way <= ways.words)
+  )
 
 /** Those that match, the best first. Of two that match as well, the one that came first stays first. */
 export const found = <A>(typed: string, all: ReadonlyArray<A>, of: (each: A) => Findable): ReadonlyArray<A> => {

@@ -1,7 +1,8 @@
 ---
 title: When a run fails
 summary: Know what went wrong from the error alone, and do something about it in your program.
-search: errors, exceptions, catch, crash, out of memory
+search: errors, exceptions, catch, crash, out of memory, OOM
+messages: CUDA out of memory, allocation on device, prompt outputs failed validation, value not in list, required input is missing, node not found, the custom node may not be installed, cannot execute because node does not exist, exception during processing, Traceback (most recent call last), RuntimeError, ValueError, KeyError, TypeError, AttributeError, ModuleNotFoundError no module named, mat1 and mat2 shapes cannot be multiplied, expected all tensors to be on the same device, given groups=1 weight of size expected input to have channels but got channels instead, size mismatch, fetch failed, WebSocket connection failed, unable to connect, connection refused, ECONNREFUSED, ENOTFOUND, ETIMEDOUT, socket hang up
 section: Runs you can rely on
 next: stop-and-retry, test-without-a-gpu
 ---

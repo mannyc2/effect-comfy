@@ -75,6 +75,12 @@
   padding: 1.5rem 1.25rem 1.75rem;
   color: var(--soft);
 }
+.search-partly {
+  margin: 0;
+  padding: 1rem 1.25rem 0.25rem;
+  color: var(--soft);
+  overflow-wrap: anywhere;
+}
 .search-results {
   min-height: 0;
   overflow: auto;

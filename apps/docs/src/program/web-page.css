@@ -13,6 +13,16 @@
   color: var(--soft);
   font-size: var(--small);
 }
+/* Mostly it is over before anyone could read it. */
+.web-page-loading {
+  float: right;
+  animation: web-page-loading 0s 0.4s backwards;
+}
+@keyframes web-page-loading {
+  from {
+    visibility: hidden;
+  }
+}
 .web-page-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 11rem;
@@ -105,5 +115,14 @@
   }
   .program .web-page-picture {
     max-width: 14rem;
+  }
+}
+/* Without a script there is nobody to hear it. */
+@media (scripting: none) {
+  .web-page-button {
+    display: none;
+  }
+  .web-page-field {
+    pointer-events: none;
   }
 }

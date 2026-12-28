@@ -2,6 +2,7 @@
 import { Array, Option, Order, pipe, String } from "effect"
 import { Slider } from "effect/ui/kit"
 import type { Html } from "effect/ui/html"
+import { alsoCalled } from "../data/Tasks.ts"
 import { lasting, lastingShort, short, spoken } from "../data/Time.ts"
 import { Glance } from "../open/Glance.ts"
 import { saysAll } from "../peek/Following.ts"
@@ -12,14 +13,15 @@ import { Shot } from "./Shot.ts"
 
 const place = (x: number, y: number) => ({ "--x": `${x}`, "--y": `${y}` })
 
-/** Whether it has each of these words in its name, its model, its summary or its parts. */
-export const matches = ({ family, parts, summary, title }: Spot["recipe"], text: string): boolean =>
-  pipe(
+/** Whether it has each of these words in its name, its model, its summary, its parts or what its task is also called. */
+export const matches = (recipe: Spot["recipe"], text: string): boolean => {
+  const { family, parts, summary, title } = recipe
+  const its = String.toLowerCase(Array.join([title, family ?? "", summary, ...parts, alsoCalled(recipe)], " "))
+  return pipe(
     String.split(String.toLowerCase(text), /\s+/),
-    Array.every((word) =>
-      String.includes(String.toLowerCase(Array.join([title, family ?? "", summary, ...parts], " ")), word)
-    )
+    Array.every((word) => String.includes(its, word))
   )
+}
 
 const describe = ({ card, fit, recipe }: Timed): string =>
   `${card === undefined ? "" : "Yours, "}${recipe.title}, ${lasting(fit)}, ${Math.round(recipe.cost.memory)} GB`

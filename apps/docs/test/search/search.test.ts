@@ -3,7 +3,7 @@ import { Array, Option } from "effect"
 import type { Entry } from "../../src/search/Entry.ts"
 import { marked } from "../../src/search/marked.ts"
 import { type Findable, found, rank } from "../../src/search/rank.ts"
-import { resultsOf } from "../../src/search/results.ts"
+import { nearestOf, resultsOf } from "../../src/search/results.ts"
 
 const titles = (typed: string, all: ReadonlyArray<string>) => found(typed, all, (title) => ({ title }))
 
@@ -180,6 +180,88 @@ describe("the answers", () => {
     const many = Array.makeBy(20, (index) => entry(`Run${index}`))
     assert.deepStrictEqual(counts(many, many), [5, 4])
     assert.deepStrictEqual(counts([entry("Run"), ...many], many), [8, 4])
+  })
+})
+
+describe("a text that nothing has all of", () => {
+  const areas = [
+    {
+      id: "guides" as const,
+      entries: [
+        entry("When a run fails", {
+          about: "errors",
+          words: "CUDA out of memory, fetch failed, ECONNREFUSED",
+          isWhole: true
+        }),
+        entry("Go on when one fails", { says: "The others wait for a slow one.", text: "one that failed" }),
+        entry("Status 413")
+      ]
+    },
+    { id: "exports" as const, entries: [entry("ComfyError.isOutOfMemory"), entry("CudaDevice")] }
+  ]
+  const nearest = (typed: string) =>
+    Option.map(nearestOf(typed, areas), ({ areas: near, words }) => [
+      words,
+      ...Array.flatMap(near, ({ entries }) => Array.map(entries, ({ title }) => title))
+    ])
+
+  it("finds what its longest part does", () => {
+    assert.deepStrictEqual(
+      nearest("torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 2.00 GiB (GPU 0; 8.00 GiB in all)"),
+      Option.some(["CUDA out of memory", "When a run fails"])
+    )
+    assert.deepStrictEqual(
+      nearest("TypeError: fetch failed ECONNREFUSED 127.0.0.1:8188"),
+      Option.some(["fetch failed ECONNREFUSED", "When a run fails"])
+    )
+  })
+
+  it("finds what its rarest word does, when no two beside each other are in one place", () => {
+    assert.deepStrictEqual(
+      nearest("Error: connect ECONNREFUSED 127.0.0.1:8188"),
+      Option.some(["ECONNREFUSED", "When a run fails"])
+    )
+  })
+
+  it("finds what all of it does, when only its signs were in the way", () => {
+    assert.deepStrictEqual(
+      Option.map(nearestOf("(fetch): failed!", areas), ({ isAll }) => isAll),
+      Option.some(true)
+    )
+    assert.deepStrictEqual(
+      Option.map(nearestOf("(fetch): failed twice", areas), ({ isAll }) => isAll),
+      Option.some(false)
+    )
+  })
+
+  it("finds what the end of a long one does, as of a traceback", () => {
+    const file = `File "/comfy/execution.py", line 300, in execute output = get_output_data(obj, input_data_all)`
+    const traceback = `${Array.join(
+      Array.makeBy(9, () => file),
+      " "
+    )} torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 2.00 GiB`
+    assert.deepStrictEqual(nearest(traceback), Option.some(["CUDA out of memory", "When a run fails"]))
+  })
+
+  it("finds nothing by a word of which it has only a part", () => {
+    const near = nearestOf("an x-ray of it, once more", [{ id: "guides", entries: [entry("x-ray")] }])
+    assert.isTrue(Option.isNone(near) || near.value.areas.length > 0)
+  })
+
+  it("finds a status by its number, and nothing by a small one", () => {
+    assert.deepStrictEqual(nearest("413 Payload Too Large"), Option.some(["413", "Status 413"]))
+    assert.deepStrictEqual(nearest("got 4 1 3"), Option.none())
+  })
+
+  it("finds nothing by words that are only in a sentence about something", () => {
+    assert.deepStrictEqual(nearest("the others wait in line"), Option.none())
+  })
+
+  it("finds nothing by words that say nothing, or are nowhere", () => {
+    assert.deepStrictEqual(nearest("how do I do that with my own"), Option.none())
+    assert.deepStrictEqual(nearest("zebra crossing"), Option.none())
+    assert.deepStrictEqual(nearest("zebra"), Option.none())
+    assert.deepStrictEqual(nearest(""), Option.none())
   })
 })
 

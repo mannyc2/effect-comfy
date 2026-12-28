@@ -23,6 +23,9 @@
   color: var(--soft);
   font-size: var(--note);
 }
+.about-purpose {
+  margin: 0.9rem 0 0;
+}
 .about-usage {
   margin: 0.6rem 0 0;
   color: var(--soft);

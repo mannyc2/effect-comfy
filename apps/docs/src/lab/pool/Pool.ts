@@ -58,6 +58,8 @@ const over = (form: Form, { height, width, x, y }: Box) => {
   }
 }
 
+const allIn: ReadonlyArray<boolean> = Array.map(machines, () => true)
+
 export const PoolNoDeps = Html.component({
   name: "Pool",
   props: Schema.Struct({ runs: Record, codes: Schema.Struct({ load: Code, model: Code }) }),
@@ -76,12 +78,14 @@ export const PoolNoDeps = Html.component({
     form: Schema.optional(Schema.Literals(["wide", "narrow"])),
     isStill: Schema.Boolean
   }),
-  message: Message
+  message: Message,
+  // The run ends when someone leaves the page or loads it again. Its servers are new ones then, with their cables in.
+  restore: (model) => ({ ...model, live: undefined, cables: allIn })
 }).make({
   init: ({ props }) => ({
     router: "load",
     runs: props.runs,
-    cables: Array.map(machines, () => true),
+    cables: allIn,
     version: 0,
     isStill: false
   }),
