@@ -190,6 +190,18 @@ describe("a file", () => {
     })
   )
 
+  it.effect("stays one to replace any of its name until an upload says otherwise", () =>
+    Effect.gen(function* () {
+      const directory = yield* PromptDirectory.memory()
+      const replaces = Effect.map(directory.getArtifact(upload), (found) => Option.getOrThrow(found).replaces)
+      yield* directory.recordArtifact(upload, gpu0, { replaces: true })
+      yield* directory.recordArtifact(upload, gpu1)
+      assert.isTrue(yield* replaces)
+      yield* directory.recordArtifact(upload, gpu1, { replaces: false })
+      assert.isFalse(yield* replaces)
+    })
+  )
+
   it.effect.each([gpu0, gpu1])("replaced on %s while it was copied has no copy", (backendId) =>
     Effect.gen(function* () {
       const directory = yield* PromptDirectory.memory()
@@ -274,7 +286,7 @@ describe("a directory in a store", () => {
           yield* directory.getOrReserve(dog, Effect.succeed(gpu1))
           yield* directory.getOrReserve(fox, Effect.succeed(gpu1))
           yield* directory.release(fox, gpu1)
-          yield* directory.recordArtifact(upload, gpu0)
+          yield* directory.recordArtifact(upload, gpu0, { replaces: true })
           yield* copyTo(directory, upload, gpu1)
         })
       )
@@ -286,7 +298,10 @@ describe("a directory in a store", () => {
             Option.some({ backendId: gpu1, uncertain: true, recordedAt: DateTime.makeUnsafe(0) })
           )
           assert.isUndefined(yield* ownerOf(directory, fox))
-          assert.deepStrictEqual(yield* directory.locateArtifact(upload), [gpu0, gpu1])
+          assert.deepStrictEqual(
+            yield* directory.getArtifact(upload),
+            Option.some({ holders: [gpu0, gpu1], version: 0, replaces: true })
+          )
         })
       )
     })
@@ -352,6 +367,16 @@ describe("a directory in a store", () => {
       )
       assert.deepStrictEqual(owners, [gpu0, undefined, undefined])
       assert.strictEqual(yield* store.size, 1)
+    })
+  )
+
+  it.effect("takes a file of effect-comfy 0.0.15 for one that replaces no other", () =>
+    Effect.gen(function* () {
+      const store = yield* memoryStore
+      const old = { artifactKey: "input\u{0}\u{0}cat.png", backendIds: [gpu0], expiresAtMs: 60_000 }
+      yield* store.set("comfy-dir-a-old", yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Json))(old))
+      const found = yield* run(store, (directory) => directory.getArtifact(upload))
+      assert.deepStrictEqual(found, Option.some({ holders: [gpu0], version: 0, replaces: false }))
     })
   )
 

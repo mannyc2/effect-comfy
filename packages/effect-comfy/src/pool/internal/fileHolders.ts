@@ -65,9 +65,9 @@ export const poolDirectory = (directory: PromptDirectory, serverOf: ServerOf): E
       return Effect.flatMap(directory.getArtifact(file), (found) =>
         Option.match(found, {
           onNone: () => Effect.succeedNone,
-          onSome: ({ holders, version }) =>
-            Effect.map(fileHolders.believed(file, holders), (believed) =>
-              Array.isReadonlyArrayNonEmpty(believed) ? Option.some({ holders: believed, version }) : Option.none()
+          onSome: (record) =>
+            Effect.map(fileHolders.believed(file, record.holders), (believed) =>
+              Array.isReadonlyArrayNonEmpty(believed) ? Option.some({ ...record, holders: believed }) : Option.none()
             )
         })
       )
@@ -78,9 +78,9 @@ export const poolDirectory = (directory: PromptDirectory, serverOf: ServerOf): E
       set: (promptId, owner) => directory.set(promptId, owner),
       release: (promptId, backendId) => directory.release(promptId, backendId),
       evict: (promptId, backendId) => directory.evict(promptId, backendId),
-      recordArtifact: (ref, backendId) => {
+      recordArtifact: (ref, backendId, options) => {
         const file = canonicalRef(ref)
-        return Effect.andThen(directory.recordArtifact(file, backendId), fileHolders.given(file, backendId))
+        return Effect.andThen(directory.recordArtifact(file, backendId, options), fileHolders.given(file, backendId))
       },
       recordCopy: (ref, version, to) => {
         const file = canonicalRef(ref)

@@ -59,7 +59,11 @@ export const requestedFile = ({
 export const keepsNames = (uploading: Pick<Uploading, "overwrite" | "type">): boolean =>
   uploading.overwrite !== true && (uploading.type ?? "input") === "input"
 
-export const makeUploader = (backends: ComfyBackends["Service"], directory: PromptDirectory, { isTaken }: Scatter) => {
+export const makeUploader = (
+  backends: ComfyBackends["Service"],
+  directory: PromptDirectory,
+  { heldUnder }: Scatter
+) => {
   // Sends the upload while no copy of a file of that name is written to `id`:
   // a copy of the file it replaces, landing after it, would replace it back.
   const send = <E>(id: BackendId, file: ImageRef, upload: Effect.Effect<ImageRef, E>): Effect.Effect<ImageRef, E> =>
@@ -75,15 +79,17 @@ export const makeUploader = (backends: ComfyBackends["Service"], directory: Prom
     const apart = Effect.flatMap(suffixOf(uploading), (suffix) => store(named(file.filename, suffix)))
     // A pool of one has the name that ComfyUI gives.
     const isAlone = (yield* backends.ids).length < 2
-    const isApart = !isAlone && (yield* isTaken(file, uploading.image))
+    const held = isAlone ? Option.none() : yield* heldUnder(file, uploading.image)
+    const isApart = Option.contains(held, "another")
     const first = yield* isApart ? apart : store(file.filename)
     // ComfyUI numbered it after a file of its own that it was not asked about, and the number may be taken elsewhere.
     const uploaded = isAlone || isApart || first.filename === file.filename ? first : yield* apart
-    const known = yield* directory.getArtifact(uploaded)
-    // What is on record under the name has the same bytes.
+    // What is on record under the name has the same bytes, unless no backend has it any more.
+    const isGone = !isAlone && Option.isNone(held) && uploaded.filename === file.filename
+    const known = isGone ? Option.none() : yield* directory.getArtifact(uploaded)
     yield* Option.isSome(known)
       ? directory.recordCopy(uploaded, known.value.version, id)
-      : directory.recordArtifact(uploaded, id)
+      : directory.recordArtifact(uploaded, id, { replaces: false })
     return uploaded
   })
 
@@ -98,7 +104,9 @@ export const makeUploader = (backends: ComfyBackends["Service"], directory: Prom
     const file = requestedFile(uploading)
     const stored = keepsNames(uploading)
       ? storeApart(id, uploading, upload)
-      : Effect.tap(send(id, file, upload(uploading)), (uploaded) => directory.recordArtifact(uploaded, id))
+      : Effect.tap(send(id, file, upload(uploading)), (uploaded) =>
+          directory.recordArtifact(uploaded, id, { replaces: uploading.overwrite === true })
+        )
     return file.type === "input"
       ? Effect.scoped(Effect.andThen(internalsOf(backends).copyGate(`names\0${fileKey(file)}`), stored))
       : stored

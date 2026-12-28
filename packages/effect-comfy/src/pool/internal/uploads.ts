@@ -2,10 +2,13 @@
  * The files a run's values may name, so that under `storage: "local"` the
  * uploads a run loads are copied to the backend that runs it.
  */
-import { Array, Option, Predicate, Record, Schema, String } from "effect"
+import { Array, HashSet, Option, Predicate, Record, Schema, String } from "effect"
 import { Mime } from "effect/http"
 import { fileRef, type ImageRef } from "../../ComfySchema.ts"
 import { splitName } from "../../internal/files.ts"
+import type { ApiNode, ApiWorkflow } from "../../workflow/ApiWorkflow.ts"
+import type * as EditorWorkflow from "../../workflow/EditorWorkflow.ts"
+import type * as Template from "../../workflow/Template.ts"
 import * as Workflow from "../../workflow/Workflow.ts"
 
 // A request is untrusted: past this many values, it is not read at all.
@@ -16,26 +19,60 @@ const isLink = Schema.is(Schema.Tuple([Schema.String, Schema.Int]))
 
 /**
  * What a write sends that may name files uploaded earlier: a workflow, in
- * either format, and a template's params.
+ * either format, and what a template's run gives in place of its values.
  */
 export interface FileSources {
   readonly workflow?: Workflow.Workflow | undefined
   readonly params?: Readonly<Record<string, unknown>> | undefined
-  /** Whether other values may take the place of the workflow's own, so that it may name files that are not loaded. */
-  readonly isChanged?: boolean
+  /** The names of the inputs that get a file sent with the run. */
+  readonly uploads?: ReadonlyArray<string> | undefined
+  readonly settings?: Template.Settings | undefined
 }
 
-// The values a workflow gives its nodes: an editor node's widget values, its
-// subgraphs' included, or an API node's inputs without its links. Titles,
-// class names and ids name no file.
-const nodeValues = (workflow: Workflow.Workflow): ReadonlyArray<unknown> =>
-  Workflow.isEditor(workflow)
-    ? Array.flatMap([workflow, ...(workflow.definitions?.subgraphs ?? [])], ({ nodes }) =>
-        Array.flatMap(nodes, (node) => [node.widgets_values, node.widgets_values_named])
+// An input that a run gives a value of its own, by its address or `title.input`.
+interface Replaced {
+  readonly name: string
+  readonly isFile: boolean
+}
+
+// The values that an API workflow's nodes keep, without links. Titles, class names and ids name no file.
+const keptByApi = (workflow: ApiWorkflow, replaced: ReadonlyArray<Replaced>): ReadonlyArray<unknown> => {
+  const names = HashSet.fromIterable(Array.map(replaced, ({ name }) => name))
+  const isReplaced = (id: string, { _meta: meta }: ApiNode, input: string) =>
+    HashSet.has(names, `${id}.${input}`) || HashSet.has(names, `${meta?.title}.${input}`)
+  return Array.flatMap(Record.toEntries(workflow), ([id, node]) =>
+    Record.values(
+      Record.filter(
+        node.inputs,
+        (value, input) => !isLink(value) && (HashSet.isEmpty(names) || !isReplaced(id, node, input))
       )
-    : Array.flatMap(Record.values(workflow), (node) =>
-        Array.filter(Record.values(node.inputs), (value) => !isLink(value))
-      )
+    )
+  )
+}
+
+// The widget values that an editor's nodes keep, its subgraphs' included. Only
+// ComfyUI's definitions say which widget a value is, so a node given a file
+// keeps none of its own. Its address has the ids of the subgraphs it is in, and
+// one saved without a title goes by its class's, which the file does not have.
+const keptByEditor = (
+  workflow: EditorWorkflow.EditorWorkflow,
+  replaced: ReadonlyArray<Replaced>
+): ReadonlyArray<unknown> => {
+  const nodes = Array.flatMap([workflow, ...(workflow.definitions?.subgraphs ?? [])], (graph) => graph.nodes)
+  const ids = HashSet.fromIterable(Array.map(nodes, ({ id }) => `${id}`))
+  const given = Array.map(
+    Array.filter(replaced, ({ isFile }) => isFile),
+    ({ name }): Predicate.Predicate<EditorWorkflow.Node> => {
+      const path = String.split(Array.headNonEmpty(String.split(name, ".")), ":")
+      const isNamed = Array.every(path, (id) => HashSet.has(ids, id))
+        ? ({ id }: EditorWorkflow.Node) => Array.contains(path, `${id}`)
+        : ({ title }: EditorWorkflow.Node) => title !== undefined && String.startsWith(name, `${title}.`)
+      return Array.some(nodes, (node) => isNamed(node)) ? isNamed : ({ title }) => title === undefined
+    }
+  )
+  const kept = Array.filter(nodes, (node) => !Array.some(given, (isGiven) => isGiven(node)))
+  return Array.flatMap(kept, (node) => [node.widgets_values, node.widgets_values_named])
+}
 
 // Every string in `roots`, however deeply nested, or none past `MAX_VALUES`
 // values: a file left unread could be on another backend, so a partial list
@@ -110,11 +147,47 @@ export const isAskedFor = ({ filename, type }: ImageRef): boolean =>
   loadedExtension.test(filename) ||
   (String.includes(filename, ".") && Option.exists(Mime.getType(filename), (mimeType) => loadedType.test(mimeType)))
 
-/**
- * The files `sources` may name, or none when they hold more values than the
- * pool reads.
- */
-export const filesNamedBy = ({ params = {}, workflow }: FileSources): Option.Option<ReadonlyArray<ImageRef>> =>
-  Option.map(stringsIn([...(workflow === undefined ? [] : nodeValues(workflow)), ...Record.values(params)]), (texts) =>
+const filesAmong = (values: ReadonlyArray<unknown>): Option.Option<ReadonlyArray<ImageRef>> =>
+  Option.map(stringsIn(values), (texts) =>
     filesOf(Array.getSomes(Array.map(Array.dedupe(texts), (value) => fileRefOf(value))))
   )
+
+const isFile = (value: unknown): boolean =>
+  Option.exists(filesAmong([value]), (files) => Array.some(files, (file) => isAskedFor(file)))
+
+/**
+ * The files that a run of `sources` may load, or none when they hold more
+ * values than the pool reads. A file that only an input the run gives another
+ * value names is none of them.
+ */
+export const filesNamedBy = ({
+  params = {},
+  settings,
+  uploads = [],
+  workflow
+}: FileSources): Option.Option<ReadonlyArray<ImageRef>> => {
+  const declared = settings?.params ?? {}
+  const inputOf = (name: string) =>
+    Option.match(Record.get(declared, name), { onNone: () => name, onSome: ({ input }) => input })
+  const given = [
+    ...Array.map(Record.toEntries(params), ([name, value]) => ({ name: inputOf(name), isFile: isFile(value) })),
+    ...Array.map(uploads, (name) => ({ name: inputOf(name), isFile: true }))
+  ]
+  const defaults = Array.filter(
+    Record.values(declared),
+    ({ default: value, input }) => value !== undefined && !Array.some(given, ({ name }) => name === input)
+  )
+  const replaced = [
+    ...given,
+    ...Array.map(defaults, ({ default: value, input }) => ({ name: input, isFile: isFile(value) }))
+  ]
+  return filesAmong([
+    ...(workflow === undefined
+      ? []
+      : Workflow.isEditor(workflow)
+        ? keptByEditor(workflow, replaced)
+        : keptByApi(workflow, replaced)),
+    ...Record.values(params),
+    ...Array.map(defaults, ({ default: value }) => value)
+  ])
+}
