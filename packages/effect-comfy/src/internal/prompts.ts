@@ -194,8 +194,15 @@ const toEvents = <E>(steps: Stream.Stream<Step, E>): Stream.Stream<RunEvent, E |
 
 const drain = (subscription: PubSub.Subscription<ServerEvent>) => PubSub.takeUpTo(subscription, Number.MAX_SAFE_INTEGER)
 
+// `own` says whether this connection queued the prompt, and so hears of it, and
+// `isFound` whether ComfyUI had it before the call that follows it.
 type Place = Data.TaggedEnum<{
-  Queued: { readonly entry: Queued; readonly own: boolean; readonly workflow?: ApiWorkflow | undefined }
+  Queued: {
+    readonly entry: Queued
+    readonly own: boolean
+    readonly isFound: boolean
+    readonly workflow?: ApiWorkflow | undefined
+  }
   Finished: { readonly entry: HistoryEntry }
 }>
 
@@ -282,7 +289,7 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
     ) {
       const inQueue = yield* queued(promptId)
       if (Option.isSome(inQueue)) {
-        return Option.some<Place>(Place.Queued(inQueue.value))
+        return Option.some<Place>(Place.Queued({ ...inQueue.value, isFound: true }))
       }
       const entry = Option.filter(yield* finished(promptId), (found) => isIt(found))
       return Option.map(entry, (found): Place => Place.Finished({ entry: found }))
@@ -482,16 +489,24 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
     const followFrom = (
       subscription: PubSub.Subscription<ServerEvent>,
       place: Place,
-      previews: boolean,
+      { outputs, previews = false }: Pick<Running<never>, "outputs" | "previews">,
       ended: Effect.Effect<void>
     ): Stream.Stream<RunEvent, FollowError> =>
       Place.$match(place, {
-        Queued: ({ entry, own, workflow }) =>
+        Queued: ({ entry, isFound, own, workflow }) =>
           follow(subscription, { promptId: entry.promptId, previews, own }, entry.queueNumber).pipe(
             Stream.tap((step) => (isLast(step) ? ended : Effect.void)),
             toEvents,
             // `make` would read all of the workflow again.
-            Stream.prepend<RunEvent>([{ _tag: "Queued", ...entry, ...(workflow === undefined ? {} : { workflow }) }])
+            Stream.prepend<RunEvent>([
+              {
+                _tag: "Queued",
+                ...entry,
+                ...(workflow === undefined ? {} : { workflow }),
+                ...(outputs === undefined ? {} : { outputs }),
+                ...(isFound ? { found: true } : {})
+              }
+            ])
           ),
         Finished: ({ entry }) => Stream.fromEffect(Effect.andThen(ended, Effect.fromResult(finish(entry))))
       })
@@ -531,6 +546,7 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
           (entry) => !Equal.equals(found, Option.some(Place.Finished({ entry })))
         ),
         own: true,
+        isFound: false,
         workflow: running.withWorkflow === true ? prompt.workflow : undefined
       })
     })
@@ -574,7 +590,7 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
           const posting = Effect.andThen(drain(subscription), Ref.set(cancels, true))
           const place = yield* placeOf(promptId, running, posting).pipe(Effect.tapError((error) => keepOn(error)))
           yield* endTurn
-          return followFrom(subscription, place, running.previews ?? false, Ref.set(cancels, false)).pipe(
+          return followFrom(subscription, place, running, Ref.set(cancels, false)).pipe(
             Stream.tap((event) => (RunEvent.guards.Queued(event) ? Ref.set(findable, true) : Effect.void)),
             Stream.tapError((error) => keepOn(error))
           )
@@ -592,7 +608,7 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
           if (Option.isNone(place)) {
             return yield* new PromptNotFound({ promptId })
           }
-          return followFrom(subscription, place.value, watching.previews ?? false, Effect.void)
+          return followFrom(subscription, place.value, watching, Effect.void)
         })
       )
 

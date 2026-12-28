@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "id": "20261226-141500250-7d3e2b",
+  "startedAt": "2026-12-26T14:15:00.250Z",
+  "writtenAt": "2026-12-26T14:15:04.900Z",
+  "key": "1c0ffee5",
+  "source": {
+    "kind": "gallery",
+    "name": "default"
+  },
+  "server": {
+    "url": "http://127.0.0.1:8188"
+  },
+  "promptId": "00000000-0000-4000-8000-000000000002",
+  "queueNumber": 13,
+  "workflow": {
+    "5": {
+      "class_type": "EmptyImage",
+      "inputs": {
+        "width": 512,
+        "height": 512,
+        "batch_size": 1,
+        "color": 0
+      }
+    },
+    "9": {
+      "class_type": "SaveImage",
+      "inputs": {
+        "filename_prefix": "~5a5a5a5a5a5a",
+        "images": ["5", 0]
+      }
+    },
+    "~aa11bb22cc33": {
+      "class_type": "PreviewImage",
+      "inputs": {
+        "images": ["5", 0]
+      }
+    }
+  },
+  "outputs": ["~aa11bb22cc33"],
+  "queued": 38.4,
+  "running": 40.1,
+  "lastEvent": 4610.7,
+  "ended": 4610.7,
+  "outcome": {
+    "_tag": "Succeeded",
+    "files": 1
+  },
+  "cached": [],
+  "nodes": {
+    "5": {
+      "ms": 12.3,
+      "turns": 1
+    },
+    "~aa11bb22cc33": {
+      "ms": 85.9,
+      "turns": 1
+    }
+  },
+  "turns": [
+    {
+      "node": "5",
+      "start": 40.1,
+      "end": 52.4
+    },
+    {
+      "node": "~aa11bb22cc33",
+      "start": 52.4,
+      "end": 138.3
+    }
+  ]
+}

@@ -247,6 +247,14 @@ From the cache: 1 node
     }).pipe(Effect.scoped)
   )
 
+  it.effect("says of a stopped run that its prompt may have gone on", () =>
+    Effect.gen(function* () {
+      const { directory } = yield* setUp
+      yield* save(directory, { ...sample, outcome: { _tag: "Stopped" } })
+      assert.include(yield* traced(directory, "show"), "That usually takes the prompt off ComfyUI too.")
+    })
+  )
+
   it.effect("compares two runs, and calls a guess a guess", () =>
     Effect.gen(function* () {
       const { directory } = yield* setUp

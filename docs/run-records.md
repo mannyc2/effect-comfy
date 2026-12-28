@@ -77,8 +77,93 @@ nothing. A run is named by any part of its id that no other has, by the start of
 - A record has the steps of a node that ran several times, in a loop, all together. So a slice of its timeline
   says how fast they were, and not how many.
 
-In a program, `RunRecords` finds the records, `RunDiff.compare` compares two, and `RunTimeline.trace` makes the
-timeline.
+In a program, `RunRecords` finds the records, `RunDiff.compare` compares two, `RunTimeline.trace` makes the
+timeline, and `RunHistory` compares one run with all the others.
+
+### What the other runs tell
+
+`RunHistory` tells from all your runs why one failed or took long, and what would help. `RunWords` says it in
+English.
+
+- `make` reads the records. Read them again once there are new ones.
+- `trouble` says what went wrong with a run, why, and what would make it work. `troubles` says it of all runs,
+  those with the same reason together.
+- `slow` says why a run took long, and `slowRuns` says it of all that did.
+- `unusual` says what a run did differently from most of the others.
+- `twins` finds the runs with the same seed and one thing different.
+
+From a run that failed to a button that makes it work:
+
+```ts
+import { Array, Effect, Option, Result } from "effect"
+import { RunHistory, type RunRecord, RunRecords, RunWords } from "effect-comfy/records"
+import { ApiWorkflow } from "effect-comfy/workflow"
+
+/** `workflow` is the one that was sent. The record can't give it back, since its texts are hidden. */
+const explain = Effect.fnUntraced(function* (id: RunRecord.RunId, workflow: ApiWorkflow.Nodes) {
+  const records = yield* RunRecords.RunRecords
+  const recent = yield* records.recent(500)
+  // A record that this version can't read is a failure in the list.
+  const history = RunHistory.make(Array.getSuccesses(Array.map(recent, ({ record }) => record)))
+  return Option.map(RunHistory.trouble(history, id), (trouble) => ({
+    // It ran out of memory. It happened in the sampler. 1536 × 1024 is most likely too large: 1152 × 768 worked.
+    text: `It ${RunWords.what(trouble)}. ${RunWords.why(trouble)}`,
+    // The surest first: Make it at 1152 × 768
+    buttons: Array.map(trouble.fixes, (fix) => ({
+      label: `Make it ${RunWords.fix(fix)}`,
+      workflow: Result.getOrThrow(ApiWorkflow.patch(workflow, fix.patch)),
+      // A run that made exactly this already. Show what it gave instead of making it again.
+      done: fix.done
+    }))
+  }))
+})
+```
+
+**What it goes by.** Everything is drawn from your own runs. If guidance 11 was too much, it knows that because the
+most similar run worked at 7. So there is little to say about a first run, and the fewer settings differ, the better
+the guess. About settings and nodes in general it knows only what the names of ComfyUI's own ones tell, such as that a
+prompt takes no memory and that `fp8` keeps less of a model than `fp16`. For anything else it says that it isn't sure.
+
+It compares runs of the same workflow: those that share at least two thirds of their nodes, and whose texts were hidden
+with the same `key`. To say why one failed or was slow, they also have to be from the same ComfyUI and GPU. Through a
+host with several ComfyUIs, a record only knows which one it was when the run asked for one of them. No record tells what
+else used the GPU, which of two models is larger, or that a picture was replaced under its old name.
+
+**Why it failed** is one of five answers, here with what `RunWords` says:
+
+| `why`          | What it means                                                                           | For example                                                                                                          |
+| -------------- | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `Setting`      | One difference is left that can be the reason, and no run worked with it                | Guidance 11 is most likely too high: 7 worked.                                                                       |
+| `Unclear`      | It is one of these differences, or several together                                     | The most similar run that worked was made with 20 steps instead of 30 and without the LoRA, which may be the reason. |
+| `NotSettings`  | A run worked that differs in nothing that can be the reason                             | The same settings had enough memory there in another run, so something else most likely used it.                     |
+| `Surroundings` | A full disk, a network that doesn't answer, or a file that ComfyUI isn't allowed to use | The disk of ComfyUI's computer is full.                                                                              |
+| `Unknown`      | No run tells                                                                            | The other runs don't show why.                                                                                       |
+
+**What would help.** A fix changes at most three settings to what they were in a run that worked, leaves out a node
+that ran out of memory once the picture itself was made, or makes the same again. There is none when:
+
+- nobody knows the reason, or what the run was for: several runs asked for one prompt id, each for something else,
+- it would go wrong the same way again, or did already,
+- a patch can't do it, such as adding a node,
+- another run may be making the same already, or may have finished it with nobody there to see. So nothing runs twice.
+
+For the last one, `make` has to see every run, also those that have no end yet. Tell the recorder the `promptId` if your
+program chooses it or watches a prompt by it, the `outputs` if a run asks for only some of them, and the `url` if you use
+more than one ComfyUI.
+
+**Black pictures.** ComfyUI counts a black picture as a success, and a record has no picture. If your program has it,
+it can say so with `isBlack`.
+
+**Unusual** is what more than half of the others did in one other way. There have to be three others at least. Settings
+are compared with those of the runs that used the same models, once there are three of them.
+
+**Slow** is a run that took at least 1.5 times as long as usual, and at least two seconds longer. Usual is the middle one
+of the runs that used the same models and ran the longest of its samplers too. There have to be three of them at least.
+The time went into loading models (`Loading`), into nodes whose results are usually there from an earlier run (`Anew`),
+into more work (`More`), into steps that each took longer than the settings explain (`Busy`), or into a node that took
+longer for a reason that isn't sure (`Longer`).
+
+[run-history.md](./run-history.md) says how all of this is decided, for whoever changes it.
 
 ## When a record is written
 
@@ -95,7 +180,7 @@ exit, because Node can't exit during a file operation. Interrupt it, or set `COM
 
 ## Changing the format
 
-`version` is in every file. A new optional field needs no new version. Any other change does: raise it, keep
-the old schema in `RunRecord.ts` with a step to the new one in `decode`, and add a sample of the new version
-to `test/fixtures/records/` next to the old ones, which stay. A program that meets a newer version than it
-knows says so and reads the other records.
+`version` is in every file. A new optional field needs no new version, only a sample that has it. Any other
+change needs one: raise it, keep the old schema in `RunRecord.ts` with a step to the new one in `decode`, and add a
+sample of the new version. The samples are in `test/fixtures/records/`, and the old ones stay as they are. A program
+that meets a newer version than it knows says so and reads the other records.
