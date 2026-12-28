@@ -2,8 +2,8 @@
 import { Array, Effect, Layer, Option, Record, Schema, Stream } from "effect"
 import { FetchHttpClient, HttpClient } from "effect/http"
 import { chunk, DidNotLoad } from "../app/chunk.ts"
-import { setupOf } from "./forPage.ts"
-import { Module, partOf, play, Site } from "./play.ts"
+import { fileOf as nameOf, setupOf } from "./forPage.ts"
+import { Module, type Part, partOf, play, Site } from "./play.ts"
 
 const modules = import.meta.glob("/samples/programs/**/*.ts")
 /** The same files as text, for what they say of how to run them. */
@@ -40,20 +40,23 @@ const fileOf = <A>(files: Record.ReadonlyRecord<string, () => Promise<A>>, id: s
 
 const load = Effect.fnUntraced(function* (id: string) {
   const program = yield* Effect.orDie(Schema.decodeUnknownEffect(Module)(yield* fileOf(modules, id)))
-  return { program, setup: setupOf(yield* fileOf(sources, id)) }
+  const setup = setupOf(yield* fileOf(sources, id))
+  const part: Part = { ...partOf(program, setup.env), file: nameOf(id, setup) }
+  return { program, setup, part }
 })
 
 /** Runs one, with what someone put in the place of values in its code, by `keyOf`. */
 export const run = (id: string, values: Record.ReadonlyRecord<string, string | number>) =>
   Stream.unwrap(
     Effect.gen(function* () {
-      const { program, setup } = yield* load(id)
+      const { part, program, setup } = yield* load(id)
       const beside = yield* Effect.forEach(setup.beside, (other) => load(other))
-      const caller = yield* Effect.transposeOption(Option.map(setup.caller, (other) => load(other)))
+      const caller = yield* Effect.transposeOption(Option.map(setup.caller, (other) => load(other.id)))
       return play({
+        ...part,
         ...partOf(program, setup.env, (key, value) => Option.getOrElse(Record.get(values, key), () => value)),
-        beside: Array.map(beside, (each) => partOf(each.program, each.setup.env)),
-        caller: Option.getOrUndefined(Option.map(caller, (each) => partOf(each.program, each.setup.env))),
+        beside: Array.map(beside, (each) => each.part),
+        caller: Option.getOrUndefined(Option.map(caller, (each) => each.part)),
         files: setup.files,
         away: setup.away,
         hasTalk: Option.isSome(setup.talk)

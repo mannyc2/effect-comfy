@@ -3,7 +3,7 @@ title: Run a workflow you saved
 summary: Take a workflow out of ComfyUI's editor and run it from code, with your own words in it.
 search: template, parameters
 section: Workflows in your code
-next: change-a-workflow, images-and-files
+next: change-a-workflow, images-and-files, give-an-agent-a-workflow
 ---
 
 ::Result{file="save"}

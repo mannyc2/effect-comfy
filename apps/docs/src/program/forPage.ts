@@ -29,8 +29,8 @@ export interface Setup {
   readonly name: Option.Option<string>
   /** The programs of `samples/programs` that run while it does, from before it starts, each by its path. */
   readonly beside: ReadonlyArray<string>
-  /** The one that calls it, for a program that is a server. It has done when that one has. */
-  readonly caller: Option.Option<string>
+  /** The one that calls it, for a program that is a server. It has done when that one has, which may also be the one that starts it. */
+  readonly caller: Option.Option<{ readonly id: string; readonly starts: boolean }>
   /** The file beside it that a reader sees first, if that isn't its own. */
   readonly open: Option.Option<string>
   /** What it finds in its environment. */
@@ -58,7 +58,10 @@ export const setupOf = (source: string): Setup => {
   return {
     name: Array.head(all("name")),
     beside: all("beside"),
-    caller: Array.head(all("caller")),
+    caller: Option.map(Array.head(all("caller")), (text) => {
+      const [id, how] = String.split(text, " ")
+      return { id, starts: how === "starts" }
+    }),
     open: Array.head(all("open")),
     env: Record.fromEntries(
       Array.map(all("env"), (text) => {
@@ -79,6 +82,10 @@ export const setupOf = (source: string): Setup => {
     fails: has("fails")
   }
 }
+
+/** What to call the file of a program: by its own name, or by what it says. */
+export const fileOf = (id: string, { name }: Setup): string =>
+  Option.getOrElse(name, () => `${String.replace(id, /^.*\//, "")}.ts`)
 
 /** The file without what it says of how to run it, for the compiler and the reader. */
 export const withoutNotes = (source: string): string => {

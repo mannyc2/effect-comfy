@@ -49,7 +49,7 @@ export const read = Effect.fnUntraced(function* (folder: string) {
   /** All that a program is made of, its own file first, and that of who calls it. */
   const filesOf = (id: string): ReadonlyArray<string> =>
     Array.reduce(
-      Array.map(Option.toArray(setupOf(textOf(at(id))).caller), (caller) => at(caller)),
+      Array.map(Option.toArray(setupOf(textOf(at(id))).caller), (caller) => at(caller.id)),
       closure(at(id), []),
       (all: ReadonlyArray<string>, file) => closure(file, all)
     )

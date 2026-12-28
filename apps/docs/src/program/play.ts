@@ -33,6 +33,7 @@ import { Disk } from "./files.ts"
 import { type Away, lineMark, type Set } from "./forPage.ts"
 import { inspect } from "./inspect.ts"
 import { Output } from "./Output.ts"
+import * as Pipes from "./pipes.ts"
 import { plain } from "./plain.ts"
 
 /** The files of the site by their addresses, from which a program and its ComfyUI have theirs. */
@@ -54,6 +55,8 @@ type End = Exit.Exit<unknown, unknown>
 export interface Part {
   readonly main: Effect.Effect<End>
   readonly env: Readonly<Record<string, string>>
+  /** What its file is called, for another program to start it by. */
+  readonly file?: string
 }
 
 /** The program of a module, with its values as they are unless `set` has others. */
@@ -145,7 +148,32 @@ const running = (part: Part, says: Console.Console): Effect.Effect<End> =>
     Effect.provideService(Console.Console, says)
   )
 
-export const play = ({ away = [], beside, caller, env, files, hasTalk = false, main, onFailed, onTaken }: Start) =>
+/** One that others can start by its name, and so talk to over its standard input and output. */
+interface Startable {
+  readonly part: Part
+  readonly pipe: Pipes.Pipe
+}
+const startable = (part: Part) => Effect.map(Pipes.make, (pipe): Startable => ({ part, pipe }))
+/** One that serves over its standard input stops itself when that ends, so it is interrupted without an end of its own. */
+const endOf = (exit: Exit.Exit<End>): End => (Exit.isSuccess(exit) ? exit.value : exit)
+const runningPiped = ({ part, pipe }: Startable, says: Console.Console): Effect.Effect<End> =>
+  running(part, says).pipe(
+    Effect.provideService(Stdio.Stdio, pipe.stdio),
+    Effect.onExit((exit) => pipe.end(endOf(exit)))
+  )
+
+export const play = ({
+  away = [],
+  beside,
+  caller,
+  env,
+  file,
+  files,
+  hasTalk = false,
+  main,
+  onFailed,
+  onTaken
+}: Start) =>
   Stream.callback<Output, DidNotLoad, Site>((queue) =>
     Effect.gen(function* () {
       const shelf = yield* Site
@@ -251,6 +279,10 @@ export const play = ({ away = [], beside, caller, env, files, hasTalk = false, m
               )
             })
         })
+      const own = yield* startable({ main, env, ...(file !== undefined && { file }) })
+      const others = yield* Effect.forEach(beside, (part) => startable(part))
+      // One that has a caller is there for it to start. The one that a reader starts isn't.
+      const startables = caller === undefined ? others : [...others, own]
       const machine = Layer.mergeAll(
         layerComfys.pipe(
           Layer.provideMerge(Net.layer()),
@@ -289,15 +321,23 @@ export const play = ({ away = [], beside, caller, env, files, hasTalk = false, m
         ),
         Layer.succeed(
           ChildProcessSpawner.ChildProcessSpawner,
-          ChildProcessSpawner.make(() => Effect.die(new Error("A page starts no other program")))
+          ChildProcessSpawner.make((command) =>
+            Option.match(
+              Array.findFirst(startables, ({ part }) => part.file !== undefined && Pipes.runs(command, part.file)),
+              {
+                onNone: () => Effect.die(new Error("A page starts no program but those beside this one")),
+                onSome: (started) => Effect.succeed(started.pipe.handle)
+              }
+            )
+          )
         )
       )
       const listening = yield* Deferred.make<void>()
-      const others = Effect.forEach(
-        beside,
+      const startOthers = Effect.forEach(
+        others,
         (each) =>
           Effect.forkChild(
-            running(
+            runningPiped(
               each,
               consoleWith(console, {
                 log: () => void Deferred.doneUnsafe(listening, Effect.void),
@@ -310,7 +350,7 @@ export const play = ({ away = [], beside, caller, env, files, hasTalk = false, m
         { discard: true }
       )
       const all = Effect.gen(function* () {
-        yield* others
+        yield* startOthers
         if (beside.length > 0) {
           yield* Effect.race(Deferred.await(listening), Effect.sleep("250 millis"))
         }
@@ -341,22 +381,21 @@ export const play = ({ away = [], beside, caller, env, files, hasTalk = false, m
             }).pipe(Effect.forkChild),
           { discard: true }
         )
-        const own = { main, env }
         if (caller === undefined) {
-          return yield* running(own, consoleOf("program"))
+          return yield* running(own.part, consoleOf("program"))
         }
         const listens = yield* Deferred.make<void>()
         const server = yield* Effect.forkChild(
-          running(
+          runningPiped(
             own,
             consoleOf("program", () => Deferred.doneUnsafe(listens, Effect.void))
           )
         )
-        yield* Effect.raceAll([Deferred.await(listens), Effect.sleep("250 millis"), Fiber.join(server)])
+        yield* Effect.raceAll([Deferred.await(listens), Effect.sleep("250 millis"), Fiber.await(server)])
         // Its caller only hears that it is gone, so it says itself what it failed with.
         const failed = Effect.filterOrElse(
-          Fiber.join(server),
-          (end) => Exit.isFailure(end),
+          Effect.map(Fiber.await(server), (exit) => endOf(exit)),
+          (end) => Exit.isFailure(end) && !Cause.hasInterruptsOnly(end.cause),
           () => Effect.never
         )
         const calling = Effect.provideService(running(caller, consoleOf("caller")), Disk, diskOf("caller"))

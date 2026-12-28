@@ -124,6 +124,8 @@ export const Program = Schema.Struct({
   settings: Schema.Array(Setting),
   /** The file of the program that calls it, whose output is what no line of this one printed. */
   caller: Schema.optional(Schema.String),
+  /** There if its caller also starts it, so that nobody else has to. */
+  isStarted: Schema.optional(Schema.Literal(true)),
   files: Schema.optional(Schema.Array(Beside)),
   /** The one of them that is open at first, in place of the program itself. */
   open: Schema.optional(Schema.String),
