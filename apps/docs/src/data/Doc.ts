@@ -152,7 +152,7 @@ export const Setting = Schema.Struct({
   min: Schema.optionalKey(Schema.Finite),
   max: Schema.optionalKey(Schema.Finite),
   step: Schema.optionalKey(Schema.Finite),
-  choices: Schema.optionalKey(Schema.Array(Schema.Union([Schema.String, Schema.Finite]))),
+  choices: Schema.optionalKey(Schema.Array(Value)),
   multiline: Schema.optionalKey(Schema.Literal(true))
 })
 export type Setting = typeof Setting.Type

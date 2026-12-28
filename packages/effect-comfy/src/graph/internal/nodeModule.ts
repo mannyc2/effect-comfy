@@ -28,14 +28,14 @@ import {
 // Their escapes keep its value, and keep it JSON, which `recordedHashes` reads
 // a quoted key as: a tag character is two `\u` escapes, not one `\u{...}`,
 // which JSON does not read.
-export const literal = (value: string | number | boolean): string => escapeInvisible(Codegen.literal(value))
+export const literal = (value: string | number | boolean | null): string => escapeInvisible(Codegen.literal(value))
 
 // A whole number past 2^53 is written as the exact value it holds. The
 // shortest text that reads back as it, which is what `literal` writes, has
 // digits it does not hold: the `max` of ComfyUI's largest seed, which
 // `NodeSpec` reads as 2^64 - 2048, is 18446744073709549568, which `literal`
 // writes as 18446744073709550000.
-export const valueLiteral = (value: string | number | boolean): string =>
+export const valueLiteral = (value: string | number | boolean | null): string =>
   Predicate.isNumber(value) && Number.isInteger(value) && !Number.isSafeInteger(value)
     ? BigInt(value).toString()
     : literal(value)
@@ -46,10 +46,7 @@ export const propertyKey = (name: string): string => (hasInvisible(name) ? liter
 
 /** JSON as the code that makes it, on one line. */
 export const jsonLiteral = (value: Schema.Json): string => {
-  if (value === null) {
-    return "null"
-  }
-  if (Predicate.isString(value) || Predicate.isNumber(value) || Predicate.isBoolean(value)) {
+  if (value === null || Predicate.isString(value) || Predicate.isNumber(value) || Predicate.isBoolean(value)) {
     return valueLiteral(value)
   }
   if (Predicate.isIterable(value)) {

@@ -78,8 +78,9 @@ export interface Lookup<A, E, R> {
 
 /**
  * Looks up `classTypes`, and for those the server lacks the classes it puts in
- * their place. `replace` makes a workflow of `classTypes` the one ComfyUI
- * checks. The replacements are asked for only when a class is missing.
+ * their place (`newClasses`, by the old one). `replace` makes a workflow of
+ * `classTypes` the one ComfyUI checks. The replacements are asked for only when
+ * a class is missing.
  */
 export const lookUp = Effect.fnUntraced(function* <A, E, R>(
   classTypes: ReadonlyArray<string>,
@@ -87,6 +88,7 @@ export const lookUp = Effect.fnUntraced(function* <A, E, R>(
 ): Effect.fn.Return<
   {
     readonly classes: Readonly<Record<string, A>>
+    readonly newClasses: Readonly<Record<string, string>>
     readonly replace: (workflow: ApiWorkflow) => ApiWorkflow
   },
   E,
@@ -95,16 +97,20 @@ export const lookUp = Effect.fnUntraced(function* <A, E, R>(
   const own = yield* lookup.classes(classTypes)
   const lacking = Array.filter(classTypes, (classType) => !Record.has(own, classType))
   if (Array.isReadonlyArrayEmpty(lacking)) {
-    return { classes: own, replace: (workflow) => workflow }
+    return { classes: own, newClasses: {}, replace: (workflow) => workflow }
   }
   const replacements = yield* lookup.replacements
-  const newClasses = Array.map(
-    Array.getSomes(Array.map(lacking, (classType) => replacementFor(replacements, classType))),
-    ({ newClass }) => newClass
+  const offered = Record.getSomes(
+    Record.fromIterableWith(lacking, (classType) => [
+      classType,
+      Option.map(replacementFor(replacements, classType), ({ newClass }) => newClass)
+    ])
   )
-  const classes = { ...own, ...(yield* lookup.classes(Array.difference(Array.dedupe(newClasses), classTypes))) }
+  const others = Array.difference(Array.dedupe(Record.values(offered)), classTypes)
+  const classes = { ...own, ...(yield* lookup.classes(others)) }
   return {
     classes,
+    newClasses: Record.filter(offered, (newClass) => Record.has(classes, newClass)),
     replace: (workflow) => replaceNodes(workflow, replacements, (classType) => Record.has(classes, classType))
   }
 })

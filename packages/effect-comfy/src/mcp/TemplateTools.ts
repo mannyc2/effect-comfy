@@ -44,7 +44,7 @@
  *
  * @since 0.0.0
  */
-import { Array, Effect, Layer, Option, Order, Predicate, Record, Ref, Result, Schema, Stream } from "effect"
+import { Array, Effect, Layer, Option, Order, Record, Ref, Result, Schema, Stream } from "effect"
 import { McpSchema, McpServer, Prompt as AiPrompt, Tool, Toolkit } from "effect/ai"
 import type { Headers } from "effect/http"
 import { Rpc, RpcClient } from "effect/rpc"
@@ -55,6 +55,7 @@ import * as ComfySchema from "../ComfySchema.ts"
 import { DefinitionError, withStreamHeaders } from "../internal/erasedRpc.ts"
 import { linkValueSchema } from "../internal/linkValues.ts"
 import { listed } from "../internal/listed.ts"
+import { oneOf } from "../internal/oneOf.ts"
 import type * as EditorWorkflow from "../workflow/EditorWorkflow.ts"
 import * as NodeSpec from "../workflow/NodeSpec.ts"
 import * as Template from "../workflow/Template.ts"
@@ -228,20 +229,19 @@ type Value = Schema.Codec<unknown, unknown>
  */
 export type Field = Value | Schema.optional<Value>
 
-// The type of a choice list's values: a string, a number, or either.
+// The types that a choice list's values have. One without any lists files, which are texts.
 const choiceType = (choices: ReadonlyArray<NodeSpec.Choice>): Value =>
-  Array.every(choices, (choice) => Predicate.isString(choice))
-    ? Schema.String
-    : Array.every(choices, (choice) => Predicate.isNumber(choice))
-      ? Schema.Finite
-      : NodeSpec.Choice
+  Array.match(
+    Array.filter(NodeSpec.Choice.members, (type) => Array.some(choices, (choice) => Schema.is(type)(choice))),
+    { onEmpty: () => Schema.String, onNonEmpty: (types) => Schema.Union(types) }
+  )
 
 // A single widened choice: the choices the server listed when the layer was
 // built (omitted when the server listed none, since `Schema.Literals([])` emits
 // `not: {}`), plus any other value of their type.
 const singleChoice = (options: ReadonlyArray<NodeSpec.Choice>): Value => {
   const fallback = choiceType(options)
-  return Array.isReadonlyArrayNonEmpty(options) ? Schema.Union([Schema.Literals(options), fallback]) : fallback
+  return Array.isReadonlyArrayNonEmpty(options) ? Schema.Union([oneOf(options), fallback]) : fallback
 }
 
 // The value an input takes. A choice list is the server's when the layer is

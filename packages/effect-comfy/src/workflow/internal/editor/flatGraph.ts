@@ -26,10 +26,12 @@ interface Opened {
 }
 
 // The nodes of one graph (the root, or one subgraph instance's definition),
-// for the editor-only handlers, which look up their siblings by id.
-interface Siblings {
+// for the editor-only handlers, which look up their siblings by id, and those
+// of the graph that has the instance.
+export interface Siblings {
   readonly nodes: ReadonlyArray<Node>
   readonly vertices: ReadonlyMap<string, Graph.NodeIndex>
+  readonly around: Option.Option<Siblings>
 }
 
 /**
@@ -189,6 +191,7 @@ interface Scope extends Loaded {
   readonly boundary: Boundary | undefined
   // The definitions this scope is inside, outermost first.
   readonly within: ReadonlyArray<string>
+  readonly around: Option.Option<Siblings>
 }
 
 /**
@@ -201,7 +204,7 @@ interface Scope extends Loaded {
 const addScope = (
   graph: Graph.MutableDirectedGraph<Vertex, Wire>,
   definitions: ReadonlyMap<string, Definition>,
-  { boundary, links, nodes, path, within }: Scope,
+  { around, boundary, links, nodes, path, within }: Scope,
   restoreNamed: boolean
 ): ReadonlyArray<WorkflowProblem> => {
   // Where an edge from a node of this graph starts, and where one into it
@@ -212,7 +215,8 @@ const addScope = (
   const alsoInto = new Map<string, Graph.NodeIndex>()
   const siblings: Siblings = {
     nodes: restoreNamed ? Array.map(nodes, (node) => restoredByName(node)) : nodes,
-    vertices: targets
+    vertices: targets,
+    around
   }
   const problems: Array<WorkflowProblem> = []
   // The nodes with all their inputs, of which the last come from these places on
@@ -270,7 +274,8 @@ const addScope = (
             links: definition.links,
             path: at,
             boundary: inner,
-            within: inside
+            within: inside,
+            around: Option.some(siblings)
           },
           restoreNamed
         )
@@ -337,6 +342,7 @@ export const flatten = (
   restoreNamed: boolean
 ): Result.Result<Flat, Array.NonEmptyReadonlyArray<WorkflowProblem>> => {
   const graph = Graph.beginMutation(Graph.directed<Vertex, Wire>())
-  const problems = addScope(graph, definitions, { ...root, path: [], boundary: undefined, within: [] }, restoreNamed)
+  const outermost: Scope = { ...root, path: [], boundary: undefined, within: [], around: Option.none() }
+  const problems = addScope(graph, definitions, outermost, restoreNamed)
   return orProblems(Graph.endMutation(graph), problems)
 }

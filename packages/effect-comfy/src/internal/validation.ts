@@ -2,14 +2,15 @@
  * Checking an API-format workflow before it is queued, as ComfyUI checks a
  * prompt in `execution.py` (`validate_prompt` and `validate_inputs`, v0.46.4).
  *
- * Two checks use it: `Graph.validate`, offline, over the `Graph` nodes a
- * caller has, and `ComfyPreflight`, over the server's `object_info`. Each
- * describes its node classes as `Class`es, whose inputs are `Field`s, and
- * this module does the checking, so the two cannot drift: what one finds
- * wrong with a value, a link or a dynamic input, the other finds wrong too,
- * given the same description. `linkProblems` checks links alone, on every input,
- * for `Template`, `EditorWorkflow.fromApi` and `GraphCodegen`, and `valueProblem`
- * a value that `Template` refuses.
+ * Three checks use it: `Graph.validate`, offline, over the `Graph` nodes a
+ * caller has, and `ComfyPreflight` and `Template.make`, over the server's
+ * `object_info`. Each describes its node classes as `Class`es, whose inputs are
+ * `Field`s, and this module does the checking, so they cannot drift: what one
+ * finds wrong with a value, a link or a dynamic input, the others find wrong too,
+ * given the same description. `valueProblem` checks one value, for
+ * `Template.apply`, and `linkProblems` links alone, on every input, for
+ * `EditorWorkflow.fromApi`, `GraphCodegen`, and the outputs that `Template.make`
+ * looks for on inputs a class does not declare.
  *
  * Where it differs from ComfyUI (`docs/workflows.md` lists each case):
  *
@@ -143,7 +144,8 @@ const fieldOf = (slot: NodeSpec.InputSlot): Field =>
     Boolean: () => Field.Boolean({ links: linksOf(slot, "BOOLEAN") }),
     Combo: (combo) =>
       Field.Combo({
-        options: combo.unlisted === "any" ? Option.none() : Option.some(combo.options),
+        // Of 3D models ComfyUI lists those in `input/3d` alone, and takes any in the input folder.
+        options: combo.unlisted === "any" || combo.upload === "model" ? Option.none() : Option.some(combo.options),
         multiselect: combo.multiselect === true,
         files: FileList.filesOf(combo),
         links: linksOf(slot, "COMBO")

@@ -82,31 +82,16 @@ describe("What a node holds", () => {
     ["a switch", ["BOOLEAN", { default: false }], { it: true }, "{ it: true }"],
     ["a choice", choice, { it: "slow" }, '{ it: "slow" }'],
     ["a file, whichever the server has", file, { it: "never-seen.png" }, '{ it: "never-seen.png" }'],
-    [
-      "anything for one that cannot be read",
-      ["INT", { min: "low" }],
-      { it: { a: [1], b: null } },
-      "{ it: { a: [1], b: null } }"
-    ],
+    ["anything for one that cannot be read", [42], { it: { a: [1], b: null } }, "{ it: { a: [1], b: null } }"],
     // Only what holds a list and nothing else is that list.
-    [
-      "an object that is no list",
-      ["INT", { min: "low" }],
-      { it: { __value__: [1], more: 2 } },
-      "{ it: { __value__: [1], more: 2 } }"
-    ],
-    [
-      "what JSON cannot hold, as undefined",
-      ["INT", { min: "low" }],
-      { it: { a: undefined } },
-      "{ it: { a: undefined } }"
-    ],
+    ["an object that is no list", [42], { it: { __value__: [1], more: 2 } }, "{ it: { __value__: [1], more: 2 } }"],
+    ["what JSON cannot hold, as undefined", [42], { it: { a: undefined } }, "{ it: { a: undefined } }"],
     ["a list", ["CURVE", { default: [0, 1] }], { it: { __value__: [1, 0] } }, "{ it: [1, 0] }"],
     ["a list at its default, left out", ["CURVE", { default: [0, 1] }], { it: { __value__: [0, 1] } }, ""],
     ["a link", ["IMAGE", {}], { it: ["8", 0] }, "{ it: image }"],
     ["a link to one of its types", ["MASK,LATENT", {}], { it: ["8", 1] }, "{ it: photo.MASK }"],
     ["a link for a value", ["*", {}], { it: ["8", 0] }, "{ it: image }"],
-    ["a link for one that cannot be read", ["INT", { min: "low" }], { it: ["8", 0] }, "{ it: image }"],
+    ["a link for one that cannot be read", [42], { it: ["8", 0] }, "{ it: image }"],
     ["an option that adds nothing but defaults, by its key", option, { it: "png", "it.level": 6 }, '{ it: "png" }'],
     ["an option with what it adds", option, { it: "png", "it.level": 9 }, "{ it: { png: { level: 9 } } }"],
     [

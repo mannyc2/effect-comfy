@@ -105,8 +105,18 @@ const specs = Schema.decodeUnknownEffect(NodeSpec.ObjectInfo)({
         }
       }),
       Labels: showing({
-        required: { items: ["COMFY_DYNAMICGROUP_V3", { min: 0, template: { required: { label: ["STRING", {}] } } }] }
+        required: {
+          items: ["COMFY_DYNAMICGROUP_V3", { min: 0, max: 3, template: { required: { label: ["STRING", {}] } } }]
+        }
       }),
+      // Its choices are typed into the node.
+      CustomCombo: { input: { required: { choice: ["COMBO", { options: [] }] } }, output: ["STRING", "INT"] },
+      // The first of two series that the class takes any number of.
+      Stack: showing({ optional: { lora_1: ["STRING", {}], text_a: ["STRING", {}] } }),
+      // TextEncodeQwenImageEditPlus's images.
+      Edit: showing({ optional: { image1: ["IMAGE", {}], image2: ["IMAGE", {}], image3: ["IMAGE", {}] } }),
+      // Choices of a kind that only a custom node has.
+      Objects: showing({ required: { pick: [["none", { content: "a", image: null }]] } }),
       // ComfyUI 0.48.0's canvas for boxes without its picture and size, a node
       // that reads what is on it, and one that writes a list as text.
       CreateBoundingBoxes: {
@@ -282,18 +292,34 @@ describe("Template.make", () => {
         "5": node("Odd", { odd: likeLink })
       },
       [
-        'WrongKind 3.mode: {"__value__":["1",0]} for COMFY_DYNAMICCOMBO_V3',
         "MalformedLink 1.editor_state",
         "MalformedLink 1.last_incoming",
-        "MalformedLink 5.odd",
-        'WrongKind 2.scale_by: ["1",0] for FLOAT'
+        'WrongKind 2.scale_by: ["1",0] for FLOAT',
+        'WrongKind 3.mode: {"__value__":["1",0]} for COMFY_DYNAMICCOMBO_V3',
+        "MalformedLink 5.odd"
       ]
+    ],
+    // It unwraps any other value too, and checks what is inside.
+    [
+      "no value for being wrapped, but one that is wrong inside",
+      {
+        "1": node("LoadImage", { image: { __value__: "cat.png" } }),
+        "2": scale({ image: ["1", 0], upscale_method: { __value__: "area" }, scale_by: { __value__: 100 } }),
+        "3": node("SaveImage", { images: ["2", 0], filename_prefix: { __value__: "x" } })
+      },
+      ["AboveMax 2.scale_by: 100 > 8"]
     ],
     ["a link to no node", { "1": save(["9", 0]) }, ["MissingSource 1.images: 9"]],
     [
       "a link to an output the source lacks",
       { "1": load("cat.png"), "2": save(["1", 2]) },
       ["MissingOutput 2.images: 2 of the 2 of 1 (LoadImage)"]
+    ],
+    // ComfyUI gives the class `None` for it.
+    [
+      "a link to an output the source lacks, on an input its class does not declare",
+      { "1": load("cat.png"), "2": node("Stack", { extra: ["1", 9] }) },
+      ["MissingOutput 2.extra: 9 of the 2 of 1 (LoadImage)"]
     ],
     [
       "nodes that feed each other, and one that feeds itself",
@@ -329,7 +355,20 @@ describe("Template.make", () => {
       { "3": node("Pick", { extra: undefined }), "4": node("Pick", { mode: "encode" }) },
       ["MissingInput 3.mode", "MissingInput 4.mode.codec"]
     ],
-    ["no option that is linked", { "1": load("cat.png"), "3": node("Pick", { mode: ["1", 0] }) }, []],
+    [
+      "an option that is linked, since ComfyUI selects none for it",
+      { "1": load("cat.png"), "3": node("Pick", { mode: ["1", 0] }) },
+      ['WrongKind 3.mode: ["1",0] for COMFY_DYNAMICCOMBO_V3']
+    ],
+    [
+      "each input left out that no value can be given, when every output node misses one",
+      {
+        "1": node("CustomCombo", { index: 0, option1: "a" }),
+        "2": node("Any", { source: ["1", 0] }),
+        "3": node("Pick")
+      },
+      ["MissingInput 1.choice", "MissingInput 3.mode"]
+    ],
     [
       "each link left out when every output node misses one",
       { "2": save(undefined), "3": scale({}), "4": save(["3", 0]) },
@@ -370,13 +409,21 @@ describe("Template.make", () => {
           upload: "image",
           "Open in editor": null,
           image_2: "cat.png",
-          // ComfyUI passes over it, whatever it looks like.
-          ratio: { __value__: ["16:9", 1.5] }
+          // ComfyUI passes over a list there, whatever it looks like.
+          ratio: { __value__: ["16:9", 1.5] },
+          size: [512, 512, 1]
         }),
         "2": save(["1", 0])
       },
       []
     ],
+    ["no input for being like the first of its series", { "1": node("Stack", { lora_2: "b", text_b: "c" }) }, []],
+    [
+      "an input that is like those of a series but has no number",
+      { "1": load("cat.png"), "2": node("Edit", { image: ["1", 0] }) },
+      ["UnknownInput 2.image, near image1, image2, image3"]
+    ],
+    ["no choice that is an object", { "1": node("Objects", { pick: { content: "a", image: null } }) }, []],
     [
       "no list that ComfyUI takes for a link where it reads only an input's copies or rows",
       {
@@ -632,6 +679,12 @@ describe("the inputs a dynamic input expands into", () => {
       "Pick",
       { mode: "fast", "mode.steps": 0, "mode.seed": 7 },
       ["BelowMin 1.mode.steps: 0 < 1"]
+    ],
+    [
+      "past the most rows, or by a name that no row has",
+      "Labels",
+      { "items.0.label": "a", "items.0.lable": "b", "items.00.label": "c", "items.3.label": "d" },
+      ["UnknownRowInput 1.items.0.lable", "UnknownRowInput 1.items.00.label", "TooManyRows 1.items"]
     ],
     [
       "with values a row past the fewest does not take",
@@ -943,6 +996,11 @@ describe("Template.apply", () => {
     ],
     ["text for a number", { "3.steps": "12" }, ['WrongKind 3.steps: "12" for INT']],
     ["what is no number", { "3.cfg": Number.NaN }, ["WrongKind 3.cfg: NaN for FLOAT"]],
+    [
+      "what is wrong inside a wrapped value, which ComfyUI unwraps",
+      { "3.cfg": { __value__: 7 }, "3.sampler_name": { __value__: "euler" }, "3.steps": { __value__: 0 } },
+      ["BelowMin 3.steps: 0 < 1"]
+    ],
     // As JSON it is the text "<redacted>", which would be drawn.
     ["a secret for a text", { "6.text": Redacted.make("key") }, ["WrongKind 6.text: <redacted> for STRING"]],
     [

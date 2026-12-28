@@ -24,13 +24,12 @@ import { Array, Effect, HashSet, Option, Order, Predicate, Random, Record, Resul
 import { type ApiNode, ApiWorkflow } from "./ApiWorkflow.ts"
 import * as ApiGraph from "../internal/apiGraph.ts"
 import * as Closest from "../internal/closest.ts"
-import * as FileList from "../internal/fileList.ts"
 import * as JsonValue from "../internal/jsonValue.ts"
 import * as EditorInputs from "../internal/editorInputs.ts"
 import * as InputNames from "./internal/inputNames.ts"
 import * as InputSlots from "./internal/inputSlots.ts"
 import * as NodeSpec from "./NodeSpec.ts"
-import { linkProblems, valueProblem } from "../internal/validation.ts"
+import * as Validation from "../internal/validation.ts"
 import { describe as describeProblem, WorkflowProblem } from "./WorkflowProblem.ts"
 
 const { cases } = WorkflowProblem
@@ -151,9 +150,10 @@ export type OutputNode = typeof OutputNode.Type
  * already holds the settings' defaults, and `settings` are the settings it
  * was made with.
  *
- * `missing` lists the required links, lists in a link's place and DynamicCombos
- * that the workflow leaves out. ComfyUI runs the output nodes it can, so `apply`
- * reports them only when each of the output nodes it is asked for needs one.
+ * `missing` lists the required inputs that the workflow leaves out and no value
+ * can be asked for (links, DynamicCombos, a CustomCombo's `choice`), and lists in
+ * a link's place. ComfyUI runs the output nodes it can, so `apply` reports them
+ * only when each of the output nodes it is asked for needs one.
  *
  * @since 0.0.0
  * @category models
@@ -258,10 +258,6 @@ const failIfAny = (problems: ReadonlyArray<WorkflowProblem>): Effect.Effect<void
 // Checking a value
 // -----------------------------------------------------------------------------
 
-// An input a value is checked against: a parameter, or a DynamicCombo, whose
-// value `make` checks although a template cannot set it.
-type Checked = InputNames.Input & Pick<Parameter, "spec">
-
 // Where a problem is, and what the input was called there when that is not its address.
 const at = ({ address, classType, input, nodeId }: InputNames.Input, name = address) => ({
   nodeId,
@@ -270,29 +266,25 @@ const at = ({ address, classType, input, nodeId }: InputNames.Input, name = addr
   ...(name === address ? {} : { name })
 })
 
-// A list as a caller gives one, or as a prompt holds it.
-const isList = (value: unknown) => Array.isArray(value) || Predicate.hasProperty(value, "__value__")
-
-// Reads a list as JSON has it, so that one a host takes is taken here too.
-const decodeValue = (input: Checked, name: string, value: unknown): Result.Result<unknown, WorkflowProblem> => {
-  if (
-    NodeSpec.InputSpec.guards.Combo(input.spec) &&
-    FileList.isInputFile(input.spec) &&
-    FileList.mayExist(value, input.spec.options)
-  ) {
-    return Result.succeed(value)
-  }
-  return Option.match(NodeSpec.valueSchema(input.spec), {
-    onNone: () => Result.fail(cases.NotSettable.make({ ...at(input, name), reason: "it takes no value" })),
-    onSome: (schema) => {
-      const given = isList(value) ? JsonValue.asJson(value) : value
-      return Result.mapError(Schema.decodeUnknownResult(schema)(given), (error) =>
-        // Only the schema knows the lists that some links take, and which of them ComfyUI reads as links.
-        Option.getOrElse(valueProblem(at(input, name), input.spec, given), () =>
-          cases.BadValue.make({ ...at(input, name), message: error.message })
-        )
-      )
-    }
+// Reads a value that a parameter is given, called `name`. The preflight's check decides, but for lists: only the
+// schema knows those that some links take, and the ones that ComfyUI reads as a link. They are read as JSON has
+// them, so that one a host takes is taken here too.
+const decodeValue = (parameter: Parameter, name: string, value: unknown): Result.Result<unknown, WorkflowProblem> => {
+  const isList = Array.isArray(Validation.unwrapped(value))
+  const given = isList ? JsonValue.asJson(value) : value
+  const where = at(parameter, name)
+  return Option.match(NodeSpec.valueSchema(parameter.spec), {
+    onNone: () => Result.fail(cases.NotSettable.make({ ...where, reason: "it takes no value" })),
+    onSome: (schema) =>
+      Option.match(Validation.valueProblem(where, parameter.spec, given), {
+        onNone: () =>
+          Result.orElse(Schema.decodeUnknownResult(schema)(given), (error) =>
+            isList || NodeSpec.InputSpec.guards.Link(parameter.spec)
+              ? Result.fail(cases.BadValue.make({ ...where, message: error.message }))
+              : Result.succeed(given)
+          ),
+        onSome: (problem) => Result.fail(problem)
+      })
   })
 }
 
@@ -376,6 +368,11 @@ const outputNodesOf = (known: ReadonlyArray<KnownNode>): ReadonlyArray<OutputNod
 // Checking a node's inputs
 // -----------------------------------------------------------------------------
 
+// A name with `#` for each number and for the letter at its end: inputs that differ only in those are a series
+// (`lora_1`, `lora_2`; `text_a`, `text_b`), which a class can go on taking past those it declares. `image` is not one
+// of `image1`, `image2`.
+const seriesOf = (name: string): string => String.replace(name, /\d+|(?<=_)[a-z]$/gi, "#")
+
 // The problem with an input the class does not declare, if it is a mistake. The
 // definition does not say whether a class takes inputs of any name, nor what
 // widgets its script adds in the editor, so only a name that reads as a
@@ -392,7 +389,7 @@ const misnamed = ({ node, nodeId, spec }: KnownNode, input: string): Option.Opti
   const names = [...Array.map(spec.inputs, ({ name }) => name), ...EditorInputs.givenTo(node.class_type)]
   const closest = Closest.closest(
     input,
-    Array.filter(names, (name) => !Record.has(node.inputs, name)),
+    Array.filter(names, (name) => !Record.has(node.inputs, name) && seriesOf(name) !== seriesOf(input)),
     (name) => [name]
   )
   return Array.isReadonlyArrayNonEmpty(closest)
@@ -400,53 +397,18 @@ const misnamed = ({ node, nodeId, spec }: KnownNode, input: string): Option.Opti
     : Option.none()
 }
 
-// The problem with a DynamicCombo that holds none of its options' keys:
-// ComfyUI then checks none of the option's inputs, and the node fails when it
-// runs.
-const unknownOption = ({ node, nodeId }: KnownNode, slot: NodeSpec.InputSlot): Option.Option<WorkflowProblem> => {
-  const address = InputNames.addressOf(nodeId, slot.name)
-  const input = { address, nodeId, classType: node.class_type, input: slot.name, spec: slot.spec }
-  return Option.flatMap(
-    Option.filter(
-      Record.get(node.inputs, slot.name),
-      (value) => InputSlots.isDynamicCombo(slot) && !Array.isArray(value)
-    ),
-    (value) => Result.getFailure(decodeValue(input, address, value))
-  )
-}
-
-const inputProblemsOf = (known: KnownNode): ReadonlyArray<WorkflowProblem> =>
-  Array.getSomes([
-    ...Array.map(Record.keys(known.node.inputs), (input) => misnamed(known, input)),
-    ...Array.map(known.slots, (slot) => unknownOption(known, slot))
-  ])
-
-// The required links, lists in a link's place and DynamicCombos that the node
-// leaves out (`Template.missing`).
-const missingInputsOf = ({ node, nodeId, slots }: KnownNode): Template["missing"] =>
-  Array.flatMap(slots, (slot) =>
+// The required inputs that the node leaves out and no value can be asked for: links, lists in a link's place, and what
+// a template cannot set (`Template.missing`). The copies of an Autogrow and the rows of a DynamicGroup stand for it.
+const missingInputsOf = ({ node, nodeId, slots }: KnownNode): Template["missing"] => {
+  const { guards, isAnyOf } = NodeSpec.InputSpec
+  return Array.flatMap(slots, (slot) =>
     slot.required &&
-    (NodeSpec.InputSpec.guards.Link(slot.spec) || InputSlots.isDynamicCombo(slot)) &&
+    (guards.Link(slot.spec) || !(canSet(node, slot) || isAnyOf(["Autogrow", "DynamicGroup", "Dynamic"])(slot.spec))) &&
     !Record.has(node.inputs, slot.name)
       ? [{ nodeId, classType: node.class_type, input: slot.name }]
       : []
   )
-
-// The inputs that hold a list value which ComfyUI takes for a link, of those
-// whose value nothing else checks: links, and what a template cannot set. ComfyUI
-// passes over one on an input that the class does not have, or of which it reads
-// only the copies (`images.image0`) or rows (`loras.0.lora_name`).
-const misreadInputsOf = ({ node, nodeId, slots }: KnownNode): ReadonlyArray<ApiGraph.Input> =>
-  Array.filterMap(slots, (slot) => {
-    const { guards, isAnyOf } = NodeSpec.InputSpec
-    const isUnchecked =
-      guards.Link(slot.spec) ||
-      !(canSet(node, slot) || isAnyOf(["DynamicCombo", "Autogrow", "DynamicGroup"])(slot.spec))
-    const list = Option.flatMap(Record.get(node.inputs, slot.name), (value) => ApiGraph.asMisread(value))
-    return isUnchecked && Option.isSome(list)
-      ? Result.succeed({ nodeId, classType: node.class_type, input: slot.name })
-      : Result.failVoid
-  })
+}
 
 // -----------------------------------------------------------------------------
 // Checking what runs
@@ -530,32 +492,15 @@ const missedBy = (
     }
   })
 
-// What ComfyUI would refuse in the links of the nodes that run: lists that
-// are no link, links to a node or an output that is not there, loops, and the
-// required inputs that a template cannot set, which are `missing`. Those are
-// reported only when no checked output node is complete, that is, when each has
-// a missing input, a broken link, a loop, or an unknown class on itself or on a
-// node it reads from. A broken link is reported even when another output is
-// complete, a stricter rule than ComfyUI's, which would run the other outputs
-// and list the broken one in its answer.
-const linkProblemsOf = (
-  { links, nodes, unknown }: Reading,
-  specs: Specs,
-  ends: Array.NonEmptyReadonlyArray<string>,
-  missing: Template["missing"]
-): ReadonlyArray<WorkflowProblem> => {
-  const runs = readBy(links, ends)
-  const broken = Array.filter(linkProblems(nodes, specs, links), (problem) =>
-    Array.some(nodesOf(problem), (each) => runs(each))
-  )
-  const complete = completeAmong(links, ends, [
-    ...unknown,
-    ...missing,
-    ...Array.flatMap(broken, (problem) => nodesOf(problem))
-  ])
-  const missed = Array.isReadonlyArrayEmpty(complete) ? Array.filter(missing, (each) => runs(each)) : []
-  return [...broken, ...Array.map(missed, (each) => cases.MissingInput.make(each))]
-}
+// What the preflight would report too and `make` does not take from it: it lists the classes that the server lacks
+// itself, and what is left out (`Template.missing`, `Parameter.required`), and checks no type of a link.
+const isLeftToOthers = WorkflowProblem.isAnyOf([
+  "UnknownNodeClass",
+  "MissingInput",
+  "TooFewCopies",
+  "TooFewRows",
+  "TypeMismatch"
+])
 
 const outputNode = (outputs: ReadonlyArray<OutputNode>, name: string): Result.Result<string, WorkflowProblem> => {
   if (Array.some(outputs, (output) => output.nodeId === name)) {
@@ -757,20 +702,22 @@ export interface MakeOptions {
  * parameters and output nodes.
  *
  * It fails with every problem it finds: classes missing from `specs`, inputs
- * that read as a mistake, no output node, current values that fail their input's checks (such as a model file the
- * server does not have, or a DynamicCombo key none of its options has),
- * lists that are no link, links to nodes the workflow does not have or to
- * outputs their class does not have, nodes that feed each other in a loop,
- * and settings that name no input, a connected input, or an input another
- * name already means. It does not check that a link's output has the type
- * its input takes.
+ * that read as a mistake, no output node, what `ComfyPreflight` finds wrong with
+ * a value or a link (a model file the server does not have, a DynamicCombo key
+ * none of its options has, a row past the most, a list that is no link, a link
+ * to nothing, a loop), and settings that name no input, a connected input, or an
+ * input another name already means. Unlike the preflight, it does not check that
+ * a link's output has the type its input takes, and it refuses a link to an
+ * output that is not there on an input that the class does not declare, for which
+ * ComfyUI runs the node with `None`.
  *
  * An input that its class does not declare reads as a mistake when its name is
- * close to one that the node leaves out, or is under a dynamic input that does
- * not expand into it. A template carries any other as it is: a custom node can
- * add widgets in the editor, and a class can take inputs of any name, as one
- * that loads a list of LoRAs does (`lora_1`, `lora_2`). ComfyUI ignores those
- * that a class does not take.
+ * close to one that the node leaves out, unless the two differ only in a number or
+ * a last letter that both have, or is under a dynamic input that does not expand
+ * into it. A template carries any other as it is: a custom node can add widgets in
+ * the editor, and a class can take inputs of any name, as one that loads a list of
+ * LoRAs does (`lora_1`, `lora_2`).
+ * ComfyUI ignores those that a class does not take.
  *
  * What a node holds is checked when a checked output node (one of all of them,
  * or of those named in `options.outputs`) reads from it, since ComfyUI reads no
@@ -778,8 +725,9 @@ export interface MakeOptions {
  * Its class is checked all the same, as ComfyUI refuses a workflow with any
  * class it lacks.
  *
- * A required link or DynamicCombo left out fails it only when every checked
- * output node misses one or cannot run, on itself or on a node it reads from.
+ * A required input left out that no value can be asked for (`Template.missing`)
+ * fails it only when every checked output node misses one or cannot run, on
+ * itself or on a node it reads from.
  * ComfyUI runs the output nodes that miss no link and reports the rest when the
  * workflow is queued, so `outputs` lists every output node, complete or not. A
  * list left out in a link's place never does, since `apply` can set it.
@@ -841,8 +789,7 @@ export const make: (
   settings?: Settings,
   options?: MakeOptions
 ) => Effect.Effect<Template, TemplateInvalid> = Effect.fnUntraced(function* (workflow, specs, settings, options) {
-  const reading = read(workflow, specs)
-  const { known, links, nodes, unknown } = reading
+  const { known, links, nodes, unknown } = read(workflow, specs)
   const outputs = outputNodesOf(known)
   const ends = endsOf(outputs, options?.outputs, Array.isReadonlyArrayEmpty(unknown))
   const runs = readBy(links, ends.checked)
@@ -898,40 +845,51 @@ export const make: (
   const hasDefault = ({ input, nodeId }: ApiGraph.Input) =>
     Array.some(defaults, ({ parameter }) => parameter.nodeId === nodeId && parameter.input === input)
 
-  // A value in the workflow is checked unless a declared default replaces it, or
-  // ComfyUI does not check it either: it hands one given to a link to the node.
-  const badValues = Array.flatMap(found, (parameter) =>
-    Predicate.isUndefined(parameter.value) ||
-    Option.isSome(defaultOf(parameter)) ||
-    NodeSpec.InputSpec.guards.Link(parameter.spec)
-      ? []
-      : Option.toArray(Result.getFailure(check(parameter, parameter.address, parameter.value)))
-  )
-  const misread = Array.filter(
-    Array.flatMap(running, (node) => misreadInputsOf(node)),
-    (each) => !hasDefault(each)
+  const held = withValues(nodes, defaults)
+  const classes = Record.fromIterableWith(known, ({ node, spec }) => [node.class_type, Validation.fromSpec(spec)])
+  // As the preflight finds them, on the nodes that run, and the links to no output of their source on inputs that a
+  // class does not declare, for which ComfyUI gives it `None`. An upload replaces its input's value.
+  const wrong = Array.filter(
+    Array.union(
+      Validation.check(held, (classType) => Record.get(classes, classType), []),
+      Array.filter(Validation.linkProblems(held, specs, links), (each) => WorkflowProblem.guards.MissingOutput(each))
+    ),
+    (problem) =>
+      !isLeftToOthers(problem) &&
+      Array.some(nodesOf(problem), (each) => runs(each)) &&
+      !("input" in problem && Array.contains(uploading, InputNames.addressOf(problem.nodeId, problem.input)))
   )
   const missing = Array.filter(
     Array.flatMap(known, (node) => missingInputsOf(node)),
     (each) => !hasDefault(each)
   )
   const { fixed, lists } = leftOutOf(missing, found)
+  // Reported only when no checked output node is complete, that is, when each has something missing or wrong or an
+  // unknown class on itself or on a node it reads from. What is wrong is reported even when another output is complete,
+  // a stricter rule than ComfyUI's, which would run the other outputs and list the broken one in its answer.
+  const complete = completeAmong(links, ends.checked, [
+    ...unknown,
+    ...fixed,
+    ...Array.flatMap(wrong, (problem) => nodesOf(problem))
+  ])
+  const missed = Array.isReadonlyArrayEmpty(complete) ? Array.filter(fixed, (each) => runs(each)) : []
   yield* failIfAny([
     ...unknown,
-    ...Array.flatMap(running, (node) => inputProblemsOf(node)),
+    ...Array.flatMap(running, (each) =>
+      Array.getSomes(Array.map(Record.keys(each.node.inputs), (input) => misnamed(each, input)))
+    ),
     ...ends.problems,
-    ...Array.map(misread, (each) => cases.MalformedLink.make(each)),
-    ...Array.match(ends.ids, { onEmpty: () => [], onNonEmpty: (ids) => linkProblemsOf(reading, specs, ids, fixed) }),
+    ...wrong,
+    ...Array.map(missed, (each) => cases.MissingInput.make(each)),
     ...badDeclarations,
     // Two declared defaults for one input leave no way to tell which is meant.
-    ...conflictsOf(defaults),
-    ...badValues
+    ...conflictsOf(defaults)
   ])
   // A list is needed when a run that sets all the others misses it.
   const isNeeded = (list: Parameter) =>
     Array.isReadonlyArrayNonEmpty(missedBy(links, ends.ids, { lists: [list], fixed }))
   return {
-    workflow: withValues(nodes, defaults),
+    workflow: held,
     settings,
     description: settings?.description,
     parameters: Array.map(found, (parameter): Parameter => {

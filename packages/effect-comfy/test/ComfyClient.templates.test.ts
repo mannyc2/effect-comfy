@@ -452,6 +452,23 @@ layer(Replacing, { buildPerTest: true })("A template with a class ComfyUI has re
       ])
     })
   )
+
+  test.effect("is refused in the editor's format, with the name of the class that ComfyUI puts in", () =>
+    Effect.gen(function* () {
+      const classes = ["ResizeImagesByLongerEdge", "ImageBatch", "Unheard"]
+      const source = inline({ nodes: Array.map(classes, (type, index) => ({ id: index + 1, type })), links: [] })
+      const named = (comfy: ComfyClient.ComfyClient["Service"]) =>
+        comfy("DescribeTemplate", { source }).pipe(
+          Effect.as([]),
+          Effect.catchTag("ConversionFailed", ({ problems }) =>
+            Effect.succeed(Array.map(problems, (problem) => ("closest" in problem ? problem.closest : undefined)))
+          )
+        )
+      assert.deepStrictEqual(yield* named(yield* client), [["ImageScaleToMaxDimension"], [], []])
+      const { comfy } = yield* Network.through(Network.only("/api/node_replacements", Network.proxyError(500)))
+      assert.deepStrictEqual(yield* named(comfy), [[], [], []])
+    })
+  )
 })
 
 // -----------------------------------------------------------------------------
