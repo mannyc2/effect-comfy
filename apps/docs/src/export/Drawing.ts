@@ -51,7 +51,9 @@ export const Drawn = Schema.Struct({
   /** What it shows has notes and more, so that there is a picture without them too. */
   hasNotes: Schema.Boolean,
   /** The nodes whose file is no picture, and that are drawn without. */
-  unread: Schema.Array(Schema.String)
+  unread: Schema.Array(Schema.String),
+  /** The nodes that aren't in the part that is drawn, so that what they show is at most behind it. */
+  absent: Schema.Array(Schema.String)
 })
 export type Drawn = typeof Drawn.Type
 

@@ -12,6 +12,7 @@ import { fileOf, nameFor } from "../engine/fileOf.ts"
 import { quoted, shellLines } from "../engine/shell.ts"
 import { linesOf } from "../engine/tokens.ts"
 import { nameOf } from "../open/files.ts"
+import { DocsRoute } from "../routes.ts"
 import { Button } from "../ui/Button.ts"
 import { CopyButton } from "../ui/CopyButton.ts"
 import { Sample } from "../ui/Sample.ts"
@@ -252,7 +253,15 @@ const UseView = Html.component({
               key: jsonOf(changes),
               props: { title, editor: file.editor, ...(picture !== null && { pictures: [picture] }) },
               fallback: () => h.p.class("use-wait").children("Loading what draws it…")
-            })
+            }),
+        h.p
+          .key("more")
+          .class("use-more")
+          .children(
+            h.a
+              .attr("href", DocsRoute.Picture.href({ search: { of: id } }))
+              .children("Draw it from the command line, or let GitHub do it")
+          )
       )
     const shown = { typescript: inTypeScript, shell: inShell, agent: inAgent, comfyui: inEditor, picture: inPicture }
 

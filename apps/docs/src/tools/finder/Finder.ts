@@ -10,6 +10,7 @@ import { SearchField } from "../../ui/SearchField.ts"
 import type { Flows, NodeIndex } from "../nodes/Data.ts"
 import { knownOf } from "../nodes/known.ts"
 import { GetFlows, GetNodes } from "../nodes/queries.ts"
+import { Tools } from "../Tools.ts"
 import { Answer } from "./Answer.ts"
 import { Bay, type Side as Bays } from "./Bay.ts"
 import { List, ListedRef } from "./List.ts"
@@ -163,6 +164,7 @@ export const FinderNoDeps = Html.component({
         const rows = rowsOf(types, picked)
         return h.div.class("viewer is-tool nodes-page", find !== "" && "is-finding").children(
           h.div.class("nodes-head").children(
+            Tools(h, "nodes"),
             h.h1("Nodes"),
             h.p.children("Find the ComfyUI node you need, by name or by what goes in and comes out."),
             SearchField(h, {

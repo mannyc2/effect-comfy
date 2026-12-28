@@ -176,6 +176,17 @@ layer(Layer.merge(handlers, fonts))("the drawing worker", (it) => {
     })
   )
 
+  it.effect("names the nodes that aren't in the part that it draws", () =>
+    Effect.gen(function* () {
+      const { Draw } = yield* drawer
+      const shown = [{ node: "3", bytes: new Uint8Array() }]
+      const absentFrom = (part: Part) =>
+        Effect.map(Draw(subject({ part }, { editor: nested, shown })), ({ absent }) => absent)
+      assert.deepStrictEqual(yield* absentFrom(Part.cases.Whole.make({})), [])
+      assert.deepStrictEqual(yield* absentFrom(Part.cases.Inside.make({ id: "2" })), ["3"])
+    })
+  )
+
   it.effect("puts the workflow in an SVG only when asked", () =>
     Effect.gen(function* () {
       const { Write } = yield* drawer

@@ -1,6 +1,20 @@
 @import "./folded.css";
 @import "./nodes/nodes.css";
 @import "./finder/finder.css";
+@import "./picture/picture.css";
+
+/* The way from one tool to the other, over the heading of both. */
+.tools-ways {
+  display: flex;
+  gap: 1.1rem;
+  margin-bottom: 0.9rem;
+  font-size: var(--note);
+}
+.tools-ways > a[aria-current] {
+  color: var(--ink);
+  font-weight: 650;
+  text-decoration: none;
+}
 
 /* The editor has a color for these types too. */
 [data-wire="CLIP_VISION_OUTPUT"] {

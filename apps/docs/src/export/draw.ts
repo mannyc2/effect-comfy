@@ -182,7 +182,11 @@ export const layer = Drawing.toLayer(
       Draw: Effect.fnUntraced(function* (subject) {
         const { hasNotes, options, unread, view } = yield* placed(subject)
         const scene = yield* refused(WorkflowImage.scene(view, options))
-        return { scene, guessed: view.guessed, hasNotes, unread }
+        const absent = Array.filter(
+          Array.map(subject.shown, ({ node }) => node),
+          (node) => Option.isNone(WorkflowView.nodeFor(view, node))
+        )
+        return { scene, guessed: view.guessed, hasNotes, unread, absent }
       }),
       Write: Effect.fnUntraced(function* ({ holdsWorkflow, ...subject }) {
         const { options, view } = yield* placed(subject)
