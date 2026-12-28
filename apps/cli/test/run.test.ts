@@ -257,6 +257,25 @@ layer(layerWith({}), { buildPerTest: true })("comfy run", (it) => {
     })
   )
 
+  it.effect("sets a model in place of one that ComfyUI lacks", () =>
+    Effect.gen(function* () {
+      const elsewhere = Record.set(Samples.txt2img, "4", {
+        class_type: "CheckpointLoaderSimple",
+        inputs: { ckpt_name: "theirs.safetensors" }
+      })
+      const at = yield* folderOf({ "fox.json": elsewhere })
+      const model = "sd_xl_base_1.0.safetensors"
+      const run = ["run", at("fox.json"), "--set", `4.ckpt_name=${model}`]
+      const { parameters } = yield* parsed(Template.Description)((yield* comfy([...run, "--params"])).out)
+      assert.lengthOf(
+        Array.filter(parameters, ({ value }) => value === "theirs.safetensors"),
+        1
+      )
+      yield* comfy(run)
+      assert.strictEqual((yield* inputsOf("4"))?.["ckpt_name"], model)
+    })
+  )
+
   it.effect("has ComfyUI keep the workflow in the files it saves, unless told not to", () =>
     Effect.gen(function* () {
       const at = yield* folderOf({ "editor.json": Samples.txt2imgEditor })

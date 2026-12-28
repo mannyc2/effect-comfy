@@ -183,8 +183,8 @@ export const makeProcedures = (services: BackendServices): BackendProcedures => 
         })
       ),
     SubscribeLogs: ({ backlog }) => logs.follow({ backlog }),
-    DescribeTemplate: ({ outputs, settings, source, uploading }) =>
-      Effect.map(templates.load(source, settings, { uploading, outputs }), (template) => Template.describe(template)),
+    DescribeTemplate: ({ settings, source, ...options }) =>
+      Effect.map(templates.load(source, settings, options), (template) => Template.describe(template)),
     RunTemplate: (input) => notifyRun(templates.run(input)),
     ListWorkflows: () => files.listWorkflows,
     GetWorkflow: ({ path }) => files.readWorkflow(path, EditorWorkflow.EditorWorkflow),

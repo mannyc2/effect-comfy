@@ -1066,10 +1066,10 @@ const templatePayload = {
 
 /**
  * Check a workflow against the server's node classes and list what can be set
- * in it, without queueing anything. An input named in `uploading` is not
- * checked against the files the server has, and with `outputs` only what those
- * output nodes need is checked, as in a `RunTemplate` given the same files and
- * outputs.
+ * in it, without queueing anything. What an input named in `replacing` (since
+ * 0.0.14) or `uploading` holds is not checked, and with `outputs` only what
+ * those output nodes need is, as in a `RunTemplate` given values and files for
+ * the same inputs, and the same outputs.
  *
  * @since 0.0.0
  * @category rpcs
@@ -1077,6 +1077,10 @@ const templatePayload = {
 export const DescribeTemplate = Rpc.make("DescribeTemplate", {
   payload: {
     ...templatePayload,
+    replacing: Schema.optional(Schema.Array(Schema.String)).annotate({
+      description:
+        "Names of the inputs a value will be given for, as RunTemplate's params names them; the values they have now are not checked"
+    }),
     uploading: Schema.optional(Schema.Array(Schema.String)).annotate({
       description:
         "Names of the inputs a file will be uploaded for, as RunTemplate's uploads names them; their values are not checked against the files the server has"
@@ -1096,12 +1100,12 @@ export const DescribeTemplate = Rpc.make("DescribeTemplate", {
   .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
- * Set a template's values, upload its files, then run it as `Run` does. An
- * input given a file is not checked against the files the server has, so a
- * workflow saved where it held another image runs once one is uploaded for
- * it. The files are uploaded only when the workflow is queued: a retry whose
- * `promptId` ComfyUI already has uploads nothing again, unless that prompt
- * was interrupted and is queued again.
+ * Set a template's values, upload its files, then run it as `Run` does. What the
+ * workflow holds in an input that `uploads`, or since 0.0.14 `params`, replaces
+ * is not checked, so one saved where it had another image or model runs with
+ * yours. The files are uploaded only when the workflow is queued: a retry whose
+ * `promptId` ComfyUI already has uploads nothing again, unless that prompt was
+ * interrupted and is queued again.
  *
  * The files that ComfyUI saves open in its editor as they were made: a workflow
  * in the editor's format goes along with the prompt, its notes and groups

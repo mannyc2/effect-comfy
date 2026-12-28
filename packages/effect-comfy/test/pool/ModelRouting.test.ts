@@ -65,13 +65,15 @@ const sends = {
 }
 
 const other = models[0]
+// The workflow was saved with a model that no backend has.
+const gone = "gone.safetensors"
 const given = {
-  "its address": (comfy: Comfy, model: string) => runTemplate(comfy, other, { params: { "1.ckpt_name": model } }),
-  "its title": (comfy: Comfy, model: string) => runTemplate(comfy, other, { params: { "Base.ckpt_name": model } }),
+  "its address": (comfy: Comfy, model: string) => runTemplate(comfy, gone, { params: { "1.ckpt_name": model } }),
+  "its title": (comfy: Comfy, model: string) => runTemplate(comfy, gone, { params: { "Base.ckpt_name": model } }),
   "a name of the settings": (comfy: Comfy, model: string) =>
-    runTemplate(comfy, other, { settings: { params: { model: { input: "1.ckpt_name" } } }, params: { model } }),
+    runTemplate(comfy, gone, { settings: { params: { model: { input: "1.ckpt_name" } } }, params: { model } }),
   "the settings' default": (comfy: Comfy, model: string) =>
-    runTemplate(comfy, other, { settings: { params: { model: { input: "1.ckpt_name", default: model } } } })
+    runTemplate(comfy, gone, { settings: { params: { model: { input: "1.ckpt_name", default: model } } } })
 }
 
 const says = {

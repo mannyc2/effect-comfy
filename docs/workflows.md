@@ -439,7 +439,13 @@ server lists none) or how many there are (`Many`). The text repeats the value qu
 cut at 200 characters.
 
 The same problems come from `DescribeTemplate` and `RunTemplate` for the workflow and its settings.
-A misspelled name in `params` or `outputs` is only checked by `RunTemplate`, which is given them.
+The values in `params`, and their names, are checked by `RunTemplate`, which is given them.
+
+What `params` replaces is not checked, so a workflow saved where it had another model runs with one
+this server has: `RunTemplate` names those inputs in `make`'s `replacing` option. When the template is
+refused all the same, a name among them that means no input is reported too, as it may be why the
+old value is still there. `DescribeTemplate` takes the same names, so a caller can describe that
+workflow too (`comfy run --set` passes them).
 
 Three inputs need more than a value:
 
@@ -477,6 +483,7 @@ export const DescribeTemplate = Rpc.make("DescribeTemplate", {
   payload: {
     source: TemplateSource,
     settings: Schema.optional(TemplateSettings),
+    replacing: Schema.optional(Schema.Array(Schema.String)), // inputs a value will be given for
     uploading: Schema.optional(Schema.Array(Schema.String)), // inputs a file will be uploaded for
     outputs: Schema.optional(Schema.Array(Schema.String)) // output nodes a run will ask for
   },

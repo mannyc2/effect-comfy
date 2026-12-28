@@ -141,16 +141,19 @@ export const run: Subcommand<
     const path = yield* Path.Path
 
     const { api, settings, source } = yield* readTemplate(input.workflow, input.settings)
-    // An input given a file need not hold one the server has, as RunTemplate
-    // does not check it either.
-    const uploading = Record.keys(Option.getOrElse(input.upload, () => ({})))
     const outputs = Array.isReadonlyArrayNonEmpty(input.only) ? input.only : undefined
+    // What the run replaces need not be on the server, as RunTemplate does not check it either.
+    const described = comfy("DescribeTemplate", {
+      source,
+      settings,
+      replacing: Record.keys(input.set),
+      uploading: Record.keys(Option.getOrElse(input.upload, () => ({}))),
+      outputs
+    })
 
     if (input.params) {
       // Every error DescribeTemplate declares is printed.
-      const description = yield* comfy("DescribeTemplate", { source, settings, uploading, outputs }).pipe(
-        Effect.catch((error) => printDeclared(error, "DescribeTemplate"))
-      )
+      const description = yield* described.pipe(Effect.catch((error) => printDeclared(error, "DescribeTemplate")))
       return yield* Console.log(yield* Schema.encodeEffect(DescriptionJson)(description))
     }
 
@@ -179,10 +182,7 @@ export const run: Subcommand<
         // Typed values are read by their input's type, which the server knows.
         const params = Record.isEmptyRecord(input.set)
           ? {}
-          : Template.valuesFromText(
-              (yield* comfy("DescribeTemplate", { source, settings, uploading, outputs })).parameters,
-              input.set
-            )
+          : Template.valuesFromText((yield* described).parameters, input.set)
         const uploads = yield* Effect.forEach(
           Record.toEntries(Option.getOrElse(input.upload, () => ({}))),
           ([name, file]) =>
