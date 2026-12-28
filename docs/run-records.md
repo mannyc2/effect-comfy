@@ -30,17 +30,18 @@ whoever ran it.
 A record shows settings and model names. Every text that isn't clearly one of those is hidden, because a
 prompt can be in any input of a custom node, and get from there into a title, a file name or an error.
 
-| Shown                                                                    | Hidden                                                  |
-| ------------------------------------------------------------------------ | ------------------------------------------------------- |
-| Numbers, booleans, links between nodes                                   | Any other text input, of any node                       |
-| A choice ComfyUI's own nodes offer under that input name (`euler`)       | A choice only a custom node offers                      |
-| A model file's name in an input that loaders have (`ckpt_name`)          | The same name anywhere else, and a path out of there    |
-| An input's name that is an identifier (`ckpt_name`)                      | Any other input's name                                  |
-| A node's class                                                           | Its title, and the class of a group node or a blueprint |
-| Ids that ComfyUI's editor or `Graph` makes (`12:5`)                      | Any other id: it may have been made of a title          |
-| The kind of an error, its node and its input                             | What the error said, except for known wordings          |
-| The name of a workflow from ComfyUI's template gallery                   | The name of any other workflow                          |
-| ComfyUI's address, version and devices, and the id of the host's backend | A login, a path or a query in the address               |
+| Shown                                                                                   | Hidden                                                                |
+| --------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| Numbers, booleans, links between nodes                                                  | Any other text input, of any node                                     |
+| A choice ComfyUI's own nodes offer under that input name (`euler`)                      | A choice only a custom node offers                                    |
+| A model file's name in an input that loaders have (`ckpt_name`)                         | The same name anywhere else, and a path out of there                  |
+| An input's name that is an identifier (`ckpt_name`)                                     | Any other input's name                                                |
+| A node's class                                                                          | Its title, and the class of a group node or a blueprint               |
+| Ids that ComfyUI's editor or `Graph` makes (`12:5`)                                     | Any other id: it may have been made of a title                        |
+| The kind of an error, its node and its input                                            | What the error said, except for known wordings                        |
+| The name of a workflow from ComfyUI's template gallery                                  | The name of any other workflow                                        |
+| ComfyUI's address, version and devices, and the id of the host's backend                | A login, a path or a query in the address                             |
+| The classes of ComfyUI's own models (`Flux`), and which prompt ran when one was dropped | The class of a model of someone's own node, and an id that is no UUID |
 
 - The choices are a table in `src/records/internal/settings.ts`, not what the server lists: a custom node
   can offer anything as a choice, also names of someone's files. `test/recorded/RecordSettings.test.ts`
@@ -73,12 +74,102 @@ nothing. A run is named by any part of its id that no other has, by the start of
 - `now` knows of the runs that `comfy run` follows on this computer, not of what else ComfyUI has to do. A
   record is up to a second old, and up to five while nothing happens.
 - The times are those at which events arrived. A node's time has the loading of its model in it, which for a
-  sampler is most of the time before its first step.
+  sampler is most of the time before its first step. With the add-on it is told apart, as the next section says.
 - A record has the steps of a node that ran several times, in a loop, all together. So a slice of its timeline
   says how fast they were, and not how many.
 
 In a program, `RunRecords` finds the records, `RunDiff.compare` compares two, `RunTimeline.trace` makes the
 timeline, and `RunHistory` compares one run with all the others.
+
+### What went on inside ComfyUI
+
+ComfyUI tells which node is at work, and no more. With the [add-on](../comfyui/effect-comfy-bridge/README.md)
+(0.3.0 or later) in its `custom_nodes` folder, the record also has `inside`: what the add-on noted of the run.
+`comfy trace show` then begins with where the time went:
+
+```
+Where the time went, inside ComfyUI
+  38 of 51 seconds went on loading a model that ComfyUI had just dropped from memory.
+  ComfyUI had ink in memory until run 5f0c1a, 60 seconds before. 9.8 GB came from the disk, at 325 MB a second. Runs with the same models one after another load them once.
+
+  38.3 s  75%  loading drawings/ink.safetensors  CheckpointLoaderSimple (4), CLIPTextEncode (6), KSampler (3), VAEDecode (8), 9.8 GB from the disk
+  10.5 s  21%  20 steps                          KSampler (3), 500 ms each
+   1.1 s   2%  its own work                      VAEDecode (8)
+
+Timeline
+                              0 s      10 s     20 s     30 s     40 s     50 s
+  CheckpointLoaderSimple (4)  ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒█
+  CLIPTextEncode (6)                                        ▒█
+  KSampler (3)                                                ▒▒▒██████████
+  VAEDecode (8)                                                            █
+                              ▒ loading a model   █ at work
+```
+
+- The parts add up to the whole run. Each moment belongs to the node that began last and had not ended, or to none.
+- A model counts as one part, however many nodes it held up: its file is read in one, and it goes to the GPU in the next.
+- Which prompt ran when ComfyUI dropped a model is known, and which run that was when this computer recorded it.
+- Of a node with steps, `outside its steps` is what came before the first step and after the last, when that is much.
+- When the computer had less than a tenth of its memory free, a line says so, and during which node. Of the GPU it says so
+  only when the run failed for want of memory, as ComfyUI fills a GPU on purpose.
+- `comfy trace diff` holds the parts of two runs next to each other and begins with what made the difference: "The later
+  run took 39 seconds longer, nearly all of it for loading ink, which ComfyUI had just dropped from memory." Where it
+  guesses otherwise why a node ran again, it knows that ComfyUI dropped its result, or that the node runs every time.
+- `comfy trace list` ends with what loading took over the runs it lists: "22 of 51 minutes in 40 runs went on loading
+  models, 18 minutes of it on models that ComfyUI had dropped for those of another run." That second part is what
+  running the same models one after another would save. It only counts what one of the listed runs drove out of memory,
+  and only when that run used other models.
+- The speed of the disk is told when most of a model came from there. A file that Linux still had in memory says
+  nothing of it.
+- `comfy trace now` says "loading a model" while that is what the node does.
+- `comfy trace export` has more tracks: what ComfyUI's worker was busy with, each step, and which models were in place,
+  from when to when. ComfyUI's notes on a model that had to go have its class and not its file, so of two of one class
+  the timeline ends the one that was there longer.
+- Nothing asks ComfyUI for it but `comfy run`: after three seconds, then every ten, and at the end. Without the add-on, or through a host,
+  the record has no `inside`, and all else is as ever. When the add-on does not answer within a second at the end, the
+  record keeps what it said last, and `show` tells of how much of the run that is.
+
+In a program, `RunNotes.layer` around a stream that `RunRecorder.record` records does the same. `RunInside.spent` divides
+the time, `RunInside.compare` holds that of two runs next to each other, and `RunInside.moments` tells it in the order
+that it happened. `RunInside.loaded` sums up what loading models took over several runs. `RunWords.went`, `whyWent`,
+`differed` and `loaded` say it in English. `RunHistory.slow` takes how long loading held up a run from the notes, where
+its record has them.
+
+A host does not pass the notes on, since they can name the prompts of others. A page that reaches ComfyUI through a host
+gets them from a route of your server:
+
+```ts
+// The server, which has the connection to ComfyUI
+const Inside = HttpRouter.add(
+  "GET",
+  "/inside/:prompt",
+  Effect.gen(function* () {
+    const { prompt = "" } = yield* HttpRouter.params
+    const { look } = yield* RunNotes.RunNotes
+    return Option.match(yield* look(prompt), {
+      onNone: () => HttpServerResponse.empty({ status: 404 }),
+      onSome: (inside) => HttpServerResponse.jsonUnsafe(inside)
+    })
+  })
+).pipe(HttpRouter.provideRequest(RunNotes.layer))
+
+// The page: `Stream.provide(Notes)` around the stream that it records
+const Notes = Layer.effect(
+  RunNotes.RunNotes,
+  Effect.map(HttpClient.HttpClient, (http) =>
+    RunNotes.RunNotes.of({
+      look: (prompt) =>
+        http.get(`/inside/${prompt}`).pipe(
+          Effect.flatMap((response) => HttpClientResponse.filterStatusOk(response)),
+          Effect.flatMap((response) => HttpClientResponse.schemaBodyJson(RunInside.Inside)(response)),
+          Effect.option
+        )
+    })
+  )
+)
+```
+
+Whoever can open that address can ask about any prompt whose id they know. Where people should not learn of each
+other's prompts, leave `by` out of the answer.
 
 ### What the other runs tell
 
@@ -186,7 +277,8 @@ of the runs that used the same models and ran the longest of its samplers too, o
 work, once there are three. There have to be three at least.
 The time went into loading models (`Loading`), into nodes whose results are usually there from an earlier run (`Anew`),
 into more work (`More`), into steps that each took longer than the settings explain (`Busy`), or into a node that took
-longer for a reason that isn't sure (`Longer`).
+longer for a reason that isn't sure (`Longer`). How long loading took is known with the add-on. Without it, it is all that
+a loader did, and what came before a sampler's first step.
 
 [run-history.md](./run-history.md) says how all of this is decided, for whoever changes it.
 
@@ -199,7 +291,7 @@ ago, the run counts as `lost`: nobody follows it any more, and what became of th
 
 Recording can't fail a run, change what it prints or change its exit code. A record that can't be written is
 skipped, and Effect's log says why at the debug level. The end of a run waits at most a quarter of a second
-for ComfyUI to say what it is, and at most a second for the last write. One case is left: when the folder is
+for ComfyUI to say what it is, a second for the add-on's notes, and another for the last write. One case is left: when the folder is
 on a disk that never answers, such as a network drive that went away, `comfy` prints everything but can't
 exit, because Node can't exit during a file operation. Interrupt it, or set `COMFY_RECORD_DIR`.
 

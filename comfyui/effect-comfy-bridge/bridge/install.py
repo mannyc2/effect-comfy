@@ -1,4 +1,4 @@
-"""Adds the parts to the running ComfyUI. The only file that imports ComfyUI's own.
+"""Adds the parts to the running ComfyUI. Only this file and `hooks.py` import ComfyUI's own.
 
 It uses the two things ComfyUI's server offers custom nodes for this, its routes
 and `add_on_prompt_handler`, and the NODE_CLASS_MAPPINGS every custom node has.
@@ -15,11 +15,13 @@ from typing import Any
 
 from server import PromptServer
 
+from .hooks import watch
 from .idle import Idle, idle_from
 from .leaving import empty_between_prompts
 from .nodes import node_classes
 from .routes import PREFIX, add_routes
 from .sessions import Sessions
+from .watching import Watching
 
 # How long ComfyUI may take to end by itself.
 PATIENCE = 30.0
@@ -41,13 +43,25 @@ def install() -> dict[str, type]:
     # then has nothing of this add-on.
     empty_between_prompts(server.prompt_queue, sessions.leaving)
     server.add_on_prompt_handler(sessions.admit)
-    add_routes(server.routes, sessions, idle)
+    watching = _watching(server)
+    add_routes(server.routes, sessions, idle, watching)
     if idle is not None:
-        _watch(server, sessions, idle)
+        _stay(server, sessions, idle, watching)
     return node_classes(sessions)
 
 
-def _watch(server: Any, sessions: Sessions, idle: Idle) -> None:
+def _watching(server: Any) -> Watching | None:
+    """Notes what each run does, unless that is switched off or this ComfyUI is made differently."""
+    if os.environ.get("EFFECT_COMFY_WATCH") == "0":
+        return None
+    try:
+        return watch(server.prompt_queue)
+    except Exception as error:
+        logging.warning("effect-comfy-bridge can't note what runs do in this ComfyUI: %s", error)
+        return None
+
+
+def _stay(server: Any, sessions: Sessions, idle: Idle, watching: Watching | None) -> None:
     def posted(data: Any) -> Any:
         idle.ran()
         return data
@@ -60,6 +74,8 @@ def _watch(server: Any, sessions: Sessions, idle: Idle) -> None:
             match idle.look(queue.get_tasks_remaining() > 0, connected):
                 case "unload":
                     logging.info("effect-comfy: nothing ran for a while, so the models leave the memory.")
+                    if watching is not None:
+                        watching.idle()
                     # What `POST /free` does.
                     queue.set_flag("unload_models", True)
                     queue.set_flag("free_memory", True)
@@ -67,13 +83,14 @@ def _watch(server: Any, sessions: Sessions, idle: Idle) -> None:
                     logging.info("effect-comfy: nobody has used this ComfyUI for a while, so it ends.")
                     _end()
 
-    watching: list[asyncio.Task] = []
+    # A task that nobody holds can be dropped before it is done.
+    looking: list[asyncio.Task] = []
 
     async def begin(_app: Any) -> None:
         # Once every node is loaded, just before ComfyUI listens: loading them can
         # take longer than ComfyUI is to stay idle.
         idle.greet()
-        watching.append(asyncio.get_running_loop().create_task(look()))
+        looking.append(asyncio.get_running_loop().create_task(look()))
 
     server.add_on_prompt_handler(posted)
     server.app.on_startup.append(begin)

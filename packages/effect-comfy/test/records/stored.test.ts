@@ -18,8 +18,8 @@ const sample = (name: string) =>
     return yield* (yield* FileSystem.FileSystem).readFileString(file)
   })
 
-// Version 1 has `outputs`, `found`, `began` and `server.answered` since 0.0.13.
-const samples = ["v1.json", "v1-outputs.json", "v1-found.json", "v1-began.json", "v1-answered.json"]
+// Version 1 has `outputs`, `found`, `began` and `server.answered` since 0.0.13, and `inside` since 0.0.14.
+const samples = ["v1.json", "v1-outputs.json", "v1-found.json", "v1-began.json", "v1-answered.json", "v1-inside.json"]
 
 layer(NodeServices.layer)("a stored record", (it) => {
   it.effect("of version 1 is read whole", () =>

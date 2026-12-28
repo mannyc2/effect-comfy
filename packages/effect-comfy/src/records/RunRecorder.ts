@@ -18,9 +18,29 @@
  * reason goes to Effect's log at the debug level. The end of the stream waits
  * for the last write, but no longer than a second.
  *
+ * With `RunNotes` in the context the record also has what ComfyUI's add-on noted of the
+ * run, as `inside`. It is asked after three seconds, then every ten, and at the end, where the
+ * stream waits for the answer up to a second. Without one the record keeps the answer before,
+ * marked `unfinished`.
+ *
  * @since 0.0.7
  */
-import { Array, Cache, Clock, DateTime, Effect, Fiber, Function, Predicate, Queue, Ref, Stream, String } from "effect"
+import {
+  Array,
+  Cache,
+  Clock,
+  DateTime,
+  Effect,
+  Fiber,
+  Function,
+  Option,
+  Predicate,
+  Queue,
+  Ref,
+  Schedule,
+  Stream,
+  String
+} from "effect"
 import { Hex } from "effect/encoding"
 import type { ComfyClient } from "../ComfyClient.ts"
 import { type PromptId, RunEvent } from "../ComfySchema.ts"
@@ -28,6 +48,8 @@ import { secureRandom } from "../internal/random.ts"
 import type { ApiWorkflow } from "../workflow/ApiWorkflow.ts"
 import * as Following from "./internal/following.ts"
 import * as Hiding from "./internal/hiding.ts"
+import type { Inside } from "./RunInside.ts"
+import { RunNotes } from "./RunNotes.ts"
 import * as RunRecord from "./RunRecord.ts"
 import { RunRecords } from "./RunRecords.ts"
 
@@ -75,6 +97,7 @@ export interface Options {
 interface State {
   readonly following: Following.Following
   readonly server: RunRecord.Server
+  readonly inside: Inside | undefined
   // The run ended and nothing more will be known, so the next write is the last.
   readonly isLast: boolean
 }
@@ -88,6 +111,9 @@ interface Recording {
   // Asks ComfyUI which of its starts this is, and what was asked last.
   readonly askStart: Effect.Effect<void>
   readonly asking: Ref.Ref<Fiber.Fiber<void>>
+  // Asks the add-on, and tells whether it may be asked again.
+  readonly look: Effect.Effect<boolean>
+  readonly looking: Fiber.Fiber<void>
 }
 
 type Found = (server: RunRecord.Server) => Effect.Effect<void>
@@ -131,6 +157,38 @@ const newId = Effect.fnUntraced(function* (startedAt: DateTime.Utc) {
 
 const secondMs = 1_000
 
+// ComfyUI makes the answer while it runs the prompt, so it isn't asked for more often. The first time is sooner, as a
+// run mostly begins with loading its model, of which ComfyUI itself says nothing.
+const lookEveryMs = 10 * secondMs
+const firstLookMs = 3 * secondMs
+
+const lookInside = (
+  notes: Option.Option<RunNotes["Service"]>,
+  state: Ref.Ref<State>,
+  more: Pick<Inside, "unfinished"> = {}
+): Effect.Effect<boolean> =>
+  Option.match(notes, {
+    onNone: () => Effect.succeed(false),
+    onSome: Effect.fnUntraced(function* ({ look }) {
+      const { promptId } = (yield* Ref.get(state)).following
+      const found =
+        promptId === undefined
+          ? Option.none()
+          : // A program's own service can die, and its run goes on.
+            yield* Effect.catchCause(
+              Effect.suspend(() => look(promptId)),
+              (cause) => Effect.as(Effect.logDebug("What went on inside ComfyUI is not known", cause), Option.none())
+            )
+      if (Option.isSome(found)) {
+        yield* Ref.update(state, (before) => ({ ...before, inside: { ...found.value, ...more } }))
+      }
+      return Option.isSome(found)
+    })
+  })
+
+// Nothing is noted of a prompt while it waits in the queue.
+const isWaiting = ({ following }: State): boolean => following.tracker.startedAt === undefined
+
 const notWritten = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.catchCause(effect, (cause) => Effect.logDebug("A run record was not written", cause))
 
@@ -157,7 +215,7 @@ const keepWriting = Effect.fnUntraced(function* (
     source === undefined ? undefined : { kind: source.kind, name: yield* Hiding.sourceName(mark, source) }
   const hideWorkflow = yield* hiddenOnce(mark)
   const write = Effect.fnUntraced(
-    function* ({ following, server }: State) {
+    function* ({ following, inside, server }: State) {
       const { workflow } = following.tracker
       yield* records.save({
         version: 1,
@@ -168,7 +226,8 @@ const keepWriting = Effect.fnUntraced(function* (
         source: shownSource,
         server: { url: address, backend, ...server },
         workflow: workflow === undefined ? undefined : yield* hideWorkflow(workflow),
-        ...(yield* Following.written(mark, following))
+        ...(yield* Following.written(mark, following)),
+        inside: inside === undefined ? undefined : yield* Hiding.inside(mark, inside)
       })
     },
     // The next write may go through: a full disk can have room again.
@@ -197,13 +256,30 @@ const keepWriting = Effect.fnUntraced(function* (
 const begin = Effect.fnUntraced(function* (options: Options) {
   const startedAt = yield* DateTime.now
   const started = yield* Clock.monotonicTimeNanos
-  const state = yield* Ref.make<State>({ following: Following.start(options), server: {}, isLast: false })
+  const state = yield* Ref.make<State>({
+    following: Following.start(options),
+    server: {},
+    inside: undefined,
+    isLast: false
+  })
   const now = yield* Queue.sliding<void>(1)
   // Detached, since the last write comes after the stream has ended.
   const writer = yield* Effect.forkDetach(keepWriting(options, startedAt, { now, state }))
   const { comfy } = options
   const found: Found = (server) =>
     Ref.update(state, (before) => ({ ...before, server: { ...before.server, ...server } }))
+  const notes = yield* Effect.serviceOption(RunNotes)
+  // So that a run whose program is killed has notes too, and one whose ComfyUI is gone at the end.
+  const looking = yield* Effect.forkDetach(
+    Ref.get(state).pipe(
+      Effect.flatMap((following) =>
+        isWaiting(following) ? Effect.succeed(true) : lookInside(notes, state, { unfinished: true })
+      ),
+      Effect.repeat({ while: (isThere) => isThere, schedule: Schedule.spaced(lookEveryMs) }),
+      Effect.delay(firstLookMs),
+      Effect.asVoid
+    )
+  )
   const recording: Recording = {
     at: Effect.map(Clock.monotonicTimeNanos, (at) => globalThis.Number(at - started) / 1_000_000),
     state,
@@ -212,7 +288,9 @@ const begin = Effect.fnUntraced(function* (options: Options) {
     askStart: comfy === undefined ? Effect.void : Effect.ignore(startOf(comfy, (server) => found(server))),
     asking: yield* Ref.make(
       yield* Effect.forkDetach(comfy === undefined ? Effect.void : describeServer(comfy, (server) => found(server)))
-    )
+    ),
+    look: lookInside(notes, state),
+    looking
   }
   return recording
 })
@@ -252,20 +330,27 @@ const end = Effect.fnUntraced(function* (recording: Recording, how: Following.En
 
 // Waits for `fiber` no longer than `ms`. One that is stuck, as a write to a
 // folder of a lost network is, is left behind.
-const settled = (fiber: Fiber.Fiber<void>, ms: number) =>
+const settled = (fiber: Fiber.Fiber<unknown>, ms: number) =>
   Effect.andThen(
     Effect.timeoutOption(Effect.interruptible(Fiber.await(fiber)), ms),
     Effect.sync(() => fiber.interruptUnsafe())
   )
 
-const finish = Effect.fnUntraced(function* (recording: Recording) {
-  // Whoever follows the run stopped, unless its end is known already.
-  yield* end(recording, Following.End.Stopped())
+// A ComfyUI that didn't answer at the start may do so now.
+const lastAnswer = Effect.fnUntraced(function* (recording: Recording) {
   yield* settled(yield* Ref.get(recording.asking), 250)
   if ((yield* Ref.get(recording.state)).server.answered === false) {
     yield* askAgain(recording)
     yield* settled(yield* Ref.get(recording.asking), 250)
   }
+})
+
+const finish = Effect.fnUntraced(function* (recording: Recording) {
+  // Whoever follows the run stopped, unless its end is known already.
+  yield* end(recording, Following.End.Stopped())
+  recording.looking.interruptUnsafe()
+  const last = yield* Effect.forkDetach(Effect.interruptible(recording.look))
+  yield* Effect.all([lastAnswer(recording), settled(last, secondMs)], { concurrency: 2, discard: true })
   yield* Ref.update(recording.state, (before) => ({ ...before, isLast: true }))
   yield* writeSoon(recording)
   yield* settled(recording.writer, secondMs)

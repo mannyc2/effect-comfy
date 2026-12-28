@@ -126,7 +126,7 @@ import type { Socket } from "effect/socket"
 import { ComfyClient, type ComfyConnection, type ComfyError, ComfyRpcs } from "effect-comfy"
 import { RpcCli } from "effect-comfy/cli"
 import { PoolRouting, PoolSchema } from "effect-comfy/pool"
-import type { RunRecords } from "effect-comfy/records"
+import type { RunNotes, RunRecords } from "effect-comfy/records"
 import type { EditorWorkflow, Template } from "effect-comfy/workflow"
 import { addAssetTags, createAssetFromHash, getAssetContent, removeAssetTags, uploadAsset } from "./commands/assets.ts"
 import * as Backends from "./commands/backends.ts"
@@ -426,6 +426,11 @@ export interface Options<E, EC, RC, EN, RN> {
    * `trace`.
    */
   readonly records?: Layer.Layer<RunRecords.RunRecords, never, FileSystem.FileSystem | Path.Path> | undefined
+  /**
+   * Whom `run` asks what went on inside ComfyUI, for its record (`Client.layerNotes`).
+   * Left out, a record has nothing of that.
+   */
+  readonly notes?: Layer.Layer<RunNotes.RunNotes, EC, RC> | undefined
 }
 
 const isProcedureFailed = Schema.is(RpcCli.ProcedureFailed)
@@ -462,7 +467,12 @@ export const run = <E, EC, RC, EN, RN>(options: Options<E, EC, RC, EN, RN>) => {
     Command.withDescription("ComfyUI from the terminal, as MCP tools, or behind an RPC host"),
     Command.withSubcommands([
       ...derived,
-      withRoutingFlags(Command.provide(runCommand, Layer.merge(options.client, options.records ?? Layer.empty))),
+      withRoutingFlags(
+        Command.provide(
+          runCommand,
+          Layer.mergeAll(options.client, options.records ?? Layer.empty, options.notes ?? Layer.empty)
+        )
+      ),
       withRoutingFlags(Command.provide(getImage, options.client)),
       withRoutingFlags(Command.provide(uploadImage, options.client)),
       withRoutingFlags(Command.provide(uploadMask, options.client)),

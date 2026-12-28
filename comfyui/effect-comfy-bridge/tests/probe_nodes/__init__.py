@@ -1,10 +1,14 @@
 """Nodes for the tests in a real ComfyUI. Each run of one is counted, by its `label`."""
 
 import collections
+import os
+import tempfile
 import time
 
 import comfy.model_management
 import comfy.model_patcher
+import comfy.ops
+import comfy.utils
 import torch
 from aiohttp import web
 from comfy.patcher_extension import CallbacksMP
@@ -94,3 +98,109 @@ NODE_CLASS_MAPPINGS = {
     "ProbeRoom": node(("INT",), make_room, {"model": ("MODEL", {})}, output_node=True),
     "ProbeEnd": node((), lambda label, value: {"ui": {"seen": [str(value)]}}, {"value": ("*", {})}, output_node=True),
 }
+
+
+# --- For what the add-on notes of a run ---
+
+
+class Flux(Network):
+    """Goes by a name of ComfyUI's own, and is large enough to be told of."""
+
+    __module__ = "comfy.model_base"
+
+    def __init__(self, label, megabytes):
+        super().__init__(label)
+        self.weight = torch.nn.Parameter(torch.zeros(megabytes, 1024, 256), requires_grad=False)
+
+
+class SDXL(Flux):
+    __module__ = "comfy.model_base"
+
+
+class Mine(Flux):
+    """A class of someone's own nodes."""
+
+    __module__ = "custom_nodes.probe_nodes"
+
+
+KINDS = {"Flux": Flux, "SDXL": SDXL, "Mine": Mine}
+
+
+def patcher_of(label, kind, megabytes, seconds, crowded):
+    """A model that takes `seconds` to load, and with `crowded` pushes all others out, as on a GPU without room."""
+    cpu = torch.device("cpu")
+    patcher = comfy.model_patcher.ModelPatcher(KINDS[kind](label, megabytes), cpu, cpu)
+
+    def on_load(patcher, *_):
+        if crowded:
+            comfy.model_management.free_memory(1e30, cpu)
+        time.sleep(seconds)
+
+    patcher.add_callback(CallbacksMP.ON_LOAD, on_load)
+    return (patcher,)
+
+
+def sample(label, model, steps, seconds):
+    """What a sampler does: has its model loaded, then goes in steps and tells of each."""
+    comfy.model_management.load_models_gpu([model])
+    bar = comfy.utils.ProgressBar(steps)
+    for step in range(steps):
+        time.sleep(seconds)
+        bar.update_absolute(step + 1)
+    return (torch.zeros(1),)
+
+
+def always(label):
+    return (RUNS[label],)
+
+
+NODE_CLASS_MAPPINGS |= {
+    "ProbeLoader": node(
+        ("MODEL",),
+        patcher_of,
+        {
+            "kind": (list(KINDS), {}),
+            "megabytes": ("INT", {"max": 4096}),
+            "seconds": ("FLOAT", {}),
+            "crowded": ("BOOLEAN", {}),
+        },
+    ),
+    "ProbeSampler": node(
+        ("LATENT",), sample, {"model": ("MODEL", {}), "steps": ("INT", {"max": 10_000}), "seconds": ("FLOAT", {})}
+    ),
+    "ProbeAlways": node(("INT",), always),
+}
+NODE_CLASS_MAPPINGS["ProbeAlways"].IS_CHANGED = classmethod(lambda cls, label: float("nan"))
+
+
+# --- A model that ComfyUI itself reads from a file, puts in place and samples ---
+
+
+def write_weights(name, width, layers):
+    """A model of Wan's kind, whose size ComfyUI takes from the file, with weights that mean nothing."""
+    import folder_paths
+    from comfy.ldm.wan.model import WanModel
+
+    # ComfyUI's own folders are read-only here.
+    folder = os.path.join(tempfile.gettempdir(), "probe-models")
+    os.makedirs(folder, exist_ok=True)
+    folder_paths.add_model_folder_path("diffusion_models", folder)
+    model = WanModel(
+        dim=width,
+        ffn_dim=4 * width,
+        num_heads=width // 128,
+        num_layers=layers,
+        device="cpu",
+        dtype=torch.float16,
+        operations=comfy.ops.disable_weight_init,
+    )
+    weights = {key: torch.full_like(value, 1e-3) for key, value in model.state_dict().items()}
+    comfy.utils.save_torch_file(weights, os.path.join(folder, name))
+
+
+# Such as `one.safetensors:512:4,two.safetensors:512:4`.
+for described in filter(None, os.environ.get("PROBE_WEIGHTS", "").split(",")):
+    name, width, layers = described.split(":")
+    write_weights(name, int(width), int(layers))
+
+NODE_CLASS_MAPPINGS["ProbeText"] = node(("CONDITIONING",), lambda label: ([[torch.zeros(1, 8, 4096), {}]],))

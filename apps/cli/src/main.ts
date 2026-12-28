@@ -20,7 +20,8 @@ const comfy = Cli.run({
   client: Client.layerClient,
   logClient: Client.layerLogClient,
   connection: Client.layerConnection,
-  records: RunRecords.layer
+  records: RunRecords.layer,
+  notes: Client.layerNotes
 })
 
 runMain(

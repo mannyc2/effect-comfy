@@ -71,8 +71,9 @@ while nothing that reads from it did, and that node would count as busy until co
 
 Each node that ran is held against the same one there. What it took longer went into one of these:
 
-- `Loading`. ComfyUI doesn't report it. It is all that a loader took, and what a sampler took longer for its first step
-  than for each one after that.
+- `Loading`. ComfyUI doesn't report it. With the notes of its add-on in the record (`docs/run-records.md`) it is what they
+  say. Without them it is all that a loader took, and what a sampler took longer for its first step than for each one
+  after that.
 - `Anew`: the other run had the result from an earlier one.
 - `More`: more steps, each at the usual time, and longer steps for a setting that explains them. How much longer it can
   make them, at most, is in `costs.ts`. A node that isn't a sampler does its steps for tiles or frames, so a larger picture
