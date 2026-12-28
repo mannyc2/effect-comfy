@@ -712,10 +712,18 @@ export const prepareHostSetup = Effect.fnUntraced(function* (options: HostTransp
  * The limit on a host's calls, one for all its routes. Until 0.0.13 a host took
  * the `RateLimit` provided around it, and would now serve without a limit if it
  * passed over one in silence.
+ *
+ * Its keys are its own: in a store that the app's own limits use too, a loose
+ * one of those would otherwise fill up what the host counts.
  */
 export const rateLimitLayer = Effect.fnUntraced(function* (options: RpcGuards.RateLimitOptions | undefined) {
   if (options !== undefined) {
-    return Layer.succeedContext(yield* Layer.build(RpcGuards.layerRateLimit(options)))
+    const { key: keyOf = () => "all" } = options
+    const key: typeof keyOf = (request) => {
+      const own = keyOf(request)
+      return own === undefined ? undefined : `host:${own}`
+    }
+    return Layer.succeedContext(yield* Layer.build(RpcGuards.layerRateLimit({ ...options, key })))
   }
   const none = yield* Layer.build(RpcGuards.layerRateLimitDisabled)
   const around = yield* Effect.serviceOption(RpcGuards.RateLimit)

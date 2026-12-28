@@ -116,6 +116,22 @@ const texts: {
       'Node 3 (KSampler)\'s steps is "20", but takes a whole number (INT). Give it one in decimal digits, not as text.'
     ],
     [
+      cases.WrongKind.make({ ...steps, type: "FLOAT", value: Number.NaN }),
+      "Node 3 (KSampler)'s steps is NaN, but takes a number (FLOAT). Give it that."
+    ],
+    [
+      cases.WrongKind.make({ ...steps, type: "STRING", value: ["auto", 512] }),
+      'Node 3 (KSampler)\'s steps is ["auto",512], but takes text (STRING). Give it that.'
+    ],
+    [
+      cases.WrongKind.make({ ...steps, type: "BOOLEAN", value: "yes" }),
+      'Node 3 (KSampler)\'s steps is "yes", but takes true or false (BOOLEAN). Give it that.'
+    ],
+    [
+      cases.WrongKind.make({ ...steps, type: "COMBO", value: { pick: "area" } }),
+      'Node 3 (KSampler)\'s steps is {"pick":"area"}, but takes one of its choices (COMBO). Give it that.'
+    ],
+    [
       cases.WrongKind.make({ ...format, type: "COMFY_DYNAMICCOMBO_V3", value: ["1", 0] }),
       "Node 9 (SaveImageAdvanced)'s format is a link to node 1, but takes the key of one of its options (COMFY_DYNAMICCOMBO_V3). Give it that."
     ]

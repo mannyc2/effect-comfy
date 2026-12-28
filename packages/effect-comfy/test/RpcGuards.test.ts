@@ -179,6 +179,17 @@ layer(Layer.mergeAll(Env, Platform, RpcGuards.layerRateLimit({ limit: 1, window:
   }
 )
 
+class Pings extends RpcGroup.make(Rpc.make("Ping")).middleware(RpcGuards.RateLimit) {}
+
+const openPings = Effect.fnUntraced(function* (options: RpcGuards.RateLimitOptions, memoMap?: Layer.MemoMap) {
+  const context = yield* Layer.buildWithMemoMap(
+    Layer.merge(Pings.toLayer({ Ping: () => Effect.void }), RpcGuards.layerRateLimit(options)),
+    memoMap ?? (yield* Layer.makeMemoMap),
+    yield* Effect.scope
+  )
+  return yield* RpcTest.makeClient(Pings, { flatten: true }).pipe(Effect.provide(context))
+})
+
 layer(Layer.empty)("RpcGuards.layerRateLimit", (it) => {
   it.effect.each([
     ["limit", { limit: 0, window: "1 minute" }],
@@ -195,20 +206,10 @@ layer(Layer.empty)("RpcGuards.layerRateLimit", (it) => {
       }).pipe(Effect.scoped)
   )
 
-  class Pings extends RpcGroup.make(Rpc.make("Ping")).middleware(RpcGuards.RateLimit) {}
-
   // Two limits of one program, whose layers share what they can.
   const openTwo = Effect.fnUntraced(function* (limits: readonly [first: number, second: number]) {
     const memoMap = yield* Layer.makeMemoMap
-    const scope = yield* Effect.scope
-    const open = (limit: number) =>
-      Layer.merge(
-        Pings.toLayer({ Ping: () => Effect.void }),
-        RpcGuards.layerRateLimit({ limit, window: "1 minute" })
-      ).pipe(
-        (layers) => Layer.buildWithMemoMap(layers, memoMap, scope),
-        Effect.flatMap((context) => RpcTest.makeClient(Pings, { flatten: true }).pipe(Effect.provide(context)))
-      )
+    const open = (limit: number) => openPings({ limit, window: "1 minute" }, memoMap)
     return [yield* open(limits[0]), yield* open(limits[1])] as const
   })
 
@@ -228,6 +229,27 @@ layer(Layer.empty)("RpcGuards.layerRateLimit", (it) => {
       yield* tight("Ping", undefined)
       yield* loose("Ping", undefined)
       assert.instanceOf(yield* Effect.flip(tight("Ping", undefined)), RpcGuards.RateLimited)
+    }).pipe(Effect.scoped)
+  )
+})
+
+layer(Layer.mergeAll(Env, Platform, RateLimiter.layerStoreMemory))("In a store that several limits share,", (it) => {
+  const keys: ReadonlyArray<readonly [name: string, key?: () => string]> = [["none"], ["the same", () => "everyone"]]
+
+  it.effect.each(keys)("a loose limit doesn't loosen a host's, with a key of %s for both", ([, key]) =>
+    Effect.gen(function* () {
+      const byKey = key === undefined ? {} : { key }
+      const loose = yield* openPings({ limit: 600, window: "1 minute", ...byKey })
+      const hosts = Effect.flatMap(openHost({ rateLimit: { limit: 1, window: "1 minute", ...byKey } }), (host) =>
+        host.client()
+      )
+      const [first, second] = [yield* hosts, yield* hosts]
+      yield* loose("Ping", undefined)
+      yield* first("GetSystemStats")
+      yield* loose("Ping", undefined)
+      // Two hosts still count together.
+      const refused = yield* Effect.flip(second("GetSystemStats"))
+      assert.strictEqual(refused.message, "Rate limit exceeded: try again in 1m")
     }).pipe(Effect.scoped)
   )
 })

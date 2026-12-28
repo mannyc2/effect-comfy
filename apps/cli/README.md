@@ -49,14 +49,38 @@ comfy backends list-backends              # how each of them is, and how much it
 comfy backends drain-backend --backend-id gpu-1 --yes   # gives it no new work; undrain-backend takes it back
 ```
 
+It listens on this computer only. For other machines add `--listen 0.0.0.0`, and give them `ws://<this computer's address>:8189/rpc`.
+The token then crosses the network unencrypted, so do that on a network you trust, or behind a proxy with TLS and `wss://`.
+
 - `COMFY_BACKENDS=gpu-0=http://...,gpu-1=http://...` is another way to name them. So is a TOML, YAML or JSON file for `--config`,
   which also gives each a `weight` and `tags`: `comfy run workflow.json --tags sdxl` runs on one that has the tag.
-- `--routing consistent-hash` sends the workflows with one model to the same card, so that it stays loaded.
-- With `COMFY_HOST_ADMIN_TOKEN` set for `comfy serve`, only that token opens `drain-backend`, `undrain-backend`,
-  `reset-circuit` and ComfyUI's log (`comfy subscribe-logs --backend gpu-0`), which holds everyone's prompts. Set it for yourself too, and give
-  others only `COMFY_HOST_TOKEN`.
-- `GET /healthz` says whether the host runs and `/readyz` whether a ComfyUI is ready, both without a token. `--metrics` adds
-  `/metrics` for Prometheus.
+- `--routing consistent-hash` prefers the same card for the workflows with one model, so that it stays loaded. When that card has clearly
+  more to do than the others, the next one goes elsewhere. `--backend` pins a run.
+- Each ComfyUI has its own saved workflows. `--userdata-backend gpu-0` says whose the host uses. Without it, `list-workflows` and
+  `run saved:...` need `--backend`, as `clear-queue`, `clear-history`, `free-memory`, `interrupt --any` and
+  `subscribe-logs` always do.
+- Set `COMFY_HOST_ADMIN_TOKEN` for `comfy serve` when others use it: without it, `COMFY_HOST_TOKEN` opens everything. With it, only the
+  admin token opens `drain-backend`, `undrain-backend`, `reset-circuit` and ComfyUI's log (`comfy subscribe-logs --backend gpu-0`). Set
+  both for yourself, and give others only `COMFY_HOST_TOKEN`. That keeps them from the controls, not from each other: whoever has it
+  can read everyone's prompts and images, clear a queue, stop another's run and delete saved workflows.
+- `GET /healthz` says whether the host runs and `/readyz` whether a ComfyUI is ready. `--metrics` adds `/metrics` for Prometheus. All
+  three answer without a token.
+
+```toml
+# comfy serve --config pool.toml
+routing = "consistent-hash"
+userdataBackend = "gpu-0"
+
+[backends.gpu-0]
+url = "http://127.0.0.1:8188"
+tags = ["sdxl"] # lowercase
+
+[backends.gpu-1]
+url = "http://192.168.1.20:8188"
+weight = 2 # for a card that can do twice the work
+```
+
+Flags win over the file. The tokens are never in it.
 
 `comfy serve --help` has the rest. To do the same in a program, see
 [example 11](https://github.com/mannyc2/effect-comfy/blob/main/examples/src/11-multi-backend-host.ts).
