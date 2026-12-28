@@ -201,8 +201,8 @@ export type Outcome = typeof Outcome.Type
 
 /**
  * A node of the recorded workflow. It has the shape of ComfyUI's API format,
- * for `ApiWorkflow`'s functions to read, but hidden texts keep it from running
- * again.
+ * for `ApiWorkflow`'s functions to read. It is not for running again: ComfyUI
+ * would take the mark of a hidden text for the prompt.
  *
  * @since 0.0.7
  * @category models

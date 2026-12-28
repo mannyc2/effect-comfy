@@ -87,7 +87,8 @@ English.
 
 - `make` reads the records. Read them again once there are new ones.
 - `trouble` says what went wrong with a run, why, and what would make it work. `troubles` says it of all runs,
-  those with the same reason together.
+  those with the same reason together. What was made already (`done`) and what may be (`open`) is said of each run. One
+  whose program was killed isn't there: nobody knows how it ended, and `RunRecord.statusOf` says that it is `lost`.
 - `slow` says why a run took long, and `slowRuns` says it of all that did.
 - `unusual` says what a run did differently from most of the others.
 - `twins` finds the runs with the same seed and one thing different.
@@ -100,7 +101,7 @@ import { RunHistory, type RunRecord, RunRecords, RunWords } from "effect-comfy/r
 import { ApiWorkflow } from "effect-comfy/workflow"
 
 /** `workflow` is the one that was sent. The record can't give it back, since its texts are hidden. */
-const explain = Effect.fnUntraced(function* (id: RunRecord.RunId, workflow: ApiWorkflow.Nodes) {
+const explain = Effect.fnUntraced(function* (id: RunRecord.RunId, workflow: ApiWorkflow.ApiWorkflow) {
   const records = yield* RunRecords.RunRecords
   const recent = yield* records.recent(500)
   // A record that this version can't read is a failure in the list.
@@ -121,15 +122,21 @@ const explain = Effect.fnUntraced(function* (id: RunRecord.RunId, workflow: ApiW
 })
 ```
 
+**Which workflow was sent.** Never send the one in the record: ComfyUI would take the marks of its hidden texts for the
+prompt. Keep what you send under the prompt id that the run's `Queued` event tells. The record has the same one as
+`promptId`. A run that ComfyUI never queued has none. For that one, take the record's workflow and put your texts back:
+`RunRecords.marker` makes the mark of a text, and it is the same in every record with the same `key`.
+
 **What it goes by.** Everything is drawn from your own runs. If guidance 11 was too much, it knows that because the
 most similar run worked at 7. So there is little to say about a first run, and the fewer settings differ, the better
 the guess. About settings and nodes in general it knows only what the names of ComfyUI's own ones tell, such as that a
 prompt takes no memory and that `fp8` keeps less of a model than `fp16`. For anything else it says that it isn't sure.
 
 It compares runs of the same workflow: those that share at least two thirds of their nodes, and whose texts were hidden
-with the same `key`. To say why one failed or was slow, they also have to be from the same ComfyUI and GPU. Through a
-host with several ComfyUIs, a record only knows which one it was when the run asked for one of them. No record tells what
-else used the GPU, which of two models is larger, or that a picture was replaced under its old name.
+with the same `key`. To say why one failed or was slow, they also have to be from the same ComfyUI and GPU. A record only
+knows the GPU when the recorder was given `comfy` and ComfyUI answered. Through a host with several ComfyUIs, it only
+knows which one it was when the run asked for one of them. No record tells what else used the GPU, which of two models is
+larger, or that a picture was replaced under its old name.
 
 **Why it failed** is one of five answers, here with what `RunWords` says:
 
@@ -139,7 +146,7 @@ else used the GPU, which of two models is larger, or that a picture was replaced
 | `Unclear`      | It is one of these differences, or several together                                     | The most similar run that worked was made with 20 steps instead of 30 and without the LoRA ink, which may be the reason. |
 | `NotSettings`  | A run worked that differs in nothing that can be the reason                             | The same settings had enough memory there in another run, so something else most likely used it.                         |
 | `Surroundings` | A full disk, a network that doesn't answer, or a file that ComfyUI isn't allowed to use | The disk of ComfyUI's computer is full.                                                                                  |
-| `Unknown`      | No run tells                                                                            | The other runs don't show why.                                                                                           |
+| `Unknown`      | No run tells, or the record doesn't say which GPU it was (`isGpuUnknown`)               | The other runs don't show why.                                                                                           |
 
 **What would help.** A fix changes at most three settings to what they were in a run that worked, leaves out a node
 that ran out of memory once the picture itself was made, or makes the same again. There is none when:
@@ -149,14 +156,20 @@ that ran out of memory once the picture itself was made, or makes the same again
 - it would go wrong the same way again, or did already,
 - a patch can't do it, such as adding a node,
 - another run may be making the same already, or may have finished it with nobody there to see. So nothing runs twice.
-  `open` is that run.
+  `open` is that run. One that differs only in texts hidden with another `key` counts too, since nobody can tell whether
+  they are the same.
+
+Someone who stops the run that makes a fix, or kills its program, leaves such an `open` run. Watch its prompt once more:
+`comfy("WatchPrompt", { promptId })` through `RunRecorder.record({ promptId, comfy, url })`. Then it is known how the run
+ended, and the fix is there again, or it is `done`.
 
 For the last one, `make` has to see every run, also those that have no end yet. And the recorder has to be told what it
 can't see:
 
 - the `workflow`, if you run a template, which only tells it once ComfyUI has it, or watch a prompt. A run holds nothing
   back when nobody knows its workflow,
-- the `promptId` if your program chooses it or watches a prompt by it,
+- the `promptId` if your program watches a prompt by it, or chose it and may have sent it before. Leave out a new one, such
+  as from `randomPromptId`: when ComfyUI doesn't answer, an earlier try may have reached it, so nothing would be offered,
 - the `outputs` if a run asks for only some of them,
 - `comfy`, the client. It asks ComfyUI what it is, and so finds out when it is off. Without it, any run that got no answer
   may have been started,
