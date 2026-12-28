@@ -1,7 +1,6 @@
 /** Writes what the search finds, from what the other scripts wrote. */
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
 import { Array, Effect, FileSystem, Option, Record, Schema, String } from "effect"
-import { NodeSpec } from "effect-comfy/workflow"
 import { Collection } from "../../src/data/Collection.ts"
 import { alsoCalled } from "../../src/data/Tasks.ts"
 import {
@@ -17,6 +16,7 @@ import { DocsRoute } from "../../src/routes.ts"
 import { type AreaId, Entries, type Entry } from "../../src/search/Entry.ts"
 import { NodeIndex } from "../../src/tools/nodes/Data.ts"
 import { folder, publishData } from "../files.ts"
+import { purposes } from "../nodes/purpose.ts"
 import { firstSentence } from "../reference/docs.ts"
 
 const data = `${folder}/public/data`
@@ -180,17 +180,17 @@ const workflowsOf = ({ recipes }: Collection): ReadonlyArray<Entry> =>
     says: short(recipe.summary)
   }))
 
-const nodesOf = ({ entries }: NodeIndex, specs: NodeSpec.ObjectInfo): ReadonlyArray<Entry> =>
+const nodesOf = ({ entries }: NodeIndex): ReadonlyArray<Entry> =>
   Array.map(entries, ({ category, name, title }) => ({
     title: name,
     section: category,
     href: DocsRoute.ToolNode.href({ params: { name } }),
     words: `node ${title}`,
-    ...said(short(Option.getOrElse(Record.get(specs, name), () => ({ description: "" })).description ?? ""))
+    ...said(short(Option.getOrElse(Record.get(purposes, name), () => "")))
   }))
 
 const program = Effect.gen(function* () {
-  const [index, listing, errors, commands, layers, collection, nodes, specs] = yield* Effect.all(
+  const [index, listing, errors, commands, layers, collection, nodes] = yield* Effect.all(
     [
       read("reference/index", Index),
       read("reference/exports", Listing),
@@ -198,8 +198,7 @@ const program = Effect.gen(function* () {
       read("reference/commands", CommandsData),
       read("reference/layers", LayersData),
       read("collection", Collection),
-      read("nodes/index", NodeIndex),
-      read("nodes", NodeSpec.ObjectInfo)
+      read("nodes/index", NodeIndex)
     ],
     { concurrency: "unbounded" }
   )
@@ -211,7 +210,7 @@ const program = Effect.gen(function* () {
     types: [...layersOf(layers), ...questionsOf(listing)],
     commands: commandsOf(commands),
     workflows: workflowsOf(collection),
-    nodes: nodesOf(nodes, specs)
+    nodes: nodesOf(nodes)
   }
   yield* Effect.forEach(Record.toEntries(all), ([area, entries]) => publishData(`search/${area}`, Entries, entries), {
     discard: true

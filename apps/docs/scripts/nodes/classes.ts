@@ -25,6 +25,7 @@ import { publish, publishData } from "../files.ts"
 import { withStraight } from "../../src/tools/nodes/passing.ts"
 import { startValues } from "../../src/tools/nodes/values.ts"
 import { foldedNodes, openNode, rounded } from "./drawing.ts"
+import { purposes } from "./purpose.ts"
 import { broughtBy, fits, type Link, linksOf, outputType, plain, typesOf } from "./types.ts"
 
 /** As many of what is connected to a socket as a page can show. */
@@ -283,6 +284,7 @@ export const writeClasses = Effect.fnUntraced(function* (options: {
       name,
       title,
       category,
+      ...Record.getSomes({ purpose: Record.get(purposes, name) }),
       ...(spec.outputNode && { isEnd: true as const }),
       ...(spec.apiNode === true && { isPaid: true as const }),
       nodes,
@@ -308,6 +310,10 @@ export const writeClasses = Effect.fnUntraced(function* (options: {
     yield* publish(`data/nodes/${name}.json`, yield* toJson({ ...written, open: rounded(written.open) }))
   })
   yield* Effect.forEach(classes, (each) => cardOf(each), { discard: true })
+  const gone = Array.filter(Record.keys(purposes), (name) => !Record.has(byName, name))
+  if (gone.length > 0) {
+    yield* Effect.logWarning(`nodes/purpose.ts has classes that ComfyUI doesn't: ${Array.join(gone, ", ")}`)
+  }
 
   const places = Record.fromEntries(Array.map(classes, ({ name }, index) => [name, index] as const))
   const placeOf = (name: string): number => Option.getOrElse(Record.get(places, name), () => -1)
