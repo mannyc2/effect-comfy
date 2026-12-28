@@ -15,7 +15,7 @@ import { Icon } from "../ui/Icon.ts"
 import { iconButton } from "../ui/IconButton.ts"
 import { AreaId, areas, Entries, type Entry } from "./Entry.ts"
 import { marked } from "./marked.ts"
-import { type Area, resultsOf } from "./results.ts"
+import { type Area, nearestOf, resultsOf } from "./results.ts"
 
 const Areas = Schema.Array(Schema.Struct({ id: AreaId, entries: Entries }))
 
@@ -108,7 +108,11 @@ export const PaletteNoDeps = Html.component({
     const asked = h.queries.areas
     const all: ReadonlyArray<Area> = Option.getOrElse(AsyncResult.value(asked), () => [])
     const isTyped = String.trim(typed) !== ""
-    const shown = isTyped ? resultsOf(typed, all) : Array.filter(all, ({ id }) => id === "pages")
+    const found = isTyped ? resultsOf(typed, all) : Array.filter(all, ({ id }) => id === "pages")
+    const nearest = found.length === 0 ? nearestOf(typed, all) : Option.none()
+    const shown = Option.match(nearest, { onNone: () => found, onSome: ({ areas: near }) => near })
+    const meant = Option.match(nearest, { onNone: () => typed, onSome: ({ words }) => words })
+    const partly = Option.map(nearest, ({ words }) => `Nothing here has all of that. This is for “${words}”.`)
     const byValue = new Map(
       Array.flatMap(shown, ({ entries, id }) => Array.map(entries, (entry) => [valueOf(id, entry), entry] as const))
     )
@@ -128,7 +132,7 @@ export const PaletteNoDeps = Html.component({
           : "Loading"
 
     const Row = (id: string, { says, section, title }: Entry) => [
-      h.span.class("search-title", isCode(id) && "is-code").children(Title(h, title, typed)),
+      h.span.class("search-title", isCode(id) && "is-code").children(Title(h, title, meant)),
       h.span.class("search-section").children(section),
       says !== undefined && h.span.class("search-says").children(says)
     ]
@@ -183,7 +187,13 @@ export const PaletteNoDeps = Html.component({
                             dialog.close(iconButton(h, { name: "Close" })).children(Icon(h, "close"))
                           ),
                         combobox.empty(h.div.class("search-none")).children(Instead()),
-                        Aloud(h, isTyped && items.length > 0 ? shownOf(items.length) : undefined),
+                        Option.isSome(partly) && h.p.class("search-partly").children(partly.value),
+                        Aloud(
+                          h,
+                          isTyped && items.length > 0
+                            ? Array.join([...Option.toArray(partly), shownOf(items.length)], " ")
+                            : undefined
+                        ),
                         combobox
                           .list(h.div.class("search-results"))
                           .children(

@@ -177,6 +177,10 @@ export const rank = (typed: string): ((each: Findable) => Option.Option<number>)
   }
 }
 
+/** Whether it has the word itself, and not only some of its letters. */
+export const isNamedIn = (each: Findable, word: string): boolean =>
+  Array.some(formsOf(String.toLowerCase(word)), (form) => Option.exists(wayOf(form, each), (way) => way <= ways.text))
+
 /** Those that match, the best first. Of two that match as well, the one that came first stays first. */
 export const found = <A>(typed: string, all: ReadonlyArray<A>, of: (each: A) => Findable): ReadonlyArray<A> => {
   const score = rank(typed)

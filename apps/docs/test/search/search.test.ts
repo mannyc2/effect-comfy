@@ -3,7 +3,7 @@ import { Array, Option } from "effect"
 import type { Entry } from "../../src/search/Entry.ts"
 import { marked } from "../../src/search/marked.ts"
 import { type Findable, found, rank } from "../../src/search/rank.ts"
-import { resultsOf } from "../../src/search/results.ts"
+import { nearestOf, resultsOf } from "../../src/search/results.ts"
 
 const titles = (typed: string, all: ReadonlyArray<string>) => found(typed, all, (title) => ({ title }))
 
@@ -180,6 +180,49 @@ describe("the answers", () => {
     const many = Array.makeBy(20, (index) => entry(`Run${index}`))
     assert.deepStrictEqual(counts(many, many), [5, 4])
     assert.deepStrictEqual(counts([entry("Run"), ...many], many), [8, 4])
+  })
+})
+
+describe("a text that nothing has all of", () => {
+  const areas = [
+    {
+      id: "guides" as const,
+      entries: [
+        entry("When a run fails", { about: "CUDA out of memory, fetch failed, ECONNREFUSED", isWhole: true }),
+        entry("Go on when one fails", { text: "one that failed, and the others" })
+      ]
+    },
+    { id: "exports" as const, entries: [entry("ComfyError.isOutOfMemory"), entry("CudaDevice")] }
+  ]
+  const nearest = (typed: string) =>
+    Option.map(nearestOf(typed, areas), ({ areas: near, words }) => [
+      words,
+      ...Array.flatMap(near, ({ entries }) => Array.map(entries, ({ title }) => title))
+    ])
+
+  it("finds what its longest part does", () => {
+    assert.deepStrictEqual(
+      nearest("torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 2.00 GiB (GPU 0; 8.00 GiB in all)"),
+      Option.some(["CUDA out of memory", "When a run fails"])
+    )
+    assert.deepStrictEqual(
+      nearest("TypeError: fetch failed ECONNREFUSED 127.0.0.1:8188"),
+      Option.some(["fetch failed ECONNREFUSED", "When a run fails"])
+    )
+  })
+
+  it("finds what its rarest word does, when no two beside each other are in one place", () => {
+    assert.deepStrictEqual(
+      nearest("Error: connect ECONNREFUSED 127.0.0.1:8188"),
+      Option.some(["ECONNREFUSED", "When a run fails"])
+    )
+  })
+
+  it("finds nothing by words that say nothing, or are nowhere", () => {
+    assert.deepStrictEqual(nearest("how do I do that with my own"), Option.none())
+    assert.deepStrictEqual(nearest("zebra crossing"), Option.none())
+    assert.deepStrictEqual(nearest("zebra"), Option.none())
+    assert.deepStrictEqual(nearest(""), Option.none())
   })
 })
 

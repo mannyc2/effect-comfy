@@ -7,7 +7,9 @@ import { PageMissing, Pages } from "../../src/data/Pages.ts"
 import { DocsRoute } from "../../src/routes.ts"
 import { Palette } from "../../src/search/Palette.ts"
 
+const field = Locator.className("search-input")
 const none = Locator.className("search-none")
+const partly = Locator.className("search-partly")
 const tryAgain = HtmlLocator.role("button", { name: "Try again" })
 const option = (name: RegExp) => HtmlLocator.role("option", { name })
 
@@ -43,6 +45,27 @@ layer(TestHost.layer(), { buildPerTest: true })("the search", (it) => {
       yield* play.click(tryAgain)
       yield* play.expect(option(/Guides/)).toExist()
       yield* play.expect(tryAgain).toBeAbsent()
+    })
+  )
+
+  it.effect("says for which part of a text it has something, when it has nothing for all of it", () =>
+    Effect.gen(function* () {
+      const guide = {
+        title: "When a run fails",
+        section: "",
+        href: "/guides/when-a-run-fails",
+        about: "out of memory"
+      }
+      const play = yield* opened((page) => Effect.succeed(page === "search/guides" ? [guide] : []))
+      yield* play.type(field, "torch.OutOfMemoryError: out of memory. Tried to allocate 2.00 GiB")
+      yield* play.expect(partly).toHaveText("Nothing here has all of that. This is for “out of memory”.")
+      yield* play.expect(option(/When a run fails/)).toExist()
+      yield* play.type(field, "memory")
+      yield* play.expect(option(/When a run fails/)).toExist()
+      yield* play.expect(partly).toBeAbsent()
+      yield* play.type(field, "zebra crossing")
+      yield* play.expect(none).toHaveText("Nothing here has that name.")
+      yield* play.expect(partly).toBeAbsent()
     })
   )
 })

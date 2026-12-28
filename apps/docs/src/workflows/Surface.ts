@@ -18,7 +18,7 @@ import { Glance } from "../open/Glance.ts"
 import { saysAll } from "../peek/Following.ts"
 import { DocsRoute, WorkflowsRoute } from "../routes.ts"
 import { Aloud } from "../ui/Aloud.ts"
-import { ButtonLink } from "../ui/Button.ts"
+import { Button, ButtonLink } from "../ui/Button.ts"
 import { Cable, Socket } from "../ui/Cable.ts"
 import { Choice } from "../ui/Choice.ts"
 import { Icon } from "../ui/Icon.ts"
@@ -194,6 +194,17 @@ const Each = <M>(
     )
   )
 
+/** Of a search that finds nothing on the canvas, and `elsewhere` so many workflows that make something else. */
+const NoneFound = (h: Html.H<Message>, find: string, make: Make, elsewhere: number) =>
+  elsewhere === 0
+    ? [`Nothing here has “${find}” in its name, its model or its parts.`]
+    : [
+        `Nothing that makes ${madeOf(make)} has “${find}”. `,
+        Button(h, { look: "word", onPress: Message.PickedMake({ make: "anything" }) }).children(
+          elsewhere === 1 ? "Show the one that does" : `Show the ${elsewhere} that do`
+        )
+      ]
+
 export const Surface = Html.component({
   name: "Surface",
   props: Schema.Struct({
@@ -359,7 +370,11 @@ export const Surface = Html.component({
           h.p
             .class("none-found")
             .attr("role", "status")
-            .children(isNoneFound && `Nothing here has “${find}” in its name, its model or its parts.`),
+            .children(
+              ...(isNoneFound
+                ? NoneFound(h, find, make, Array.filter(recipes, (recipe) => matches(recipe, find)).length)
+                : [])
+            ),
           Canvas(h, {
             field,
             by,

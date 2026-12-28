@@ -38,7 +38,7 @@ export const Hero = makeWorkbench({
           .children(
             ...(bench.yours === undefined
               ? [
-                  "This page has no image model, so a small painter draws what it understands. ",
+                  "No model runs here: a small painter draws what you type. ",
                   Button(h, { look: "word", onPress: ask.connect }).children("Connect ComfyUI"),
                   " to use a real one."
                 ]
