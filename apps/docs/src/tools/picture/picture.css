@@ -57,7 +57,7 @@
 .picture-flag {
   border-radius: 0.3em;
 }
-.picture-lacks {
+.picture-remarks {
   margin-top: 0.35rem;
   color: var(--soft);
   font-size: var(--note);

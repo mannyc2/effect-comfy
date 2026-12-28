@@ -19,14 +19,26 @@ const frames: Readonly<Record<Ground, (title: string) => string>> = {
 const indented = (lines: ReadonlyArray<string>): ReadonlyArray<string> =>
   Array.map(lines, (line) => (line === "" ? "" : `  ${line}`))
 
+/** A group by its place in the file, for one whose title says too little. */
+const groupAt = (index: number): ReadonlyArray<string> => [
+  "const whole = yield* WorkflowView.make(workflow, specs)",
+  "const group = yield* Effect.fromOption(",
+  `  Array.findFirst(whole.groups, ({ index }) => index === ${index})`,
+  ")",
+  "const part = EditorWorkflow.pick(workflow, WorkflowView.partInGroup(whole, group))"
+]
+
 /** What to draw, and then what of it: with a picture on a node, and without the notes. */
 const viewing = ({ group, lacksNotes, pictures, settings: { part } }: Shot): ReadonlyArray<string> => {
+  const unnamed = Option.filter(group, ({ hasOwnTitle }) => !hasOwnTitle)
   const make = Part.guards.Inside(part)
     ? `makeInside(workflow, specs, ${q(part.id)})`
     : Option.match(group, {
         onNone: () => "make(workflow, specs)",
-        onSome: (title) => `makePart(workflow, specs, [${q(title)}])`
+        onSome: ({ hasOwnTitle, title }) =>
+          hasOwnTitle ? `makePart(workflow, specs, [${q(title)}])` : "make(part, specs)"
       })
+  const before = Option.match(unnamed, { onNone: () => [], onSome: ({ index }) => groupAt(index) })
   const steps = [
     ...Array.map(
       Array.take(pictures, 1),
@@ -38,14 +50,15 @@ const viewing = ({ group, lacksNotes, pictures, settings: { part } }: Shot): Rea
   ]
   return Array.isReadonlyArrayNonEmpty(steps)
     ? [
+        ...before,
         `const all = yield* WorkflowView.${make}`,
         `const view = ${Array.reduce(steps, "all", (view, step) => step(view))}`
       ]
-    : [`const view = yield* WorkflowView.${make}`]
+    : [...before, `const view = yield* WorkflowView.${make}`]
 }
 
 export const programOf = (shot: Shot): string => {
-  const { file, holdsWorkflow, pictures, scale, settings, title } = shot
+  const { file, group, holdsWorkflow, pictures, scale, settings, title } = shot
   const { arrangement, colors, ground, look, size } = settings
   const parts = [
     ...(isWindow(settings) ? ["Backdrop"] : []),
@@ -71,10 +84,14 @@ export const programOf = (shot: Shot): string => {
   )
   const body = [
     "const fs = yield* FileSystem.FileSystem",
-    `const bytes = yield* fs.readFile(${q(file)})`,
-    `const workflow = yield* EditorWorkflow.decode(yield* Workflow.fromBytes(bytes, { prefer: "editor" }))`,
     `const nodes = yield* parseNodes(yield* fs.readFileString("object_info.json"))`,
     "const specs = NodeSpec.fromObjectInfo(nodes)",
+    `const bytes = yield* fs.readFile(${q(file)})`,
+    `const found = yield* Workflow.fromBytes(bytes, { prefer: "editor" })`,
+    // The page opens a file in the format that ComfyUI runs as well, and gives its nodes places.
+    "const workflow = Workflow.isEditor(found)",
+    "  ? found",
+    `  : yield* EditorWorkflow.fromApi(found, specs, { nodeIds: "keep" })`,
     // The picture that a node shows is in a file of its own, or it is the one that has the workflow in it.
     ...Array.map(Array.take(pictures, 1), (picture) =>
       isOwn(shot)(picture)
@@ -89,7 +106,7 @@ export const programOf = (shot: Shot): string => {
   return Array.join(
     [
       `import { NodeRuntime, NodeServices } from "@effect/platform-node"`,
-      `import { Effect, FileSystem, Layer, Schema } from "effect"`,
+      `import { ${Option.exists(group, ({ hasOwnTitle }) => !hasOwnTitle) ? "Array, " : ""}Effect, FileSystem, Layer, Schema } from "effect"`,
       `import { ${Array.join(parts, ", ")} } from "effect-comfy/draw"`,
       `import { EditorWorkflow, NodeSpec, Workflow } from "effect-comfy/workflow"`,
       "",

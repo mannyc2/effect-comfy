@@ -158,10 +158,19 @@ export const layer = Drawing.toLayer(
         const workflow = yield* refused(EditorWorkflow.decode(editor))
         const { groups, links, nodes } = yield* refused(WorkflowView.make(workflow, specs))
         const feeding = new Set(Array.map(links, ({ from }) => from.nodeId))
+        const plain = (name: string) => String.toLowerCase(String.trim(name))
+        const names = Array.map(
+          [...Array.flatMap(nodes, ({ id, title }) => [id, title]), ...Array.map(groups, ({ title }) => title)],
+          (name) => plain(name)
+        )
         return {
           groups: Array.map(
             Array.filter(groups, ({ title }) => String.trim(title) !== ""),
-            ({ index, title }) => ({ index, title })
+            ({ index, title }) => ({
+              index,
+              title,
+              hasOwnTitle: Array.filter(names, (name) => name === plain(title)).length === 1
+            })
           ),
           subgraphs: Array.map(
             Array.filter(nodes, ({ kind }) => kind === "Subgraph"),

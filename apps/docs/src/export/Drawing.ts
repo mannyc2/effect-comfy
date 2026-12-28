@@ -25,8 +25,8 @@ export type Shown = typeof Shown.Type
 
 /** What a workflow has that there is something to set for. */
 export const About = Schema.Struct({
-  /** Its groups that have a title. Several can have the same, or that of a node. */
-  groups: Schema.Array(Schema.Struct({ index: Schema.Finite, title: Schema.String })),
+  /** Its groups that have a title. Several can have the same, or that of a node, and then the title isn't its own. */
+  groups: Schema.Array(Schema.Struct({ index: Schema.Finite, title: Schema.String, hasOwnTitle: Schema.Boolean })),
   subgraphs: Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String })),
   /** The nodes that what it makes ends in, which can show a picture of that. */
   ends: Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String }))

@@ -18,7 +18,7 @@ import { CodeBlock } from "../../ui/Code.ts"
 import { CopyButton } from "../../ui/CopyButton.ts"
 import { Sample } from "../../ui/Sample.ts"
 import { Tabs } from "../../ui/Tabs.ts"
-import { actionOf, readmeOf } from "../picture/build.ts"
+import { actionFile, actionOf, readmeOf } from "../picture/build.ts"
 import { CommandLine } from "../picture/CommandLine.ts"
 import { install, programOf } from "../picture/program.ts"
 import { GetStill, GetSubject, whyNot } from "../picture/queries.ts"
@@ -30,7 +30,6 @@ const Message = UiSchema.TaggedEnum({
   OpenedFile: { name: Schema.String }
 })
 
-const action = "draw-workflows.yml"
 const readme = "README.md"
 const code = "draw.ts"
 
@@ -38,6 +37,8 @@ const inShell = (source: string) => ({ source, lines: shellLines(source) })
 
 export const PictureNoDeps = Html.component({
   name: "Picture",
+  // The panel starts anew after Back, and so does what is said of it.
+  restore: (model) => ({ ...model, chose: null }),
   props: Schema.Struct({ route: PictureRoute }),
   model: Schema.Struct({
     /** What is set, and for which workflow. */
@@ -54,7 +55,7 @@ export const PictureNoDeps = Html.component({
     }
   }
 }).make({
-  init: () => ({ chose: null, file: action }),
+  init: () => ({ chose: null, file: actionFile }),
   update: {
     Chose: ($, { chosen }) => $.evolve({ chose: { of: $.props.route.search.of, chosen } }),
     OpenedFile: ($, { name }) => $.evolve({ file: name })
@@ -72,7 +73,7 @@ export const PictureNoDeps = Html.component({
 
     const Files = (shot: Shot) => {
       const files = [
-        { name: action, code: inShell(actionOf(shot)) },
+        { name: actionFile, code: inShell(actionOf(shot)) },
         { name: readme, code: inShell(readmeOf(shot)) },
         { name: code, code: { source: programOf(shot), lines: linesOf(programOf(shot), []) } }
       ]
@@ -156,14 +157,19 @@ export const PictureNoDeps = Html.component({
                   h.code("workflows"),
                   " and the first of these files in ",
                   h.code(".github/workflows"),
-                  ". From then on GitHub draws a workflow again whenever its file changes, set as the picture above."
+                  ". From then on GitHub draws a workflow again whenever its file changes, set as the picture above, but without the result. It draws the JSON files alone. If you only have a PNG, open that in ComfyUI and save the workflow."
                 ),
                 h.p.children(
                   "A workflow’s file doesn’t say what its values are called. Your ComfyUI does, so save its list of nodes beside the folder. Do that again when you install new ones."
                 ),
+                h.p.children(
+                  "The list also has the names of all your models, and of the files in ComfyUI’s ",
+                  h.code("input"),
+                  " folder. Look through it before you put it in a public repository."
+                ),
                 Sample(h, {
                   key: "nodes",
-                  props: { code: inShell("npx effect-comfy-cli get-object-info > object_info.json") }
+                  props: { code: inShell("npx --yes effect-comfy-cli get-object-info > object_info.json") }
                 }),
                 file === code &&
                   h.div

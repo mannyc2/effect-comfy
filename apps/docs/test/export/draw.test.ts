@@ -56,7 +56,7 @@ layer(Layer.merge(handlers, fonts))("the drawing worker", (it) => {
       const { Classes, Read } = yield* drawer
       assert.include(yield* Classes({ editor }), "KSampler")
       assert.deepStrictEqual(yield* Read({ editor, specs }), {
-        groups: [{ index: 0, title: "Prompts" }],
+        groups: [{ index: 0, title: "Prompts", hasOwnTitle: true }],
         subgraphs: [],
         ends: [{ id: "9", title: "Save Image" }]
       })

@@ -1,10 +1,14 @@
 /** One picture: of which file, and how it is set. The command and the code are written from this. */
 import { Array, Option, type Predicate, String } from "effect"
 import { type Chosen, usualSharpness } from "../../export/Chosen.ts"
+import type { About } from "../../export/Drawing.ts"
 import { Part, type Settings, usual } from "../../export/Settings.ts"
 import type { Subject } from "./Subject.ts"
 
 type Source = Pick<Subject, "file" | "isResult" | "pictures" | "title">
+
+/** What a picture is called that isn't the file of the workflow. */
+const someResult = "result.png"
 
 export interface Shot {
   /** The file of the workflow. */
@@ -14,8 +18,8 @@ export interface Shot {
   readonly settings: Settings
   /** What the window's tab says: in a subgraph also what that is called. */
   readonly title: string
-  /** The group that it shows alone, by its title. */
-  readonly group: Option.Option<string>
+  /** The group that it shows alone. Its title can be that of another one too, or of a node. */
+  readonly group: Option.Option<About["groups"][number]>
   /** What nodes show, by their ids. The workflow's file can be such a picture itself. */
   readonly pictures: ReadonlyArray<{ readonly node: string; readonly file: string }>
   /** How many pixels a PNG has to each of the picture's, when that isn't as many as usual. */
@@ -50,15 +54,12 @@ export const shotOf = ({ file, isResult, pictures: own }: Source, chosen: Chosen
       " \u{203a} "
     ),
     group: Part.guards.Group(part)
-      ? Option.map(
-          Array.findFirst(about?.groups ?? [], ({ index }) => index === part.index),
-          (each) => each.title
-        )
+      ? Array.findFirst(about?.groups ?? [], ({ index }) => index === part.index)
       : Option.none(),
     pictures: Array.map(pictures, ({ href, node }) => ({
       node,
       // The address of one that someone chose says nothing of its name.
-      file: isResult && Array.some(own, (each) => each.href === href) ? file : "result.png"
+      file: isResult && Array.some(own, (each) => each.href === href) ? file : someResult
     })),
     scale: Option.liftPredicate(sharpness, (scale) => scale !== usualSharpness),
     holdsWorkflow,
@@ -81,7 +82,7 @@ export const isWindow = ({ ground }: Settings): boolean => ground !== "canvas" &
 /** The file that the command and a program write. */
 export const outOf = ({ file }: Shot): string => `${stem(file)}.workflow.png`
 
-/** Whether a picture comes from the file of the workflow, so that nobody has to name it. */
+/** Whether a picture is the file of the workflow. */
 export const isOwn =
   ({ file }: Shot): Predicate.Predicate<{ readonly file: string }> =>
   (picture) =>

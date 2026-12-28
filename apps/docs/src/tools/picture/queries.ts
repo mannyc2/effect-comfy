@@ -3,6 +3,7 @@ import { Array, Effect, Option, Predicate, Schema } from "effect"
 import { Query } from "effect/ui"
 import { Original } from "../../data/Original.ts"
 import { PageMissing, reader } from "../../data/Pages.ts"
+import { Shelved } from "../../open/commands.ts"
 import { CannotRead } from "../../open/files.ts"
 import { NotHere, Opener } from "../../open/Opener.ts"
 import { Still, Subject } from "./Subject.ts"
@@ -25,7 +26,9 @@ export class GetSubject extends Query.Service<GetSubject>()("docs/tools/picture/
   args: { id: Schema.String },
   success: Subject,
   error: Schema.Union([NotHere, CannotRead]),
-  staleTime: "Infinity"
+  staleTime: "Infinity",
+  // One that wasn't there is, once someone opens it again.
+  tags: [Shelved]
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
