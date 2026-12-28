@@ -85,7 +85,7 @@ describe("the notes at the top of a program", () => {
     assert.deepStrictEqual(setup, {
       name: Option.some("paint.ts"),
       beside: ["guides/share/host", "guides/share/other"],
-      caller: Option.some("guides/share/paint"),
+      caller: Option.some({ id: "guides/share/paint", starts: false }),
       open: Option.some("guides/share/workflow"),
       env: { COMFY_URL: "http://127.0.0.1:8189", GREETING: "hello you" },
       files: [["boat.json", "/data/files/boat.json"]],
@@ -97,6 +97,11 @@ describe("the notes at the top of a program", () => {
       talk: Option.some({ looks: false }),
       fails: true
     })
+  })
+
+  it("say whether the one that calls it also starts it", () => {
+    const { caller } = setupOf("// @caller guides/agent/look starts\n")
+    assert.deepStrictEqual(caller, Option.some({ id: "guides/agent/look", starts: true }))
   })
 
   it("aren't for the reader or the compiler", () => {

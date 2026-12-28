@@ -72,6 +72,10 @@ const lasts = (outputs: ReadonlyArray<Output>): number =>
 const ofLine = <A extends Printed | Saved>(outputs: ReadonlyArray<A>, index: number): ReadonlyArray<A> =>
   Array.filter(outputs, ({ line }) => line === index)
 
+/** The pictures that no shown line saved, each as it is now. */
+const unplaced = (saved: ReadonlyArray<Saved>) =>
+  Array.filter(lastOf(saved), ({ href, line }) => href !== undefined && line === undefined)
+
 export const Program = Html.component({
   name: "Program",
   props: Schema.Struct({
@@ -233,7 +237,10 @@ export const Program = Html.component({
     const shell = {
       file,
       caller: h.props.caller,
-      printed: Array.filter(printed, ({ line }) => line === undefined)
+      isStarted: h.props.isStarted === true,
+      printed: Array.filter(printed, ({ line }) => line === undefined),
+      pictures: unplaced(saved),
+      isAwaited: unplaced(before.saved).length > unplaced(saved).length
     }
     const current = Option.flatMapNullishOr(isWithin ? Array.last(printed) : Option.none(), ({ line }) => line)
     const now = ownValues(h.props, values)

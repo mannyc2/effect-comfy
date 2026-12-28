@@ -8,7 +8,7 @@ import { Array, Effect, FileSystem, Layer, Option, Schema, String } from "effect
 import { Digest } from "effect/crypto"
 import { Fonts } from "effect-comfy/draw"
 import { linesOf } from "../src/engine/tokens.ts"
-import { settingsIn, setupOf, withoutNotes } from "../src/program/forPage.ts"
+import { fileOf, settingsIn, setupOf, withoutNotes } from "../src/program/forPage.ts"
 import { Beside, Output, Program } from "../src/program/Output.ts"
 import { contents } from "./comfy.ts"
 import { publishData } from "./files.ts"
@@ -38,8 +38,7 @@ const engine = [
 
 const Kept = Schema.fromJsonString(Program)
 const isPicture = (name: string): boolean => /\.(?:png|jpe?g|webp)$/.test(name)
-const nameOf = ({ id, text }: Sources.Source): string =>
-  Option.getOrElse(setupOf(text).name, () => `${String.replace(id, /^.*\//, "")}.ts`)
+const nameOf = ({ id, text }: Sources.Source): string => fileOf(id, setupOf(text))
 
 /** A page would show these as they went, whatever its words say of them. */
 class ProgramsWrong extends Schema.TaggedError<ProgramsWrong, { readonly brand: unique symbol }>()("ProgramsWrong", {
@@ -83,14 +82,13 @@ const program = Effect.gen(function* () {
         return Beside.cases.Code.make({ name, code: { source, lines: linesOf(source, []) } })
       })
     )
+    const running = [...setup.beside, ...Array.map(Option.toArray(setup.caller), (caller) => caller.id)]
     const imported = yield* Effect.forEach(sources.besideOf(id), (each) =>
       Effect.map(codeOf(each), (code) =>
         Beside.cases.Code.make({
           name: nameOf(each),
           code,
-          ...(Array.contains([...setup.beside, ...Option.toArray(setup.caller)], each.id) && {
-            isRunning: true as const
-          })
+          ...(Array.contains(running, each.id) && { isRunning: true as const })
         })
       )
     )
@@ -162,7 +160,10 @@ const program = Effect.gen(function* () {
         ...(Option.isSome(open) && { open: open.value }),
         ...Option.match(caller, {
           onNone: () => ({}),
-          onSome: (id) => ({ caller: nameOf({ id, text: sources.textOf(id) }) })
+          onSome: ({ id, starts }) => ({
+            caller: nameOf({ id, text: sources.textOf(id) }),
+            ...(starts && { isStarted: true as const })
+          })
         }),
         ...(Option.isSome(graph) && { graph: graph.value }),
         ...(Option.isSome(talk) && { talk: talk.value })

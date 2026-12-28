@@ -10,6 +10,7 @@ The list should only shrink.
 - `apps/cli/test/nodeServer.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: NodeHttpServer.layer takes Node's createServer
 - `apps/docs/samples/cut/paint.test.ts`, `oxlint-disable effecttsgo/strict-effect-provide`: each case has a ComfyUI of its own, which hangs up at another moment
 - `apps/docs/samples/cut/plain.ts`, `oxlint-disable effect/noRuntimeTypeof, effecttsgo/async-function, effecttsgo/crypto-random-uuid, effecttsgo/global-json, effecttsgo/new-promise, effecttsgo/prefer-effect-array, effecttsgo/prefer-effect-record, typescript/no-explicit-any`: this is what one writes without Effect, for the page to show what goes wrong with it
+- `apps/docs/samples/programs/guides/give-an-agent-a-workflow/http.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: NodeHttpServer.layer takes Node's createServer
 - `apps/docs/samples/programs/guides/share-one-comfyui/host.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: NodeHttpServer.layer takes Node's createServer
 - `apps/docs/samples/programs/guides/share-one-comfyui/limited.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: NodeHttpServer.layer takes Node's createServer
 - `apps/docs/samples/programs/guides/test-without-a-gpu/again.test.ts`, `oxlint-disable effecttsgo/strict-effect-provide`: each test has a ComfyUI of its own
