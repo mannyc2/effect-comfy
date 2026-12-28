@@ -259,6 +259,8 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
       changes: Changes,
       /** The workflow drawn with that. Until it is, the page shows the last one. */
       drawn: Schema.NullOr(Doc),
+      /** What was set in what the page shows. */
+      drawnWith: Changes,
       /** Why it couldn't be drawn as it is set now. */
       undrawn: Schema.NullOr(Schema.String),
       arrangement: Arrangement,
@@ -307,6 +309,7 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
         look: whole,
         changes: none,
         drawn: null,
+        drawnWith: none,
         undrawn: null,
         arrangement: $.props.doc.arrangement,
         stepsBack: false,
@@ -331,6 +334,7 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
         const before = $.model.drawn ?? doc
         return {
           drawn: next === doc ? null : next,
+          drawnWith: changes,
           travel:
             before.arrangement === next.arrangement
               ? $.model.travel
@@ -358,7 +362,7 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
           Command.interrupt(RunWorkflow)
         )
         return Record.isEmptyRecord(next) && arrangement === doc.arrangement
-          ? step.evolve({ drawn: null }).run(Command.interrupt(Reopen))
+          ? step.evolve({ drawn: null, drawnWith: none }).run(Command.interrupt(Reopen))
           : step.run(draw({ changes: next, arrangement }))
       }
       /** Has it run from here on, which only a run that the page plays can from anywhere but its start. */
@@ -398,10 +402,10 @@ export const makeWorkbench = <R1 = never, R2 = never>(options: {
       return Message.match(message, {
         Started: () => {
           if ($.model.wasLeft) {
-            // A drawing that was on its way when they left never came.
-            return Record.isEmptyRecord(changes) && arrangement === doc.arrangement
-              ? $.model
-              : $.run(draw({ changes, arrangement }))
+            const { drawn, drawnWith, undrawn } = $.model
+            const isDrawn = Equal.equals(drawnWith, changes) && (drawn ?? doc).arrangement === arrangement
+            // A drawing that was on its way when they left never came. One that failed still says so.
+            return isDrawn || undrawn !== null ? $.model : $.run(draw({ changes, arrangement }))
           }
           if (options.plays === true) {
             const { recording } = clockOf($.props, $.model, gpu)

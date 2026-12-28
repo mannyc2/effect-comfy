@@ -10,6 +10,7 @@ const { Executing, Queued } = Heard.cases
 const layouts = HtmlLocator.role("combobox", { name: "Layout" })
 const layout = (name: string) => HtmlLocator.role("option", { name: new RegExp(`^${name}`) })
 const code = Locator.className("linked")
+const alert = HtmlLocator.role("alert")
 
 layer(Site.layer)((site) => {
   site.layer(Browser, { buildPerTest: true })("a workflow that someone comes back to", (it) => {
@@ -37,6 +38,37 @@ layer(Site.layer)((site) => {
         isSlow = false
         yield* page.returns
         yield* page.pass(1)
+        yield* page.play.expect(code).toHaveText(/seed: 42/)
+      })
+    )
+
+    it.effect("isn't drawn again when nothing was on its way", () =>
+      Effect.gen(function* () {
+        const page = yield* opened()
+        yield* page.play.click("Set the seed")
+        yield* page.play.expect(code).toHaveText(/seed: 42/)
+        const { length } = page.drawn
+        yield* page.leaves
+        yield* page.returns
+        yield* page.pass(1)
+        yield* page.play.expect(code).toHaveText(/seed: 42/)
+        assert.strictEqual(page.drawn.length, length)
+      })
+    )
+
+    it.effect("still says that it couldn't be drawn, until they try again", () =>
+      Effect.gen(function* () {
+        let refuses = true
+        const page = yield* opened({ refuses: () => refuses })
+        yield* page.play.click("Set the seed")
+        yield* page.leaves
+        refuses = false
+        yield* page.returns
+        yield* page.pass(1)
+        yield* page.play.expect(alert).toHaveText(/The code and the graph are as they were/)
+        assert.strictEqual(page.drawn.length, 1)
+        yield* page.play.click(button("Try again"))
+        yield* page.play.expect(alert).toBeAbsent()
         yield* page.play.expect(code).toHaveText(/seed: 42/)
       })
     )
