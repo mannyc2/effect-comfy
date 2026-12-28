@@ -21,7 +21,7 @@
  * Set `COMFYUI_URL` when ComfyUI is not at http://127.0.0.1:8188.
  */
 import { NodeRuntime, NodeServices, NodeSocket } from "@effect/platform-node"
-import { Config, Console, Effect, Layer, Option, Stdio, Stream } from "effect"
+import { Config, Console, Effect, Layer, Option, Record, Stdio, Stream } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { FetchHttpClient } from "effect/http"
 import { ComfyClient, ComfyError, ComfyRpcs, ComfySchema } from "effect-comfy"
@@ -72,9 +72,10 @@ const paint = Command.make(
     function* ({ prompt, workflow, set }) {
       const comfy = yield* ComfyClient.ComfyClient
       const source = ComfySchema.TemplateSource.cases.Saved.make({ path: workflow })
-      // Typed text such as "30" becomes the number the input takes.
-      const { parameters } = yield* comfy("DescribeTemplate", { source })
-      const params = Template.valuesFromText(parameters, { ...set, prompt })
+      const texts = { ...set, prompt }
+      // Typed text such as "30" becomes the number the input takes. What it replaces isn't checked.
+      const { parameters } = yield* comfy("DescribeTemplate", { source, replacing: Record.keys(texts) })
+      const params = Template.valuesFromText(parameters, texts)
       return yield* comfy("RunTemplate", { source, params, randomizeSeeds: true }).pipe(
         Stream.runForEach((event) =>
           Option.match(describeEvent(event), { onNone: () => Effect.void, onSome: (line) => Console.log(line) })

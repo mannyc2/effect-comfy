@@ -40,9 +40,10 @@ export const vary = Effect.fnUntraced(function* (options: {
 
   // Run it as an inline template, so `params` can change any input by name.
   // `DescribeTemplate` says what type each input has, which is how text such
-  // as "30" becomes the number 30.
+  // as "30" becomes the number 30. `replacing` leaves unchecked what the image
+  // was made with there, such as a model that this server lacks.
   const source = ComfySchema.TemplateSource.cases.Inline.make({ workflow })
-  const { parameters } = yield* comfy("DescribeTemplate", { source })
+  const { parameters } = yield* comfy("DescribeTemplate", { source, replacing: Record.keys(options.texts) })
   const params = Template.valuesFromText(parameters, options.texts)
 
   // `randomizeSeeds` gives every seed not in `params` a new value, so each

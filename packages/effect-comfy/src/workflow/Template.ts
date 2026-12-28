@@ -33,6 +33,7 @@ import * as Validation from "../internal/validation.ts"
 import { describe as describeProblem, WorkflowProblem } from "./WorkflowProblem.ts"
 
 const { cases } = WorkflowProblem
+const isUnclearName = WorkflowProblem.isAnyOf(["UnknownName", "AmbiguousName"])
 
 // -----------------------------------------------------------------------------
 // Settings
@@ -683,9 +684,10 @@ const withValues = (
  * - `replacing` (since 0.0.14): names of the inputs a value will be given for,
  *   as `apply` takes them. Their values in the workflow, and their declared
  *   defaults, are not checked: the run replaces them, so a workflow saved on a
- *   server that had another model still runs. A name that means no such input
- *   is reported with what else is wrong, and is otherwise left for `apply` to
- *   report.
+ *   server that had another model still runs. Name no input that gets none: it
+ *   keeps what the workflow holds, unchecked. A name that means no input, or
+ *   several, is reported with what else is wrong once every class is known, and
+ *   is otherwise left for `apply` to report.
  * - `uploading`: the same for the inputs a file will be uploaded for, as
  *   `ApplyOptions.uploaded` names them.
  * - `outputs`: names of the output nodes the run will ask for, by id or
@@ -893,8 +895,9 @@ export const make: (
     // Two declared defaults for one input leave no way to tell which is meant.
     ...conflictsOf(defaults)
   ]
-  // A wrong name may be why the value it was to replace is still there.
-  yield* failIfAny(allKnown && Array.isReadonlyArrayNonEmpty(problems) ? Array.union(problems, wrongNames) : problems)
+  // A name that means no input, or several, may be why the value it was to replace is still there.
+  const unclear = allKnown ? Array.filter(wrongNames, (problem) => isUnclearName(problem)) : []
+  yield* failIfAny(Array.isReadonlyArrayNonEmpty(problems) ? Array.union(problems, unclear) : problems)
   // A list is needed when a run that sets all the others misses it.
   const isNeeded = (list: Parameter) =>
     Array.isReadonlyArrayNonEmpty(missedBy(links, ends.ids, { lists: [list], fixed }))

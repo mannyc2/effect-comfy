@@ -418,10 +418,12 @@ and opt-in `healthEndpoints` on `ComfyHost`):
     outcome is unknown). A stream goes on only until its first element, as its caller has the start of it then.
     A prompt also goes on when a backend refuses it for something that another may have (`internal/lacking.ts`):
     a node class, a value that isn't among an input's choices (a model), a node pack's gallery template. A
-    refusal for anything else, or for that and more, is what each backend would say, and comes back at once. The
-    pool doesn't keep in mind who lacked what, so a prompt that goes to such a backend first costs one refused
-    request each time. Nor does it read each backend's `/object_info` beforehand: that is megabytes, and old as
-    soon as a model is added. When no backend takes the prompt, the caller gets the error of the first.
+    refusal for anything else, or for that and more, is what each backend would say, and comes back at once. Only a
+    value under a name that means no input there is no reason to stop: the node's version on the next backend may
+    have that input. The pool doesn't keep in mind who lacked what, so a prompt that goes to such a backend first
+    costs one refused request each time. Nor does it read each backend's `/object_info` beforehand: that is
+    megabytes, and old as soon as a model is added. When no backend takes the prompt, the caller gets the error of
+    the first.
     A node class whose definition fails is a workflow error too: ComfyUI answers 500 for it each time, but it counts as
     missing (`internal/nodeClasses.ts`), so `GetObjectInfo` for that class and a run of a template go on to a
     backend that has it, and the first one stays in use. When no backend has the class and one did not

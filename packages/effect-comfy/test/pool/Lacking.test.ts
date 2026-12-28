@@ -17,7 +17,8 @@ const classOf = (name: string, required: Readonly<Record<string, unknown>>, outp
   [name]: { name, input: { required }, output, output_node: Array.isReadonlyArrayEmpty(output) }
 })
 
-const paint = classOf("Paint", { model: ["MODEL"], seed: ["INT", { min: 0 }] }, [])
+const paintInputs = { model: ["MODEL"], seed: ["INT", { min: 0 }] }
+const paint = classOf("Paint", paintInputs, [])
 
 const painting = (ckpt_name: string, seed = 1) => ({
   "1": node("CheckpointLoaderSimple", { ckpt_name }),
@@ -58,6 +59,13 @@ const withModels = (...models: ReadonlyArray<string>): Gpu => ({
   }
 })
 
+/** The same, with a newer version of the node that paints. */
+const withDetail = (...models: ReadonlyArray<string>): Gpu => {
+  const { fake } = withModels(...models)
+  const newer = classOf("Paint", { ...paintInputs, detail: ["INT", {}] }, [])
+  return { fake: { ...fake, objectInfo: { ...fake?.objectInfo, ...newer } } }
+}
+
 const withoutLoader: Gpu = {
   fake: {
     objectInfo: paint,
@@ -95,6 +103,19 @@ layer(Platform)("A model that only one ComfyUI of a pool has", (test) => {
       )
       yield* sends[call](opened.pool, "base.st")
       assert.deepStrictEqual(yield* queuedOn(opened), [1, 1])
+    })
+  )
+
+  test.effect("is run by that one, with a value for an input that only its version of the node has", () =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([withModels("base.st"), withDetail("ink.st")], { order: [gpu0, gpu1] })
+      const run = (params: Readonly<Record<string, number>>) =>
+        Stream.runDrain(opened.pool("RunTemplate", { ...inline(painting("ink.st")), params }))
+      yield* run({ "2.detail": 5 })
+      assert.deepStrictEqual(yield* queuedOn(opened), [0, 1])
+      const error = yield* Effect.flip(run({ "2.detial": 5 }))
+      assert.include(error.message, 'Did you mean "2.detail"?')
+      assert.notInclude(error.message, "ink.st")
     })
   )
 

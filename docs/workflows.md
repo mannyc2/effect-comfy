@@ -443,9 +443,11 @@ The values in `params`, and their names, are checked by `RunTemplate`, which is 
 
 What `params` replaces is not checked, so a workflow saved where it had another model runs with one
 this server has: `RunTemplate` names those inputs in `make`'s `replacing` option. When the template is
-refused all the same, a name among them that means no input is reported too, as it may be why the
-old value is still there. `DescribeTemplate` takes the same names, so a caller can describe that
-workflow too (`comfy run --set` passes them).
+refused all the same, and every class is known, a name among them that means no input, or several, is
+reported too, as it may be why the old value is still there. `DescribeTemplate` takes the same names, so
+a caller can describe that workflow too (`comfy run --set` passes them). A workflow in the editor's
+format is converted first, which still refuses a text with patterns that only the editor fills in
+(`{red|blue}`, `%date:yyyy%`), replaced or not.
 
 Three inputs need more than a value:
 

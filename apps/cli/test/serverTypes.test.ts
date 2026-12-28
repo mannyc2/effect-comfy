@@ -56,7 +56,7 @@ layer(FakeComfy.layerClient)("ServerTypes", (it) => {
       const source = yield* ServerTypes.declarations
       assert.match(
         source,
-        /inputs are not known[^/]*4\.ckpt_name holds a value[^/]*\*\/\n {4}"shifted\.json": Record<string, unknown>/
+        /inputs are not known[^/]*4\.ckpt_name holds a value[^/.]*\.\s+\*\/\n {4}"shifted\.json": Record<string, unknown>/
       )
       assert.notInclude(source, "a prompt that")
     })
