@@ -3,8 +3,8 @@
  * and live preview routes so other processes (a frontend, a remote CLI,
  * `ComfyClient.layerRemote`) can call ComfyUI through this one.
  *
- * Every RPC call needs `authorization: Bearer <token>`, optional
- * `RpcGuards.RateLimit` is enforced when provided in context, and a defect
+ * Every RPC call needs `authorization: Bearer <token>` and is counted by the
+ * host's `rateLimit`, if it has one, and a defect
  * reaches the caller as "Internal error" (see `RpcGuards`) and fails only the
  * call it happened in. An `ErrorStatus` reaches the caller without ComfyUI's
  * `body`, which can name ComfyUI's address, and validation `nodeErrors` reach
@@ -110,8 +110,8 @@ const layerOneComfyUI = Layer.succeed(OneComfyUI, (call, { headers }) =>
 
 /**
  * `ComfyRpcs` as the host serves it: behind optional `RpcGuards.RateLimit`,
- * `RpcGuards.BearerToken`, and `RpcGuards.HideDefects`. Remote clients use
- * this group so they can decode `Unauthorized` and `RateLimited`.
+ * `RpcGuards.BearerToken`, and `RpcGuards.HideDefects`, whose `Unauthorized`
+ * and `RateLimited` a remote client reads by this group.
  *
  * Middleware wraps from innermost to outermost, so runtime execution order is:
  * `HideDefects` → `BearerToken` → `RateLimit` → handler. Unauthenticated
@@ -152,14 +152,30 @@ export interface Options {
    */
   readonly token: Redacted.Redacted
   /**
-   * A second token, accepted wherever `token` is, that alone opens
-   * `SubscribeLogs`: ComfyUI's log holds every prompt's text and the server's
-   * paths. Without it, `token` opens that too. The layer dies on one that
-   * `token` could not be either.
+   * A second token, accepted wherever `token` is, that alone makes the calls
+   * that are the admin's (`RpcGuards.Access`). Here that is `SubscribeLogs`:
+   * ComfyUI's log holds every prompt's text and the server's paths. Without it,
+   * `token` makes every call. The layer dies on one that `token` could not be
+   * either.
    *
    * @since 0.0.12
    */
   readonly adminToken?: Redacted.Redacted | undefined
+  /**
+   * How many of the RPC calls that `ComfyClient` makes the host lets through, of
+   * whom and in what time. Left out, there is no limit. Pictures, previews and
+   * a `MultiHost`'s cluster calls are not counted.
+   *
+   * It counts in memory, or in the `RateLimiterStore` (`effect/persistence`)
+   * provided around the host, which several hosts can share.
+   *
+   * The layer dies with `InvalidOption` when this is left out and a
+   * `RpcGuards.RateLimit` is provided around the host: that one limits only
+   * procedures of your own.
+   *
+   * @since 0.0.13
+   */
+  readonly rateLimit?: RpcGuards.RateLimitOptions | undefined
   /** Where the WebSocket is served. Defaults to `/rpc`. */
   readonly path?: HttpRouter.PathInput | undefined
   /**
@@ -273,11 +289,9 @@ export interface Options {
  * `/previews` HTTP routes, and optional `/healthz` + `/readyz` and session
  * routes to the `HttpRouter`.
  *
- * Reads optional `RpcGuards.RateLimit` from context via `Effect.serviceOption`
- * (defaulting to no rate limiting when omitted). Dies with
- * `ComfyConnection.InvalidOption` when `allowedOrigins`, `cookieName` or
- * `maxBodySize` is invalid, and with `IllegalArgumentError` when `token` or
- * `adminToken` is.
+ * Dies with `ComfyConnection.InvalidOption` when `rateLimit`,
+ * `allowedOrigins`, `cookieName` or `maxBodySize` is invalid, and with
+ * `IllegalArgumentError` when `token` or `adminToken` is.
  *
  * @since 0.0.0
  * @category layers
@@ -299,7 +313,7 @@ export const layer = (
             ComfyHandlers.layer.pipe(Layer.provide(setup.handlerSafety)),
             layerOneComfyUI,
             IfRunning.layer,
-            setup.rateLimit,
+            yield* HostCommon.rateLimitLayer(options.rateLimit),
             RpcGuards.layerHideDefects,
             setup.bearerToken,
             setup.serialization
@@ -338,10 +352,10 @@ export const layer = (
  * It is the check `/images` makes: the token as `authorization: Bearer <token>`,
  * or the session cookie, which `cookieAuth` does not change. A route runs only
  * for a caller that passes; any other gets `refused`, which defaults to a plain
- * 401 and can be a page that logs in with `POST sessionPath`. A host's admin
- * token (`adminToken`, or a `MultiHost`'s `cluster.adminToken`) opens it as
- * well. An answer without a `cache-control` of its own gets `no-store`, so that
- * no cache on the way hands one caller's page to the next.
+ * 401 and can be a page that logs in with `POST sessionPath`. A host's
+ * `adminToken` opens it as well. An answer without a `cache-control` of its own
+ * gets `no-store`, so that no cache on the way hands one caller's page to the
+ * next.
  *
  * ```ts
  * const options = { token, sessionPath: "/session", cookieAuth: true } as const
@@ -353,10 +367,7 @@ export const layer = (
  * @category layers
  */
 export const layerRequireLogin = (
-  options: Pick<Options, "token" | "adminToken" | "cookieName"> & {
-    /** Where a `MultiHost` may have its admin token. */
-    readonly cluster?: boolean | { readonly adminToken?: Redacted.Redacted | undefined } | undefined
-  },
+  options: Pick<Options, "token" | "adminToken" | "cookieName">,
   refused?: HttpServerResponse.HttpServerResponse
 ): Layer.Layer<never> =>
   HttpRouter.middleware(

@@ -111,12 +111,25 @@ layer(layerWith({}), { buildPerTest: true })("comfy run", (it) => {
       assert.deepStrictEqual(problems, [
         {
           _tag: "BadValue",
-          name: "3.steps",
-          address: "3.steps",
+          nodeId: "3",
+          classType: "KSampler",
+          input: "steps",
           message: "Expected a value greater than or equal to 1"
         },
-        { _tag: "BadValue", name: "3.seed", address: "3.seed", message: 'Expected a decimal number, got "0x10"' },
-        { _tag: "BadValue", name: "3.cfg", address: "3.cfg", message: 'Expected a finite number, got "1e999"' },
+        {
+          _tag: "BadValue",
+          nodeId: "3",
+          classType: "KSampler",
+          input: "seed",
+          message: 'Expected a decimal number, got "0x10"'
+        },
+        {
+          _tag: "BadValue",
+          nodeId: "3",
+          classType: "KSampler",
+          input: "cfg",
+          message: 'Expected a finite number, got "1e999"'
+        },
         { _tag: "UnknownName", name: "Nowhere.x", closest: [] }
       ])
       assert.deepStrictEqual(yield* queued, [])
@@ -131,6 +144,27 @@ layer(layerWith({}), { buildPerTest: true })("comfy run", (it) => {
         Array.map(yield* queued, (body) => body.partial_execution_targets),
         [["10"]]
       )
+    })
+  )
+
+  it.effect("--only lists and sets the inputs of that output, though another names an image ComfyUI lacks", () =>
+    Effect.gen(function* () {
+      const at = yield* folderOf({
+        "upscale.json": {
+          ...Samples.upscale,
+          "8": { class_type: "LoadImage", inputs: { image: "bird.png" } },
+          "9": { class_type: "SaveImage", inputs: { images: ["8", 0], filename_prefix: "bird" } }
+        }
+      })
+      assert.instanceOf((yield* refused(["run", at("upscale.json"), "--params"])).error, RpcCli.ProcedureFailed)
+      const big = ["run", at("upscale.json"), "--only", "Big"]
+      const { parameters } = yield* parsed(Template.Description)((yield* comfy([...big, "--params"])).out)
+      assert.include(
+        Array.map(parameters, ({ address }) => address),
+        "2.scale_by"
+      )
+      yield* comfy([...big, "--set", "Upscale.scale_by=3"])
+      assert.strictEqual((yield* inputsOf("2"))?.["scale_by"], 3)
     })
   )
 

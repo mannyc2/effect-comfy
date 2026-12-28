@@ -24,17 +24,16 @@ Export a workflow from ComfyUI (_File > Export_) as `workflow.json`, put this be
 
 ```ts
 import { NodeRuntime, NodeServices, NodeSocket } from "@effect/platform-node"
-import { Console, Effect, FileSystem, Layer, Path, Schema, Stream } from "effect"
+import { Console, Effect, FileSystem, Layer, Path, Stream } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { ComfyClient, ComfySchema } from "effect-comfy"
-
-const WorkflowFile = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
+import { Workflow } from "effect-comfy/workflow"
 
 const program = Effect.gen(function* () {
   const comfy = yield* ComfyClient.ComfyClient
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
-  const workflow = yield* Schema.decodeEffect(WorkflowFile)(yield* fs.readFileString("workflow.json"))
+  const workflow = yield* Workflow.fromBytes(yield* fs.readFile("workflow.json"))
   const source = ComfySchema.TemplateSource.cases.Inline.make({ workflow })
   const events = comfy("RunTemplate", { source }).pipe(Stream.tap((event) => Console.log(event._tag)))
   const outputs = yield* ComfySchema.outputsOf(events)
@@ -56,8 +55,10 @@ program.pipe(Effect.provide([Comfy, NodeServices.layer]), NodeRuntime.runMain)
 
 **ComfyUI writes two formats.** _File > Export_ gives the editor's, which _Save_ keeps too, and
 _File > Export (API)_ the one ComfyUI runs.
+`Workflow.fromBytes` (from `effect-comfy/workflow`) reads a file of either, or a PNG that ComfyUI saved.
 `RunTemplate` takes both, and can set inputs by name. `Run` and `QueuePrompt` take the API format
-alone, and send it as it is; for the editor's they fail with a `PromptValidationError` that says so.
+alone, and send it as it is. A call that is given something other than the workflow it takes fails with a
+`PromptValidationError` that says what to do, before anything is sent to ComfyUI.
 
 `Run` and `RunTemplate` stream a run's events and end when the prompt does. Stopping the stream early,
 by interrupting it or taking fewer events, takes the prompt it queued off ComfyUI's queue or interrupts
@@ -134,8 +135,10 @@ const cpu = comfy("Events", {}).pipe(
 )
 ```
 
-`PromptState.fold` turns a run's events into snapshots for a progress display: the status, the
-running node, `elapsedMs`, and the latest `progress` with that node's `stepsPerSecond`. Given the
+`PromptState.fold` turns a run's events into snapshots for a progress display. A snapshot is `Queued`,
+`Running`, `Succeeded`, `Failed` or `Interrupted`, and has only what is true of it: a `Queued` one its
+`queueNumber`, a `Failed` one its `failure`, and a `Running` one the `activeNode`, its `timing` and the
+latest `progress` with that node's `stepsPerSecond`. Given the
 workflow, a snapshot also names the running node's class and title and has `overallProgress`, from 0
 to 1, in which a node counts once, or by its steps once it reports them, and cached nodes count as
 done. Nodes that run at the same time each count their steps. A node in a loop counts once, when the
@@ -143,16 +146,27 @@ whole loop has ended, since ComfyUI does not say how many turns it will take.
 `nodeMs` holds how long each node ran, by its id in the workflow, to see where a run's time goes or
 compare two versions of a workflow. A node in a loop has the time of all its turns, and the node that
 starts the loop the time of the whole loop. Nodes that ran at the same time, as API nodes do, each
-have their whole time, so the times can add up to more than `elapsedMs`. What ran while the WebSocket
-was down is not fully known: a node that ended then counts until the first event after, one that
-started then counts from that event, and one that did both is not in `nodeMs`. `PromptState.reduce`
-takes one event at a time, with the time it arrived.
+have their whole time, so the times can add up to more than the run's `elapsedMs`. What ran while the
+WebSocket was down is not fully known: a node that ended then counts until the first event after, one
+that started then counts from that event, and one that did both is not in `nodeMs`.
 
 ```ts
-const progress = PromptState.fold(comfy("Run", { workflow }), { workflow }).pipe(
-  Stream.runForEach((state) => Console.log(state.currentNodeTitle, state.overallProgress))
+const show = PromptState.match({
+  Queued: ({ queueNumber }) => Console.log(`number ${queueNumber} in the queue`),
+  Running: ({ activeNode, overallProgress }) => Console.log(activeNode?.title, overallProgress),
+  Succeeded: ({ outputs }) => Console.log(ComfySchema.imagesOf(outputs)),
+  Failed: ({ failure }) => Console.log(failure.message),
+  Interrupted: () => Console.log("interrupted")
+})
+const progress = comfy("Run", { workflow }).pipe(
+  PromptState.fold({ workflow }),
+  Stream.runForEach((state) => show(state))
 )
 ```
+
+Nothing comes before the first event, so a prompt ComfyUI does not have gives `PromptNotFound` and no
+snapshot. Code without Effect folds one event at a time: `PromptState.folder` starts, and
+`PromptState.step` takes each event with the time it arrived.
 
 Every procedure runs in a span named after it, which carries ids, counts and sizes as `comfy.*`
 attributes but never a workflow's values, a prompt's text or the name of a file. `ComfyTrace.run`
@@ -364,18 +378,35 @@ comfy("SuggestNodes", { nodeClass: "KSampler", output: "LATENT" }) // VAEDecode'
 It offers only classes that the server has and that take the link. The likeliest come first: those that
 ComfyUI's templates and the examples of popular custom nodes link there, by how many of them do (`seen`).
 `localOnly` leaves out partner nodes here too. `NodeSuggestions` (from `effect-comfy/workflow`) does the same
-over `NodeSpec`s in your own code.
+over `NodeSpec`s in your own code, by the counts that its `defaultLinks` loads.
 
 `Graph.toSchema(Nodes.KSampler)` is an Effect `Schema` of the values a class takes (its links left
 out), with each input's bounds, choices and default, and `Graph.toSchema(Nodes.KSampler.inputs.steps)`
 one input's: for a form, command line flags or an HTTP API whose decoded values a call of the class takes.
+
+FLUX 3, MOSS-Image and Ideogram 4 can be told what goes where in a picture. ComfyUI has a layout node
+for each, and all three take the same list, of `PromptElement`s:
+
+```ts
+import { PromptElement } from "effect-comfy/workflow"
+
+const elements: ReadonlyArray<PromptElement.PromptElement> = [
+  // Top, left, bottom and right, in thousandths of the picture.
+  { type: "obj", bbox: [150, 100, 900, 450], desc: "a white lighthouse" },
+  { type: "text", bbox: [50, 500, 200, 950], text: "OPEN DAY", desc: "hand-painted capitals" }
+]
+const text = Nodes.Flux3LayoutPrompt({ prompt: "a poster at dusk", element: elements })
+```
+
+`PromptElement.PromptElement` is also a `Schema`. It refuses a box that is upside down or off the picture, which
+ComfyUI doesn't, and it tells a language model how to fill in the list (`LanguageModel.generateObject`).
 
 `comfy to-ts workflow.json` goes the other way: it writes a workflow made in the editor (either
 format, or a PNG ComfyUI saved) as such a module, one call per node, which makes the same workflow
 (`GraphCodegen.generate` in your own code).
 
 `ApiWorkflow` (from `effect-comfy/workflow`) reads and changes a workflow in the API format, one
-built or one decoded with `ApiWorkflow.Nodes`, without changing the one it is given. `findNodes`
+built or one decoded with `ApiWorkflow.ApiWorkflow`, without changing the one it is given. `findNodes`
 and `findSingle` find nodes by class, title or a function; `followLink` follows a link to the node
 it reads from; `prune` keeps only some nodes and what they read from; `patch` sets inputs and
 titles, writing a list as `Graph` does; and `diff` says what changed between two workflows,
@@ -386,7 +417,7 @@ give a `Result` (`Effect.fromResult` makes it an effect):
 import { Result } from "effect"
 import { ApiWorkflow } from "effect-comfy/workflow"
 
-declare const workflow: ApiWorkflow.Nodes
+declare const workflow: ApiWorkflow.ApiWorkflow
 
 // Fails with SingleNodeNotFound when the workflow has no sampler, or several.
 const reseeded = Result.gen(function* () {
@@ -415,8 +446,8 @@ yield * comfy("QueuePrompt", { workflow })
 ```
 
 `ComfyClient.layerRemote({ url, token })` (WebSocket) and `ComfyClient.layerRemoteHttp({ url, token })`
-(HTTP) give the same client against a `ComfyHost` (`comfy serve`), with the same error types, so the
-code above does not change when ComfyUI moves behind a host. A host that cannot be reached is
+(HTTP) give the same client against a `ComfyHost` or a `MultiHost` (`comfy serve`), with the same error
+types, so the code above does not change when ComfyUI moves behind a host. A host that cannot be reached is
 `ComfyUnreachable`, as is one that says nothing over the WebSocket for 30 seconds, or needs longer
 to send one answer over a slow network, and a refused token an `ErrorStatus` 401 (over the WebSocket, when an
 `HttpClient` is provided too: the host refuses the upgrade, which a WebSocket does not report, so
@@ -496,7 +527,7 @@ the atoms and queries built in the same program share; for a `Reactivity` of you
 To stream a run to a browser from your own server on `effect/http`, `RunSse.fromEvents` turns a
 `Run` stream into a `text/event-stream` response: one event per `RunEvent`, named by its tag, with
 its data as `ComfySchema.RunEvent` encodes it, and a last `error` event when the run fails.
-`RunSse.fromStates` sends `PromptState` snapshots instead. A comment every 15 seconds keeps a proxy
+`RunSse.fromStates` sends `PromptState` snapshots instead, told apart by their `_tag`. A comment every 15 seconds keeps a proxy
 from closing a quiet response, and a client that goes away stops the run in ComfyUI. The events carry
 no ComfyUI error body or Python traceback:
 
@@ -814,7 +845,7 @@ import { type ApiWorkflow, type NodeSpec, Recipe } from "effect-comfy/workflow"
 const card = (
   view: WorkflowView.WorkflowView,
   picture: WorkflowView.Picture,
-  ran: ApiWorkflow.Nodes,
+  ran: ApiWorkflow.ApiWorkflow,
   specs: Record<string, NodeSpec.NodeSpec>
 ) =>
   WorkflowImage.png(Card.outline(view), {
@@ -877,8 +908,8 @@ What is not in the picture:
 | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `effect-comfy`          | The client: `ComfyClient`, `ComfyConnection`, `ComfyRpcs`, `ComfyError`, `ComfyHost`, `ComfyUploads`, `SavedWorkflow`, `RunSse`, `ComfyLifecycle`, ...                                                                           |
 | `effect-comfy/pool`     | In-process multi-backend pooling: `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PromptDirectory`, `PoolRouting`, `PoolAffinity`, `PoolLifecycle`                                                                                 |
-| `effect-comfy/host`     | Multi-backend fleet host & control plane: `MultiHost`, `ClusterClient`, `ClusterRpcs`, `HostObservability`                                                                                                                       |
-| `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `NodeSuggestions`, `PngMetadata`, `Recipe`, `Template`                                                                                       |
+| `effect-comfy/host`     | Multi-backend fleet host & control plane: `MultiHost`, `ClusterControl`, `ClusterRpcs`, `HostObservability`                                                                                                                      |
+| `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `NodeSuggestions`, `PngMetadata`, `PromptElement`, `Recipe`, `Template`, `Workflow`                                                          |
 | `effect-comfy/draw`     | A workflow as a picture: `WorkflowView`, `WorkflowImage`, `WorkflowGeometry`, `Layout`, `Look`, `Theme`, `Frame`, `Card`, `Backdrop` and `Fonts`, with the packages named under [Drawing a workflow](#drawing-a-workflow)        |
 | `effect-comfy/graph`    | `Graph` (the typed builder), `NodeCodegen` (what `comfy codegen` writes), `ModelCodegen` (what `comfy models` writes), `SavedWorkflowCodegen` (the types of your saved workflows) and `GraphCodegen` (what `comfy to-ts` writes) |
 | `effect-comfy/records`  | `RunRecorder` writes and `RunRecords` keeps a file for each run. `RunRecord` is the format, `RunDiff` compares two, `RunTimeline` exports one, `RunHistory` finds why one failed or was slow, and `RunWords` says it in English  |

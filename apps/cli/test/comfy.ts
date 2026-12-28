@@ -206,9 +206,7 @@ export const withoutKSampler = Effect.fnUntraced(function* <A, E, R>(command: Ef
 
 /** The sample workflows, as files: in the API format, the editor's (with a note, which the editor never queues), and a PNG. */
 export const workflows = Effect.gen(function* () {
-  const { nodes } = yield* Schema.decodeUnknownEffect(Schema.Struct({ nodes: Schema.Array(Schema.Unknown) }))(
-    Samples.txt2imgEditor
-  )
+  const { nodes } = Samples.txt2imgEditor
   const note = { id: 10, type: "Note", mode: 0, widgets_values: ["the default workflow"] }
   return {
     "api.json": Samples.txt2img,

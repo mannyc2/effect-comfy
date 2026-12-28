@@ -6,7 +6,7 @@ import { Console, Effect, FileSystem, Record, Schema } from "effect"
 import { ApiWorkflow } from "effect-comfy/workflow"
 
 const readWorkflow = Schema.decodeEffect(
-  Schema.fromJsonString(ApiWorkflow.Nodes)
+  Schema.fromJsonString(ApiWorkflow.ApiWorkflow)
 )
 
 const program = Effect.gen(function* () {

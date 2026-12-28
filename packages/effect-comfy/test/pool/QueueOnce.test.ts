@@ -3,14 +3,14 @@
  * know what became of it: a pool never has it made twice.
  */
 import { assert, layer } from "@effect/vitest"
-import { Array, Context, Effect, Layer, Option, Record, Stream } from "effect"
+import { Array, Context, Deferred, Effect, Fiber, Layer, Option, Record, Stream } from "effect"
 import { CircuitBreaker } from "effect/persistence"
 import { TestClock } from "effect/testing"
 import { ComfyConnection, ComfyError, ComfySchema } from "../../src/index.ts"
 import { ComfyBackends, ComfyPool, PoolError, PoolRouting, PoolSchema, PromptDirectory } from "../../src/pool/index.ts"
 import { Samples } from "../../src/testing/index.ts"
 import { defectOf } from "../defects.ts"
-import { answers, down, first, lost, only, up } from "../network.ts"
+import { answers, answersAfter, down, first, lost, only, up } from "../network.ts"
 import { gpu0, gpu1, gpu2, openPool, Platform } from "../pools.ts"
 import { queuedOn } from "../uploads.ts"
 
@@ -107,6 +107,40 @@ layer(Platform)("A prompt with an id of its own", (test) => {
       yield* send
       assert.deepStrictEqual(yield* queuedOn(opened), [1, 0])
     })
+  )
+
+  test.effect.each(calls)("goes back by %s to the backend that took it as its caller gave up", (call) =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([{}, {}], { order })
+      const isTaken = yield* Deferred.make<void>()
+      const unanswered = answersAfter(Effect.andThen(Deferred.succeed(isTaken, undefined), Effect.never))
+      yield* opened.reach(gpu0, { ...up, http: only("/api/prompt", unanswered) })
+      const waiting = yield* Effect.forkChild(sends[call](opened.pool))
+      yield* Deferred.await(isTaken)
+      yield* Fiber.interrupt(waiting)
+      yield* opened.until(gpu0, ({ inFlight }) => inFlight === 0)
+
+      yield* opened.reach(gpu0, up)
+      // A new prompt would go to the other.
+      yield* opened.backends.drain(gpu0)
+      yield* sends[call](opened.pool)
+      assert.deepStrictEqual(yield* queuedOn(opened), [1, 0])
+    })
+  )
+
+  test.effect.each(calls)(
+    "goes back by %s to a backend that left and joined again, though it was refused meanwhile",
+    (call) =>
+      Effect.gen(function* () {
+        const opened = yield* openPool([{}, {}], { order })
+        yield* PoolRouting.withBackend(opened.pool("QueuePrompt", sent), gpu1)
+        yield* opened.dynamic.deregister(gpu1)
+        const refused = yield* Effect.flip(PoolRouting.withTags(sends[call](opened.pool), ["big"]))
+        assert.instanceOf(refused, PoolError.NoAvailableBackend)
+        yield* opened.dynamic.register(gpu1, Option.getOrThrow(Array.get(opened.specs, 1)))
+        yield* sends[call](opened.pool)
+        assert.deepStrictEqual(yield* queuedOn(opened), [0, 1])
+      })
   )
 
   test.effect.each(calls)("goes back by %s to its backend, though that takes no new ones", (call) =>

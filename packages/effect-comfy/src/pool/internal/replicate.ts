@@ -3,13 +3,12 @@
  * that runs it, from a backend that holds them, before the write is queued.
  */
 import { Array, Effect, Option } from "effect"
-import type { CircuitBreaker } from "effect/persistence"
 import type { ImageRef } from "../../ComfySchema.ts"
 import type { BackendHandle, ComfyBackends } from "../ComfyBackends.ts"
 import { UploadNotCopied } from "../PoolError.ts"
 import type { BackendId } from "../PoolSchema.ts"
 import type { PromptDirectory } from "../PromptDirectory.ts"
-import { withGuardedRead } from "./scatter.ts"
+import type { Scatter } from "./scatter.ts"
 import { internalsOf } from "./backendInternals.ts"
 
 /** How many files one write copies at a time. */
@@ -38,7 +37,7 @@ export const copyKey = (file: ImageRef, to: BackendId): string =>
 export const makeCopier = (
   backends: ComfyBackends["Service"],
   directory: PromptDirectory["Service"],
-  breaker: Option.Option<CircuitBreaker.CircuitBreaker>
+  { withGuardedRead }: Scatter
 ) => {
   const holds = (file: ImageRef, to: BackendId): Effect.Effect<boolean> =>
     Effect.map(directory.locateArtifact(file), (holders) => Array.contains(holders, to))
@@ -60,7 +59,7 @@ export const makeCopier = (
         const read = yield* Effect.firstSuccessOf(
           Array.map(sources, (from) =>
             Effect.mapBoth(
-              withGuardedRead(backends, breaker, from, (handle) => handle.procedures.GetImage(file)),
+              withGuardedRead(from, (handle) => handle.procedures.GetImage(file)),
               {
                 onSuccess: (bytes) => ({ from, bytes }),
                 onFailure: (cause) => new UploadNotCopied({ file, from, to, step: "download", cause })

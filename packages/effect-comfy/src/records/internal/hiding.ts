@@ -13,6 +13,7 @@ import { type PromptValidationError, validationIssues } from "../../ComfyError.t
 import { isLink } from "../../internal/apiGraph.ts"
 import { isModelFile, modelFile } from "../../internal/modelFiles.ts"
 import { ApiNode, type ApiWorkflow } from "../../workflow/ApiWorkflow.ts"
+import type { WorkflowProblem } from "../../workflow/WorkflowProblem.ts"
 import type { Problem, RecordedNode, Source } from "../RunRecord.ts"
 import { isSetting } from "./settings.ts"
 
@@ -148,6 +149,7 @@ const node = Effect.fnUntraced(function* (mark: Mark, { class_type, inputs }: Ap
   return recorded
 })
 
+// A recorder sees the workflow of a run that is refused for not being one.
 const isNode = Schema.is(ApiNode)
 
 /** A workflow as a record keeps it, with no title. An entry that is no node is left out. */
@@ -205,32 +207,9 @@ export const refused = (
 ): Effect.Effect<Problem> =>
   problem(mark, { code: errorType, nodeId: extraInfo.nodeId, classType: extraInfo.classType })
 
-// What the problems of `Template` and `EditorWorkflow` have in common: some
-// name the input by an address, `<node>.<input>`, and an input's name can hold
-// a dot where an id has none.
-const Checked = Schema.Struct({
-  _tag: Schema.String,
-  nodeId: Schema.optional(Schema.String),
-  classType: Schema.optional(Schema.String),
-  input: Schema.optional(Schema.String),
-  address: Schema.optional(Schema.String)
-})
-const decodeChecked = Schema.decodeUnknownOption(Checked)
-
 /** The problems this library's own checks of a workflow found, without their words. */
-export const checked = (mark: Mark, problems: ReadonlyArray<unknown>): Effect.Effect<ReadonlyArray<Problem>> =>
-  Effect.forEach(
-    Array.getSomes(Array.map(problems, (found) => decodeChecked(found))),
-    ({ _tag: code, address = "", classType: name, input, nodeId: id }) => {
-      const dot = String.indexOf(address, ".")
-      return problem(mark, {
-        code,
-        nodeId: id ?? Option.getOrUndefined(Option.map(dot, (at) => String.slice(address, 0, at))),
-        classType: name,
-        input: input ?? Option.getOrUndefined(Option.map(dot, (at) => String.slice(address, at + 1)))
-      })
-    }
-  )
+export const checked = (mark: Mark, problems: ReadonlyArray<WorkflowProblem>): Effect.Effect<ReadonlyArray<Problem>> =>
+  Effect.forEach(problems, ({ _tag: code, ...at }) => problem(mark, { code, ...at }))
 
 /** The name of a workflow: that of a template ComfyUI ships is no one's own. */
 export const sourceName = (mark: Mark, { kind, name }: Source): Effect.Effect<string> =>

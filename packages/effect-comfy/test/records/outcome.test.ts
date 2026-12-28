@@ -3,9 +3,11 @@ import { assert, layer } from "@effect/vitest"
 import { Effect, Stream } from "effect"
 import { ComfyError, ComfySchema } from "../../src/index.ts"
 import type { RunRecord } from "../../src/records/index.ts"
-import { EditorWorkflow, Template } from "../../src/workflow/index.ts"
+import { EditorWorkflow, Template, WorkflowProblem } from "../../src/workflow/index.ts"
 import { promptId } from "../reported.ts"
 import { Folder, recordOf } from "./recording.ts"
+
+const Problem = WorkflowProblem.WorkflowProblem
 
 const { RunEvent } = ComfySchema
 
@@ -138,18 +140,20 @@ layer(Folder, { buildPerTest: true })("the outcome of a run", (it) => {
       }
     ],
     [
-      "that the template refused, with the input that an address names",
+      "that the template refused, with the input each problem is about",
       Stream.fail(
         new Template.TemplateInvalid({
           problems: [
-            Template.Problem.cases.UnknownChoice.make({
+            Problem.cases.UnknownChoice.make({
+              nodeId: "12:5",
+              classType: "LoadLoras",
+              input: "loras.0.lora_name",
               name: "Loader.loras.0.lora_name",
-              address: "12:5.loras.0.lora_name",
               value: "eular",
-              choices: Template.Choices.cases.Closest.make({ choices: ["euler"] })
+              choices: WorkflowProblem.Choices.cases.Closest.make({ choices: ["euler"] })
             }),
-            Template.Problem.cases.MissingInput.make({ nodeId: "5", classType: "EmptyLatentImage", input: "width" }),
-            Template.Problem.cases.BadSettings.make({ message: "not a number" })
+            Problem.cases.MissingInput.make({ nodeId: "5", classType: "EmptyLatentImage", input: "width" }),
+            Problem.cases.BadSettings.make({ message: "not a number" })
           ]
         })
       ),
@@ -157,7 +161,7 @@ layer(Folder, { buildPerTest: true })("the outcome of a run", (it) => {
         _tag: "Refused",
         error: "TemplateInvalid",
         problems: [
-          { code: "UnknownChoice", node: "12:5", input: "loras.0.lora_name" },
+          { code: "UnknownChoice", node: "12:5", classType: "LoadLoras", input: "loras.0.lora_name" },
           { code: "MissingInput", node: "5", classType: "EmptyLatentImage", input: "width" },
           { code: "BadSettings" }
         ]
@@ -167,10 +171,16 @@ layer(Folder, { buildPerTest: true })("the outcome of a run", (it) => {
       "that the conversion refused",
       Stream.fail(
         new EditorWorkflow.ConversionFailed({
-          problems: [EditorWorkflow.Problem.cases.Unresolved.make({ nodeId: "3", input: "model", reason: "no source" })]
+          problems: [
+            Problem.cases.Unresolved.make({ nodeId: "3", classType: "KSampler", input: "model", reason: "no source" })
+          ]
         })
       ),
-      { _tag: "Refused", error: "ConversionFailed", problems: [{ code: "Unresolved", node: "3", input: "model" }] }
+      {
+        _tag: "Refused",
+        error: "ConversionFailed",
+        problems: [{ code: "Unresolved", node: "3", classType: "KSampler", input: "model" }]
+      }
     ],
     [
       "whose saved workflow is not there",

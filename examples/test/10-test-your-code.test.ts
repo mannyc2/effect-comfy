@@ -15,10 +15,9 @@
  * `FakeComfy.layerClientWith`, the test decides instead, with `onPrompt`.
  */
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, Layer, Schema } from "effect"
-import { type ComfyClient } from "effect-comfy"
+import { Array, Effect, Layer } from "effect"
+import type { ComfyClient } from "effect-comfy"
 import { FakeComfy } from "effect-comfy/testing"
-import { ApiWorkflow } from "effect-comfy/workflow"
 import { CoverFailed, Covers, layer as coversLayer } from "../src/10-test-your-code.ts"
 
 /**
@@ -33,15 +32,8 @@ const coversOn = (
 ): Layer.Layer<Covers | FakeComfy.Fake | ComfyClient.ComfyClient> =>
   coversLayer({ workflow }).pipe(Layer.provideMerge(fake))
 
-// The workflows the service queued, oldest first, each node read as an
-// `ApiNode` so a test can look at its inputs.
-const Nodes = Schema.Record(Schema.String, ApiWorkflow.ApiNode)
-const queued = Effect.gen(function* () {
-  const fake = yield* FakeComfy.Fake
-  return yield* Effect.forEach(yield* fake.submittedWorkflows, (workflow) =>
-    Schema.decodeUnknownEffect(Nodes)(workflow)
-  )
-})
+// The workflows the service queued, oldest first.
+const queued = Effect.flatMap(FakeComfy.Fake, (fake) => fake.submittedWorkflows)
 
 // `buildPerTest` starts a fresh fake for each test, so no test sees
 // another's prompts.

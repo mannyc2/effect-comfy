@@ -47,6 +47,20 @@ const exif = (order: "II" | "MM") => {
   )
 }
 
+/** A quarter turn (6), as what is left of a photo says it. */
+const turned = segment(
+  0xe1,
+  "Exif\0\0MM",
+  big(42, 2),
+  big(8, 4),
+  big(1, 2),
+  big(0x0112, 2),
+  big(3, 2),
+  big(1, 4),
+  Uint8Array.of(0, 6, 0, 0),
+  big(0, 4)
+)
+
 const jpegWith = (...added: ReadonlyArray<Uint8Array>) =>
   joined(
     Uint8Array.of(0xff, 0xd8),
@@ -262,20 +276,30 @@ describe("WorkflowView.picture", () => {
     )
     const has = left(photo)
     assert.notInclude(has, "SECRET")
-    // Orientation 6: a quarter turn.
-    const turned = segment(
-      0xe1,
-      "Exif\0\0MM",
-      big(42, 2),
-      big(8, 4),
-      big(1, 2),
-      big(0x0112, 2),
-      big(3, 2),
-      big(1, 4),
-      Uint8Array.of(0, 6, 0, 0),
-      big(0, 4)
-    )
     assert.strictEqual(has, new TextDecoder("latin1").decode(jpegWith(turned).slice(0, -secret.length)))
+  })
+
+  it("keeps how a photo is turned as Pillow reads it, and only when its Exif data says so", () => {
+    const orientation = (start: string, type: number, count: number, value: Uint8Array) =>
+      segment(
+        0xe1,
+        `Exif\0\0${start}`,
+        big(8, 4),
+        big(1, 2),
+        big(0x0112, 2),
+        big(type, 2),
+        big(count, 4),
+        value,
+        big(0, 4)
+      )
+    const [short, long] = [joined(big(6, 2), big(0, 2)), big(6, 4)]
+    const none = left(jpegWith())
+    assert.strictEqual(left(jpegWith(orientation("MM\0*", 3, 1, short))), left(jpegWith(turned)))
+    assert.strictEqual(left(jpegWith(orientation("MM\0*", 4, 1, long))), left(jpegWith(turned)))
+    assert.strictEqual(left(jpegWith(orientation("XX\0*", 3, 1, short))), none, "no byte order")
+    assert.strictEqual(left(jpegWith(orientation("MM\0\0", 3, 1, short))), none, "no TIFF data")
+    assert.strictEqual(left(jpegWith(orientation("MM\0*", 3, 3, short))), none, "an offset to three values")
+    assert.strictEqual(left(jpegWith(orientation("MM\0*", 2, 1, short))), none, "text")
   })
 
   it("leaves a file that is cut short as far as it goes", () => {

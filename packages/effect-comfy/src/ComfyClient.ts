@@ -12,20 +12,22 @@
  *
  * - `layer` talks to ComfyUI directly, in this process.
  * - `layerFromConnection` shares an already-provided `ComfyConnection`.
- * - `layerRemote` talks to a `ComfyHost` over a WebSocket.
- * - `layerRemoteHttp` talks to a `ComfyHost` over HTTP (NDJSON streaming).
+ * - `layerRemote` talks to a host over a WebSocket: a `ComfyHost`, which has one
+ *   ComfyUI, or a `MultiHost` (`effect-comfy/host`), which has several.
+ * - `layerRemoteHttp` talks to either over HTTP (NDJSON streaming).
  * - `layerReplacing` passes the calls on to another `ComfyClient`, but for the
  *   procedures you answer yourself.
- *
- * A `MultiHost` (`effect-comfy/host`) needs `ClusterClient.layerComfyClient`
- * instead, which turns the pool's errors into `ComfyRequestError`s too.
  *
  * Either way the client is the same function, failing only with each
  * procedure's declared errors, so code written against it does not change
  * when ComfyUI moves behind a host (or a pool layer). What only a host adds is
  * reported as a `ComfyRequestError` every procedure declares: a host that
  * cannot be reached is `ComfyUnreachable`, a refused token an `ErrorStatus`
- * 401, and a rate-limited call an `ErrorStatus` 429.
+ * 401, and a rate-limited call an `ErrorStatus` 429. What only a pool adds is an
+ * `ErrorStatus` too (`PoolError.toComfyRequestError`): 404 for a backend it does
+ * not have, 400 for a call that must name one, 503 when none can take the call
+ * now, and 502 for an upload it could not copy. `ComfyPool.PoolClient` keeps
+ * those as they are, for a program that acts on them.
  *
  * The client is a flat client for `ComfyRpcs`, so it also drives the CLI and
  * MCP adapters:
@@ -39,24 +41,24 @@
  */
 import { Context, Effect, Function, Layer, type Redacted, Schema, type Scope, Stream } from "effect"
 import { Headers, type HttpClient } from "effect/http"
-import { RpcClient, RpcClientError, type RpcGroup, type RpcSerialization } from "effect/rpc"
+import { RpcClient, type RpcClientError, type RpcGroup, RpcMiddleware, type RpcSerialization } from "effect/rpc"
 import type { Socket } from "effect/socket"
 import * as ComfyConnection from "./ComfyConnection.ts"
 import * as ComfyHandlers from "./ComfyHandlers.ts"
 import { HostRpcs } from "./ComfyHost.ts"
 import { ComfyRpcs } from "./ComfyRpcs.ts"
 import { whileOpen } from "./internal/clientClosed.ts"
-import { type CallError, type Client, type Handlers, replacing } from "./internal/erasedRpc.ts"
+import { type Client, type Handlers, replacing } from "./internal/erasedRpc.ts"
 import * as IfRunning from "./internal/ifRunning.ts"
 import * as InProcess from "./internal/inProcess.ts"
+import { PoolError, toComfyRequestError } from "./internal/poolError.ts"
 import {
+  fromHostError,
   httpProtocolLayer,
+  isHostError,
   mapFlatClientErrors,
-  mapGuardError,
-  mapRpcClientError,
   socketProtocolLayer
 } from "./internal/remoteClient.ts"
-import { RateLimited, Unauthorized } from "./RpcGuards.ts"
 
 export {
   /**
@@ -236,74 +238,43 @@ export const layer = (
   Layer.fresh(layerFromConnection).pipe(Layer.provide(ComfyConnection.layer(options)))
 
 /**
+ * How to reach a host, over its WebSocket (`layerRemote`) or over HTTP
+ * (`layerRemoteHttp`), whichever it serves (`ComfyHost.Options.protocol`).
+ *
  * @since 0.0.0
  * @category models
  */
 export interface RemoteOptions {
-  /** The host's RPC WebSocket, such as `ws://127.0.0.1:8189/rpc`. */
+  /** The host's RPC address, such as `ws://127.0.0.1:8189/rpc`, or `http://127.0.0.1:8189/rpc` over HTTP. */
   readonly url: string
   /**
    * The host's bearer token. Sent as `authorization: Bearer <token>` on the
-   * WebSocket handshake (Node or Bun `WebSocketConstructor`). Omit in browsers
-   * that authenticate via the host's `HttpOnly` cookie (`comfy_host_token`).
+   * WebSocket handshake (Node or Bun `WebSocketConstructor`), or with every HTTP
+   * request. Omit in browsers that authenticate via the host's `HttpOnly` cookie
+   * (`comfy_host_token`).
    */
   readonly token?: Redacted.Redacted | undefined
   /**
    * Extra HTTP headers sent on the WebSocket upgrade handshake (e.g. reverse
-   * proxy headers or cookies in Node/Bun). Omit in browsers. Those that say
-   * where a call goes (`x-comfy-backend`, `x-comfy-tags`, `x-comfy-affinity`)
-   * are sent with each call instead, and stand for a call that sets none.
+   * proxy headers or cookies in Node/Bun; omit in browsers), or with every HTTP
+   * request. Those that say where a call goes (`x-comfy-backend`,
+   * `x-comfy-tags`, `x-comfy-affinity`) are sent with each call instead, and
+   * stand for a call that sets none.
    *
    * @since 0.0.3
    */
   readonly headers?: Headers.Input | undefined
   /**
    * RPC serialization layer matching the host's `ComfyHost.Options.serialization`.
-   * Defaults to `RpcSerialization.layerJson`; pass `RpcSerialization.layerSchemaBinary()`
-   * to avoid base64 encoding binary payloads.
+   * Defaults to `RpcSerialization.layerJson` over the WebSocket and
+   * `RpcSerialization.layerNdjson` over HTTP; pass
+   * `RpcSerialization.layerSchemaBinary()` to avoid base64 encoding binary
+   * payloads. Its `fingerprintPayloads` does not work here: this client reads
+   * the errors of both kinds of host, and a `ComfyHost` has fewer.
    *
    * @since 0.0.3
    */
   readonly serialization?: Layer.Layer<RpcSerialization.RpcSerialization> | undefined
-}
-
-/**
- * Options for connecting to a `ComfyHost` served with `protocol: "http"`.
- *
- * @since 0.0.3
- * @category models
- */
-export interface RemoteHttpOptions {
-  /** The host's HTTP RPC endpoint, such as `http://127.0.0.1:8189/rpc`. */
-  readonly url: string
-  /** Optional bearer token sent as `authorization: Bearer <token>`. */
-  readonly token?: Redacted.Redacted | undefined
-  /** Extra HTTP headers sent on every RPC request, or with each call, as `RemoteOptions.headers` says. */
-  readonly headers?: Headers.Input | undefined
-  /**
-   * RPC serialization layer matching the host's `ComfyHost.Options.serialization`.
-   * Defaults to `RpcSerialization.layerNdjson` (streaming-friendly over HTTP).
-   */
-  readonly serialization?: Layer.Layer<RpcSerialization.RpcSerialization> | undefined
-}
-
-type Declared = CallError<RpcGroup.Rpcs<typeof ComfyRpcs>>
-
-type HostError = Declared | Unauthorized | RateLimited | RpcClientError.RpcClientError
-
-const isGuardError = Schema.is(Schema.Union([Unauthorized, RateLimited]))
-const isRpcClientError = Schema.is(RpcClientError.RpcClientError)
-
-// What only a host fails with, as the `ComfyRequestError` every procedure
-// declares. A protocol defect is a bug on one side or the other.
-const fromHost = (error: HostError): Effect.Effect<never, Declared> => {
-  if (isGuardError(error)) {
-    return Effect.fail(mapGuardError(error))
-  }
-  if (isRpcClientError(error)) {
-    return mapRpcClientError(error)
-  }
-  return Effect.fail(error)
 }
 
 /**
@@ -381,25 +352,36 @@ export const withHeaders: {
 export const ifRunning: <A, E, R, Self extends Effect.Effect<A, E, R> | Stream.Stream<A, E, R>>(self: Self) => Self =
   withHeaders({ [IfRunning.header]: "true" })
 
+// A `MultiHost` fails with a pool's errors besides those of a `ComfyHost`. Its
+// clients can read them, so one client does for both kinds of host.
+class PoolErrors extends RpcMiddleware.Service<PoolErrors>()("effect-comfy/ComfyClient/PoolErrors", {
+  error: PoolError
+}) {}
+
+const AnyHostRpcs = /* @__PURE__ */ HostRpcs.middleware(PoolErrors)
+const isPoolError = Schema.is(PoolError)
+
 const makeRemoteLayer = <R>(protocol: Layer.Layer<RpcClient.Protocol, never, R>): Layer.Layer<ComfyClient, never, R> =>
   Layer.effect(
     ComfyClient,
-    Effect.map(whileOpen(RpcClient.make(HostRpcs, { flatten: true })), (client) =>
+    Effect.map(whileOpen(RpcClient.make(AnyHostRpcs, { flatten: true })), (client) =>
       mapFlatClientErrors<
-        RpcGroup.Rpcs<typeof HostRpcs>,
+        RpcGroup.Rpcs<typeof AnyHostRpcs>,
         RpcClientError.RpcClientError,
         RpcGroup.Rpcs<typeof ComfyRpcs>
-      >(client, (error) => fromHost(error))
+      >(client, (error) =>
+        isHostError(error) ? fromHostError(error) : Effect.fail(isPoolError(error) ? toComfyRequestError(error) : error)
+      )
     )
   ).pipe(Layer.provide(protocol))
 
 /**
- * Calls a `ComfyHost` over its WebSocket. A call made while the host cannot be
- * reached fails with `ComfyUnreachable` at once, and the client keeps
- * reconnecting for the calls after it. The calls in progress fail with it once
- * the host has said nothing for 30 seconds. That is also how long one answer may
- * take to arrive over a slow network: for a large file, use `GetImageStream`,
- * which has that time for each chunk. Provide `RpcClient.ConnectionHooks` to
+ * Calls a host (`ComfyHost` or `MultiHost`) over its WebSocket. A call made
+ * while the host cannot be reached fails with `ComfyUnreachable` at once, and
+ * the client keeps reconnecting for the calls after it. The calls in progress
+ * fail with it once the host has said nothing for 30 seconds. That is also how
+ * long one answer may take to arrive over a slow network: for a large file, use
+ * `GetImageStream`, which has that time for each chunk. Provide `RpcClient.ConnectionHooks` to
  * run effects as that socket connects and disconnects; the host's own
  * connection to ComfyUI is the host's to observe (`ComfyConnection.state`).
  *
@@ -414,11 +396,8 @@ const makeRemoteLayer = <R>(protocol: Layer.Layer<RpcClient.Protocol, never, R>)
  * A browser page whose origin the host refuses cannot read that answer, and
  * sees `ComfyUnreachable`, as every caller does without an `HttpClient`.
  *
- * For a `MultiHost`, use `ClusterClient.layerComfyClient` (or
- * `ClusterClient.layerRemote`, for the pool's typed errors) from
- * `effect-comfy/host`: this client decodes only a `ComfyHost`'s errors, so
- * the pool's (`UnknownBackend`, `BackendRequired`, `NoAvailableBackend`)
- * reach it as defects.
+ * To act on what a `MultiHost`'s pool fails with (`NoAvailableBackend`,
+ * `UnknownBackend`), use `ComfyPool.layerRemote` from `effect-comfy/pool`.
  *
  * @since 0.0.0
  * @category layers
@@ -427,21 +406,17 @@ export const layerRemote = (options: RemoteOptions): Layer.Layer<ComfyClient, ne
   makeRemoteLayer(socketProtocolLayer(options))
 
 /**
- * Calls a `ComfyHost` served with `protocol: "http"` over an `HttpClient`
- * (NDJSON streaming by default). Suits browsers, proxies, and serverless
- * runtimes where WebSockets are unavailable or cookie/Bearer `fetch` is
- * preferred. A call the host answers with a bare status fails with
+ * Calls a host (`ComfyHost` or `MultiHost`) served with `protocol: "http"` over
+ * an `HttpClient` (NDJSON streaming by default). Suits browsers, proxies, and
+ * serverless runtimes where WebSockets are unavailable or cookie/Bearer `fetch`
+ * is preferred. A call the host answers with a bare status fails with
  * `ErrorStatus` and that status: 401 for a token refused before a large body
  * was read, 403 for a browser `Origin` the host does not allow (or a proxy in
  * front of it refusing the request), 413 for a body past the host's
  * `maxBodySize`.
  *
- * For a `MultiHost`, use `ClusterClient.layerComfyClientHttp` (or
- * `ClusterClient.layerRemoteHttp`) from `effect-comfy/host`, as with
- * `layerRemote`.
- *
  * @since 0.0.3
  * @category layers
  */
-export const layerRemoteHttp = (options: RemoteHttpOptions): Layer.Layer<ComfyClient, never, HttpClient.HttpClient> =>
+export const layerRemoteHttp = (options: RemoteOptions): Layer.Layer<ComfyClient, never, HttpClient.HttpClient> =>
   makeRemoteLayer(httpProtocolLayer(options))

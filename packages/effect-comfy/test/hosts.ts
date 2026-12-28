@@ -5,9 +5,9 @@
 import { Context, Effect, Layer, Redacted, String } from "effect"
 import { Cookies, type Headers, HttpClient, HttpClientRequest, HttpRouter } from "effect/http"
 import type { Socket } from "effect/socket"
-import { ComfyClient, ComfyConnection, ComfyHost, RpcGuards } from "../src/index.ts"
-import { ClusterClient, MultiHost } from "../src/host/index.ts"
-import type { ComfyBackends, PoolSchema } from "../src/pool/index.ts"
+import { ComfyClient, ComfyConnection, ComfyHost } from "../src/index.ts"
+import { ClusterControl, MultiHost } from "../src/host/index.ts"
+import { type ComfyBackends, ComfyPool, type PoolSchema } from "../src/pool/index.ts"
 import { FakeComfy } from "../src/testing/index.ts"
 import { nodeHttpServer } from "./FakeComfyNode.ts"
 import type { openPool } from "./pools.ts"
@@ -29,7 +29,7 @@ const clientsOf = (rpc: URL, protocol: Protocol) => {
   const connecting =
     <I, S>(
       service: Context.Key<I, S>,
-      overHttp: (options: ComfyClient.RemoteHttpOptions) => Layer.Layer<I, never, HttpClient.HttpClient>,
+      overHttp: (options: ComfyClient.RemoteOptions) => Layer.Layer<I, never, HttpClient.HttpClient>,
       overWebSocket: (options: ComfyClient.RemoteOptions) => Layer.Layer<I, never, Socket.WebSocketConstructor>
     ) =>
     (sent: Remote = { token: FakeComfy.token }, path = rpc.pathname) => {
@@ -46,22 +46,16 @@ const clientsOf = (rpc: URL, protocol: Protocol) => {
       (remote) => ComfyClient.layerRemoteHttp(remote),
       (remote) => ComfyClient.layerRemote(remote)
     ),
-    /** The same service for hosts of several ComfyUIs, which gives their errors as a ComfyUI's. */
+    /** One for hosts of several ComfyUIs, which keeps the errors of a pool as they are. */
     poolClient: connecting(
-      ComfyClient.ComfyClient,
-      (remote) => ClusterClient.layerComfyClientHttp(remote),
-      (remote) => ClusterClient.layerComfyClient(remote)
-    ),
-    /** One that keeps the errors of a pool and of the host's guards as they are. */
-    typedClient: connecting(
-      ClusterClient.ClusterClient,
-      (remote) => ClusterClient.layerRemoteHttp(remote),
-      (remote) => ClusterClient.layerRemote(remote)
+      ComfyPool.PoolClient,
+      (remote) => ComfyPool.layerRemoteHttp(remote),
+      (remote) => ComfyPool.layerRemote(remote)
     ),
     control: connecting(
-      ClusterClient.ClusterControl,
-      (remote) => ClusterClient.layerControlRemoteHttp(remote),
-      (remote) => ClusterClient.layerControlRemote(remote)
+      ClusterControl.ClusterControl,
+      (remote) => ClusterControl.layerRemoteHttp(remote),
+      (remote) => ClusterControl.layerRemote(remote)
     )
   }
 }
@@ -125,20 +119,17 @@ export const rpcOf = (id: PoolSchema.BackendId) => `/backends/${id}/rpc`
 
 /**
  * A host of the pool that `openPool` opened, with `FakeComfy.token` unless
- * `options` have another, the app's own `pages` beside it, and `limit` as its
- * limit on calls.
+ * `options` have another, and the app's own `pages` beside it.
  */
 export const openPoolHost = (
   { context }: Pick<Effect.Success<ReturnType<typeof openPool>>, "context">,
   options: Partial<MultiHost.Options> = {},
   around: {
-    readonly limit?: RpcGuards.RateLimitOptions
     readonly pages?: Pages<ComfyBackends.ComfyBackends>
   } = {}
 ) =>
   serve(
     Layer.merge(MultiHost.layer({ token: FakeComfy.token, ...options }), around.pages ?? Layer.empty).pipe(
-      Layer.provide(around.limit === undefined ? Layer.empty : RpcGuards.layerRateLimit(around.limit)),
       Layer.provide(Layer.succeedContext(context))
     ),
     options.protocol

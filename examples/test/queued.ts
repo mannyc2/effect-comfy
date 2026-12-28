@@ -1,17 +1,8 @@
-import { Array, Effect, Record, Schema } from "effect"
-import { ApiWorkflow } from "effect-comfy/workflow"
+import { Array, Effect, Record } from "effect"
 import { FakeComfy } from "./fake.ts"
 
-// A workflow with each node read as an `ApiNode`, so a test can look at its inputs.
-const Nodes = Schema.Record(Schema.String, ApiWorkflow.ApiNode)
-
 /** Every workflow the fake ComfyUI queued, oldest first. */
-export const queuedWorkflows = Effect.gen(function* () {
-  const fake = yield* FakeComfy.Fake
-  return yield* Effect.forEach(yield* fake.submittedWorkflows, (workflow) =>
-    Schema.decodeUnknownEffect(Nodes)(workflow)
-  )
-})
+export const queuedWorkflows = Effect.flatMap(FakeComfy.Fake, (fake) => fake.submittedWorkflows)
 
 /** The inputs of node `id` in the last workflow queued. */
 export const lastQueuedInputs = Effect.fnUntraced(function* (id: string) {

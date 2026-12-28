@@ -111,7 +111,7 @@ const pathOf = (numbers: ReadonlyArray<number>): string => {
 export interface Opened {
   readonly editor: EditorWorkflow.EditorWorkflow
   /** With the changes in it. */
-  readonly workflow: ApiWorkflow.Nodes
+  readonly workflow: ApiWorkflow.ApiWorkflow
   readonly specs: Specs
   readonly shown: ReadonlyArray<Shown>
   /** What someone set to something else than the editor's file has. */

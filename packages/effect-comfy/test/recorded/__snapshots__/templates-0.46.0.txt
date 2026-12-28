@@ -26,7 +26,7 @@ api_beeble_switchx_video_edit: seeds BeebleSwitchXVideoEdit.seed
 api_bfl_flux1_expand_image: seeds FluxProExpandNode.seed
 api_bfl_flux2_max_sofa_swap: seeds Flux2ImageNode.seed
 api_bfl_flux3_i2v: seeds Flux3ImageToVideoNode.seed
-api_bfl_flux3_image_bboxes: seeds Flux3ImageNode.seed; not settable CreateBoundingBoxes.editor_state, CreateBoundingBoxes.last_incoming, ImageCompare.compare_view
+api_bfl_flux3_image_bboxes: seeds Flux3ImageNode.seed; not settable CreateBoundingBoxes.last_incoming, ImageCompare.compare_view
 api_bfl_flux3_image_edit: seeds Flux3ImageNode.seed; not settable ImageCompare.compare_view
 api_bfl_flux3_t2i: seeds Flux3ImageNode.seed
 api_bfl_flux3_t2v: seeds Flux3TextToVideoNode.seed
@@ -144,9 +144,9 @@ api_heygen_voice_1_turbo: seeds none
 api_higgsfield_genjutsu_motion_transfer: seeds HiggsfieldMotionTransferNode.model.seed
 api_hunyuan3d_image_to_model: seeds TencentImageToModelNode.seed; not settable SaveGLB.image
 api_hunyuan3d_text_to_model: seeds TencentTextToModelNode.seed; not settable SaveGLB.image
-api_ideogram_p_image_t2i: seeds IdeogramPImage.seed; not settable BuildJsonPromptIdeogram.color_palette, CreateBoundingBoxes.editor_state, CreateBoundingBoxes.last_incoming
-api_ideogram_v4_5_image_edit: seeds IdeogramEditApi.model.seed; not settable BuildJsonPromptIdeogram.color_palette, CreateBoundingBoxes.editor_state, CreateBoundingBoxes.last_incoming, ImageCompare.compare_view
-api_ideogram_v4_5_precise_image_edit: seeds IdeogramPreciseEditApi.model.seed; not settable BuildJsonPromptIdeogram.color_palette, CreateBoundingBoxes.editor_state, CreateBoundingBoxes.last_incoming, ImageCompare.compare_view
+api_ideogram_p_image_t2i: seeds IdeogramPImage.seed; not settable CreateBoundingBoxes.last_incoming
+api_ideogram_v4_5_image_edit: seeds IdeogramEditApi.model.seed; not settable CreateBoundingBoxes.last_incoming, ImageCompare.compare_view
+api_ideogram_v4_5_precise_image_edit: seeds IdeogramPreciseEditApi.model.seed; not settable CreateBoundingBoxes.last_incoming, ImageCompare.compare_view
 api_ideogram_v4_5_t2i: seeds IdeogramTextToImageApi.model.seed
 api_ideogram_v4_t2i: seeds IdeogramV4.seed
 api_ideogram_vector_1_image_to_svg: seeds none
@@ -444,10 +444,10 @@ image_flux2_klein_image_edit_9b_distilled: seeds RandomNoise.noise_seed
 image_flux2_klein_text_to_image: seeds RandomNoise.noise_seed
 image_flux2_text_to_image: seeds RandomNoise.noise_seed
 image_flux2_text_to_image_9b: seeds RandomNoise.noise_seed
-image_flux3_klein_distilled_image_edit: seeds KSampler.seed; not settable CreateBoundingBoxes.editor_state, CreateBoundingBoxes.last_incoming, ImageCompare.compare_view
-image_flux3_klein_distilled_t2i: seeds KSampler.seed; not settable CreateBoundingBoxes.editor_state, CreateBoundingBoxes.last_incoming
-image_flux3_klein_image_edit: seeds KSampler.seed; not settable CreateBoundingBoxes.editor_state, CreateBoundingBoxes.last_incoming, ImageCompare.compare_view
-image_flux3_klein_t2i: seeds KSampler.seed; not settable CreateBoundingBoxes.editor_state, CreateBoundingBoxes.last_incoming
+image_flux3_klein_distilled_image_edit: seeds KSampler.seed; not settable CreateBoundingBoxes.last_incoming, ImageCompare.compare_view
+image_flux3_klein_distilled_t2i: seeds KSampler.seed; not settable CreateBoundingBoxes.last_incoming
+image_flux3_klein_image_edit: seeds KSampler.seed; not settable CreateBoundingBoxes.last_incoming, ImageCompare.compare_view
+image_flux3_klein_t2i: seeds KSampler.seed; not settable CreateBoundingBoxes.last_incoming
 image_hidream_o1: seeds SamplerCustom.noise_seed
 image_hidream_o1_dev: seeds SamplerCustom.noise_seed
 image_ideogram4_t2i: seeds RandomNoise.noise_seed; not settable CustomCombo.choice, CustomCombo.index, CustomCombo.option1, CustomCombo.option2, CustomCombo.option3, CustomCombo.option4
@@ -469,17 +469,17 @@ image_mage_flow_turbo_t2i_int8: seeds KSampler.seed
 image_marigold_v2_albedo_estimation: seeds none; not settable ImageCompare.compare_view
 image_marigold_v2_depth_estimation: seeds none; not settable ImageCompare.compare_view
 image_marigold_v2_surface_normal_estimation: seeds none; not settable ImageCompare.compare_view
-image_ming_image_01_design_image_edit: seeds RandomNoise.noise_seed; not settable BuildJsonPromptIdeogram.color_palette, CreateBoundingBoxes.editor_state, CreateBoundingBoxes.last_incoming
+image_ming_image_01_design_image_edit: seeds RandomNoise.noise_seed; not settable CreateBoundingBoxes.last_incoming
 image_ming_image_01_design_t2i: seeds RandomNoise.noise_seed
 image_minimax_h3_image_edit: seeds KSampler.seed; not settable ImageCompare.compare_view
 image_minimax_h3_image_t2i: seeds KSampler.seed
 image_minimax_h3_t2i: seeds RandomNoise.noise_seed
 image_moss_image_base_t2i: seeds KSampler.seed
-image_moss_image_base_t2i_bboxes: seeds KSampler.seed; not settable CreateBoundingBoxes.editor_state, CreateBoundingBoxes.last_incoming
+image_moss_image_base_t2i_bboxes: seeds KSampler.seed; not settable CreateBoundingBoxes.last_incoming
 image_moss_image_color_depth_control: seeds SamplerCustom.noise_seed; not settable ImageCompare.compare_view, Painter.bg_color
 image_moss_image_edit: seeds KSampler.seed; not settable ImageCompare.compare_view
 image_moss_image_t2i: seeds KSampler.seed
-image_moss_image_t2i_bboxes: seeds KSampler.seed; not settable CreateBoundingBoxes.editor_state, CreateBoundingBoxes.last_incoming
+image_moss_image_t2i_bboxes: seeds KSampler.seed; not settable CreateBoundingBoxes.last_incoming
 image_netayume_lumina_t2i: seeds KSampler.seed
 image_newbieimage_exp0_1-t2i: seeds KSampler.seed
 image_omnigen2_image_edit: seeds RandomNoise.noise_seed

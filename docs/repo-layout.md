@@ -108,14 +108,14 @@ packages/
   effect-comfy/           npm "effect-comfy"; peer dependency: effect, and four optional ones for ./draw
     src/
       index.ts            "effect-comfy": ComfyRpcs, ComfyClient, ComfyHandlers, ...
-      workflow/index.ts   "effect-comfy/workflow": the formats, node specs, templates
+      workflow/index.ts   "effect-comfy/workflow": the formats, node specs, templates, what goes where in a picture
       graph/index.ts      "effect-comfy/graph": Graph, NodeCodegen, ModelCodegen, SavedWorkflowCodegen and GraphCodegen
       session/index.ts    "effect-comfy/session": NodeSession, SessionError and ValueInfo
       local/index.ts      "effect-comfy/local": LocalComfy and LocalError, a ComfyUI that starts on demand
       comfyui/            a link to the add-on in comfyui/, which the build copies into dist/ for ./local
       draw/index.ts       "effect-comfy/draw": WorkflowView, WorkflowImage, WorkflowGeometry, Layout, Look, Theme, Frame, Card, Backdrop and Fonts
       pool/index.ts       "effect-comfy/pool": in-process ComfyBackends, ComfyPool, ComfyRouter, PromptDirectory, PoolRouting, PoolAffinity, PoolLifecycle
-      host/index.ts       "effect-comfy/host": multi-backend MultiHost, ClusterRpcs, ClusterClient, HostObservability
+      host/index.ts       "effect-comfy/host": multi-backend MultiHost, ClusterRpcs, ClusterControl, HostObservability
       records/index.ts    "effect-comfy/records": RunRecord, RunRecorder, RunRecords, RunDiff, RunHistory, RunTimeline and RunWords
       cli/index.ts        "effect-comfy/cli": RpcCli
       mcp/index.ts        "effect-comfy/mcp": RpcMcp and TemplateTools
@@ -237,13 +237,13 @@ anything. The library now has twelve entry points, chosen by what each one needs
 | Entry point             | Modules                                                                                                                                                                                                                                                                                     | Needs                                                                                       |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
 | `effect-comfy`          | `ComfyClient`, `ComfyConnection`, `ComfyError`, `ComfyEvents`, `ComfyHandlers`, `ComfyHost`, `ComfyLifecycle`, `ComfyPreflight`, `ComfyRpcs`, `ComfySchema`, `ComfyTrace`, `ComfyUploads`, `ImageInfo`, `PromptState`, `QueueState`, `RpcGuards`, `RunSse`, `SavedWorkflow`, `UploadStream` | HTTP, sockets, RPC                                                                          |
-| `effect-comfy/workflow` | `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `NodeSuggestions`, `PngMetadata`, `Recipe`, `Template`                                                                                                                                                                                         | `Schema` only                                                                               |
+| `effect-comfy/workflow` | `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `NodeSuggestions`, `PngMetadata`, `PromptElement`, `Recipe`, `Template`, `Workflow`, `WorkflowProblem`                                                                                                                                         | `Schema` only                                                                               |
 | `effect-comfy/graph`    | `Graph`, `GraphCodegen`, `ModelCodegen`, `NodeCodegen`, `SavedWorkflowCodegen`                                                                                                                                                                                                              | `workflow`                                                                                  |
 | `effect-comfy/session`  | `NodeSession`, `SessionError`, `ValueInfo`                                                                                                                                                                                                                                                  | the client, `effect-comfy/graph`, and the `effect-comfy-bridge` add-on in ComfyUI           |
 | `effect-comfy/local`    | `LocalComfy`, `LocalError`                                                                                                                                                                                                                                                                  | the client; `ChildProcessSpawner`, `FileSystem` and `Path`; Docker or a folder with ComfyUI |
 | `effect-comfy/draw`     | `Backdrop`, `Card`, `Fonts`, `Frame`, `Layout`, `Look`, `Theme`, `WorkflowGeometry`, `WorkflowImage`, `WorkflowView`                                                                                                                                                                        | `workflow`; effect-diagram and resvg, optional peers                                        |
 | `effect-comfy/pool`     | `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PoolAffinity`, `PoolError`, `PoolHooks`, `PoolLifecycle`, `PoolRouting`, `PoolSchema`, `PromptDirectory`                                                                                                                                      | the client, `workflow`                                                                      |
-| `effect-comfy/host`     | `ClusterClient`, `ClusterRpcs`, `HostGuards`, `HostObservability`, `HostSchema`, `MultiHost`                                                                                                                                                                                                | the client, `pool`, `workflow`                                                              |
+| `effect-comfy/host`     | `ClusterControl`, `ClusterRpcs`, `HostObservability`, `HostSchema`, `MultiHost`                                                                                                                                                                                                             | the client, `pool`, `workflow`                                                              |
 | `effect-comfy/records`  | `RunRecord`, `RunRecorder`, `RunRecords`, `RunDiff`, `RunHistory`, `RunTimeline`, `RunWords`                                                                                                                                                                                                | the client, `workflow`; a `FileSystem`                                                      |
 | `effect-comfy/cli`      | `RpcCli`                                                                                                                                                                                                                                                                                    | `effect/cli`, any `RpcGroup`                                                                |
 | `effect-comfy/mcp`      | `RpcMcp`, `TemplateTools`                                                                                                                                                                                                                                                                   | `effect/ai`; the client for `TemplateTools`                                                 |
@@ -253,8 +253,10 @@ anything. The library now has twelve entry points, chosen by what each one needs
 - **Dependencies go one way.** `workflow` imports nothing above it but the root's pure helpers
   (`internal/nullAsMissing.ts`; `internal/closest.ts` and `internal/apiGraph.ts`, which
   `Template` shares with `Graph.validate` and `ComfyPreflight`, and `apiGraph.ts` with
-  `GraphCodegen` as well; `internal/numbers.ts`, the
-  numbers `NodeSpec.valueSchema` and `Graph.toSchema` both check; `internal/itemsOf.ts` and
+  `GraphCodegen` as well; `internal/validation.ts`, whose `linkProblems` `Template` and
+  `EditorWorkflow.fromApi` use; `internal/numbers.ts`, the
+  numbers `NodeSpec.valueSchema` and `Graph.toSchema` both check, and `internal/linkValues.ts`, the
+  lists both take in a link's place; `internal/itemsOf.ts` and
   `internal/png.ts`, how `draw` reads a damaged list and a PNG too; `internal/modelFiles.ts`, how
   `Recipe` and `records` know the file of a model), `graph` and the client only
   `workflow` and those helpers (`internal/validation.ts` is the check `Graph.validate` and
@@ -337,8 +339,8 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `**/draw/**` groups in `.oxlintrc.json`; the example's row in `examples/README.md`; the sections on
   drawing in the three READMEs; and what names `effect-comfy/draw` in `docs/effect-audit.md` and
   `GalleryDrawing` and `Sheets` in `docs/fixtures.md`.
-  What it added to `effect-comfy/workflow` stays, `Recipe` included, as do `internal/itemsOf.ts` and `internal/png.ts`:
-  the converter and `PngMetadata` use them.
+  What it added to `effect-comfy/workflow` stays, `Recipe` included, as do `internal/itemsOf.ts`, `internal/png.ts`
+  and `internal/exif.ts`: the converter, `PngMetadata` and `ImageInfo` use them.
 - **Single nodes (`effect-comfy/session`: `NodeSession`, `SessionError`, `ValueInfo`; the `effect-comfy-bridge` add-on).**
   Delete `packages/effect-comfy/src/session/`, `packages/effect-comfy/test/session/`, `docs/single-nodes.md`,
   and `comfyui/`, of which `effect-comfy/local` needs `bridge/idle.py`, `bridge/install.py`, the greeting in
@@ -418,12 +420,21 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `recorded/NodeSuggestions.test.ts`. Then drop the export line in `src/workflow/index.ts`;
   `SuggestNodes` from `ComfyRpcs.ts`, `internal/operations.ts`, `internal/callDetails.ts`, and the
   `commands` and `tools` of `apps/cli/src/Cli.ts`; `NodeSlotNotFound` from `ComfyError.ts`;
-  `findSuggestions` and `nearestSlot` in `src/pool/internal/scatter.ts` with their handler in
-  `dispatch.ts`; the tests that call it in `pool/Finding.test.ts`, `pool/Spans.test.ts`
-  and `apps/cli/test/commands.test.ts`; the `node-links:update` script; and what
+  `slotMisses` in `src/pool/internal/scatter.ts` with the handler that uses it in `dispatch.ts`; the
+  tests that call it in `pool/Finding.test.ts`, `pool/Spans.test.ts` and
+  `apps/cli/test/commands.test.ts`; the `node-links:update` script; `linkCounts` in
+  `scripts/check-dist.ts`; and what
   names it in the READMEs, `docs/workflows.md`, `docs/architecture.md`, `docs/fixtures.md` and
   `docs/effect-audit.md`. `internal/linkTypes.ts` stays for `internal/validation.ts`, `widgetTypes` in
   `internal/editorInputs.ts` for `EditorWorkflow` and `NodeCodegen`, and what `NodeSpec` reads of a class is its own.
+- **What goes where in a picture (`PromptElement`).** Delete
+  `packages/effect-comfy/src/workflow/PromptElement.ts` and `test/workflow/PromptElement.test.ts`, the
+  export line in `src/workflow/index.ts`, and the guide `say-what-goes-where` of the docs site
+  (`apps/docs/guides/`, `samples/programs/guides/`, `src/guides/ids.ts` and `src/guides/ideas/`), with
+  `samples/files/boxes.json` and the classes that only this guide uses in `scripts/comfy.ts` and
+  `scripts/nodes.ts`. Then drop its uses in `test/graph/LinkValues.test.ts`, and what names it in the package
+  README, `docs/workflows.md`, `docs/architecture.md`, `docs/effect-audit.md`, `Graph.link`'s doc and a comment in
+  `internal/linkValues.ts`. That file stays, with the lists in place of links: they are `Graph`'s.
 - **Recorded fixtures (`bun run fixtures:update`).** Delete `scripts/comfyui/`, `scripts/fixtures/`,
   `packages/effect-comfy/test/recorded/`, `packages/effect-comfy/test/fixtures/comfyui/` and
   `docs/fixtures.md`, and `scripts/node-links/`, which counts the recorded templates, with its script.
@@ -438,15 +449,16 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   it removes `apps/cli/` too (its commands, `run` and `printError` all use it). Delete
   `packages/effect-comfy/src/cli/`, its test, `examples/src/09-your-own-cli.ts` and its test, and
   the `./cli` entry in `exports`.
-- **Multi-backend hosting (`effect-comfy/host`: `ClusterClient`, `ClusterRpcs`, `HostGuards`, `HostObservability`, `HostSchema`, `MultiHost`).**
+- **Multi-backend hosting (`effect-comfy/host`: `ClusterControl`, `ClusterRpcs`, `HostObservability`, `HostSchema`, `MultiHost`).**
   Delete `packages/effect-comfy/src/host/` and `packages/effect-comfy/test/host/`,
   `examples/src/11-multi-backend-host.ts` and its test, plus `apps/cli/src/commands/backends.ts`,
   `apps/cli/src/internal/hostConfig.ts`, `apps/cli/test/serveBackends.test.ts` and
   `apps/cli/test/ServePromptDirectory.test.ts`, with what `whichServer.test.ts` asks of `comfy backends`,
-  then drop the `./host` entry from `packages/effect-comfy/package.json`, the `host/**` restriction
+  then drop the `./host` entry from `packages/effect-comfy/package.json`, the host's bundle and `hostParts`
+  from `scripts/check-dist.ts`, the `host/**` restriction
   and override from `.oxlintrc.json`, the example's row in `examples/README.md`, what
   `test/hosts.ts`, `test/pools.ts` and the tests beside them ask of a host of several (the type
-  check names each), and the multi-backend host wiring in `apps/cli/src/Cli.ts`, `apps/cli/src/internal/client.ts` and
+  check names each), and the multi-backend host wiring in `apps/cli/src/Cli.ts` and
   `apps/cli/src/commands/serve.ts`.
   In-process pooling (`effect-comfy/pool`) and single-backend `ComfyHost` stay untouched.
 - **In-process multi-backend pooling (`effect-comfy/pool`: `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PoolAffinity`, `PoolError`, `PoolHooks`, `PoolLifecycle`, `PoolRouting`, `PoolSchema`, `PromptDirectory`).**
@@ -457,8 +469,9 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `packages/effect-comfy/package.json`, the `pool/**` restriction and override from
   `.oxlintrc.json`, the `PoolSchema` line in `scripts/lint/plugin.test.ts`, and the routing-flag /
   backend config parsing in `apps/cli/src/Cli.ts`, `apps/cli/src/commands/serve.ts`, and
-  `apps/cli/src/internal/config.ts`. Root `effect-comfy` imports neither `pool` nor `host`; only
-  its docs mention them (the barrel's overview, notes in `ComfyClient`, `ComfyError`, `ComfyRpcs`,
+  `apps/cli/src/internal/config.ts`. Root `effect-comfy` imports neither `pool` nor `host`, but its remote
+  client reads a pool's errors: drop `PoolErrors` from `ComfyClient` and delete `internal/poolError.ts` and
+  `internal/backendId.ts`. Its docs mention both (the barrel's overview, notes in `ComfyClient`, `ComfyError`, `ComfyRpcs`,
   `ComfySchema`, `ComfyUploads` and `RpcGuards`, and comments in `internal/host.ts`, `internal/operations.ts` and
   `internal/remoteClient.ts`), and those lines go too, with the pool test in
   `test/ComfyPreflight.test.ts`, `ComfyPreflight`'s note on checking through a pool, and the
@@ -477,8 +490,9 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
 - **Live preflight (`ComfyPreflight`).** Delete `packages/effect-comfy/src/ComfyPreflight.ts` and
   `packages/effect-comfy/test/ComfyPreflight.test.ts`, drop its line in `src/index.ts` and the
   mentions in `Graph`'s module doc and `Graph.validate`'s. `src/internal/validation.ts` stays for
-  `Graph.validate` and `DryRun`; only its live cases (`liveCases`, `Problem`) and the live texts
-  of `describe` go with it (`DryRun` checks prompts with `fromSpec`, which keeps `looksLikeFile`).
+  `Graph.validate`, `Template`, `EditorWorkflow`, `GraphCodegen` and `DryRun` (which checks prompts
+  with `fromSpec`, so `looksLikeFile` stays too);
+  only `MissingModel` and `MissingInputFile` go from `src/workflow/WorkflowProblem.ts`.
   `src/internal/replaceNodes.ts` stays for `FakeComfy`.
 - **Dry runs and cassettes (`DryRun`, `Cassette`).** Delete
   `packages/effect-comfy/src/testing/DryRun.ts`, `Cassette.ts`, `internal/dryRunPrompt.ts` and
@@ -511,12 +525,12 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   flag, `sourceOf`, `destination`, `asPrinted` and `recorded`, with `comfyRecord` in `internal/config.ts`; and
   the sections on records in the READMEs. `RunTemplate`'s `withWorkflow` and the `outputs` and `found` of a
   `Queued` event can stay: they are the client's own.
-  `src/internal/steps.ts` stays for `ComfyTrace`.
+  `src/internal/runTracker.ts` stays for `PromptState` and `ComfyTrace`.
 - **Run tracing (`ComfyTrace`).** Delete `packages/effect-comfy/src/ComfyTrace.ts` and
   `packages/effect-comfy/test/ComfyTrace.test.ts`, drop its line in `src/index.ts` and its mention
-  in `ComfyHandlers`' module doc, the README and `docs/effect-audit.md`. `src/internal/workflowNode.ts`
-  and `src/internal/runningNodes.ts` stay for `PromptState`, `src/internal/steps.ts` for the run records, and the handlers' own span attributes
-  stay, since `RpcServer` makes those spans.
+  in `ComfyHandlers`' module doc, the README and `docs/effect-audit.md`. `src/internal/runTracker.ts`
+  stays for `PromptState` and the run records, and the handlers' own span attributes stay, since
+  `RpcServer` makes those spans.
 - **The Effect UI spike (`packages/console-data`, `apps/console`, `apps/tui`, `apps/native`).**
   All four are private and nothing in `packages/effect-comfy` or `apps/cli` imports them. Delete
   those four folders, remove their project references from `tsconfig.json` and

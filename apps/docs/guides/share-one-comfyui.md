@@ -76,7 +76,7 @@ The queue and the history are ComfyUI's, and the host keeps neither. So a restar
 
 ::Program{file="limited"}
 
-`RpcGuards.layerRateLimit` says how much one may ask for. Here that is two runs, and after them one more every 30 seconds. `procedures` has the calls that count. Leave it out and all of them do, down to the one that gets a picture.
+`rateLimit` says how much one may ask for. Here that is two runs, and after them one more every 30 seconds. `procedures` has the calls that count. Leave it out and all of them do, down to the one that gets a picture.
 
 `key` says who is counted together. Without it, everyone shares one limit. Here it is the name in the header `x-user`, which `app.ts` sets for each of its users with `ComfyClient.withHeaders`. A program for one person gives it to `layerRemote` once, as `headers`.
 

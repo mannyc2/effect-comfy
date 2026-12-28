@@ -5,9 +5,10 @@
  */
 import { Array, Bytes, Option, Record, String } from "effect"
 import { Mime } from "effect/http"
+import * as Png from "./png.ts"
 
 const signatures: ReadonlyArray<readonly [mimeType: string, bytes: Uint8Array, offset?: number]> = [
-  ["image/png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])],
+  ["image/png", Png.signature],
   ["image/jpeg", new Uint8Array([0xff, 0xd8, 0xff])],
   // GIF87a and GIF89a
   ["image/gif", new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x37, 0x61])],

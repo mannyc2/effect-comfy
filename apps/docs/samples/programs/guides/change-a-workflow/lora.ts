@@ -10,7 +10,7 @@ import { Comfy } from "./comfy.ts"
 import * as Nodes from "./nodes.ts"
 
 const readWorkflow = Schema.decodeEffect(
-  Schema.fromJsonString(ApiWorkflow.Nodes)
+  Schema.fromJsonString(ApiWorkflow.ApiWorkflow)
 )
 
 const program = Effect.gen(function* () {

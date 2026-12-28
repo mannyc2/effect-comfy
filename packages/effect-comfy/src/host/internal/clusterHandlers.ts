@@ -2,20 +2,20 @@
  * Handlers for `ClusterRpcs` (read-only cluster telemetry) and
  * `ClusterAdminRpcs` (drain, undrain, reset circuit) mounted on `MultiHost`.
  */
-import { Array, Effect, HashMap, Match, Option, Order, Record, Schema, type Stream, String } from "effect"
+import { Array, Effect, Match, Option, Record, Schema, type Stream } from "effect"
 import type { CircuitBreaker } from "effect/persistence"
 import type { Rpc } from "effect/rpc"
-import { ComfyRequestError, PromptNotFound } from "../../ComfyError.ts"
-import type { PromptId, Queue } from "../../ComfySchema.ts"
+import { type ComfyRequestError, PromptNotFound } from "../../ComfyError.ts"
+import type { HistoryEntry, PromptId, Queue } from "../../ComfySchema.ts"
 import * as ComfyHttp from "../../internal/http.ts"
 import { mutates } from "../../internal/operations.ts"
-import type { ComfyBackends } from "../../pool/ComfyBackends.ts"
-import { executeWithCircuit, isCircuitBreakerError } from "../../pool/internal/circuit.ts"
+import type { BackendHandle, ComfyBackends } from "../../pool/ComfyBackends.ts"
+import { isCircuitBreakerError } from "../../pool/internal/circuit.ts"
 import { makeIndexer } from "../../pool/internal/dispatchIndex.ts"
-import { mergeHistoryFair } from "../../pool/internal/dispatchMerge.ts"
+import { mergeHistoryFair, queuesById } from "../../pool/internal/dispatchMerge.ts"
 import { mergeEventStreams, mergeQueueStatusStreams } from "../../pool/internal/dispatchStreams.ts"
 import { makePromptLookup } from "../../pool/internal/promptLookup.ts"
-import { fanOutRead, SCATTER_CONCURRENCY, withBackend, withGuardedBackend } from "../../pool/internal/scatter.ts"
+import { type Found, makeScatter, SCATTER_CONCURRENCY } from "../../pool/internal/scatter.ts"
 import { NoAvailableBackend, type UnknownBackend } from "../../pool/PoolError.ts"
 import type { BackendId } from "../../pool/PoolSchema.ts"
 import type { PromptDirectory } from "../../pool/PromptDirectory.ts"
@@ -27,9 +27,7 @@ import {
   ClusterQueueEntry,
   type PromptLocation
 } from "../HostSchema.ts"
-import { internalsOf } from "../../pool/internal/backendInternals.ts"
 
-const isComfyRequestError = Schema.is(ComfyRequestError)
 const isNoAvailableBackend = Schema.is(NoAvailableBackend)
 const sameClusterQueue = Schema.toEquivalence(Schema.Array(ClusterQueueEntry))
 
@@ -56,27 +54,15 @@ const orUnreachable = <A, E, R>(asked: Effect.Effect<A, E | NoAvailableBackend, 
     () => Effect.fail(ComfyHttp.unreachable())
   )
 
-const byBackendIdEntry: Order.Order<readonly [BackendId, Queue]> = Order.mapInput(String.Order, ([id]) => id)
+const queueStates = ["running", "pending"] as const
 
-const queueToClusterEntries = (backendId: BackendId, queue: Queue): ReadonlyArray<ClusterQueueEntry> => [
-  ...Array.map(queue.running, (entry): ClusterQueueEntry => ({
-    backendId,
-    state: "running",
-    promptId: entry.promptId,
-    queueNumber: entry.queueNumber
-  })),
-  ...Array.map(queue.pending, (entry): ClusterQueueEntry => ({
-    backendId,
-    state: "pending",
-    promptId: entry.promptId,
-    queueNumber: entry.queueNumber
-  }))
-]
-
-const flattenClusterQueues = (map: HashMap.HashMap<BackendId, Queue>): ReadonlyArray<ClusterQueueEntry> =>
-  Array.flatMap(Array.sort(Array.fromIterable(HashMap.entries(map)), byBackendIdEntry), ([id, queue]) =>
-    queueToClusterEntries(id, queue)
+const queueEntries = (backendId: BackendId, queue: Queue): ReadonlyArray<ClusterQueueEntry> =>
+  Array.flatMap(queueStates, (state) =>
+    Array.map(queue[state], ({ promptId, queueNumber }) => ({ backendId, state, promptId, queueNumber }))
   )
+
+const historyEntries = ({ backendId, value }: Found<ReadonlyArray<HistoryEntry>>): ReadonlyArray<ClusterHistoryEntry> =>
+  Array.map(value, (entry) => ({ backendId, entry }))
 
 /**
  * Builds the 11 `HostAllClusterRpcs` handlers (8 read-only observability RPCs
@@ -90,7 +76,14 @@ export const makeClusterHandlers = (
   const changesBackends = mutates(backends.reactivity, [ClusterRpcs.ReactivityKeys.backends])
 
   const { readHistory, readQueue } = makeIndexer(backends, directory)
-  const prompts = makePromptLookup(backends, directory, breaker)
+  const scatter = makeScatter(backends, directory, breaker)
+  const prompts = makePromptLookup(backends, directory, scatter)
+
+  // What each backend answers; nothing in a pool without backends.
+  const askAll = <A>(ask: (handle: BackendHandle) => Effect.Effect<A, ComfyRequestError>) =>
+    Effect.flatMap(backends.ids, (ids): Effect.Effect<ReadonlyArray<Found<A>>, ComfyRequestError> =>
+      Array.isReadonlyArrayEmpty(ids) ? Effect.succeed([]) : orUnreachable(scatter.fanOutRead(ask))
+    )
 
   return {
     ListBackends: () => backends.snapshots,
@@ -98,53 +91,41 @@ export const makeClusterHandlers = (
     WatchBackends: () => backends.changes,
 
     GetClusterQueue: (): Effect.Effect<ReadonlyArray<ClusterQueueEntry>, ComfyRequestError> =>
-      Effect.gen(function* () {
-        const ids = yield* backends.ids
-        if (!Array.isReadonlyArrayNonEmpty(ids)) {
-          return []
-        }
-        const answered = yield* orUnreachable(fanOutRead(backends, (handle) => readQueue(handle), breaker))
-        return Array.flatMap(answered, ({ id, value: queue }) => queueToClusterEntries(id, queue))
-      }),
+      Effect.map(
+        askAll((handle) => readQueue(handle)),
+        (all) => Array.flatMap(all, ({ backendId, value }) => queueEntries(backendId, value))
+      ),
 
     ClusterQueueStatus: (): Stream.Stream<ReadonlyArray<ClusterQueueEntry>, ComfyRequestError> =>
       mergeQueueStatusStreams(
         backends,
-        (queues) => flattenClusterQueues(queues),
+        (queues) => Array.flatMap(queuesById(queues), ([id, queue]) => queueEntries(id, queue)),
         (a, b) => sameClusterQueue(a, b)
       ),
 
-    GetClusterHistory: (
-      payload: Rpc.Payload<typeof ClusterRpcs.GetClusterHistory>
-    ): Effect.Effect<ReadonlyArray<ClusterHistoryEntry>, ComfyRequestError | UnknownBackend> =>
+    GetClusterHistory: ({
+      backendId,
+      maxItems,
+      promptId
+    }: Rpc.Payload<typeof ClusterRpcs.GetClusterHistory>): Effect.Effect<
+      ReadonlyArray<ClusterHistoryEntry>,
+      ComfyRequestError | UnknownBackend
+    > =>
       Effect.gen(function* () {
-        const { backendId: id, maxItems, promptId } = payload
-        if (id !== undefined) {
-          const entries = yield* orUnreachable(
-            withGuardedBackend(backends, breaker, id, (handle) => readHistory(handle, { promptId, maxItems }))
+        if (backendId !== undefined) {
+          const value = yield* orUnreachable(
+            scatter.withGuardedBackend(backendId, (handle) => readHistory(handle, { promptId, maxItems }))
           )
-          return Array.map(entries, (entry): ClusterHistoryEntry => ({ backendId: id, entry }))
+          return historyEntries({ backendId, value })
         }
-
         if (promptId !== undefined) {
-          return Option.match(yield* orUnreachable(prompts.historyOf(promptId)), {
-            onNone: () => Array.empty<ClusterHistoryEntry>(),
-            onSome: ({ backendId, value }) =>
-              Array.map(value.history, (entry): ClusterHistoryEntry => ({ backendId, entry }))
-          })
+          const found = yield* orUnreachable(prompts.historyOf(promptId))
+          return Option.isSome(found)
+            ? historyEntries({ backendId: found.value.backendId, value: found.value.value.history })
+            : []
         }
-
-        const ids = yield* backends.ids
-        if (!Array.isReadonlyArrayNonEmpty(ids)) {
-          return []
-        }
-        const answered = yield* orUnreachable(
-          fanOutRead(backends, (handle) => readHistory(handle, { maxItems }), breaker)
-        )
         return mergeHistoryFair(
-          Array.map(answered, ({ id: backendId, value: entries }) =>
-            Array.map(entries, (entry): ClusterHistoryEntry => ({ backendId, entry }))
-          ),
+          Array.map(yield* askAll((handle) => readHistory(handle, { maxItems })), (found) => historyEntries(found)),
           ({ entry }) => entry.promptId,
           maxItems
         )
@@ -168,26 +149,22 @@ export const makeClusterHandlers = (
         const entries = yield* Effect.forEach(
           ids,
           (id) =>
-            Effect.flatMap(internalsOf(backends).circuitKeyFor(id), (key) =>
-              executeWithCircuit(
-                breaker,
-                key,
-                withBackend(backends, id, (handle) => handle.procedures.GetSystemStats(undefined))
-              )
-            ).pipe(
-              Effect.map((stats): readonly [BackendId, BackendStatsResult] => [
-                id,
-                BackendStatsResult.cases.Ok.make({ stats })
-              ]),
-              Effect.catch((error) => {
-                const message = isCircuitBreakerError(error)
-                  ? circuitStatsReason(error)
-                  : isComfyRequestError(error)
-                    ? wireSafeStatsReason(error)
-                    : "Backend removed"
-                return Effect.succeed([id, BackendStatsResult.cases.Unavailable.make({ message })] as const)
-              })
-            ),
+            scatter
+              .askBackend(id, (handle) => handle.procedures.GetSystemStats(undefined))
+              .pipe(
+                Effect.match({
+                  onSuccess: (answer) =>
+                    Option.match(answer, {
+                      onNone: () => BackendStatsResult.cases.Unavailable.make({ message: "Backend removed" }),
+                      onSome: ({ value: stats }) => BackendStatsResult.cases.Ok.make({ stats })
+                    }),
+                  onFailure: (error) =>
+                    BackendStatsResult.cases.Unavailable.make({
+                      message: isCircuitBreakerError(error) ? circuitStatsReason(error) : wireSafeStatsReason(error)
+                    })
+                }),
+                Effect.map((result) => [id, result] as const)
+              ),
           { concurrency: SCATTER_CONCURRENCY }
         )
         return Record.fromEntries(entries)

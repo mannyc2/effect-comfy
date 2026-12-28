@@ -193,7 +193,17 @@ const make = Effect.fnUntraced(function* (id: string, text: Text) {
       const beside = Option.flatten(Array.get(shown, index + 1))
       const source = Option.match(beside, {
         onNone: () => "",
-        onSome: (each) => (Exhibit.guards.Program(each) ? each.program.code.source : "")
+        onSome: (each) =>
+          Exhibit.match(each, {
+            Program: ({ program }) => program.code.source,
+            Samples: ({ samples }) =>
+              Array.join(
+                Array.map(samples, (sample) => sample.source),
+                "\n"
+              ),
+            Terminal: () => "",
+            Result: () => ""
+          })
       })
       const linked = Names.withLinks(
         Array.filter(part.blocks, (block) => !isExhibit(block)),

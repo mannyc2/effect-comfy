@@ -29,7 +29,8 @@ const named = (slots: ReadonlyArray<NodeSpec.InputSlot>, input: string) =>
 /**
  * What to link to the input and the output that `asked` names. Without either
  * name it answers for every output, and for every input that is a socket: one
- * with a widget has a value already.
+ * with a widget has a value already. When `counts` can't be loaded, the types
+ * still say what fits, in a worse order.
  */
 export const suggestNodes = Effect.fnUntraced(function* (
   info: NodeSpec.ObjectInfo,
@@ -39,7 +40,8 @@ export const suggestNodes = Effect.fnUntraced(function* (
     readonly output?: string | undefined
     readonly localOnly?: boolean | undefined
     readonly limit?: number | undefined
-  }
+  },
+  counts: typeof NodeSuggestions.defaultLinks = NodeSuggestions.defaultLinks
 ) {
   const { input, nodeClass, output } = asked
   const specs = NodeSpec.fromObjectInfo(info)
@@ -101,6 +103,9 @@ export const suggestNodes = Effect.fnUntraced(function* (
             choices: Array.map(outputs, ({ name }) => name)
           })
       )
+  const links = yield* Effect.catchTag(counts, "LinksNotLoaded", (error) =>
+    Effect.as(Effect.logWarning("SuggestNodes ranks by the types of the nodes alone", error), {})
+  )
   const offered = <A extends { readonly apiNode?: boolean | undefined }>(fits: ReadonlyArray<A>) =>
     Array.take(
       asked.localOnly === true ? Array.filter(fits, ({ apiNode }) => apiNode !== true) : fits,
@@ -111,13 +116,13 @@ export const suggestNodes = Effect.fnUntraced(function* (
       name: slot.name,
       type: NodeSpec.socketType(slot),
       required: slot.required,
-      from: offered(NodeSuggestions.forInput(specs, node, slot))
+      from: offered(NodeSuggestions.forInput(specs, node, slot, links))
     })),
     outputs: Array.map(outputsAsked, (slot) => ({
       name: slot.name,
       slot: slot.index,
       type: typeOf(slot),
-      to: offered(NodeSuggestions.forOutput(specs, node, slot.index))
+      to: offered(NodeSuggestions.forOutput(specs, node, slot.index, links))
     }))
   } satisfies NodeSuggestions.Suggestions
 })

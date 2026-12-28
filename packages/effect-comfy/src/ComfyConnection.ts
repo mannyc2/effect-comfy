@@ -132,8 +132,12 @@ export interface Options {
    * caller can find its prompt again (by the caller's prompt id, or the one
    * `Queued` reported) leaves the prompt on the server, for a `Run` with that
    * id to follow to its end. A check that fails for good, such as with
-   * `InvalidAnswer`, fails the stream at once. Defaults to 30 seconds; it must
-   * be a finite duration longer than zero.
+   * `InvalidAnswer`, fails the stream at once.
+   *
+   * In a pool, it is also how long a call that asks several ComfyUIs, such as
+   * `GetQueue`, waits for the answer of this one before it goes by the others.
+   *
+   * Defaults to 30 seconds; it must be a finite duration longer than zero.
    */
   readonly unreachableAfter?: Duration.Input | undefined
   /**

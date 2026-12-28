@@ -7,6 +7,7 @@ import { assert, describe, expectTypeOf, it } from "@effect/vitest"
 import { Array, Effect, Record, Schema } from "effect"
 import { Graph } from "../../src/graph/index.ts"
 import type { ApiNode } from "../../src/workflow/ApiWorkflow.ts"
+import { WorkflowProblem } from "../../src/workflow/index.ts"
 import { classOf, type Inputs } from "../classes.ts"
 import { asCode, inputsWritten } from "./written.ts"
 
@@ -239,10 +240,10 @@ describe("An input the editor has a widget of its own for", () => {
       classes
     )
     assert.deepStrictEqual(
-      Array.map(problems, (problem) => Graph.describeProblem(problem)),
+      Array.map(problems, (problem) => WorkflowProblem.describe(problem)),
       [
         "Node 5 (TextOverlay)'s color takes COLOR, but is linked to output 0 of node 2 (CurveEditor), which gives CURVE. Link it to an output of a type it takes.",
-        "Node 6 (CurveEditor) requires curve, which it neither links nor gives a value. Link it to another node's output or give it a value."
+        "Node 6 (CurveEditor) requires curve, which it neither links nor gives a value. Link it to another node's output or give it a value. If only the editor fills it, as with a 3D viewer's state, export the workflow from there with File > Export (API)."
       ]
     )
   })

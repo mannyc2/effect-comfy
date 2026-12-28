@@ -161,7 +161,7 @@ const outcomeOf = Effect.fnUntraced(function* (plan: Plan, making: Option.Option
 })
 
 /** The files that a workflow reads. ComfyUI refuses one whose files it doesn't have. */
-const filesOf = (workflow: ApiWorkflow.Nodes): ReadonlyArray<FakeComfy.StoredFile> =>
+const filesOf = (workflow: ApiWorkflow.ApiWorkflow): ReadonlyArray<FakeComfy.StoredFile> =>
   Array.flatMap(Record.values(workflow), ({ class_type: classType, inputs }) =>
     String.startsWith(classType, "Load")
       ? Array.map(

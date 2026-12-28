@@ -2,7 +2,8 @@ import { assert, describe, it } from "@effect/vitest"
 import { Array, Effect, Record, Schema } from "effect"
 import { suggestNodes } from "../../src/internal/suggestNodes.ts"
 import { Samples } from "../../src/testing/index.ts"
-import { NodeSpec, type NodeSuggestions } from "../../src/workflow/index.ts"
+import { NodeSpec, NodeSuggestions } from "../../src/workflow/index.ts"
+import { keepingLog } from "../telemetry.ts"
 
 type Asked = Parameters<typeof suggestNodes>[1]
 
@@ -171,6 +172,27 @@ describe("suggestNodes", () => {
       const seen = Array.flatMap(outputs, ({ to }) => Array.map(to, (target) => target.seen))
       assert.isAbove(seen[0] ?? 0, 100)
       assert.strictEqual(seen[2], 0)
+    })
+  )
+
+  it.effect("offers what the types fit where the counts can't be loaded, and says so in the log", () =>
+    Effect.gen(function* () {
+      const { keep, lines } = keepingLog()
+      const info = yield* decodeInfo(Samples.objectInfo)
+      const notLoaded = Effect.fail(new NodeSuggestions.LinksNotLoaded({ cause: "Failed to fetch" }))
+      const { outputs } = yield* keep(suggestNodes(info, { nodeClass: "KSampler", output: "LATENT" }, notLoaded))
+      assert.deepStrictEqual(
+        Array.flatMap(outputs, ({ to }) => Array.map(to, ({ classType, input, seen }) => [classType, input, seen])),
+        [
+          ["KSampler", "latent_image", 0],
+          ["VAEDecode", "samples", 0],
+          ["ExampleDynamic", "anything", 0]
+        ]
+      )
+      assert.lengthOf(lines, 1)
+      assert.include(lines[0], "level=WARN")
+      assert.include(lines[0], "SuggestNodes ranks by the types of the nodes alone")
+      assert.include(lines[0], "The table of how often workflows link two nodes could not be loaded")
     })
   )
 

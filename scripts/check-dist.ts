@@ -21,7 +21,9 @@
  * - Bun bundles a page that only calls a host, which must leave out what the
  *   host runs. A bundler keeps a call at the top level of a module, and all it
  *   needs, unless a `@__PURE__` comment marks it, so one unmarked call can bring
- *   it all into every page.
+ *   it all into every page. What the host runs must leave the table of
+ *   `NodeSuggestions.defaultLinks` in a file of its own, to load when it is
+ *   asked for.
  * - Each package's `bin` runs with `--version`, which prints its version.
  * - TypeScript 7.1 compiles that module too, through each content mapper the
  *   packages hold. This fails when the mapper does not start or answer, and when
@@ -290,12 +292,16 @@ const BuildReport = Schema.fromJsonString(
   Schema.Struct({
     outputs: Schema.Record(
       Schema.String,
-      Schema.Struct({ inputs: Schema.Record(Schema.String, Schema.Struct({ bytesInOutput: Schema.Finite })) })
+      Schema.Struct({
+        inputs: Schema.Record(Schema.String, Schema.Struct({ bytesInOutput: Schema.Finite })),
+        imports: Schema.Array(Schema.Struct({ path: Schema.String, kind: Schema.String }))
+      })
     )
   })
 )
 
-// Bundles a page for the browser, and gives the files that some of it comes from.
+// Bundles a page for the browser, and gives the files that some of it comes
+// from: those it loads `atStart`, and those `onDemand`, by an `import()`.
 const bundledFiles = Effect.fnUntraced(function* (consumer: string, name: string, source: string) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
@@ -306,8 +312,9 @@ const bundledFiles = Effect.fnUntraced(function* (consumer: string, name: string
     `${name}.mjs`,
     "--minify",
     "--target=browser",
+    "--splitting",
     `--metafile=${name}.json`,
-    `--outfile=${name}.bundle.js`
+    `--outdir=${name}.bundle`
   ])
   const report = yield* Effect.mapError(
     Effect.flatMap(fs.readFileString(path.join(consumer, `${name}.json`)), (text) =>
@@ -315,17 +322,24 @@ const bundledFiles = Effect.fnUntraced(function* (consumer: string, name: string
     ),
     (error) => new CheckError({ step, message: error.message })
   )
-  return Array.flatMap(Record.values(report.outputs), ({ inputs }) =>
-    Record.keys(Record.filter(inputs, ({ bytesInOutput }) => bytesInOutput > 0))
+  const asked = Array.flatMap(Record.values(report.outputs), ({ imports }) =>
+    Array.filter(imports, ({ kind }) => kind === "dynamic-import")
   )
+  const [onDemand, atStart] = Array.partition(Record.toEntries(report.outputs), ([output, { inputs }]) => {
+    const files = Record.keys(Record.filter(inputs, ({ bytesInOutput }) => bytesInOutput > 0))
+    return Array.some(asked, (each) => each.path === output) ? Result.succeed(files) : Result.fail(files)
+  })
+  return { atStart: Array.flatten(atStart), onDemand: Array.flatten(onDemand) }
 })
 
-// What a host runs and the pages that call it have no use for: the handlers,
-// the host's own routes, and the counts `SuggestNodes` ranks by.
-const hostFiles = ["dist/ComfyHandlers.js", "dist/internal/host.js", "dist/workflow/internal/nodeLinks.js"]
+// What a host runs and the pages that call it have no use for: the handlers and
+// the host's own routes, all of a pool and its host, and the counts
+// `SuggestNodes` ranks by.
+const hostParts = ["dist/ComfyHandlers.js", "dist/internal/host.js", "dist/pool/", "dist/host/"]
+const linkCounts = "dist/workflow/internal/nodeLinks.js"
 
-const holds = (files: ReadonlyArray<string>, file: string) =>
-  Array.some(files, (bundled) => String.endsWith(bundled, `/effect-comfy/${file}`))
+const holds = (files: ReadonlyArray<string>, part: string) =>
+  Array.some(files, (bundled) => String.includes(bundled, `/effect-comfy/${part}`))
 
 const checkRemotePage = Effect.fnUntraced(function* (consumer: string) {
   const step = "bundle a page that only calls a host"
@@ -341,17 +355,21 @@ export const layers = [ComfyClient.layerRemote, ComfyClient.layerRemoteHttp]
     consumer,
     "host",
     `import { ComfyHost } from "effect-comfy"
-export const layer = ComfyHost.layer
+import { MultiHost } from "effect-comfy/host"
+export const layers = [ComfyHost.layer, MultiHost.layer]
 `
   )
   yield* Effect.forEach(
-    hostFiles,
-    (file) =>
-      holds(page, file)
-        ? new CheckError({ step, message: `it holds ${file}: which top-level call that needs it is not marked pure?` })
-        : holds(host, file)
+    [...Array.map(hostParts, (part) => [part, host.atStart] as const), [linkCounts, host.onDemand] as const],
+    ([part, ofHost]) =>
+      holds([...page.atStart, ...page.onDemand], part)
+        ? new CheckError({ step, message: `it holds ${part}: which top-level call that needs it is not marked pure?` })
+        : holds(ofHost, part)
           ? Effect.void
-          : new CheckError({ step, message: `a host's bundle does not hold ${file} either: correct \`hostFiles\`` }),
+          : new CheckError({
+              step,
+              message: `a host's bundle does not hold ${part} where it should: renamed, or imported in another way?`
+            }),
     { discard: true }
   )
   yield* Console.log("Bundled a page that only calls a host, without what the host runs")

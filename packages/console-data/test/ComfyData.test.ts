@@ -3,7 +3,7 @@ import { assert, layer } from "@effect/vitest"
 import { Effect, Layer, Option, Stream } from "effect"
 import { AsyncResult, Reactivity } from "effect/reactivity"
 import { Query } from "effect/ui"
-import { ComfyClient, ComfySchema } from "effect-comfy"
+import { ComfyClient, ComfyError, ComfySchema, PromptState } from "effect-comfy"
 import { FakeComfy } from "effect-comfy/testing"
 import { ComfyDataLayer, LiveQueue, PromptProgress, SystemStats } from "../src/index.ts"
 
@@ -41,14 +41,17 @@ layer(FakeEnv, { buildPerTest: true })("ComfyDataLayer against FakeComfy", (it) 
       yield* comfy("QueuePrompt", { workflow, promptId })
 
       const first = yield* PromptProgress.get({ promptId })
-      assert.oneOf(first.status, ["idle", "queued", "running", "succeeded"])
+      assert.strictEqual(first.promptId, promptId)
 
       const latest = yield* PromptProgress.changes({ promptId }).pipe(
-        Stream.filter((result) => AsyncResult.isSuccess(result) && result.value.status === "succeeded"),
+        Stream.filter((result) => AsyncResult.isSuccess(result) && PromptState.guards.Succeeded(result.value)),
         Stream.take(1),
         Stream.runHead
       )
       assert.isTrue(Option.isSome(latest))
+
+      const missing = yield* Effect.flip(PromptProgress.get({ promptId: ComfySchema.PromptId.make("missing") }))
+      assert.instanceOf(missing, ComfyError.PromptNotFound)
     })
   )
 })

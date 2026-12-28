@@ -139,7 +139,7 @@ layer(Layer.merge(TestHost.layer(), TestFiles.layer), { buildPerTest: true })("E
   it.effect("says why there is no picture, and has none to save", () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(Panel, { title: "cat", editor: { nodes: "none" } })
-      yield* play.expect(status).toHaveText(/nodes/)
+      yield* play.expect(status).toHaveText(/^This is not a ComfyUI workflow/)
       yield* play.expect(button("Download PNG")).toBeDisabled()
     })
   )

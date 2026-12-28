@@ -16,7 +16,7 @@ export const Original = Schema.Struct({
   /** As ComfyUI's editor saves it. */
   editor: EditorWorkflow.EditorWorkflow,
   /** As ComfyUI runs it. */
-  workflow: ApiWorkflow.Nodes,
+  workflow: ApiWorkflow.ApiWorkflow,
   /** What ComfyUI says of the node classes in it. */
   definitions: NodeSpec.ObjectInfo,
   placements: Placements,

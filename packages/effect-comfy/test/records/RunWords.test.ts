@@ -223,6 +223,8 @@ layer(Layer.empty)("what is said of a run that did not start", (it) => {
         "Make it with checkpoint ink"
       ])
       assert.deepStrictEqual(said([gone]), ['It did not start. ComfyUI does not have the checkpoint "gone".'])
+      const found = refused(lacks("4", "CheckpointLoaderSimple", "ckpt_name", "MissingModel"))
+      assert.deepStrictEqual(said([run(20, { model: "gone.safetensors" }, found)]), said([gone]))
 
       const both = refused(lacks("12", "LoadImage", "image", "custom_validation_failed"), noModel)
       assert.deepStrictEqual(

@@ -15,7 +15,7 @@ export interface Job {
   readonly number: number
   readonly promptId: string
   readonly clientId: string | undefined
-  readonly prompt: unknown
+  readonly prompt: ApiWorkflow.ApiWorkflow
   /** What `onPrompt` said the prompt does as it runs, unless it left that to the fake (`Default`). */
   readonly played: Option.Option<Played>
   /** What ComfyUI adds to the data of each of the prompt's messages. */

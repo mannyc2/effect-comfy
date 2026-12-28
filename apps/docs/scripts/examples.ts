@@ -299,7 +299,7 @@ const written = Effect.fnUntraced(function* (
   const added = yield* Schema.decodeUnknownEffect(NodeSpec.ObjectInfo)(
     Record.map(custom, ({ definition }) => definition)
   )
-  const prompt = yield* Schema.decodeEffect(ApiWorkflow.Nodes)(
+  const prompt = yield* Schema.decodeEffect(ApiWorkflow.ApiWorkflow)(
     Record.map(nodes, ({ inputs, type }) => ({ class_type: type, inputs }))
   )
   const laidOut = yield* EditorWorkflow.fromApi(prompt, NodeSpec.fromObjectInfo({ ...known, ...added }), {

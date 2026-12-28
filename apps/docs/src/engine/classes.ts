@@ -64,7 +64,7 @@ const settingsUnder = (slot: NodeSpec.InputSlot, inputs: Readonly<Record<string,
 
 /** The classes that a workflow uses, each with the inputs that its nodes have. */
 export const classesOf = (
-  workflow: ApiWorkflow.Nodes,
+  workflow: ApiWorkflow.ApiWorkflow,
   specs: Specs,
   /** Those that nothing but a workflow's file tells of. */
   guessed: ReadonlyArray<string> = []

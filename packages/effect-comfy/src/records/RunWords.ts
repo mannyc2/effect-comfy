@@ -617,7 +617,7 @@ const problemOf = (problem: Problem, because: Why): string => {
   }
   // ComfyUI refuses a picture that is not there with a check of the node's own.
   const isLacking =
-    /^(?:UnknownChoice|value_not_in_list)$/.test(code) ||
+    /^(?:MissingInputFile|MissingModel|UnknownChoice|value_not_in_list)$/.test(code) ||
     (code === "custom_validation_failed" && /^(?:audio|file|image|mask|video)$/.test(input))
   const changed = Array.findFirst(here ?? [], (each) =>
     Predicate.isTagged(each, "Inputs") && isPlain(each.inputs)

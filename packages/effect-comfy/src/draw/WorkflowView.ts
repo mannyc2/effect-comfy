@@ -420,11 +420,10 @@ export class AmbiguousName extends Schema.TaggedError<AmbiguousName, { readonly 
  * import { Array, Effect, Schema } from "effect"
  * import { WorkflowView } from "effect-comfy/draw"
  * import { Samples } from "effect-comfy/testing"
- * import { EditorWorkflow, NodeSpec } from "effect-comfy/workflow"
+ * import { NodeSpec } from "effect-comfy/workflow"
  *
  * const specs = NodeSpec.fromObjectInfo(Schema.decodeUnknownSync(NodeSpec.ObjectInfo)(Samples.objectInfo))
- * const editor = Effect.runSync(EditorWorkflow.decode(Samples.txt2imgEditor))
- * const view = Effect.runSync(WorkflowView.make(editor, specs))
+ * const view = Effect.runSync(WorkflowView.make(Samples.txt2imgEditor, specs))
  *
  * view.nodes[2].title // => "Empty Latent Image"
  * Array.map(view.nodes[2].widgets, ({ label }) => label) // => ["width", "height", "batch_size"]
@@ -611,10 +610,8 @@ const partOf = (view: WorkflowView, names: ReadonlyArray<string>): Effect.Effect
  * import { Array, Effect } from "effect"
  * import { WorkflowView } from "effect-comfy/draw"
  * import { Samples } from "effect-comfy/testing"
- * import { EditorWorkflow } from "effect-comfy/workflow"
  *
- * const editor = Effect.runSync(EditorWorkflow.decode(Samples.txt2imgEditor))
- * const view = Effect.runSync(WorkflowView.makePart(editor, {}, ["positive", "3"]))
+ * const view = Effect.runSync(WorkflowView.makePart(Samples.txt2imgEditor, {}, ["positive", "3"]))
  *
  * Array.map(view.nodes, ({ title }) => title) // => ["KSampler", "Positive"]
  * view.links.length // => 1
@@ -689,10 +686,8 @@ const aloneAt = (
  * import { Array, Effect, Option } from "effect"
  * import { WorkflowView } from "effect-comfy/draw"
  * import { Samples } from "effect-comfy/testing"
- * import { EditorWorkflow } from "effect-comfy/workflow"
  *
- * const editor = Effect.runSync(EditorWorkflow.decode(Samples.subgraphEditor))
- * const view = Effect.runSync(WorkflowView.makeInside(editor, {}, "scale"))
+ * const view = Effect.runSync(WorkflowView.makeInside(Samples.subgraphEditor, {}, "scale"))
  *
  * view.inside // => Option.some({ id: "2", title: "Scale" })
  * Array.map(view.nodes, ({ classType }) => classType) // => ["ImageScaleBy"]
@@ -819,10 +814,8 @@ const exactNode = ({ inside, nodes }: WorkflowView, id: string): Option.Option<s
  * import { Effect, Option } from "effect"
  * import { WorkflowView } from "effect-comfy/draw"
  * import { Samples } from "effect-comfy/testing"
- * import { EditorWorkflow } from "effect-comfy/workflow"
  *
- * const editor = Effect.runSync(EditorWorkflow.decode(Samples.subgraphEditor))
- * const view = Effect.runSync(WorkflowView.make(editor, {}))
+ * const view = Effect.runSync(WorkflowView.make(Samples.subgraphEditor, {}))
  *
  * WorkflowView.nodeFor(view, "2:4") // => Option.some("2")
  * WorkflowView.nodeFor(view, "5") // => Option.none()
@@ -849,17 +842,14 @@ export const nodeFor = (view: WorkflowView, id: string): Option.Option<string> =
  * ```ts import.meta.vitest
  * import { Array, Effect } from "effect"
  * import { WorkflowView } from "effect-comfy/draw"
- * import { EditorWorkflow } from "effect-comfy/workflow"
  *
- * const editor = Effect.runSync(
- *   EditorWorkflow.decode({
- *     nodes: [
- *       { id: 1, type: "Note", title: "Prompts", pos: [500, 40], size: [100, 40] },
- *       { id: 2, type: "Note", pos: [20, 40], size: [100, 40] }
- *     ],
- *     groups: [{ title: "Prompts", bounding: [0, 0, 200, 200] }]
- *   })
- * )
+ * const editor = {
+ *   nodes: [
+ *     { id: 1, type: "Note", title: "Prompts", pos: [500, 40], size: [100, 40] },
+ *     { id: 2, type: "Note", pos: [20, 40], size: [100, 40] }
+ *   ],
+ *   groups: [{ title: "Prompts", bounding: [0, 0, 200, 200] }]
+ * }
  * const view = Effect.runSync(WorkflowView.make(editor, {}))
  *
  * Array.map(view.groups, (group) => WorkflowView.partInGroup(view, group)) // => [{ nodes: ["2"], groups: [0] }]
@@ -880,10 +870,8 @@ export const partInGroup = (view: WorkflowView, group: Group): EditorWorkflow.Pa
  * import { Array, Effect } from "effect"
  * import { WorkflowView } from "effect-comfy/draw"
  * import { Samples } from "effect-comfy/testing"
- * import { EditorWorkflow } from "effect-comfy/workflow"
  *
- * const editor = Effect.runSync(EditorWorkflow.decode(Samples.txt2imgEditor))
- * const view = Effect.runSync(WorkflowView.make(editor, {}))
+ * const view = Effect.runSync(WorkflowView.make(Samples.txt2imgEditor, {}))
  * const lit = Effect.runSync(WorkflowView.withHighlight(view, ["KSampler"]))
  *
  * Array.filter(lit.nodes, ({ faded }) => !faded).length // => 1
@@ -920,10 +908,8 @@ export const withHighlight = (
  * import { Array, Effect } from "effect"
  * import { WorkflowView } from "effect-comfy/draw"
  * import { Samples } from "effect-comfy/testing"
- * import { EditorWorkflow } from "effect-comfy/workflow"
  *
- * const editor = Effect.runSync(EditorWorkflow.decode(Samples.subgraphEditor))
- * const view = WorkflowView.withFailure(Effect.runSync(WorkflowView.make(editor, {})), "2:4")
+ * const view = WorkflowView.withFailure(Effect.runSync(WorkflowView.make(Samples.subgraphEditor, {})), "2:4")
  *
  * Array.map(view.nodes, ({ failed, title }) => [title, failed]) // => [["Photo", false], ["Scale", true], ["SaveImage", false]]
  * ```
@@ -956,10 +942,9 @@ export const isNote = ({ classType }: Node): boolean => Names.isNote(classType)
  * ```ts import.meta.vitest
  * import { Array, Effect } from "effect"
  * import { WorkflowView } from "effect-comfy/draw"
- * import { EditorWorkflow } from "effect-comfy/workflow"
  *
  * const file = { nodes: [{ id: 1, type: "Note", widgets_values: ["Try 30 steps"] }, { id: 2, type: "KSampler" }], links: [] }
- * const view = Effect.runSync(WorkflowView.make(Effect.runSync(EditorWorkflow.decode(file)), {}))
+ * const view = Effect.runSync(WorkflowView.make(file, {}))
  *
  * Array.map(WorkflowView.withoutNotes(view).nodes, ({ classType }) => classType) // => ["KSampler"]
  * ```
@@ -1009,13 +994,10 @@ const secretsShown = ({ inside, nodes }: WorkflowView): ReadonlyArray<Secret> =>
  * ```ts import.meta.vitest
  * import { Effect } from "effect"
  * import { WorkflowView } from "effect-comfy/draw"
- * import { EditorWorkflow } from "effect-comfy/workflow"
  *
- * const editor = Effect.runSync(
- *   EditorWorkflow.decode({
- *     nodes: [{ id: 7, type: "AskModel", inputs: [{ name: "api_key", widget: { name: "api_key" } }], widgets_values: ["sk-1"] }]
- *   })
- * )
+ * const editor = {
+ *   nodes: [{ id: 7, type: "AskModel", inputs: [{ name: "api_key", widget: { name: "api_key" } }], widgets_values: ["sk-1"] }]
+ * }
  *
  * Effect.runSync(WorkflowView.secrets(editor, {})) // => [{ nodeId: "7", name: "api_key" }]
  * ```
@@ -1048,10 +1030,8 @@ export const secrets = Effect.fnUntraced(function* (
  * import { Array, Effect, Option } from "effect"
  * import { WorkflowView } from "effect-comfy/draw"
  * import { Samples } from "effect-comfy/testing"
- * import { EditorWorkflow } from "effect-comfy/workflow"
  *
- * const editor = Effect.runSync(EditorWorkflow.decode(Samples.subgraphEditor))
- * const view = WorkflowView.withIds(Effect.runSync(WorkflowView.make(editor, {})))
+ * const view = WorkflowView.withIds(Effect.runSync(WorkflowView.make(Samples.subgraphEditor, {})))
  *
  * Array.getSomes(Array.map(view.nodes, ({ badge }) => badge)) // => ["#1", "#2", "#3"]
  * ```
@@ -1107,12 +1087,10 @@ export const picture = (bytes: Uint8Array): Option.Option<Picture> =>
  * import { Array, Effect, Option } from "effect"
  * import { WorkflowView } from "effect-comfy/draw"
  * import { Samples } from "effect-comfy/testing"
- * import { EditorWorkflow } from "effect-comfy/workflow"
  *
  * const header = Samples.pngChunk("IHDR", Uint8Array.of(0, 0, 0, 64, 0, 0, 0, 48, 8, 2, 0, 0, 0))
  * const image = Option.getOrThrow(WorkflowView.picture(Samples.png(header)))
- * const editor = Effect.runSync(EditorWorkflow.decode(Samples.txt2imgEditor))
- * const view = WorkflowView.withPictures(Effect.runSync(WorkflowView.make(editor, {})), { "9": image })
+ * const view = WorkflowView.withPictures(Effect.runSync(WorkflowView.make(Samples.txt2imgEditor, {})), { "9": image })
  *
  * Array.last(view.nodes[6].widgets).pipe(Option.map(({ kind }) => WorkflowView.WidgetKind.$is("Picture")(kind))) // => Option.some(true)
  * ```

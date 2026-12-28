@@ -13,25 +13,28 @@
  * ComfyUI's save nodes write it into the files they make, which then open in the
  * editor as they were made.
  */
-import { Array, Context, Effect, Layer, Option, Record, Ref, Result, Schema, Stream, String } from "effect"
+import { Array, Context, Effect, Layer, Option, Record, Result, Schema, Stream } from "effect"
 import type { Rpc } from "effect/rpc"
 import { ComfyConnection } from "../ComfyConnection.ts"
 import type * as ComfyRpcs from "../ComfyRpcs.ts"
 import { filePath, TemplateSource } from "../ComfySchema.ts"
-import type { ComfyRequestError, WorkflowNotFound } from "../ComfyError.ts"
-import type { ApiWorkflow } from "../workflow/ApiWorkflow.ts"
+import type { ComfyRequestError, PromptValidationError, WorkflowNotFound } from "../ComfyError.ts"
+import { classTypes } from "../workflow/ApiWorkflow.ts"
 import * as EditorWorkflow from "../workflow/EditorWorkflow.ts"
 import type { NodeSpec } from "../workflow/NodeSpec.ts"
 import * as Template from "../workflow/Template.ts"
+import * as Workflow from "../workflow/Workflow.ts"
+import { WorkflowProblem } from "../workflow/WorkflowProblem.ts"
+import { checkEither } from "./checkWorkflow.ts"
 import { Files, StoreUpload } from "./files.ts"
 import { NodeClasses } from "./nodeClasses.ts"
 import { storing } from "./operations.ts"
 import { Prompts } from "./prompts.ts"
 import { lookUp } from "./replaceNodes.ts"
-import * as Wire from "./wire.ts"
 
 /** Why a template could not be loaded. */
 export type LoadError =
+  | PromptValidationError
   | Template.TemplateInvalid
   | EditorWorkflow.ConversionFailed
   | WorkflowNotFound
@@ -69,51 +72,14 @@ interface Made {
   }>
 }
 
-const decodeNodeClass = Schema.decodeUnknownOption(Schema.Struct({ class_type: Schema.String }))
-
-// The class types of every node whose id can prefix `address` (`<nodeId>.<input>`).
-const classTypesAt = (workflow: ApiWorkflow, address: string): ReadonlyArray<string> =>
-  Array.filterMap(Record.toEntries(workflow), ([nodeId, node]) =>
-    String.startsWith(address, `${nodeId}.`)
-      ? Option.match(decodeNodeClass(node), {
-          onNone: () => Result.failVoid,
-          onSome: (decoded) => Result.succeed(decoded.class_type)
-        })
-      : Result.failVoid
-  )
-
-// The classes whose kept definitions may be stale given these template
-// problems: an uploaded file or downloaded model (`UnknownChoice`), or a
-// newly added custom node (`UnknownNodeClass`). Falls back to `fallback` when
-// a choice problem's node cannot be pinpointed.
-const staleFromTemplate = (
-  problems: ReadonlyArray<Template.Problem>,
-  workflow: Option.Option<ApiWorkflow>,
-  fallback: ReadonlyArray<string>
-): ReadonlyArray<string> =>
-  Array.dedupe(
-    Array.flatMap(problems, (problem) => {
-      if (Template.Problem.guards.UnknownNodeClass(problem)) {
-        return [problem.classType]
-      }
-      if (Template.Problem.guards.UnknownChoice(problem)) {
-        const found = Option.match(workflow, {
-          onNone: () => [],
-          onSome: (api) => classTypesAt(api, problem.address)
-        })
-        return Array.isReadonlyArrayNonEmpty(found) ? found : fallback
-      }
-      return []
-    })
-  )
-
-// The classes whose kept definitions may be stale given these editor
-// conversion problems: a newly added (`UnknownNodeClass`) or changed
-// (`WidgetsMismatch`) node class.
-const staleFromConversion = (problems: ReadonlyArray<EditorWorkflow.Problem>): ReadonlyArray<string> =>
+// The classes whose kept definitions may be stale, given these problems: one that
+// a custom node was added for (`UnknownNodeClass`), one that changed since
+// (`WidgetsMismatch`), and one that lists a file uploaded or a model downloaded
+// since (`UnknownChoice`).
+const staleClasses = (problems: ReadonlyArray<WorkflowProblem>): ReadonlyArray<string> =>
   Array.dedupe(
     Array.filterMap(problems, (problem) =>
-      EditorWorkflow.Problem.guards.UnknownNodeClass(problem) || EditorWorkflow.Problem.guards.WidgetsMismatch(problem)
+      WorkflowProblem.isAnyOf(["UnknownNodeClass", "WidgetsMismatch", "UnknownChoice"])(problem)
         ? Result.succeed(problem.classType)
         : Result.failVoid
     )
@@ -136,40 +102,22 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | Files | Node
     // classes whose kept definitions may be stale. Forgetting a class and asking
     // for it again shares one in-flight lookup across concurrent callers and
     // never writes a stale entry back after a reconnect clears the cache.
-    const checked = <A>(
-      workflow: typeof Wire.AnyWorkflow.Type,
-      check: (onApi: (api: ApiWorkflow) => Effect.Effect<void>) => Effect.Effect<A, LoadError>
-    ): Effect.Effect<A, LoadError> =>
-      Effect.gen(function* () {
-        const lastApi = yield* Ref.make(Option.none<ApiWorkflow>())
-        const remember = (api: ApiWorkflow) => Ref.set(lastApi, Option.some(api))
-        const retry = (stale: ReadonlyArray<string>, error: LoadError) =>
-          Array.isReadonlyArrayNonEmpty(stale)
-            ? Effect.andThen(
-                nodeClasses.forget(stale),
-                check((api) => remember(api))
-              )
-            : Effect.fail(error)
-        return yield* check((api) => remember(api)).pipe(
-          Effect.catchTags({
-            TemplateInvalid: (invalid) =>
-              Effect.flatMap(Ref.get(lastApi), (api) => {
-                const fallback = Option.match(api, {
-                  onNone: () => Template.classTypes(workflow),
-                  onSome: (resolved) => Template.classTypes(resolved)
-                })
-                return retry(staleFromTemplate(invalid.problems, api, fallback), invalid)
-              }),
-            ConversionFailed: (failed) => retry(staleFromConversion(failed.problems), failed)
-          })
-        )
+    const checked = <A>(check: Effect.Effect<A, LoadError>): Effect.Effect<A, LoadError> =>
+      Effect.catchTag(check, ["TemplateInvalid", "ConversionFailed"], (error) => {
+        const stale = staleClasses(error.problems)
+        return Array.isReadonlyArrayNonEmpty(stale)
+          ? Effect.andThen(nodeClasses.forget(stale), check)
+          : Effect.fail(error)
       })
 
+    // An inline workflow is checked before the call reaches this.
     const fetchSource = (source: TemplateSource) =>
       TemplateSource.match(source, {
         Inline: ({ workflow }) => Effect.succeed(workflow),
-        Saved: ({ path }) => files.readWorkflow(path, Wire.AnyWorkflow),
-        Gallery: ({ module, name }) => files.readGallery(name, module)
+        Saved: ({ path }) =>
+          Effect.flatMap(files.readWorkflow(path, Schema.Unknown), (workflow) => checkEither(workflow)),
+        Gallery: ({ module, name }) =>
+          Effect.flatMap(files.readGallery(name, module), (workflow) => checkEither(workflow))
       })
 
     // The converter as this layer was built.
@@ -180,28 +128,26 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | Files | Node
       )
 
     const make = Effect.fnUntraced(function* (
-      workflow: typeof Wire.AnyWorkflow.Type,
+      workflow: Workflow.Workflow,
       settings: Template.Settings | undefined,
-      options: Template.MakeOptions | undefined,
-      onApi: (api: ApiWorkflow) => Effect.Effect<void>
+      options: Template.MakeOptions | undefined
     ): Effect.fn.Return<Made, LoadError> {
-      if (!EditorWorkflow.isEditorFormat(workflow)) {
+      if (!Workflow.isEditor(workflow)) {
         // ComfyUI puts another class in for one it renamed or retired, so the
         // template is made of the workflow it runs.
-        const { classes, replace } = yield* lookUp(Template.classTypes(workflow), {
-          classes: (classTypes) => nodeClasses.specsOf(classTypes),
+        const { classes, replace } = yield* lookUp(classTypes(workflow), {
+          classes: (names) => nodeClasses.specsOf(names),
           replacements: nodeClasses.replacements
         })
-        const current = replace(workflow)
-        yield* onApi(current)
-        return { template: yield* Template.make(current, classes, settings, options), source: Option.none() }
+        return { template: yield* Template.make(replace(workflow), classes, settings, options), source: Option.none() }
       }
-      const editor = yield* EditorWorkflow.decode(workflow)
-      const specs = yield* nodeClasses.specsOf(EditorWorkflow.classTypes(editor))
-      const converted = yield* converting(EditorWorkflow.toApi(editor, specs))
-      yield* onApi(converted)
-      const own = settings ?? Option.getOrUndefined(yield* EditorWorkflow.settings(editor))
-      return { template: yield* Template.make(converted, specs, own, options), source: Option.some({ editor, specs }) }
+      const specs = yield* nodeClasses.specsOf(EditorWorkflow.classTypes(workflow))
+      const converted = yield* converting(EditorWorkflow.toApi(workflow, specs))
+      const own = settings ?? Option.getOrUndefined(yield* EditorWorkflow.settings(workflow))
+      return {
+        template: yield* Template.make(converted, specs, own, options),
+        source: Option.some({ editor: workflow, specs })
+      }
     })
 
     // What a run sends beside its prompt: the workflow it was made of too, with
@@ -239,9 +185,7 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | Files | Node
       options?: Template.MakeOptions
     ): Effect.fn.Return<Template.Template, LoadError> {
       const workflow = yield* fetchSource(source)
-      return yield* checked(workflow, (onApi) =>
-        Effect.map(make(workflow, settings, options, onApi), ({ template }) => template)
-      )
+      return yield* checked(Effect.map(make(workflow, settings, options), ({ template }) => template))
     })
 
     const run = (payload: Rpc.Payload<typeof ComfyRpcs.RunTemplate>) =>
@@ -251,16 +195,13 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | Files | Node
           const params = payload.params ?? {}
           const fetched = yield* fetchSource(payload.source)
           const { applied, outputs, source, template } = yield* checked(
-            fetched,
-            Effect.fnUntraced(function* (onApi: (api: ApiWorkflow) => Effect.Effect<void>) {
+            Effect.gen(function* () {
               // An input given a file need not hold one the server has: the
               // workflow may come from a server that had another image.
-              const { source: own, template: made } = yield* make(
-                fetched,
-                payload.settings,
-                { uploading: Record.keys(uploads), outputs: payload.outputs },
-                onApi
-              )
+              const { source: own, template: made } = yield* make(fetched, payload.settings, {
+                uploading: Record.keys(uploads),
+                outputs: payload.outputs
+              })
               const nodes =
                 payload.outputs === undefined ? undefined : yield* Template.outputNodes(made, payload.outputs)
               // Check every value before any file reaches the server, with the

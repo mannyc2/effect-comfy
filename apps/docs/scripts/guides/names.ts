@@ -26,7 +26,7 @@ const others = ["nodeId", "Progress"]
 export class Names extends Context.Service<
   Names,
   {
-    /** Where a piece of code leads, in words that stand beside this program. */
+    /** Where a piece of code leads, in words that stand beside this code. */
     readonly find: (code: string, beside: string) => Option.Option<string>
     /** Whether the reference has a place with this address. */
     readonly has: (address: string) => boolean
@@ -98,19 +98,28 @@ export const layer = Layer.effect(
         : Option.none()
 
     return Names.of({
-      find: (code, beside) =>
-        Option.firstSomeOf([
+      find: (code, beside) => {
+        // By itself, what the code beside declares is its own, whatever the library calls so.
+        const byItself = (all: HashMap.HashMap<string, string>) =>
+          declares(beside, code) ? Option.none() : HashMap.get(all, code)
+        return Option.firstSomeOf([
           HashMap.get(qualified, code),
-          HashMap.get(modules, code),
+          byItself(modules),
           HashMap.get(commands, code),
           called(code, beside),
-          HashMap.get(alone, code),
+          byItself(alone),
           ofEffect(code)
-        ]),
+        ])
+      },
       has: (address) => Array.contains(known, address)
     })
   })
 )
+
+/** Whether this code gives something the name itself. */
+export const declares = (code: string, name: string): boolean =>
+  /^\w+$/.test(name) &&
+  new RegExp(`\\b(?:(?:const|let|function|class|interface)\\s+${name}\\b|type\\s+${name}\\s*[=<])`).test(code)
 
 /** The same words, where each name leads to its place the first time that it comes up. */
 export const withLinks = (

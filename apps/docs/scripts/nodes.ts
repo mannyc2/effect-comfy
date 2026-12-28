@@ -5,7 +5,7 @@ import { NodeCodegen } from "effect-comfy/graph"
 import { nodeSpecs } from "./specs.ts"
 
 const classes = String.split(
-  "CheckpointLoaderSimple CLIPTextEncode EmptyLatentImage EmptySD3LatentImage KSampler VAEDecode VAEEncode SaveImage PreviewImage LoadImage LoraLoader ControlNetLoader ControlNetApplyAdvanced ImageScaleBy ImageUpscaleWithModel UpscaleModelLoader UNETLoader DualCLIPLoader VAELoader Canny",
+  "CheckpointLoaderSimple CLIPTextEncode EmptyLatentImage EmptySD3LatentImage KSampler VAEDecode VAEEncode SaveImage PreviewImage LoadImage LoraLoader ControlNetLoader ControlNetApplyAdvanced ImageScaleBy ImageUpscaleWithModel UpscaleModelLoader UNETLoader DualCLIPLoader CLIPLoader VAELoader EmptyFlux2LatentImage Flux3LayoutPrompt MOSSImageLayoutPrompt BuildJsonPromptIdeogram ConvertDictionaryToString CreateBoundingBoxes PrimitiveStringMultiline Canny",
   " "
 )
 

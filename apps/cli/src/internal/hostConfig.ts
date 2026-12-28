@@ -295,10 +295,6 @@ export const buildMultiHostLayer = Effect.fnUntraced(function* (
     input.promptDirectory,
     () => file?.promptDirectory ?? (merged.size > 1 ? undefined : "memory")
   )
-  const clusterOption: MultiHost.Options["cluster"] = {
-    enabled: clusterEnabled,
-    adminToken: Option.getOrUndefined(input.adminToken)
-  }
 
   const poolOptions: ComfyBackends.PoolOptions = {
     healthCheckInterval:
@@ -326,11 +322,12 @@ export const buildMultiHostLayer = Effect.fnUntraced(function* (
 
   const coreHost = MultiHost.layer({
     token: input.token,
+    adminToken: Option.getOrUndefined(input.adminToken),
     storage,
     userdataBackend,
     backendRoutes: backendRoutesEnabled ? "/backends" : false,
     healthEndpoints,
-    cluster: clusterOption,
+    cluster: clusterEnabled,
     ...browserAccess(input, file)
   })
 

@@ -6,7 +6,6 @@
  * its name.
  */
 import { Array, Effect, Option, Stream, String } from "effect"
-import type { CircuitBreaker } from "effect/persistence"
 import type { ImageRef } from "../../ComfySchema.ts"
 import { splitName, type Uploading } from "../../internal/files.ts"
 import type { ComfyBackends } from "../ComfyBackends.ts"
@@ -14,7 +13,7 @@ import type { BackendId } from "../PoolSchema.ts"
 import type { PromptDirectory } from "../PromptDirectory.ts"
 import { internalsOf } from "./backendInternals.ts"
 import { copyKey } from "./replicate.ts"
-import { withGuardedRead } from "./scatter.ts"
+import type { Scatter } from "./scatter.ts"
 import { canonicalRef } from "./uploads.ts"
 
 /** Sends an upload to one backend. */
@@ -55,12 +54,8 @@ export const keepsNames = (uploading: Pick<Uploading, "overwrite" | "type">): bo
 export const makeUploader = (
   backends: ComfyBackends["Service"],
   directory: PromptDirectory["Service"],
-  breaker: Option.Option<CircuitBreaker.CircuitBreaker>
+  { knownHolders, withGuardedRead }: Scatter
 ) => {
-  /** The backends in the pool known to have `file`. */
-  const holdersOf = (file: ImageRef): Effect.Effect<ReadonlyArray<BackendId>> =>
-    Effect.flatMap(directory.locateArtifact(file), (ids) => Effect.filter(ids, (id) => backends.has(id)))
-
   // Sends the upload while no copy of a file of that name is written to `id`:
   // a copy of the file it replaces, landing after it, would replace it back.
   const send = <E>(id: BackendId, file: ImageRef, upload: Effect.Effect<ImageRef, E>): Effect.Effect<ImageRef, E> =>
@@ -69,7 +64,7 @@ export const makeUploader = (
   // Whether `file` on `holder` is these bytes, read up to the first that
   // differ. No, when it cannot be read.
   const isSame = (holder: BackendId, file: ImageRef, bytes: Uint8Array): Effect.Effect<boolean> =>
-    withGuardedRead(backends, breaker, holder, (handle) =>
+    withGuardedRead(holder, (handle) =>
       handle.procedures.GetImageStream(file).pipe(
         Stream.mapAccum(
           () => 0,
@@ -95,7 +90,7 @@ export const makeUploader = (
   // The first free name after `file`'s, from ` (n)` on.
   const freeName = Effect.fnUntraced(function* (file: ImageRef, from: number) {
     let n = from
-    while (Array.isReadonlyArrayNonEmpty(yield* holdersOf({ ...file, filename: numbered(file.filename, n) }))) {
+    while (Array.isReadonlyArrayNonEmpty(yield* knownHolders({ ...file, filename: numbered(file.filename, n) }))) {
       n += 1
     }
     return n
@@ -108,7 +103,7 @@ export const makeUploader = (
   ): Effect.fn.Return<ImageRef, E> {
     const file = requestedFile(uploading)
     const known = yield* directory.getArtifact(file)
-    const holders = yield* holdersOf(file)
+    const holders = yield* knownHolders(file)
     const elsewhere = Array.isReadonlyArrayNonEmpty(holders) && !Array.contains(holders, id)
     const same = elsewhere && (yield* isSame(holders[0], file, uploading.image))
     let n = elsewhere && !same ? yield* freeName(file, 1) : 0
@@ -119,7 +114,7 @@ export const makeUploader = (
         yield* directory.recordCopy(file, known.value.version, id)
         return uploaded
       }
-      const others = yield* holdersOf(uploaded)
+      const others = yield* knownHolders(uploaded)
       if (Array.isReadonlyArrayEmpty(others) || Array.contains(others, id)) {
         yield* directory.recordArtifact(uploaded, id)
         return uploaded
@@ -134,11 +129,7 @@ export const makeUploader = (
    * ComfyUI numbers one: the bytes the pool has under the name already keep it.
    * One upload of a name is stored at a time.
    */
-  const store = <U extends Uploading, E>(
-    id: BackendId,
-    asked: U,
-    upload: SendUpload<U, E>
-  ): Effect.Effect<ImageRef, E> => {
+  return <U extends Uploading, E>(id: BackendId, asked: U, upload: SendUpload<U, E>): Effect.Effect<ImageRef, E> => {
     const uploading = splitName(asked)
     const file = requestedFile(uploading)
     const stored = keepsNames(uploading)
@@ -148,6 +139,4 @@ export const makeUploader = (
       ? Effect.scoped(Effect.andThen(internalsOf(backends).copyGate(`names\0${family(file)}`), stored))
       : stored
   }
-
-  return { holdersOf, store }
 }

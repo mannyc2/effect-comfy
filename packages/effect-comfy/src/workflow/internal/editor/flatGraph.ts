@@ -3,7 +3,7 @@ import { Array, Data, Graph, Option, Predicate, Record, Result, String } from "e
 import { type EditorWorkflow, type InputSlot, type Node } from "./model.ts"
 import { type Reading } from "./nodeWidgets.ts"
 import { isUnder, widgetOf } from "./opening.ts"
-import { Problem } from "./problems.ts"
+import { WorkflowProblem } from "../../WorkflowProblem.ts"
 import { BYPASSED, linksById, MUTED, type SavedLink, SUBGRAPH_INPUT, SUBGRAPH_OUTPUT, typeName } from "./savedGraph.ts"
 import { innermostFirst, type Opening, openInputs } from "./subgraphInputs.ts"
 import { restoredByName } from "./virtualNodes.ts"
@@ -203,7 +203,7 @@ const addScope = (
   definitions: ReadonlyMap<string, Definition>,
   { boundary, links, nodes, path, within }: Scope,
   restoreNamed: boolean
-): ReadonlyArray<Problem> => {
+): ReadonlyArray<WorkflowProblem> => {
   // Where an edge from a node of this graph starts, and where one into it
   // ends. A muted or bypassed instance nested in a subgraph also passes
   // its inputs to the nodes inside it, in `alsoInto`.
@@ -214,7 +214,7 @@ const addScope = (
     nodes: restoreNamed ? Array.map(nodes, (node) => restoredByName(node)) : nodes,
     vertices: targets
   }
-  const problems: Array<Problem> = []
+  const problems: Array<WorkflowProblem> = []
   // The nodes with all their inputs, of which the last come from these places on
   // the inputs side around them.
   const placed: Array<{ readonly node: Node; readonly from: ReadonlyArray<number> }> = []
@@ -241,8 +241,8 @@ const addScope = (
     placed.push({ node, from: Array.map(given, ({ slot }) => slot) })
     if (definition !== undefined && Array.contains(within, definition.subgraph.id)) {
       problems.push(
-        Problem.cases.Malformed.make({
-          message: `subgraph ${definition.subgraph.name ?? definition.subgraph.id} contains itself (node ${Array.join(at, ":")})`
+        WorkflowProblem.cases.Malformed.make({
+          message: `Subgraph ${definition.subgraph.name ?? definition.subgraph.id} contains itself (node ${Array.join(at, ":")}). Take it out of itself in ComfyUI, and save the workflow again.`
         })
       )
     } else if (definition !== undefined && (boundary !== undefined || !off)) {
@@ -323,8 +323,8 @@ const addScope = (
 
 export const orProblems = <A>(
   value: A,
-  problems: ReadonlyArray<Problem>
-): Result.Result<A, Array.NonEmptyReadonlyArray<Problem>> =>
+  problems: ReadonlyArray<WorkflowProblem>
+): Result.Result<A, Array.NonEmptyReadonlyArray<WorkflowProblem>> =>
   Array.isReadonlyArrayNonEmpty(problems) ? Result.fail(problems) : Result.succeed(value)
 
 /**
@@ -335,7 +335,7 @@ export const orProblems = <A>(
 export const flatten = (
   { definitions, root }: Opened,
   restoreNamed: boolean
-): Result.Result<Flat, Array.NonEmptyReadonlyArray<Problem>> => {
+): Result.Result<Flat, Array.NonEmptyReadonlyArray<WorkflowProblem>> => {
   const graph = Graph.beginMutation(Graph.directed<Vertex, Wire>())
   const problems = addScope(graph, definitions, { ...root, path: [], boundary: undefined, within: [] }, restoreNamed)
   return orProblems(Graph.endMutation(graph), problems)

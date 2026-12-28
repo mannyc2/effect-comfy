@@ -1,15 +1,17 @@
 /**
  * What `Graph.validate` finds wrong with a workflow, in the sentences that
- * `Graph.describeProblem` gives a caller. `test/recorded/GalleryProblems.test.ts`
+ * `WorkflowProblem.describe` gives a caller. `test/recorded/GalleryProblems.test.ts`
  * compares it with what a real ComfyUI refused.
  */
 import { assert, describe, it } from "@effect/vitest"
 import { Array, Predicate, Record, String } from "effect"
 import { Graph } from "../../src/graph/index.ts"
-import { Template } from "../../src/workflow/index.ts"
+import { WorkflowProblem } from "../../src/workflow/index.ts"
 import * as Nodes from "../fixtures/nodes.ts"
 import { BatchImages, LoadLoras, References, Remesh, SaveImageAdvanced } from "./dynamicClasses.ts"
 import { saved, type Workflow } from "./workflows.ts"
+
+const Problem = WorkflowProblem.WorkflowProblem
 
 type Inputs = Readonly<Record<string, unknown>>
 
@@ -28,6 +30,19 @@ const Pick = Graph.node("Pick", {
   outputs: []
 })
 
+const Values = Graph.node("Values", {
+  inputs: {
+    whole: Graph.int(),
+    number: Graph.float(),
+    text: Graph.string(),
+    flag: Graph.boolean(),
+    size: Graph.combo(["auto", 512]),
+    list: Graph.link("ARRAY"),
+    unread: Graph.opaque("ANY")
+  },
+  outputs: []
+})
+
 const Frames = Graph.node("Frames", {
   inputs: { frames: Graph.dynamicGroup({ seconds: Graph.float() }, { min: 3, max: 9 }) },
   outputs: []
@@ -42,7 +57,8 @@ const classes = {
   ReferenceMultiLatent: References,
   Remesh,
   SaveImageAdvanced,
-  Unread
+  Unread,
+  Values
 }
 
 const node = (classType: string, inputs: Inputs = {}) => ({ class_type: classType, inputs })
@@ -74,15 +90,16 @@ const withLoras = (inputs: Inputs): Workflow => ({
 const lora = { "loras.0.lora_name": "a.safetensors", "loras.0.strength": 1 }
 
 // How the sentences of some problems end.
-const left = "which it neither links nor gives a value. Link it to another node's output or give it a value."
+const left =
+  "which it neither links nor gives a value. Link it to another node's output or give it a value. If only the editor fills it, as with a 3D viewer's state, export the workflow from there with File > Export (API)."
 const retype = "Link it to an output of a type it takes."
 const noLink =
-  'holds a list that is not a link, and ComfyUI reads every list as one. A link is the id of a node and the number of one of its outputs, such as ["4", 0]; a list value is sent as { "__value__": [...] }.'
+  'holds a list that is not a link, and ComfyUI reads it as one. A link is the id of a node and the number of one of its outputs, such as ["4", 0]. A list value is sent as { "__value__": [...] }, but for one text and one number, which ComfyUI reads as a link even there: write that number as text.'
 const noField =
   "which names no field of a row of loras: a row's fields are loras.<row>.<field>, with <row> a number from 0 written without leading zeros and <field> one of lora_name or strength."
 
 const problemsOf = (workflow: Workflow) =>
-  Array.map(Graph.validate(workflow, classes), (problem) => Graph.describeProblem(problem))
+  Array.map(Graph.validate(workflow, classes), (problem) => WorkflowProblem.describe(problem))
 
 describe("Graph.validate", () => {
   it.each<readonly [what: string, workflow: Workflow]>([
@@ -95,6 +112,11 @@ describe("Graph.validate", () => {
       scaled({ upscale_method: { __value__: ["area", "bilinear"] } })
     ],
     ["a value for an input that takes links, as ComfyUI does not check it", changed("8", { vae: "#ff0000" })],
+    ["a wrapped list for one", changed("8", { vae: { __value__: ["cat", 2, 1] } })],
+    [
+      "a wrapped list on an input that the class does not declare, whatever it looks like, as ComfyUI passes over it",
+      changed("8", { sizes: { __value__: ["4", 2] }, itself: { __value__: ["8", 0] } })
+    ],
     [
       "either type an input takes, and any for `*`",
       reading("ExampleDynamic", { either: ["1", 1], anything: ["1", 0] })
@@ -116,20 +138,18 @@ describe("Graph.validate", () => {
     [
       "a class near one by its name",
       { "1": node("KSamplr") },
-      ['Node 1 is a KSamplr, a class the node classes it was checked against do not have. Did you mean "KSampler"?']
+      ['Node 1 is a KSamplr, which the server does not have. Did you mean "KSampler"?']
     ],
     [
       "a class near one by its title",
       { "1": node("LoadCheckpoint") },
-      [
-        'Node 1 is a LoadCheckpoint, a class the node classes it was checked against do not have. Did you mean "CheckpointLoaderSimple"?'
-      ]
+      ['Node 1 is a LoadCheckpoint, which the server does not have. Did you mean "CheckpointLoaderSimple"?']
     ],
     [
       "a class near none, and nothing about the links from it",
       { ...saved, "4": node("Mystery") },
       [
-        "Node 4 is a Mystery, a class the node classes it was checked against do not have. Generate the node classes again (comfy codegen) from a server that has it, or remove node 4."
+        "Node 4 is a Mystery, which the server does not have. Install the custom node that provides it, or remove node 4. If it is installed, ComfyUI's log says why it does not work, or the classes that comfy codegen wrote are older than it."
       ]
     ],
     [
@@ -208,7 +228,7 @@ describe("Graph.validate", () => {
       "how many choices there are, when there are none, one or too many to list",
       { "1": node("Pick", { none: "it", one: "it", many: "it" }) },
       [
-        `Node 1 (Pick)'s none is "it", which is not one of its choices. It has no choices.`,
+        `Node 1 (Pick)'s none is "it", which is not one of its choices. It has no choices: when they are files, such as models, the server has none.`,
         `Node 1 (Pick)'s one is "it", which is not one of its choices. Its only choice is "only".`,
         `Node 1 (Pick)'s many is "it", which is not one of its choices. None of its 11 choices is near it.`
       ]
@@ -224,6 +244,33 @@ describe("Graph.validate", () => {
       "each list that is no link",
       changed("8", { samples: ["3"], vae: ["4", "2"] }),
       [`Node 8 (VAEDecode)'s samples ${noLink}`, `Node 8 (VAEDecode)'s vae ${noLink}`]
+    ],
+    // ComfyUI unwraps it, takes it as a value, and follows it as a link when it runs the node.
+    [
+      "a list value of one text and one number, whatever node it names",
+      changed("8", { samples: { __value__: ["cat", 2] }, vae: { __value__: ["4", 2] } }),
+      [`Node 8 (VAEDecode)'s samples ${noLink}`, `Node 8 (VAEDecode)'s vae ${noLink}`]
+    ],
+    [
+      "one as what the input does not take, if it is for a value",
+      { "1": node("Values", { ...Record.map(Values.inputs, () => ({ __value__: ["auto", 512] })) }) },
+      [
+        `Node 1 (Values)'s whole is ["auto",512], but takes a whole number (INT). Give it that.`,
+        `Node 1 (Values)'s number is ["auto",512], but takes a number (FLOAT). Give it that.`,
+        `Node 1 (Values)'s text is ["auto",512], but takes text (STRING). Give it that.`,
+        `Node 1 (Values)'s flag is ["auto",512], but takes true or false (BOOLEAN). Give it that.`,
+        `Node 1 (Values)'s size ${noLink}`,
+        `Node 1 (Values)'s list ${noLink}`,
+        `Node 1 (Values)'s unread ${noLink}`
+      ]
+    ],
+    // ComfyUI checks no such input, but follows its link when it runs the node.
+    [
+      "a link to no node on an input that the class does not declare",
+      changed("8", { extra: ["cat", 2] }),
+      [
+        "Node 8 (VAEDecode)'s extra is linked to node cat, which the workflow does not have. Link it to a node that is there."
+      ]
     ],
     [
       "a link to a node that is not there",
@@ -377,7 +424,7 @@ describe("Graph.validate", () => {
       "every problem at once, node by node",
       { "1": node("Nothing"), ...changed("3", { model: ["4", 1], sampler_name: "eulr" }) },
       [
-        "Node 1 is a Nothing, a class the node classes it was checked against do not have. Generate the node classes again (comfy codegen) from a server that has it, or remove node 1.",
+        "Node 1 is a Nothing, which the server does not have. Install the custom node that provides it, or remove node 1. If it is installed, ComfyUI's log says why it does not work, or the classes that comfy codegen wrote are older than it.",
         `Node 3 (KSampler)'s model takes MODEL, but is linked to output 1 of node 4 (CheckpointLoaderSimple), which gives CLIP. ${retype}`,
         `Node 3 (KSampler)'s sampler_name is "eulr", which is not one of its choices. Did you mean "euler"?`
       ]
@@ -388,14 +435,14 @@ describe("Graph.validate", () => {
 
   it("gives each as data too, for code that does something about it", () => {
     assert.deepStrictEqual(Graph.validate(changed("3", { denoise: 1.5, scheduler: "linear" }), classes), [
-      Graph.Problem.cases.UnknownChoice.make({
+      Problem.cases.UnknownChoice.make({
         nodeId: "3",
         classType: "KSampler",
         input: "scheduler",
         value: "linear",
-        choices: Template.Choices.cases.All.make({ choices: ["normal", "karras"] })
+        choices: WorkflowProblem.Choices.cases.All.make({ choices: ["normal", "karras"] })
       }),
-      Graph.Problem.cases.AboveMax.make({ nodeId: "3", classType: "KSampler", input: "denoise", value: 1.5, max: 1 })
+      Problem.cases.AboveMax.make({ nodeId: "3", classType: "KSampler", input: "denoise", value: 1.5, max: 1 })
     ])
   })
 })

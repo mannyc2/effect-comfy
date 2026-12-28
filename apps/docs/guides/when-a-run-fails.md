@@ -63,7 +63,7 @@ ComfyUI answers only when it has loaded all of its nodes, which takes a while wi
 | Error                   | It means                                                                                                | What helps                          |
 | ----------------------- | ------------------------------------------------------------------------------------------------------- | ----------------------------------- |
 | `ComfyRequestError`     | No answer, or not a good one. `reason` says which: `ComfyUnreachable`, `ErrorStatus` or `InvalidAnswer` | Try again if `isTransient` says so  |
-| `PromptValidationError` | ComfyUI refused the workflow                                                                            | Change the workflow                 |
+| `PromptValidationError` | ComfyUI refused the workflow, or what you gave isn't one                                                | Change the workflow                 |
 | `RunFailed`             | A node broke                                                                                            | Read `message`, and `isOutOfMemory` |
 | `RunInterrupted`        | Someone stopped it while it ran                                                                         | Ask, or run it again                |
 | `PromptNotFound`        | It was taken out of the queue, or ComfyUI started again and forgot it                                   | Run it again. The same id will do   |

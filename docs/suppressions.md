@@ -64,6 +64,9 @@ The list should only shrink.
 - `packages/effect-comfy/test/ComfyClient.handlers.test.ts`, `@ts-expect-error`: a replaced procedure keeps its errors
 - `packages/effect-comfy/test/ComfyClient.handlers.test.ts`, `@ts-expect-error`: only a procedure of `ComfyRpcs` can be replaced
 - `packages/effect-comfy/test/ComfyClient.types.test.ts`, `@ts-expect-error`: `Run` takes a workflow
+- `packages/effect-comfy/test/ComfyClient.types.test.ts`, `@ts-expect-error`: `Run` takes the API format, not the editor's
+- `packages/effect-comfy/test/ComfyClient.types.test.ts`, `@ts-expect-error`: a node has inputs, though there may be none
+- `packages/effect-comfy/test/ComfyClient.types.test.ts`, `@ts-expect-error`: `SaveWorkflow` takes the editor's format
 - `packages/effect-comfy/test/ComfyClient.types.test.ts`, `@ts-expect-error`: `ListJobs` takes an object, though it may be empty
 - `packages/effect-comfy/test/ComfyClient.types.test.ts`, `@ts-expect-error`: `GetQueue` takes no payload
 - `packages/effect-comfy/test/ComfyClient.types.test.ts`, `@ts-expect-error`: not a procedure
@@ -133,6 +136,16 @@ The list should only shrink.
 - `packages/effect-comfy/test/graph/LinkTypes.test.ts`, `@ts-expect-error`: COLOR is not in the list
 - `packages/effect-comfy/test/graph/LinkTypes.test.ts`, `@ts-expect-error`: a file name is no link of another type
 - `packages/effect-comfy/test/graph/LinkTypes.test.ts`, `@ts-expect-error`: only a number goes where no list says more
+- `packages/effect-comfy/test/graph/LinkValues.test.ts`, `@ts-expect-error`: a BOUNDING_BOX is no ARRAY
+- `packages/effect-comfy/test/graph/LinkValues.test.ts`, `@ts-expect-error`: a node is no list of its outputs
+- `packages/effect-comfy/test/graph/LinkValues.test.ts`, `@ts-expect-error`: ComfyUI follows no link within a list
+- `packages/effect-comfy/test/graph/LinkValues.test.ts`, `@ts-expect-error`: a list of nothing is not JSON
+- `packages/effect-comfy/test/graph/LinkValues.test.ts`, `@ts-expect-error`: a color is a text
+- `packages/effect-comfy/test/graph/LinkValues.test.ts`, `@ts-expect-error`: nor does a palette start with a number
+- `packages/effect-comfy/test/graph/LinkValues.test.ts`, `@ts-expect-error`: boxes are a list
+- `packages/effect-comfy/test/graph/LinkValues.test.ts`, `@ts-expect-error`: an IMAGE is given by another node only
+- `packages/effect-comfy/test/graph/LinkValues.test.ts`, `@ts-expect-error`: a link of any type takes no value
+- `packages/effect-comfy/test/graph/LinkValues.test.ts`, `@ts-expect-error`: it has no default, so nothing is sent in its place
 - `packages/effect-comfy/test/graph/MultiCombo.test.ts`, `@ts-expect-error`: a list has no default
 - `packages/effect-comfy/test/graph/MultiCombo.test.ts`, `@ts-expect-error`: one choice is no list
 - `packages/effect-comfy/test/graph/MultiCombo.test.ts`, `@ts-expect-error`: it has no wolf
@@ -148,6 +161,7 @@ The list should only shrink.
 - `packages/effect-comfy/test/graph/Widgets.test.ts`, `@ts-expect-error`: a node with no output is no value
 - `packages/effect-comfy/test/graph/Widgets.test.ts`, `@ts-expect-error`: `curve` has no default, so it must be given
 - `packages/effect-comfy/test/graph/Widgets.test.ts`, `@ts-expect-error`: a function is no JSON
+- `packages/effect-comfy/test/host/Access.test.ts`, `@ts-expect-error`: a program without types is not told that `adminToken` moved
 - `packages/effect-comfy/test/session/NodeSession.types.test.ts`, `@ts-expect-error`: an IMAGE is no MODEL
 - `packages/effect-comfy/test/session/NodeSession.types.test.ts`, `@ts-expect-error`: a MODEL is no number
 - `packages/effect-comfy/test/session/NodeSession.types.test.ts`, `@ts-expect-error`: a text is no number

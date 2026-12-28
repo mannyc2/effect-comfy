@@ -29,7 +29,9 @@ import { Array, Option, Predicate, Record, Result, Schema, String } from "effect
 import * as Validation from "../../internal/validation.ts"
 import type * as ApiWorkflow from "../../workflow/ApiWorkflow.ts"
 import * as NodeSpec from "../../workflow/NodeSpec.ts"
+import { WorkflowProblem } from "../../workflow/WorkflowProblem.ts"
 import * as FileLoaders from "./fileLoaders.ts"
+import { classTypeOf } from "./nodes.ts"
 import * as Python from "./python.ts"
 
 /** One issue of a node, as ComfyUI sends it in `node_errors`. */
@@ -68,49 +70,22 @@ export const classesOf = (objectInfo: NodeSpec.ObjectInfo): Classes => ({
   definitions: objectInfo
 })
 
-const decodeObject = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))
-
-const fieldsOf = (value: unknown): Readonly<Record<string, unknown>> =>
-  Option.getOrElse(decodeObject(value), () => ({}))
-
-const titleOf = (value: unknown): Option.Option<unknown> =>
-  Option.flatMap(Record.get(fieldsOf(value), "_meta"), (meta) => Record.get(fieldsOf(meta), "title"))
-
-const classTypeOf = (value: unknown): Option.Option<string> =>
-  Option.filter(Record.get(fieldsOf(value), "class_type"), (classType) => Predicate.isString(classType))
-
-// `validate_prompt`'s first pass: a node with no `class_type`, or of a class
-// the server lacks, refuses the prompt at once, the first in the workflow's order.
+// `validate_prompt`'s first pass: a node of a class the server lacks refuses the
+// prompt at once, the first in the workflow's order.
 const missingClass = (classes: Classes, workflow: ApiWorkflow.ApiWorkflow): Option.Option<Rejection> =>
-  Array.findFirst(Record.toEntries(workflow), ([id, value]): Option.Option<Rejection> => {
-    const title = titleOf(value)
-    return Option.match(Record.get(fieldsOf(value), "class_type"), {
-      onNone: () =>
-        Option.some({
-          errorType: "missing_node_type",
-          message: `Node '${Option.match(
-            Option.filter(title, (text) => Python.truthy(text)),
-            { onNone: () => `ID #${id}`, onSome: (text) => Python.str(text) }
-          )}' has no class_type. The workflow may be corrupted or a custom node is missing.`,
-          details: `Node ID '#${id}'`,
-          extraInfo: { node_id: id, class_type: null, node_title: Option.getOrNull(title) },
-          nodeErrors: {}
-        }),
-      onSome: (classType) => {
-        if (Predicate.isString(classType) && Record.has(classes.checked, classType)) {
-          return Option.none()
-        }
-        const nodeTitle = Option.getOrElse(title, () => classType)
-        return Option.some({
-          errorType: "missing_node_type",
-          message: `Node '${Python.str(nodeTitle)}' not found. The custom node may not be installed.`,
-          details: `Node ID '#${id}'`,
-          extraInfo: { node_id: id, class_type: classType, node_title: nodeTitle },
-          nodeErrors: {}
-        })
+  Option.map(
+    Array.findFirst(Record.toEntries(workflow), ([, node]) => !Record.has(classes.checked, node.class_type)),
+    ([id, { _meta: meta, class_type: classType }]) => {
+      const title = Option.getOrElse(Record.get(meta ?? {}, "title"), () => classType)
+      return {
+        errorType: "missing_node_type",
+        message: `Node '${Python.str(title)}' not found. The custom node may not be installed.`,
+        details: `Node ID '#${id}'`,
+        extraInfo: { node_id: id, class_type: classType, node_title: title },
+        nodeErrors: {}
       }
-    })
-  })
+    }
+  )
 
 /**
  * The output nodes ComfyUI runs of a workflow: those whose class is an
@@ -122,16 +97,13 @@ export const outputNodes = (
   workflow: ApiWorkflow.ApiWorkflow,
   targets: ReadonlyArray<string> | undefined
 ): ReadonlyArray<string> =>
-  Array.filter(
-    Record.keys(workflow),
-    (id) =>
-      (targets === undefined || Array.contains(targets, id)) &&
-      Option.exists(
-        Option.flatMap(classTypeOf(Option.getOrUndefined(Record.get(workflow, id))), (classType) =>
-          Record.get(classes.checked, classType)
-        ),
-        (nodeClass) => nodeClass.outputNode === true
-      )
+  Record.keys(
+    Record.filter(
+      workflow,
+      (node, id) =>
+        (targets === undefined || Array.contains(targets, id)) &&
+        Option.exists(Record.get(classes.checked, node.class_type), (nodeClass) => nodeClass.outputNode === true)
+    )
   )
 
 // -----------------------------------------------------------------------------
@@ -189,24 +161,6 @@ const configOf = (raw: unknown): unknown => (Array.isArray(raw) && raw.length ==
 // -----------------------------------------------------------------------------
 // One node's problems, as ComfyUI's issues
 // -----------------------------------------------------------------------------
-
-// A value of an input of choices that is none of them, as the check found it.
-interface Missed {
-  readonly _tag: "Missed"
-  readonly miss: Validation.Miss
-}
-
-type Found = Validation.OfflineProblem | Missed
-
-const isMissed = (found: Found): found is Missed => Predicate.isTagged(found, "Missed")
-
-const nodeOfFound = (found: Found): Option.Option<string> =>
-  isMissed(found)
-    ? Option.some(found.miss.nodeId)
-    : // The walk finds a loop itself, as ComfyUI does.
-      Validation.OfflineProblem.guards.Loop(found)
-      ? Option.none()
-      : Option.some(found.nodeId)
 
 // A list value, which a workflow holds as `{ "__value__": [...] }`.
 const decodeWrapped = Schema.decodeUnknownOption(Schema.Struct({ __value__: Schema.Unknown }))
@@ -286,13 +240,10 @@ const pythonType = (value: unknown): string =>
 
 // A problem with the rows of a DynamicGroup, which ComfyUI finds as it
 // expands the node's inputs.
-type RowProblem = Extract<
-  Validation.OfflineProblem,
-  { readonly _tag: "UnknownRowInput" | "TooManyRows" | "TooFewRows" }
->
+type RowProblem = Extract<WorkflowProblem, { readonly _tag: "UnknownRowInput" | "TooManyRows" | "TooFewRows" }>
 
 const groupOf = (problem: RowProblem): string =>
-  Validation.OfflineProblem.guards.UnknownRowInput(problem) ? problem.group : problem.input
+  WorkflowProblem.guards.UnknownRowInput(problem) ? problem.group : problem.input
 
 /** What the walk needs to know of one node. */
 interface Facts {
@@ -309,10 +260,9 @@ interface Facts {
 
 const factsOf = (
   classes: Classes,
-  nodes: Readonly<Record<string, ApiWorkflow.ApiNode>>,
+  nodes: ApiWorkflow.ApiWorkflow,
   id: string,
-  found: ReadonlyArray<Found>,
-  isUploaded: (name: string) => boolean
+  problems: ReadonlyArray<WorkflowProblem>
 ): Facts => {
   const node = Record.get(nodes, id)
   const classType = Option.match(node, { onNone: () => "", onSome: (each) => each.class_type })
@@ -352,70 +302,60 @@ const factsOf = (
       extra_info: withConfig(input, { received_value: value, exception_message: reason })
     })
 
-  const problems = Array.filter(found, (each): each is Validation.OfflineProblem => !isMissed(each))
-  const saidOf = (each: Found): ReadonlyArray<Said> =>
-    isMissed(each)
-      ? // The fake checks for a loader's file, and the choices were listed
-        // before the run uploaded any.
-        FileLoaders.checksFile(classType, each.miss.input) ||
-        (each.miss.files === "upload" && Predicate.isString(each.miss.value) && isUploaded(each.miss.value))
-        ? []
-        : notInList(each.miss.input, each.miss.value)
-      : Validation.OfflineProblem.match(each, {
-          UnknownNodeClass: () => [],
-          MissingInput: ({ input }) => missing(input),
-          TooFewCopies: ({ missing: names }) => Array.flatMap(names, (input) => missing(input)),
-          WrongKind: ({ input, type, value }) =>
-            Option.match(Record.get(kinds, type), {
-              onNone: () => notInList(input, value),
-              onSome: (kind) => conversion(input, type, value, `${Python.repr(value)} is not ${kind}`)
-            }),
-          NotInteger: ({ input, value }) =>
-            conversion(input, "INT", value, `${Python.floatRepr(value)} is not a whole number`),
-          BelowMin: ({ input, min, value }) =>
-            issue({
-              type: "value_smaller_than_min",
-              message: `Value ${number(input, value)} smaller than min of ${number(input, min)}`,
-              details: input,
-              extra_info: withConfig(input, { received_value: value })
-            }),
-          AboveMax: ({ input, max, value }) =>
-            issue({
-              type: "value_bigger_than_max",
-              message: `Value ${number(input, value)} bigger than max of ${number(input, max)}`,
-              details: input,
-              extra_info: withConfig(input, { received_value: value })
-            }),
-          // A `Missed` says so, with the value as it was given.
-          UnknownChoice: () => [],
-          UnknownOption: ({ input, value }) => notInList(input, value),
-          MalformedLink: ({ input }) => {
-            const value = valueOf(input)
-            // A list of two raises as ComfyUI follows it (`raised`).
-            return Array.isArray(value) && value.length === 2
-              ? []
-              : issue({
-                  type: "bad_linked_input",
-                  message: "Bad linked input, must be a length-2 list of [node_id, slot_index]",
-                  details: input,
-                  extra_info: withConfig(input, { received_value: value })
-                })
-          },
-          MissingSource: () => [],
-          MissingOutput: () => [],
-          TypeMismatch: ({ expected, input, received }) =>
-            issue({
-              type: "return_type_mismatch",
-              message: "Return type mismatch between linked nodes",
-              details: `${input}, received_type(${received}) mismatch input_type(${expected})`,
-              extra_info: withConfig(input, { received_type: received, linked_node: valueOf(input) })
-            }),
-          Loop: () => [],
-          TooFewRows: () => [],
-          TooManyRows: () => [],
-          UnknownRowInput: () => []
-        })
-  const said = Array.flatMap(found, (each) => saidOf(each))
+  // Those that say nothing here are the walk's to find.
+  const saidOf = (each: WorkflowProblem): ReadonlyArray<Said> =>
+    WorkflowProblem.matchOrElse(
+      each,
+      {
+        MissingInput: ({ input }) => missing(input),
+        TooFewCopies: ({ missing: names }) => Array.flatMap(names, (input) => missing(input)),
+        WrongKind: ({ input, type, value }) =>
+          Option.match(Record.get(kinds, type), {
+            onNone: () => notInList(input, value),
+            onSome: (kind) => conversion(input, type, value, `${Python.repr(value)} is not ${kind}`)
+          }),
+        NotInteger: ({ input, value }) =>
+          conversion(input, "INT", value, `${Python.floatRepr(value)} is not a whole number`),
+        BelowMin: ({ input, min, value }) =>
+          issue({
+            type: "value_smaller_than_min",
+            message: `Value ${number(input, value)} smaller than min of ${number(input, min)}`,
+            details: input,
+            extra_info: withConfig(input, { received_value: value })
+          }),
+        AboveMax: ({ input, max, value }) =>
+          issue({
+            type: "value_bigger_than_max",
+            message: `Value ${number(input, value)} bigger than max of ${number(input, max)}`,
+            details: input,
+            extra_info: withConfig(input, { received_value: value })
+          }),
+        UnknownChoice: ({ input, value }) => notInList(input, value),
+        UnknownOption: ({ input, value }) => notInList(input, value),
+        MalformedLink: ({ input }) => {
+          const value = valueOf(input)
+          // A list of two raises as ComfyUI follows it (`raised`). One in a `__value__` it takes, and then reads
+          // as a link when it runs it, which can end its worker: here it is refused, to say so in time.
+          return Array.isArray(value) && value.length === 2
+            ? []
+            : issue({
+                type: "bad_linked_input",
+                message: "Bad linked input, must be a length-2 list of [node_id, slot_index]",
+                details: input,
+                extra_info: withConfig(input, { received_value: value })
+              })
+        },
+        TypeMismatch: ({ expected, input, received }) =>
+          issue({
+            type: "return_type_mismatch",
+            message: "Return type mismatch between linked nodes",
+            details: `${input}, received_type(${received}) mismatch input_type(${expected})`,
+            extra_info: withConfig(input, { received_type: received, linked_node: valueOf(input) })
+          })
+      },
+      () => []
+    )
+  const said = Array.flatMap(problems, (each) => saidOf(each))
   const ofInput = (input: string) =>
     Array.filterMap(said, (other) =>
       Result.isFailure(other) && other.failure.input === input ? Result.succeed(other.failure.value) : Result.failVoid
@@ -451,13 +391,13 @@ const factsOf = (
   // whose slot is not a whole number, or that names an output past the
   // class's last. Python raises as the node's check looks it up.
   const raised = Array.findFirst(problems, (problem): Option.Option<Raised> => {
-    if (Validation.OfflineProblem.guards.MissingSource(problem)) {
+    if (WorkflowProblem.guards.MissingSource(problem)) {
       return Option.some(keyError(problem.source))
     }
-    if (Validation.OfflineProblem.guards.MissingOutput(problem)) {
+    if (WorkflowProblem.guards.MissingOutput(problem)) {
       return Option.some({ type: "IndexError", message: "tuple index out of range" })
     }
-    if (!Validation.OfflineProblem.guards.MalformedLink(problem)) {
+    if (!WorkflowProblem.guards.MalformedLink(problem)) {
       return Option.none()
     }
     const value = valueOf(problem.input)
@@ -481,9 +421,9 @@ const factsOf = (
   const rowProblems = Array.filter(
     problems,
     (problem): problem is RowProblem =>
-      Validation.OfflineProblem.guards.UnknownRowInput(problem) ||
-      Validation.OfflineProblem.guards.TooManyRows(problem) ||
-      Validation.OfflineProblem.guards.TooFewRows(problem)
+      WorkflowProblem.guards.UnknownRowInput(problem) ||
+      WorkflowProblem.guards.TooManyRows(problem) ||
+      WorkflowProblem.guards.TooFewRows(problem)
   )
   const dynamic = Option.flatMap(Array.head(rowProblems), (first): Option.Option<Issue> => {
     const group = groupOf(first)
@@ -495,7 +435,7 @@ const factsOf = (
       () => ({ min: 0, max: 0 })
     )
     const unknown = Array.filterMap(ofGroup, (problem) =>
-      Validation.OfflineProblem.guards.UnknownRowInput(problem) ? Result.succeed(problem.input) : Result.failVoid
+      WorkflowProblem.guards.UnknownRowInput(problem) ? Result.succeed(problem.input) : Result.failVoid
     )
     const pastLast = (key: string) =>
       String.startsWith(key, `${group}.`) &&
@@ -518,7 +458,7 @@ const factsOf = (
         onNone: () =>
           Option.map(
             Array.findFirst(ofGroup, (problem) =>
-              Validation.OfflineProblem.guards.TooFewRows(problem) ? Option.some(problem) : Option.none()
+              WorkflowProblem.guards.TooFewRows(problem) ? Option.some(problem) : Option.none()
             ),
             ({ rows }) =>
               invalidDynamicInput(
@@ -533,7 +473,7 @@ const factsOf = (
   // ComfyUI does not follow a link whose type does not fit, nor one of an
   // input the class does not declare.
   const mismatched = Array.filterMap(problems, (problem) =>
-    Validation.OfflineProblem.guards.TypeMismatch(problem) ? Result.succeed(problem.input) : Result.failVoid
+    WorkflowProblem.guards.TypeMismatch(problem) ? Result.succeed(problem.input) : Result.failVoid
   )
   return {
     dynamic,
@@ -565,11 +505,7 @@ interface Checked {
 // end of the source's outputs, and `True` as 1, which that check refuses: such
 // a slot becomes the one it stands for, or one past the last when it is below
 // the first.
-const withPythonSlot = (
-  classes: Classes,
-  nodes: Readonly<Record<string, ApiWorkflow.ApiNode>>,
-  value: unknown
-): unknown => {
+const withPythonSlot = (classes: Classes, nodes: ApiWorkflow.ApiWorkflow, value: unknown): unknown => {
   if (!Array.isArray(value) || value.length !== 2) {
     return value
   }
@@ -616,43 +552,32 @@ export const validatePrompt = (
       nodeErrors: {}
     })
   }
-  const nodes: Readonly<Record<string, ApiWorkflow.ApiNode>> = Record.getSomes(
-    Record.map(workflow, (value) =>
-      Option.map(classTypeOf(value), (classType) => ({
-        class_type: classType,
-        inputs: fieldsOf(Option.getOrUndefined(Record.get(fieldsOf(value), "inputs")))
-      }))
-    )
-  )
-  const classTypeIn = (id: string) =>
-    Option.match(Record.get(nodes, id), { onNone: () => "", onSome: (node) => node.class_type })
+  const classTypeIn = (id: string) => classTypeOf(workflow, id)
   const problems = Array.groupBy(
-    Array.getSomes(
-      Array.map(
-        Validation.check(
-          Record.map(nodes, (node) => ({
-            ...node,
-            inputs: Record.map(node.inputs, (value) => withPythonSlot(classes, nodes, value))
-          })),
-          (classType) => Record.get(classes.checked, classType),
-          [],
-          (miss): Missed => ({ _tag: "Missed", miss })
-        ),
-        (found) => Option.map(nodeOfFound(found), (node) => ({ node, found }))
-      )
+    Validation.check(
+      Record.map(workflow, (node) => ({
+        ...node,
+        inputs: Record.map(node.inputs, (value) => withPythonSlot(classes, workflow, value))
+      })),
+      (classType) => Record.get(classes.checked, classType),
+      [],
+      // The fake checks for a loader's file, and the choices were listed
+      // before the run uploaded any.
+      (miss) =>
+        FileLoaders.checksFile(miss.classType, miss.input) ||
+        (miss.files === "upload" && Predicate.isString(miss.value) && isUploaded(miss.value))
+          ? []
+          : [Validation.notInList(miss)]
     ),
-    (each) => each.node
+    // The walk finds a loop itself, as ComfyUI does.
+    (problem) => ("nodeId" in problem ? problem.nodeId : "")
   )
   const factsAt = (id: string) =>
     factsOf(
       classes,
-      nodes,
+      workflow,
       id,
-      Option.match(Record.get(problems, id), {
-        onNone: () => [],
-        onSome: (all) => Array.map(all, (each) => each.found)
-      }),
-      (name) => isUploaded(name)
+      Option.getOrElse(Record.get(problems, id), () => [])
     )
 
   // Each node checked, in the order its check ended, as ComfyUI's `validated` dict.

@@ -187,10 +187,9 @@ export interface WindowOptions {
  * import { Effect, String } from "effect"
  * import { Fonts, Frame, WorkflowImage, WorkflowView } from "effect-comfy/draw"
  * import { Samples } from "effect-comfy/testing"
- * import { EditorWorkflow } from "effect-comfy/workflow"
  *
  * const drawn = Effect.gen(function* () {
- *   const view = yield* WorkflowView.make(yield* EditorWorkflow.decode(Samples.txt2imgEditor), {})
+ *   const view = yield* WorkflowView.make(Samples.txt2imgEditor, {})
  *   const frame = Frame.window({ title: "Cat in a hat", caption: "20 steps", backdrop: ["#1f2937"] })
  *   return yield* WorkflowImage.svg(view, { frame })
  * })

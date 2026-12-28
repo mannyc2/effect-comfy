@@ -73,7 +73,7 @@ describe("validationIssues", () => {
     const queued: ComfySchema.Queued = { promptId, queueNumber: 1, nodeErrors: report }
     assert.deepStrictEqual(ComfyError.validationIssues(queued), fromError)
     assert.deepStrictEqual(ComfyError.validationIssues(queuedWhole), [])
-    assert.deepStrictEqual(ComfyError.validationIssues(PromptState.initial), [])
+    assert.deepStrictEqual(ComfyError.validationIssues(PromptState.cases.Queued.make(queued)), fromError)
   })
 })
 

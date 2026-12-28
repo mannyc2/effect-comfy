@@ -49,7 +49,7 @@ const matches = (source: string, pattern: RegExp) =>
  * that is only named, and a title or an address in a string, say of a node
  * that is there which one they mean.
  */
-const piecesOf = (source: string, workflow: ApiWorkflow.Nodes): ReadonlyArray<Piece> => {
+const piecesOf = (source: string, workflow: ApiWorkflow.ApiWorkflow): ReadonlyArray<Piece> => {
   const nodes = Record.toEntries(workflow)
   const ofClass = (name: string) =>
     Array.map(
@@ -76,7 +76,7 @@ const piecesOf = (source: string, workflow: ApiWorkflow.Nodes): ReadonlyArray<Pi
 }
 
 /** The same as lines, those that are inside others last. */
-export const linksIn = (source: string, workflow: ApiWorkflow.Nodes): ReadonlyArray<Statement> => {
+export const linksIn = (source: string, workflow: ApiWorkflow.ApiWorkflow): ReadonlyArray<Statement> => {
   const lineAt = (place: number): number => String.split(String.slice(source, 0, place), "\n").length - 1
   return Array.sort(
     Array.map(piecesOf(source, workflow), ({ from, node, to }): Statement => ({

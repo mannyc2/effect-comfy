@@ -11,10 +11,13 @@ import type { BackendId, BackendSnapshot } from "../PoolSchema.ts"
 import { eligibleAmong } from "./eligibility.ts"
 import { type BackendRecord, type Calls, sortedSnapshots, withCalls } from "./poolState.ts"
 
-type Ranked = Effect.Effect<Array.NonEmptyReadonlyArray<BackendId>, NoAvailableBackend>
+type Ranked<E> = Effect.Effect<Array.NonEmptyReadonlyArray<BackendId>, E | NoAvailableBackend>
 
 /** Orders the backends that may take a call, best first, as `ComfyRouter.route` does. */
-type Rank = (snapshots: ReadonlyArray<BackendSnapshot>) => Ranked
+export type Rank<E> = (snapshots: ReadonlyArray<BackendSnapshot>) => Ranked<E>
+
+/** Ranks the backends as they are now, and takes a slot of the first that can take the call. */
+type Plan = <E>(rank: Rank<E>) => Ranked<E>
 
 /** A call through the pool. It is one of a backend's `inFlight` for as long as it holds a slot there. */
 export interface PooledCall {
@@ -25,9 +28,7 @@ export interface PooledCall {
    * they are then, takes a slot of the first that can take the call until the
    * scope closes, and gives that one and those ranked after it, to fail over to.
    */
-  readonly reserveRanked: <A, E, R>(
-    run: (plan: (rank: Rank) => Ranked) => Effect.Effect<A, E, R>
-  ) => Effect.Effect<A, E, R | Scope.Scope>
+  readonly reserveRanked: <A, E, R>(run: (plan: Plan) => Effect.Effect<A, E, R>) => Effect.Effect<A, E, R | Scope.Scope>
   /** Takes a slot of `id` until the scope closes, whether or not it can take a call. */
   readonly hold: (id: BackendId) => Effect.Effect<void, never, Scope.Scope>
   /** Says that the call's prompt is in the queue of `id`, which counts it from now on. */
@@ -52,7 +53,9 @@ const callOf = (records: Records, call: number): PooledCall => {
     return yield* begin(id)
   })
 
-  const reserveRanked = Effect.fnUntraced(function* (rank: Rank) {
+  const reserveRanked = Effect.fnUntraced(function* <E>(
+    rank: Rank<E>
+  ): Effect.fn.Return<Array.NonEmptyReadonlyArray<BackendId>, E | NoAvailableBackend> {
     const map = yield* TxSubscriptionRef.get(records)
     const ranked = Array.dedupe(yield* rank(sortedSnapshots(map)))
     const known = Array.getSomes(Array.map(ranked, (id) => HashMap.get(map, id)))

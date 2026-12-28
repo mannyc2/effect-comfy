@@ -3,6 +3,7 @@ import { assert, layer } from "@effect/vitest"
 import { type Array, Effect, FileSystem, Option, Path } from "effect"
 import { ComfySchema } from "effect-comfy"
 import { Samples } from "effect-comfy/testing"
+import type { Workflow } from "effect-comfy/workflow"
 import { readTemplate } from "../src/internal/workflows.ts"
 
 const text = (holds: string) => new TextEncoder().encode(holds)
@@ -72,20 +73,18 @@ layer(NodeServices.layer)("workflow references", (it) => {
   const drawn = '{"nodes":[],"links":[]}'
   const graph = { nodes: [], links: [] }
 
-  it.effect.each<readonly [what: string, name: string, holds: Uint8Array, workflow: Readonly<Record<string, unknown>>]>(
+  it.effect.each<readonly [what: string, name: string, holds: Uint8Array, workflow: Workflow.Workflow]>([
+    ["JSON", "fox.json", text(ran), nodes],
+    ["JSON called a picture", "fox.png", text(drawn), graph],
     [
-      ["JSON", "fox.json", text(ran), nodes],
-      ["JSON called a picture", "fox.png", text(drawn), graph],
-      [
-        "what ComfyUI ran to make a picture, not the graph beside it",
-        "fox.png",
-        Samples.png(Samples.pngText("workflow", drawn), Samples.pngText("prompt", ran)),
-        nodes
-      ],
-      ["the graph of a picture of the workflow", "drawn.png", Samples.png(Samples.pngText("workflow", drawn)), graph],
-      ["a PNG under another name", "download", Samples.png(Samples.pngText("prompt", ran)), nodes]
-    ]
-  )("reads %s", ([, name, holds, workflow]) =>
+      "what ComfyUI ran to make a picture, not the graph beside it",
+      "fox.png",
+      Samples.png(Samples.pngText("workflow", drawn), Samples.pngText("prompt", ran)),
+      nodes
+    ],
+    ["the graph of a picture of the workflow", "drawn.png", Samples.png(Samples.pngText("workflow", drawn)), graph],
+    ["a PNG under another name", "download", Samples.png(Samples.pngText("prompt", ran)), nodes]
+  ])("reads %s", ([, name, holds, workflow]) =>
     Effect.gen(function* () {
       const { source } = yield* readFirst([[name, holds]])
       assert.deepStrictEqual(source, ComfySchema.TemplateSource.cases.Inline.make({ workflow }))
@@ -104,14 +103,19 @@ layer(NodeServices.layer)("workflow references", (it) => {
       "text",
       [["notes.png", text("a fox")]],
       "notes.png",
-      /^This is neither a workflow in JSON nor a PNG that ComfyUI saved$/
+      /^This is neither JSON nor a PNG, .* If ComfyUI made it, open it there, and save the workflow as a file\.$/
     ],
-    ["JSON that is no workflow", [["list.json", text("[1]")]], "list.json", /^This is neither a workflow/],
+    [
+      "JSON that is no workflow",
+      [["list.json", text("[1]")]],
+      "list.json",
+      /^This is not a ComfyUI workflow\. Save one from ComfyUI/
+    ],
     [
       "another kind of picture",
       [["fox.png", new Uint8Array([0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 0, 2, 0, 3, 1, 1, 0x11, 0])]],
       "fox.png",
-      /^This picture is not a PNG/
+      /^This is neither JSON nor a PNG/
     ],
     ["a PNG without a workflow", [["fox.png", Samples.png()]], "fox.png", /^This PNG holds no workflow/],
     [

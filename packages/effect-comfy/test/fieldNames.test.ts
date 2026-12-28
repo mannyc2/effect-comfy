@@ -1,11 +1,10 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Array, Predicate, Record, Schema } from "effect"
-import { ComfyLifecycle, ComfyPreflight, ComfyRpcs, PromptState, QueueState } from "../src/index.ts"
-import { Graph, GraphCodegen } from "../src/graph/index.ts"
+import { ComfyLifecycle, ComfyRpcs, PromptState, QueueState } from "../src/index.ts"
 import { ClusterRpcs } from "../src/host/index.ts"
 import { procedures } from "../src/internal/erasedRpc.ts"
 import { PoolLifecycle } from "../src/pool/index.ts"
-import { EditorWorkflow, Template } from "../src/workflow/index.ts"
+import { Template, WorkflowProblem } from "../src/workflow/index.ts"
 
 // What a field with one of these names holds goes by another name everywhere.
 const otherNames: Readonly<Record<string, string>> = {
@@ -63,13 +62,9 @@ describe("Field names", () => {
     const schemas = {
       PromptState: PromptState.PromptState,
       QueueState: QueueState.QueueState,
-      Template: Template.Problem,
+      WorkflowProblem: WorkflowProblem.WorkflowProblem,
       Parameter: Template.Parameter,
       OutputNode: Template.OutputNode,
-      EditorWorkflow: EditorWorkflow.Problem,
-      Graph: Graph.Problem,
-      GraphCodegen: GraphCodegen.Problem,
-      ComfyPreflight: ComfyPreflight.Problem,
       NotReady: ComfyLifecycle.NotReady,
       BackendNotReady: PoolLifecycle.BackendNotReady
     }

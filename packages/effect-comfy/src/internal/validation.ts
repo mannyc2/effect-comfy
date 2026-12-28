@@ -7,7 +7,8 @@
  * describes its node classes as `Class`es, whose inputs are `Field`s, and
  * this module does the checking, so the two cannot drift: what one finds
  * wrong with a value, a link or a dynamic input, the other finds wrong too,
- * given the same description.
+ * given the same description. `linkProblems` checks links alone, on every input,
+ * for `Template`, `EditorWorkflow.fromApi` and `GraphCodegen`.
  *
  * Where it differs from ComfyUI (`docs/workflows.md` lists each case):
  *
@@ -20,18 +21,21 @@
  *   required: ComfyUI expands only an option it finds, and says nothing when
  *   it finds none.
  * - It does not check a value given to an input that takes links (ComfyUI
- *   does not), nor any name a class does not declare (ComfyUI ignores them).
+ *   does not), but for a list that ComfyUI takes for a link.
+ * - Of an input that a class does not declare it checks one thing, that a link
+ *   there names a node of the workflow: ComfyUI ignores the input until it runs
+ *   the node, then follows the link, and its worker ends when no node is there.
  */
-import { Array, Data, Formatter, Match, Option, Order, Predicate, Record, Result, Schema, String } from "effect"
+import { Array, Data, Match, Option, Order, Predicate, Record, Result, Schema, String } from "effect"
 import type { ApiNode } from "../workflow/ApiWorkflow.ts"
 import * as NodeSpec from "../workflow/NodeSpec.ts"
 import * as ApiGraph from "./apiGraph.ts"
-import { Choices, choicesFor } from "./choices.ts"
+import { WorkflowProblem } from "../workflow/WorkflowProblem.ts"
+import { choicesFor } from "./choices.ts"
 import * as Closest from "./closest.ts"
 import * as FileList from "./fileList.ts"
 import * as GroupRow from "./groupRow.ts"
 import { typesMatch } from "./linkTypes.ts"
-import { listed } from "./listed.ts"
 
 // -----------------------------------------------------------------------------
 // What a class takes
@@ -178,230 +182,69 @@ export const fromSpec = (spec: NodeSpec.NodeSpec): Class => ({
 })
 
 // -----------------------------------------------------------------------------
-// Problems
-// -----------------------------------------------------------------------------
-
-const Where = { nodeId: Schema.String, classType: Schema.String, input: Schema.String }
-
-/** The problems both checks find. */
-export const offlineCases = {
-  UnknownNodeClass: { nodeId: Schema.String, classType: Schema.String, closest: Schema.Array(Schema.String) },
-  MissingInput: Where,
-  WrongKind: { ...Where, type: Schema.String, value: Schema.Unknown },
-  NotInteger: { ...Where, value: Schema.Finite },
-  BelowMin: { ...Where, value: Schema.Finite, min: Schema.Finite },
-  AboveMax: { ...Where, value: Schema.Finite, max: Schema.Finite },
-  UnknownChoice: { ...Where, value: NodeSpec.Choice, choices: Choices },
-  UnknownOption: { ...Where, value: Schema.String, choices: Choices },
-  MalformedLink: Where,
-  MissingSource: { ...Where, source: Schema.String },
-  MissingOutput: {
-    ...Where,
-    source: Schema.String,
-    sourceClass: Schema.String,
-    slot: Schema.Int,
-    outputs: Schema.Int
-  },
-  TypeMismatch: {
-    ...Where,
-    source: Schema.String,
-    sourceClass: Schema.String,
-    slot: Schema.Int,
-    received: Schema.String,
-    expected: Schema.String
-  },
-  Loop: { nodes: Schema.NonEmptyArray(Schema.String) },
-  TooFewCopies: { ...Where, min: Schema.Int, missing: Schema.NonEmptyArray(Schema.String) },
-  TooFewRows: { ...Where, rows: Schema.Int, min: Schema.Int },
-  TooManyRows: { ...Where, row: Schema.Int, max: Schema.Int },
-  UnknownRowInput: { ...Where, group: Schema.String, fields: Schema.Array(Schema.String) }
-} as const
-
-/** The problems only a server's definitions show. */
-export const liveCases = {
-  MalformedNode: { nodeId: Schema.String, message: Schema.String },
-  NoOutputNode: {},
-  MissingModel: { ...Where, file: Schema.String, choices: Choices, folder: Schema.optional(Schema.String) },
-  MissingInputFile: { ...Where, file: Schema.String, choices: Choices }
-} as const
-
-export const OfflineProblem = Schema.TaggedUnion(offlineCases)
-
-export type OfflineProblem = typeof OfflineProblem.Type
-
-export const Problem = Schema.TaggedUnion({ ...offlineCases, ...liveCases })
-
-export type Problem = typeof Problem.Type
-
-// -----------------------------------------------------------------------------
-// Describing a problem
-// -----------------------------------------------------------------------------
-
-// Text longer than this is cut where a problem's text repeats it.
-const MAX_QUOTED = 200
-
-// A value as a workflow would hold it, cut when it is long.
-const shown = (value: unknown): string => {
-  const text = Formatter.format(value, { ignoreToString: true })
-  return text.length > MAX_QUOTED ? `${String.slice(text, 0, MAX_QUOTED)}... (${text.length} characters)` : text
-}
-
-const offer: (choices: Choices) => string = Choices.match({
-  Closest: ({ choices }) =>
-    `Did you mean ${listed(
-      Array.map(choices, (choice) => shown(choice)),
-      "or"
-    )}?`,
-  All: ({ choices }) =>
-    Array.match(choices, {
-      onEmpty: () => "It has no choices.",
-      onNonEmpty: (all) =>
-        all.length === 1
-          ? `Its only choice is ${shown(Array.headNonEmpty(all))}.`
-          : `Use one of ${listed(
-              Array.map(all, (choice) => shown(choice)),
-              "or"
-            )}.`
-    }),
-  Many: ({ count }) => `None of its ${count} choices is near it.`
-})
-
-const kinds: Readonly<Record<string, string>> = {
-  INT: "a whole number",
-  FLOAT: "a number",
-  STRING: "text",
-  BOOLEAN: "true or false",
-  COMBO: "one of its choices",
-  COMFY_DYNAMICCOMBO_V3: "the key of one of its options"
-}
-
-const kindOf = (type: string): string => Option.getOrElse(Record.get(kinds, type), () => type)
-
-const of = (node: string, classType: string): string => `Node ${node} (${classType})`
-
-/**
- * What is wrong, and what to do about it. A class that is not known is
- * described by where it was looked for: what has none of it (`lacks`), and
- * what to do when no class near it is (`otherwise`).
- */
-export const describe =
-  (unknown: { readonly lacks: string; readonly otherwise: (node: string) => string }) =>
-  (problem: Problem): string =>
-    Problem.match(problem, {
-      UnknownNodeClass: ({ classType, closest, nodeId }) =>
-        `Node ${nodeId} is a ${classType}, ${unknown.lacks}. ${Array.match(closest, {
-          onEmpty: () => unknown.otherwise(nodeId),
-          onNonEmpty: (nearest) =>
-            `Did you mean ${listed(
-              Array.map(nearest, (each) => shown(each)),
-              "or"
-            )}?`
-        })}`,
-      MissingInput: ({ classType, input, nodeId }) =>
-        `${of(nodeId, classType)} requires ${input}, which it neither links nor gives a value. Link it to another node's output or give it a value.`,
-      WrongKind: ({ classType, input, nodeId, type, value }) =>
-        `${of(nodeId, classType)}'s ${input} is ${ApiGraph.isLink(value) ? `a link to node ${value[0]}` : shown(value)}, but takes ${kindOf(type)} (${type}). Give it that.`,
-      NotInteger: ({ classType, input, nodeId, value }) =>
-        `${of(nodeId, classType)}'s ${input} is ${value}, but takes a whole number: ComfyUI would cut it to ${Math.trunc(value)}. Give it a whole number.`,
-      BelowMin: ({ classType, input, min, nodeId, value }) =>
-        `${of(nodeId, classType)}'s ${input} is ${value}, below its minimum of ${min}. Give it ${min} or more.`,
-      AboveMax: ({ classType, input, max, nodeId, value }) =>
-        `${of(nodeId, classType)}'s ${input} is ${value}, above its maximum of ${max}. Give it ${max} or less.`,
-      UnknownChoice: ({ choices, classType, input, nodeId, value }) =>
-        `${of(nodeId, classType)}'s ${input} is ${shown(value)}, which is not one of its choices. ${offer(choices)}`,
-      UnknownOption: ({ choices, classType, input, nodeId, value }) =>
-        `${of(nodeId, classType)}'s ${input} is ${shown(value)}, which is not one of its options. ${offer(choices)}`,
-      MalformedLink: ({ classType, input, nodeId }) =>
-        `${of(nodeId, classType)}'s ${input} holds a list that is not a link, and ComfyUI reads every list as one. A link is the id of a node and the number of one of its outputs, such as ["4", 0]; a list value is sent as { "__value__": [...] }.`,
-      MissingSource: ({ classType, input, nodeId, source }) =>
-        `${of(nodeId, classType)}'s ${input} is linked to node ${source}, which the workflow does not have. Link it to a node that is there.`,
-      MissingOutput: ({ classType, input, nodeId, outputs, slot, source, sourceClass }) =>
-        `${of(nodeId, classType)}'s ${input} is linked to output ${slot} of node ${source} (${sourceClass}), which ${
-          outputs === 0 ? "has no outputs" : outputs === 1 ? "has only output 0" : `has outputs 0 to ${outputs - 1}`
-        }. Link it to an output that is there.`,
-      TypeMismatch: ({ classType, expected, input, nodeId, received, slot, source, sourceClass }) =>
-        `${of(nodeId, classType)}'s ${input} takes ${expected}, but is linked to output ${slot} of node ${source} (${sourceClass}), which gives ${received}. Link it to an output of a type it takes.`,
-      Loop: ({ nodes }) =>
-        `${nodes.length === 1 ? `Node ${nodes[0]} feeds itself` : `Nodes ${Array.join(nodes, ", ")} feed each other`} in a loop, which ComfyUI cannot run. Remove one of the links.`,
-      TooFewCopies: ({ classType, input, min, missing, nodeId }) =>
-        `${of(nodeId, classType)}'s ${input} takes at least ${min} inputs, and ${listed(missing, "and")} ${
-          missing.length === 1 ? "is" : "are"
-        } missing. Link or set ${missing.length === 1 ? "it" : "them"}.`,
-      TooFewRows: ({ classType, input, min, nodeId, rows }) =>
-        `${of(nodeId, classType)}'s ${input} has ${rows} ${rows === 1 ? "row" : "rows"}, but takes at least ${min}. Add ${
-          min - rows === 1 ? "a row" : "rows"
-        }.`,
-      TooManyRows: ({ classType, input, max, nodeId, row }) =>
-        `${of(nodeId, classType)}'s ${input} has a row numbered ${row}, but takes at most ${max} rows, numbered 0 to ${
-          max - 1
-        }. Remove the rows past ${max - 1}.`,
-      UnknownRowInput: ({ classType, fields, group, input, nodeId }) =>
-        `${of(nodeId, classType)} sets ${input}, which names no field of a row of ${group}: a row's fields are ${group}.<row>.<field>, with <row> a number from 0 written without leading zeros and <field> ${
-          fields.length === 1 ? listed(fields, "or") : `one of ${listed(fields, "or")}`
-        }.`,
-      MalformedNode: ({ message, nodeId }) =>
-        `Node ${nodeId} is not a ComfyUI node: ${message}. Export the workflow from ComfyUI again.`,
-      NoOutputNode: () =>
-        "The workflow has no output node, one that saves or shows a result (such as SaveImage or PreviewImage), so ComfyUI would run nothing and refuses it. Add one, linked to the result to keep.",
-      MissingModel: ({ choices, classType, file, folder, input, nodeId }) =>
-        `${of(nodeId, classType)}'s ${input} is ${shown(file)}, a model file the server does not have${
-          folder === undefined ? "" : ` in its ${folder} folder`
-        }. ${Choices.guards.Closest(choices) ? offer(choices) : `Put the file in the server's ${folder ?? "model"} folder, or use one it has.`}`,
-      MissingInputFile: ({ choices, classType, file, input, nodeId }) =>
-        `${of(nodeId, classType)}'s ${input} is ${shown(file)}, which is not in the server's input folder. ${
-          Choices.guards.Closest(choices) ? `${offer(choices)} ` : ""
-        }Upload the file (UploadImage) before queueing the workflow.`
-    })
-
-// -----------------------------------------------------------------------------
 // Checking
 // -----------------------------------------------------------------------------
 
+const { cases } = WorkflowProblem
+
+/**
+ * What ComfyUI refuses in a workflow's links, on every input that has one: lists
+ * that are no link, links to a node or an output that is not there, and loops. A
+ * source whose class `specs` lacks may have any output.
+ */
+export const linkProblems = (
+  nodes: Readonly<Record<string, ApiNode>>,
+  specs: Readonly<Record<string, NodeSpec.NodeSpec>>,
+  { graph, links, malformed }: ApiGraph.ApiGraph
+): ReadonlyArray<WorkflowProblem> => [
+  ...Array.map(malformed, (at) => cases.MalformedLink.make(at)),
+  ...Array.flatMap(links, ({ slot, ...at }): ReadonlyArray<WorkflowProblem> =>
+    Option.match(Record.get(nodes, at.source), {
+      onNone: () => [cases.MissingSource.make(at)],
+      onSome: ({ class_type: sourceClass }) =>
+        Option.match(Record.get(specs, sourceClass), {
+          onNone: () => [],
+          onSome: ({ outputs: { length: outputs } }) =>
+            slot < outputs ? [] : [cases.MissingOutput.make({ ...at, slot, sourceClass, outputs })]
+        })
+    })
+  ),
+  ...Array.map(ApiGraph.loops(graph), (nodesInLoop) => cases.Loop.make({ nodes: nodesInLoop }))
+]
+
 /** A value given to an input of fixed or listed choices that is not one of them. */
-export interface Miss {
-  readonly nodeId: string
-  readonly classType: string
-  readonly input: string
+export interface Miss extends ApiGraph.Input {
   readonly value: NodeSpec.Choice
   readonly options: ReadonlyArray<NodeSpec.Choice>
   readonly files: FileList.Files
 }
 
 /** A value not among an input's choices, as a problem that names its nearest choices. */
-export const notInList = (miss: Miss): OfflineProblem =>
-  OfflineProblem.cases.UnknownChoice.make({
-    nodeId: miss.nodeId,
-    classType: miss.classType,
-    input: miss.input,
-    value: miss.value,
-    choices: choicesFor(miss.value, miss.options)
-  })
+export const notInList = ({ classType, input, nodeId, options, value }: Miss): WorkflowProblem =>
+  cases.UnknownChoice.make({ nodeId, classType, input, value, choices: choicesFor(value, options) })
 
-interface Context<P> {
+interface Context {
   readonly workflow: Readonly<Record<string, ApiNode>>
   readonly classOf: (classType: string) => Option.Option<Class>
-  readonly missed: (miss: Miss) => P
+  readonly missed: (miss: Miss) => ReadonlyArray<WorkflowProblem>
 }
 
-interface At {
-  readonly nodeId: string
-  readonly classType: string
-}
+type At = Omit<ApiGraph.Input, "input">
 
-const checkLink = <P>(
-  context: Context<P>,
+const checkLink = (
+  context: Context,
   at: At,
   input: string,
   value: ReadonlyArray<unknown>,
   expected: string
-): ReadonlyArray<OfflineProblem | P> => {
+): ReadonlyArray<WorkflowProblem> => {
   const where = { ...at, input }
   if (!ApiGraph.isLink(value)) {
-    return [OfflineProblem.cases.MalformedLink.make(where)]
+    return [cases.MalformedLink.make(where)]
   }
   const [source, slot] = value
   return Option.match(Record.get(context.workflow, source), {
-    onNone: () => [OfflineProblem.cases.MissingSource.make({ ...where, source })],
+    onNone: () => [cases.MissingSource.make({ ...where, source })],
     onSome: (sourceNode) =>
       Option.match(context.classOf(sourceNode.class_type), {
         // The source's own problem says its class is unknown.
@@ -409,7 +252,7 @@ const checkLink = <P>(
         onSome: (sourceClass) =>
           Option.match(Array.get(sourceClass.outputs, slot), {
             onNone: () => [
-              OfflineProblem.cases.MissingOutput.make({
+              cases.MissingOutput.make({
                 ...where,
                 source,
                 sourceClass: sourceClass.classType,
@@ -421,7 +264,7 @@ const checkLink = <P>(
               typesMatch(received, expected)
                 ? []
                 : [
-                    OfflineProblem.cases.TypeMismatch.make({
+                    cases.TypeMismatch.make({
                       ...where,
                       source,
                       sourceClass: sourceClass.classType,
@@ -447,23 +290,23 @@ const unwrapped = (value: unknown): unknown =>
 
 const isChoice = Schema.is(NodeSpec.Choice)
 
-const checkChoice = <P>(
-  context: Context<P>,
+const checkChoice = (
+  context: Context,
   at: At,
   input: string,
   value: NodeSpec.Choice,
   combo: Extract<Field, { readonly _tag: "Combo" }>
-): ReadonlyArray<OfflineProblem | P> =>
+): ReadonlyArray<WorkflowProblem> =>
   Option.match(combo.options, {
     onNone: () => [],
     onSome: (options) =>
       Array.contains(options, value) || (combo.files === "upload" && FileList.mayExist(value, options))
         ? []
-        : [context.missed({ ...at, input, value, options, files: combo.files })]
+        : context.missed({ ...at, input, value, options, files: combo.files })
   })
 
-const wrongKind = (at: At, input: string, type: string, value: unknown): OfflineProblem =>
-  OfflineProblem.cases.WrongKind.make({ ...at, input, type, value })
+const wrongKind = (at: At, input: string, type: string, value: unknown): WorkflowProblem =>
+  cases.WrongKind.make({ ...at, input, type, value })
 
 const isInt = Field.$is("Int")
 
@@ -473,19 +316,19 @@ const checkNumber = (
   input: string,
   value: unknown,
   number: Extract<Field, { readonly _tag: "Int" | "Float" }>
-): ReadonlyArray<OfflineProblem> => {
+): ReadonlyArray<WorkflowProblem> => {
   const where = { ...at, input }
   if (!Predicate.isNumber(value) || !Number.isFinite(value)) {
     return [wrongKind(at, input, isInt(number) ? "INT" : "FLOAT", value)]
   }
   if (isInt(number) && !Number.isInteger(value)) {
-    return [OfflineProblem.cases.NotInteger.make({ ...where, value })]
+    return [cases.NotInteger.make({ ...where, value })]
   }
   if (number.min !== undefined && value < number.min) {
-    return [OfflineProblem.cases.BelowMin.make({ ...where, value, min: number.min })]
+    return [cases.BelowMin.make({ ...where, value, min: number.min })]
   }
   if (number.max !== undefined && value > number.max) {
-    return [OfflineProblem.cases.AboveMax.make({ ...where, value, max: number.max })]
+    return [cases.AboveMax.make({ ...where, value, max: number.max })]
   }
   return []
 }
@@ -494,15 +337,15 @@ const checkNumber = (
 type PlainField = Extract<Field, { readonly _tag: "Link" | "Int" | "Float" | "String" | "Boolean" | "Combo" }>
 
 // A value given to an input that is no dynamic one, which is not a link.
-const checkValue = <P>(
-  context: Context<P>,
+const checkValue = (
+  context: Context,
   at: At,
   input: string,
   value: unknown,
   field: PlainField
-): ReadonlyArray<OfflineProblem | P> =>
+): ReadonlyArray<WorkflowProblem> =>
   Match.value(field).pipe(
-    Match.withReturnType<ReadonlyArray<OfflineProblem | P>>(),
+    Match.withReturnType<ReadonlyArray<WorkflowProblem>>(),
     Match.tagsExhaustive({
       Link: () => [],
       Int: (int) => checkNumber(at, input, value, int),
@@ -526,19 +369,24 @@ const isGiven = (values: Readonly<Record<string, unknown>>, input: string): bool
   Option.exists(Record.get(values, input), (value) => value !== undefined)
 
 // One input that is no dynamic one, under its full name.
-const checkPlain = <P>(
-  context: Context<P>,
+const checkPlain = (
+  context: Context,
   at: At,
   { field, name: input, required }: Named & { readonly field: PlainField },
   values: Readonly<Record<string, unknown>>
-): ReadonlyArray<OfflineProblem | P> => {
+): ReadonlyArray<WorkflowProblem> => {
   const value = Option.getOrUndefined(Record.get(values, input))
   if (value === undefined) {
-    return required ? [OfflineProblem.cases.MissingInput.make({ ...at, input })] : []
+    return required ? [cases.MissingInput.make({ ...at, input })] : []
   }
-  return Array.isArray(value)
-    ? checkLink(context, at, input, value, Field.$is("Link")(field) ? field.types : field.links)
-    : checkValue(context, at, input, unwrapped(value), field)
+  if (Array.isArray(value)) {
+    return checkLink(context, at, input, value, Field.$is("Link")(field) ? field.types : field.links)
+  }
+  const problems = checkValue(context, at, input, unwrapped(value), field)
+  // An input that would take this list as a value gets a link in its place all the same.
+  return Array.isReadonlyArrayEmpty(problems) && Option.isSome(ApiGraph.asMisread(value))
+    ? [cases.MalformedLink.make({ ...at, input })]
+    : problems
 }
 
 // The rows of a group named `name`, read from the names under it: the
@@ -566,14 +414,14 @@ const rowsOf = (
 // Every input of `inputs`, named under `prefix`, as a node's `values` give
 // them: a dynamic input expanded as ComfyUI expands it
 // (`comfy_api/latest/_io.py`), then each input it expands into checked.
-const checkInputs = <P>(
-  context: Context<P>,
+const checkInputs = (
+  context: Context,
   at: At,
   prefix: string,
   inputs: ReadonlyArray<Named>,
   values: Readonly<Record<string, unknown>>
-): ReadonlyArray<OfflineProblem | P> =>
-  Array.flatMap(inputs, ({ field, name: own, required }): ReadonlyArray<OfflineProblem | P> => {
+): ReadonlyArray<WorkflowProblem> =>
+  Array.flatMap(inputs, ({ field, name: own, required }): ReadonlyArray<WorkflowProblem> => {
     const name = `${prefix}${own}`
     const plain = (plainField: PlainField) => checkPlain(context, at, { name, required, field: plainField }, values)
     return Field.$match(field, {
@@ -598,7 +446,7 @@ const checkInputs = <P>(
         )
         return [
           ...(Array.isReadonlyArrayNonEmpty(missing)
-            ? [OfflineProblem.cases.TooFewCopies.make({ ...at, input: name, min: autogrow.min, missing })]
+            ? [cases.TooFewCopies.make({ ...at, input: name, min: autogrow.min, missing })]
             : []),
           ...checkInputs(
             context,
@@ -614,7 +462,7 @@ const checkInputs = <P>(
       DynamicCombo: ({ options }) => {
         const value = Option.getOrUndefined(Record.get(values, name))
         if (value === undefined) {
-          return required ? [OfflineProblem.cases.MissingInput.make({ ...at, input: name })] : []
+          return required ? [cases.MissingInput.make({ ...at, input: name })] : []
         }
         if (!Predicate.isString(value)) {
           return [wrongKind(at, name, "COMFY_DYNAMICCOMBO_V3", value)]
@@ -623,7 +471,7 @@ const checkInputs = <P>(
           Array.findFirst(options, (option) => option.key === value),
           {
             onNone: () => [
-              OfflineProblem.cases.UnknownOption.make({
+              cases.UnknownOption.make({
                 ...at,
                 input: name,
                 value,
@@ -643,18 +491,16 @@ const checkInputs = <P>(
         const fields = Array.map(group.fields, (each) => each.name)
         const { rows, unknown } = rowsOf(name, fields, values)
         return [
-          ...Array.map(unknown, (input) =>
-            OfflineProblem.cases.UnknownRowInput.make({ ...at, input, group: name, fields })
-          ),
+          ...Array.map(unknown, (input) => cases.UnknownRowInput.make({ ...at, input, group: name, fields })),
           ...Option.match(
             Option.filter(Array.last(rows), (row) => row >= group.max),
             {
               onNone: () => [],
-              onSome: (row) => [OfflineProblem.cases.TooManyRows.make({ ...at, input: name, row, max: group.max })]
+              onSome: (row) => [cases.TooManyRows.make({ ...at, input: name, row, max: group.max })]
             }
           ),
           ...(rows.length < group.min
-            ? [OfflineProblem.cases.TooFewRows.make({ ...at, input: name, rows: rows.length, min: group.min })]
+            ? [cases.TooFewRows.make({ ...at, input: name, rows: rows.length, min: group.min })]
             : []),
           ...Array.flatMap(
             Array.filter(rows, (row) => row < group.max),
@@ -666,19 +512,35 @@ const checkInputs = <P>(
     })
   })
 
+// The links to no node of the workflow on inputs that `problems` says nothing
+// of: those that the node's class does not declare, or checks no name of.
+const strayLinks = (
+  { workflow }: Context,
+  at: At,
+  values: Readonly<Record<string, unknown>>,
+  problems: ReadonlyArray<WorkflowProblem>
+): ReadonlyArray<WorkflowProblem> =>
+  Array.filterMap(Record.toEntries(values), ([input, value]) =>
+    ApiGraph.readsAsLink(value) &&
+    !Record.has(workflow, value[0]) &&
+    !Array.some(problems, (problem) => Predicate.hasProperty(problem, "input") && problem.input === input)
+      ? Result.succeed(cases.MissingSource.make({ ...at, input, source: value[0] }))
+      : Result.failVoid
+  )
+
 /**
  * Every problem with `workflow`, node by node in its order, then its loops.
  * `classOf` describes a node's class, or gives `None` for a class there is
- * none of, which is suggested from `known`; `missed` names a value that is
- * not among its input's choices.
+ * none of, which is suggested from `known`; `missed` says what is wrong with a
+ * value that is not among its input's choices, if anything is.
  */
-export const check = <P>(
+export const check = (
   workflow: Readonly<Record<string, ApiNode>>,
   classOf: (classType: string) => Option.Option<Class>,
   known: ReadonlyArray<Known>,
-  missed: (miss: Miss) => P
-): ReadonlyArray<OfflineProblem | P> => {
-  const context: Context<P> = { workflow, classOf, missed }
+  missed: (miss: Miss) => ReadonlyArray<WorkflowProblem> = (miss) => [notInList(miss)]
+): ReadonlyArray<WorkflowProblem> => {
+  const context: Context = { workflow, classOf, missed }
   // Each unknown class once: comparing it with every known class is slow, and
   // a workflow may hold many nodes of it.
   const suggested = new Map(
@@ -701,18 +563,20 @@ export const check = <P>(
   return [
     ...Array.flatMap(Record.toEntries(workflow), ([nodeId, { class_type: classType, inputs }]) =>
       Option.match(classOf(classType), {
-        onNone: (): ReadonlyArray<OfflineProblem | P> => [
-          OfflineProblem.cases.UnknownNodeClass.make({
+        onNone: (): ReadonlyArray<WorkflowProblem> => [
+          cases.UnknownNodeClass.make({
             nodeId,
             classType,
             closest: suggested.get(classType) ?? []
           })
         ],
-        onSome: (spec) => checkInputs(context, { nodeId, classType }, "", spec.inputs, inputs)
+        onSome: (spec) => {
+          const at = { nodeId, classType }
+          const problems = checkInputs(context, at, "", spec.inputs, inputs)
+          return [...problems, ...strayLinks(context, at, inputs, problems)]
+        }
       })
     ),
-    ...Array.map(ApiGraph.loops(ApiGraph.fromNodes(workflow).graph), (nodes) =>
-      OfflineProblem.cases.Loop.make({ nodes })
-    )
+    ...Array.map(ApiGraph.loops(ApiGraph.fromNodes(workflow).graph), (nodes) => cases.Loop.make({ nodes }))
   ]
 }

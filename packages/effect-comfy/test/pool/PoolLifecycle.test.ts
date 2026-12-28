@@ -6,6 +6,7 @@ import type { ComfyError } from "../../src/index.ts"
 import { ComfyBackends, PoolError, PoolLifecycle, PoolRouting } from "../../src/pool/index.ts"
 import { down, type Network, passes, passesAfter, refused, up } from "../network.ts"
 import { type Gpu, gpu0, gpu1, nameOf, openPool } from "../pools.ts"
+import { untyped } from "../untyped.ts"
 
 const Platform = NodeSocket.layerWebSocketConstructor
 
@@ -100,7 +101,13 @@ layer(Platform)("A backend that joins a pool", (test) => {
       { ready: { timeout: "1 minute", nodeClasses: ["KSampler", "SAM2Segment"] } },
       `The ComfyUI backend "gpu-0" answered without the node classes SAM2Segment within 1m`
     ],
-    ["fails its warm-up", up, { warmup: [workflow("Fails")] }, "CUDA out of memory"]
+    ["fails its warm-up", up, { warmup: [workflow("Fails")] }, "CUDA out of memory"],
+    [
+      "is to warm up with something else than a workflow",
+      up,
+      { warmup: [untyped("a fox")] },
+      "This is not a ComfyUI workflow. Save one from ComfyUI with File > Save, or export it with File > Export (API)."
+    ]
   ])("is not left in the pool when it %s", ([, network, options, message]) =>
     Effect.gen(function* () {
       const opened = yield* openEmptyPool([{}])

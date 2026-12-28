@@ -5,6 +5,7 @@ import { Array, Effect, Layer, Predicate, Record, Schema } from "effect"
 import { ComfyClient, ComfyError } from "../../../src/index.ts"
 import * as Wire from "../../../src/internal/wire.ts"
 import { DryRun, Samples } from "../../../src/testing/index.ts"
+import { ApiWorkflow } from "../../../src/workflow/index.ts"
 import * as Recording from "../../recorded/Recording.ts"
 import { node } from "../nodes.ts"
 import { type Request, changed, decodeObjectInfo, refusal, sampleDryRun } from "./workflows.ts"
@@ -41,15 +42,6 @@ layer(sampleDryRun)("A dry run refuses", (it) => {
       {
         errorType: "missing_node_type",
         message: "Node 'NoSuchNode' not found. The custom node may not be installed.",
-        details: "Node ID '#10'"
-      }
-    ],
-    [
-      "a node with no class",
-      { workflow: { ...txt2img, "10": { inputs: {}, _meta: { title: "Mine" } } } },
-      {
-        errorType: "missing_node_type",
-        message: "Node 'Mine' has no class_type. The workflow may be corrupted or a custom node is missing.",
         details: "Node ID '#10'"
       }
     ],
@@ -119,6 +111,23 @@ layer(sampleDryRun)("A dry run refuses", (it) => {
       "a link of three parts",
       ["7", node("CLIPTextEncode", { text: "blurry", clip: ["4", 1, 2] })],
       ["7", "bad_linked_input", "clip", "clip"]
+    ],
+    // ComfyUI itself takes the next three. Its worker ends as it comes to a node that is not there, and the
+    // output of one that is takes the list's place.
+    [
+      "a list that ComfyUI reads as a link to no node",
+      ["6", node("CLIPTextEncode", { text: "a cat", clip: { __value__: ["cat", 2] } })],
+      ["6", "bad_linked_input", "clip", "clip"]
+    ],
+    [
+      "a list that ComfyUI reads as a link to a node",
+      ["6", node("CLIPTextEncode", { text: "a cat", clip: { __value__: ["4", 1] } })],
+      ["6", "bad_linked_input", "clip", "clip"]
+    ],
+    [
+      "a link to no node, on an input that the class lacks",
+      ["6", node("CLIPTextEncode", { text: "a cat", clip: ["4", 1], extra: ["cat", 2] })],
+      ["6", "exception_during_inner_validation", "positive", "'cat'"]
     ],
     [
       "a link to no node, at an output",
@@ -199,7 +208,7 @@ layer(sampleDryRun)("A dry run refuses", (it) => {
 
 const decodeRejected = Schema.decodeUnknownEffect(Wire.PromptRejected)
 
-const decodePrompt = Schema.decodeUnknownEffect(Schema.Struct({ prompt: Schema.Record(Schema.String, Schema.Unknown) }))
+const decodePrompt = Schema.decodeUnknownEffect(Schema.Struct({ prompt: ApiWorkflow.ApiWorkflow }))
 
 const jsonOf = (body: Recording.Body | undefined): unknown =>
   body !== undefined && Recording.Body.guards.Json(body) ? body.value : undefined

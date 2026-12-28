@@ -8,7 +8,7 @@ const sourceOf = (value: unknown): Option.Option<string> =>
     ? Option.some(value[0])
     : Option.none()
 
-const kept = (before: ApiWorkflow.Nodes, after: ApiWorkflow.Nodes): ReadonlyArray<string> => {
+const kept = (before: ApiWorkflow.ApiWorkflow, after: ApiWorkflow.ApiWorkflow): ReadonlyArray<string> => {
   const known = new Map<string, boolean>()
   const isKept = (id: string): boolean => {
     const answer = known.get(id)
@@ -35,4 +35,4 @@ const kept = (before: ApiWorkflow.Nodes, after: ApiWorkflow.Nodes): ReadonlyArra
 }
 
 /** The nodes that ComfyUI doesn't run again when `after` comes after `before`. The changes only set values. */
-export const keptOf = lastOf((before: ApiWorkflow.Nodes, after: ApiWorkflow.Nodes) => kept(before, after))
+export const keptOf = lastOf((before: ApiWorkflow.ApiWorkflow, after: ApiWorkflow.ApiWorkflow) => kept(before, after))

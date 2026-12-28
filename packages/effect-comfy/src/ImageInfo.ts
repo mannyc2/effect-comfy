@@ -14,6 +14,8 @@
  * @since 0.0.4
  */
 import { Array, Bytes, Effect, Option, Pull, Ref, Schema, Stream } from "effect"
+import { exifOrientation } from "./internal/exif.ts"
+import { signature as pngSignature } from "./internal/png.ts"
 
 /**
  * The formats `ImageInfo` reads.
@@ -191,7 +193,6 @@ const text = (bytes: Uint8Array, start: number, length: number): string =>
 
 const utf8 = new TextEncoder()
 
-const pngSignature = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 // Pillow takes a JPEG only when its first marker follows the start of image.
 const jpegSignature = new Uint8Array([0xff, 0xd8, 0xff])
 const gifSignatures = [utf8.encode("GIF87a"), utf8.encode("GIF89a")]
@@ -244,45 +245,8 @@ const sized = (format: Format, stored: readonly [width: number, height: number],
 // directory, at its start.
 const maxExifBytes = 64 * 1024
 
-// The orientation tag (0x0112) of TIFF data, as EXIF holds it, in the first
-// directory; 1 when it is not there or not 1 to 8, which Pillow leaves as is.
-const orientationOf = (exif: Uint8Array): number => {
-  const tiff = startsWith(exif, exifPrefix) ? exif.subarray(exifPrefix.length) : exif
-  if (tiff.length < 8) {
-    return 1
-  }
-  const order = text(tiff, 0, 2)
-  if (order !== "II" && order !== "MM") {
-    return 1
-  }
-  const little = order === "II"
-  const data = view(tiff)
-  if (data.getUint16(2, little) !== 42) {
-    return 1
-  }
-  const directory = data.getUint32(4, little)
-  if (directory + 2 > tiff.length) {
-    return 1
-  }
-  const entries = data.getUint16(directory, little)
-  for (let index = 0; index < entries; index++) {
-    const entry = directory + 2 + index * 12
-    if (entry + 12 > tiff.length) {
-      return 1
-    }
-    if (data.getUint16(entry, little) === 0x0112) {
-      // One SHORT (3), as EXIF says, or LONG (4), which Pillow reads as well.
-      // Of another type or count, the entry may hold an offset instead.
-      const type = data.getUint16(entry + 2, little)
-      if ((type !== 3 && type !== 4) || data.getUint32(entry + 4, little) !== 1) {
-        return 1
-      }
-      const value = type === 4 ? data.getUint32(entry + 8, little) : data.getUint16(entry + 8, little)
-      return value >= 1 && value <= 8 ? value : 1
-    }
-  }
-  return 1
-}
+// Upright where the EXIF data does not say, as Pillow leaves it.
+const orientationOf = (exif: Uint8Array): number => Option.getOrElse(exifOrientation(exif), () => 1)
 
 const readPng = Effect.fnUntraced(function* <E>(reader: Reader<E>) {
   yield* reader.skip(pngSignature.length)

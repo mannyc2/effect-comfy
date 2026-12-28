@@ -8,11 +8,9 @@
  * - `extractTemplateAffinity`: the same key for a template run with params,
  *   read from the template's description.
  */
-import { Array, Option, Predicate, Record, Schema, String } from "effect"
-import { ApiNode, type ApiWorkflow } from "../../workflow/ApiWorkflow.ts"
+import { Array, Option, Predicate, Record, String } from "effect"
+import { type ApiWorkflow, classTypes } from "../../workflow/ApiWorkflow.ts"
 import type * as Template from "../../workflow/Template.ts"
-
-const decodeApiNode = Schema.decodeUnknownOption(ApiNode)
 
 /** The weight tiers, heaviest first; `PoolAffinity.Tier` is made of them. */
 export const tierOrder = ["model", "encoder", "vae", "processor", "adapter"] as const
@@ -27,16 +25,11 @@ export interface AffinityConfig {
 }
 
 /** Unique, sorted ComfyUI `class_type` names referenced by `workflow`. */
-export const extractNodeClasses = (workflow: ApiWorkflow): ReadonlyArray<string> => {
-  const classes: Array<string> = []
-  for (const raw of Record.values(workflow)) {
-    const node = decodeApiNode(raw)
-    if (Option.isSome(node) && !String.isEmpty(node.value.class_type)) {
-      classes.push(node.value.class_type)
-    }
-  }
-  return Array.sort(Array.dedupe(classes), String.Order)
-}
+export const extractNodeClasses = (workflow: ApiWorkflow): ReadonlyArray<string> =>
+  Array.sort(
+    Array.filter(classTypes(workflow), (classType) => !String.isEmpty(classType)),
+    String.Order
+  )
 
 // ComfyUI names a DynamicGroup's fields `<group>.<index>.<field>`, the index
 // written without leading zeros.
@@ -95,16 +88,10 @@ const keyOf = (config: AffinityConfig, parts: ReadonlyArray<Part>): Option.Optio
 export const extractWorkflowAffinity = (config: AffinityConfig, workflow: ApiWorkflow): Option.Option<string> =>
   keyOf(
     config,
-    Array.flatMap(Record.values(workflow), (raw) =>
-      Option.match(decodeApiNode(raw), {
-        onNone: () => [],
-        onSome: (node) =>
-          Array.getSomes(
-            Array.map(Record.toEntries(node.inputs), ([input, value]) =>
-              loaderPart(config, node.class_type, input, value)
-            )
-          )
-      })
+    Array.flatMap(Record.values(workflow), (node) =>
+      Array.getSomes(
+        Array.map(Record.toEntries(node.inputs), ([input, value]) => loaderPart(config, node.class_type, input, value))
+      )
     )
   )
 

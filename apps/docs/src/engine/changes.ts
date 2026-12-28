@@ -10,7 +10,7 @@ export type Changes = typeof Changes.Type
 export const none: Changes = {}
 
 /** The workflow with them. */
-export const changed = (workflow: ApiWorkflow.Nodes, changes: Changes): ApiWorkflow.Nodes =>
+export const changed = (workflow: ApiWorkflow.ApiWorkflow, changes: Changes): ApiWorkflow.ApiWorkflow =>
   Record.isEmptyRecord(changes)
     ? workflow
     : Record.map(workflow, (node, id) =>
@@ -35,7 +35,7 @@ export const without = (changes: Changes, keys: ReadonlyArray<Key>): Changes =>
 /** With a value for each of these. One that the recipe has already is no change. */
 export const withValue = (
   changes: Changes,
-  workflow: ApiWorkflow.Nodes,
+  workflow: ApiWorkflow.ApiWorkflow,
   keys: ReadonlyArray<Key>,
   value: Value
 ): Changes =>

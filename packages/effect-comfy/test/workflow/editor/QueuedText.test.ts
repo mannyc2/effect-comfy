@@ -1,11 +1,11 @@
 /** What the editor rewrites in a text as it queues, and what is refused because only the editor can fill it in. */
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { EditorWorkflow } from "../../../src/workflow/index.ts"
+import { WorkflowProblem } from "../../../src/workflow/index.ts"
 import { classOf } from "../../classes.ts"
 import { problemsOf, samples, sent, workflowOf } from "./graphs.ts"
 
-const { Problem } = EditorWorkflow
+const Problem = WorkflowProblem.WorkflowProblem
 
 describe("A prompt", () => {
   it.effect.each<readonly [what: string, saved: string, sends: string]>([
@@ -51,6 +51,7 @@ describe("A filename prefix", () => {
       assert.deepStrictEqual(yield* problemsOf(workflow), [
         Problem.cases.QueueTimeValue.make({
           nodeId: "2",
+          classType: "SaveImage",
           input: "filename_prefix",
           reason: `the editor fills in ${pattern} patterns here when it queues; write the prefix it should send`
         })

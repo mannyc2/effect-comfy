@@ -98,7 +98,7 @@ layer(Platform)("A host of several ComfyUIs", (test) => {
     Effect.gen(function* () {
       const host = yield* openPoolHost(yield* openPool([{}, {}]))
       for (const id of [gpu0, gpu1]) {
-        const comfy = yield* host.poolClient({ token: FakeComfy.token }, rpcOf(id))
+        const comfy = yield* host.client({ token: FakeComfy.token }, rpcOf(id))
         const promptId = yield* ComfySchema.randomPromptId
         yield* ComfySchema.outputsOf(comfy("Run", { workflow: workflow("KSampler"), promptId, previews: false }))
         const preview = yield* host.send("GET", `/previews/${promptId}`, login)
@@ -112,7 +112,7 @@ layer(Platform)("A host of several ComfyUIs", (test) => {
     Effect.gen(function* () {
       const serialization = RpcSerialization.layerSchemaBinary()
       const host = yield* openPoolHost(yield* openPool([{}]), { serialization })
-      const comfy = yield* host.typedClient({ token: FakeComfy.token, serialization }, path)
+      const comfy = yield* host.poolClient({ token: FakeComfy.token, serialization }, path)
       assert.isTrue(Bytes.Equivalence(yield* comfy("GetImage", FakeComfy.outputImage), FakeComfy.imageBytes))
     }).pipe(Effect.scoped)
   )

@@ -149,7 +149,7 @@ const keepWriting = Effect.fnUntraced(function* (
   const hideWorkflow = yield* hiddenOnce(mark)
   const write = Effect.fnUntraced(
     function* ({ following, server }: State) {
-      const { workflow } = following
+      const { workflow } = following.tracker
       yield* records.save({
         version: 1,
         id,

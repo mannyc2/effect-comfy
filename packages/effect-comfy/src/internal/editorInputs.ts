@@ -99,9 +99,19 @@ export const isCustomComboOption = (input: string): boolean => /^option[1-9]\d*$
 export const givenTo = (classType: string): ReadonlyArray<string> =>
   Option.getOrElse(Record.get(byClass, classType), () => [])
 
+// Inputs a class declares for what the editor keeps there itself: the boxes a
+// canvas last started from, by which it tells new ones, and the names of a
+// node's branches.
+const keptByEditor: Readonly<Record<string, ReadonlyArray<string>>> = {
+  CreateBoundingBoxes: ["last_incoming"],
+  BranchNode: ["branch_names"]
+}
+
 /** Whether the editor gives a node of class `classType` the input `input` itself. */
 export const givenByEditor = (classType: string, input: string): boolean =>
-  Array.contains(givenTo(classType), input) || (classType === "CustomCombo" && isCustomComboOption(input))
+  Array.contains(givenTo(classType), input) ||
+  (classType === "CustomCombo" && isCustomComboOption(input)) ||
+  Option.exists(Record.get(keptByEditor, classType), (inputs) => Array.contains(inputs, input))
 
 /**
  * The input of the node that the editor works out from `input` when it

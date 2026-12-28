@@ -46,7 +46,7 @@ export const record = Effect.fnUntraced(function* (folder: string, id: string) {
   const { part, setup } = yield* load(id)
   const beside = yield* Effect.forEach(setup.beside, (other) => load(other))
   const caller = yield* Effect.transposeOption(Option.map(setup.caller, (other) => load(other)))
-  let taken = Option.none<ApiWorkflow.Nodes>()
+  let taken = Option.none<ApiWorkflow.ApiWorkflow>()
   let problem = Option.none<string>()
   const outputs = yield* Stream.runCollect(
     play({
@@ -67,14 +67,14 @@ export const record = Effect.fnUntraced(function* (folder: string, id: string) {
   return { outputs, taken, problem }
 })
 
-const readWorkflow = Schema.decodeUnknownOption(Schema.fromJsonString(ApiWorkflow.Nodes))
+const readWorkflow = Schema.decodeUnknownOption(Schema.fromJsonString(ApiWorkflow.ApiWorkflow))
 
 /** The workflow that a program is about: the last that it has run, or else one that it prints, or that it reads. */
 export const workflowOf = (
   outputs: ReadonlyArray<Output>,
-  taken: Option.Option<ApiWorkflow.Nodes>,
+  taken: Option.Option<ApiWorkflow.ApiWorkflow>,
   files: ReadonlyArray<Beside>
-): Option.Option<ApiWorkflow.Nodes> =>
+): Option.Option<ApiWorkflow.ApiWorkflow> =>
   Option.firstSomeOf([
     taken,
     Array.findLast(outputs, (output) => (Output.guards.Printed(output) ? readWorkflow(output.text) : Option.none())),

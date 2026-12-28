@@ -2,8 +2,8 @@ import { NodeHttpServer, NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import { Array, Config, ConfigProvider, Context, Effect, Layer } from "effect"
 import { FetchHttpClient, HttpClient, HttpServer } from "effect/http"
-import { ComfyConnection } from "effect-comfy"
-import { ClusterClient } from "effect-comfy/host"
+import { ComfyClient, ComfyConnection } from "effect-comfy"
+import { ClusterControl } from "effect-comfy/host"
 import { PoolSchema } from "effect-comfy/pool"
 import { inspectAndQueue, multiHostRoutes, program, statsOnBackend } from "../src/11-multi-backend-host.ts"
 import { FakeComfy, FakeComfyLive, Samples } from "./fake.ts"
@@ -35,11 +35,7 @@ layer(Layer.mergeAll(FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor
     Effect.gen(function* () {
       const options = { url: `ws://${yield* startHost}/rpc`, token: FakeComfy.token }
       const clients = yield* Layer.build(
-        Layer.mergeAll(
-          ClusterClient.layerRemote(options),
-          ClusterClient.layerControlRemote(options),
-          ClusterClient.layerComfyClient(options)
-        )
+        Layer.merge(ComfyClient.layerRemote(options), ClusterControl.layerRemote(options))
       )
       const { backends, location } = yield* Effect.provideContext(inspectAndQueue(Samples.txt2img), clients)
       assert.deepStrictEqual(

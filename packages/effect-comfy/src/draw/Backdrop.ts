@@ -158,11 +158,10 @@ export const blueprint: Backdrop = {
  * import { Array, Effect } from "effect"
  * import { Backdrop, Fonts, Frame, WorkflowImage, WorkflowView } from "effect-comfy/draw"
  * import { Samples } from "effect-comfy/testing"
- * import { EditorWorkflow } from "effect-comfy/workflow"
  *
  * const image = { mime: "image/png", data: "iVBORw0KGgo=", width: 64, height: 48 }
  * const drawn = Effect.gen(function* () {
- *   const view = yield* WorkflowView.make(yield* EditorWorkflow.decode(Samples.txt2imgEditor), {})
+ *   const view = yield* WorkflowView.make(Samples.txt2imgEditor, {})
  *   const frame = Frame.window({ backdrop: Backdrop.picture() })
  *   return yield* WorkflowImage.scene(WorkflowView.withPictures(view, { "9": image }), { frame })
  * })

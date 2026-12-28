@@ -481,7 +481,9 @@ describe("A validation report a custom node or another server wrote", () => {
   it.effect("keeps what it can read, so neither the rejection nor the queued prompt is lost", () =>
     Effect.gen(function* () {
       const comfy = yield* answersOddly
-      const rejected = yield* Effect.flip(comfy.prompts.queuePrompt({ workflow: { "4": {} } }))
+      const rejected = yield* Effect.flip(
+        comfy.prompts.queuePrompt({ workflow: { "4": { class_type: "Odd", inputs: {} } } })
+      )
       assert.instanceOf(rejected, ComfyError.PromptValidationError)
       assert.isUndefined(rejected.details)
       // Neither `node_id` nor `class_type` is a string, which leaves nothing.

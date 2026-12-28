@@ -5,26 +5,11 @@
 import { Array, Option, Predicate, Record, Schema, String } from "effect"
 import { fileRef, type ImageRef } from "../../ComfySchema.ts"
 import { splitName } from "../../internal/files.ts"
-import { ApiNode } from "../../workflow/ApiWorkflow.ts"
-import * as EditorWorkflow from "../../workflow/EditorWorkflow.ts"
+import * as Workflow from "../../workflow/Workflow.ts"
 
 // A request is untrusted: past this many values, it is not read at all.
 const MAX_VALUES = 10_000
 
-const decodeApiNode = Schema.decodeUnknownOption(ApiNode)
-const decodeEditorNode = Schema.decodeUnknownOption(EditorWorkflow.Node)
-// Where an editor workflow keeps its nodes, read without decoding a node, so
-// that counting them costs little whatever they hold.
-const decodeEditorShape = Schema.decodeUnknownOption(
-  Schema.Struct({
-    nodes: Schema.Array(Schema.Unknown),
-    definitions: Schema.optional(
-      Schema.Struct({
-        subgraphs: Schema.optional(Schema.Array(Schema.Struct({ nodes: Schema.Array(Schema.Unknown) })))
-      })
-    )
-  })
-)
 // An API node's input wired to another node's output: `[node id, output index]`.
 const isLink = Schema.is(Schema.Tuple([Schema.String, Schema.Int]))
 
@@ -33,48 +18,21 @@ const isLink = Schema.is(Schema.Tuple([Schema.String, Schema.Int]))
  * either format, and a template's params.
  */
 export interface FileSources {
-  readonly workflow?: Readonly<Record<string, unknown>> | undefined
+  readonly workflow?: Workflow.Workflow | undefined
   readonly params?: Readonly<Record<string, unknown>> | undefined
 }
 
 // The values a workflow gives its nodes: an editor node's widget values, its
 // subgraphs' included, or an API node's inputs without its links. Titles,
-// class names and ids name no file. None past `MAX_VALUES` nodes, counted
-// before any is decoded.
-const nodeValues = (workflow: Readonly<Record<string, unknown>>): Option.Option<ReadonlyArray<unknown>> => {
-  if (!EditorWorkflow.isEditorFormat(workflow)) {
-    const nodes = Record.values(workflow)
-    return nodes.length > MAX_VALUES
-      ? Option.none()
-      : Option.some(
-          Array.flatMap(nodes, (raw) =>
-            Option.match(decodeApiNode(raw), {
-              onNone: () => [],
-              onSome: (node) => Array.filter(Record.values(node.inputs), (value) => !isLink(value))
-            })
-          )
-        )
-  }
-  return Option.match(decodeEditorShape(workflow), {
-    onNone: () => Option.some([]),
-    onSome: (editor) => {
-      const nodes = [
-        ...editor.nodes,
-        ...Array.flatMap(editor.definitions?.subgraphs ?? [], (subgraph) => subgraph.nodes)
-      ]
-      return nodes.length > MAX_VALUES
-        ? Option.none()
-        : Option.some(
-            Array.flatMap(nodes, (raw) =>
-              Option.match(decodeEditorNode(raw), {
-                onNone: () => [],
-                onSome: (node) => [node.widgets_values, node.widgets_values_named]
-              })
-            )
-          )
-    }
-  })
-}
+// class names and ids name no file.
+const nodeValues = (workflow: Workflow.Workflow): ReadonlyArray<unknown> =>
+  Workflow.isEditor(workflow)
+    ? Array.flatMap([workflow, ...(workflow.definitions?.subgraphs ?? [])], ({ nodes }) =>
+        Array.flatMap(nodes, (node) => [node.widgets_values, node.widgets_values_named])
+      )
+    : Array.flatMap(Record.values(workflow), (node) =>
+        Array.filter(Record.values(node.inputs), (value) => !isLink(value))
+      )
 
 // Every string in `roots`, however deeply nested, or none past `MAX_VALUES`
 // values: a file left unread could be on another backend, so a partial list
@@ -134,9 +92,10 @@ export const fileRefOf = (value: string): Option.Option<ImageRef> =>
  * pool reads.
  */
 export const filesNamedBy = (sources: FileSources): Option.Option<ReadonlyArray<ImageRef>> =>
-  Option.flatMap(sources.workflow === undefined ? Option.some([]) : nodeValues(sources.workflow), (values) =>
-    Option.map(
-      stringsIn([...values, ...(sources.params === undefined ? [] : Record.values(sources.params))]),
-      (strings) => Array.getSomes(Array.map(Array.dedupe(strings), (value) => fileRefOf(value)))
-    )
+  Option.map(
+    stringsIn([
+      ...(sources.workflow === undefined ? [] : nodeValues(sources.workflow)),
+      ...Record.values(sources.params ?? {})
+    ]),
+    (strings) => Array.getSomes(Array.map(Array.dedupe(strings), (value) => fileRefOf(value)))
   )

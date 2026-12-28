@@ -23,7 +23,7 @@ const given = {
 }
 const sent = { ratio: null, most: null, since: "1970-01-01T00:00:00.000Z", list: [null, 1, {}], text: "a robot" }
 
-const workflow = { "1": node("PreviewAny", given), left_out: undefined }
+const workflow = { "1": node("PreviewAny", given) }
 
 type Client = ComfyClient.ComfyClient["Service"]
 type Around = Layer.Success<typeof ComfyUI> | Effect.Services<ReturnType<typeof openHost>>
@@ -62,8 +62,7 @@ layer(ComfyUI)("values without a word in JSON", (it) => {
     ],
     ["a client that is recorded", clientOf(Cassette.layerRecord.pipe(Layer.provide(direct)))],
     ["a host's client over WebSocket", Effect.flatMap(openHost(), (host) => host.client())],
-    ["a host's client over HTTP", Effect.flatMap(openHost({ protocol: "http" }), (host) => host.client())],
-    ["a client for hosts of several ComfyUIs", Effect.flatMap(openHost(), (host) => host.poolClient())]
+    ["a host's client over HTTP", Effect.flatMap(openHost({ protocol: "http" }), (host) => host.client())]
   ])("are sent as JSON.stringify writes them by %s", ([, open]) =>
     Effect.gen(function* () {
       const comfy = yield* open
@@ -83,11 +82,11 @@ layer(ComfyUI)("values without a word in JSON", (it) => {
       yield* comfy("UpdateAsset", { id, userMetadata: { note: given } })
       assert.deepStrictEqual((yield* comfy("GetAsset", { id })).userMetadata, { note: sent })
 
-      // A node left undefined is no node, and a value left undefined leaves the workflow's own.
+      // A value left undefined leaves the workflow's own.
       const { Inline } = ComfySchema.TemplateSource.cases
       yield* Stream.runDrain(
         comfy("RunTemplate", {
-          source: Inline.make({ workflow: { ...Samples.txt2img, left_out: undefined } }),
+          source: Inline.make({ workflow: Samples.txt2img }),
           params: { "6.text": undefined }
         })
       )
@@ -99,7 +98,7 @@ layer(ComfyUI)("values without a word in JSON", (it) => {
     Effect.gen(function* () {
       const context = yield* Layer.build(DryRun.layer({ objectInfo: yield* objectInfo }))
       const comfy = Context.get(context, ComfyClient.ComfyClient)
-      yield* comfy("QueuePrompt", { workflow: { ...noted(given), left_out: undefined } })
+      yield* comfy("QueuePrompt", { workflow: noted(given) })
       assert.deepStrictEqual(yield* Context.get(context, DryRun.DryRun).queued, [noted(sent)])
     })
   )

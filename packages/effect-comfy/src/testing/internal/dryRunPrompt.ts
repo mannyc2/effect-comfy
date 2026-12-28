@@ -1,7 +1,7 @@
 /** What a dry run does with a prompt: ComfyUI's check, then a run that gives the images it would. */
-import { Array, Effect, Option, Predicate, Random, Record, Ref, Schema, String } from "effect"
+import { Array, Effect, Option, Predicate, Random, Record, Ref, String } from "effect"
 import * as ComfySchema from "../../ComfySchema.ts"
-import * as ApiWorkflow from "../../workflow/ApiWorkflow.ts"
+import type * as ApiWorkflow from "../../workflow/ApiWorkflow.ts"
 import * as NodeSpec from "../../workflow/NodeSpec.ts"
 import * as Python from "./python.ts"
 import * as ValidatePrompt from "./validatePrompt.ts"
@@ -23,8 +23,6 @@ interface ImageNode {
   readonly id: string
   readonly prefix: Option.Option<string>
 }
-
-const decodeNode = Schema.decodeUnknownOption(ApiWorkflow.ApiNode)
 
 // A node's `filename_prefix`, or ComfyUI's default for one another node gives.
 const prefixOf = (spec: NodeSpec.NodeSpec, node: ApiWorkflow.ApiNode): Option.Option<string> =>
@@ -103,7 +101,7 @@ export const makeOnPrompt = Effect.fnUntraced(function* (objectInfo: NodeSpec.Ob
     return Array.getSomes(
       Array.map(runOrder(workflow, needed), (id) =>
         Option.gen(function* () {
-          const node = yield* Option.flatMap(Record.get(workflow, id), (value) => decodeNode(value))
+          const node = yield* Record.get(workflow, id)
           const spec = yield* Record.get(imageClasses, node.class_type)
           return { id, prefix: prefixOf(spec, node) }
         })

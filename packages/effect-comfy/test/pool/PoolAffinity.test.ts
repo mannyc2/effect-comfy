@@ -75,12 +75,11 @@ describe("PoolAffinity.workflowKey", () => {
       ["adapter:ink.st", "adapter:oil.st"]
     ],
     [
-      "no link, empty name, number or node without a class",
+      "no link, empty name or number",
       {
         link: checkpoint(["9", 0]),
         empty: checkpoint(""),
         number: checkpoint(3),
-        classless: { inputs: { ckpt_name: "orphan.st" } },
         lora: lora("ink.st")
       },
       ["adapter:ink.st"]

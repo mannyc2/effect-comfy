@@ -6,7 +6,6 @@
  * from a saved node list, so no ComfyUI needs to be running.
  */
 import {
-  Array,
   Console,
   Effect,
   FileSystem,
@@ -14,33 +13,22 @@ import {
   Path,
   type PlatformError,
   Record,
-  Schema,
+  type Schema,
   type Scope,
   String
 } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import type { Headers } from "effect/http"
 import type { ComfyClient } from "effect-comfy"
-import { RpcCli } from "effect-comfy/cli"
+import type { RpcCli } from "effect-comfy/cli"
 import { GraphCodegen } from "effect-comfy/graph"
-import { EditorWorkflow, NodeSpec } from "effect-comfy/workflow"
+import { EditorWorkflow, NodeSpec, Workflow } from "effect-comfy/workflow"
 import { nodeClasses } from "../internal/nodeClasses.ts"
 import { objectInfoFlag } from "../internal/objectInfo.ts"
 import { isDeclared, printDeclared } from "../internal/printError.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
 import type { Unusable } from "../internal/unusable.ts"
-import { nodesIn, readWorkflowFile } from "../internal/workflows.ts"
-
-const InvalidWorkflowJson = Schema.fromJsonString(Schema.toCodecJson(GraphCodegen.InvalidWorkflow), { space: 2 })
-
-const isInvalidWorkflow = Schema.is(GraphCodegen.InvalidWorkflow)
-
-// Printed as JSON, the way a declared error is, with every problem in it.
-const printInvalid = (error: GraphCodegen.InvalidWorkflow) =>
-  Schema.encodeEffect(InvalidWorkflowJson)(error).pipe(
-    Effect.flatMap((json) => Console.error(json)),
-    Effect.andThen(Effect.fail(new RpcCli.ProcedureFailed({ tag: "to-ts" })))
-  )
+import { readWorkflowFile } from "../internal/workflows.ts"
 
 /**
  * The workflow in the API format, and the classes it uses: from `saved`, or
@@ -55,21 +43,15 @@ const readWorkflow = Effect.fnUntraced(function* <E, R, EH, RH>(
   headers?: Effect.Effect<Headers.Headers, EH, RH>
 ) {
   const workflow = yield* readWorkflowFile(file)
-  if (EditorWorkflow.isEditorFormat(workflow)) {
-    const editor = yield* EditorWorkflow.decode(workflow)
-    const specs = NodeSpec.fromObjectInfo(yield* nodeClasses(EditorWorkflow.classTypes(editor), saved, client, headers))
-    return { api: yield* EditorWorkflow.toApi(editor, specs), specs }
-  }
-  const api = yield* nodesIn(file, workflow)
-  const classTypes = Array.dedupe(Array.map(Record.values(api), (node) => node.class_type))
-  return { api, specs: NodeSpec.fromObjectInfo(yield* nodeClasses(classTypes, saved, client, headers)) }
+  const specs = NodeSpec.fromObjectInfo(yield* nodeClasses(Workflow.classTypes(workflow), saved, client, headers))
+  return { api: Workflow.isEditor(workflow) ? yield* EditorWorkflow.toApi(workflow, specs) : workflow, specs }
 })
 
 /**
  * The command, which builds `client` only to ask the server for node classes,
- * in a scope that closes once it has them. A workflow that cannot be written
- * as code, and a declared error (`ConversionFailed`, or the server failing to
- * answer), are printed as JSON.
+ * in a scope that closes once it has them. A declared error (`ConversionFailed`,
+ * for a workflow that cannot be converted or written as code too, or the server
+ * failing to answer) is printed as JSON.
  */
 export const toTs = <E, R, EH = never, RH = never>(
   client: Effect.Effect<ComfyClient.ComfyClient["Service"], E, R>,
@@ -128,10 +110,6 @@ export const toTs = <E, R, EH = never, RH = never>(
         yield* fs.writeFileString(input.out.value, source)
         return yield* Console.error(`wrote ${Record.size(api)} nodes to ${input.out.value}`)
       },
-      Effect.catchIf(
-        (error) => isInvalidWorkflow(error),
-        (error) => printInvalid(error)
-      ),
       Effect.catchIf(
         (error) => isDeclared(error),
         (error) => printDeclared(error, "to-ts")

@@ -50,15 +50,16 @@ export interface Lab {
 export const fileOf = (text: string, width: number, height: number): string =>
   `/pictures/shapes/${pictureOf(text).name}-${width > height ? "wide" : width < height ? "tall" : "square"}.webp`
 
-const readNodes = Schema.decodeUnknownEffect(ApiWorkflow.Nodes)
-const nodeOf = (nodes: ApiWorkflow.Nodes, type: string) => Array.head(ApiWorkflow.findNodes(nodes, { classType: type }))
-const idOf = (nodes: ApiWorkflow.Nodes, type: string): string =>
+const readNodes = Schema.decodeUnknownEffect(ApiWorkflow.ApiWorkflow)
+const nodeOf = (nodes: ApiWorkflow.ApiWorkflow, type: string) =>
+  Array.head(ApiWorkflow.findNodes(nodes, { classType: type }))
+const idOf = (nodes: ApiWorkflow.ApiWorkflow, type: string): string =>
   Option.match(nodeOf(nodes, type), { onNone: () => "", onSome: ([id]) => id })
 const isWhole = Schema.is(Schema.Int)
 const isText = Schema.is(Schema.String)
 
 /** What a workflow that ComfyUI was sent makes. */
-export const madeBy = (nodes: ApiWorkflow.Nodes) => {
+export const madeBy = (nodes: ApiWorkflow.ApiWorkflow) => {
   const valueOf = (type: string, input: string): Option.Option<unknown> =>
     Option.flatMap(nodeOf(nodes, type), ([, { inputs }]) => Record.get(inputs, input))
   const whole = (type: string, input: string, otherwise: number): number =>

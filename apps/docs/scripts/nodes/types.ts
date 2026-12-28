@@ -45,7 +45,7 @@ export const outputType = (specs: Specs, name: string, output: number): string =
 /** What comes out of an output in a workflow, also of one that gives whatever came to its node. */
 export const broughtBy = (
   specs: Specs,
-  workflow: ApiWorkflow.Nodes,
+  workflow: ApiWorkflow.ApiWorkflow,
   { id, slot }: Pick<ApiWorkflow.LinkSource, "id" | "slot">,
   seen: ReadonlyArray<string> = []
 ): Option.Option<string> =>

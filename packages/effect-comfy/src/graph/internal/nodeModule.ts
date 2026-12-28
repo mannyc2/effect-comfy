@@ -9,13 +9,15 @@ import { Array, Codegen, Match, Option, Order, Predicate, Record, Result, Schema
 import * as EditorInputs from "../../internal/editorInputs.ts"
 import * as FileList from "../../internal/fileList.ts"
 import { escapeInvisible, hasInvisible, invisible } from "../../internal/invisible.ts"
+import { linkValueSchema, widgetValueSchema } from "../../internal/linkValues.ts"
 import {
   type Choice,
   InputSpec,
   inputSlot,
   type InputSlot,
   type NodeSpec,
-  socketType
+  socketType,
+  typeOf
 } from "../../workflow/NodeSpec.ts"
 
 // -----------------------------------------------------------------------------
@@ -239,7 +241,14 @@ export const isWidget = (slot: InputSlot): boolean =>
   !slot.forceInput &&
   (slot.spec.default !== undefined || EditorInputs.drawsWidget(socketType(slot), slot))
 
-const isJson = Schema.is(Schema.Json)
+/**
+ * The schema of the value that an input of a type that is no value type takes,
+ * or `None` for one that only takes links.
+ */
+export const givenSchema = (slot: InputSlot): Option.Option<Schema.Codec<Schema.Json>> => {
+  const type = typeOf(slot.spec)
+  return isWidget(slot) ? Option.some(widgetValueSchema(type)) : linkValueSchema(type)
+}
 
 // The choice the editor starts a combo at: its default, unless that is empty
 // (`""` or `0`), which the editor skips for the first choice. A default that is
@@ -256,7 +265,7 @@ const startingChoice = (combo: ComboSpec): Choice | undefined => {
  * editor sends no default, and neither does the module. A server file, a list
  * of choices (which the editor starts empty), an input that takes links only,
  * an unreadable one and a dynamic one have none either, and a copy of an
- * Autogrow gets none.
+ * Autogrow gets none. Nor has an input whose default it does not take.
  */
 export const sentDefault = (slot: InputSlot): Schema.Json | undefined =>
   slot.forceInput
@@ -267,7 +276,10 @@ export const sentDefault = (slot: InputSlot): Schema.Json | undefined =>
         String: (text) => text.default,
         Boolean: (flag) => flag.default,
         Combo: (combo) => (isFileList(combo) || combo.multiselect === true ? undefined : startingChoice(combo)),
-        Link: ({ default: value }) => (isJson(value) ? value : undefined),
+        Link: ({ default: value }) =>
+          Option.getOrUndefined(
+            Option.flatMap(givenSchema(slot), (schema) => Schema.decodeUnknownOption(schema)(value))
+          ),
         DynamicCombo: () => undefined,
         DynamicGroup: () => undefined,
         Autogrow: () => undefined,

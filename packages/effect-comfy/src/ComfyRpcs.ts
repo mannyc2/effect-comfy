@@ -71,7 +71,8 @@ import {
   WorkflowNotFound
 } from "./ComfyError.ts"
 import { ServerEvent } from "./ComfyEvents.ts"
-import { JsonRecord } from "./internal/jsonValue.ts"
+import { access } from "./internal/access.ts"
+import { checkedByHandler, JsonRecord } from "./internal/jsonValue.ts"
 import { ObjectInfo } from "./workflow/NodeSpec.ts"
 import { ApiWorkflow } from "./workflow/ApiWorkflow.ts"
 import * as EditorWorkflow from "./workflow/EditorWorkflow.ts"
@@ -94,6 +95,7 @@ export const RunErrors = Schema.Union([
 ])
 
 const TemplateErrors = [
+  PromptValidationError,
   Template.TemplateInvalid,
   EditorWorkflow.ConversionFailed,
   WorkflowNotFound,
@@ -114,7 +116,7 @@ const WatchErrors = Schema.Union([ComfyRequestError, PromptNotFound, RunFailed, 
  */
 export const GetSystemStats = Rpc.make("GetSystemStats", { success: SystemStats, error: ComfyRequestError })
   .annotate(OpenRpc.Description, "Show the ComfyUI server's version, OS and GPU memory.")
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
  * `GET /api/features`: the server's feature flags, which differ from one server
@@ -128,7 +130,7 @@ export const GetFeatures = Rpc.make("GetFeatures", { success: ServerFeatures, er
     OpenRpc.Description,
     "Show the ComfyUI server's feature flags: what it supports (supports_preview_metadata, node_replacements, ...) and how it is set up (max_upload_size in bytes, ...), under ComfyUI's names."
   )
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
  * `GET /api/object_info`, or `/object_info/{nodeClass}` for one node class. The
@@ -152,7 +154,7 @@ export const GetObjectInfo = Rpc.make("GetObjectInfo", {
     OpenRpc.Description,
     "Describe node classes: their inputs (types, ranges, choices) and outputs. Empty for a node class the server does not have, or whose definition fails there."
   )
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
  * Summarizes and filters ComfyUI's node classes (`GET /api/object_info`) without
@@ -184,7 +186,7 @@ export const SearchNodes = Rpc.make("SearchNodes", {
     OpenRpc.Description,
     "Search and summarize available ComfyUI node classes without fetching the full /object_info document. Follow up with GetObjectInfo({ nodeClass }) for full input details."
   )
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
  * What to link to a node's inputs and outputs, the likeliest first: the
@@ -218,7 +220,7 @@ export const SuggestNodes = Rpc.make("SuggestNodes", {
     OpenRpc.Description,
     "Suggest which nodes to link to a node's inputs and outputs, the likeliest first, each with the input or output of it to link (slot is the number for a link in the API format). seen is how many of ComfyUI's templates and of popular custom nodes link the two this way; with 0 it is known only from the types. apiNode marks a paid partner node. Follow up with GetObjectInfo({ nodeClass }) for a node's full inputs."
   )
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
  * `GET /api/node_replacements`: the classes ComfyUI renamed or retired, and what
@@ -237,7 +239,7 @@ export const GetNodeReplacements = Rpc.make("GetNodeReplacements", {
     OpenRpc.Description,
     "List the node classes ComfyUI renamed or retired, by old class, each with the class to use instead and how its inputs, widget values and outputs carry over. ComfyUI itself applies the first one to a queued workflow that uses an old class it lacks, when it has the new class. Empty on servers too old to replace nodes."
   )
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
  * `GET /api/models`.
@@ -250,7 +252,7 @@ export const ListModelFolders = Rpc.make("ListModelFolders", {
   error: ComfyRequestError
 })
   .annotate(OpenRpc.Description, "List the model folders (checkpoints, loras, vae, ...).")
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
  * `GET /api/models/{folder}`.
@@ -264,7 +266,7 @@ export const ListModels = Rpc.make("ListModels", {
   error: ComfyRequestError
 })
   .annotate(OpenRpc.Description, "List the model files in one folder.")
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
  * `GET /api/view_metadata/{folder}?filename=`: the `__metadata__` of a
@@ -288,7 +290,7 @@ export const GetModelMetadata = Rpc.make("GetModelMetadata", {
     OpenRpc.Description,
     "Read the metadata a .safetensors model file carries in its header (__metadata__): its base model, training notes, tags and trigger words, as strings. Fails with ModelMetadataNotFound, saying whether the folder, the file or its metadata is missing."
   )
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
  * `GET /api/embeddings`.
@@ -301,7 +303,7 @@ export const ListEmbeddings = Rpc.make("ListEmbeddings", {
   error: ComfyRequestError
 })
   .annotate(OpenRpc.Description, "List the textual inversion embeddings.")
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 // Optional `POST /api/prompt` metadata and scheduling fields shared across QueuePrompt, Run, and RunTemplate.
 const promptOptions = {
@@ -327,7 +329,7 @@ const promptOptions = {
  */
 export const QueuePrompt = Rpc.make("QueuePrompt", {
   payload: {
-    workflow: ApiWorkflow,
+    workflow: checkedByHandler(ApiWorkflow),
     front: Schema.optional(Schema.Boolean).annotate({
       description: "Queue ahead of the prompts already waiting. ComfyUI ignores it when queueNumber is given"
     }),
@@ -346,7 +348,7 @@ export const QueuePrompt = Rpc.make("QueuePrompt", {
     OpenRpc.Description,
     "Queue a workflow (ComfyUI API format) and return its prompt id. Pass the same promptId when retrying, so the workflow is queued once."
   )
-  .annotate(Tool.Destructive, false)
+  .annotateMerge(access("user", Tool.Destructive, false))
 
 /**
  * `GET /api/queue`.
@@ -356,7 +358,7 @@ export const QueuePrompt = Rpc.make("QueuePrompt", {
  */
 export const GetQueue = Rpc.make("GetQueue", { success: Queue, error: ComfyRequestError })
   .annotate(OpenRpc.Description, "Show the running prompt and the pending ones, in the order they will run.")
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
  * `POST /api/queue { delete }`.
@@ -372,7 +374,7 @@ export const CancelQueued = Rpc.make("CancelQueued", {
     OpenRpc.Description,
     "Remove pending prompts from the queue. A running prompt is not affected; use Interrupt."
   )
-  .annotate(Tool.Destructive, true)
+  .annotateMerge(access("user", Tool.Destructive, true))
 
 /**
  * `POST /api/queue { clear }`.
@@ -382,7 +384,7 @@ export const CancelQueued = Rpc.make("CancelQueued", {
  */
 export const ClearQueue = Rpc.make("ClearQueue", { error: ComfyRequestError })
   .annotate(OpenRpc.Description, "Remove every pending prompt from the queue.")
-  .annotate(Tool.Destructive, true)
+  .annotateMerge(access("user", Tool.Destructive, true))
 
 // Each form of `Interrupt` refuses the other's field, so that giving both does
 // not type-check. Given as `undefined` it is as good as left out.
@@ -420,7 +422,7 @@ export const Interrupt = Rpc.make("Interrupt", {
     OpenRpc.Description,
     "Interrupt the running prompt. Give either promptId, to stop only that prompt, or any, to stop whatever runs."
   )
-  .annotate(Tool.Destructive, true)
+  .annotateMerge(access("user", Tool.Destructive, true))
 
 /**
  * `POST /api/free`.
@@ -440,7 +442,7 @@ export const FreeMemory = Rpc.make("FreeMemory", {
   error: ComfyRequestError
 })
   .annotate(OpenRpc.Description, "Unload models and free memory once ComfyUI is idle.")
-  .annotate(Tool.Destructive, true)
+  .annotateMerge(access("user", Tool.Destructive, true))
 
 /**
  * `GET /api/history`, or `/history/{promptId}` for one prompt.
@@ -459,7 +461,7 @@ export const GetHistory = Rpc.make("GetHistory", {
   error: ComfyRequestError
 })
   .annotate(OpenRpc.Description, "List finished prompts with their status and outputs, oldest first.")
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
  * `GET /api/jobs`: the jobs ComfyUI knows (queued, running, and those in its
@@ -497,7 +499,7 @@ export const ListJobs = Rpc.make("ListJobs", {
     OpenRpc.Description,
     "List ComfyUI's jobs (pending, in_progress, completed, failed, cancelled), newest first, with offset paging, filters, and timing. Without limit it returns every job ComfyUI has (it keeps up to 10,000), across every backend in a pool, so pass limit."
   )
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
  * `GET /api/jobs/{jobId}` — full details for a single job, including outputs
@@ -517,7 +519,7 @@ export const GetJob = Rpc.make("GetJob", {
     OpenRpc.Description,
     "Fetch full details for one ComfyUI job by id, including outputs, execution metadata, error details, and workflow."
   )
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
  * `POST /api/history { delete }`. Deleting is a postcondition: ComfyUI skips ids
@@ -535,7 +537,7 @@ export const DeleteHistory = Rpc.make("DeleteHistory", {
     OpenRpc.Description,
     "Delete prompts from the history. Ids not in the history are skipped. Their output files stay on disk."
   )
-  .annotate(Tool.Destructive, true)
+  .annotateMerge(access("user", Tool.Destructive, true))
 
 /**
  * `POST /api/history { clear }`.
@@ -545,7 +547,7 @@ export const DeleteHistory = Rpc.make("DeleteHistory", {
  */
 export const ClearHistory = Rpc.make("ClearHistory", { error: ComfyRequestError })
   .annotate(OpenRpc.Description, "Delete the whole history. Output files stay on disk.")
-  .annotate(Tool.Destructive, true)
+  .annotateMerge(access("user", Tool.Destructive, true))
 
 // What `GET /api/view` is asked for, the same whether it is read whole or as a stream.
 const viewing = {
@@ -574,7 +576,7 @@ export const GetImage = Rpc.make("GetImage", {
   error: ComfyRequestError
 })
   .annotate(OpenRpc.Description, "Download an image (or other file) that ComfyUI stored.")
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
  * `GET /api/view`, as the bytes arrive, for a file too large to hold whole, such
@@ -597,7 +599,7 @@ export const GetImageStream = Rpc.make("GetImageStream", {
     OpenRpc.Description,
     "Download a file that ComfyUI stored as a stream of chunks of at most 64 KiB, for files too large to hold whole."
   )
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
  * `POST /api/upload/image`.
@@ -624,7 +626,7 @@ export const UploadImage = Rpc.make("UploadImage", {
     OpenRpc.Description,
     "Upload an image for workflows to load. Without overwrite, a different file with the same name is stored under a new name; with overwrite, it replaces that file."
   )
-  .annotate(Tool.Destructive, true)
+  .annotateMerge(access("user", Tool.Destructive, true))
 
 /**
  * `POST /api/upload/mask`: ComfyUI stores the original image that `originalRef`
@@ -653,7 +655,7 @@ export const UploadMask = Rpc.make("UploadMask", {
     OpenRpc.Description,
     "Upload a mask for an image already on ComfyUI (POST /api/upload/mask). ComfyUI stores the original image with the mask's alpha, not the mask itself, and returns the stored file reference. When the original is missing or of a folder type ComfyUI does not have, it writes nothing but still answers with the reference, so the reference does not prove the file exists. Without overwrite, a different file with the same name is stored under a new name; with overwrite, it replaces that file."
   )
-  .annotate(Tool.Destructive, true)
+  .annotateMerge(access("user", Tool.Destructive, true))
 
 // What every asset procedure can fail with, whatever it asks about.
 const AssetErrors = [AssetsDisabled, AssetRefused, ComfyRequestError] as const
@@ -726,7 +728,7 @@ export const ListAssets = Rpc.make("ListAssets", {
     OpenRpc.Description,
     "List ComfyUI's assets: its records of the inputs, outputs and models it has, newest first, filtered by tag and name. Needs a ComfyUI started with --enable-assets."
   )
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
  * `GET /api/assets/{id}`.
@@ -740,7 +742,7 @@ export const GetAsset = Rpc.make("GetAsset", {
   error: Schema.Union([AssetNotFound, ...AssetErrors])
 })
   .annotate(OpenRpc.Description, "Read one asset's record: its name, tags, hash, size, MIME type and metadata.")
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
  * `GET /api/assets/{id}/content`, held whole. For a large file, use
@@ -755,7 +757,7 @@ export const GetAssetContent = Rpc.make("GetAssetContent", {
   error: Schema.Union([AssetNotFound, AssetFileMissing, ...AssetErrors])
 })
   .annotate(OpenRpc.Description, "Download an asset's file.")
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
  * `GET /api/assets/{id}/content` as chunks of at most 64 KiB, in order, as
@@ -776,7 +778,7 @@ export const GetAssetContentStream = Rpc.make("GetAssetContentStream", {
     OpenRpc.Description,
     "Download an asset's file as a stream of chunks of at most 64 KiB, for files too large to hold whole."
   )
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
  * `HEAD /api/assets/hash/{hash}`: whether ComfyUI has a file with these bytes,
@@ -793,7 +795,7 @@ export const HasAssetHash = Rpc.make("HasAssetHash", {
   error: Schema.Union(AssetErrors)
 })
   .annotate(OpenRpc.Description, "Check whether ComfyUI already has a file with this BLAKE3 hash.")
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
  * `POST /api/assets` with a file. ComfyUI stores new bytes once, under their
@@ -830,7 +832,7 @@ export const UploadAsset = Rpc.make("UploadAsset", {
     OpenRpc.Description,
     "Upload a file and record it as an asset, with a name, tags and metadata. ComfyUI stores the same bytes only once, and never replaces a file."
   )
-  .annotate(Tool.Destructive, false)
+  .annotateMerge(access("user", Tool.Destructive, false))
 
 /**
  * `POST /api/assets/from-hash`: a new asset of a file ComfyUI already has,
@@ -860,7 +862,7 @@ export const CreateAssetFromHash = Rpc.make("CreateAssetFromHash", {
     OpenRpc.Description,
     "Make a new asset of a file ComfyUI already has, by its BLAKE3 hash, without uploading it. Fails with AssetBlobNotFound when ComfyUI has no such file. Needs a ComfyUI started with --enable-assets and --enable-asset-hashing."
   )
-  .annotate(Tool.Destructive, false)
+  .annotateMerge(access("user", Tool.Destructive, false))
 
 /**
  * `PUT /api/assets/{id}`. It changes only what it is given, but replaces
@@ -885,7 +887,7 @@ export const UpdateAsset = Rpc.make("UpdateAsset", {
     OpenRpc.Description,
     "Change an asset's name, user metadata or preview. Give at least one; userMetadata replaces what was there."
   )
-  .annotate(Tool.Destructive, true)
+  .annotateMerge(access("user", Tool.Destructive, true))
 
 /**
  * `DELETE /api/assets/{id}`: the record only. The file stays on ComfyUI's
@@ -902,7 +904,7 @@ export const DeleteAsset = Rpc.make("DeleteAsset", {
     OpenRpc.Description,
     "Delete an asset's record, with its name, tags and metadata. It cannot be undone. The file itself stays on ComfyUI's disk."
   )
-  .annotate(Tool.Destructive, true)
+  .annotateMerge(access("user", Tool.Destructive, true))
 
 /**
  * `GET /api/tags`. Over several backends of a pool, a tag's count is the sum
@@ -931,7 +933,7 @@ export const ListAssetTags = Rpc.make("ListAssetTags", {
   error: Schema.Union(AssetErrors)
 })
   .annotate(OpenRpc.Description, "List the tags of ComfyUI's assets, and how many assets have each.")
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
  * `GET /api/assets/tags/refine`: tag counts on the assets matching a tag or
@@ -961,7 +963,7 @@ export const RefineAssetTags = Rpc.make("RefineAssetTags", {
     OpenRpc.Description,
     "Count tags on the assets matching a tag or name filter, most used first, for narrowing an asset search."
   )
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
  * `POST /api/assets/{id}/tags`.
@@ -975,7 +977,7 @@ export const AddAssetTags = Rpc.make("AddAssetTags", {
   error: Schema.Union([AssetNotFound, ...AssetErrors])
 })
   .annotate(OpenRpc.Description, "Add tags to an asset. Tags it already has stay as they are.")
-  .annotate(Tool.Destructive, false)
+  .annotateMerge(access("user", Tool.Destructive, false))
 
 /**
  * `DELETE /api/assets/{id}/tags`. Tags ComfyUI has as its own stay, listed as
@@ -990,7 +992,7 @@ export const RemoveAssetTags = Rpc.make("RemoveAssetTags", {
   error: Schema.Union([AssetNotFound, ...AssetErrors])
 })
   .annotate(OpenRpc.Description, "Remove tags from an asset. Tags that ComfyUI protects stay.")
-  .annotate(Tool.Destructive, true)
+  .annotateMerge(access("user", Tool.Destructive, true))
 
 // How a run is queued and followed, the same for a workflow and a template.
 const queueing = {
@@ -1039,7 +1041,7 @@ const queueing = {
  */
 export const Run = Rpc.make("Run", {
   payload: {
-    workflow: ApiWorkflow,
+    workflow: checkedByHandler(ApiWorkflow),
     outputs: Schema.optional(Schema.Array(Schema.String)).annotate({
       description: "Run only these output node ids (partial_execution_targets) and what they depend on"
     }),
@@ -1053,7 +1055,7 @@ export const Run = Rpc.make("Run", {
     OpenRpc.Description,
     "Queue a workflow and follow it to the end: its progress, then every node's output. Pass the same promptId when retrying, so the workflow is queued at most once. Stopping early cancels a prompt this call queued, never one it found under its promptId."
   )
-  .annotate(Tool.Destructive, false)
+  .annotateMerge(access("user", Tool.Destructive, false))
 
 const templatePayload = {
   source: TemplateSource,
@@ -1065,8 +1067,9 @@ const templatePayload = {
 /**
  * Check a workflow against the server's node classes and list what can be set
  * in it, without queueing anything. An input named in `uploading` is not
- * checked against the files the server has, as `RunTemplate` does not check
- * one it is given a file for.
+ * checked against the files the server has, and with `outputs` only what those
+ * output nodes need is checked, as in a `RunTemplate` given the same files and
+ * outputs.
  *
  * @since 0.0.0
  * @category rpcs
@@ -1077,6 +1080,10 @@ export const DescribeTemplate = Rpc.make("DescribeTemplate", {
     uploading: Schema.optional(Schema.Array(Schema.String)).annotate({
       description:
         "Names of the inputs a file will be uploaded for, as RunTemplate's uploads names them; their values are not checked against the files the server has"
+    }),
+    outputs: Schema.optional(Schema.Array(Schema.String)).annotate({
+      description:
+        "The output nodes a run will ask for, as RunTemplate's outputs names them; only what those need is checked. The answer still lists every input and output node"
     })
   },
   success: Template.Description,
@@ -1086,7 +1093,7 @@ export const DescribeTemplate = Rpc.make("DescribeTemplate", {
     OpenRpc.Description,
     "Check a workflow (given, saved in ComfyUI, or from its template gallery) against the server and list every input that can be set, with its type, range, choices and current value, and the output nodes. Reports every problem at once."
   )
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
  * Set a template's values, upload its files, then run it as `Run` does. An
@@ -1133,14 +1140,14 @@ export const RunTemplate = Rpc.make("RunTemplate", {
     ...queueing
   },
   success: RunEvent,
-  error: Schema.Union([...TemplateErrors, PromptValidationError, PromptNotFound, RunFailed, RunInterrupted]),
+  error: Schema.Union([...TemplateErrors, PromptNotFound, RunFailed, RunInterrupted]),
   stream: true
 })
   .annotate(
     OpenRpc.Description,
     "Set inputs of a workflow by name, check every value against the server, then queue it and follow it to the end as Run does."
   )
-  .annotate(Tool.Destructive, false)
+  .annotateMerge(access("user", Tool.Destructive, false))
 
 const workflowPath = (description: string) => WorkflowPath.annotate({ description })
 
@@ -1159,7 +1166,7 @@ export const ListWorkflows = Rpc.make("ListWorkflows", {
   error: ComfyRequestError
 })
   .annotate(OpenRpc.Description, "List the workflows saved in ComfyUI, by their path under the workflows folder.")
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
  * `GET /api/userdata/workflows%2F{path}`.
@@ -1173,7 +1180,7 @@ export const GetWorkflow = Rpc.make("GetWorkflow", {
   error: Schema.Union([WorkflowNotFound, ComfyRequestError])
 })
   .annotate(OpenRpc.Description, "Read a workflow saved in ComfyUI, in the editor's format.")
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
  * `POST /api/userdata/workflows%2F{path}?overwrite=`.
@@ -1184,19 +1191,19 @@ export const GetWorkflow = Rpc.make("GetWorkflow", {
 export const SaveWorkflow = Rpc.make("SaveWorkflow", {
   payload: {
     path: workflowPath("Where to save it, such as portraits/fox.json; missing folders are made"),
-    workflow: EditorWorkflow.EditorWorkflow.annotate({
+    workflow: checkedByHandler(EditorWorkflow.EditorWorkflow).annotate({
       description: "The workflow in the editor's format, as GetWorkflow returns it"
     }),
     overwrite
   },
   success: WorkflowEntry,
-  error: Schema.Union([WorkflowExists, ComfyRequestError])
+  error: Schema.Union([WorkflowExists, PromptValidationError, ComfyRequestError])
 })
   .annotate(
     OpenRpc.Description,
     "Save a workflow in the editor's format where ComfyUI's workflow browser lists it. It replaces a saved workflow only when overwrite is true."
   )
-  .annotate(Tool.Destructive, true)
+  .annotateMerge(access("user", Tool.Destructive, true))
 
 /**
  * `POST /api/userdata/workflows%2F{from}/move/workflows%2F{to}?overwrite=`.
@@ -1217,7 +1224,7 @@ export const MoveWorkflow = Rpc.make("MoveWorkflow", {
     OpenRpc.Description,
     "Rename or move a saved workflow. It replaces a workflow at the new path only when overwrite is true."
   )
-  .annotate(Tool.Destructive, true)
+  .annotateMerge(access("user", Tool.Destructive, true))
 
 /**
  * `DELETE /api/userdata/workflows%2F{path}`. A path with no workflow fails with
@@ -1235,7 +1242,7 @@ export const DeleteWorkflow = Rpc.make("DeleteWorkflow", {
     OpenRpc.Description,
     "Delete a saved workflow. It cannot be undone. Fails with WorkflowNotFound when there is no workflow at the path."
   )
-  .annotate(Tool.Destructive, true)
+  .annotateMerge(access("user", Tool.Destructive, true))
 
 /**
  * `GET /templates/index.json` and `GET /api/workflow_templates`.
@@ -1251,7 +1258,7 @@ export const ListTemplates = Rpc.make("ListTemplates", {
     OpenRpc.Description,
     "List the workflows in ComfyUI's template gallery: its own, and the examples custom nodes ship. There are hundreds, so to find one for a task use SearchTemplates."
   )
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
  * The workflows of ComfyUI's template gallery that fit a few words, the best
@@ -1284,7 +1291,7 @@ export const SearchTemplates = Rpc.make("SearchTemplates", {
     OpenRpc.Description,
     'Find a ready-made workflow for a task in ComfyUI\'s template gallery, the best fit first: its own templates, and the examples custom nodes ship. apiNodes marks one that uses paid partner nodes, and size is what its model files take, in bytes. For a change to a picture or video that has no template of its own, search "image edit" or "video edit", whose templates take the change as a prompt. Follow up with DescribeTemplate and RunTemplate, with { _tag: "Gallery", name, module } as the source.'
   )
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
  * Follow a prompt that is already queued, running or finished, without
@@ -1306,7 +1313,7 @@ export const WatchPrompt = Rpc.make("WatchPrompt", {
     OpenRpc.Description,
     "Follow a queued or running prompt to the end. Detailed progress arrives only for prompts this client queued."
   )
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
  * The queue now and after every change.
@@ -1320,7 +1327,7 @@ export const QueueStatus = Rpc.make("QueueStatus", {
   stream: true
 })
   .annotate(OpenRpc.Description, "Send the queue now and again after every change.")
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
  * Every decoded WebSocket event ComfyUI sends to this connection, a custom
@@ -1340,7 +1347,7 @@ export const Events = Rpc.make("Events", {
   stream: true
 })
   .annotate(OpenRpc.Description, "Stream every WebSocket event ComfyUI sends to this connection.")
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("user", Tool.Readonly, true))
 
 /**
  * What ComfyUI writes to its console, from now on: the stream subscribes
@@ -1370,9 +1377,9 @@ export const SubscribeLogs = Rpc.make("SubscribeLogs", {
 })
   .annotate(
     OpenRpc.Description,
-    "Stream what ComfyUI writes to its console, as it writes it, in pieces: each with ComfyUI's local time and the text, ANSI colors and newlines included. The log can hold prompts and file paths, so a MultiHost serves it only with its admin token."
+    "Stream what ComfyUI writes to its console, as it writes it, in pieces: each with ComfyUI's local time and the text, ANSI colors and newlines included. The log can hold prompts and file paths, so a host that has an admin token serves it only with that one."
   )
-  .annotate(Tool.Readonly, true)
+  .annotateMerge(access("admin", Tool.Readonly, true))
 
 /**
  * The keys `effect-comfy` invalidates in Effect's `Reactivity`, for queries

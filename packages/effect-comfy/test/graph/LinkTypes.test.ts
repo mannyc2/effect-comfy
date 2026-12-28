@@ -7,8 +7,11 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Array, Effect, Record } from "effect"
 import { Graph } from "../../src/graph/index.ts"
+import { WorkflowProblem } from "../../src/workflow/index.ts"
 import { classOf } from "../classes.ts"
 import { asCode, inputsWritten } from "./written.ts"
+
+const Problem = WorkflowProblem.WorkflowProblem
 
 const Source = Graph.node("Source", {
   inputs: {},
@@ -126,7 +129,7 @@ describe("An input or an output of several types", () => {
     Effect.gen(function* () {
       const workflow = linked(input, slot)
       assert.deepStrictEqual(
-        Array.map(Graph.validate(workflow, classes), (problem) => Graph.Problem.guards.TypeMismatch(problem)),
+        Array.map(Graph.validate(workflow, classes), (problem) => Problem.guards.TypeMismatch(problem)),
         [true]
       )
       const { unchecked } = yield* asCode(workflow, yield* specs)

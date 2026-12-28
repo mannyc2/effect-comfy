@@ -395,10 +395,11 @@ and opt-in `healthEndpoints` on `ComfyHost`):
     the pool reserves a slot.
   - Opt-in `CircuitBreaker` (`ComfyBackends.layerCircuitBreaker` or any `effect/persistence` `CircuitBreaker`
     layer provided to `ComfyBackends`) classifies only transient failures (`ComfyError.isTransient`, but not a
-    500, which says that one of ComfyUI's handlers raised, and no user workflow errors) and pairs with `ExecutionPlan` (`Effect.withExecutionPlan` /
-    `Stream.withExecutionPlan({ preventFallbackOnPartialStream: true })`) for safe read failover and strictly
-    pre-dispatch write failover (never failing over after an outcome-unknown `POST /api/prompt` failure). A node
-    class whose definition fails is a workflow error too: ComfyUI answers 500 for it each time, but it counts as
+    500, which says that one of ComfyUI's handlers raised, and no user workflow errors). A call goes on to the
+    next backend that the router ranked (`internal/failover.ts`): a read after any transient failure, a 500
+    too, and a prompt only after one that surely did not queue it (never after a `POST /api/prompt` whose
+    outcome is unknown). A stream goes on only until its first element, as its caller has the start of it then.
+    A node class whose definition fails is a workflow error too: ComfyUI answers 500 for it each time, but it counts as
     missing (`internal/nodeClasses.ts`), so `GetObjectInfo` for that class and a run of a template go on to a
     backend that has it, and the first one stays in use. When no backend has the class and one did not
     answer, or is not asked while its circuit is open, `GetObjectInfo` fails with that one's error, since it may
@@ -411,8 +412,10 @@ and opt-in `healthEndpoints` on `ComfyHost`):
     holding it, in memory, for so long and so many (`internal/boundedTxMap.ts`), with a copy in a
     `KeyValueStore` when it is to outlive the program (`internal/persistedTxMap.ts`), composing
     inside `Effect.tx` with the pool's slot reservation and a per-`promptId` queueing gate so retries and
-    concurrent duplicates execute at most once across the fleet. The gate and the default in-memory directory
-    belong to the `ComfyBackends` service, in its one internal member, so every client of one pool shares
+    concurrent duplicates execute at most once across the fleet. `promptWrite` in `internal/dispatch.ts` has
+    all that keeps a prompt from running twice, for `QueuePrompt`, `Run` and `RunTemplate`: the gate, the claim
+    of a backend with the prompt's owner, and what a failed attempt gives back. The gate and the default
+    in-memory directory belong to the `ComfyBackends` service, in its one internal member, so every client of one pool shares
     them, also one built over a copy of the service, and no two pools do. The in-memory directory ends with
     the program, so a pool also records the prompt ids that each probe reads in a backend's queue: after a
     restart, a prompt still queued is not made again on another backend. One that ended meanwhile is known
@@ -421,6 +424,9 @@ and opt-in `healthEndpoints` on `ComfyHost`):
     backend the directory names, or else asks them all (`internal/promptLookup.ts`). A backend that does not
     answer may have the prompt, so unless another has it, that failure is the answer. "No such prompt" and
     "cancelled" are said only when every backend has answered: on the first a caller queues the prompt again.
+  - A call that asks several backends (`askBackend` in `internal/scatter.ts`) counts one as unreachable once it
+    has not answered for its connection's `unreachableAfter`. A ComfyUI that is frozen still takes connections,
+    so without that each such call would wait for it, five minutes with undici.
   - `QueueStatus` and `Events` are the streams of the pool's backends as one (`internal/dispatchStreams.ts`),
     each from when its backend joins until it leaves. A backend whose stream fails is left out until it is
     up again, and only when all have failed does the pool's stream fail. An empty pool has an empty queue.
@@ -503,16 +509,16 @@ and opt-in `healthEndpoints` on `ComfyHost`):
     the wait.
 - **`effect-comfy/host`** (thin HTTP/WS gateway & cluster control plane over `effect-comfy/pool`):
   - `MultiHostRpcs` wraps `ComfyPool.PooledRpcs` inside `RpcGuards.RateLimit`, `RpcGuards.BearerToken`, and
-    `RpcGuards.HideDefects`, except `SubscribeLogs`, which `HostGuards.AdminBearerToken` guards in place of
-    `BearerToken` (the host's token unless `adminToken` is set, or `cluster.adminToken`, where it was before
-    0.0.12). `MultiHost.layer` mounts `/rpc` (merged with `ClusterRpcs.HostAllClusterRpcs`),
-    pooled `/images/:filename`, `/previews/:promptId`, `/healthz` + `/readyz`, optional `sessionPath`, and
-    pinned `/backends/:backend/{rpc,images/:filename}` routes, sharing transport assembly with `ComfyHost` via
-    `internal/host.ts`.
-  - `ClusterClient.layerRemote` / `layerRemoteHttp` expose the full typed error union for `Effect.catchTag`,
-    `ClusterClient.layerComfyClient` / `layerComfyClientHttp` translate pool and guard errors at the
-    `ComfyClient` boundary for location-transparent callers, and `ClusterClient.layerControl` /
-    `layerControlRemote` / `layerControlRemoteHttp` expose `ClusterControl`.
+    `RpcGuards.HideDefects`. On a host with an `adminToken`, `BearerToken` lets the user token make the calls
+    whose `RpcGuards.Access` is `"user"` and keeps the rest for the admin token: `SubscribeLogs`,
+    `DrainBackend`, `UndrainBackend`, `ResetCircuit`, and any call that does not say. `MultiHost.layer` mounts
+    `/rpc` (merged with `ClusterRpcs.HostAllClusterRpcs`), pooled `/images/:filename`, `/previews/:promptId`,
+    `/healthz` + `/readyz`, optional `sessionPath`, and pinned `/backends/:backend/{rpc,images/:filename}`
+    routes, sharing transport assembly with `ComfyHost` via `internal/host.ts`.
+  - `ComfyClient.layerRemote` / `layerRemoteHttp` call it as they call a `ComfyHost`, and give a pool's errors
+    as a `ComfyRequestError` with a status. `ComfyPool.layerRemote` / `layerRemoteHttp` provide `PoolClient`,
+    which keeps them typed for `Effect.catchTag`. `ClusterControl.layer` / `layerRemote` / `layerRemoteHttp`
+    watch and manage the pool.
   - `HostObservability` wires `PoolHooks` to Effect `Metric` (`layerMetrics`, whose `comfy_host_routes_total` counts
     each routed call once, on the backend that took it, so after a failover too), syncs per-backend gauges
     (`layerBackendMetrics`), and exposes Prometheus `GET /metrics` (`layerPrometheus`).
@@ -541,14 +547,14 @@ The contract decides the operations; the client keeps its plain service API.
     included, so such clients stack, and one such layer can go in front of two servers' clients: the
     handlers hold the client underneath, and memoized they would answer for the second client with
     the first one's server. A `ComfyHost` builds its own handlers and does not take replaced ones.
-  - `ComfyClient.layerRemote`: `RpcClient.make` over a WebSocket to a `ComfyHost`, mapping what
-    only a host fails with into `ComfyRequestError`: a refused token is an `ErrorStatus` 401 and
-    a host that cannot be reached `ComfyUnreachable`. A protocol defect stays a defect. The host
-    refuses the upgrade itself with 401, which no `WebSocket` reports, so with an `HttpClient`
-    provided the client asks the host once over HTTP after the socket fails to open; without one, a
-    refused token reads as `ComfyUnreachable`. The client gives a host up that has said nothing for 30 s,
-    where Effect's allows 5: the answer to a ping waits behind the message before it, so that is also how
-    long a large answer, such as all node classes, may take over a slow network.
+  - `ComfyClient.layerRemote`: `RpcClient.make` over a WebSocket to a `ComfyHost` or a `MultiHost`,
+    mapping what only a host fails with into `ComfyRequestError`: a refused token is an `ErrorStatus`
+    401, a host that cannot be reached `ComfyUnreachable`, and a pool's own errors have a status each. A
+    protocol defect stays a defect. The host refuses the upgrade itself with 401, which no `WebSocket`
+    reports, so with an `HttpClient` provided the client asks the host once over HTTP after the socket
+    fails to open; without one, a refused token reads as `ComfyUnreachable`. The client gives a host up that
+    has said nothing for 30 s, where Effect's allows 5: the answer to a ping waits behind the message before
+    it, so that is also how long a large answer, such as all node classes, may take over a slow network.
 - `ComfyHost`: `RpcServer.layerHttp` at `/rpc` over WebSocket, serving `HostRpcs` (the contract
   behind `RpcGuards.BearerToken` and `RpcGuards.HideDefects`). A `Run` whose caller's connection
   drops keeps its prompt when the caller can find it again (above).
@@ -750,19 +756,20 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   it is given.
 - `src/PromptState.ts`, `src/QueueState.ts`: pure snapshot reducers folding `RunEvent` (including
   cumulative `nodes` from `ProgressState`) and `QueueStatus` streams for live UIs and optimistic
-  queue updates. Given the time of each event (`fold` reads Effect's `Clock`), a prompt's state
-  carries `startedAt`, `elapsedMs` and the `stepsPerSecond` of the node whose `progress` it shows,
-  counted from that node's first step so that loading a model is not counted. Nodes that run at the
-  same time take turns in `progress`, so `otherProgress` keeps the bars of those still running that it
-  does not show: a snapshot is all the reducer remembers. It also carries `runningSince` for the
-  running nodes (`nodeStartedAt` for `currentNodeId`), and `nodeMs`, how long each node ran. Those
-  come from the states in `ProgressState`, since ComfyUI runs nodes that wait on an API at the same
-  time, and are kept by display id, which is the workflow's node for each copy a loop makes. A
-  server that sends no states is timed from one `Executing` to the next. Given the workflow, it
-  carries `currentNodeClass`, `currentNodeTitle` and `overallProgress`, the share of the workflow
+  queue updates. A prompt's state is a union, `Queued`, `Running`, `Succeeded`, `Failed` or `Interrupted`,
+  each with only the fields that are true of it, so it is what a page shows and nothing else. What the
+  next event is read with stays in the fold (`Folder`) and is never sent. There is no state before the
+  first event: an Effect UI query that renders on a server settles on the first one it gets, so a
+  made-up one would be the page.
+- `src/internal/runTracker.ts`: which nodes of a run are running, since when, and the steps they report,
+  for `PromptState`, `ComfyTrace` and the run records. That comes
+  from the states in `ProgressState`, since ComfyUI runs nodes that wait on an API at the same
+  time, and is kept by display id, which is the workflow's node for each copy a loop makes. A
+  server that sends no states is timed from one `Executing` to the next. A step rate counts from the first
+  step of a bar, so that loading a model is not counted. Given the workflow, a prompt's state names the
+  node that runs and carries `overallProgress`, the share of the workflow
   done: a node counts once until it reports steps and then by its steps, a cached node counts as
-  done, and the share never moves back. The steps of every running node count, read from `nodes`, so
-  it needs neither the time of the events nor `otherProgress`. Only the workflow's own ids count: a
+  done, and the share never moves back. Only the workflow's own ids count: a
   node in a loop is one node whatever the number of turns, which ComfyUI does not tell, and is done
   when the node that starts the loop is. `finishedNodes` lists the nodes that ran to the end.
 - `src/ComfyHandlers.ts`: every procedure against ComfyUI's REST API and WebSocket, invalidating
@@ -788,13 +795,12 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `comfy.node.<ClassType>` each time a node runs (`comfy.node` when no workflow names its class) with
   `comfy.node_id`, `comfy.cached`, `comfy.steps`, `comfy.duration_ms` and
   `comfy.steps_per_second`, timed by when each event arrives. Which nodes run is read as for
-  `PromptState` (`internal/runningNodes.ts`), so a node's spans add up to its `nodeMs`: one for each
+  `PromptState` (`internal/runTracker.ts`), so a node's spans add up to its `nodeMs`: one for each
   turn of a loop, and one over the whole loop for the node that starts it. A failure or interruption
   ends the open spans with it. It wraps any stream of `RunEvent` (`ComfyClient`, a pool, a remote host).
 - `src/records/` (`effect-comfy/records`): a file for each run, that says how it went. `RunRecorder.record` is
-  an opt-in stream combinator like `ComfyTrace.run`. It reads events the same way (`internal/runningNodes.ts`,
-  `internal/steps.ts`) and hands each one to a detached fiber that folds and writes, so a slow disk never
-  holds up the run. What may be written is decided in one file, `internal/hiding.ts`. `RunRecords` keeps the
+  an opt-in stream combinator like `ComfyTrace.run`. It reads events the same way (`internal/runTracker.ts`)
+  and hands each one to a detached fiber that folds and writes, so a slow disk never holds up the run. What may be written is decided in one file, `internal/hiding.ts`. `RunRecords` keeps the
   files: each is written whole and renamed, so runs at the same time need no lock. `RunHistory` compares one
   record with the others and gives what it finds as data. `internal/facts.ts` reads each record once, and
   records with the same nodes share them (`internal/shapes.ts`), so comparing a few hundred is fast.
@@ -868,7 +874,11 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   [workflows.md](workflows.md) describes), `EditorWorkflow` (the editor's format and its
   conversion to the API format and back, `toApi` and `fromApi`, and `withValues`, which writes a
   prompt's values into the workflow it came from), `NodeSpec` (`/object_info` as
-  specs), `NodeSuggestions` (what to link to a node, for `SuggestNodes`), `PngMetadata` and `Template`.
+  specs), `NodeSuggestions` (what to link to a node, for `SuggestNodes`), `PngMetadata`, `PromptElement`
+  (what goes where in a picture, for ComfyUI's layout nodes), `Recipe`, `Template`, `Workflow`
+  (either format, and reading one from a file) and `WorkflowProblem` (what can be wrong with one, for every
+  check, and its words). A call's workflow is checked once, where the call is
+  handled (`src/internal/checkWorkflow.ts`), so it fails alike in process, through a pool and over the network.
   - **The editor's format.** `EditorWorkflow.ts` has the module's documentation and its exports; the
     code is in `src/workflow/internal/editor/`. Each file uses only those before it in this list:
 
@@ -876,7 +886,7 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
     | ----------------------------------------- | ------------------------------------------------------------------------------------------------- |
     | `model.ts`                                | the schemas of a workflow, its nodes, links and subgraphs                                         |
     | `queuedValues.ts`                         | what the editor makes of a value when it queues: wrapped lists, prompt syntax, file name patterns |
-    | `problems.ts`                             | why a workflow cannot be converted, and reading a file and its settings                           |
+    | `problems.ts`                             | the error of a conversion, and reading a file and its settings                                    |
     | `virtualNodes.ts`                         | the nodes that only the editor has, and what stands in for each                                   |
     | `savedGraph.ts`                           | links in either form, modes and types                                                             |
     | `opening.ts`                              | the ids and links that a workflow has once the editor has opened it                               |

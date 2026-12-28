@@ -147,7 +147,7 @@ export class Files extends Context.Service<
     readonly readGallery: (
       name: GalleryName,
       module: GalleryName | undefined
-    ) => Effect.Effect<typeof Wire.AnyWorkflow.Type, ComfyRequestError>
+    ) => Effect.Effect<unknown, ComfyRequestError>
   }
 >()("effect-comfy/internal/Files") {}
 
@@ -299,14 +299,14 @@ export const layer: Layer.Layer<Files, never, ComfyHttp> = Layer.effect(
     )
 
     const readGallery = (name: GalleryName, module: GalleryName | undefined) =>
-      getJson(Wire.galleryUrl(name, module), Wire.AnyWorkflow).pipe(
+      getJson(Wire.galleryUrl(name, module), Schema.Unknown).pipe(
         Effect.catchTag("ComfyRequestError", (error) =>
           errorByStatus(error, {
             404: () =>
               errorStatus(
                 404,
                 `ComfyUI's template gallery has no workflow named "${name}"${module === undefined ? "" : ` from ${module}`}`,
-                error.body
+                { body: error.body }
               )
           })
         )

@@ -52,7 +52,7 @@ import { RpcClient } from "effect/rpc"
 import { type ComfyClient, ComfyError } from "effect-comfy"
 import type { RpcCli } from "effect-comfy/cli"
 import { Backdrop, Card, Fonts, Frame, Layout, Look, Theme, WorkflowView } from "effect-comfy/draw"
-import { EditorWorkflow, NodeSpec } from "effect-comfy/workflow"
+import { type EditorWorkflow, NodeSpec, Workflow, WorkflowProblem } from "effect-comfy/workflow"
 import * as Clipboard from "../internal/clipboard.ts"
 import * as CardOf from "../internal/drawCard.ts"
 import * as Image from "../internal/drawImage.ts"
@@ -337,9 +337,9 @@ const readTheme = Effect.fnUntraced(function* (name: string) {
   })
 })
 
-const warnOfLosses = Effect.fnUntraced(function* (lost: ReadonlyArray<EditorWorkflow.Problem>) {
+const warnOfLosses = Effect.fnUntraced(function* (lost: ReadonlyArray<WorkflowProblem.WorkflowProblem>) {
   if (Array.isReadonlyArrayNonEmpty(lost)) {
-    const lines = Array.map(lost, (problem) => safe(EditorWorkflow.describeProblem(problem)))
+    const lines = Array.map(lost, (problem) => safe(WorkflowProblem.describe(problem)))
     yield* Console.error(
       `The picture is without some of this workflow, which the editor has no place for:\n${Array.join(lines, "\n")}`
     )
@@ -480,16 +480,15 @@ export const draw = <E, R, EH = never, RH = never>(
     const embed = Option.getOrElse(input.embed, () => !input.card)
     const source = yield* Source.read(place, comfy)
     const theme = yield* readTheme(input.theme)
-    const read = yield* Source.decode(source)
     const specs = NodeSpec.fromObjectInfo(
-      yield* nodeClasses(Source.classTypes(read), input.objectInfo, comfy).pipe(
+      yield* nodeClasses(Workflow.classTypes(source.workflow), input.objectInfo, comfy).pipe(
         Effect.catchIf(
           (error) => isRequestError(error),
           ({ message }) => Effect.as(Console.error(safeLines(message)), {})
         )
       )
     )
-    const { editor, lost } = yield* Source.toEditor(source, read, specs)
+    const { editor, lost } = yield* Source.toEditor(source, specs)
     const here = <A, E3 extends { readonly message: string }, R3>(self: Effect.Effect<A, E3, R3>) =>
       about(source.given)(Effect.mapError(self, ({ message }) => ({ message: safe(message) })))
     const view = yield* here(viewOf(editor, specs, input))
@@ -505,7 +504,6 @@ export const draw = <E, R, EH = never, RH = never>(
       }
       const shown = yield* CardOf.gather({
         source,
-        read,
         editor,
         view,
         specs,

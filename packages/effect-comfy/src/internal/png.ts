@@ -1,10 +1,12 @@
 /**
  * PNG files as the chunks they are made of, and the zlib streams in those.
  */
-import { Bytes, Effect, Ref, Stream } from "effect"
+import { Bytes, Effect, Option, Ref, Stream } from "effect"
 
 /** How every PNG starts. */
 export const signature = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+
+export const isPng = (bytes: Uint8Array): boolean => Bytes.Equivalence(bytes.subarray(0, signature.length), signature)
 
 // A chunk's length and type before its data, and its CRC after it.
 const HEADER = 8
@@ -45,7 +47,7 @@ export interface Chunk {
 export const chunksOf = Effect.fnUntraced(function* (
   bytes: Uint8Array
 ): Effect.fn.Return<ReadonlyArray<Chunk>, string> {
-  if (!Bytes.Equivalence(bytes.subarray(0, signature.length), signature)) {
+  if (!isPng(bytes)) {
     return yield* Effect.fail("This file is not a PNG")
   }
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
@@ -68,6 +70,18 @@ export const chunksOf = Effect.fnUntraced(function* (
   return yield* Effect.fail("The PNG ends before its IEND chunk, so the file is cut short")
 })
 
+const through = (
+  bytes: Uint8Array,
+  transform: () => CompressionStream | DecompressionStream
+): Stream.Stream<Uint8Array, "Corrupt"> =>
+  Stream.fromReadableStream({
+    // The standard gives what it made in `Uint8Array` chunks, which Node's
+    // typings leave as `any`.
+    evaluate: (): ReadableStream<Uint8Array> =>
+      Stream.toReadableStream(Stream.make(bytes.slice())).pipeThrough(transform()),
+    onError: () => "Corrupt" as const
+  })
+
 /**
  * What zlib compressed, which the Compression Streams standard names "deflate",
  * into the bytes that `room` has left: a small file cannot fill memory, although
@@ -77,13 +91,7 @@ export const inflate = (
   compressed: Uint8Array,
   room: Ref.Ref<number>
 ): Effect.Effect<Uint8Array, "Corrupt" | "TooLarge"> =>
-  Stream.fromReadableStream({
-    // The standard gives what it inflated in `Uint8Array` chunks, which Node's
-    // typings leave as `any`.
-    evaluate: (): ReadableStream<Uint8Array> =>
-      Stream.toReadableStream(Stream.make(compressed.slice())).pipeThrough(new DecompressionStream("deflate")),
-    onError: () => "Corrupt" as const
-  }).pipe(
+  through(compressed, () => new DecompressionStream("deflate")).pipe(
     Stream.tap((inflated) =>
       Effect.flatMap(
         Ref.updateAndGet(room, (left) => left - inflated.length),
@@ -92,3 +100,50 @@ export const inflate = (
     ),
     Stream.mkUint8Array
   )
+
+/** Bytes as zlib compresses them, for `inflate` to read back. */
+export const deflate = (bytes: Uint8Array): Effect.Effect<Uint8Array, "Corrupt"> =>
+  Stream.mkUint8Array(through(bytes, () => new CompressionStream("deflate")))
+
+// What a row's filter took off a byte, from the byte before it, the one above it
+// and the one before that.
+const guessed = (filter: number, before: number, above: number, corner: number): number => {
+  if (filter === 4) {
+    const guess = before + above - corner
+    const [a, b, c] = [Math.abs(guess - before), Math.abs(guess - above), Math.abs(guess - corner)]
+    return a <= b && a <= c ? before : b <= c ? above : corner
+  }
+  return filter === 1 ? before : filter === 2 ? above : filter === 3 ? (before + above) >> 1 : 0
+}
+
+/**
+ * The rows of a PNG, `stride` bytes each, from what its `IDAT` chunks inflate
+ * to: without the filter that each row starts with and is stored by. `step` is
+ * how many bytes back the pixel before is. None when there are fewer rows than
+ * `height`, or one has a filter that PNG does not define.
+ */
+export const unfiltered = (
+  stored: Uint8Array,
+  { height, step, stride }: { readonly height: number; readonly step: number; readonly stride: number }
+): Option.Option<Uint8Array> => {
+  if (stored.length < height * (stride + 1)) {
+    return Option.none()
+  }
+  const input = new DataView(stored.buffer, stored.byteOffset, stored.byteLength)
+  const rows = new Uint8Array(height * stride)
+  const output = new DataView(rows.buffer)
+  for (let y = 0; y < height; y++) {
+    const filter = input.getUint8(y * (stride + 1))
+    if (filter > 4) {
+      return Option.none()
+    }
+    for (let x = 0; x < stride; x++) {
+      const at = y * stride + x
+      const before = x < step ? 0 : output.getUint8(at - step)
+      const above = y === 0 ? 0 : output.getUint8(at - stride)
+      const corner = x < step || y === 0 ? 0 : output.getUint8(at - stride - step)
+      output.setUint8(at, input.getUint8(at + y + 1) + guessed(filter, before, above, corner))
+    }
+  }
+  return Option.some(rows)
+}

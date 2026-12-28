@@ -6,7 +6,7 @@ import * as AssetRoutes from "./assetRoutes.ts"
 import { imageBytes } from "./fixtures.ts"
 import { refPath } from "./folders.ts"
 import { frame, previewFrame, progressEntry } from "./frames.ts"
-import { classTypeOf, currentInputs, runOrder, workflowOf } from "./nodes.ts"
+import { classTypeOf, currentInputs, runOrder } from "./nodes.ts"
 import { Outcome, type Played, type Step, type StoredFile } from "./outcome.ts"
 import { broadcastStatus, sendTo } from "./sockets.ts"
 import { type Job, type State, addToHistory } from "./state.ts"
@@ -85,7 +85,7 @@ export const runPrompt = Effect.fnUntraced(function* (
   heldAt: Option.Option<string>
 ) {
   const { promptId } = job
-  const workflow = workflowOf(job.prompt)
+  const workflow = job.prompt
   const outputs = outcome.outputs ?? {}
   const [cached, running] = nodesOf(job, workflow, outcome)
   // The history's messages, the nodes in ComfyUI's progress registry as they

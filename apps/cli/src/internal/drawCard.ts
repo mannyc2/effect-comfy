@@ -2,25 +2,20 @@
  * What goes on a card (`comfy draw --card`): the pictures that a workflow made,
  * and what made them, read from what ComfyUI ran.
  */
-import {
-  Array,
-  Console,
-  Effect,
-  Equal,
-  FileSystem,
-  Option,
-  Path,
-  Predicate,
-  Record,
-  Result,
-  Schema,
-  String
-} from "effect"
+import { Array, Console, Effect, Equal, FileSystem, Option, Path, Record, Result, Schema, String } from "effect"
 import { type ComfyClient, ComfySchema } from "effect-comfy"
 import { WorkflowView } from "effect-comfy/draw"
-import { type ApiWorkflow, EditorWorkflow, type NodeSpec, Recipe } from "effect-comfy/workflow"
+import {
+  type ApiWorkflow,
+  EditorWorkflow,
+  type NodeSpec,
+  PngMetadata,
+  Recipe,
+  Workflow,
+  WorkflowProblem
+} from "effect-comfy/workflow"
 import * as Pictures from "./drawPictures.ts"
-import { type Read, ranIn, remedy, type Source } from "./drawSource.ts"
+import { remedy, type Source } from "./drawSource.ts"
 import { about, safe, safeLines, Unusable } from "./unusable.ts"
 
 type Client = ComfyClient.ComfyClient["Service"]
@@ -33,14 +28,14 @@ export type Part = typeof Part.Type
 interface Made {
   readonly picture: WorkflowView.Picture
   readonly name: string
-  readonly ran: Option.Option<ApiWorkflow.Nodes>
+  readonly ran: Option.Option<ApiWorkflow.ApiWorkflow>
   readonly node: Option.Option<string>
 }
 
 // The nodes of what ran that a node of the drawing is: itself, or for one that is a subgraph those
 // inside it that give a picture. Where the drawing was laid out anew, `57:9` is `57_9` in it.
 const nodesOf = (
-  ran: ApiWorkflow.Nodes,
+  ran: ApiWorkflow.ApiWorkflow,
   specs: Readonly<Record<string, NodeSpec.NodeSpec>>,
   id: string,
   name: string
@@ -65,7 +60,7 @@ const ofFile = Effect.fnUntraced(function* (view: WorkflowView.WorkflowView, tex
   return yield* Option.match(WorkflowView.picture(bytes), {
     onNone: () => new Unusable({ given: file, reason: "This is not a PNG, JPEG, GIF, WebP or AVIF picture" }),
     onSome: (picture) =>
-      Effect.map(ranIn(bytes), (ran): Made => ({
+      Effect.map(Effect.option(PngMetadata.workflow(bytes)), (ran): Made => ({
         picture,
         name: path.basename(file),
         ran,
@@ -163,12 +158,12 @@ const describe = Effect.fnUntraced(function* (recipe: Recipe.Recipe, isRun: bool
 
 // What the workflow would run now, for a picture that does not say what made it.
 const wouldRun = Effect.fnUntraced(function* (
-  read: Read,
+  workflow: Workflow.Workflow,
   editor: EditorWorkflow.EditorWorkflow,
   specs: Readonly<Record<string, NodeSpec.NodeSpec>>
 ) {
-  if (Predicate.isTagged(read, "Api")) {
-    return Option.some(read.workflow)
+  if (!Workflow.isEditor(workflow)) {
+    return Option.some(workflow)
   }
   const graph = yield* Effect.result(EditorWorkflow.toApi(editor, specs))
   if (Result.isSuccess(graph)) {
@@ -176,7 +171,7 @@ const wouldRun = Effect.fnUntraced(function* (
   }
   const missing = Array.dedupe(
     Array.flatMap(graph.failure.problems, (problem) =>
-      EditorWorkflow.Problem.guards.UnknownNodeClass(problem) ? [safe(problem.classType)] : []
+      WorkflowProblem.WorkflowProblem.guards.UnknownNodeClass(problem) ? [safe(problem.classType)] : []
     )
   )
   yield* Console.error(
@@ -186,15 +181,15 @@ const wouldRun = Effect.fnUntraced(function* (
         : `. ${safeLines(graph.failure.message)}`
     }`
   )
-  return Option.none<ApiWorkflow.Nodes>()
+  return Option.none<ApiWorkflow.ApiWorkflow>()
 })
 
 // Whether this workflow can be the one that ran: all that ran is in it. In the editor's format, what
 // is in a subgraph has the id of the subgraph's node first.
-const isOf = (ran: ApiWorkflow.Nodes, read: Read): boolean => {
-  const types = Predicate.isTagged(read, "Api")
-    ? new Map(Array.map(Record.toEntries(read.workflow), ([id, node]) => [id, node.class_type] as const))
-    : new Map(Array.map(read.workflow.nodes, ({ id, type }) => [`${id}`, type] as const))
+const isOf = (ran: ApiWorkflow.ApiWorkflow, workflow: Workflow.Workflow): boolean => {
+  const types = Workflow.isEditor(workflow)
+    ? new Map(Array.map(workflow.nodes, ({ id, type }) => [`${id}`, type] as const))
+    : new Map(Array.map(Record.toEntries(workflow), ([id, node]) => [id, node.class_type] as const))
   return Array.every(Record.toEntries(ran), ([id, { class_type: classType }]) => {
     const outer = types.get(String.replace(id, /:.*$/su, ""))
     return types.get(id) === classType || (String.includes(id, ":") && outer !== undefined)
@@ -208,13 +203,11 @@ export const gather = Effect.fnUntraced(function* <E, R>({
   embed,
   given,
   hidden,
-  read,
   source,
   specs,
   view
 }: {
   readonly source: Source
-  readonly read: Read
   readonly editor: EditorWorkflow.EditorWorkflow
   readonly view: WorkflowView.WorkflowView
   readonly specs: Readonly<Record<string, NodeSpec.NodeSpec>>
@@ -234,11 +227,11 @@ export const gather = Effect.fnUntraced(function* <E, R>({
   }
   const isRun = Array.every(made, ({ ran }) => Option.isSome(ran))
   // One that is given without what made it may be of the job or the image that the workflow is from.
-  const now = isRun || Option.isSome(source.ran) ? source.ran : yield* wouldRun(read, editor, specs)
+  const now = isRun || Option.isSome(source.ran) ? source.ran : yield* wouldRun(source.workflow, editor, specs)
   const recipes = yield* Effect.forEach(made, ({ name, node, ran }) => {
     const graph = Option.getOrElse(
       Option.orElse(ran, () => now),
-      (): ApiWorkflow.Nodes => ({})
+      (): ApiWorkflow.ApiWorkflow => ({})
     )
     const nodes = Option.match(node, {
       onNone: () => Recipe.makersOf(graph, specs, name),
@@ -260,7 +253,7 @@ export const gather = Effect.fnUntraced(function* <E, R>({
     yield* Console.error("The card does not say what made the picture, for the workflow that ran does not tell.")
   }
   yield* describe(recipe, isRun, embed)
-  const isOther = Array.some(made, ({ ran }) => Option.exists(ran, (graph) => !isOf(graph, read)))
+  const isOther = Array.some(made, ({ ran }) => Option.exists(ran, (graph) => !isOf(graph, source.workflow)))
   if (isOther) {
     yield* Console.error(
       `The card has no sketch of ${safe(source.given)}, which is not the workflow that made the picture.`

@@ -34,7 +34,7 @@ ComfyUI reports steps twice, by two kinds of message, and you get both: `Progres
 
 ::Program{file="state"}
 
-For a progress bar you want to know how things stand, not what just happened. `PromptState.fold` adds the events up, and gives you the whole state after each: how far the run is, which node is on and what it is called, how long it has taken.
+For a progress bar you want to know how things stand, not what just happened. `PromptState.fold` adds the events up, and gives you the whole state after each. While the prompt is `Running` that is how far it is, which node is on and what it is called, and how long it has taken. The other states are `Queued`, `Succeeded`, `Failed` and `Interrupted`, and `PromptState.match` takes a function for each.
 
 It needs the `workflow` to know how many nodes there are, and what they are called.
 
@@ -52,7 +52,7 @@ They cost bandwidth, so ask for them only where someone looks.
 
 ::Program{file="times"}
 
-`nodeMs` has how long each node took. The nodes that aren't in it had nothing to do, since ComfyUI had their results from before.
+`nodeMs` of a run that `Succeeded` has how long each node took. The nodes that aren't in it had nothing to do, since ComfyUI had their results from before.
 
 For a service there is `ComfyTrace.run`: it makes a trace of each run, with the wait in the queue and every node in it.
 

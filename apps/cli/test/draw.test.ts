@@ -371,8 +371,8 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
       const lines = String.split(note ?? "", "\n")
       assert.lengthOf(lines, 3)
       assert.match(lines[0] ?? "", /^The picture is without some of this workflow/)
-      assert.match(lines[1] ?? "", /^Node 9's images: it is a socket in the editor/)
-      assert.match(lines[2] ?? "", /^Node 9 sets "tiles", which SaveImage does not have/)
+      assert.match(lines[1] ?? "", /^Node 9 \(SaveImage\)'s images: it is a socket in the editor/)
+      assert.match(lines[2] ?? "", /^Node 9 \(SaveImage\) sets "tiles", which it does not take/)
       const { links, nodes } = yield* heldBy(yield* readText(file("b.svg")))
       assert.deepStrictEqual([nodes.length, links?.length], [7, 8])
     })
@@ -910,7 +910,7 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
         [[file("sampler.json"), "--out", file("mine/new/a.svg")], /mine\/new\/a\.svg: Permission denied$/],
         [[file("broken.json"), ...out], /broken\.json: /],
         [[file("plain.png"), ...out], /plain\.png: This PNG holds no workflow/],
-        [[file("photo.jpg"), ...out], /photo\.jpg: This picture is not a PNG/],
+        [[file("photo.jpg"), ...out], /photo\.jpg: This is neither JSON nor a PNG/],
         [["saved:../secrets.json", ...out], /^comfy: saved:\.\.\/secrets\.json: /],
         [["gallery:default", ...out], /gallery:default: Workflows of the gallery cannot be drawn from there/],
         [
@@ -1257,7 +1257,7 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw --card
     "knows what made a picture inside a subgraph, by the node that is one, and refuses a node there is not",
     () =>
       Effect.gen(function* () {
-        const outside = yield* Schema.decodeUnknownEffect(ApiWorkflow.Nodes)(saying("a red fox", 7))
+        const outside = saying("a red fox", 7)
         const inside = Record.fromEntries(
           Array.map(Record.toEntries(outside), ([id, node]) => [
             `57:${id}`,

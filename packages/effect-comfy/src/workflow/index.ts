@@ -42,6 +42,13 @@ export * as NodeSuggestions from "./NodeSuggestions.ts"
 export * as PngMetadata from "./PngMetadata.ts"
 
 /**
+ * What goes where in a picture, as ComfyUI's layout nodes read it.
+ *
+ * @since 0.0.12
+ */
+export * as PromptElement from "./PromptElement.ts"
+
+/**
  * What made a picture: its prompt, models and settings.
  *
  * @since 0.0.8
@@ -54,3 +61,17 @@ export * as Recipe from "./Recipe.ts"
  * @since 0.0.0
  */
 export * as Template from "./Template.ts"
+
+/**
+ * A workflow in either of ComfyUI's formats, and which one it is in.
+ *
+ * @since 0.0.13
+ */
+export * as Workflow from "./Workflow.ts"
+
+/**
+ * What can be wrong with a workflow, for everything here that checks one.
+ *
+ * @since 0.0.13
+ */
+export * as WorkflowProblem from "./WorkflowProblem.ts"

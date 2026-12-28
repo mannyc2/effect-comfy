@@ -5,7 +5,7 @@ import * as NodeSpec from "../../NodeSpec.ts"
 import { addedWidgets, type Drawn, drawnIn, Fill, filled, type Widget } from "./drawnWidgets.ts"
 import { type InputSlot, type Node } from "./model.ts"
 import { decodeLabel, isUnder, renamed, widgetOf } from "./opening.ts"
-import { Problem } from "./problems.ts"
+import { WorkflowProblem } from "../../WorkflowProblem.ts"
 import { isList, NamedValuesRestore, type VirtualNode, VirtualNodes } from "./virtualNodes.ts"
 import { type Layout, type Placed, Saved, savedValue, valueAt, widgetLayout, widgetsOf } from "./widgetLayout.ts"
 
@@ -88,7 +88,7 @@ export const readWidgets = (
   id: string,
   spec: NodeSpec.NodeSpec,
   restoreNamed: boolean
-): Result.Result<Read, Problem> => {
+): Result.Result<Read, WorkflowProblem> => {
   const named = node.widgets_values_named
   // An editor that leaves an option to what chooses it saves names, and no
   // positions for the option.
@@ -109,7 +109,7 @@ export const readWidgets = (
       }
       return named === undefined
         ? Result.fail(
-            Problem.cases.WidgetsMismatch.make({
+            WorkflowProblem.cases.WidgetsMismatch.make({
               nodeId: id,
               classType: spec.classType,
               expected: read.layout.entries.length,
@@ -128,7 +128,7 @@ export const widgetValues = (
   id: string,
   spec: NodeSpec.NodeSpec,
   restoreNamed: boolean
-): Result.Result<ReadonlyArray<Widget>, Problem> =>
+): Result.Result<ReadonlyArray<Widget>, WorkflowProblem> =>
   Result.map(readWidgets(node, id, spec, restoreNamed), ({ layout, saved }) => Array.getSomes(widgetsOf(layout, saved)))
 
 /**

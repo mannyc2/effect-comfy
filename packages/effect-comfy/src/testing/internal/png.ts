@@ -7,8 +7,8 @@
  * any other format; Pillow does, so for those the fake answers as ComfyUI
  * answers a file that is not an image.
  */
-import { Array, Bytes, Effect, Option, Ref, Result, Stream } from "effect"
-import { pngChunk } from "../../internal/png.ts"
+import { Array, Bytes, Effect, Option, Ref, Result } from "effect"
+import { chunksOf, deflate, inflate, pngChunk, signature, unfiltered } from "../../internal/png.ts"
 
 /** Pillow's name for what each pixel holds. */
 export type Mode = "L" | "LA" | "RGB" | "RGBA"
@@ -30,111 +30,16 @@ const colorTypes: Readonly<Record<Mode, number>> = { L: 0, RGB: 2, LA: 4, RGBA: 
 
 const modes: ReadonlyArray<Mode> = ["L", "LA", "RGB", "RGBA"]
 
-const signature = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
-
 const textTypes = ["tEXt", "zTXt", "iTXt"]
 
 // The most pixels the fake decodes, so that a small file cannot fill memory.
 const MAX_PIXELS = 4096 * 4096
 
-const latin1 = new TextDecoder("latin1")
-
 const viewOf = (bytes: Uint8Array) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-
-// Bytes through zlib, one way or the other; fails when they are corrupt or
-// come to more than `most`.
-const zlib = (
-  bytes: Uint8Array,
-  through: (input: ReadableStream<Uint8Array>) => ReadableStream<Uint8Array>,
-  most: number
-): Effect.Effect<Uint8Array, string> =>
-  Effect.flatMap(Ref.make(most), (room) =>
-    Stream.fromReadableStream({
-      evaluate: () => through(Stream.toReadableStream(Stream.make(bytes.slice()))),
-      onError: () => "the data is corrupt"
-    }).pipe(
-      Stream.tap((chunk) =>
-        Effect.flatMap(
-          Ref.updateAndGet(room, (left) => left - chunk.length),
-          (left) => (left < 0 ? Effect.fail("the data is too large") : Effect.void)
-        )
-      ),
-      Stream.mkUint8Array
-    )
-  )
-
-interface Chunk {
-  readonly type: string
-  readonly data: Uint8Array
-}
-
-// The chunks after the signature, up to `IEND`; none when the file is no PNG
-// or is cut short.
-const chunksOf = (bytes: Uint8Array): Option.Option<ReadonlyArray<Chunk>> => {
-  if (bytes.length < signature.length || !Bytes.Equivalence(bytes.subarray(0, signature.length), signature)) {
-    return Option.none()
-  }
-  const view = viewOf(bytes)
-  const chunks: Array<Chunk> = []
-  let at = signature.length
-  while (at + 8 <= bytes.length) {
-    const length = view.getUint32(at)
-    const type = latin1.decode(bytes.subarray(at + 4, at + 8))
-    const end = at + 8 + length
-    if (end + 4 > bytes.length) {
-      return Option.none()
-    }
-    chunks.push({ type, data: bytes.subarray(at + 8, end) })
-    if (type === "IEND") {
-      return Option.some(chunks)
-    }
-    at = end + 4
-  }
-  return Option.none()
-}
-
-const paeth = (a: number, b: number, c: number): number => {
-  const p = a + b - c
-  const pa = Math.abs(p - a)
-  const pb = Math.abs(p - b)
-  const pc = Math.abs(p - c)
-  return pa <= pb && pa <= pc ? a : pb <= pc ? b : c
-}
-
-// What a scanline's filter adds to a byte, from the bytes to its left, above
-// it, and above its left.
-const predicted = (filter: number, left: number, up: number, upLeft: number): number =>
-  filter === 1 ? left : filter === 2 ? up : filter === 3 ? (left + up) >> 1 : filter === 4 ? paeth(left, up, upLeft) : 0
-
-// Undoes each scanline's filter; none for a filter type PNG does not define.
-const unfiltered = (raw: Uint8Array, width: number, height: number, bpp: number): Option.Option<Uint8Array> => {
-  const stride = width * bpp
-  if (raw.length < height * (stride + 1)) {
-    return Option.none()
-  }
-  const input = viewOf(raw)
-  const out = new Uint8Array(height * stride)
-  const output = viewOf(out)
-  for (let y = 0; y < height; y++) {
-    const filter = input.getUint8(y * (stride + 1))
-    if (filter > 4) {
-      return Option.none()
-    }
-    const line = y * (stride + 1) + 1
-    const row = y * stride
-    for (let x = 0; x < stride; x++) {
-      const left = x >= bpp ? output.getUint8(row + x - bpp) : 0
-      const up = y > 0 ? output.getUint8(row - stride + x) : 0
-      const upLeft = x >= bpp && y > 0 ? output.getUint8(row - stride + x - bpp) : 0
-      output.setUint8(row + x, (input.getUint8(line + x) + predicted(filter, left, up, upLeft)) & 0xff)
-    }
-  }
-  return Option.some(out)
-}
 
 /** Reads `bytes` as an 8-bit PNG without a palette or interlacing; none for anything else. */
 export const decode = Effect.fnUntraced(function* (bytes: Uint8Array): Effect.fn.Return<Option.Option<Image>> {
-  const chunks = chunksOf(bytes)
+  const chunks = yield* Effect.option(chunksOf(bytes))
   const header = Option.flatMap(chunks, (all) => Array.findFirst(all, (chunk) => chunk.type === "IHDR"))
   if (Option.isNone(chunks) || Option.isNone(header) || header.value.data.length < 13) {
     return Option.none()
@@ -153,11 +58,10 @@ export const decode = Effect.fnUntraced(function* (bytes: Uint8Array): Effect.fn
   const compressed = Bytes.concat(
     Array.filterMap(chunks.value, (chunk) => (chunk.type === "IDAT" ? Result.succeed(chunk.data) : Result.failVoid))
   )
-  const raw = yield* Effect.option(
-    zlib(compressed, (input) => input.pipeThrough(new DecompressionStream("deflate")), height * (width * bpp + 1))
-  )
+  const room = yield* Ref.make(height * (width * bpp + 1))
+  const raw = yield* Effect.option(inflate(compressed, room))
   return Option.map(
-    Option.flatMap(raw, (inflated) => unfiltered(inflated, width, height, bpp)),
+    Option.flatMap(raw, (inflated) => unfiltered(inflated, { height, step: bpp, stride: width * bpp })),
     (samples): Image => ({
       width,
       height,
@@ -178,9 +82,7 @@ export const encode = Effect.fnUntraced(function* (image: Image): Effect.fn.Retu
   for (let y = 0; y < image.height; y++) {
     raw.set(image.samples.subarray(y * stride, (y + 1) * stride), y * (stride + 1) + 1)
   }
-  const compressed = yield* Effect.orDie(
-    zlib(raw, (input) => input.pipeThrough(new CompressionStream("deflate")), Number.MAX_SAFE_INTEGER)
-  )
+  const compressed = yield* Effect.orDie(deflate(raw))
   const header = new Uint8Array(13)
   const ihdr = viewOf(header)
   ihdr.setUint32(0, image.width)

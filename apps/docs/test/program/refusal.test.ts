@@ -7,7 +7,7 @@ import { Zip } from "effect/encoding"
 
 import { refusalOf } from "../../src/program/refusal.ts"
 
-const Asked = Schema.Struct({ prompt: ApiWorkflow.Nodes })
+const Asked = Schema.Struct({ prompt: ApiWorkflow.ApiWorkflow })
 const Refused = Schema.Struct({
   error: Schema.Struct({
     type: Schema.String,
@@ -74,10 +74,9 @@ layer(NodeServices.layer)("refusalOf", (it) => {
   it.effect("takes a workflow as long as one of its outputs can run", () =>
     Effect.gen(function* () {
       const classes = yield* Schema.decodeUnknownEffect(NodeSpec.ObjectInfo)(Samples.objectInfo)
-      const workflow = yield* Schema.decodeUnknownEffect(ApiWorkflow.Nodes)(Samples.txt2img)
-      assert.deepStrictEqual(refusalOf(classes, workflow), Option.none())
+      assert.deepStrictEqual(refusalOf(classes, Samples.txt2img), Option.none())
       const alone = { class_type: "SaveImage", inputs: { filename_prefix: "alone" } }
-      assert.deepStrictEqual(refusalOf(classes, { ...workflow, "20": alone }), Option.none())
+      assert.deepStrictEqual(refusalOf(classes, { ...Samples.txt2img, "20": alone }), Option.none())
       assert.isTrue(Option.isSome(refusalOf(classes, { "20": alone })))
     })
   )

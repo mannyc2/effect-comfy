@@ -102,12 +102,14 @@ const nodeTimes = (spans: ReadonlyArray<Tracer.NativeSpan>) =>
 const traceOf = Effect.fnUntraced(function* (events: TimedEvents) {
   const { spans, tracer } = recording()
   const states = yield* Stream.runCollect(
-    eventsAt(events).pipe(ComfyTrace.run({ workflow: looped }), PromptState.fold)
+    eventsAt(events).pipe(ComfyTrace.run({ workflow: looped }), PromptState.fold())
   ).pipe(Effect.withTracer(tracer))
   const summed = Array.reduce(nodeSpans(spans), Record.empty<string, number>(), (sums, span) =>
     Record.set(sums, nodeId(span), Option.getOrElse(Record.get(sums, nodeId(span)), () => 0) + millis(span))
   )
-  assert.deepStrictEqual(summed, states.at(-1)?.nodeMs)
+  const last = states.at(-1)
+  const isTimed = PromptState.guards.Running(last) || PromptState.guards.Succeeded(last)
+  assert.deepStrictEqual(summed, isTimed ? last.nodeMs : assert.fail("no snapshot of a run"))
   return spans
 })
 
@@ -280,6 +282,19 @@ describe("ComfyTrace.run", () => {
         ["1", 0, 1000],
         ["2", 1000, 3000]
       ])
+    })
+  )
+
+  it.effect("names the nodes by the workflow of the Queued event when it has one", () =>
+    Effect.gen(function* () {
+      const { spans, tracer } = recording()
+      const events = Stream.make(
+        RunEvent.cases.Queued.make({ promptId, queueNumber: 1, workflow }),
+        RunEvent.cases.Executing.make({ promptId, nodeId: "3" })
+      )
+      yield* Stream.runDrain(ComfyTrace.run(events)).pipe(Effect.withTracer(tracer))
+      assert.strictEqual(named(spans, "comfy.run").attributes.get("comfy.node_count"), 3)
+      assert.strictEqual(nodeId(named(spans, "comfy.node.KSampler")), "3")
     })
   )
 

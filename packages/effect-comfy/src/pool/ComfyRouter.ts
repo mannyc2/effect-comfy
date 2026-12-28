@@ -2,8 +2,8 @@
  * Pluggable routing strategies for `MultiHost`.
  *
  * `ComfyRouter` ranks eligible backends in preference order — the first entry
- * is the primary target and the rest are failover candidates for
- * `ExecutionPlan`. Configure strategy by providing a `Layer` (such as
+ * is the primary target and the rest are failover candidates, in turn.
+ * Configure strategy by providing a `Layer` (such as
  * `layerLeastLoaded`, `layerRoundRobin`, `layerConsistentHash`,
  * `layerCapabilityFilter`, or `layerPinned`), never by string flags in the
  * library API.
@@ -145,8 +145,7 @@ export class ComfyRouter extends Context.Service<
   {
     /**
      * Ranks eligible backends from `candidates` in preference order (first is
-     * the primary choice, the rest are failover candidates for
-     * `ExecutionPlan`).
+     * the primary choice, the rest are failover candidates, in turn).
      */
     readonly route: (
       request: RoutingRequest,

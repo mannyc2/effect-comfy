@@ -10,7 +10,7 @@ import { Base64 } from "effect/encoding"
 import { ComfyClient, ComfySchema } from "../../src/index.ts"
 import { RpcMcp, TemplateTools } from "../../src/mcp/index.ts"
 import { FakeComfy, Samples } from "../../src/testing/index.ts"
-import { ApiWorkflow, type Template } from "../../src/workflow/index.ts"
+import { ApiWorkflow, type Template, type Workflow } from "../../src/workflow/index.ts"
 import { parseJson } from "../ComfyRpcEnv.ts"
 import { FakeComfyNode, fakeComfyNodeWith } from "../FakeComfyNode.ts"
 import { bearer, openHost } from "../hosts.ts"
@@ -26,7 +26,7 @@ type Arguments = Readonly<Record<string, unknown>>
 const over = (fake: typeof FakeComfyNode) => ComfyClient.layerFromConnection.pipe(Layer.provideMerge(fake))
 
 /** A session with a server whose one tool, `run`, runs `workflow`. */
-const serving = (workflow: Arguments, tool: Partial<TemplateTools.TemplateTool> = {}) =>
+const serving = (workflow: Workflow.Workflow, tool: Partial<TemplateTools.TemplateTool> = {}) =>
   connect(TemplateTools.layer([{ name: "run", source: Inline.make({ workflow }), ...tool }]))
 
 /** The one tool a server has. */
@@ -82,6 +82,15 @@ const Picker = {
     }
   },
   output: ["IMAGE"],
+  output_node: true
+}
+
+/** A node class that takes a list in a link's place, and one it can do without. */
+const Boxes = {
+  name: "Boxes",
+  display_name: "Boxes",
+  input: { required: { boxes: ["ARRAY", {}] }, optional: { marks: ["ARRAY", {}] } },
+  output: [],
   output_node: true
 }
 
@@ -186,7 +195,7 @@ const file = {
   description: "A file to upload for this input (filename and base64-encoded bytes)."
 }
 
-const Picking = over(fakeComfyNodeWith({ objectInfo: { ...Samples.objectInfo, Picker, Fails } }))
+const Picking = over(fakeComfyNodeWith({ objectInfo: { ...Samples.objectInfo, Boxes, Picker, Fails } }))
 
 describe("the inputs of a tool", () => {
   layer(Picking)((test) => {
@@ -216,6 +225,22 @@ describe("the inputs of a tool", () => {
         assert.deepStrictEqual(inputSchema, {
           properties: { value: schema },
           ...(required === undefined ? {} : { required: ["value"] }),
+          additionalProperties: false
+        })
+      })
+    )
+
+    test.effect.each<readonly [what: string, beside: Arguments, required?: "required"]>([
+      ["with the one its only output needs", {}, "required"],
+      ["with none required beside an output that needs none", pick({ subject: "a fox" })]
+    ])("say that a list goes in a link's place, %s", ([_what, beside, required]) =>
+      Effect.gen(function* () {
+        const settings = { params: { boxes: { input: "4.boxes" }, marks: { input: "4.marks" } } }
+        const { inputSchema } = yield* toolOf(yield* serving({ ...beside, "4": node("Boxes") }, { settings }))
+        const list = { type: "array", items: { description: "Any JSON value" } }
+        assert.deepStrictEqual(inputSchema, {
+          properties: { boxes: required === undefined ? nullable(list) : list, marks: nullable(list) },
+          ...(required === undefined ? {} : { required: ["boxes"] }),
           additionalProperties: false
         })
       })
@@ -266,7 +291,7 @@ describe("what a call has ComfyUI run", () => {
     test.effect.each<
       readonly [
         what: string,
-        workflow: Arguments,
+        workflow: Workflow.Workflow,
         settings: Template.Settings,
         given: Arguments,
         id: string,
@@ -305,6 +330,14 @@ describe("what a call has ComfyUI run", () => {
         { subject: "a fox", tags: ["red", "blue"], count: 4 },
         "1",
         { tags: { __value__: ["red", "blue"] }, count: 4 }
+      ],
+      [
+        "a list in a link's place, marked as none",
+        { "1": node("Boxes") },
+        { params: { boxes: { input: "1.boxes" } } },
+        { boxes: ["a fox", "a river"] },
+        "1",
+        { boxes: { __value__: ["a fox", "a river"] } }
       ],
       [
         "a file sent along, uploaded first",
@@ -366,7 +399,7 @@ describe("what a call answers", () => {
       })
     )
 
-    test.effect.each<readonly [what: string, workflow: Arguments, given: Arguments, error: Arguments]>([
+    test.effect.each<readonly [what: string, workflow: Workflow.Workflow, given: Arguments, error: Arguments]>([
       [
         "a choice the server does not have",
         Samples.txt2img,
@@ -376,8 +409,10 @@ describe("what a call answers", () => {
           problems: [
             {
               _tag: "UnknownChoice",
+              nodeId: "4",
+              classType: "CheckpointLoaderSimple",
+              input: "ckpt_name",
               name: "Load Checkpoint.ckpt_name",
-              address: "4.ckpt_name",
               value: "flux1-dev.safetensors",
               choices: {
                 _tag: "All",
@@ -401,6 +436,45 @@ describe("what a call answers", () => {
         yield* (yield* ComfyClient.ComfyClient)("DeleteWorkflow", { path: saved.path })
         const result = yield* callTool({ name: "run", arguments: {} })
         assert.deepInclude(yield* errorOf(result), { _tag: "WorkflowNotFound", path: "txt2img.json" })
+      })
+    )
+  })
+})
+
+describe("the outputs that ComfyUI leaves out of a run", () => {
+  // Its list still names dog.png, which has gone from its folder since.
+  const gone = fakeComfyNodeWith({
+    objectInfo: Samples.objectInfo,
+    files: [{ file: { filename: "cat.png", subfolder: "", type: "input" }, bytes: FakeComfy.imageBytes }]
+  })
+  const cat = { "1": load("cat.png"), "2": save(["1", 0]) }
+  const dog = { "3": load("dog.png"), "4": save(["3", 0]) }
+  const Answer = Schema.Struct({
+    last: Schema.toCodecJson(ComfySchema.RunEvent),
+    nodeErrors: Schema.optionalKey(ComfySchema.NodeErrors)
+  })
+
+  layer(over(gone))((test) => {
+    test.effect.each<readonly [what: string, workflow: Workflow.Workflow, leftOut: Arguments | undefined]>([
+      [
+        "are in the answer, with why, beside the last event of the others",
+        { ...cat, ...dog },
+        { "3": [["4"], ["image - Invalid image file: dog.png"]] }
+      ],
+      ["are not mentioned when there are none", cat, undefined]
+    ])("%s", ([_what, workflow, leftOut]) =>
+      Effect.gen(function* () {
+        const { structuredContent } = yield* (yield* serving(workflow)).callTool({ name: "run", arguments: {} })
+        const { last, nodeErrors } = yield* Schema.decodeUnknownEffect(Answer)(structuredContent)
+        assert.isTrue(ComfySchema.RunEvent.guards.Succeeded(last))
+        assert.deepStrictEqual(
+          nodeErrors &&
+            Record.map(nodeErrors, ({ dependentOutputs, errors }) => [
+              dependentOutputs,
+              Array.map(errors, ({ details }) => details)
+            ]),
+          leftOut
+        )
       })
     )
   })

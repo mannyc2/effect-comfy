@@ -96,14 +96,14 @@ type Specs = Readonly<Record<string, NodeSpec.NodeSpec>>
 // What is read once is kept. In a broken workflow, texts and switches can lead to
 // themselves by several ways, and following each way anew would never end.
 interface Run {
-  readonly nodes: ApiWorkflow.Nodes
+  readonly nodes: ApiWorkflow.ApiWorkflow
   readonly specs: Specs
   /** What the outputs that only hand a value on give. */
   readonly values: Map<string, unknown>
   readonly texts: Map<string, Option.Option<string>>
 }
 
-const runOf = (nodes: ApiWorkflow.Nodes, specs: Specs): Run => ({ nodes, specs, values: new Map(), texts: new Map() })
+const runOf = (nodes: Run["nodes"], specs: Specs): Run => ({ nodes, specs, values: new Map(), texts: new Map() })
 
 /** A link into a node: the input it goes to, the type of what it gives, and where from. */
 interface Wire {
@@ -701,19 +701,16 @@ const startOf = (run: Run, node: ApiWorkflow.ApiNode): Option.Option<string> =>
  * **Example** (Finding what saved a file)
  *
  * ```ts import.meta.vitest
- * import { Schema } from "effect"
  * import { Samples } from "effect-comfy/testing"
- * import { ApiWorkflow, Recipe } from "effect-comfy/workflow"
+ * import { Recipe } from "effect-comfy/workflow"
  *
- * const ran = Schema.decodeUnknownSync(ApiWorkflow.Nodes)(Samples.txt2img)
- *
- * Recipe.makersOf(ran, {}, "ComfyUI_00001_.png") // => ["9"]
+ * Recipe.makersOf(Samples.txt2img, {}, "ComfyUI_00001_.png") // => ["9"]
  * ```
  *
  * @since 0.0.8
  * @category getters
  */
-export const makersOf = (ran: ApiWorkflow.Nodes, specs: Specs, fileName: string): ReadonlyArray<string> => {
+export const makersOf = (ran: ApiWorkflow.ApiWorkflow, specs: Specs, fileName: string): ReadonlyArray<string> => {
   const run = runOf(ran, specs)
   const all = outputsOf(run, "IMAGE")
   if (/_temp_[a-z]{5}_/.test(fileName)) {
@@ -747,12 +744,10 @@ export const makersOf = (ran: ApiWorkflow.Nodes, specs: Specs, fileName: string)
  * **Example** (Reading what made a picture)
  *
  * ```ts import.meta.vitest
- * import { Schema } from "effect"
  * import { Samples } from "effect-comfy/testing"
- * import { ApiWorkflow, Recipe } from "effect-comfy/workflow"
+ * import { Recipe } from "effect-comfy/workflow"
  *
- * const ran = Schema.decodeUnknownSync(ApiWorkflow.Nodes)(Samples.txt2img)
- * const recipe = Recipe.make(ran, {})
+ * const recipe = Recipe.make(Samples.txt2img, {})
  *
  * recipe.prompt // => "a cat in a hat"
  * recipe.models // => ["v1-5-pruned-emaonly"]
@@ -763,7 +758,7 @@ export const makersOf = (ran: ApiWorkflow.Nodes, specs: Specs, fileName: string)
  * @since 0.0.8
  * @category constructors
  */
-export const make = (ran: ApiWorkflow.Nodes, specs: Specs, madeBy?: ReadonlyArray<string>): Recipe => {
+export const make = (ran: ApiWorkflow.ApiWorkflow, specs: Specs, madeBy?: ReadonlyArray<string>): Recipe => {
   const run = runOf(ran, specs)
   // A picture that nothing is known of has nothing in common with the others.
   return ofAll(
