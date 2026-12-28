@@ -543,25 +543,38 @@ const styled = (of: Workflow): Workflow => ({
 layer(Layer.empty)("a model that a run was out of memory with", (it) => {
   const [full, small] = ["flux.safetensors", "flux-fp8.safetensors"]
 
-  it.effect("is the reason when it is another one, or more of it was kept", () =>
+  it.effect("is the reason when more of it was kept, or it is known to be larger", () =>
     Effect.sync(() => {
       const pairs: ReadonlyArray<readonly [own: Workflow, other: Workflow]> = [
-        [flux("krea.safetensors"), flux(full)],
-        [flux("krea/model.safetensors"), flux("flux/model.safetensors")],
+        [flux("wan-14B.safetensors"), flux("wan-5B.safetensors")],
         [flux(full), flux(small)],
         [flux(full), flux(full, "fp8_e4m3fn")],
         [flux(full), gguf("flux-Q4_K_S.gguf")],
         [quantized("disabled"), quantized("fp8_e4m3fn")],
         [attending("wan.safetensors"), attending("wan-fp8.safetensors")],
         [packed("wan-Q8_0.gguf"), packed("wan-Q4_K_S.gguf")],
-        // The other one is in the checkpoint that both have.
-        [flux(full), plainWith()],
-        // It comes on top of that one, though it is smaller.
+        // It comes on top of the one that both have, though it is smaller.
         [merged("ink-fp8.safetensors"), plainWith()]
       ]
       assert.deepStrictEqual(
         Array.map(pairs, ([own, other]) => memory(own, other)[0]),
-        Array.replicate("Setting", 10)
+        Array.replicate("Setting", 8)
+      )
+    })
+  )
+
+  it.effect("may be the reason when it is another one, since no record tells which is the larger", () =>
+    Effect.sync(() => {
+      const pairs: ReadonlyArray<readonly [own: Workflow, other: Workflow]> = [
+        [flux("krea.safetensors"), flux(full)],
+        [flux("krea.safetensors"), flux(small)],
+        [flux("krea/model.safetensors"), flux("flux/model.safetensors")],
+        // The other one is in the checkpoint that both have.
+        [flux(full), plainWith()]
+      ]
+      assert.deepStrictEqual(
+        Array.map(pairs, ([own, other]) => memory(own, other)[0]),
+        Array.replicate("Unclear", 4)
       )
     })
   )
@@ -763,7 +776,8 @@ layer(Layer.empty)("a model that a run was out of memory with", (it) => {
         Array.map(pairs, ([own, other]) => memory(own, other)[0]),
         Array.replicate("Unclear", 3)
       )
-      assert.deepStrictEqual(memory(worded("t5.safetensors"), worded("umt5.safetensors"), "6")[0], "Setting")
+      const less = worded("t5.safetensors", "fp8_e4m3fn")
+      assert.deepStrictEqual(memory(worded("t5.safetensors"), less, "6")[0], "Setting")
     })
   )
 })

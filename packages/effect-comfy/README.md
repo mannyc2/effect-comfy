@@ -170,14 +170,14 @@ folder where `comfy run` keeps its own: settings and model names, timings, what 
 ended. Prompts and any other text that may not be a setting are hidden
 ([what is shown](https://github.com/mannyc2/effect-comfy/blob/main/docs/run-records.md)). Nothing is
 recorded without it, and a record that cannot be written changes nothing about the run. If you choose the
-prompt's id yourself, or follow a prompt with `WatchPrompt`, give `record` the `promptId` too: a run that
-gets no answer then says that ComfyUI may have the prompt already. Give it the `outputs` when you ask for
-only some of them, and the `url` when you use more than one ComfyUI.
+prompt's id yourself, or follow a prompt with `WatchPrompt`, give `record` the `promptId` too, so that a run
+which gets no answer can say that ComfyUI may have it already. Give it the `outputs` when you ask for only
+some of them, and the `url` when you use more than one ComfyUI.
 
 `RunRecords` reads the records, `RunDiff.compare` compares two, and `RunTimeline.trace` makes one into a
 timeline that [Perfetto](https://ui.perfetto.dev) opens, as `comfy trace` does. `RunHistory` tells from all
 your runs why one failed or took long and what would help, and `RunWords` says it in English
-([how it knows](https://github.com/mannyc2/effect-comfy/blob/main/docs/run-records.md#what-the-other-runs-tell)):
+([how to use it](https://github.com/mannyc2/effect-comfy/blob/main/docs/run-records.md#what-the-other-runs-tell)):
 
 ```ts
 import { RunHistory, RunRecord, RunRecorder, RunRecords, RunWords } from "effect-comfy/records"
@@ -193,11 +193,12 @@ const stepsPerSecond = Effect.gen(function* () {
 const whatWentWrong = Effect.gen(function* () {
   const records = yield* RunRecords.RunRecords
   const recent = yield* records.recent(500)
+  // A record that this version can't read is a failure in the list.
   const history = RunHistory.make(Array.getSuccesses(Array.map(recent, ({ record }) => record)))
-  // "2 ran out of memory. It happened in the sampler. 1536 × 1024 is most likely too large: 1152 × 768 worked."
+  // "2 runs ran out of memory. It happened in the sampler. 1536 × 1024 is most likely too large: 1152 × 768 worked."
   return Array.map(
     RunHistory.troubles(history),
-    (same) => `${same.length} ${RunWords.what(same[0])}. ${RunWords.why(same[0])}`
+    (same) => `${same.length} runs ${RunWords.what(same[0])}. ${RunWords.why(same[0])}`
   )
 }).pipe(Effect.provide(RunRecords.layer))
 ```

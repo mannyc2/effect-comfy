@@ -1,10 +1,10 @@
-/** How much of a model a file or an option says that it keeps, and which of two models is the smaller one. */
+/** How much of a model a file or an option says that it keeps, and whether one model is larger than another. */
 import { assert, layer } from "@effect/vitest"
 import { Array, Effect, Layer, Option } from "effect"
 import {
+  isLargerByName,
   isNoMore,
   isSameModel,
-  isSmallerByName,
   type Kept,
   keptAs,
   keptIn,
@@ -53,7 +53,7 @@ layer(Layer.empty)("how much a model keeps of each number", (it) => {
       const files = ["sd_xl_base_1.0.safetensors", "qwen_3_4b.safetensors", "dc-ae-f32c32.safetensors", undefined]
       assert.deepStrictEqual(
         Array.map(files, (file) => keptIn(file)),
-        Array.replicate({ bits: 16, extra: "", isTold: false }, 4)
+        Array.replicate({ bits: 16, extra: "" }, 4)
       )
     })
   )
@@ -125,37 +125,35 @@ layer(Layer.empty)("two files", (it) => {
   )
 })
 
-const isSmaller = (own: string, other: string): boolean => isSmallerByName(weight(own), weight(other))
+const isLarger = (own: string, other: string): boolean => isLargerByName(weight(own), weight(other))
 
 layer(Layer.empty)("another model", (it) => {
-  it.effect("is the smaller one when the names say so", () =>
+  it.effect("is the larger one when both names say how many numbers it has", () =>
     Effect.sync(() => {
       const pairs: ReadonlyArray<Pair> = [
-        ["wan2.1_t2v_1.3B_fp16.safetensors", "wan2.1_t2v_14B_fp16.safetensors"],
-        ["qwen_3_06b.safetensors", "qwen_3_4b.safetensors"],
-        ["wan2.2_ti2v_5B_fp16.safetensors", "wan2.2_t2v_A14B_fp8.safetensors"],
-        // The other has a third of the numbers, each four times as long.
-        ["wan2.2_t2v_A14B_Q4_K_S.gguf", "wan2.2_ti2v_5B_fp16.safetensors"],
-        ["krea-nf4.safetensors", "flux1-dev-fp8.safetensors"],
-        ["v1-5-pruned.safetensors", "v1-5-inpainting.safetensors"],
-        ["depth-small/diffusion_pytorch_model.safetensors", "union/diffusion_pytorch_model.safetensors"]
+        ["wan2.1_t2v_14B_fp16.safetensors", "wan2.1_t2v_1.3B_fp16.safetensors"],
+        ["qwen_3_4b.safetensors", "qwen_3_06b.safetensors"],
+        ["wan2.2_t2v_A14B_fp8.safetensors", "wan2.2_ti2v_5B_fp16.safetensors"],
+        // It has a third of the numbers, each four times as long.
+        ["wan2.2_ti2v_5B_fp16.safetensors", "wan2.2_t2v_A14B_Q4_K_S.gguf"]
       ]
       assert.deepStrictEqual(
-        bothWays(pairs, (own, other) => isSmaller(own, other)),
-        Array.replicate([true, false], 7)
+        bothWays(pairs, (own, other) => isLarger(own, other)),
+        Array.replicate([true, false], 4)
       )
     })
   )
 
-  it.effect("can be either when only one of the names says something, both do or a folder does", () =>
+  it.effect("can be either otherwise, whatever is kept of each", () =>
     Effect.sync(() => {
       const pairs: ReadonlyArray<Pair> = [
-        ["krea-fp8.safetensors", "flux1-dev.safetensors"],
-        ["krea-mini.safetensors", "flux1-lite.safetensors"],
-        ["pruned/krea.safetensors", "flux1-dev.safetensors"]
+        // The first has half the numbers, so both take about as much.
+        ["z_image_turbo_bf16.safetensors", "flux1-dev-fp8.safetensors"],
+        ["wan2.1_t2v_14B_fp16.safetensors", "flux1-dev.safetensors"],
+        ["krea-mini.safetensors", "flux1-dev.safetensors"]
       ]
       assert.deepStrictEqual(
-        bothWays(pairs, (own, other) => isSmaller(own, other)),
+        bothWays(pairs, (own, other) => isLarger(own, other)),
         Array.replicate([false, false], 3)
       )
     })

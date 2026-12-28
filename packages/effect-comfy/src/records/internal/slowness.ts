@@ -6,7 +6,7 @@
  * already in the other run, because it had more to do, or because it did the same
  * more slowly.
  */
-import { Array, Number, Option, Order, Predicate } from "effect"
+import { Array, Number, Option, Order, Predicate, Record } from "effect"
 import type { Difference, NodeTime as Told, Reason, Slow } from "../RunHistory.ts"
 import { modelsOf, type RunId } from "../RunRecord.ts"
 import { differencesOf, type Found, withTheirHelpers } from "./comparing.ts"
@@ -340,10 +340,16 @@ const reasonsOf = (
           : { _tag: "Longer", nodes, maybe: because }
   }
 
-  const shares = Array.map(["Loading", "Anew", "More", "Busy", "Longer"] as const, (why) => ({
-    why,
-    some: Array.filter(parts, (each) => each.why === why && (why === "Loading" || each.extra >= least))
-  }))
+  const partsFor = (why: Reason["_tag"]): ReadonlyArray<Part> =>
+    Array.filter(parts, (each) => each.why === why && (why === "Loading" || each.extra >= least))
+  const shares = [
+    ...Array.map(["Loading", "Anew", "More", "Busy"] as const, (why) => ({ why, some: partsFor(why) })),
+    // What may be why one node took longer says nothing of another one.
+    ...Array.map(Record.values(Array.groupBy(partsFor("Longer"), ({ time }) => time.node)), (some) => ({
+      why: "Longer" as const,
+      some
+    }))
+  ]
   return Array.flatMap(
     Array.sortWith(shares, ({ some }) => -extraOf(some), Order.Number),
     ({ some, why }): ReadonlyArray<Reason> => {

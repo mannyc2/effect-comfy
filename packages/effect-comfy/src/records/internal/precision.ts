@@ -1,5 +1,5 @@
 /**
- * How much of a model is kept, and which of two is the smaller one, going by what
+ * How much of a model is kept, and whether one is larger than another, going by what
  * their files are called.
  */
 import { Array, Option, Record, String } from "effect"
@@ -14,11 +14,10 @@ export interface Kept {
    * more with it than with as many bits alone.
    */
   readonly extra: string
-  /** Whether a name says so. Otherwise it is what most files keep. */
-  readonly isTold: boolean
 }
 
-const usual: Kept = { bits: 16, extra: "", isTold: false }
+// What most files keep, of one whose name doesn't say it.
+const usual: Kept = { bits: 16, extra: "" }
 
 // How people write it: `svdq-int4_r32`, `fp8_e4m3fn_scaled`, `nvfp4_awq` and `bnb-nf4`, `Q4_K_S`, `int8_convrot`
 // and `F16`, `w6a8`, `4bit`. Each has something in front, which a text that says nothing else gets as well.
@@ -48,7 +47,7 @@ const read = (text: string): Option.Option<Read> => {
           const more = String.replaceAll(extra, /[-_. ]?(?:e\dm\d(?:fn)?|fast|kj)/gi, "")
           const words = Array.filter([kind, ...String.split(more, /[-_. ]/)], (word) => String.isNonEmpty(word))
           return {
-            kept: { bits: Number(bits), extra: String.toLowerCase(Array.join(words, "_")), isTold: true },
+            kept: { bits: Number(bits), extra: String.toLowerCase(Array.join(words, "_")) },
             rest: String.replace(its, all, "")
           }
         })
@@ -106,8 +105,6 @@ interface Named {
   readonly kept: Kept
   /** How many billions of numbers it has, as `14B` says. */
   readonly billions: number | undefined
-  /** Whether it is made to be smaller than another. */
-  readonly isSmall: boolean
 }
 
 const billionsOf = (text: string): Option.Option<number> =>
@@ -131,8 +128,7 @@ const readFile = (file: string): Named => {
   return {
     name: String.toLowerCase(String.replaceAll(full, /[-_. ]+/g, "")),
     kept: Option.getOrElse(Option.firstSomeOf(Array.map(texts, (text) => keptAs(text))), () => usual),
-    billions: Option.getOrUndefined(Option.firstSomeOf(Array.map(texts, (text) => billionsOf(text)))),
-    isSmall: /[-_. ](?:lite|mini|pruned|small|tiny)(?![a-z\d])/i.test(`_${full}`)
+    billions: Option.getOrUndefined(Option.firstSomeOf(Array.map(texts, (text) => billionsOf(text))))
   }
 }
 
@@ -151,13 +147,8 @@ export interface Weight {
   readonly kept: Kept
 }
 
-/** Whether the names of two models say that one is smaller than the other. */
-export const isSmallerByName = (own: Weight, other: Weight): boolean => {
-  const [mine, theirs] = [readFile(own.file), readFile(other.file)]
-  return (
-    (mine.isSmall && !theirs.isSmall) ||
-    (mine.billions !== undefined && theirs.billions !== undefined
-      ? mine.billions * own.kept.bits < theirs.billions * other.kept.bits
-      : own.kept.isTold && other.kept.isTold && own.kept.bits < other.kept.bits)
-  )
+/** Whether the names of two models say that one is larger than the other. Most don't tell how large a model is. */
+export const isLargerByName = (own: Weight, other: Weight): boolean => {
+  const [{ billions: mine }, { billions: theirs }] = [readFile(own.file), readFile(other.file)]
+  return mine !== undefined && theirs !== undefined && mine * own.kept.bits > theirs * other.kept.bits
 }

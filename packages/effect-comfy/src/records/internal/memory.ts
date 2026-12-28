@@ -17,9 +17,9 @@ import { acrossFrom, type Side } from "./groups.ts"
 import { isOnlyTold, isPictureSize, stuffOf } from "./inputs.ts"
 import {
   isAboutKept,
+  isLargerByName,
   isNoMore,
   isSameModel,
-  isSmallerByName,
   type Kept,
   keptAs,
   keptIn,
@@ -198,12 +198,12 @@ const isHeavier = (own: Weight, others: ReadonlyArray<Weight>): Say => {
   if (Array.some(same, ({ kept }) => isNoMore(own.kept, kept))) {
     return "no"
   }
-  // The same model takes more when more bits of it are kept. Another one does unless the names say otherwise.
-  const isOpen =
+  // The same model takes more when more bits of it are kept. No record tells how large another one is.
+  const isMore =
     same.length > 0
-      ? Array.some(same, ({ kept }) => own.kept.bits === kept.bits)
-      : Array.some(others, (other) => isSmallerByName(own, other))
-  return isOpen ? "maybe" : "yes"
+      ? !Array.some(same, ({ kept }) => own.kept.bits === kept.bits)
+      : Array.every(others, (other) => isLargerByName(own, other))
+  return isMore ? "yes" : "maybe"
 }
 
 const mostOf = (says: ReadonlyArray<Say>): Say =>

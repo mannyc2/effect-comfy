@@ -1,21 +1,18 @@
 /**
- * What someone's runs tell about one of them: why it failed and what would make
- * it work (`trouble`), why it took so long (`slow`), what about it is unusual
- * (`unusual`), and which others are the same but for one setting (`twins`).
+ * Tells from someone's runs why one of them failed and what would make it work
+ * (`trouble`), why it took so long (`slow`), what about it is unusual (`unusual`),
+ * and which others are the same but for one setting (`twins`).
  *
- * All of it is drawn from the other runs. That guidance 11 was too much for a
- * sampler shows in the run most like it, which was fine at 7. Of what a setting or
- * a node does in general, this module only knows what the names say that ComfyUI's
- * own go by: a prompt takes no memory, and fewer steps take no more time. So a first
- * run can't be explained, and each reason is a guess: the fewer settings differ, the
- * better. Where the runs leave it open, it says so.
+ * All of it is drawn from the other runs. If guidance 11 was too much for a
+ * sampler, it knows that because the most similar run worked at 7. About settings and
+ * nodes in general it knows only what the names of ComfyUI's own ones tell, such as
+ * that a prompt takes no memory. So a first run can't be explained, each reason is a
+ * guess, and where the runs leave it open, it says so.
  *
- * A run is compared with those of the same workflow, whose texts were hidden with
- * the same `key`. At least two thirds of the nodes of either are in both. Which
- * those are shows in how they are linked, and in their ids unless those were given
- * anew. Why a run failed or took long is only read from runs on the same ComfyUI
- * and GPU. What a record hides stays hidden, so of a prompt only that it is another
- * one is known.
+ * It compares runs of the same workflow: those that share at least two thirds of their
+ * nodes, and whose texts were hidden with the same `key`. Why a run failed or took long
+ * is only read from runs on the same ComfyUI and GPU. It never knows the text of a
+ * prompt, only whether two are the same.
  *
  * `RunWords` says all this in English.
  *
@@ -64,12 +61,12 @@ export const NodeWithHelpers = Schema.Struct({ ...NodeRef.fields, helpers: Schem
 export type NodeWithHelpers = typeof NodeWithHelpers.Type
 
 /**
- * An input that two runs gave different values: the run in question its `own`,
- * and the run it is compared with the `other`. Each is absent when that run's
- * node did not have the input, and a link, `[nodeId, outputSlot]`, when another
- * node fed it. A node that both runs have goes by its id in the run in question. The
- * value of a node that only holds one for others, such as a `PrimitiveInt`, counts
- * as that of the input it feeds.
+ * An input that two runs gave different values. `own` is the value in the run you
+ * asked about, `other` the value in the run that it is compared with. One is absent
+ * when that run's node did not have the input, and a link, `[nodeId, outputSlot]`,
+ * when another node fed it. Nodes that both runs have go by their ids in the run you
+ * asked about. The value of a node that only holds one for others, such as a
+ * `PrimitiveInt`, counts as that of the input it feeds.
  *
  * @since 0.0.13
  * @category models
@@ -95,12 +92,12 @@ export type InputDifference = typeof InputDifference.Type
  *   other has the `other` ones. They are in the order in which something goes
  *   through them, such as the loader of another model and then a LoRA for it. What
  *   can be left out by itself is a difference of its own: a LoRA and a second sampler
- *   that uses it are two. `readers` are the inputs that the
- *   nodes feed, each with its link in both runs. There are none when the nodes only
- *   give another result.
+ *   that uses it are two. `readers` are the inputs that the nodes feed, each with its
+ *   link in both runs. It is empty when nothing reads from them, as from a second
+ *   `SaveImage`.
  *
- * Seeds are no difference. What the files are called is one only when it can be
- * why a node failed.
+ * Another seed doesn't count. Another name for the files does only when it can be why
+ * a node failed.
  *
  * @since 0.0.13
  * @category models
@@ -149,20 +146,14 @@ export type Patch = typeof Patch.Type
  * - `Refused`: ComfyUI did not take the workflow, or one of this library's checks
  *   did not. `value` is what the run gave the input that a problem is about. What is
  *   wrong with a node that only holds a value is told of the inputs that it feeds.
- * - `NotQueued`: it went wrong before ComfyUI said that it had the workflow, which
- *   it most likely never got from this run. `open` is another run that may have made
- *   the same, or may still be making it: nobody knows how the prompt of that one ended,
- *   or whether it was for this. It can be of the same prompt, sent before under its id.
- *   When the program chose that id, ComfyUI may have the prompt from before though no
- *   run tells of it (`mayBeThere`).
- * - `Dropped`: ComfyUI has it neither in its queue nor among what it finished. Most
- *   likely someone took it out of the queue, or ComfyUI was restarted. It may also have
- *   finished before that. A run is one of these too when it only looked for a prompt
- *   that was not there, and no other run saw how that one ended.
- * - `Lost`: contact was lost once ComfyUI had it, or may have had it: ComfyUI, or a
- *   host with several, was there when the run began and then didn't answer any more, or
- *   a server in front of it gave up waiting. The run may have finished, and it may
- *   still go on.
+ * - `NotQueued`: ComfyUI never said that it got this, so most likely it didn't.
+ *   `open` is another run that may be making the same, or may have made it.
+ *   `mayBeThere`: your program chose the prompt's id, so ComfyUI may have it from an
+ *   earlier try.
+ * - `Dropped`: ComfyUI no longer knows it. Someone took it out of the queue, or ComfyUI
+ *   was restarted, or it finished before that.
+ * - `Lost`: contact was lost once ComfyUI had it, or may have had it. The run may have
+ *   finished, and it may still go on.
  *
  * @since 0.0.13
  * @category models
@@ -197,8 +188,8 @@ export const What = Schema.TaggedUnion({
 export type What = typeof What.Type
 
 /**
- * Why it went wrong, as far as the runs that worked tell. `like` is the one of
- * them that is most like it.
+ * Why it went wrong, as far as the runs that worked tell. `like` is the most similar
+ * of them.
  *
  * - `Setting`: most likely for these `differences`, or for certain when ComfyUI
  *   refused them. Every run that worked had something else there.
@@ -237,17 +228,11 @@ export type Why = typeof Why.Type
  *   `because` worked with them.
  *
  * `patch` makes the workflow so. Ask for the same outputs as the run did, if it was
- * only for some of them. `done` is a run that did exactly this, with the same seed, if
- * there is one: its result is the one that was asked for. It is the newest that made
- * all of it, or else the newest that had some of it from before, or found it finished.
+ * only for some of them. `done` is a run that did exactly this already, with the same
+ * seed: show what it gave instead of running the patch.
  *
- * What another run may be doing already, or may have done unseen, is not among the
- * fixes, since it would be done twice. That is so when nobody knows how its prompt
- * ended, as after someone stopped it, or when its record leaves open whether it gave
- * all of this. The runs from before don't count for `Again` when a run failed by chance:
- * whoever asked for the same after them wanted it anyway. They do count when no record
- * tells who did, and when. So does one that most likely made the same, when nobody can
- * say so for sure.
+ * What another run may be making already, or may have made with nobody there to see, is
+ * not among the fixes, since it would be made twice.
  *
  * @since 0.0.13
  * @category models
@@ -307,8 +292,7 @@ export type NodeTime = typeof NodeTime.Type
  * What a slow run took longer for.
  *
  * - `Loading`: loading models took `ms`, where it usually takes `usual`. `after` is
- *   the run before, when that one did without most of what was loaded: it is why it
- *   was not there.
+ *   the run before, if it used other models, so that these had to be loaded again.
  * - `Anew`: these `nodes` had to run, whose results are usually there from an
  *   earlier run. `because` is what changed. Nothing did when ComfyUI had only
  *   dropped them.
@@ -316,9 +300,9 @@ export type NodeTime = typeof NodeTime.Type
  *   `because` of these differences.
  * - `Busy`: each step of these `nodes` took much longer than the settings explain.
  *   Their times are those of one step. Something else used the GPU, most likely.
- * - `Longer`: these `nodes` took longer, `maybe` because of these differences, of
- *   which it is not known what they do to the time. If there are none, nothing shows
- *   why.
+ * - `Longer`: this one of the `nodes` took longer, `maybe` because of these
+ *   differences, of which it is not known what they do to the time. If there are none,
+ *   nothing shows why.
  *
  * @since 0.0.13
  * @category models
@@ -419,7 +403,7 @@ export interface RunHistory {
 
 /**
  * Reads the runs that the other functions compare, in any order. Leave none out
- * that may still be going on: without it, what it is making can be offered again.
+ * that may still be going on, or what it is making can be offered to be made again.
  *
  * `isBlack` says of a run that succeeded whether its pictures came out black,
  * which ComfyUI does not notice and a record can't tell. Such a run counts as
@@ -450,9 +434,8 @@ const factsOf = ({ runs }: RunHistory, id: RunId): Option.Option<Facts> => Optio
 
 /**
  * What went wrong with a run. None when nothing did: it succeeded, someone stopped
- * it, its record has no end yet, or `history` does not have it. Neither when it lost
- * contact and another run saw later how the prompt with this id ended, which is told
- * of that run.
+ * it, its record has no end yet, or `history` does not have it. Also none when it lost
+ * contact but a later run saw how it ended: ask about that run.
  *
  * **Example** (Why a picture came out black, and what to change)
  *
@@ -555,9 +538,12 @@ const kindOf = ({ fixes, what, why }: Trouble): string =>
  * import { Array } from "effect"
  * import { RunHistory, RunWords } from "effect-comfy/records"
  *
- * // Such as "3 ran out of memory. It happened in the upscaler, and everything before it was done."
+ * // Such as "3 runs ran out of memory. It happened in the upscaler. A run without the upscaler worked."
  * const report = (history: RunHistory.RunHistory) =>
- *   Array.map(RunHistory.troubles(history), (same) => `${same.length} ${RunWords.what(same[0])}. ${RunWords.why(same[0])}`)
+ *   Array.map(
+ *     RunHistory.troubles(history),
+ *     (same) => `${same.length} runs ${RunWords.what(same[0])}. ${RunWords.why(same[0])}`
+ *   )
  *
  * report(RunHistory.make([])) // => []
  * ```
@@ -579,38 +565,28 @@ export const troubles = ({ runs }: RunHistory): ReadonlyArray<Array.NonEmptyRead
 }
 
 /**
- * What a run did differently from more than half of the runs like it that worked,
- * the most unusual first. There have to be three of those at least. Several runs of
- * one prompt count once.
+ * What a run did differently from more than half of the similar runs that worked, the
+ * most unusual first. There have to be three of those at least. Several runs of one
+ * prompt count once.
  *
- * Its settings are held against the runs that used the same models, once there
- * are three of them: 4 steps are unusual for one model and the only right number
- * for another.
+ * Its settings are compared with the runs that used the same models, once there are
+ * three of them: 4 steps are unusual for one model and the only right number for
+ * another.
  *
  * **Example** (What sets a run apart)
  *
  * ```ts import.meta.vitest
- * import { DateTime } from "effect"
- * import { RunHistory, RunRecord } from "effect-comfy/records"
+ * import { Array } from "effect"
+ * import { RunHistory, RunRecord, RunWords } from "effect-comfy/records"
  *
- * const run = (second: number, steps: number): RunRecord.RunRecord => ({
- *   version: 1,
- *   id: RunRecord.RunId.make(`20260314-1509${second}000-5f0c1a`),
- *   startedAt: DateTime.makeUnsafe(0),
- *   writtenAt: DateTime.makeUnsafe(0),
- *   key: "3f2a9c01",
- *   workflow: { "3": { class_type: "KSampler", inputs: { seed: second, steps } } },
- *   outcome: { _tag: "Succeeded", files: 1 },
- *   cached: ["3"],
- *   nodes: {},
- *   turns: []
- * })
- * const quick = run(40, 10)
- * const [first] = RunHistory.unusual(RunHistory.make([run(10, 28), run(20, 28), run(30, 30), quick]), quick.id)
+ * // Such as "guidance 11 instead of 7, unlike 5 of 6 others"
+ * const particular = (history: RunHistory.RunHistory, id: RunRecord.RunId) =>
+ *   Array.map(
+ *     RunHistory.unusual(history, id),
+ *     ({ among, count, difference }) => `${RunWords.instead(difference)}, unlike ${count} of ${among} others`
+ *   )
  *
- * first?.difference // => { _tag: "Inputs", nodes: [{ node: "3", classType: "KSampler" }], inputs: [{ input: "steps", own: 10, other: 28 }] }
- * first?.count // => 2
- * first?.among // => 3
+ * particular(RunHistory.make([]), RunRecord.RunId.make("20260314-150926535-5f0c1a")) // => []
  * ```
  *
  * @since 0.0.13
@@ -623,32 +599,17 @@ export const unusual = (history: RunHistory, id: RunId): ReadonlyArray<Unusual> 
  * The runs that worked with the same seed as this one and one thing different, the
  * newest first. Several runs of one prompt count once.
  *
- * **Example** (Finding the same picture with another guidance)
+ * **Example** (Seeing what one setting does)
  *
  * ```ts import.meta.vitest
- * import { Array, DateTime } from "effect"
- * import { RunHistory, RunRecord } from "effect-comfy/records"
+ * import { Array } from "effect"
+ * import { RunHistory, RunRecord, RunWords } from "effect-comfy/records"
  *
- * const run = (id: string, seed: number, cfg: number): RunRecord.RunRecord => ({
- *   version: 1,
- *   id: RunRecord.RunId.make(id),
- *   startedAt: DateTime.makeUnsafe(0),
- *   writtenAt: DateTime.makeUnsafe(0),
- *   key: "3f2a9c01",
- *   workflow: { "3": { class_type: "KSampler", inputs: { seed, cfg } } },
- *   outcome: { _tag: "Succeeded", files: 1 },
- *   cached: ["3"],
- *   nodes: {},
- *   turns: []
- * })
- * const first = run("20260314-150926535-5f0c1a", 1, 3)
- * const history = RunHistory.make([
- *   first,
- *   run("20260314-151202118-77aa01", 1, 8),
- *   run("20260314-151644902-0b21c9", 2, 8)
- * ])
+ * // Such as "With the same seed, but guidance 7"
+ * const beside = (history: RunHistory.RunHistory, id: RunRecord.RunId) =>
+ *   Array.map(RunHistory.twins(history, id), ({ difference }) => `With the same seed, but ${RunWords.other(difference)}`)
  *
- * Array.map(RunHistory.twins(history, first.id), ({ run }) => run) // => ["20260314-151202118-77aa01"]
+ * beside(RunHistory.make([]), RunRecord.RunId.make("20260314-150926535-5f0c1a")) // => []
  * ```
  *
  * @since 0.0.13
@@ -658,13 +619,12 @@ export const twins = (history: RunHistory, id: RunId): ReadonlyArray<Twin> =>
   Option.match(factsOf(history, id), { onNone: () => [], onSome: (own) => twinsOf(history.runs, own) })
 
 /**
- * Why a run took so long, going by the ones like it. None when it did not: it took
- * less than half as long again as usual, or less than two seconds more, or it
- * failed. There have to be three others at least that used the same models and did
- * the main part of its work too: one of its samplers, or of its nodes when it has
- * none. It is the longest that three others ran.
+ * Why a run took so long, going by the similar ones. None unless it worked and took at
+ * least 1.5 times as long as usual, and at least two seconds longer.
  *
- * What it waited in ComfyUI's queue does not count.
+ * Usual is the middle one of the runs that used the same models and ran the longest of
+ * its samplers too, or of its nodes when it has no sampler. There have to be three of
+ * them at least. What a run waited in ComfyUI's queue does not count.
  *
  * **Example** (A run that had to load its model first)
  *
@@ -718,8 +678,7 @@ const slowKindOf = ({ reasons }: Slow): string =>
   )
 
 /**
- * All that took long, the newest first. Runs that did for the same reason, the
- * largest of theirs, are together.
+ * All that took long, the newest first. Runs with the same main reason are together.
  *
  * **Example** (Saying what took long)
  *
@@ -727,7 +686,7 @@ const slowKindOf = ({ reasons }: Slow): string =>
  * import { Array } from "effect"
  * import { RunHistory, RunWords } from "effect-comfy/records"
  *
- * // Such as "One took 17 seconds instead of 10. Loading the model took 6 seconds."
+ * // Such as "One took 17 seconds instead of the usual 10. Loading the model took 6 seconds."
  * const report = (history: RunHistory.RunHistory) =>
  *   Array.map(RunHistory.slowRuns(history), ([run]) => `One ${RunWords.took(run)}. ${RunWords.whySlow(run)}`)
  *

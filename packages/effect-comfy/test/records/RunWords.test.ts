@@ -65,7 +65,7 @@ layer(Layer.empty)("what is said of a run that went wrong", (it) => {
   it.effect("for want of memory", () =>
     Effect.sync(() => {
       assert.deepStrictEqual(said([run(10, {}), run(20, large, outOfMemory("11", upscaler))]), [
-        "It ran out of memory. It happened in the upscaler, and everything before it was done. 1536 \u{d7} 1024 is most likely too large: 1152 \u{d7} 768 worked.",
+        "It ran out of memory. It happened in the upscaler, once the picture itself was made. 1536 \u{d7} 1024 is most likely too large: 1152 \u{d7} 768 worked.",
         "Make it without the upscaler",
         "Make it at 1152 \u{d7} 768"
       ])
@@ -74,13 +74,13 @@ layer(Layer.empty)("what is said of a run that went wrong", (it) => {
         "Make it again"
       ])
       assert.deepStrictEqual(said([run(10, large), run(20, {}, outOfMemory("3"))]), [
-        "It ran out of memory. It happened in the sampler. Another run at 1536 \u{d7} 1024 had enough memory, so something else most likely used it.",
+        "It ran out of memory. It happened in the sampler. A run that needs as much or more had enough memory there, so something else most likely used it.",
         "Make it again"
       ])
       // How large a picture is that the record hides is not known.
       const [first, second] = [run(10, editing("~aaaaaaaaaaaa")), run(20, editing("~bbbbbbbbbbbb"), outOfMemory("3"))]
       assert.deepStrictEqual(said([first, second]), [
-        "It ran out of memory. It happened in the sampler. The run most like it that worked was made with another image."
+        "It ran out of memory. It happened in the sampler. It may be the image: another image worked."
       ])
     })
   )
@@ -90,7 +90,7 @@ layer(Layer.empty)("what is said of a run that went wrong", (it) => {
       const tiled = decoded("VAEDecodeTiled", "3")
       // Two nodes that go by one name are told apart by their classes.
       assert.deepStrictEqual(said([run(10, tiled), run(20, plainWith(), outOfMemory("8", "VAEDecode"))]), [
-        "It ran out of memory. It happened in the decoder. With VAEDecodeTiled in its place, it worked."
+        "It ran out of memory. It happened in the decoder. A run with VAEDecodeTiled in its place worked."
       ])
       const branched: Workflow = plainWith({
         "10": node("UpscaleModelLoader", { model_name: "4x.pth" }),
@@ -98,18 +98,18 @@ layer(Layer.empty)("what is said of a run that went wrong", (it) => {
         "12": node("SaveImage", { images: ["11", 0] })
       })
       assert.deepStrictEqual(said([run(10, plainWith()), run(20, branched, outOfMemory("11", upscaler))]), [
-        "It ran out of memory. It happened in the upscaler. Without the upscaler and the extra save node, it worked."
+        "It ran out of memory. It happened in the upscaler. A run without the upscaler and the extra save node worked."
       ])
       // A node that is only there for another one is part of it.
       const loader = failed("10", "UpscaleModelLoader")
       assert.deepStrictEqual(said([run(10, plainWith()), run(20, workflow(), loader)]), [
-        "It stopped with an error. It happened in UpscaleModelLoader. Without the upscaler, it worked.",
+        "It stopped with an error. It happened in UpscaleModelLoader. ComfyUI's log has the message. A run without the upscaler worked.",
         "Make it without the upscaler"
       ])
       assert.deepStrictEqual(
         said([run(10, grouped("~aaaaaaaaaaaa")), run(20, grouped("~bbbbbbbbbbbb"), failed("9", "SaveImage"))]),
         [
-          "It stopped with an error. It happened in the save node. It is most likely a node of your own: it worked with another one."
+          "It stopped with an error. It happened in the save node. ComfyUI's log has the message. It is most likely a node of your own: a run with another one worked."
         ]
       )
     })
@@ -119,7 +119,7 @@ layer(Layer.empty)("what is said of a run that went wrong", (it) => {
     Effect.sync(() => {
       const [plain, tiled] = [plainWith(), decoded("VAEDecodeTiled", "3")]
       assert.deepStrictEqual(said([run(10, plain), run(20, tiled, outOfMemory("8", "VAEDecodeTiled"))]), [
-        "It ran out of memory. It happened in the decoder. Another run with VAEDecode instead of VAEDecodeTiled had enough memory, so something else most likely used it.",
+        "It ran out of memory. It happened in the decoder. A run that needs as much or more had enough memory there, so something else most likely used it.",
         "Make it again"
       ])
       const second: Workflow = {
@@ -128,13 +128,13 @@ layer(Layer.empty)("what is said of a run that went wrong", (it) => {
         "21": node("KSampler", { seed: 1, model: ["4", 0], latent_image: ["20", 0] })
       }
       assert.deepStrictEqual(said([run(10, tiled), run(20, second, outOfMemory("8", "VAEDecode"))]), [
-        "It ran out of memory. It happened in the decoder. It is most likely LatentUpscaleBy, KSampler and VAEDecode: it worked with VAEDecodeTiled."
+        "It ran out of memory. It happened in the decoder. It is most likely LatentUpscaleBy, KSampler and VAEDecode: a run with VAEDecodeTiled worked."
       ])
       assert.deepStrictEqual(said([run(10, tiled), run(20, second, outOfMemory("21"))]), [
-        "It ran out of memory. It happened in the sampler. The run most like it that worked was made with VAEDecodeTiled instead of LatentUpscaleBy, KSampler and VAEDecode."
+        "It ran out of memory. It happened in the sampler. It may be LatentUpscaleBy, KSampler and VAEDecode: a run with VAEDecodeTiled worked."
       ])
       assert.deepStrictEqual(said([run(10, plain), run(20, pictured, outOfMemory("3"))]), [
-        "It ran out of memory. It happened in the sampler. The run most like it that worked was made with EmptyLatentImage instead of LoadImage and VAEEncode and without the LoRA."
+        "It ran out of memory. It happened in the sampler. The most similar run that worked was made with EmptyLatentImage instead of LoadImage and VAEEncode, and without the LoRA, which may be the reason."
       ])
     })
   )
@@ -142,15 +142,15 @@ layer(Layer.empty)("what is said of a run that went wrong", (it) => {
   it.effect("for a setting", () =>
     Effect.sync(() => {
       assert.deepStrictEqual(said([run(10, { cfg: 7 }), run(20, { cfg: 11 })], true), [
-        "It came out black. ComfyUI counts it as a success. Guidance 11 is most likely too high: 7 worked.",
+        "It came out black. ComfyUI reported no error. Guidance 11 is most likely too high: 7 worked.",
         "Make it with guidance 7"
       ])
       assert.deepStrictEqual(
         said([run(10, { steps: 28 }), run(20, { steps: 1 })], true)[0],
-        "It came out black. ComfyUI counts it as a success. 1 step is most likely too few: 28 worked."
+        "It came out black. ComfyUI reported no error. 1 step is most likely too few: 28 worked."
       )
       assert.deepStrictEqual(said([run(10, {}), run(20, { seed: 5 })], true), [
-        "It came out black. ComfyUI counts it as a success. The same settings gave a picture with another seed in another run."
+        "It came out black. ComfyUI reported no error. The same settings gave a picture with another seed, so another seed may help."
       ])
     })
   )
@@ -161,24 +161,24 @@ layer(Layer.empty)("what is said of a run that went wrong", (it) => {
         message: "mat1 and mat2 shapes cannot be multiplied (77x768 and 1024x320)"
       })
       assert.deepStrictEqual(said([run(10, {}), run(20, { model: "people/ghost.safetensors" }, shapes)]), [
-        "It stopped with an error. It happened in the sampler: mat1 and mat2 shapes cannot be multiplied (77x768 and 1024x320). It is most likely the model ghost: ink worked.",
-        "Make it with ink"
+        "It stopped with an error. It happened in the sampler: mat1 and mat2 shapes cannot be multiplied (77x768 and 1024x320). It is most likely the checkpoint ghost: ink worked.",
+        "Make it with checkpoint ink"
       ])
       // What a record hides stays hidden: here the error, and the prompt.
       assert.deepStrictEqual(said([run(10, {}), run(20, { text: "~aaaaaaaaaaaa" }, failed("6", "SomeEncoder"))]), [
-        "It stopped with an error. It happened in SomeEncoder. The run most like it that worked was made with other words."
+        "It stopped with an error. It happened in SomeEncoder. ComfyUI's log has the message. It may be the prompt: another prompt worked."
       ])
       assert.deepStrictEqual(said([run(10, { cfg: 4 }), run(20, {}, failed("3"))]), [
-        "It stopped with an error. It happened in the sampler. Another run with guidance 4 worked, so the reason is most likely not in the settings.",
+        "It stopped with an error. It happened in the sampler. ComfyUI's log has the message. A run that differs in nothing that matters here worked there, so the reason is most likely not in the settings.",
         "Make it again"
       ])
       assert.deepStrictEqual(said([run(10, { model: "ghost.safetensors", steps: 4 }), run(20, {}, failed("3"))]), [
-        "It stopped with an error. It happened in the sampler. The run most like it that worked was made with 4 steps and ghost.",
-        "Make it with 4 steps and ghost"
+        "It stopped with an error. It happened in the sampler. ComfyUI's log has the message. The most similar run that worked was made with 4 steps instead of 28 and checkpoint ghost instead of ink, which may be the reason.",
+        "Make it with 4 steps and checkpoint ghost"
       ])
       const far = { model: "ghost.safetensors", steps: 4, sampler: "lcm", upscale: false }
       assert.deepStrictEqual(said([run(10, far), run(20, {}, failed("9", "SaveImage"))]), [
-        "It stopped with an error. It happened in the save node. It is too different from the runs that worked to tell the reason."
+        "It stopped with an error. It happened in the save node. ComfyUI's log has the message. It is too different from the runs that worked to tell the reason."
       ])
     })
   )
@@ -194,8 +194,8 @@ layer(Layer.empty)("what is said of a run that went wrong", (it) => {
         Array.map([full, offline, closed], (error) => said([run(20, {}, failed("9", "SaveImage", error))])[0]),
         [
           "It stopped with an error. It happened in the save node. The disk of ComfyUI's computer is full.",
-          "It stopped with an error. It happened in the save node. Something that the node needs did not answer.",
-          "It stopped with an error. It happened in the save node. ComfyUI may not open or write one of the files that it needs."
+          "It stopped with an error. It happened in the save node. The node tried to reach something over the network and got no answer.",
+          "It stopped with an error. It happened in the save node. ComfyUI isn't allowed to read or write a file that it needs."
         ]
       )
     })
@@ -219,29 +219,29 @@ layer(Layer.empty)("what is said of a run that did not start", (it) => {
     Effect.sync(() => {
       const gone = run(20, { model: "gone.safetensors" }, refused(noModel))
       assert.deepStrictEqual(said([run(10, {}), gone]), [
-        "It did not start. ComfyUI does not have the model gone: ink worked.",
-        "Make it with ink"
+        'It did not start. ComfyUI does not have the checkpoint "gone": ink worked.',
+        "Make it with checkpoint ink"
       ])
-      assert.deepStrictEqual(said([gone]), ["It did not start. ComfyUI does not have the model gone."])
+      assert.deepStrictEqual(said([gone]), ['It did not start. ComfyUI does not have the checkpoint "gone".'])
 
       const both = refused(lacks("12", "LoadImage", "image", "custom_validation_failed"), noModel)
       assert.deepStrictEqual(
         said([run(10, editing("~aaaaaaaaaaaa")), run(20, editing("~bbbbbbbbbbbb", "gone.safetensors"), both)]),
         [
-          "It did not start. ComfyUI does not have the requested image: another image worked. ComfyUI does not have the model gone: ink worked."
+          'It did not start. ComfyUI does not have the requested image: another image worked. ComfyUI does not have the checkpoint "gone": ink worked.'
         ]
       )
       const tooHigh = refused(lacks("3", "KSampler", "cfg", "value_bigger_than_max"))
       assert.deepStrictEqual(said([run(10, {}), run(20, { cfg: 400 }, tooHigh)]), [
-        "It did not start. ComfyUI does not take the guidance 400: 6 worked.",
+        "It did not start. ComfyUI does not take guidance 400: 6 worked.",
         "Make it with guidance 6"
       ])
       assert.deepStrictEqual(said([run(10, { cfg: 400 }), run(20, { cfg: 400 }, tooHigh)]), [
-        "It did not start. ComfyUI does not take the guidance 400, though it did for another run."
+        "It did not start. ComfyUI does not take guidance 400, though it did for another run."
       ])
       assert.deepStrictEqual(said([run(10, {}), run(20, { model: "" }, refused(noModel))]), [
-        "It did not start. The model loader got no model: ink worked.",
-        "Make it with ink"
+        "It did not start. The model loader got no checkpoint: ink worked.",
+        "Make it with checkpoint ink"
       ])
     })
   )
@@ -260,7 +260,7 @@ layer(Layer.empty)("what is said of a run that did not start", (it) => {
         lacks("12", "LoadImage", "image", "custom_validation_failed")
       )
       assert.deepStrictEqual(said([run(10, editing(picture)), run(20, added, problems)]), [
-        "It did not start. ComfyUI does not have the upscaler 8x. ComfyUI does not have the requested image, though it did for another run."
+        'It did not start. ComfyUI does not have the upscaler "8x". ComfyUI does not have the requested image, though it did for another run.'
       ])
     })
   )
@@ -282,7 +282,7 @@ layer(Layer.empty)("what is said of a run that did not start", (it) => {
       const noImages = refused(lacks("9", "SaveImage", "images", "required_input_missing"))
       assert.deepStrictEqual(said([run(10, plainWith()), run(20, loose, noImages)]), [
         "It did not start. The save node got no images.",
-        "Make it with another source for the images"
+        "Make it with the images from another node"
       ])
     })
   )
@@ -307,61 +307,64 @@ layer(Layer.empty)("what is said of a run that did not start", (it) => {
   it.effect("or whose end is not known", () =>
     Effect.sync(() => {
       assert.deepStrictEqual(broken("ComfyUnreachable", undefined, { server: { url: "http://127.0.0.1:8188" } }), [
-        "It did not start. ComfyUI did not answer, so it was most likely never queued.",
+        "It most likely did not start. ComfyUI did not answer.",
         "Make it again"
       ])
       const lost = run(10, {}, { outcome: { _tag: "Broken", error: "ComfyUnreachable" } })
       const after = (error: string, status?: number) =>
         said([lost, run(20, {}, { outcome: { _tag: "Broken", error, status }, ...unheard, server: {} })])
-      const other = "Another run may have made the same already, or may still be making it."
-      assert.deepStrictEqual(after("ComfyUnreachable"), [`It did not start. ComfyUI did not answer. ${other}`])
-      assert.deepStrictEqual(after("ErrorStatus", 503), [`It did not start. ComfyUI answered with 503. ${other}`])
+      const lookFirst = "Look in ComfyUI's queue and output folder before you make it again."
+      const other = `Another run may be making the same already, or may have made it. ${lookFirst}`
+      assert.deepStrictEqual(after("ComfyUnreachable"), [
+        `It most likely did not start. ComfyUI did not answer. ${other}`
+      ])
+      assert.deepStrictEqual(after("ErrorStatus", 503), [
+        `It most likely did not start. ComfyUI had an error of its own (503). ${other}`
+      ])
       assert.deepStrictEqual(after("PlatformError"), [
-        `It did not start. It failed before ComfyUI said that it had it. ${other}`
+        `It most likely did not start. Something went wrong on the way to ComfyUI. ${other}`
       ])
       // The program gave the prompt its id, and may have sent it before.
       const told = { server: {}, promptId: "0a0b0c0d-0000-4000-8000-000000000001" }
-      const before = "ComfyUI may have the prompt from before."
+      const before = `ComfyUI may have it from an earlier try. ${lookFirst}`
       assert.deepStrictEqual(broken("ComfyUnreachable", undefined, told), [
-        `It did not start. ComfyUI did not answer. ${before}`
+        `It most likely did not start. ComfyUI did not answer. ${before}`
       ])
       assert.deepStrictEqual(broken("ErrorStatus", 503, told), [
-        `It did not start. ComfyUI answered with 503. ${before}`
+        `It most likely did not start. ComfyUI had an error of its own (503). ${before}`
       ])
       assert.deepStrictEqual(broken("PlatformError", undefined, told), [
-        `It did not start. It failed before ComfyUI said that it had it. ${before}`
+        `It most likely did not start. Something went wrong on the way to ComfyUI. ${before}`
       ])
       // It had answered when the run started.
       assert.deepStrictEqual(broken("ComfyUnreachable"), [
-        "It lost contact with ComfyUI. ComfyUI stopped answering, so it is not known how it ended: it may have finished, or still run."
+        `It lost the connection to ComfyUI. ComfyUI did not answer, so it may have finished, or may still be running. ${lookFirst}`
       ])
-      assert.deepStrictEqual(broken("ErrorStatus", 401), [
-        "It did not start. ComfyUI answered with 401, so it was most likely never queued."
-      ])
+      assert.deepStrictEqual(broken("ErrorStatus", 401), ["It most likely did not start. ComfyUI wants a login (401)."])
       assert.deepStrictEqual(broken("PlatformError"), [
-        "It did not start. It failed before ComfyUI said that it had it."
+        "It most likely did not start. Something went wrong on the way to ComfyUI."
       ])
       assert.deepStrictEqual(broken("ComfyUnreachable", undefined, { queued: 200 }), [
-        "It lost contact with ComfyUI. ComfyUI stopped answering, so it is not known how it ended: it may have finished, or still run."
+        `It lost the connection to ComfyUI. ComfyUI did not answer, so it may have finished, or may still be running. ${lookFirst}`
       ])
       assert.deepStrictEqual(broken("ErrorStatus", 502, { queued: 200 }), [
-        "It lost contact with ComfyUI. A server in front of ComfyUI answered with 502, so it is not known how it ended: it may have finished, or still run."
+        `It lost the connection to ComfyUI. A server in front of ComfyUI got no answer from it (502), so it may have finished, or may still be running. ${lookFirst}`
       ])
       // It was never told that it is queued, but it can be.
       assert.deepStrictEqual(broken("ErrorStatus", 504), [
-        "It lost contact with ComfyUI. A server in front of ComfyUI answered with 504, so it is not known how it ended: it may have finished, or still run."
+        `It lost the connection to ComfyUI. A server in front of ComfyUI got no answer from it (504), so it may have finished, or may still be running. ${lookFirst}`
       ])
       assert.deepStrictEqual(broken("PromptNotFound", undefined, { queued: 200, running: 210 }), [
-        "It lost contact with ComfyUI. ComfyUI no longer has it, so it is not known how it ended: it may have finished, or ComfyUI was restarted."
+        `It lost the connection to ComfyUI. ComfyUI no longer knows it, so it may have finished, or ComfyUI was restarted. ${lookFirst}`
       ])
       assert.deepStrictEqual(broken("RpcClientError", undefined, { queued: 200 }), [
-        "It lost contact with ComfyUI. It is not known how it ended: it may have finished, or still run."
+        `It lost the connection to ComfyUI. Something went wrong on the way to ComfyUI, so it may have finished, or may still be running. ${lookFirst}`
       ])
       assert.deepStrictEqual(broken("PromptNotFound", undefined, { queued: 200 }), [
-        "It disappeared from ComfyUI. Most likely someone took it out of the queue, or ComfyUI was restarted. It may also have finished before that."
+        `It disappeared from ComfyUI. Someone may have taken it out of the queue, or ComfyUI was restarted, or it finished before that. ${lookFirst}`
       ])
       assert.deepStrictEqual(broken("InvalidAnswer", 200), [
-        "It lost contact with ComfyUI. What ComfyUI answered could not be read, so it is not known how it ended: it may have finished, or still run."
+        `It lost the connection to ComfyUI. What ComfyUI answered could not be read, so it may have finished, or may still be running. ${lookFirst}`
       ])
     })
   )
@@ -408,17 +411,17 @@ layer(Layer.empty)("what is said of a difference", (it) => {
       assert.deepStrictEqual(
         Array.map([first, ...others], (each) => [RunWords.instead(each), RunWords.own(each), RunWords.other(each)]),
         [
-          ["flux-3-dev instead of ink", "flux-3-dev", "ink"],
+          ["checkpoint flux-3-dev instead of ink", "checkpoint flux-3-dev", "checkpoint ink"],
           ["without the upscaler", "without the upscaler", "with the upscaler"],
           ["10 steps instead of 28", "10 steps", "28 steps"],
           ["DPM++ 2M instead of Euler", "DPM++ 2M", "Euler"],
           ["1536 \u{d7} 1024 instead of 1152 \u{d7} 768", "1536 \u{d7} 1024", "1152 \u{d7} 768"],
-          ["other words", "other words", "other words"]
+          ["another prompt", "another prompt", "another prompt"]
         ]
       )
       assert.strictEqual(
         RunWords.fix({ _tag: "Change", changes: [first, ...others], patch: {}, because: odd.id }),
-        "at 1152 \u{d7} 768 with ink, 28 steps, Euler, other words and the upscaler"
+        "at 1152 \u{d7} 768, with checkpoint ink, 28 steps, Euler and another prompt, and with the upscaler"
       )
     })
   )
@@ -446,7 +449,7 @@ layer(Layer.empty)("what is said of a difference", (it) => {
       // Every workflow has a sampler, so `with the sampler` would say nothing.
       assert.deepStrictEqual(having(["KSampler"], ["FluxSampler"]), ["KSampler", "FluxSampler"])
       assert.deepStrictEqual(having(["LoraLoader"], ["ModelSamplingFlux"]), ["the LoRA", "ModelSamplingFlux"])
-      assert.deepStrictEqual(having(["~aaaaaaaaaaaa"], ["~bbbbbbbbbbbb"]), ["a node of your own", "another one"])
+      assert.deepStrictEqual(having(["~aaaaaaaaaaaa"], ["~bbbbbbbbbbbb"]), ["a node of your own", "a node of your own"])
     })
   )
 
@@ -463,7 +466,7 @@ layer(Layer.empty)("what is said of a difference", (it) => {
     Effect.sync(() => {
       assert.strictEqual(
         instead("ckpt_name", "photos/ink.safetensors", "ink.safetensors"),
-        "photos/ink.safetensors instead of ink.safetensors"
+        "checkpoint photos/ink.safetensors instead of ink.safetensors"
       )
       assert.strictEqual(instead("cfg", 3.0004, 3.0001), "guidance 3.0004 instead of 3.0001")
     })
@@ -471,9 +474,9 @@ layer(Layer.empty)("what is said of a difference", (it) => {
 
   it.effect("says that there is none of what is empty", () =>
     Effect.sync(() => {
-      assert.strictEqual(instead("text", "", "~aaaaaaaaaaaa"), "no words instead of other words")
-      assert.strictEqual(instead("text", "~aaaaaaaaaaaa", ""), "other words")
-      assert.strictEqual(instead("ckpt_name", "", "ink.safetensors"), "no model instead of ink")
+      assert.strictEqual(instead("text", "", "~aaaaaaaaaaaa"), "no prompt")
+      assert.strictEqual(instead("text", "~aaaaaaaaaaaa", ""), "another prompt")
+      assert.strictEqual(instead("ckpt_name", "", "ink.safetensors"), "no checkpoint instead of ink")
     })
   )
 
@@ -482,7 +485,7 @@ layer(Layer.empty)("what is said of a difference", (it) => {
       const own = plainWith({ "11": enlarge("8"), "12": sharpen("11"), ...changed("9", { images: ["12", 0] }) })
       const other = plainWith({ "11": enlarge("12"), "12": sharpen("8"), ...changed("9", { images: ["11", 0] }) })
       assert.deepStrictEqual(said([run(10, other), run(20, own, outOfMemory("12", "ImageSharpen"))]), [
-        "It ran out of memory. It happened in ImageSharpen, and everything before it was done. The run most like it that worked was made with another source for the image.",
+        "It ran out of memory. It happened in ImageSharpen, once the picture itself was made. The most similar run that worked was made with the image from another node, which may be the reason.",
         "Make it without ImageSharpen"
       ])
     })
@@ -500,7 +503,7 @@ layer(Layer.empty)("why a run took long, in words", (it) => {
     Effect.sync(() => {
       const loading = took({ loading: 6000 })
       assert.deepStrictEqual(slow(run(10, { upscale: false }, loading)), [
-        "took 15 seconds instead of 9",
+        "took 15 seconds instead of the usual 9",
         "Loading the model took 6 seconds."
       ])
       const oil = run(30, { upscale: false, model: "oil.safetensors" }, loading)
@@ -513,7 +516,7 @@ layer(Layer.empty)("why a run took long, in words", (it) => {
       const history = RunHistory.make([...loaded, slowly])
       assert.deepStrictEqual(
         Option.map(RunHistory.slow(history, slowly.id), (each) => RunWords.whySlow(each)),
-        Option.some("Loading the model took 16 seconds instead of 3.")
+        Option.some("Loading the model took 16 seconds instead of the usual 3.")
       )
     })
   )
@@ -522,13 +525,13 @@ layer(Layer.empty)("why a run took long, in words", (it) => {
     Effect.sync(() => {
       const steps = { steps: 60 }
       assert.deepStrictEqual(slow(run(30, { ...steps, upscale: false }, took(steps))), [
-        "took 17 seconds instead of 9",
-        "It was made with 60 steps instead of 28."
+        "took 17 seconds instead of the usual 9",
+        "It had more to do: it was made with 60 steps instead of 28."
       ])
       const larger = run(30, { ...steps, ...large, upscale: false }, took({ ...steps, loading: 9000, stepMs: 500 }))
       assert.deepStrictEqual(slow(larger), [
-        "took 41 seconds instead of 9",
-        "It was made at 1536 \u{d7} 1024 instead of 1152 \u{d7} 768 with 60 steps instead of 28. Loading the model took 9 seconds."
+        "took 41 seconds instead of the usual 9",
+        "It had more to do: it was made at 1536 \u{d7} 1024 instead of 1152 \u{d7} 768 and with 60 steps instead of 28. Loading the model took 9 seconds."
       ])
     })
   )
@@ -537,7 +540,7 @@ layer(Layer.empty)("why a run took long, in words", (it) => {
     Effect.sync(() => {
       assert.strictEqual(
         slow(run(30, pictured, timed({ "3": sampled(28, 1250), "8": 500 })))[1],
-        "The sampler took 35 seconds instead of 7, maybe because it was made with the LoRA and with LoadImage and VAEEncode instead of EmptyLatentImage."
+        "The sampler took 35 seconds instead of the usual 7, maybe because it was made with LoadImage and VAEEncode instead of EmptyLatentImage, and with the LoRA."
       )
       // The second sampler has its model from the LoRA too, which is not why there is one.
       const twice: Workflow = plainWith({
@@ -549,7 +552,7 @@ layer(Layer.empty)("why a run took long, in words", (it) => {
       })
       assert.strictEqual(
         slow(run(30, twice, timed({ "3": sampled(28, 250), "21": sampled(20, 1000), "8": 500 })))[1],
-        "It was made with LatentUpscaleBy and an extra sampler."
+        "It had more to do: it was made with LatentUpscaleBy and an extra sampler."
       )
     })
   )
@@ -562,8 +565,8 @@ layer(Layer.empty)("why a run took long, in words", (it) => {
         timed({ "6": 9000, "3": sampled(28, 250), "8": 500 })
       )
       assert.deepStrictEqual(slow(words), [
-        "took 17 seconds instead of 9",
-        "The text encoder had to run again with other words, which took 9 seconds."
+        "took 17 seconds instead of the usual 9",
+        "The text encoder had to run again, which took 9 seconds: it was made with another prompt."
       ])
     })
   )
@@ -571,28 +574,28 @@ layer(Layer.empty)("why a run took long, in words", (it) => {
   it.effect("for nothing that shows in its settings", () =>
     Effect.sync(() => {
       assert.deepStrictEqual(slow(run(30, { upscale: false }, took({ stepMs: 5000 }))), [
-        "took 2 minutes instead of 9 seconds",
-        "Each step of the sampler took 20 times as long as usual, so something else most likely used the GPU."
+        "took 2 minutes instead of the usual 9 seconds",
+        "Each step of the sampler took 20 times as long as it should, so something else most likely used the GPU or its memory."
       ])
       const { nodes = {} } = took()
       assert.deepStrictEqual(slow(run(30, { upscale: false }, timed({ ...nodes, "8": 10_000 }))), [
-        "took 19 seconds instead of 9",
-        "The decoder took 10 seconds instead of 1."
+        "took 19 seconds instead of the usual 9",
+        "The decoder took 10 seconds instead of the usual 1, and the other runs don't show why."
       ])
       // How often this sampler asks the model is not known.
       const other = run(30, { upscale: false, sampler: "res_5s" }, took({ stepMs: 1250 }))
       assert.deepStrictEqual(slow(other), [
-        "took 37 seconds instead of 9",
-        "The sampler took 35 seconds instead of 7, maybe because it was made with Res 5S instead of Euler."
+        "took 37 seconds instead of the usual 9",
+        "The sampler took 35 seconds instead of the usual 7, maybe because it was made with Res 5S instead of Euler."
       ])
-      assert.strictEqual(RunWords.whySlow({ reasons: [] }), "No part of it stands out.")
+      assert.strictEqual(RunWords.whySlow({ reasons: [] }), "The other runs don't show why.")
     })
   )
 
   it.effect("tells two times apart that round to the same", () =>
     Effect.sync(() => {
-      assert.strictEqual(RunWords.took({ ms: 135_100, usual: 90_000 }), "took 135 seconds instead of 90")
-      assert.strictEqual(RunWords.took({ ms: 5_460_000, usual: 5_420_000 }), "took 91 minutes instead of 90")
+      assert.strictEqual(RunWords.took({ ms: 135_100, usual: 90_000 }), "took 135 seconds instead of the usual 90")
+      assert.strictEqual(RunWords.took({ ms: 5_460_000, usual: 5_420_000 }), "took 91 minutes instead of the usual 90")
     })
   )
 })

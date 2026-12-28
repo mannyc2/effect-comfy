@@ -1,7 +1,7 @@
 /**
  * What `RunHistory` finds, in plain English: phrases that fit behind a word or two
  * of your own (`Make it` + `with guidance 7`, `Two pictures` + `ran out of
- * memory`, `It` + `took 17 seconds instead of 10`), and sentences that say why.
+ * memory`), and sentences that say why.
  *
  * Settings have the names that people use for them: `cfg` is guidance, and
  * `dpmpp_2m` is DPM++ 2M. A model is called what its file is, without its folder
@@ -10,11 +10,10 @@
  *
  * @since 0.0.13
  */
-import { Array, Number, Option, Predicate, Record, Result, String } from "effect"
+import { Array, Number, Option, Predicate, Record, String } from "effect"
 import { isLink } from "../internal/apiGraph.ts"
 import { isModelFile, modelName } from "../internal/modelFiles.ts"
 import { touches } from "./internal/comparing.ts"
-import type { Side } from "./internal/groups.ts"
 import { isLoraRow } from "./internal/hiding.ts"
 import { ratioOf } from "./internal/inputs.ts"
 import { isFromBetween } from "./internal/troubles.ts"
@@ -39,13 +38,21 @@ import { isHidden } from "./RunRecord.ts"
 const settingNames: ReadonlyArray<readonly [input: RegExp, name: string]> = [
   [/^(?:cfg|guidance)$/, "guidance"],
   [/^sampler_name$/, "sampler"],
-  [/^(?:ckpt|checkpoint|unet|diffusion_model|gguf)_name$/, "model"],
+  [/^(?:ckpt|checkpoint)_name$/, "checkpoint"],
+  [/^(?:unet|diffusion_model|gguf)_name$/, "model"],
   [/^lora(?:_name)?(?:_?\d+)?$/, "LoRA"],
   [/^vae_name$/, "VAE"],
   [/^clip_name\d*$/, "text encoder"],
   [/^control_?net(?:_name)?$/, "ControlNet"],
   [/^filename_prefix$/, "file name"],
-  [/^(?:text|text_g|text_l|prompt|clip_l|clip_g|t5xxl)$/, "words"]
+  [/^(?:text|text_g|text_l|prompt|clip_l|clip_g|t5xxl)$/, "prompt"]
+]
+
+// What a setting is of, when several kinds of nodes have one of that name.
+const settingOwners: ReadonlyArray<readonly [input: RegExp, classType: RegExp, name: string]> = [
+  [/^model_name$/, /upscale/i, "upscaler"],
+  [/^strength(?:_model)?$/, /lora/i, "LoRA strength"],
+  [/^strength$/, /controlnet/i, "ControlNet strength"]
 ]
 
 /**
@@ -65,15 +72,17 @@ const settingNames: ReadonlyArray<readonly [input: RegExp, name: string]> = [
  * @since 0.0.13
  * @category naming
  */
-export const setting = (input: string, classType = ""): string =>
-  isHidden(input)
-    ? "setting"
-    : input === "model_name" && /upscale/i.test(classType)
-      ? "upscaler"
-      : Option.match(
-          Array.findFirst(settingNames, ([name]) => name.test(input)),
-          { onNone: () => String.replaceAll(input, "_", " "), onSome: ([, name]) => name }
-        )
+export const setting = (input: string, classType = ""): string => {
+  if (isHidden(input)) {
+    return "setting"
+  }
+  const owned = Array.findFirst(settingOwners, ([name, owner]) => name.test(input) && owner.test(classType))
+  const named = Array.findFirst(settingNames, ([name]) => name.test(input))
+  return Option.match(owned, {
+    onNone: () => Option.match(named, { onNone: () => String.replaceAll(input, "_", " "), onSome: ([, name]) => name }),
+    onSome: ([, , name]) => name
+  })
+}
 
 // How the parts of ComfyUI's names for samplers are written elsewhere.
 const samplerParts: ReadonlyMap<string, string> = new Map([
@@ -140,11 +149,8 @@ export const value = (input: string, of: Json): string => {
   if (String.isEmpty(of)) {
     return "none"
   }
-  const name = setting(input)
   return isHidden(of)
-    ? name === "words"
-      ? "other words"
-      : `another ${name}`
+    ? `another ${setting(input)}`
     : isModelFile(of)
       ? modelName(of)
       : input === "sampler_name"
@@ -220,6 +226,16 @@ export const node = (classType: string): string => nameAs("the", namingOf(classT
 type Inputs = Extract<Difference, { readonly _tag: "Inputs" }>["inputs"]
 type Nodes = Extract<Difference, { readonly _tag: "Nodes" }>
 
+// A difference as the other run would tell it.
+const turnedInputs = (inputs: Inputs): Inputs =>
+  Array.map(inputs, ({ input, other: theirs, own: mine }) => ({ input, own: theirs, other: mine }))
+
+const turned = (difference: Difference): Difference =>
+  Difference.match(difference, {
+    Inputs: (each): Difference => ({ ...each, inputs: turnedInputs(each.inputs) }),
+    Nodes: (each): Difference => ({ ...each, own: each.other, other: each.own })
+  })
+
 // A value with what `value` leaves out: its folder, its ending and the last of its digits.
 const inFull = (input: string, of: Json): string =>
   isNumber(of)
@@ -230,11 +246,10 @@ const inFull = (input: string, of: Json): string =>
         ? of
         : value(input, of)
 
-// What a run gave an input. In full, when both runs would seem to have given it the same.
-const valueOf = ({ input, other: theirs, own: mine }: InputDifference, side: Side): string => {
-  const [its = null, across = null] = side === "own" ? [mine, theirs] : [theirs, mine]
-  const short = value(input, its)
-  return short === value(input, across) ? inFull(input, its) : short
+// What the run gave an input. In full, when both runs would seem to have given it the same.
+const valueOf = ({ input, other: theirs = null, own: mine = null }: InputDifference): string => {
+  const short = value(input, mine)
+  return short === value(input, theirs) ? inFull(input, mine) : short
 }
 
 const isSize = (inputs: Inputs): boolean =>
@@ -251,45 +266,35 @@ const counted: ReadonlyMap<string, string> = new Map([
   ["video_frames", "frames"]
 ])
 
-// Whether a value says by itself what it is of.
-const isSelfEvident = (input: string, of: Json): boolean =>
-  isHidden(of) ||
-  isLoraRow(of) ||
-  input === "sampler_name" ||
-  (Predicate.isString(of) && /^(?:ckpt|unet|lora)_name$/.test(input))
-
-const inputPhrase = (each: InputDifference, side: Side, classType: string): string => {
-  const { [side]: of, input } = each
+const inputPhrase = (each: InputDifference, classType: string): string => {
+  const { input, own: of } = each
   const name = setting(input, classType)
   if (of === undefined || of === "") {
     return `no ${name}`
   }
   if (isLink(of)) {
-    return `another source for the ${name}`
+    return `the ${name} from another node`
   }
-  const [unit, shown] = [counted.get(input), valueOf(each, side)]
+  const [unit, shown] = [counted.get(input), valueOf(each)]
   return unit !== undefined && isNumber(of)
     ? `${shown} ${of === 1 ? String.replace(unit, /s$/, "") : unit}`
-    : isSelfEvident(input, of)
+    : // These say by themselves what they are.
+      isHidden(of) || isLoraRow(of) || input === "sampler_name"
       ? shown
       : `${name} ${shown}`
 }
 
-const listed = (parts: ReadonlyArray<string>): string =>
+const listed = (parts: ReadonlyArray<string>, and = " and "): string =>
   parts.length < 2
     ? Array.join(parts, "")
-    : `${Array.join(Array.dropRight(parts, 1), ", ")} and ${Array.join(Array.takeRight(parts, 1), "")}`
+    : `${Array.join(Array.dropRight(parts, 1), ", ")}${and}${Array.join(Array.takeRight(parts, 1), "")}`
 
 // More than this at once say nothing.
 const mostNamed = 3
 
 // Nodes in the order that they are in, those that go by one name together. In the place of others, a node
 // goes by its class when its name does not tell them apart: every workflow has a sampler.
-const namesIn = (
-  nodes: ReadonlyArray<NodeRef>,
-  form: Form,
-  others: ReadonlyArray<NodeRef> = []
-): ReadonlyArray<string> => {
+const namesOf = (nodes: ReadonlyArray<NodeRef>, form: Form, others: ReadonlyArray<NodeRef> = []): string => {
   const isTaken = (classType: string): boolean =>
     !isHidden(classType) &&
     ((others.length > 0 && namingOf(classType).isInAll === true) ||
@@ -305,52 +310,23 @@ const namesIn = (
   )
   const [shown, rest] = Array.splitAt(alike, alike.length > mostNamed ? mostNamed - 1 : mostNamed)
   const names = Array.map(shown, (same) => nameAs(form, same[0], same.length))
-  return rest.length === 0 ? names : [...names, `${Array.flatten(rest).length} more nodes`]
-}
-
-const namesOf = (nodes: ReadonlyArray<NodeRef>, form: Form, others: ReadonlyArray<NodeRef> = []): string =>
-  listed(namesIn(nodes, form, others))
-
-// The nodes that are in each other's place.
-const sidesOf = ({ other: theirs, own: mine }: Nodes): Record<Side, string> => {
-  const names = { own: namesOf(mine, "the", theirs), other: namesOf(theirs, "the", mine) }
-  return names.own === names.other ? { own: names.own, other: theirs.length === 1 ? "another one" : "others" } : names
+  return listed(rest.length === 0 ? names : [...names, `${Array.flatten(rest).length} more nodes`])
 }
 
 // The value alone: `7`, or `1152 \u{d7} 768`.
-const valuesOf = (inputs: Inputs, side: Side): string => {
-  const [first, second] = inputs
-  if (second === undefined || !isSize(inputs)) {
-    return listed(Array.map(inputs, (each) => valueOf(each, side)))
+const valuesOf = (inputs: Inputs): string => {
+  if (!isSize(inputs)) {
+    return listed(Array.map(inputs, (each) => valueOf(each)))
   }
   // ComfyUI works out the one that is 0 from the picture.
-  const given = Array.filter([first, second], (each) => each[side] !== 0)
+  const given = Array.filter(inputs, (each) => each.own !== 0)
   return given.length === 1
-    ? Array.join(
-        Array.map(given, (each) => `${valueOf(each, side)} ${each.input === "width" ? "wide" : "high"}`),
-        ""
-      )
-    : Array.join(
-        Array.map([first, second], (each) => valueOf(each, side)),
+    ? listed(Array.map(given, (each) => `${valueOf(each)} ${each.input === "width" ? "wide" : "high"}`))
+    : listed(
+        Array.map(inputs, (each) => valueOf(each)),
         " \u{d7} "
       )
 }
-
-const phrase = (difference: Difference, side: Side): string =>
-  Difference.match(difference, {
-    Inputs: ({ inputs, nodes }) =>
-      isSize(inputs)
-        ? valuesOf(inputs, side)
-        : listed(Array.map(inputs, (each) => inputPhrase(each, side, nodes[0].classType))),
-    Nodes: (parts) => {
-      const [has, lacks] = side === "own" ? [parts.own, parts.other] : [parts.other, parts.own]
-      return has.length === 0
-        ? `without ${namesOf(lacks, "the extra")}`
-        : lacks.length === 0
-          ? `with ${namesOf(has, "an extra")}`
-          : sidesOf(parts)[side]
-    }
-  })
 
 /**
  * What the run itself has, of what differs.
@@ -370,10 +346,20 @@ const phrase = (difference: Difference, side: Side): string =>
  * @since 0.0.13
  * @category differences
  */
-export const own = (difference: Difference): string => phrase(difference, "own")
+export const own = (difference: Difference): string =>
+  Difference.match(difference, {
+    Inputs: ({ inputs, nodes }) =>
+      isSize(inputs) ? valuesOf(inputs) : listed(Array.map(inputs, (each) => inputPhrase(each, nodes[0].classType))),
+    Nodes: ({ other: lacks, own: has }) =>
+      has.length === 0
+        ? `without ${namesOf(lacks, "the extra")}`
+        : lacks.length === 0
+          ? `with ${namesOf(has, "an extra")}`
+          : namesOf(has, "the", lacks)
+  })
 
 /**
- * What the run that it is held against has.
+ * What the run that it is compared with has.
  *
  * **Example** (A node that only one of the runs has)
  *
@@ -389,11 +375,13 @@ export const own = (difference: Difference): string => phrase(difference, "own")
  * @since 0.0.13
  * @category differences
  */
-export const other = (difference: Difference): string => phrase(difference, "other")
+export const other = (difference: Difference): string => own(turned(difference))
 
 // Whether both runs gave the input a value of its own.
 const isPlain = ([first]: Inputs): boolean =>
   first.own !== undefined && first.other !== undefined && !isLink(first.own) && !isLink(first.other)
+
+const isSwap = ({ other: theirs, own: mine }: Nodes): boolean => mine.length > 0 && theirs.length > 0
 
 /**
  * What the run has instead of what the other has.
@@ -412,57 +400,48 @@ const isPlain = ([first]: Inputs): boolean =>
  * @since 0.0.13
  * @category differences
  */
-export const instead = (difference: Difference): string =>
-  Difference.match(difference, {
+export const instead = (difference: Difference): string => {
+  const mine = own(difference)
+  return Difference.match(difference, {
     Inputs: ({ inputs }) =>
-      isPlain(inputs) && !isHidden(inputs[0].own)
-        ? `${own(difference)} instead of ${valuesOf(inputs, "other")}`
-        : own(difference),
-    Nodes: (parts) =>
-      parts.own.length > 0 && parts.other.length > 0
-        ? `${own(difference)} instead of ${other(difference)}`
-        : own(difference)
+      isPlain(inputs) && !isHidden(inputs[0].own) && !isHidden(inputs[0].other)
+        ? `${mine} instead of ${valuesOf(turnedInputs(inputs))}`
+        : mine,
+    Nodes: (nodes) => {
+      const theirs = other(difference)
+      return isSwap(nodes) ? `${mine} instead of ${theirs === mine ? "another one" : theirs}` : mine
+    }
   })
+}
 
-const having = (parts: ReadonlyArray<string>): ReadonlyArray<string> =>
-  parts.length > 0 ? [`with ${listed(parts)}`] : []
-
-// How something is to be made, or was: `at 1152 \u{d7} 768 with guidance 7 without the upscaler`. That is
-// as the other run did it, or with `isInstead` as this one did, and what the other had instead. Of nodes
-// that took each other's place, both are always told.
-const how = (differences: ReadonlyArray<Difference>, isInstead = false): string => {
-  const say = (each: Difference): string => (isInstead ? instead(each) : other(each))
-  const [nodes, inputs] = Array.partition(differences, (each) =>
-    Predicate.isTagged(each, "Nodes") ? Result.succeed(each) : Result.fail(each)
-  )
-  const [sizes, values] = Array.partition(inputs, (each) =>
-    isSize(each.inputs) ? Result.succeed(each) : Result.fail(each)
-  )
-  const swapped = Array.filter(nodes, (each) => each.own.length > 0 && each.other.length > 0)
-  const only = (side: Side): ReadonlyArray<NodeRef> =>
-    Array.flatMap(nodes, ({ other: theirs, own: mine }) =>
-      side === "own" ? (theirs.length === 0 ? mine : []) : mine.length === 0 ? theirs : []
+// How a run was made, or is to be: `at 1152 \u{d7} 768, with guidance 7 and without the upscaler`. Each part says for
+// itself whether it is with or without, so that nobody has to guess how far an `instead of` reaches.
+const how = (differences: ReadonlyArray<Difference>, say: (difference: Difference) => string): string => {
+  const nodes = Array.filter(differences, (each) => Predicate.isTagged(each, "Nodes"))
+  const inputs = Array.filter(differences, (each) => Predicate.isTagged(each, "Inputs"))
+  const settings = Array.dedupe(
+    Array.map(
+      Array.filter(inputs, (each) => !isSize(each.inputs)),
+      (each) => say(each)
     )
-  const [added, left] = isInstead ? [only("own"), only("other")] : [only("other"), only("own")]
-  const [names, settings, others] = [
-    namesIn(added, "an extra"),
-    Array.dedupe(Array.map(values, (each) => say(each))),
-    Array.map(swapped, (each) => (isInstead ? instead(each) : `${other(each)} instead of ${own(each)}`))
+  )
+  const added = Array.flatMap(nodes, (each) => (each.other.length === 0 ? each.own : []))
+  const left = Array.flatMap(nodes, (each) => (each.own.length === 0 ? each.other : []))
+  const parts = [
+    ...Array.map(
+      Array.filter(inputs, (each) => isSize(each.inputs)),
+      (each) => `at ${say(each)}`
+    ),
+    ...(settings.length > 0 ? [`with ${listed(settings)}`] : []),
+    ...Array.map(
+      Array.filter(nodes, (each) => isSwap(each)),
+      (each) => `with ${instead(each)}`
+    ),
+    ...(added.length > 0 ? [`with ${namesOf(added, "an extra")}`] : []),
+    ...(left.length > 0 ? [`without ${namesOf(left, "the extra")}`] : [])
   ]
-  const before = [
-    ...Array.map(sizes, (each) => `at ${say(each)}`),
-    ...having(isInstead ? [...names, ...settings] : [...settings, ...names])
-  ]
-  const after = left.length > 0 ? [`without ${namesOf(left, "the extra")}`] : []
-  // What is next to `X instead of Y` would seem to be in the place of something as well.
-  return others.length > 0
-    ? Array.join(
-        Array.flatMap([before, having(others), after], (each) =>
-          Array.isReadonlyArrayNonEmpty(each) ? [Array.join(each, " ")] : []
-        ),
-        " and "
-      )
-    : Array.join([...before, ...after], " ")
+  const isLong = parts.length > 2 || Array.some(parts, (each) => String.includes(each, " and "))
+  return listed(parts, isLong ? ", and " : " and ")
 }
 
 // -----------------------------------------------------------------------------
@@ -490,8 +469,8 @@ export const what = ({ what: went }: Pick<Trouble, "what">): string =>
     Black: () => "came out black",
     Dropped: () => "disappeared from ComfyUI",
     Failed: () => "stopped with an error",
-    Lost: () => "lost contact with ComfyUI",
-    NotQueued: () => "did not start",
+    Lost: () => "lost the connection to ComfyUI",
+    NotQueued: () => "most likely did not start",
     OutOfMemory: () => "ran out of memory",
     Refused: () => "did not start"
   })
@@ -506,80 +485,94 @@ const degreeOf = (inputs: Inputs): string => {
   return !isNumber(had) || !isNumber(worked) || had === worked ? "the reason" : `too ${had > worked ? most : least}`
 }
 
+const failedNode = (went: What): string | undefined =>
+  Predicate.isTagged(went, "OutOfMemory") || Predicate.isTagged(went, "Failed") ? went.node : undefined
+
 // What the one difference is that is left as the reason.
-const blame = (difference: Difference, went: What): string =>
-  Difference.match(difference, {
+const blame = (difference: Difference, went: What, isSure: boolean): string => {
+  const is = isSure ? "is most likely" : "may be"
+  const worked = `a run with ${other(difference)} worked`
+  return Difference.match(difference, {
     Inputs: ({ inputs, nodes }) => {
       const [first] = inputs
       const name = setting(first.input, nodes[0].classType)
       if (!isPlain(inputs)) {
         return first.other === undefined
-          ? `it is most likely the ${name}: it worked without`
-          : `it worked with ${other(difference)}`
+          ? `it ${is} the ${name}: a run without it worked`
+          : `${worked}, so that ${is} the reason`
       }
-      const worked = `${valuesOf(inputs, "other")} worked`
+      const theirs = `${valuesOf(turnedInputs(inputs))} worked`
+      if (!isNumber(first.own) || !isNumber(first.other)) {
+        return `it ${is} the ${name}${isHidden(first.own) ? "" : ` ${valuesOf(inputs)}`}: ${theirs}`
+      }
       const isMany = counted.has(first.input) && first.own !== 1
       // Of what an error can be about, nobody knows whether it was too much.
       const degree = Predicate.isTagged(went, "Failed") ? "the reason" : degreeOf(inputs)
-      return isNumber(first.own) && isNumber(first.other)
-        ? `${own(difference)} ${isMany ? "are" : "is"} most likely ${degree}: ${worked}`
-        : `it is most likely the ${name}${isHidden(first.own) ? "" : ` ${valuesOf(inputs, "own")}`}: ${worked}`
+      return `${own(difference)} ${isSure && isMany ? "are most likely" : is} ${degree}: ${theirs}`
     },
-    Nodes: (parts) => {
+    Nodes: (nodes) => {
+      if (nodes.own.length === 0) {
+        return `a run ${other(difference)} worked, so that ${is} the reason`
+      }
       const failed = failedNode(went)
       // That it is the node which failed goes without saying.
-      const isFailed = Array.some(
-        parts.own,
-        (each) => each.node === failed || Array.some(each.helpers, (one) => one.node === failed)
+      const isFailed = Array.some(nodes.own, (each) =>
+        Array.some([each, ...each.helpers], (one) => one.node === failed)
       )
-      return parts.own.length === 0
-        ? `it worked ${other(difference)}`
-        : parts.other.length === 0
-          ? isFailed
-            ? `${other(difference)}, it worked`
-            : `it is most likely ${namesOf(parts.own, "the extra")}: it worked without`
-          : isFailed && parts.own.length === 1
-            ? `with ${other(difference)} in its place, it worked`
-            : `it is most likely ${own(difference)}: it worked with ${other(difference)}`
+      return isSwap(nodes)
+        ? isFailed && nodes.own.length === 1
+          ? `a run with ${other(difference)} in its place worked`
+          : `it ${is} ${own(difference)}: ${other(difference) === own(difference) ? "a run with another one worked" : worked}`
+        : isFailed
+          ? `a run ${other(difference)} worked`
+          : `it ${is} ${namesOf(nodes.own, "the extra")}: a run without ${nodes.own.length > 1 ? "them" : "it"} worked`
     }
   })
-
-const failedNode = (went: What): string | undefined =>
-  Predicate.isTagged(went, "OutOfMemory") || Predicate.isTagged(went, "Failed") ? went.node : undefined
+}
 
 type NotSettings = Extract<Why, { readonly _tag: "NotSettings" }>
 
 // What a run did that differs only in what can't be the reason.
 const elsewhere = ({ differences, isSameSeed }: NotSettings, went: What): string => {
-  const [did, reason] = Predicate.isTagged(went, "Black")
-    ? [`gave a picture${isSameSeed ? "" : " with another seed"}`, ""]
-    : Predicate.isTagged(went, "OutOfMemory")
-      ? ["had enough memory", ", so something else most likely used it"]
-      : ["worked", ", so the reason is most likely not in the settings"]
+  const isSame = differences.length === 0
+  const isMemory = Predicate.isTagged(went, "OutOfMemory")
+  const others = isSame
+    ? "the same settings"
+    : isMemory
+      ? "a run that needs as much or more"
+      : "a run that differs in nothing that matters here"
   // What comes after the node that failed may differ.
-  const there = failedNode(went) === undefined ? "" : " there"
-  return differences.length === 0
-    ? `the same settings ${did}${there} in another run${reason}`
-    : differences.length <= mostNamed
-      ? `another run ${how(differences)} ${did}${reason}`
-      : `another run ${did}, and nothing that it did differently can be the reason`
+  const where = `${failedNode(went) === undefined ? "" : " there"}${isSame ? " in another run" : ""}`
+  return isMemory
+    ? `${others} had enough memory${where}, so something else most likely used it`
+    : Predicate.isTagged(went, "Failed")
+      ? `${others} worked${where}, so the reason is most likely not in the settings`
+      : isSameSeed
+        ? `${others} gave a picture${where}, so this was most likely chance`
+        : `${others} gave a picture with another seed, so another seed may help`
+}
+
+const surroundings: Record<Extract<Why, { readonly _tag: "Surroundings" }>["what"], string> = {
+  access: "ComfyUI isn't allowed to read or write a file that it needs",
+  disk: "the disk of ComfyUI's computer is full",
+  network: "the node tried to reach something over the network and got no answer"
 }
 
 const reasonOf = ({ what: went, why: because }: Omit<Trouble, "fixes" | "run">): string =>
   Why.match(because, {
     NotSettings: (each) => elsewhere(each, went),
-    Setting: ({ differences }) => blame(differences[0], went),
-    Surroundings: ({ what: cause }) =>
-      ({
-        access: "ComfyUI may not open or write one of the files that it needs",
-        disk: "the disk of ComfyUI's computer is full",
-        network: "something that the node needs did not answer"
-      })[cause],
+    Setting: ({ differences }) => blame(differences[0], went, true),
+    Surroundings: ({ what: cause }) => surroundings[cause],
     Unclear: ({ differences }) =>
-      differences.length <= mostNamed
-        ? `the run most like it that worked was made ${how(differences)}`
-        : "it is too different from the runs that worked to tell the reason",
-    Unknown: () => ""
+      differences.length === 1
+        ? blame(differences[0], went, false)
+        : differences.length > mostNamed
+          ? "it is too different from the runs that worked to tell the reason"
+          : `the most similar run that worked was made ${how(
+              Array.map(differences, (each) => turned(each)),
+              (each) => instead(each)
+            )}, which may be the reason`,
+    Unknown: () => "the other runs don't show why"
   })
 
 type Problem = Extract<What, { readonly _tag: "Refused" }>["problems"][number]
@@ -593,29 +586,19 @@ const wholeProblems: ReadonlyArray<readonly [code: RegExp, sentence: string]> = 
   [/^UnknownOutput$/, "the workflow has no output with a name that was given"]
 ]
 
-// What a run did differently from the one that it is held against.
-const comparedOf = (because: Why): Option.Option<ReadonlyArray<Difference>> =>
-  Why.match(because, {
-    NotSettings: ({ differences }) => Option.some(differences),
-    Setting: ({ differences }) => Option.some(differences),
-    Surroundings: () => Option.none(),
-    Unclear: ({ differences }) => Option.some(differences),
-    Unknown: () => Option.none()
-  })
+const isCompared = Why.isAnyOf(["NotSettings", "Setting", "Unclear"])
 
 const problemOf = (problem: Problem, because: Why): string => {
-  const { classType = "", code, input, value: given } = problem
+  const { classType = "", code, input, value: given = null } = problem
   const whole = Array.findFirst(wholeProblems, ([known]) => known.test(code))
   if (Option.isSome(whole)) {
     return whole.value[1]
   }
   const name = setting(input ?? "", classType)
   const its = classType === "" ? "a node" : node(classType)
-  const here = Option.map(comparedOf(because), (differences) =>
-    Array.filter(differences, (each) => touches(each, problem))
-  )
+  const here = isCompared(because) ? Array.filter(because.differences, (each) => touches(each, problem)) : undefined
   // The other run had the same there, and ComfyUI took it.
-  const before = Option.exists(here, (differences) => differences.length === 0) ? ", though it did for another run" : ""
+  const before = here?.length === 0 ? ", though it did for another run" : ""
   if (/^(?:UnknownNodeClass|missing_node_type)$/.test(code)) {
     const missing = classType === "" || isHidden(classType) ? "one of the workflow's nodes" : `the node ${classType}`
     return `ComfyUI does not have ${missing}${before}`
@@ -636,26 +619,22 @@ const problemOf = (problem: Problem, because: Why): string => {
   const isLacking =
     /^(?:UnknownChoice|value_not_in_list)$/.test(code) ||
     (code === "custom_validation_failed" && /^(?:audio|file|image|mask|video)$/.test(input))
-  const said = (shown: string): string =>
-    given === ""
-      ? `${its} got no ${name}`
-      : `ComfyUI does not ${isLacking ? "have" : "take"} the ${
-          given === undefined || isHidden(given) ? `requested ${name}` : `${name} ${shown}`
-        }`
-  const changed = Array.findFirst(
-    Option.getOrElse(here, (): ReadonlyArray<Difference> => []),
-    (each) =>
-      Predicate.isTagged(each, "Inputs") && isPlain(each.inputs)
-        ? Option.map(
-            Array.findFirst(each.inputs, (one) => one.input === input),
-            (one) => [one, each.inputs] as const
-          )
-        : Option.none()
+  const changed = Array.findFirst(here ?? [], (each) =>
+    Predicate.isTagged(each, "Inputs") && isPlain(each.inputs)
+      ? Option.map(
+          Array.findFirst(each.inputs, (one) => one.input === input),
+          (one) => ({ shown: valueOf(one), worked: `: ${valuesOf(turnedInputs(each.inputs))} worked` })
+        )
+      : Option.none()
   )
-  return Option.match(changed, {
-    onNone: () => `${said(value(input, given ?? null))}${before}`,
-    onSome: ([one, inputs]) => `${said(valueOf(one, "own"))}: ${valuesOf(inputs, "other")} worked`
-  })
+  const { shown, worked } = Option.getOrElse(changed, () => ({ shown: value(input, given), worked: before }))
+  const asked =
+    given === null || isHidden(given)
+      ? `the requested ${name}`
+      : isLacking
+        ? `the ${name} "${shown}"`
+        : `${name} ${shown}`
+  return `${given === "" ? `${its} got no ${name}` : `ComfyUI does not ${isLacking ? "have" : "take"} ${asked}`}${worked}`
 }
 
 const refusalOf = ({ error, problems }: Extract<What, { readonly _tag: "Refused" }>, because: Why) =>
@@ -667,40 +646,27 @@ const refusalOf = ({ error, problems }: Extract<What, { readonly _tag: "Refused"
 
 const sentencesOf = (sentences: ReadonlyArray<string>): string =>
   Array.join(
-    Array.map(
-      Array.filter(sentences, (each) => String.isNonEmpty(each)),
-      (each) => `${String.capitalize(each)}.`
-    ),
+    Array.map(sentences, (each) => `${String.capitalize(each)}.`),
     " "
   )
 
-const unknownEnd = "it is not known how it ended: it may have finished, or still run"
+// What came instead of the answer.
+const answerOf = ({ error, status }: { readonly error: string; readonly status?: number | undefined }): string =>
+  status === undefined || error === "InvalidAnswer"
+    ? error === "ComfyUnreachable"
+      ? "ComfyUI did not answer"
+      : error === "InvalidAnswer"
+        ? "what ComfyUI answered could not be read"
+        : "something went wrong on the way to ComfyUI"
+    : status === 401 || status === 403
+      ? `ComfyUI wants a login (${status})`
+      : isFromBetween(status)
+        ? `a server in front of ComfyUI got no answer from it (${status})`
+        : status >= 500
+          ? `ComfyUI had an error of its own (${status})`
+          : `ComfyUI answered with ${status}`
 
-const lostEnd = (error: string, status: number | undefined): string =>
-  error === "InvalidAnswer"
-    ? `what ComfyUI answered could not be read, so ${unknownEnd}`
-    : error === "PromptNotFound"
-      ? "ComfyUI no longer has it, so it is not known how it ended: it may have finished, or ComfyUI was restarted"
-      : status !== undefined
-        ? `${isFromBetween(status) ? "a server in front of ComfyUI" : "ComfyUI"} answered with ${status}, so ${unknownEnd}`
-        : error === "ComfyUnreachable"
-          ? `ComfyUI stopped answering, so ${unknownEnd}`
-          : unknownEnd
-
-const unqueued = ({ error, mayBeThere, open, status }: Extract<What, { readonly _tag: "NotQueued" }>) => {
-  const answer =
-    status !== undefined
-      ? `ComfyUI answered with ${status}`
-      : error === "ComfyUnreachable"
-        ? "ComfyUI did not answer"
-        : undefined
-  const failed = answer ?? "it failed before ComfyUI said that it had it"
-  return open !== undefined
-    ? [failed, "another run may have made the same already, or may still be making it"]
-    : mayBeThere
-      ? [failed, "ComfyUI may have the prompt from before"]
-      : [answer === undefined ? failed : `${answer}, so it was most likely never queued`]
-}
+const lookFirst = "look in ComfyUI's queue and output folder before you make it again"
 
 const placeOf = (classType: string | undefined): string =>
   `it happened in ${classType === undefined ? "one of its nodes" : node(classType)}`
@@ -729,24 +695,42 @@ const placeOf = (classType: string | undefined): string =>
  */
 export const why = (trouble: Omit<Trouble, "run">): string => {
   const { fixes, what: went, why: because } = trouble
-  const isLast = Array.some(fixes, (each) => Predicate.isTagged(each, "LeaveOut"))
+  // Nobody knows whether it was made, and no other run did that.
+  const isOpen = fixes.length === 0
   return sentencesOf(
     What.match(went, {
-      Black: () => ["ComfyUI counts it as a success", reasonOf(trouble)],
+      Black: () => ["ComfyUI reported no error", reasonOf(trouble)],
       Dropped: () => [
-        "most likely someone took it out of the queue, or ComfyUI was restarted",
-        "it may also have finished before that"
+        "someone may have taken it out of the queue, or ComfyUI was restarted, or it finished before that",
+        ...(isOpen ? [lookFirst] : [])
       ],
       Failed: ({ classType, message }) => [
-        isHidden(message) || Predicate.isTagged(because, "Surroundings")
-          ? placeOf(classType)
-          : `${placeOf(classType)}: ${message}`,
+        ...(Predicate.isTagged(because, "Surroundings")
+          ? [placeOf(classType)]
+          : isHidden(message)
+            ? [placeOf(classType), "ComfyUI's log has the message"]
+            : [`${placeOf(classType)}: ${message}`]),
         reasonOf(trouble)
       ],
-      Lost: ({ error, status }) => [lostEnd(error, status)],
-      NotQueued: (each) => unqueued(each),
+      Lost: (each) => [
+        each.error === "PromptNotFound"
+          ? "ComfyUI no longer knows it, so it may have finished, or ComfyUI was restarted"
+          : `${answerOf(each)}, so it may have finished, or may still be running`,
+        ...(isOpen ? [lookFirst] : [])
+      ],
+      NotQueued: (each) => [
+        answerOf(each),
+        ...(each.open !== undefined
+          ? ["another run may be making the same already, or may have made it"]
+          : each.mayBeThere
+            ? ["ComfyUI may have it from an earlier try"]
+            : []),
+        ...(isOpen && (each.open !== undefined || each.mayBeThere) ? [lookFirst] : [])
+      ],
       OutOfMemory: ({ classType }) => [
-        isLast ? `${placeOf(classType)}, and everything before it was done` : placeOf(classType),
+        Array.some(fixes, (each) => Predicate.isTagged(each, "LeaveOut"))
+          ? `${placeOf(classType)}, once the picture itself was made`
+          : placeOf(classType),
         reasonOf(trouble)
       ],
       Refused: (each) => refusalOf(each, because)
@@ -774,7 +758,11 @@ export const why = (trouble: Omit<Trouble, "run">): string => {
 export const fix = (of: Fix): string =>
   Fix.match(of, {
     Again: () => "again",
-    Change: ({ changes }) => how(changes),
+    Change: ({ changes }) =>
+      how(
+        Array.map(changes, (each) => turned(each)),
+        (each) => own(each)
+      ),
     LeaveOut: ({ nodes }) => `without ${namesOf(nodes, "the extra")}`
   })
 
@@ -817,26 +805,31 @@ const inUnit = (ms: number, unit: Unit): string => {
  */
 export const duration = (ms: number): string => (ms < 500 ? "less than a second" : inUnit(ms, unitOf(ms)))
 
-// Two times next to each other name their unit once, and one in which they differ.
+// Two times that are not far apart are easier to compare in one unit, and in one in which they differ.
 const insteadOf = (ms: number, usual: number): string => {
-  const isSame = duration(ms) === duration(usual)
-  const smaller = unitOf(ms) === hours ? minutes : seconds
-  const [more, less] = isSame ? [inUnit(ms, smaller), inUnit(usual, smaller)] : [duration(ms), duration(usual)]
-  const [, unit = ""] = /^[\d.]+( .*?)s?$/.exec(more) ?? []
-  return `${more} instead of ${unit === "" ? less : String.replace(less, new RegExp(`${unit}s?$`), "")}`
+  if (usual < 500) {
+    return `${duration(ms)} instead of ${duration(usual)}`
+  }
+  const [near, less] = [ms < 5 * usual ? unitOf(usual) : unitOf(ms), unitOf(usual)]
+  if (near !== less) {
+    return `${duration(ms)} instead of the usual ${duration(usual)}`
+  }
+  const isSame = inUnit(ms, less) === inUnit(usual, less)
+  const unit = isSame ? (less === hours ? minutes : seconds) : less
+  return `${inUnit(ms, unit)} instead of the usual ${Number.round(usual / unit.ms, unit.digits)}`
 }
 
 /**
  * How long a run took, behind what it is about: `It` + `took 17 seconds instead of
- * 10`.
+ * the usual 10`.
  *
  * **Example** (Heading a run that was slow)
  *
  * ```ts import.meta.vitest
  * import { RunWords } from "effect-comfy/records"
  *
- * RunWords.took({ ms: 16_800, usual: 9_700 }) // => "took 17 seconds instead of 10"
- * RunWords.took({ ms: 300_000, usual: 42_000 }) // => "took 5 minutes instead of 42 seconds"
+ * RunWords.took({ ms: 16_800, usual: 9_700 }) // => "took 17 seconds instead of the usual 10"
+ * RunWords.took({ ms: 300_000, usual: 42_000 }) // => "took 5 minutes instead of the usual 42 seconds"
  * ```
  *
  * @since 0.0.13
@@ -844,26 +837,26 @@ const insteadOf = (ms: number, usual: number): string => {
  */
 export const took = ({ ms, usual }: Pick<Slow, "ms" | "usual">): string => `took ${insteadOf(ms, usual)}`
 
+const madeOf = (because: ReadonlyArray<Difference>): string => `it was made ${how(because, (each) => instead(each))}`
+
 const slowReason = (reason: Reason): string =>
   Reason.match(reason, {
     Anew: ({ because, nodes }) => {
-      const changed = because.length === 0 || because.length > mostNamed ? "" : ` ${how(because, true)}`
       const ms = Number.sumAll(Array.map(nodes, (each) => each.ms))
-      return `${namesOf(nodes, "the")} had to run again${changed}, which took ${duration(ms)}`
+      const isTold = because.length > 0 && because.length <= mostNamed
+      return `${namesOf(nodes, "the")} had to run again, which took ${duration(ms)}${isTold ? `: ${madeOf(because)}` : ""}`
     },
     Busy: ({ nodes: [first] }) =>
-      `each step of ${node(first.classType)} took ${Number.round(first.ms / first.usual, 1)} times as long as usual, so something else most likely used the GPU`,
+      `each step of ${node(first.classType)} took ${Number.round(first.ms / first.usual, 1)} times as long as it should, so something else most likely used the GPU or its memory`,
     Loading: ({ after, ms, usual }) =>
       `${after === undefined ? "loading the model" : "the run before used another model, and loading this one"} took ${
         usual * 10 < ms ? duration(ms) : insteadOf(ms, usual)
       }`,
     Longer: ({ maybe, nodes: [first] }) => {
-      const isKnown = maybe.length > 0 && maybe.length <= mostNamed
-      const because = isKnown ? `, maybe because it was made ${how(maybe, true)}` : ""
-      return `${node(first.classType)} took ${insteadOf(first.ms, first.usual)}${because}`
+      const isTold = maybe.length > 0 && maybe.length <= mostNamed
+      return `${node(first.classType)} took ${insteadOf(first.ms, first.usual)}${isTold ? `, maybe because ${madeOf(maybe)}` : ", and the other runs don't show why"}`
     },
-    More: ({ because }) =>
-      because.length > mostNamed ? "it had more to do than the others" : `it was made ${how(because, true)}`
+    More: ({ because }) => `it had more to do${because.length > mostNamed ? "" : `: ${madeOf(because)}`}`
   })
 
 /**
@@ -882,5 +875,5 @@ const slowReason = (reason: Reason): string =>
  */
 export const whySlow = ({ reasons }: Pick<Slow, "reasons">): string =>
   reasons.length === 0
-    ? "No part of it stands out."
+    ? "The other runs don't show why."
     : sentencesOf(Array.map(Array.take(reasons, 2), (each) => slowReason(each)))

@@ -504,7 +504,8 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `packages/effect-comfy/test/fixtures/records/`, `packages/effect-comfy/test/recorded/RecordSettings.test.ts`,
   `packages/effect-comfy/test/recorded/OutputNames.test.ts`,
   `apps/cli/test/records.test.ts`, `apps/cli/test/trace.test.ts`, `apps/cli/test/recording.ts`,
-  `apps/cli/src/commands/trace.ts`, `apps/cli/src/internal/traceText.ts` and `docs/run-records.md`. Then drop the `./records` entry from the
+  `apps/cli/src/commands/trace.ts`, `apps/cli/src/internal/traceText.ts`, `docs/run-records.md` and
+  `docs/run-history.md`. Then drop the `./records` entry from the
   package's `exports`; the `src/records/**` override and the `**/records/**` groups in `.oxlintrc.json`; the
   `records` option in `apps/cli/src/Cli.ts` and `main.ts`; in `apps/cli/src/commands/run.ts` the `--record`
   flag, `sourceOf`, `destination`, `asPrinted` and `recorded`, with `comfyRecord` in `internal/config.ts`; and

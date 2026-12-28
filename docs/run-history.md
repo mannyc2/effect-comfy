@@ -1,0 +1,121 @@
+# How `RunHistory` decides
+
+What `RunHistory` tells and how to use it is in [run-records.md](./run-records.md#what-the-other-runs-tell). This page is
+for whoever changes it: the rules behind its answers, and where they can still be wrong. The files are in
+`packages/effect-comfy/src/records/internal/`.
+
+Two rules hold everywhere. To blame a setting and to rule it out both need a reason, and everything else is a "maybe".
+And nothing is offered that another run may still be making, or may have made unseen, since it would run twice.
+
+## Which node is which (`pairing.ts`)
+
+A node of one run is the same as one of the other when it has the same class and the same place: what it reads from, and
+what reads from it. Its id says so too, unless the ids were given anew, as by a program that builds the workflow for each
+run. Two runs are of one workflow when at least two thirds of the nodes of either are in both.
+
+## What a difference is (`comparing.ts`, `groups.ts`)
+
+- A width and its height are one difference, and so is the same change in several nodes.
+- Of the nodes that only one run has, each thing that can be left out by itself is one. A LoRA and a second pass that
+  uses it are two. An upscaler and the loader of its model are one.
+- Nodes that were put in between two others are told by themselves, such as a LoRA after the loader. If what goes through
+  them comes from somewhere else than in the other run, they are told from there on: the loader of another model, and the
+  LoRA after it.
+- If a node has another in its place, the numbers that both have are compared too. So a larger size still shows when the
+  empty latent comes from another node.
+- The value of a `PrimitiveInt` and its like counts as that of the input it feeds.
+- Another seed is no difference. What the files are called is one only for a node that failed or was refused.
+
+## What can be the reason (`troubles.ts`, `memory.ts`, `precision.ts`)
+
+A run that worked says something about one that failed when it got past the node that failed there, or did without it.
+What differs after that node doesn't count. When ComfyUI refused the workflow, the inputs it named are the reason, and
+another run only shows what it took there instead.
+
+`Setting` needs a difference that surely can be the reason, with no other one left and no run that worked with it. Lack
+of memory is only blamed for sure on a node that the other run did without or did in tiles, a larger picture, or more of
+a model: one more of them, more of the same one (`fp16` where the other had `fp8`), or one whose name says that it is
+larger (`14B`, `5B`). It is only ruled out for a smaller picture, no more of the same model, or a decoder that works in
+tiles. How much of a model is kept is read from its file's name and from an option such as `weight_dtype`.
+
+A fix that changes the model also takes over the option that kept less of it. There is no fix when a patch would keep
+more nodes from running than those it is about, or leave nodes that read from each other in a circle, as when two of them
+changed places.
+
+A black picture comes out black again with the same seed. So `Again` is only a fix for it when another run made the same
+with that seed, and it was not black.
+
+## What may be on its way already (`troubles.ts`, `results.ts`)
+
+A fix is not offered when a run was to give all that it would, from the same seeds, and one of these is true of it:
+
+- Nobody knows how its prompt ended. It has no end yet, someone stopped it, it was `Lost` or `Dropped`, or it was
+  `NotQueued` under an id that the program had chosen. If it keeps a run that was `NotQueued` from being sent again, that
+  one names it (`open`).
+- It worked, but its record leaves open whether it gave all of that.
+
+A run that only looked for a prompt and found none sent nothing, so it doesn't count. What has to be the same is all that
+leads to the results, but not the ids of the nodes, nor what the files are called. Texts that another `key` hid may be
+the same, so they are taken for it.
+
+`Again` is less strict, since whoever asked for the same after an earlier run wanted it anyway:
+
+- After a failure by chance, no earlier run counts. After `NotQueued`, only those count of which nobody knows the end. In
+  both cases one counts too that most likely made the same but can't be named for it.
+- After `Lost`, `Dropped`, or `NotQueued` under an id that the program had chosen (`mayBeThere`), the prompt may have
+  run. So `Again` is only offered when another run made the same (`done`).
+
+Stopping a run takes its prompt off ComfyUI too, but not one that the run had only found there, nor when ComfyUI can't be
+told, nor over plain HTTP to a `ComfyHost`. The record doesn't say whether it did, so the prompt may go on. If it is
+interrupted on ComfyUI instead, while the run still follows it, its end is known.
+
+## Several runs of one prompt (`sent.ts`)
+
+ComfyUI calls a queued job a prompt. A program that lost contact can find its prompt again by the id, and another can
+watch it. These runs count as one. A prompt gives what it was queued for, so a run that only found it (`found`) goes by
+the workflow and the outputs of the run that queued it. It may have come late, so how long the nodes took isn't read from
+it unless it heard ComfyUI start the prompt (`began`). ComfyUI tells that only the client that queued it.
+
+Once a run saw the prompt end after another had last heard of it, nothing is said of the one that lost contact. Neither
+an earlier end nor one at another address counts for that. `Run` sends a prompt again under its id when it was
+interrupted, or when ComfyUI doesn't have it any more. So whatever is found under an id after ComfyUI said that it has
+none is another prompt.
+
+Which run queued a prompt, and for what, can't always be told. Then the more careful answer counts:
+
+- **It was sent twice, for different things, and one got no answer.** A later run can have found either. Its workflow
+  counts as unknown, and its end says nothing of those two.
+- **No run is known to have queued it.** The first that was told what it is for is taken at its word. If several were told
+  different things, none is. The prompt may have been for more, and from before all of them.
+- **A run asked for it by its id, got no answer, and didn't say what it is for.** It can have sent anything. So all that was
+  ever asked for under this id may be on its way, and a run that finds the prompt after that isn't named as `done`, unless
+  the number in the queue tells which one it found.
+- **Nobody knows its workflow**, as when ComfyUI never answered a `comfy run` of a template. Then it holds nothing back.
+- **Nobody can tell which ComfyUI had it, or whether that was restarted.** From 0.48 on each start has an id. Without it,
+  only the address (`url`) and the ComfyUI that a run asked a host for (`backend`) tell two apart. What a run finds at
+  another one may be another prompt, so it counts for what that run was told itself, and the first may still go on.
+
+## What a run gives (`results.ts`)
+
+ComfyUI runs a workflow for its outputs, such as `SaveImage`, and leaves a node alone that no output needs. If a run asked
+for only some of the outputs, its record has their ids (`outputs`). Otherwise no record says which nodes are outputs. A
+node counts as one when its class ran in some run with nothing reading from it, or is called like one. It counts as a node
+to spare when it held a value for others somewhere, or when a run that was for everything worked without it.
+
+`done` is the newest run in which all of the outputs ran. After those come runs that had some of them from the cache,
+since ComfyUI didn't save them again, and runs that came too late to see them run.
+
+## Where it can still be wrong
+
+- A record from before 0.0.13 doesn't tell that its run asked for only some of the outputs, that it only found its prompt,
+  or that a host was there when it began. So a fix can be offered although a newer run gave just those outputs, and a run
+  can be named as `done` though it lacks one.
+- A host with several ComfyUIs answers although all of them are off. Contact then counts as lost, though nothing was sent.
+- After someone cleared ComfyUI's history, a program can send another prompt under an id that ComfyUI had already made
+  something for. If no run saw that one end, it looks as if it was never made.
+- A run that failed after it had given one of its results doesn't count as having made it.
+- ComfyUI leaves out an output that it can't make, and no record shows that before it was tried.
+- Runs that differ only in what a node takes from outside count as the same: a picture that was replaced under its name,
+  or a random pick without a seed.
+- What ran while the connection was gone is in no record. An output that ran only then, and whose name says nothing, can
+  be taken for a node to spare.
