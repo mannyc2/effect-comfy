@@ -93,9 +93,8 @@ export const inTurn = (
 
 const sorted = (lines: ReadonlyArray<string>): string => Array.join(Array.sort(lines, Order.String), "\n")
 
-/** Reads where each node is. Shapes that are to be compared need the same `numberOf`. */
-export const shapeOf = (nodes: ReadonlyArray<Wired>, numberOf: NumberOf): Shape => {
-  const known = new Map(Array.map(nodes, (node) => [node.id, node]))
+/** Which nodes read from each. */
+export const readersIn = (nodes: ReadonlyArray<Wired>): ReadonlyMap<string, ReadonlyArray<Reader>> => {
   const readers = new Map<string, Array<Reader>>()
   for (const { id, links } of nodes) {
     for (const [input, [source, slot]] of links) {
@@ -104,6 +103,13 @@ export const shapeOf = (nodes: ReadonlyArray<Wired>, numberOf: NumberOf): Shape 
       readers.set(source, others)
     }
   }
+  return readers
+}
+
+/** Reads where each node is. Shapes that are to be compared need the same `numberOf`. */
+export const shapeOf = (nodes: ReadonlyArray<Wired>, numberOf: NumberOf): Shape => {
+  const known = new Map(Array.map(nodes, (node) => [node.id, node]))
+  const readers = readersIn(nodes)
   const classOf = (id: string): string => known.get(id)?.classType ?? ""
   const linksOf = (id: string): ReadonlyArray<readonly [string, Link]> => Array.fromIterable(known.get(id)?.links ?? [])
   const readersOf = (id: string): ReadonlyArray<Reader> => readers.get(id) ?? []

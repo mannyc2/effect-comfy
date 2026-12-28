@@ -354,11 +354,11 @@ export interface Rewired {
 
 /** What two runs link differently. */
 export const rewiredOf = Function.memoize((pairs: Pairs): Rewired => {
-  const { mine, own, theirs, twins } = pairs
+  const { mine, own, theirs } = pairs
   const fed = Array.empty<Fed>()
   const readers = new Map<string, ReadonlySet<string>>()
-  for (const { classType, id, index, links } of own.places) {
-    const twin = twins[index]
+  for (const { classType, id, links } of own.places) {
+    const twin = otherOf(pairs, id)
     const inputs = new Set<string>()
     let isMoved = false
     for (const input of twin === undefined ? [] : new Set([...links.keys(), ...twin.links.keys()])) {

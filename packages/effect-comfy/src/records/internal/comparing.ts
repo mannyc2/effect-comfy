@@ -220,9 +220,8 @@ export const differencesOf = (
       }
     }
   }
-  Array.forEach(own.nodes, (node, index) => {
-    const place = pairs.twins[index]
-    const twin = place === undefined ? undefined : other.nodes[place.index]
+  Array.forEach(own.nodes, (node) => {
+    const twin = twinOf(pairs, other, node.id)
     if (twin !== undefined && (twin !== node || readers.has(node.id)) && isAsked(node.id)) {
       compare(node, twin)
     }
