@@ -202,15 +202,7 @@ run(b)
         []
       )
       const found = Array.map(Array.fromIterable(text.matchAll(/ask\(\d\)|## [A-D]/g)), ([each]) => each)
-      assert.deepStrictEqual(found, [
-        "## A",
-        "ask(1)",
-        "## B",
-        "ask(4)",
-        "## C",
-        "## D",
-        "ask(1)"
-      ])
+      assert.deepStrictEqual(found, ["## A", "ask(1)", "## B", "ask(4)", "## C", "## D", "ask(1)"])
     })
   )
 
