@@ -120,7 +120,9 @@ const isPoolError = Schema.is(PoolError)
  * Under `storage: "local"`, the uploads a write loads go with it: before the
  * write is queued on a backend, each one that backend lacks is copied there
  * from a backend holding it (`GET /view`, then `POST /api/upload/image` under
- * the same subfolder and name), and the pool records that both hold it. Two
+ * the same subfolder and name), and the pool records that both hold it. It
+ * replaces another file of that name only when the upload was sent with
+ * `overwrite` (since 0.0.16), and fails otherwise. Two
  * writes needing one file on one backend copy it once. A copy that fails moves
  * the write to the router's next backend; when none is left the write fails
  * with `UploadNotCopied`. When the pool has no record of a file, as after it

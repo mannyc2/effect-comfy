@@ -20,6 +20,7 @@ export const Platform = Layer.merge(FetchHttpClient.layer, NodeSocket.layerWebSo
 export const gpu0 = PoolSchema.BackendId.make("gpu-0")
 export const gpu1 = PoolSchema.BackendId.make("gpu-1")
 export const gpu2 = PoolSchema.BackendId.make("gpu-2")
+export const gpu3 = PoolSchema.BackendId.make("gpu-3")
 
 /** One ComfyUI of a pool: what the pool is told of it, without where it is, and what the fake has. */
 export interface Gpu extends Omit<ComfyBackends.BackendSpec, "connection"> {

@@ -116,13 +116,28 @@ export const scatter = <Item, A, E>(
     }
   )
 
-/** Records that `backendId` has every file of `outputs`. */
+/**
+ * Records that `backendId` has every file of `outputs`. One of the input folder that it had
+ * before, as a run may report what it loaded, stays one to replace any of its name if it was.
+ */
 export const recordFiles = (
   directory: PromptDirectory,
   backendId: BackendId,
   outputs: HistoryEntry["outputs"]
 ): Effect.Effect<void> =>
-  Effect.forEach(filesOf(outputs), (ref) => directory.recordArtifact(ref, backendId), { discard: true })
+  Effect.forEach(
+    filesOf(outputs),
+    (ref) =>
+      Effect.flatMap(directory.getArtifact(ref), (known) =>
+        directory.recordArtifact(ref, backendId, {
+          replaces: Option.exists(
+            known,
+            ({ holders, replaces }) => replaces === true && Array.contains(holders, backendId)
+          )
+        })
+      ),
+    { discard: true }
+  )
 
 /** Records that `backendId` has every file that the prompts of `entries` made. */
 export const recordOutputs = (
@@ -434,10 +449,11 @@ export const makeScatter = (
   const recordHolders = (file: ImageRef, [first, ...others]: Holders["holders"], before: number | undefined) =>
     Effect.tx(
       Effect.gen(function* () {
-        if (before !== (yield* versionOf(file))) {
+        const known = Option.getOrUndefined(yield* directory.getArtifact(file))
+        if (before !== known?.version) {
           return
         }
-        yield* directory.recordArtifact(file, first)
+        yield* directory.recordArtifact(file, first, { replaces: known?.replaces })
         const version = yield* versionOf(file)
         if (version !== undefined) {
           yield* Effect.forEach(others, (id) => directory.recordCopy(file, version, id), { discard: true })
@@ -547,20 +563,27 @@ export const makeScatter = (
     return inUse.length > 1 ? Array.map(inUse, ({ id }) => id) : []
   })
 
-  /** Whether the name of an upload is another file's, or may be: one that can't be read to compare. */
-  const isTaken = Effect.fnUntraced(function* (file: ImageRef, bytes: Uint8Array) {
+  /**
+   * What the backends have under the name of an upload: the `same` file, or
+   * `another`, as one that can't be read to compare may be. None have none.
+   */
+  const heldUnder = Effect.fnUntraced(function* (
+    file: ImageRef,
+    bytes: Uint8Array
+  ): Effect.fn.Return<Option.Option<"same" | "another">> {
     const held = yield* Effect.option(holdersOf(file, yield* idsInUse))
     if (Option.isNone(held) || !held.value.isOne) {
-      return Option.isSome(held)
+      return Option.as(held, "another")
     }
     // The first that has it speaks for all. One on record may have lost it since.
     const [compared, errors] = yield* scatter(held.value.holders, (id) => answerOf(id, isSame(id, file, bytes)), {
       concurrency: 1,
       enough: () => true
     })
-    return Array.isReadonlyArrayNonEmpty(compared)
-      ? !compared[0].value
-      : !Array.every(errors, (error) => ComfyHttp.isNotFound(error))
+    if (Array.isReadonlyArrayNonEmpty(compared)) {
+      return Option.some(compared[0].value ? "same" : "another")
+    }
+    return Array.every(errors, (error) => ComfyHttp.isNotFound(error)) ? Option.none() : Option.some("another")
   })
 
   /**
@@ -695,7 +718,7 @@ export const makeScatter = (
     heldAnew,
     holdersOf,
     idsInUse,
-    isTaken,
+    heldUnder,
     knownHolders,
     leaseForCall,
     locateImage,

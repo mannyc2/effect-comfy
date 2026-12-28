@@ -26,9 +26,10 @@ export interface Upload {
  * way) that `target` lacks from the first backend still in the pool that has
  * it: one the directory records, or else one of `holders`. It is written under
  * the same subfolder and name, and `target` is recorded as holding it too, when
- * there is a record: the name means one file in the pool then, so it replaces
- * what `target` has under it. Without a record it replaces nothing, and fails
- * when `target` has another file of that name. A file no backend in the pool
+ * there is a record. It replaces what `target` has under that name only when the
+ * upload was to replace any file of its name (`ArtifactRecord.replaces`), and
+ * fails otherwise when that is another file: one the pool never saw, since the
+ * backend was out of use when it asked. A file no backend in the pool
  * holds is left alone: ComfyUI reports it missing. Two calls that need one file
  * on one backend copy it once: the second waits for the first and finds it
  * there. A copy waits for an upload of the file to `target` too, and one made
@@ -71,14 +72,18 @@ export const makeCopier = (
             filename: file.filename,
             subfolder: file.subfolder,
             type: file.type,
-            overwrite: record !== undefined
+            overwrite: record?.replaces === true
           })
           .pipe(
             // ComfyUI keeps a file of its own and gives the copy another name,
             // so the write would load the wrong one.
             Effect.filterOrFail(
               ({ filename }) => filename === file.filename,
-              ({ filename }) => errorStatus(409, `ComfyUI stored it as ${filename}, to keep a file of its own`)
+              ({ filename }) =>
+                errorStatus(
+                  409,
+                  `ComfyUI stored it as ${filename}, to keep a file of its own. Uploaded with overwrite, it replaces that one`
+                )
             ),
             Effect.mapError((cause) => new UploadNotCopied({ file, from: read.from, to, step: "upload", cause }))
           )

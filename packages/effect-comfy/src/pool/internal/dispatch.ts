@@ -6,7 +6,7 @@
  * (`routedRead`, `routedWrite`). `promptWrite` is what the three that queue a
  * prompt share, and what keeps one from running twice.
  */
-import { Array, Effect, Exit, HashSet, Option, Predicate, Record, Ref, Result, Scope, Stream, TxRef } from "effect"
+import { Array, Effect, Exit, Option, Predicate, Record, Ref, Result, Scope, Stream, TxRef } from "effect"
 import type { CircuitBreaker } from "effect/persistence"
 import type { Rpc } from "effect/rpc"
 import { type ComfyRequestError, PromptNotFound } from "../../ComfyError.ts"
@@ -26,6 +26,8 @@ import { orNoOriginal, StoreUpload, type Uploading } from "../../internal/files.
 import { searchTemplates } from "../../internal/templateSearch.ts"
 import * as Wire from "../../internal/wire.ts"
 import type { ApiWorkflow } from "../../workflow/ApiWorkflow.ts"
+import * as EditorWorkflow from "../../workflow/EditorWorkflow.ts"
+import * as Workflow from "../../workflow/Workflow.ts"
 import type { BackendHandle, ComfyBackends } from "../ComfyBackends.ts"
 import type { ComfyRouter } from "../ComfyRouter.ts"
 import { BackendRequired, NoAvailableBackend, NoBackendReason, type PoolError, UnknownBackend } from "../PoolError.ts"
@@ -152,6 +154,15 @@ interface WriteLimits {
   /** Which failures did nothing, so that another backend may try. */
   readonly shouldFailover?: (error: unknown) => boolean
 }
+
+// The settings an editor's workflow carries, unless they can't be read: the backend that runs it says what is wrong.
+const ownSettings = (workflow: Workflow.Workflow | undefined) =>
+  workflow !== undefined && Workflow.isEditor(workflow)
+    ? EditorWorkflow.settings(workflow).pipe(
+        Effect.map((found) => Option.getOrUndefined(found)),
+        Effect.orElseSucceed(() => undefined)
+      )
+    : Effect.undefined
 
 // The backends a write may go to, when only some can take it.
 const snapshotsAmong = (
@@ -497,15 +508,11 @@ export const makeHandlers = (
     if (Option.isNone(files)) {
       return { copies: [], holders: Option.none(), unclear: Option.none() }
     }
-    const loaded = sources.isChanged === true ? filesNamedBy({ params: sources.params }) : files
-    const asked = HashSet.fromIterable(Array.filter(Array.flatten(Option.toArray(loaded)), (file) => isAskedFor(file)))
     const inUse = Option.isSome(yield* pinned) ? [] : yield* scatter.idsInUse
     const located = yield* Effect.forEach(
       files.value,
       (file) =>
-        Effect.option(
-          Effect.map(holdersOf(file, HashSet.has(asked, file) ? inUse : []), (held) => ({ file, ...held }))
-        ),
+        Effect.option(Effect.map(holdersOf(file, isAskedFor(file) ? inUse : []), (held) => ({ file, ...held }))),
       { concurrency: COPY_CONCURRENCY }
     )
     const known = Array.getSomes(located)
@@ -1095,6 +1102,7 @@ export const makeHandlers = (
         Effect.gen(function* () {
           const isSavedOnOne =
             TemplateSource.guards.Saved(payload.source) && storage === "local" && userdataBackend !== "shared"
+          const workflow = TemplateSource.guards.Inline(payload.source) ? payload.source.workflow : undefined
           const start = ({ id, procedures }: BackendHandle) =>
             Stream.provideService(procedures.RunTemplate(payload), StoreUpload, (uploading, upload) =>
               storeUpload(id, uploading, upload)
@@ -1105,8 +1113,9 @@ export const makeHandlers = (
             // `uploads` go with the run to its backend, which stores them.
             files: {
               params: payload.params,
-              workflow: TemplateSource.guards.Inline(payload.source) ? payload.source.workflow : undefined,
-              isChanged: Array.isReadonlyArrayNonEmpty(Record.keys({ ...payload.params, ...payload.uploads }))
+              uploads: Record.keys(payload.uploads ?? {}),
+              settings: payload.settings ?? (yield* ownSettings(workflow)),
+              workflow
             },
             affinity: (config) => describedAffinity(payload, config)
           })

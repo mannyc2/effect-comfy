@@ -466,7 +466,7 @@ and opt-in `healthEndpoints` on `ComfyHost`):
   - Under `storage: "local"`, uploads travel with the writes that load them. A write goes where the router
     puts it, as any other does; before it is queued on a backend (the first candidate, or each one failover
     moves to), every upload it loads that the backend lacks is copied there from a backend holding it: `GET
-    /view` from the holder, then `POST /api/upload/image` under the same subfolder and name with `overwrite`, at
+    /view` from the holder, then `POST /api/upload/image` under the same subfolder and name, at
     most four files at a time (`internal/replicate.ts`). The directory then records both backends. A keyed
     gate on `ComfyBackends` (`copyGate`, file and target) makes concurrent writes needing one file on one
     backend copy it once, and a later write finds it recorded and copies nothing. A copy that fails is a
@@ -490,9 +490,11 @@ and opt-in `healthEndpoints` on `ComfyHost`):
       that name after all, ComfyUI gives the copy another name, and the write goes to the next backend.
     - It asks only for names that end as an image, a video, a sound or a 3D model does, so prompts and model
       names cost nothing. It asks nobody in a pool of one, nor for a write that names its backend, which loads
-      what that one has. Of a template that is run with `params` or `uploads` it asks for the files those name
-      alone: its own may be those that are replaced. A file no backend holds is left to ComfyUI, which reports
-      it missing as it would without a pool.
+      what that one has. A file of a template's workflow is left out, neither asked for nor copied, when
+      `params`, `uploads` or a default of the settings take its place (`filesNamedBy` in
+      `internal/uploads.ts`). The API format says which input a value is. The editor's does not without
+      ComfyUI's definitions, so there a node that is given one file is taken to load none of its own. A file no
+      backend holds is left to ComfyUI, which reports it missing as it would without a pool.
     - A backend may also report a file missing that the pool has on record there, when its container was made
       anew at the same address, or that the pool didn't ask for. The pool then asks who has the file (those on
       record, when there is a record), copies it there when it is one file, and sends the prompt once more. Runs
@@ -519,10 +521,13 @@ and opt-in `healthEndpoints` on `ComfyHost`):
       same bytes get it again. ComfyUI's numbers would have to be asked for one by one. A mask gets random
       characters instead, as ComfyUI stores it with its picture. Uploads of one name are stored one at a time. A
       pool of one leaves the name to ComfyUI.
-    - Limits: the pool asks nobody about a file it has on record, so a copy of it replaces a file of the same
-      name that reached a backend another way (`ComfyUploads` names a file after its bytes, which avoids
-      this). Nor does an upload count a file of a backend that is out of use or doesn't answer then, so a run
-      there later gets the upload in its place. The pool cannot tell when a backend's disk was wiped, until
+    - A copy replaces another file of its name only when the upload was sent with `overwrite`, which means the
+      file of that name on every backend. The record keeps that (`ArtifactRecord.replaces`), also in a store,
+      until the file is uploaded without it.
+      Otherwise the backend may have a file that nobody was told of: it was out of use or didn't answer when
+      the upload was stored, or the file got there another way since. That file stays as it is, and the run goes
+      to the next backend, or fails with `UploadNotCopied` where there is none.
+    - Limits: the pool cannot tell when a backend's disk was wiped, until
       ComfyUI reports a file missing. It can when the id came to name another server (`register`, `update`):
       that one is believed to have only the uploads it was given since, unless no other backend has the file
       (`internal/fileHolders.ts`). A re-upload under the same name on the same backend during a copy is not

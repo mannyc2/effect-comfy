@@ -65,6 +65,13 @@ export interface PromptOwnerInput {
 export interface ArtifactRecord {
   readonly holders: Array.NonEmptyReadonlyArray<BackendId>
   readonly version: number
+  /**
+   * Whether the file was uploaded in place of any other of its name
+   * (`overwrite`). Only then may a copy of it replace a file that a backend has.
+   *
+   * @since 0.0.16
+   */
+  readonly replaces?: boolean | undefined
 }
 
 /**
@@ -105,9 +112,14 @@ export interface PromptDirectory {
    * is not: each backend numbers its own from 1, so every backend that made
    * one of the name stays recorded, each for a file of its own. The pool
    * passes each ref with its subfolder written one way (`pets/cats`, never
-   * `pets/cats/` or `./pets//cats`), so one file has one key.
+   * `pets/cats/` or `./pets//cats`), so one file has one key. `replaces` (since
+   * 0.0.16) is what `getArtifact` then says of it, no when it is left out.
    */
-  readonly recordArtifact: (ref: ImageRef, backendId: BackendId) => Effect.Effect<void>
+  readonly recordArtifact: (
+    ref: ImageRef,
+    backendId: BackendId,
+    options?: { readonly replaces?: boolean | undefined }
+  ) => Effect.Effect<void>
   /**
    * Records that `to` holds a copy of the file at `ref`, besides the
    * backends already recorded for it. `version` is the one `getArtifact`
@@ -213,13 +225,17 @@ const make = Effect.fnUntraced(function* (
     release: (promptId, backendId) =>
       prompts.removeIf(promptId, (owner) => owner.backendId === backendId && owner.uncertain),
     evict: (promptId, backendId) => prompts.removeIf(promptId, (owner) => owner.backendId === backendId),
-    recordArtifact: (ref, backendId) =>
+    recordArtifact: (ref, backendId, options) =>
       Effect.tx(
         Effect.gen(function* () {
           const version = yield* TxRef.modify(versions, (last) => [last + 1, last + 1])
           const others =
             ref.type === "input" ? [] : Array.filter(yield* locateArtifact(ref), (holder) => holder !== backendId)
-          yield* artifacts.set(artifactKey(ref), { holders: [backendId, ...others], version })
+          yield* artifacts.set(artifactKey(ref), {
+            holders: [backendId, ...others],
+            version,
+            replaces: options?.replaces === true
+          })
         })
       ),
     recordCopy: (ref, version, to) =>
@@ -227,7 +243,7 @@ const make = Effect.fnUntraced(function* (
         Effect.gen(function* () {
           const found = yield* getArtifact(ref)
           if (Option.isSome(found) && found.value.version === version && !Array.contains(found.value.holders, to)) {
-            yield* artifacts.set(artifactKey(ref), { holders: Array.append(found.value.holders, to), version })
+            yield* artifacts.set(artifactKey(ref), { ...found.value, holders: Array.append(found.value.holders, to) })
           }
         })
       ),
@@ -270,6 +286,8 @@ const PersistedPrompt = Schema.Struct({
 const PersistedArtifact = Schema.Struct({
   artifactKey: Schema.String,
   backendIds: Schema.NonEmptyArray(BackendId),
+  // Not in an entry of 0.0.15 or before: a copy of that file replaces nothing.
+  replaces: Schema.optional(Schema.Boolean),
   expiresAtMs: Schema.Finite
 })
 
@@ -318,12 +336,16 @@ export const keyValueStore = (
         store: KeyValueStore.prefix(store, "a-"),
         schema: PersistedArtifact,
         nameOf: (key: string) => key,
-        stored: (key, { holders }: ArtifactRecord, expiresAtMs) => ({
+        stored: (key, { holders, replaces }: ArtifactRecord, expiresAtMs) => ({
           artifactKey: key,
           backendIds: holders,
+          replaces,
           expiresAtMs
         }),
-        restored: (entry) => [entry.artifactKey, { holders: entry.backendIds, version: storedVersion }]
+        restored: ({ artifactKey: key, backendIds, replaces = false }) => [
+          key,
+          { holders: backendIds, version: storedVersion, replaces }
+        ]
       })
     )
   }).pipe((made) => Effect.flatMap(Layer.build(Digest.layerWebCrypto), (digest) => Effect.provide(made, digest)))
