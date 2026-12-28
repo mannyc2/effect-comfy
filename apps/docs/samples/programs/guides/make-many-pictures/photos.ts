@@ -69,6 +69,10 @@ const program = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const files = yield* fs.readDirectory("photos")
   const names = Array.filter(files, (file) => isPhoto.test(file))
+  const others = Array.difference(files, names)
+  if (Array.isReadonlyArrayNonEmpty(others)) {
+    yield* Console.error("skipped", others)
+  }
   yield* Effect.forEach(
     names,
     (name) =>
@@ -82,7 +86,12 @@ const program = Effect.gen(function* () {
           RunFailed: ({ message }) => giveUp(name, message)
         }),
         Effect.catchTag(
-          ["ComfyRequestError", "PromptNotFound", "RunInterrupted"],
+          [
+            "ComfyRequestError",
+            "PlatformError",
+            "PromptNotFound",
+            "RunInterrupted"
+          ],
           ({ message }) => Console.error("left", name, message)
         )
       ),

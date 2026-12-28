@@ -14,6 +14,8 @@ bar.value = 0
 document.body.append(words, paint, bar, note, picture)
 
 paint.addEventListener("click", async () => {
+  bar.value = 0
+  note.textContent = "Sent"
   const response = await fetch("/api/picture", {
     method: "POST",
     body: words.value

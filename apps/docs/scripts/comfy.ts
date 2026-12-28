@@ -6,7 +6,7 @@ import { publishData } from "./files.ts"
 import { nodeSpecs } from "./specs.ts"
 
 const classes = String.split(
-  "CheckpointLoaderSimple UNETLoader DualCLIPLoader CLIPLoader VAELoader LoraLoader ControlNetLoader ControlNetApplyAdvanced CLIPTextEncode EmptyLatentImage EmptySD3LatentImage EmptyFlux2LatentImage Flux3LayoutPrompt KSampler VAEDecode VAEEncode LoadImage SaveImage PreviewImage ImageScaleBy UpscaleModelLoader ImageUpscaleWithModel Canny",
+  "CheckpointLoaderSimple UNETLoader DualCLIPLoader CLIPLoader VAELoader LoraLoader ControlNetLoader ControlNetApplyAdvanced CLIPTextEncode EmptyLatentImage EmptySD3LatentImage EmptyFlux2LatentImage Flux3LayoutPrompt KSampler VAEDecode VAEEncode LoadImage SaveImage PreviewImage ImageScaleBy ImageScaleToTotalPixels UpscaleModelLoader ImageUpscaleWithModel Canny",
   " "
 )
 

@@ -7,12 +7,18 @@ export const paint = (image: string, text: string) => {
     ckpt_name: "sd_xl_base_1.0.safetensors"
   })
   const [sketch] = Nodes.LoadImage({ image })
+  // This model makes one megapixel. A phone's photo has twelve.
+  const pixels = Nodes.ImageScaleToTotalPixels({
+    image: sketch,
+    megapixels: 1,
+    upscale_method: "lanczos"
+  })
   const latent = Nodes.KSampler({
     model,
     denoise: 0.75,
     positive: Nodes.CLIPTextEncode({ text, clip }),
     negative: Nodes.CLIPTextEncode({ text: "blurry", clip }),
-    latent_image: Nodes.VAEEncode({ pixels: sketch, vae })
+    latent_image: Nodes.VAEEncode({ pixels, vae })
   })
   const images = Nodes.VAEDecode({ samples: latent, vae })
   return Graph.compile({

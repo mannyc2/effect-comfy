@@ -160,7 +160,9 @@ export const PictureNoDeps = Html.component({
                   ". From then on GitHub draws a workflow again whenever its file changes, set as the picture above, but without the result. It draws the JSON files alone. If you only have a PNG, open that in ComfyUI and save the workflow."
                 ),
                 h.p.children(
-                  "A workflow’s file doesn’t say what its values are called. Your ComfyUI does, so save its list of nodes beside the folder. Do that again when you install new ones."
+                  "A workflow’s file doesn’t say what its values are called. Your ComfyUI does, so save its list of nodes beside the folder. Do that again when you install new ones. If ComfyUI isn’t at 127.0.0.1:8188, set ",
+                  h.code("COMFYUI_URL"),
+                  " to its address first. On Windows use the Command Prompt, since an older PowerShell writes the file in a way that nothing here can read."
                 ),
                 h.p.children(
                   "The list also has the names of all your models, and of the files in ComfyUI’s ",
