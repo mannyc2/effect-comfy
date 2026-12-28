@@ -338,12 +338,10 @@ const takesOut = (own: Facts, patch: Patch, nodes: ReadonlyArray<Nodes>): boolea
   )
 }
 
-// The inputs that have their value from the same node as this one, but for seeds.
-const besides = ({ holders, seeds }: Facts, node: string, input: string): ReadonlyArray<Spot> =>
+// The inputs that have their value from the same node as this one.
+const besides = ({ holders }: Facts, node: string, input: string): ReadonlyArray<Spot> =>
   Array.flatMap(Array.fromIterable(holders.values()), ({ feeds }) =>
-    Array.some(feeds, (each) => each.node === node && each.input === input)
-      ? Array.filter(feeds, (each) => seeds.get(each.node)?.has(each.input) !== true)
-      : []
+    Array.some(feeds, (each) => each.node === node && each.input === input) ? feeds : []
   )
 
 /**
@@ -363,7 +361,7 @@ export const patchOf = (own: Facts, found: ReadonlyArray<Found>): Option.Option<
   // What one node gives its value to stays the same, also after the node that failed.
   const along = Array.flatMap(changed, ({ inputs, node }) =>
     Array.flatMap(inputs, (each) =>
-      isLink(each.other) || isSame(each.own, each.other)
+      isLink(each.other)
         ? []
         : Array.map(besides(own, node, each.input), (spot) => ({
             node: spot.node,

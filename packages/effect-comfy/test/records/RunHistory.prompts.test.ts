@@ -302,6 +302,10 @@ layer(Layer.empty)("a prompt that was sent again under its id", (it) => {
       for (const second of [sender(15), unanswered(15)]) {
         assert.deepStrictEqual(offersForEach(sender(10), second, found(30)), [isDone, isNew])
       }
+      // It isn't known which of them ended so. ComfyUI may have made the first before it was started again.
+      const went = { ...failed("3"), ...older }
+      const tries = [sender(10, picture(), older), sender(15, picture(), went)]
+      assert.deepStrictEqual(offersFor(picture(), ...tries, found(30, went)), [])
       const turned = [sender(10, both, { outputs: ["9", "12"] }), unanswered(15, both, { outputs: ["12", "9"] })]
       assert.deepStrictEqual(offersFor(both, ...turned, found(30)), isDone)
       // What ComfyUI left out of the first, it can have taken when it was sent again.

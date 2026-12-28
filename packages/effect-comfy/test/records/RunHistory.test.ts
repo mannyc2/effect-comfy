@@ -384,6 +384,10 @@ layer(Layer.empty)("what would help", (it) => {
       // The next smaller size that worked is still to try.
       const smaller = run(5, { ...plain, seed: 1, width: 832, height: 576 })
       assert.deepStrictEqual(fixesOf(own, smaller, ...tries), ["5 width 1536 to 832, height 1024 to 576"])
+      // So is one with two changes, or none is left when a node after that one had too little memory as well.
+      const lighter = run(5, { ...plain, seed: 1, width: 832, height: 576, model: "oil.safetensors" })
+      assert.strictEqual(fixesOf(own, lighter, ...tries).length, 1)
+      assert.deepStrictEqual(fixesOf(own, worked, again(2, outOfMemory("8", "VAEDecode"))), [])
       // Something else can have used the memory when it was another picture, when it failed for another reason, or when
       // it worked another time.
       for (const others of [

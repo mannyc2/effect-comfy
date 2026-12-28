@@ -27,7 +27,7 @@ import { isAdded, type Say } from "./costs.ts"
 import { type Facts, hasResult, isCounted, isGood, type Runs, upstream } from "./facts.ts"
 import { isOnlyTold } from "./inputs.ts"
 import { canTakeMemory, keepsMore, placeOf } from "./memory.ts"
-import { isSameMachine, othersOf, pairedWith, type Pairs, twinOf } from "./pairing.ts"
+import { isSameMachine, othersOf, pairedWith, twinOf } from "./pairing.ts"
 import { resultsIn } from "./results.ts"
 import { addressOf, type End, foundNone, isSameStart } from "./sent.ts"
 import { textOf } from "./values.ts"
@@ -335,12 +335,9 @@ const doneBy = (runs: Runs, wanted: Facts): RunId | undefined => {
  * Whether the same picture was tried with what another run did differently, and went wrong in the same way each time.
  * One with another seed says little: a GPU that something else uses can lack the memory for any size.
  */
-const triedInVain = (runs: Runs, own: Facts, asked: Asked, isAlike: (other: Facts, pairs: Pairs) => boolean) => {
-  const isMeant = (other: Facts): boolean => !isGood(other) && isSameMachine(own, other)
-  const isAny = Array.some(
-    pairedWith(runs, own, (other) => isMeant(other)),
-    ({ facts, pairs }) => isAlike(facts, pairs)
-  )
+const triedInVain = (runs: Runs, own: Facts, asked: Asked, isAlike: (other: Facts) => boolean) => {
+  const isMeant = (other: Facts): boolean => isAlike(other) && isSameMachine(own, other)
+  const isAny = pairedWith(runs, own, (other) => isMeant(other)).length > 0
   return (each: Evidence): boolean =>
     isAny &&
     Option.exists(changeTo(own, each), ({ patch }) => {
@@ -348,9 +345,7 @@ const triedInVain = (runs: Runs, own: Facts, asked: Asked, isAlike: (other: Fact
       const isTried = Array.some(
         pairedWith(runs, wanted, (other) => isMeant(other)),
         ({ facts, pairs }) =>
-          isAlike(facts, pairs) &&
-          isSameSeed(wanted, facts, pairs) &&
-          differencesOf(wanted, facts, pairs, asked).length === 0
+          isSameSeed(wanted, facts, pairs) && differencesOf(wanted, facts, pairs, asked).length === 0
       )
       return isTried && doneBy(runs, wanted) === undefined
     })
@@ -502,19 +497,18 @@ const surroundingsOf = ({ exceptionType = "", message }: Ended<"Failed">): Optio
 const failed = (runs: Runs, own: Facts, outcome: Ended<"Failed">): Read => {
   const { classType, exceptionType, message, node, outOfMemory } = outcome
   const at = node !== undefined && own.byId.has(node) ? node : undefined
-  const asked = at === undefined ? {} : { among: upstream(own.byId, [at]), namesOf: new Set([at]) }
+  const asked: Asked = at === undefined ? {} : { among: upstream(own.byId, [at]), namesOf: new Set([at]) }
   const place = placeOf(own, at)
   const isEncoder = outOfMemory && isOnlyTold(classType ?? "")
   const sayOf = (found: Found): Say =>
     isOwnText(found, at) && !isEncoder ? "maybe" : outOfMemory ? canTakeMemory(found, place) : canFail(found)
-  const isAlike = (other: Facts, pairs: Pairs): boolean =>
-    Outcome.guards.Failed(other.run.outcome) &&
-    other.run.outcome.outOfMemory === outOfMemory &&
-    other.run.outcome.exceptionType === exceptionType &&
-    at !== undefined &&
-    twinOf(pairs, other, at)?.id === other.run.outcome.node
   const evidence = evidenceOf(runs, own, at === undefined ? [] : [at], { ...asked, sayOf })
-  const isInVain = triedInVain(runs, own, asked, (other, pairs) => isAlike(other, pairs))
+  const isInVain = triedInVain(
+    runs,
+    own,
+    { namesOf: asked.namesOf },
+    ({ run }) => Outcome.guards.Failed(run.outcome) && run.outcome.exceptionType === exceptionType
+  )
   const why = Option.getOrElse(surroundingsOf(outcome), () => whyOf(evidence, isInVain, (each) => sayOf(each), at))
   const leftOut = outOfMemory && at !== undefined ? Option.toArray(without(runs, own, at)) : []
   const isLeftOut = ({ patch }: Idea): boolean => Array.some(leftOut, (each) => textOf(each.patch) === textOf(patch))
