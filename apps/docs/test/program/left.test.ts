@@ -31,31 +31,28 @@ const siteOf = <R>(shown: (h: Html.H<Message>) => View.Content<Message, R>) =>
   })
 
 /** Has someone leave the page once this much of a run has come, and go back to it. */
-const comeBack = Effect.fnUntraced(
-  function* (options: {
-    readonly shown: (h: Html.H<Message>) => View.Content<Message, RunProgram | PressInPage>
-    readonly press: string
-    readonly outputs: ReadonlyArray<Output>
-  }) {
-    const does = yield* Queue.unbounded<Output>()
-    const programs = Layer.merge(
-      RunProgram.toLayer(() => Stream.fromQueue(does)),
-      PressInPage.toLayer(() => Effect.void)
-    )
-    const { back, navigate } = yield* Router.Router
-    const play = yield* HtmlPlay.make(siteOf(options.shown).pipe(Component.provide(programs)), {})
-    yield* play.click(HtmlLocator.role("button", { name: options.press }))
-    yield* Queue.offerAll(does, options.outputs)
-    yield* TestHost.settle
-    yield* navigate("/reference")
-    yield* TestHost.settle
-    yield* play.expect(Locator.tag("p")).toHaveText("Elsewhere")
-    yield* back
-    yield* TestHost.settle
-    return play
-  },
-  Effect.provide(Router.memory({ routes: DocsRoute, url: "/guides" }))
-)
+const comeBack = Effect.fnUntraced(function* (options: {
+  readonly shown: (h: Html.H<Message>) => View.Content<Message, RunProgram | PressInPage>
+  readonly press: string
+  readonly outputs: ReadonlyArray<Output>
+}) {
+  const does = yield* Queue.unbounded<Output>()
+  const programs = Layer.merge(
+    RunProgram.toLayer(() => Stream.fromQueue(does)),
+    PressInPage.toLayer(() => Effect.void)
+  )
+  const { back, navigate } = yield* Router.Router
+  const play = yield* HtmlPlay.make(siteOf(options.shown).pipe(Component.provide(programs)), {})
+  yield* play.click(HtmlLocator.role("button", { name: options.press }))
+  yield* Queue.offerAll(does, options.outputs)
+  yield* TestHost.settle
+  yield* navigate("/reference")
+  yield* TestHost.settle
+  yield* play.expect(Locator.tag("p")).toHaveText("Elsewhere")
+  yield* back
+  yield* TestHost.settle
+  return play
+})
 
 const button = (name: string) => HtmlLocator.role("button", { name })
 const looks = (words: string, note: string, isBusy = false) => [
@@ -73,22 +70,22 @@ const page = {
 }
 const code = { source: "paint()", lines: [[{ text: "paint()" }]] }
 
-layer(TestHost.layer(), { buildPerTest: true })("a page that someone left in the middle of a run", (it) => {
-  it.effect("can be used again: the web page of a program", () =>
+const site = Layer.merge(TestHost.layer(), Router.memory({ routes: DocsRoute, url: "/guides" }))
+
+layer(site, { buildPerTest: true })("a page that someone left in the middle of a run", (it) => {
+  it.effect.each([
+    ["before its program was there", []],
+    ["while it ran", [Began.make({ at: 0 }), Shown.make({ at: 9, page: looks("a fox", "Queued", true) })]]
+  ] as const)("can be used again: the web page of a program, left %s", ([, outputs]) =>
     Effect.gen(function* () {
-      for (const outputs of [
-        [],
-        [Began.make({ at: 0 }), Shown.make({ at: 9, page: looks("a fox", "Queued", true) })]
-      ]) {
-        const play = yield* comeBack({
-          shown: (h) => LivePage(h, { key: "page", props: page }),
-          press: "Paint",
-          outputs
-        })
-        yield* play.expect(Locator.className("web-page-parts")).toHaveText("PaintStopSucceeded")
-        yield* play.click(button("Paint"))
-        yield* play.expect(button("Paint")).toBeDisabled()
-      }
+      const play = yield* comeBack({
+        shown: (h) => LivePage(h, { key: "page", props: page }),
+        press: "Paint",
+        outputs
+      })
+      yield* play.expect(Locator.className("web-page-parts")).toHaveText("PaintStopSucceeded")
+      yield* play.click(button("Paint"))
+      yield* play.expect(button("Paint")).toBeDisabled()
     })
   )
 
