@@ -13,7 +13,7 @@ import { isLoraRow } from "./hiding.ts"
 import { type Facts, goesRound, type Node, runningWith, type Spot } from "./facts.ts"
 import { type Group, rewiredOf, type Side } from "./groups.ts"
 import { isApplied, isSwitchedOff, type Kind, ratioOf } from "./inputs.ts"
-import { ownOf, type Pairs, twinOf } from "./pairing.ts"
+import { mineIn, ownOf, type Pairs, theirsIn, twinOf } from "./pairing.ts"
 import { isNumber, type Json, textOf, valueText } from "./values.ts"
 
 const isSame = (one: Json | undefined, two: Json | undefined): boolean => one === two || Equal.equals(one, two)
@@ -37,7 +37,7 @@ export const isSameSeed = (own: Facts, other: Facts, pairs: Pairs): boolean => {
       }
     }
   }
-  const [mine, theirs] = [seedsOf(own, pairs.mine), seedsOf(other, pairs.theirs)]
+  const [mine, theirs] = [seedsOf(own, mineIn(pairs)), seedsOf(other, theirsIn(pairs))]
   // One sampler in the place of another drew this one's noise, or some of its own.
   return mine.length === 0 || theirs.length === 0 || Equal.equals(mine, theirs)
 }

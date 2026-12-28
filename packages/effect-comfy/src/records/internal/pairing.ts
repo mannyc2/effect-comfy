@@ -7,18 +7,18 @@
 import { Array, Function, Option, Order } from "effect"
 import { type Facts, isCounted, isGood, type Node, type Runs } from "./facts.ts"
 import { stuffOf } from "./inputs.ts"
-import { type Link, type Place, readersIn, type Shape } from "./shapes.ts"
+import { type Form, type Link, type Place, readersIn, type Shape } from "./shapes.ts"
+
+/** Where in the other's list each node of one workflow is, and the other way round. `undefined` for one that only one has. */
+interface Match {
+  readonly twins: ReadonlyArray<number | undefined>
+  readonly back: ReadonlyArray<number | undefined>
+}
 
 /** How the nodes of two runs go together. */
-export interface Pairs {
+export interface Pairs extends Match {
   readonly own: Shape
   readonly other: Shape
-  /** By id, the other's node that each of the run's own is, and the other way round. None for one that only one has. */
-  readonly twins: ReadonlyMap<string, Place>
-  readonly back: ReadonlyMap<string, Place>
-  /** The ids of the nodes that only the run itself has, and of those that only the other has. */
-  readonly mine: ReadonlySet<string>
-  readonly theirs: ReadonlySet<string>
 }
 
 // Whether a node has another in its place, by the ids: the same input reads from both, or both read all the same.
@@ -46,7 +46,7 @@ const areNumberedAnew = (own: Shape, other: Shape): boolean =>
   })
 
 /** A workflow as if it did without the nodes of a class that the other one has none of: behind a LoRA, the checkpoint. */
-const without = ({ byId, places }: Shape, { places: others }: Shape) => {
+const pastOthers = ({ byId, places }: Shape, { places: others }: Shape) => {
   const classes = new Set(Array.map(others, ({ classType }) => classType))
   const pastThem = (input: string, link: Link): Link => {
     let at = link
@@ -70,10 +70,7 @@ const without = ({ byId, places }: Shape, { places: others }: Shape) => {
   return { byId: new Map(Array.map(nodes, (node) => [node.id, node])), readers: readersIn(nodes) }
 }
 
-const only = ({ places }: Shape, found: ReadonlyMap<string, Place>): ReadonlySet<string> =>
-  new Set(Array.flatMap(places, ({ id }) => (found.has(id) ? [] : [id])))
-
-const pair = (own: Shape, other: Shape): Option.Option<Pairs> => {
+const match = (own: Shape, other: Shape): Option.Option<Match> => {
   const fewest = (Math.max(own.places.length, other.places.length) * 2) / 3
   if (own.places.length === 0 || Math.min(own.places.length, other.places.length) < fewest) {
     return Option.none()
@@ -98,7 +95,7 @@ const pair = (own: Shape, other: Shape): Option.Option<Pairs> => {
     put(mine, Option.getOrUndefined(same))
   }
 
-  const [here, there] = [without(own, other), without(other, own)]
+  const [here, there] = [pastOthers(own, other), pastOthers(other, own)]
   // Whether two nodes are one, as far as it is known: 2 when they are a pair, 1 when they can become one.
   const agree = (id: string, theirId: string): number => {
     const [mine, their] = [own.byId.get(id), other.byId.get(theirId)]
@@ -151,10 +148,37 @@ const pair = (own: Shape, other: Shape): Option.Option<Pairs> => {
   }
   return twins.size < fewest
     ? Option.none()
-    : Option.some({ own, other, twins, back, mine: only(own, twins), theirs: only(other, back) })
+    : Option.some({
+        twins: Array.map(own.places, ({ id }) => twins.get(id)?.index),
+        back: Array.map(other.places, ({ id }) => back.get(id)?.index)
+      })
 }
 
-const pairsOf = Function.memoize((own: Shape) => Function.memoize((other: Shape) => pair(own, other)))
+// Where in both workflows the ids are that they share.
+const sharedIds = (own: Shape, other: Shape): string => {
+  let text = ""
+  for (const { id, index } of own.places) {
+    const there = other.byId.get(id)?.index
+    text += there === undefined ? "" : `${index} ${there},`
+  }
+  return text
+}
+
+const matchesOf = Function.memoize((_own: Form) =>
+  Function.memoize((_other: Form) => new Map<string, Option.Option<Match>>())
+)
+
+// What goes together depends on nothing else than the forms and the ids that both have. With new ids in each run, each
+// two runs have shapes of their own, but there are only a few forms.
+const pairsOf = Function.memoize((own: Shape) =>
+  Function.memoize((other: Shape): Option.Option<Pairs> => {
+    const known = matchesOf(own.form)(other.form)
+    const ids = sharedIds(own, other)
+    const its = known.get(ids) ?? match(own, other)
+    known.set(ids, its)
+    return Option.map(its, ({ back, twins }) => ({ own, other, twins, back }))
+  })
+)
 
 /** A run to hold another one against, and which node of it each of that one's is. */
 export interface Other {
@@ -190,12 +214,26 @@ export const othersOf = (
 export const isSameMachine = (own: Facts, other: Facts): boolean =>
   other.machine !== undefined && other.machine === own.machine
 
+const placeAt = ({ places }: Shape, index: number | undefined): Place | undefined =>
+  index === undefined ? undefined : places[index]
+
 /** The other's node that is one of the run's own, by the id it has there. None for one that only the run itself has. */
-export const otherOf = ({ twins }: Pairs, id: string): Place | undefined => twins.get(id)
+export const otherOf = ({ other, own, twins }: Pairs, id: string): Place | undefined =>
+  placeAt(other, twins[own.byId.get(id)?.index ?? -1])
 
 /** The run's own node that is one of the other's. */
-export const ownOf = ({ back }: Pairs, id: string): Place | undefined => back.get(id)
+export const ownOf = ({ back, other, own }: Pairs, id: string): Place | undefined =>
+  placeAt(own, back[other.byId.get(id)?.index ?? -1])
 
 /** The same as `otherOf`, with all that is known of the node. */
-export const twinOf = ({ twins }: Pairs, other: Facts, id: string): Node | undefined =>
-  other.byId.get(twins.get(id)?.id ?? "")
+export const twinOf = (pairs: Pairs, other: Facts, id: string): Node | undefined =>
+  other.byId.get(otherOf(pairs, id)?.id ?? "")
+
+const without = ({ places }: Shape, found: ReadonlyArray<number | undefined>): ReadonlySet<string> =>
+  new Set(Array.flatMap(places, ({ id, index }) => (found[index] === undefined ? [id] : [])))
+
+/** The ids of the nodes that only the run itself has. */
+export const mineIn = ({ own, twins }: Pairs): ReadonlySet<string> => without(own, twins)
+
+/** The ids of those that only the other has. */
+export const theirsIn = ({ back, other }: Pairs): ReadonlySet<string> => without(other, back)

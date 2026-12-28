@@ -13,7 +13,7 @@ import type { RecordedNode, RunId, RunRecord } from "../RunRecord.ts"
 import { isLoraRow } from "./hiding.ts"
 import { isApplied, isLora, type Kind, kindOf, rowless, timeText } from "./inputs.ts"
 import { type End, isLate, isSameEnd, readPrompts, sawEnd, type Sent } from "./sent.ts"
-import { type Link, numbering, type Shape, shapeOf, type Wired } from "./shapes.ts"
+import { type Link, type Shape, shaping, type Wired } from "./shapes.ts"
 import { type Timing, timingOf } from "./timing.ts"
 import { type Json, textOf, valueText } from "./values.ts"
 
@@ -213,7 +213,7 @@ export const readAll = (records: ReadonlyArray<RunRecord>, isBlackRun: (run: Run
   const known = new Map<string, Node>()
   const shapes = new Map<string, Shape>()
   const texts = new Map<string, string>()
-  const numberOf = numbering()
+  const shapeOf = shaping()
 
   // Two texts that are the same are one then, and need no more than a look to compare.
   const shared = (parts: ReadonlyArray<string>): string => {
@@ -267,7 +267,7 @@ export const readAll = (records: ReadonlyArray<RunRecord>, isBlackRun: (run: Run
       Array.map(nodes, ({ place }) => place),
       "\n\n"
     )
-    const shape = shapes.get(places) ?? shapeOf(nodes, numberOf)
+    const shape = shapes.get(places) ?? shapeOf(nodes)
     shapes.set(places, shape)
     const files = new Set(Array.flatMap(nodes, ({ models }) => models))
     return {
