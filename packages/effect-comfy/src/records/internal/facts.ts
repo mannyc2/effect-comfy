@@ -9,7 +9,7 @@ import { Array, Option, Order, Predicate, Record } from "effect"
 import { isLink } from "../../internal/apiGraph.ts"
 import { isModelFile } from "../../internal/modelFiles.ts"
 import type { Patch } from "../RunHistory.ts"
-import type { RecordedNode, RunId, RunRecord } from "../RunRecord.ts"
+import { isHidden, type RecordedNode, type RunId, type RunRecord } from "../RunRecord.ts"
 import { isLoraRow } from "./hiding.ts"
 import { isApplied, isLora, type Kind, kindOf, rowless, timeText } from "./inputs.ts"
 import { type End, isLate, isSameEnd, readPrompts, sawEnd, type Sent } from "./sent.ts"
@@ -27,6 +27,8 @@ export interface Node extends Wired {
   readonly kinds: ReadonlyMap<string, Kind>
   /** The model files it names, without those of LoRAs. */
   readonly models: ReadonlyArray<string>
+  /** The files and the hidden texts it was given, as one text. They tell it from others of its class. */
+  readonly holds: string
   /** Its place, and what of it can make it take longer, each as one text. */
   readonly place: string
   readonly work: string
@@ -247,6 +249,12 @@ export const readAll = (records: ReadonlyArray<RunRecord>, isBlackRun: (run: Run
       kinds,
       models: Array.flatMap(entries, ([input, value]) =>
         Predicate.isString(value) && isModelFile(value) && !isLora(input, value) ? [value] : []
+      ),
+      holds: Array.join(
+        Array.flatMap(entries, ([, value]) =>
+          Predicate.isString(value) && (isModelFile(value) || isHidden(value)) ? [value] : []
+        ),
+        "\n"
       ),
       place: Array.join(
         [name, ...Array.map(Array.fromIterable(links), ([input, link]) => `${input} ${valueText(link)}`)],
