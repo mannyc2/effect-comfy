@@ -27,7 +27,10 @@ run. Two runs are of one workflow when at least two thirds of the nodes of eithe
 - The value of a `PrimitiveInt` and its like counts as that of the input it feeds.
 - Another seed is no difference. What the files are called is one only for a node that failed or was refused.
 - A LoRA list, such as rgthree's, has a row for each LoRA. A row that is switched off counts as absent, and so does a
-  text input that says `None`. A row that only one run has on is told as a LoRA that the other did without.
+  text input that says `None`. A row that only one run has on is told as a LoRA that the other did without. Such a list
+  numbers its rows anew when its workflow is loaded again. So rows go together by their files, whatever they are called,
+  and a fix names them as the run itself does. Comfyroll's list switches a row by an input of its own (`switch_2`). What
+  else belongs to a row that the other run had off isn't told.
 
 ## What can be the reason (`troubles.ts`, `memory.ts`, `precision.ts`)
 
@@ -54,7 +57,8 @@ answers and no wrong one.
 A black picture comes out black again with the same seed. So `Again` is only a fix for it when another run made the same
 with that seed, and it was not black. If a single run worked, and with another seed, it can just as well have been the
 seed, so the reason is only `Unclear`. Only runs that made the same outputs say something about it, and only what leads to
-those can be the reason.
+those can be the reason. An output from the cache counts too, since the black one can be from an earlier run. A run that
+failed may have saved a black picture before that, and is never told to have made it (`done`).
 
 ## Why a run took long (`slowness.ts`, `timing.ts`, `costs.ts`)
 
@@ -85,6 +89,8 @@ A fix is not offered when a run was to give all that it would, from the same see
   `NotQueued` under an id that the program had chosen. A run that got no answer was `Lost`, unless its record says that
   ComfyUI gave none either when it was asked what it is (`answered: false`).
 - It worked, but its record leaves open whether it gave all of that, or nobody can say what it was for.
+- It failed or was interrupted, and nobody saw what it had made by then, because it had lost contact or came late. That
+  can be all that doesn't need the node in which it ended (`unseen`).
 
 The trouble has the newest such run as `open`. A run that only looked for a prompt and found none sent nothing, so it
 doesn't count. What has to be the same is all that leads to the results, but not the ids of the nodes, nor what the

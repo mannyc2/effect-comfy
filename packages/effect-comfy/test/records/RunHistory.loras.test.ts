@@ -1,7 +1,7 @@
 /** What `RunHistory` makes of the rows of a LoRA list, and of a loader in which `None` is chosen. */
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, Layer, Option } from "effect"
-import { RunHistory, type RunRecord } from "../../src/records/index.ts"
+import { Array, Effect, Layer, Option, Record } from "effect"
+import { RunHistory, type RunRecord, RunWords } from "../../src/records/index.ts"
 import {
   changed,
   id,
@@ -110,16 +110,100 @@ layer(Layer.empty)("a row of a LoRA list", (it) => {
 })
 
 /** Where the time of a run went whose sampler took longer than usual. */
-const slowness = (own: Workflow, other: (seed: number) => Workflow) => {
+const slowness = (own: Workflow, other: (seed: number) => Workflow, ...more: ReadonlyArray<RunRecord.RunRecord>) => {
   const usual: ReadonlyArray<RunRecord.RunRecord> = Array.map([10, 11, 12], (second) =>
     run(second, other(second), timed({ "3": sampled(20, 120), "8": 300 }))
   )
   const slow = run(20, own, timed({ "3": sampled(20, 300), "8": 300 }))
   return Array.map(
-    Option.getOrThrow(RunHistory.slow(RunHistory.make([...usual, slow]), slow.id)).reasons,
+    Option.getOrThrow(RunHistory.slow(RunHistory.make([...usual, ...more, slow]), slow.id)).reasons,
     ({ _tag: tag }) => tag
   )
 }
+
+/** With Comfyroll's list, which switches each row by an input of its own. */
+const stacked =
+  (...rows: ReadonlyArray<readonly [isOn: "Off" | "On", lora: string]>) =>
+  (seed: number) =>
+    with30(
+      "CR LoRA Stack",
+      Record.fromEntries(
+        Array.flatMap(rows, ([isOn, lora], at) => [
+          [`switch_${at + 1}`, isOn] as const,
+          [`lora_name_${at + 1}`, `${lora}.safetensors`] as const,
+          [`model_weight_${at + 1}`, 1] as const
+        ])
+      ),
+      seed
+    )
+
+/** The two LoRAs in other rows. */
+const moved = (seed: number) => listed({ lora_2: ink, lora_3: glow }, seed)
+
+layer(Layer.empty)("a LoRA list that was loaded again", (it) => {
+  const own = listed({ lora_1: ink, lora_2: glow })
+
+  it.effect("is the same one with its rows numbered anew", () =>
+    Effect.sync(() => {
+      assert.deepStrictEqual(
+        told(own, (seed) => moved(seed), outOfMemory("3")),
+        ["NotSettings", {}, id(11)]
+      )
+      assert.deepStrictEqual(offersOf(troubleOf(notLetIn(own), [run(30, moved(2), begun)])), [])
+      // It had as much to do as those, so larger pictures don't tell what is usual.
+      const large = changed("5", { width: 2048, height: 2048 })
+      const larger = Array.map([13, 14, 15, 16], (second) =>
+        run(second, { ...moved(second), ...large }, timed({ "3": sampled(20, 300), "8": 300 }))
+      )
+      assert.deepStrictEqual(
+        slowness(own, (seed) => moved(seed), ...larger),
+        ["Busy"]
+      )
+    })
+  )
+
+  it.effect("differs in the LoRA that was changed, whatever its row is called", () =>
+    Effect.sync(() => {
+      const weak = row("glow", 0.5)
+      const mist = row("mist")
+      const cases: ReadonlyArray<readonly [own: Inputs, other: Inputs, patch: Inputs]> = [
+        [{ lora_1: ink, lora_2: glow }, { lora_1: glow }, { lora_1: { ...ink, on: false } }],
+        [{ lora_1: ink, lora_2: glow }, { lora_2: ink, lora_3: mist }, { lora_2: mist }],
+        [{ lora_1: ink, lora_2: glow }, { lora_1: weak, lora_2: ink }, { lora_2: weak }],
+        [{ lora_1: ink }, { lora_1: ink, lora_2: glow }, { lora_2: glow }],
+        [{ lora_2: ink }, { lora_1: ink, lora_2: glow }, { lora_1: glow }]
+      ]
+      assert.deepStrictEqual(
+        Array.map(cases, ([mine, theirs]) => told(listed(mine), (seed) => listed(theirs, seed))),
+        Array.map(cases, ([, , patch]) => ["Setting", patched(patch), id(11)])
+      )
+      // The lack of a LoRA takes no memory.
+      assert.deepStrictEqual(
+        told(listed({ lora_3: ink }), (seed) => moved(seed), outOfMemory("3")),
+        ["NotSettings", {}, undefined]
+      )
+      // When two of them changed, the names tell which was which.
+      const two = troubleOf(run(20, own), [run(10, listed({ lora_2: mist }))], true)
+      assert.strictEqual(
+        RunWords.why(two),
+        "ComfyUI reported no error. The most similar run that worked was made with LoRA mist at 1 instead of glow at 1 and without the LoRA ink, which may be the reason."
+      )
+    })
+  )
+
+  it.effect("says nothing in a row that a switch of its own turns off", () =>
+    Effect.sync(() => {
+      const off = stacked(["On", "ink"], ["Off", "glow"])
+      const others = [stacked(["On", "ink"], ["Off", "mist"]), stacked(["On", "ink"], ["On", "mist"])] as const
+      assert.deepStrictEqual(told(off(2), others[0], outOfMemory("3")), ["NotSettings", {}, id(11)])
+      assert.deepStrictEqual(offersOf(troubleOf(notLetIn(off(2)), [run(30, others[0](2), begun)])), [])
+      // Switched on, it needs the LoRA as well. Switched off, it doesn't matter which one it has.
+      const [on, back] = [told(off(2), others[1]), told(others[1](2), off)]
+      assert.deepStrictEqual(on.slice(1), [patched({ switch_2: "On", lora_name_2: "mist.safetensors" }), id(11)])
+      assert.deepStrictEqual(back.slice(1), [patched({ switch_2: "Off" }), id(11)])
+    })
+  )
+})
 
 layer(Layer.empty)("a LoRA that only one run had", (it) => {
   it.effect("is known by the file, where the other had none chosen", () =>

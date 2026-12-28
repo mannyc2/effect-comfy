@@ -4,12 +4,14 @@
  * What has been made, or may still be on its way, must not be offered to be made again. So this takes no guess at
  * which node of one run is which of the other: it goes by all that leads to a result, with its seeds.
  */
-import { Array, Function, Order, Predicate, Record } from "effect"
+import { Array, Function, Order, Record } from "effect"
 import { isLink } from "../../internal/apiGraph.ts"
+import { Outcome } from "../RunRecord.ts"
 import { type Facts, isGood, missedEnd, type Node, type Runs, upstream } from "./facts.ts"
 import { withoutMarks } from "./hiding.ts"
+import { isSwitchedOff, rowless } from "./inputs.ts"
 import { isLate } from "./sent.ts"
-import { inTurn, numbering } from "./shapes.ts"
+import { inTurn, numbering, type Shape } from "./shapes.ts"
 import { type Json, valueText } from "./values.ts"
 
 // The nodes of which a run has the result: they ran, or came from the cache.
@@ -27,15 +29,35 @@ const isWhole = (facts: Facts, had: ReadonlySet<string>): boolean =>
     Array.every(Array.fromIterable(facts.byId.get(id)?.links.values() ?? []), ([source]) => had.has(source))
   )
 
-/** The nodes that ran to their end. A run that failed or was interrupted says in which one, which gave nothing then. */
-const finishedIn = ({ byId, run: { nodes, outcome } }: Facts): ReadonlyArray<string> => {
-  const ran = Record.keys(nodes)
-  if (!Predicate.isTagged(outcome, "Failed") && !Predicate.isTagged(outcome, "Interrupted")) {
-    return ran
+const isCut = Outcome.isAnyOf(["Failed", "Interrupted"])
+
+/** Whether a run failed or was interrupted. It can have made a part of what it was asked for by then. */
+export const wasCutShort = ({ run: { outcome } }: Facts): boolean => outcome !== undefined && isCut(outcome)
+
+// The node in which it was. None when that isn't in the workflow: a node can make others while it runs.
+const cutShortIn = ({ byId, run: { outcome } }: Facts): string | undefined => {
+  const node = outcome !== undefined && isCut(outcome) ? outcome.node : undefined
+  return node !== undefined && byId.has(node) ? node : undefined
+}
+
+/** The nodes that ran to their end. The one that a run was cut short in gave nothing. */
+const finishedIn = (facts: Facts): ReadonlyArray<string> => {
+  const ran = Record.keys(facts.run.nodes)
+  const last = cutShortIn(facts)
+  return !wasCutShort(facts) ? ran : last === undefined ? [] : Array.filter(ran, (id) => id !== last)
+}
+
+/** These nodes, and all that needs one of them. */
+const needing = ({ readers }: Shape, ids: ReadonlyArray<string>): ReadonlySet<string> => {
+  const found = new Set<string>()
+  const open = [...ids]
+  for (let id = open.pop(); id !== undefined; id = open.pop()) {
+    if (!found.has(id)) {
+      found.add(id)
+      open.push(...Array.map(readers.get(id) ?? [], (reader) => reader.id))
+    }
   }
-  const { node } = outcome
-  // A node can have made others while it ran, and those aren't in the workflow.
-  return node !== undefined && byId.has(node) ? Array.filter(ran, (id) => id !== node) : []
+  return found
 }
 
 /**
@@ -104,6 +126,8 @@ interface Results {
   /** What of that it surely had when it worked, and what ran. */
   readonly had: ReadonlySet<number>
   readonly ran: ReadonlySet<number>
+  /** What it may have made before it was cut short, when it had no contact by then, or came later. */
+  readonly unseen: ReadonlySet<number>
 }
 
 /** Says of two of these runs whether they were to give the same. What the files are called doesn't count. */
@@ -115,9 +139,10 @@ export const resultsIn = Function.memoize((runs: Runs) => {
     const { byId, holders, isSure, nodes, run, seeds, shape } = facts
     const givenTo = (id: string): ReadonlyArray<readonly [input: string, value: Json]> => {
       const node = byId.get(id)
-      const settings = Array.filter(
-        Array.fromIterable(node?.inputs ?? []),
-        ([input]) => node?.kinds.get(input) !== "name"
+      const settings = Array.flatMap(Array.fromIterable(node?.inputs ?? []), ([input, value]) =>
+        node === undefined || node.kinds.get(input) === "name" || isSwitchedOff(node.inputs, input)
+          ? []
+          : [[rowless(input, value), value] as const]
       )
       return [...settings, ...(seeds.get(id) ?? [])]
     }
@@ -157,17 +182,13 @@ export const resultsIn = Function.memoize((runs: Runs) => {
       )
 
     // ComfyUI leaves out all that needs a node with a mistake.
-    const leftOut = new Set<string>()
-    const mistaken = Array.flatMap(run.leftOut ?? [], ({ node = "" }) => [
-      node,
-      ...Array.map(holders.get(node)?.feeds ?? [], (fed) => fed.node)
-    ])
-    for (let id = mistaken.pop(); id !== undefined; id = mistaken.pop()) {
-      if (!leftOut.has(id)) {
-        leftOut.add(id)
-        mistaken.push(...Array.map(shape.readers.get(id) ?? [], (reader) => reader.id))
-      }
-    }
+    const leftOut = needing(
+      shape,
+      Array.flatMap(run.leftOut ?? [], ({ node = "" }) => [
+        node,
+        ...Array.map(holders.get(node)?.feeds ?? [], (fed) => fed.node)
+      ])
+    )
     const withoutLeftOut = (ids: Iterable<string>): ReadonlyArray<string> =>
       Array.filter(Array.fromIterable(ids), (id) => !leftOut.has(id))
 
@@ -193,24 +214,33 @@ export const resultsIn = Function.memoize((runs: Runs) => {
     const asked = isSure ? surely : all
     const had = hadBy(facts)
     const isTold = isUnclear || isWhole(facts, had)
+    const last = cutShortIn(facts)
+    const isUnseen = last !== undefined && (isLate(facts) || !Record.has(run.nodes, last))
+    const notMade = needing(shape, isUnseen ? [last] : [])
     return {
       wanted: wantedOf(withoutLeftOut(isForAll ? (likely.length > 0 ? likely : withRole("loose")) : targets)),
       outputs: isUnclear ? [] : wantedOf(saving.length > 0 ? saving : surelyOut),
       asked: givenBy(asked),
       given: givenBy(withoutLeftOut(asked)),
       had: givenBy(Array.filter(withoutLeftOut(surely), (id) => !isTold || had.has(id))),
-      ran: givenBy(finishedIn(facts))
+      ran: givenBy(finishedIn(facts)),
+      unseen: givenBy(isUnseen ? Array.filter(withoutLeftOut(asked), (id) => !notMade.has(id)) : [])
     }
   }
   const exactly = Function.memoize((facts: Facts) => read(facts, (text) => text))
   const roughly = Function.memoize((facts: Facts) => read(facts, (text) => withoutMarks(text)))
 
-  const mayBeOf = (wanted: Facts, other: Facts): boolean => {
+  const isAmong = (
+    wanted: Facts,
+    other: Facts,
+    partsOf: (results: Results) => readonly [all: ReadonlySet<number>, some: ReadonlySet<number>]
+  ): boolean => {
     const resultsOf = other.run.key === wanted.run.key ? exactly : roughly
     const own = resultsOf(wanted)
-    const { asked, given } = resultsOf(other)
-    return Array.every(own.outputs, (each) => asked.has(each)) && Array.some(own.wanted, (each) => given.has(each))
+    const [all, some] = partsOf(resultsOf(other))
+    return Array.every(own.outputs, (each) => all.has(each)) && Array.some(own.wanted, (each) => some.has(each))
   }
+  const mayBeOf = (wanted: Facts, other: Facts): boolean => isAmong(wanted, other, ({ asked, given }) => [asked, given])
 
   // Whether a prompt with this id may be for it, when nobody knows what it is for.
   const byPrompt = Function.memoize((_wanted: Facts) => new Map<string, boolean>())
@@ -231,6 +261,8 @@ export const resultsIn = Function.memoize((runs: Runs) => {
       const { promptId } = other.run
       return mayBeOf(wanted, other) || (!other.isSure && promptId !== undefined && mayBeUnder(wanted, promptId))
     },
+    /** Whether another run may have made it all before it failed or was interrupted, and nobody saw that. */
+    mayHaveMade: (wanted: Facts, other: Facts): boolean => isAmong(wanted, other, ({ unseen }) => [unseen, unseen]),
     /**
      * Whether another run made all that this one is to give. The cache tells less: one that was asked for a single
      * output has the others there too when an earlier run made them.
