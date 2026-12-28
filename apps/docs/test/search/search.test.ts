@@ -244,8 +244,10 @@ describe("a text that nothing has all of", () => {
   })
 
   it("finds nothing by a word of which it has only a part", () => {
-    const near = nearestOf("an x-ray of it, once more", [{ id: "guides", entries: [entry("x-ray")] }])
-    assert.isTrue(Option.isNone(near) || near.value.areas.length > 0)
+    assert.deepStrictEqual(
+      nearestOf("an x-ray of it", [{ id: "guides", entries: [entry("Scans", { about: "x-ray" })] }]),
+      Option.none()
+    )
   })
 
   it("finds a status by its number, and nothing by a small one", () => {

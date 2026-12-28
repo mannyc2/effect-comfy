@@ -52,6 +52,9 @@ const starts = (title: string): ReadonlyArray<number> =>
 
 /** The word begins the text, but for two letters beside each other that are the wrong way around. */
 const isSwapped = (text: string, word: string): boolean => {
+  if (word.length > text.length) {
+    return false
+  }
   const at = Array.findFirstIndex(Array.fromIterable(word), (letter, index) => letter !== text[index])
   return Option.exists(
     at,
