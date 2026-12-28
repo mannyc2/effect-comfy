@@ -48,6 +48,16 @@ describe("lanesOf", () => {
     const gone = [Cut.make({ at: 0, server: far }), Ended.make({ at: 80 })]
     assert.deepStrictEqual(lanesOf(gone, 100), [{ server: far, blocks: [], outages: [{ from: 0, to: 80 }] }])
   })
+
+  it("ends what a server was at when it ends itself, and not when only the way to it is cut", () => {
+    const cut = { at: 20, server: near }
+    const back = [Joined.make({ at: 50, server: near }), work(60, "4", near, "two"), work(70, undefined, near, "two")]
+    const [restarted] = lanesOf([work(10, "4"), Cut.make({ ...cut, restarts: true }), ...back], 100)
+    assert.deepStrictEqual(restarted?.outages, [{ from: 20, to: 50, restarts: true }])
+    assert.deepStrictEqual(restarted?.blocks, [block(10, 20, "4"), block(60, 70, "4", "two")])
+    const [reached] = lanesOf([work(10, "4"), Cut.make(cut), ...back], 100)
+    assert.deepStrictEqual(reached?.blocks, [block(10, 60, "4"), block(60, 70, "4", "two")])
+  })
 })
 
 const take = (at: number, prompt: string, kept: ReadonlyArray<string> = []) =>

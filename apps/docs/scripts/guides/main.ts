@@ -84,7 +84,11 @@ const commandOf = (file: string): string =>
   String.endsWith(file, ".test.ts") ? `npx vitest run ${file}` : `node ${file}`
 
 /** What a run of a program leaves behind, as someone finds it who ran it from a terminal. */
-const resultOf = ({ file, outputs }: Program): Exhibit => {
+const resultOf = ({ file, outputs, page }: Program): Exhibit => {
+  const last = Array.findLast(outputs, (each) => Output.guards.Shown(each))
+  if (page !== undefined && Option.isSome(last)) {
+    return Exhibit.cases.WebPage.make({ address: page.address, page: last.value.page })
+  }
   const saved = picturesIn(outputs)
   // One that saves nothing has still had ComfyUI make something.
   const made = Array.dedupe(
@@ -202,6 +206,7 @@ const make = Effect.fnUntraced(function* (id: string, text: Text) {
                 "\n"
               ),
             Terminal: () => "",
+            WebPage: () => "",
             Result: () => ""
           })
       })
@@ -216,6 +221,7 @@ const make = Effect.fnUntraced(function* (id: string, text: Text) {
           Exhibit.match(each, {
             Terminal: (): ReadonlyArray<readonly [string, ReadonlyArray<number>]> => [],
             Result: () => [],
+            WebPage: () => [],
             Samples: () => [],
             Program: ({ lit, program }) =>
               Array.map(

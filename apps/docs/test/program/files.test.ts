@@ -1,10 +1,10 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Effect, FileSystem, HashMap, Layer, type Path, Predicate, Stream } from "effect"
+import { Array, Effect, FileSystem, HashMap, Layer, type Path, Predicate, Ref, Stream } from "effect"
 
 import { Disk, layerFiles, type Written } from "../../src/program/files.ts"
 
-const bytesOf = (text: string) => new TextEncoder().encode(text)
-const big = Uint8Array.from({ length: 150_000 }, (_, index) => index % 251)
+const bytesOf = (text: string): Uint8Array => new TextEncoder().encode(text)
+const big: Uint8Array = Uint8Array.from({ length: 150_000 }, (_, index) => index % 251)
 
 /** Runs a program that finds two files, and gives it all that is written. */
 const withFiles = Effect.fnUntraced(function* <A, E>(
@@ -12,12 +12,19 @@ const withFiles = Effect.fnUntraced(function* <A, E>(
 ) {
   const told: Array<Written> = []
   const disk = Disk.of({
-    given: HashMap.make(["boat.json", bytesOf("{}")], ["in/big.png", big]),
+    files: yield* Ref.make(HashMap.make(["boat.json", bytesOf("{}")], ["in/big.png", big])),
     onWrite: (written) => Effect.sync(() => void told.push(written))
   })
-  const files = yield* Layer.build(Layer.provide(layerFiles, Layer.succeed(Disk, disk)))
-  return yield* Effect.provideContext(program(told), files)
-}, Effect.scoped)
+  return yield* onDisk(disk, program(told))
+})
+
+/** As one program after the other finds the disk: each has a file system of its own. */
+const onDisk = <A, E>(disk: Disk["Service"], program: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>) =>
+  Effect.scoped(
+    Effect.flatMap(Layer.build(Layer.provide(layerFiles, Layer.succeed(Disk, disk))), (files) =>
+      Effect.provideContext(program, files)
+    )
+  )
 
 describe("the files of a program in the page", () => {
   it.effect("are there from the start, by any way to write their path", () =>
@@ -62,6 +69,21 @@ describe("the files of a program in the page", () => {
         assert.isFalse(yield* fs.exists("out/a.txt"))
       })
     )
+  )
+
+  it.effect("are what the one before left, for a program that is started again", () =>
+    Effect.gen(function* () {
+      const disk = Disk.of({
+        files: yield* Ref.make(HashMap.make(["a.txt", bytesOf("one")])),
+        onWrite: () => Effect.void
+      })
+      const first = Effect.flatMap(FileSystem.FileSystem, (fs) =>
+        Effect.andThen(fs.remove("a.txt"), fs.writeFileString("b.txt", "two"))
+      )
+      yield* onDisk(disk, first)
+      const second = Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readDirectory("."))
+      assert.deepStrictEqual(yield* onDisk(disk, second), ["b.txt"])
+    })
   )
 
   it.effect("come in pieces when they are streamed, and are written in one", () =>

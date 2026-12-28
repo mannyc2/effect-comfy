@@ -7,7 +7,8 @@ import { CannotOpen, commands, Engine } from "../engine/Engine.ts"
 import { CannotRead, Handed } from "./files.ts"
 import { NotHere, Opener } from "./Opener.ts"
 
-const Shelved = Query.Tag("docs/open/Shelf")
+/** For what is asked of the workflows that are opened here: another answer once there is one more, or one less. */
+export const Shelved = Query.Tag("docs/open/Shelf")
 
 /** Opens a file, and puts it on the shelf. Of several, the last one counts. */
 export class TakeFile extends Command.Service<TakeFile>()("docs/open/TakeFile", {

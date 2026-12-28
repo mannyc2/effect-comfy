@@ -61,6 +61,8 @@ export const DocsRoute = Route.union({
     params: { name: Schema.String },
     search: { chain: Schema.optional(Schema.String), at: Schema.optional(Schema.Finite) }
   }),
+  /** A workflow as a picture to share: one of the site, or one that someone opened. */
+  Picture: Route.make("/tools/picture", { search: { of: Schema.optional(Schema.String) } }),
   /** The parts of the site at work. */
   Design: Route.make("/design"),
   /** Whose the things are that others made. */
@@ -77,6 +79,7 @@ export const ReferenceRoute = DocsRoute.subset(["Reference"])
 
 export const ToolNodesRoute = DocsRoute.subset(["ToolNodes"])
 export const ToolNodeRoute = DocsRoute.subset(["ToolNode"])
+export const PictureRoute = DocsRoute.subset(["Picture"])
 
 /** The route of the page that puts layers together: so is what they are for. */
 export const LayersRoute = DocsRoute.subset(["Layers"])

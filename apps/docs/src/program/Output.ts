@@ -32,8 +32,21 @@ export type Reply = typeof Reply.Type
 
 const isLost = Schema.optional(Schema.Literal(true))
 
+/** An element of a web page, as someone sees it who looks at the page. */
+export const Seen = Schema.TaggedUnion({
+  Field: { value: Schema.String },
+  Button: { text: Schema.String, isOff: Schema.optional(Schema.Literal(true)) },
+  /** From 0 to 1, or nothing before it says how far it is. */
+  Bar: { value: Schema.optional(Schema.Finite) },
+  Words: { text: Schema.String },
+  Picture: { href: Schema.optional(Schema.String), isBroken: Schema.optional(Schema.Literal(true)) }
+})
+export type Seen = typeof Seen.Type
+
 export const Output = Schema.TaggedUnion({
   Began: at,
+  /** Its web page looks like this from now on. */
+  Shown: { ...at, page: Schema.Array(Seen) },
   Printed: {
     ...at,
     line,
@@ -78,9 +91,12 @@ export const Output = Schema.TaggedUnion({
   Unanswered: { ...at, call: Schema.Int },
   /** It tried to connect, and there was nobody. */
   Knocked: at,
-  /** Its machine can't be reached from now on. */
-  Cut: { ...at, server: Schema.String },
+  /** Its machine can't be reached from now on. If it restarts, all that waited in it is gone, and so is its history. */
+  Cut: { ...at, server: Schema.String, restarts: Schema.optional(Schema.Literal(true)) },
   Joined: { ...at, server: Schema.String },
+  /** Someone stopped the program, or something killed it, and later it is started again. */
+  Stopped: { ...at, by: Schema.Literals(["ctrl-c", "kill"]) },
+  Started: at,
   Ended: {
     ...at,
     /** Left out when it got to its end. */
@@ -124,6 +140,10 @@ export const Program = Schema.Struct({
   settings: Schema.Array(Setting),
   /** The file of the program that calls it, whose output is what no line of this one printed. */
   caller: Schema.optional(Schema.String),
+  /** There if its caller also starts it, so that nobody else has to. */
+  isStarted: Schema.optional(Schema.Literal(true)),
+  /** There if it is the script of a web page, or a page calls it: where that is, and what someone types into it. */
+  page: Schema.optional(Schema.Struct({ address: Schema.String, words: Schema.String })),
   files: Schema.optional(Schema.Array(Beside)),
   /** The one of them that is open at first, in place of the program itself. */
   open: Schema.optional(Schema.String),

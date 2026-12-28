@@ -3,13 +3,15 @@
 import { readFileSync } from "node:fs"
 import { Array, Effect, FileSystem, Layer, Option, Schema, Stream } from "effect"
 import { ApiWorkflow } from "effect-comfy/workflow"
-import { forPage, setupOf } from "../../src/program/forPage.ts"
+import { fileOf, forPage, setupOf } from "../../src/program/forPage.ts"
 import { Beside, Output } from "../../src/program/Output.ts"
 import { Module, partOf, play, Site } from "../../src/program/play.ts"
 
 const modules = {
   platform: `${process.cwd()}/src/program/platform.ts`,
-  tests: `${process.cwd()}/src/program/tests.ts`
+  tests: `${process.cwd()}/src/program/tests.ts`,
+  browser: `${process.cwd()}/src/program/browser.ts`,
+  server: `${process.cwd()}/src/program/server.ts`
 }
 
 Bun.plugin({
@@ -41,11 +43,11 @@ export const record = Effect.fnUntraced(function* (folder: string, id: string) {
     const module = yield* Effect.promise(() => import(file))
     const program = yield* Schema.decodeUnknownEffect(Module)(module)
     const setup = setupOf(yield* fs.readFileString(file))
-    return { setup, part: partOf(program, setup.env) }
+    return { setup, part: { ...partOf(program, setup.env), file: fileOf(name, setup) } }
   })
   const { part, setup } = yield* load(id)
   const beside = yield* Effect.forEach(setup.beside, (other) => load(other))
-  const caller = yield* Effect.transposeOption(Option.map(setup.caller, (other) => load(other)))
+  const caller = yield* Effect.transposeOption(Option.map(setup.caller, (other) => load(other.id)))
   let taken = Option.none<ApiWorkflow.ApiWorkflow>()
   let problem = Option.none<string>()
   const outputs = yield* Stream.runCollect(
@@ -55,6 +57,10 @@ export const record = Effect.fnUntraced(function* (folder: string, id: string) {
       caller: Option.getOrUndefined(Option.map(caller, (each) => each.part)),
       files: setup.files,
       away: setup.away,
+      visit: Option.getOrUndefined(
+        Option.orElse(setup.visit, () => Option.flatMap(caller, (each) => each.setup.visit))
+      ),
+      stop: Option.getOrUndefined(setup.stop),
       hasTalk: Option.isSome(setup.talk),
       onTaken: (workflow) => {
         taken = Option.some(workflow)

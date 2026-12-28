@@ -1,6 +1,6 @@
 /** What `RunHistory` offers when another run did the same already, or may still be doing it. */
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, Layer, Record } from "effect"
+import { Array, Effect, Layer, Predicate, Record } from "effect"
 import { isLink } from "../../src/internal/apiGraph.ts"
 import type { RunRecord } from "../../src/records/index.ts"
 import {
@@ -19,7 +19,7 @@ import {
   type Workflow,
   workflow
 } from "./pictures.ts"
-import { fixesOf, troubleOf } from "./telling.ts"
+import { fixesOf, fixTold, troubleOf } from "./telling.ts"
 import {
   begun,
   broken,
@@ -44,6 +44,12 @@ const toUsualSize = "5 width 1536 to 1152, height 1024 to 768"
 const loose: Workflow = {
   "10": node("UpscaleModelLoader", { model_name: "4x.pth" }),
   "11": node("ImageUpscaleWithModel", { upscale_model: ["10", 0], image: ["8", 0] })
+}
+
+/** The run that something is held back for, and what is offered. One that worked came out black. */
+const heldFor = (of: RunRecord.RunRecord, ...tries: ReadonlyArray<RunRecord.RunRecord>) => {
+  const { fixes, open } = troubleOf(of, [run(10, {}), ...tries], Predicate.isTagged(of.outcome, "Succeeded"))
+  return [open, ...Array.map(fixes, (each) => fixTold(each))]
 }
 
 layer(Layer.empty)("a change that would help", (it) => {
@@ -148,6 +154,30 @@ layer(Layer.empty)("a change that would help", (it) => {
         ),
         [[["3 cfg 30 to 6", undefined]], [], [["3 cfg 30 to 6", id(30)]]]
       )
+    })
+  )
+
+  it.effect("is held back for a run that has its name then", () =>
+    Effect.sync(() => {
+      const usual = { seed: 2 }
+      const tooHigh = { code: "value_bigger_than_max", node: "3", classType: "KSampler", input: "cfg" }
+      for (const [of, fix] of [
+        [own, toUsualSize],
+        [run(20, { seed: 2, cfg: 400 }, refused(tooHigh)), "3 cfg 400 to 6"],
+        [run(20, { seed: 2, cfg: 30 }), "3 cfg 30 to 6"],
+        [run(20, usual, failed("3")), "again"]
+      ] as const) {
+        assert.deepStrictEqual(heldFor(of), [undefined, fix])
+        assert.deepStrictEqual(heldFor(of, run(30, usual, lost), run(40, usual, begun)), [id(40)])
+        // Once a run made it, no other matters.
+        assert.deepStrictEqual(heldFor(of, run(30, usual), run(40, usual, begun)), [undefined, fix])
+      }
+      // Something else can still be offered.
+      const upscaled = run(20, usual, outOfMemory("11", "ImageUpscaleWithModel"))
+      const [again, without] = ["again", "without ImageUpscaleWithModel (UpscaleModelLoader)"]
+      assert.deepStrictEqual(heldFor(upscaled), [undefined, again, without])
+      assert.deepStrictEqual(heldFor(upscaled, run(30, usual, begun)), [id(30), without])
+      assert.deepStrictEqual(heldFor(upscaled, run(30, { ...usual, upscale: false }, begun)), [id(30), again])
     })
   )
 

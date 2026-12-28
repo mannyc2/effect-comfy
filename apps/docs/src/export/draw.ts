@@ -115,6 +115,9 @@ const viewOf = Effect.fnUntraced(function* (plan: Plan) {
   return { hasNotes, view: isWhole ? pictured : WorkflowView.withoutNotes(pictured) }
 })
 
+/** A name as `comfy draw --only` compares it. */
+const compared = (name: string): string => String.toLowerCase(String.trim(name))
+
 /** A worker that cannot draw, and says why. Without an answer the page would wait for one. */
 export const layerWithout = (reason: string) => {
   const why = new CannotDraw({ reason })
@@ -158,10 +161,18 @@ export const layer = Drawing.toLayer(
         const workflow = yield* refused(EditorWorkflow.decode(editor))
         const { groups, links, nodes } = yield* refused(WorkflowView.make(workflow, specs))
         const feeding = new Set(Array.map(links, ({ from }) => from.nodeId))
+        const names = Array.map(
+          [...Array.flatMap(nodes, ({ id, title }) => [id, title]), ...Array.map(groups, ({ title }) => title)],
+          (name) => compared(name)
+        )
         return {
           groups: Array.map(
             Array.filter(groups, ({ title }) => String.trim(title) !== ""),
-            ({ index, title }) => ({ index, title })
+            ({ index, title }) => ({
+              index,
+              title,
+              hasOwnTitle: Array.filter(names, (name) => name === compared(title)).length === 1
+            })
           ),
           subgraphs: Array.map(
             Array.filter(nodes, ({ kind }) => kind === "Subgraph"),
@@ -182,7 +193,11 @@ export const layer = Drawing.toLayer(
       Draw: Effect.fnUntraced(function* (subject) {
         const { hasNotes, options, unread, view } = yield* placed(subject)
         const scene = yield* refused(WorkflowImage.scene(view, options))
-        return { scene, guessed: view.guessed, hasNotes, unread }
+        const absent = Array.filter(
+          Array.map(subject.shown, ({ node }) => node),
+          (node) => Option.isNone(WorkflowView.nodeFor(view, node))
+        )
+        return { scene, guessed: view.guessed, hasNotes, unread, absent }
       }),
       Write: Effect.fnUntraced(function* ({ holdsWorkflow, ...subject }) {
         const { options, view } = yield* placed(subject)

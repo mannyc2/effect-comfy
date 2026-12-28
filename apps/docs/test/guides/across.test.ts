@@ -10,7 +10,7 @@ import { readGuide } from "../../scripts/guides/words.ts"
 import type { Guide } from "../../src/guides/Guide.ts"
 import { GuideView } from "../../src/guides/GuideView.ts"
 import { ids } from "../../src/guides/ids.ts"
-import { RunProgram } from "../../src/program/Programs.ts"
+import { PressInPage, RunProgram } from "../../src/program/Programs.ts"
 import { placeOf } from "../../src/ui/Prose.ts"
 
 /** What a step has beside it here, to be known again. */
@@ -45,13 +45,18 @@ const guideOf = Effect.fnUntraced(function* (id: string) {
 
 const beside = Locator.className("guide-beside")
 const button = (name: string) => HtmlLocator.role("button", { name })
+/** No program runs here. */
+const programs = Layer.merge(
+  RunProgram.toLayer(() => Stream.empty),
+  PressInPage.toLayer(() => Effect.void)
+)
 
 layer(Layer.merge(TestHost.layer(), NodeFileSystem.layer), { buildPerTest: true })("a guide by keyboard", (it) => {
   it.effect.each(Array.map(ids, (id) => [id] as const))("%s: each step leads to its own code, and back", ([id]) =>
     Effect.gen(function* () {
       const guide = yield* guideOf(id)
       assert.isAbove(guide.steps.length, 1)
-      const play = yield* HtmlPlay.make(GuideView.pipe(Component.provide(RunProgram.toLayer(() => Stream.empty))), {
+      const play = yield* HtmlPlay.make(GuideView.pipe(Component.provide(programs)), {
         guide,
         guides: []
       })

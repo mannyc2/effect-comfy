@@ -1,9 +1,9 @@
 ---
 title: Follow a run
 summary: What your program hears while ComfyUI works, from the queue to the last file, and how to show it.
-search: streams, events, progress, websocket, webhook, callback, polling, web page, browser
+search: streams, events, progress, websocket, webhook, callback, polling
 section: Runs you can rely on
-next: when-a-run-fails, stop-and-retry
+next: when-a-run-fails, stop-and-retry, show-a-run-in-a-web-page
 ---
 
 ::Result{file="previews"}
@@ -38,7 +38,7 @@ For a progress bar you want to know how things stand, not what just happened. `P
 
 It needs the `workflow` to know how many nodes there are, and what they are called.
 
-A state is plain data with a schema, `PromptState.PromptState`, so a server can send each one on to a browser as JSON.
+A state is plain data with a schema, `PromptState.PromptState`, so a server can send each one on to a browser as JSON. [Show a run in a web page](/guides/show-a-run-in-a-web-page) does that.
 
 ## See the picture develop
 

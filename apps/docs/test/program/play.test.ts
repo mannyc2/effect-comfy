@@ -4,14 +4,17 @@ import { ComfyClient, ComfySchema } from "effect-comfy"
 import { Samples } from "effect-comfy/testing"
 import { ApiWorkflow, NodeSpec } from "effect-comfy/workflow"
 import { FetchHttpClient, HttpClient, HttpRouter, HttpServerResponse } from "effect/http"
+import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { TestClock } from "effect/testing"
 
 import { DidNotLoad } from "../../src/app/chunk.ts"
+import { page } from "../../src/program/browser.ts"
 import { Contents, contentsAt } from "../../src/program/comfy.ts"
 import { lineMark } from "../../src/program/forPage.ts"
-import { Output } from "../../src/program/Output.ts"
+import { Ask, Output, Seen } from "../../src/program/Output.ts"
 import { createServer, NodeHttpServer, NodeServices, NodeSocket } from "../../src/program/platform.ts"
 import { Module, type Part, partOf, play, Site, type Start } from "../../src/program/play.ts"
+import { managed, serve } from "../../src/program/server.ts"
 
 const bytesOf = (text: string) => new TextEncoder().encode(text)
 
@@ -59,6 +62,7 @@ const wordsOf = (outputs: ReadonlyArray<Output>): ReadonlyArray<string> =>
     Array.map(outputs, (output) =>
       Output.match(output, {
         Began: () => Option.some("began"),
+        Shown: () => Option.none(),
         Printed: ({ isCaller, isError, line, text }) =>
           Option.some(
             `${isCaller === true ? "caller" : (line ?? "nowhere")}${isError === true ? " (error)" : ""}: ${text}`
@@ -74,6 +78,8 @@ const wordsOf = (outputs: ReadonlyArray<Output>): ReadonlyArray<string> =>
         Knocked: () => Option.none(),
         Cut: (cut) => Option.some(`cut ${cut.server} at ${cut.at}`),
         Joined: (joined) => Option.some(`joined ${joined.server} at ${joined.at}`),
+        Stopped: (stopped) => Option.some(`${stopped.by} at ${stopped.at}`),
+        Started: (started) => Option.some(`started at ${started.at}`),
         Ended: () => Option.some("ended")
       })
     )
@@ -97,6 +103,21 @@ const printed = (outputs: ReadonlyArray<Output>): ReadonlyArray<string> =>
     ({ text }) => text
   )
 
+const countOf = (outputs: ReadonlyArray<Output>, is: (output: Output) => boolean): number =>
+  Array.filter(outputs, (each) => is(each)).length
+
+/** Runs under an id that it keeps in a file, as a program does that can be started again. */
+const kept = Effect.gen(function* () {
+  const comfy = yield* ComfyClient.ComfyClient
+  const fs = yield* FileSystem.FileSystem
+  const isAgain = yield* fs.exists("id.txt")
+  yield* isAgain ? Effect.void : fs.writeFileString("id.txt", yield* ComfySchema.randomPromptId)
+  const promptId = yield* Schema.decodeEffect(ComfySchema.NewPromptId)(yield* fs.readFileString("id.txt"))
+  yield* Console.log(at(1), isAgain ? "again" : "first")
+  const outputs = yield* ComfySchema.outputsOf(comfy("Run", { workflow: Samples.txt2img, promptId }))
+  yield* Console.log(at(2), ComfySchema.imagesOf(outputs).length)
+}).pipe(Effect.onInterrupt(() => Console.log(at(3), "cleaned up")))
+
 /** A server that says hello with the token of its environment. */
 const server = Effect.gen(function* () {
   const token = yield* Config.String("TOKEN")
@@ -114,6 +135,99 @@ const caller = program(
     yield* Console.log(at(9), yield* response.text, Option.isSome(token))
   })
 )
+
+/** One that answers what it hears on its standard input, until that ends. */
+const echo = Effect.gen(function* () {
+  const stdio = yield* Stdio.Stdio
+  yield* stdio.stdin.pipe(
+    Stream.decodeText(),
+    Stream.map((text) => `you said ${text}`),
+    Stream.run(stdio.stdout())
+  )
+})
+const asks = program(
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+      const { exitCode, stdin, stdout } = yield* spawner.spawn(
+        ChildProcess.make("node", ["echo.ts"], { forceKillAfter: "1 second" })
+      )
+      yield* Stream.run(Stream.make(bytesOf("hello")), stdin)
+      const heard = yield* Stream.mkString(Stream.decodeText(stdout))
+      yield* Console.log(at(5), heard, yield* exitCode)
+      yield* fs.writeFileString("@line 6 heard.txt", heard)
+    })
+  )
+)
+
+const runtime = managed(Comfy)
+/** A site with a route that has ComfyUI make a picture, and one that sends it. */
+const route = serve("/api/picture", {
+  POST: (request) =>
+    // oxlint-disable-next-line effect/noEffectRunInTests -- a web framework calls it, and wants a promise
+    runtime.runPromise(
+      Effect.map(run(Samples.txt2img), ([image]) => new Response(image?.filename)),
+      { signal: request.signal }
+    ),
+  GET: (request) =>
+    // oxlint-disable-next-line effect/noEffectRunInTests -- as above
+    runtime.runPromise(
+      Effect.gen(function* () {
+        const comfy = yield* ComfyClient.ComfyClient
+        const filename = new URL(request.url).searchParams.get("name") ?? ""
+        const bytes = yield* comfy("GetImage", { filename, subfolder: "", type: "output" })
+        return HttpServerResponse.toWeb(HttpServerResponse.uint8Array(bytes))
+      })
+    )
+})
+
+/** The script of a page of that site, as `forPage` has it find what a browser gives it. */
+const script = () => {
+  const { document, fetch, main } = page()
+  const words = document.createElement("input")
+  const paint = document.createElement("button")
+  const stop = document.createElement("button")
+  const note = document.createElement("p")
+  const picture = document.createElement("img")
+  paint.textContent = "Paint"
+  stop.textContent = "Stop"
+  document.body.append(words, paint, stop, note, picture)
+  const asked = new AbortController()
+  stop.addEventListener("click", () => asked.abort())
+  // oxlint-disable-next-line effecttsgo/async-function -- as the script of a page is written
+  paint.addEventListener("click", async () => {
+    paint.disabled = true
+    // oxlint-disable-next-line effect/noTryCatch -- and this
+    try {
+      const response = await fetch("/api/picture", { method: "POST", body: `${words.value}`, signal: asked.signal })
+      picture.src = `/api/picture?name=${await response.text()}`
+      note.textContent = "made"
+    } catch {
+      note.textContent = "stopped"
+    }
+  })
+  return main
+}
+
+/** What a page looks like each time that it changed, in a few words. */
+const looksOf = (outputs: ReadonlyArray<Output>): ReadonlyArray<string> =>
+  Array.map(
+    Array.filter(outputs, (each) => Output.guards.Shown(each)),
+    ({ page: parts }) =>
+      Array.join(
+        Array.map(parts, (element) =>
+          Seen.match(element, {
+            Field: ({ value }) => `[${value}]`,
+            Button: ({ isOff, text }) => (isOff === true ? `(${text})` : text),
+            Bar: ({ value }) => `${value}`,
+            Words: ({ text }) => text,
+            Picture: ({ href, isBroken }) => (isBroken === true ? "broken" : (href ?? "-"))
+          })
+        ),
+        " "
+      )
+  )
 
 layer(layerSite)("play", (it) => {
   it.effect("tells what a program does as it does it", () =>
@@ -191,7 +305,7 @@ layer(layerSite)("play", (it) => {
     Effect.gen(function* () {
       const main = Effect.flatMap(run(Samples.txt2img), (images) => Console.log(at(2), images.length))
       const outputs = yield* recorded(part(program(main)), {
-        away: [{ host: near, from: 1500, to: Option.some(3200) }]
+        away: [{ host: near, from: 1500, to: Option.some(3200), restarts: false }]
       })
       const words = wordsOf(outputs)
       assert.include(words, `cut ${near} at 1500`)
@@ -204,12 +318,72 @@ layer(layerSite)("play", (it) => {
     })
   )
 
+  it.effect("has a server come back from a restart with nothing of what it had", () =>
+    Effect.gen(function* () {
+      const main = Effect.gen(function* () {
+        yield* Console.log(yield* tagOf(run(Samples.txt2img)))
+        yield* Console.log(yield* tagOf(run(Samples.txt2img)))
+      })
+      const outputs = yield* recorded(part(program(main)), {
+        away: [{ host: near, from: 1500, to: Option.some(2500), restarts: true }]
+      })
+      assert.deepStrictEqual(printed(outputs), ["PromptNotFound", "made"])
+      assert.isTrue(Array.some(outputs, (each) => Output.guards.Cut(each) && each.restarts === true))
+      const [, second] = Array.filter(outputs, (each) => Output.guards.Took(each))
+      assert.deepStrictEqual(second?.kept, [])
+      assert.strictEqual(
+        countOf(outputs, (each) => each.at > 1500 && each.at < 2500 && Output.guards.Worked(each)),
+        0
+      )
+    })
+  )
+
+  it.effect("starts a program again that was killed, with the files that it wrote, and ComfyUI goes on meanwhile", () =>
+    Effect.gen(function* () {
+      const outputs = yield* recorded(part(program(kept)), {
+        hasTalk: true,
+        stop: { by: "kill", at: 1000, again: 2000 }
+      })
+      const words = Array.filter(wordsOf(outputs), (each) => /^(?:\d|kill|started)/.test(each))
+      assert.deepStrictEqual(words, ["1: first", "kill at 1000", "started at 2000", "1: again", "2: 1"])
+      assert.strictEqual(
+        countOf(outputs, (each) => Output.guards.Took(each)),
+        1
+      )
+      // It was gone, so it asked nothing.
+      assert.strictEqual(
+        countOf(outputs, (each) => each.at > 1000 && each.at < 2000 && Output.guards.Asked(each)),
+        0
+      )
+    })
+  )
+
+  it.effect("lets a program clean up that someone stops with Ctrl+C", () =>
+    Effect.gen(function* () {
+      const outputs = yield* recorded(part(program(kept)), { stop: { by: "ctrl-c", at: 1000, again: 2000 } })
+      const words = Array.filter(wordsOf(outputs), (each) => /^(?:\d|ctrl|started)/.test(each))
+      assert.deepStrictEqual(words, [
+        "1: first",
+        "ctrl-c at 1000",
+        "3: cleaned up",
+        "started at 2000",
+        "1: again",
+        "2: 1"
+      ])
+      // The library stops the prompt with it, and the next try queues it again.
+      assert.strictEqual(
+        countOf(outputs, (each) => Output.guards.Queued(each)),
+        2
+      )
+    })
+  )
+
   it.effect("says what a program ends with when it fails", () =>
     Effect.gen(function* () {
       const main = Effect.flatMap(HttpClient.HttpClient, (client) => client.get(`http://${near}/queue`))
       const problems: Array<string> = []
       const outputs = yield* recorded(part(program(main)), {
-        away: [{ host: near, from: 0, to: Option.none() }],
+        away: [{ host: near, from: 0, to: Option.none(), restarts: false }],
         onFailed: (problem) => problems.push(problem)
       })
       const words = wordsOf(outputs)
@@ -297,6 +471,59 @@ layer(layerSite)("play", (it) => {
     Effect.gen(function* () {
       const outputs = yield* recorded(part(caller), { beside: [part(server, { TOKEN: "me" })] })
       assert.deepStrictEqual(wordsOf(outputs), ["began", "9: hello me false", "ended"])
+    })
+  )
+
+  it.effect("lets one program start another by its file, and talk to it over standard input and output", () =>
+    Effect.gen(function* () {
+      const echoing = { ...part(echo), file: "echo.ts" }
+      assert.deepStrictEqual(wordsOf(yield* recorded(part(asks), { beside: [echoing] })), [
+        "began",
+        "5: you said hello 0",
+        "6 saved heard.txt: you said hello",
+        "ended"
+      ])
+      // The lines of the one that calls are in a file that isn't shown.
+      assert.deepStrictEqual(wordsOf(yield* recorded(echoing, { caller: part(asks) })), [
+        "began",
+        "caller: you said hello 0",
+        "undefined saved heard.txt: you said hello",
+        "ended"
+      ])
+    })
+  )
+
+  it.effect("shows a web page to someone who uses it, and the site that it calls", () =>
+    Effect.gen(function* () {
+      const visit = { words: "a storm", pause: 100, presses: [{ button: "Paint", after: 0 }] }
+      const outputs = yield* recorded(part(script()), { beside: [part(route)], visit })
+      assert.deepStrictEqual(looksOf(outputs), [
+        "[] Paint Stop  -",
+        "[a storm] Paint Stop  -",
+        "[a storm] (Paint) Stop  -",
+        "[a storm] (Paint) Stop made -",
+        "[a storm] (Paint) Stop made /pictures/storm.webp"
+      ])
+    })
+  )
+
+  it.effect("has ComfyUI stop when someone gives up in the page", () =>
+    Effect.gen(function* () {
+      const visit = {
+        words: "a storm",
+        pause: 0,
+        presses: [
+          { button: "Paint", after: 0 },
+          { button: "Stop", after: 1500 },
+          // The page has no such button. This only keeps it open for as long as the run would take.
+          { button: "Nothing", after: 4000 }
+        ]
+      }
+      const outputs = yield* recorded(part(route), { caller: part(script()), visit, hasTalk: true })
+      assert.deepStrictEqual(Array.last(looksOf(outputs)), Option.some("[a storm] (Paint) Stop stopped -"))
+      assert.isTrue(Array.some(outputs, (each) => Output.guards.Took(each)))
+      assert.isTrue(Array.some(outputs, (each) => Output.guards.Asked(each) && Ask.guards.Stop(each.ask)))
+      assert.isFalse(Array.some(outputs, (each) => Output.guards.Worked(each) && each.node?.name === "SaveImage"))
     })
   )
 })

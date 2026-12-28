@@ -15,7 +15,12 @@ import {
 import { Module, partOf } from "../../src/program/play.ts"
 import { suite } from "../../src/program/tests.ts"
 
-const modules = { platform: "/page/platform.ts", tests: "/page/tests.ts" }
+const modules = {
+  platform: "/page/platform.ts",
+  tests: "/page/tests.ts",
+  browser: "/page/browser.ts",
+  server: "/page/server.ts"
+}
 
 const program = `// @env GREETING hello
 // @file boat.json /data/files/boat.json
@@ -73,9 +78,15 @@ describe("the notes at the top of a program", () => {
           "// @file boat.json /data/files/boat.json",
           "// @away 127.0.0.1:8188 0 1500",
           "// @away 127.0.0.1:8189 400",
+          "// @away gpu-0:8188 500 900 restarts",
+          "// @stop kill 3000 4000",
           "// @graph",
           "// @talk",
           "// @fails",
+          "// @route /api/picture",
+          "// @page a red sailboat",
+          "// @press Paint",
+          "// @press 1500 Try again",
           'import { Effect } from "effect"',
           "// @env LATE a comment further down is a comment"
         ],
@@ -85,18 +96,34 @@ describe("the notes at the top of a program", () => {
     assert.deepStrictEqual(setup, {
       name: Option.some("paint.ts"),
       beside: ["guides/share/host", "guides/share/other"],
-      caller: Option.some("guides/share/paint"),
+      caller: Option.some({ id: "guides/share/paint", starts: false }),
       open: Option.some("guides/share/workflow"),
       env: { COMFY_URL: "http://127.0.0.1:8189", GREETING: "hello you" },
       files: [["boat.json", "/data/files/boat.json"]],
       away: [
-        { host: "127.0.0.1:8188", from: 0, to: Option.some(1500) },
-        { host: "127.0.0.1:8189", from: 400, to: Option.none() }
+        { host: "127.0.0.1:8188", from: 0, to: Option.some(1500), restarts: false },
+        { host: "127.0.0.1:8189", from: 400, to: Option.none(), restarts: false },
+        { host: "gpu-0:8188", from: 500, to: Option.some(900), restarts: true }
       ],
+      stop: Option.some({ by: "kill" as const, at: 3000, again: 4000 }),
       hasGraph: true,
       talk: Option.some({ looks: false }),
-      fails: true
+      fails: true,
+      route: Option.some("/api/picture"),
+      visit: Option.some({
+        words: "a red sailboat",
+        pause: 350,
+        presses: [
+          { button: "Paint", after: 0 },
+          { button: "Try again", after: 1500 }
+        ]
+      })
     })
+  })
+
+  it("say whether the one that calls it also starts it", () => {
+    const { caller } = setupOf("// @caller guides/agent/look starts\n")
+    assert.deepStrictEqual(caller, Option.some({ id: "guides/agent/look", starts: true }))
   })
 
   it("aren't for the reader or the compiler", () => {
@@ -217,6 +244,54 @@ NodeRuntime.runMain(x)`,
     assert.strictEqual(
       forPage(file, modules),
       'import { NodeSocket } from "/page/platform.ts"\nexport const steps = { steps: 20 }\n'
+    )
+  })
+
+  it("gives a file that keeps a runtime one for each run", () => {
+    const file = `import {
+  ManagedRuntime
+} from "effect"
+export const runtime = ManagedRuntime.make(Comfy)
+`
+    assert.strictEqual(
+      forPage(file, modules),
+      `import {
+  ManagedRuntime
+} from "effect"; import { managed as $managed } from "/page/server.ts"
+export const runtime = $managed(Comfy)
+`
+    )
+  })
+
+  it("makes a server of a file with a function for each method", () => {
+    const file = `// @route /api/picture
+import { runtime } from "./comfy.ts"
+export const POST = () => runtime.runPromise(made)
+export const GET = () => runtime.runPromise(kept)
+`
+    assert.strictEqual(
+      forPage(file, modules),
+      `// @route /api/picture
+import { runtime } from "./comfy.ts"; import { serve as $serve } from "/page/server.ts"; export const make = ($set) => {
+const POST = () => runtime.runPromise(made)
+const GET = () => runtime.runPromise(kept)
+
+; return $serve("/api/picture", { POST, GET }) }
+`
+    )
+  })
+
+  it("gives the script of a page what a browser has, also when it imports nothing", () => {
+    const file = `// @page a red sailboat
+document.body.append(words)
+`
+    assert.strictEqual(
+      forPage(file, modules),
+      `; import { page as $page } from "/page/browser.ts"; export const make = ($set) => { const { document, fetch, URL, main: $main } = $page();// @page a red sailboat
+document.body.append(words)
+
+; return $main }
+`
     )
   })
 

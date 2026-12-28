@@ -235,6 +235,19 @@ export const ImageScaleBy = Graph.node("ImageScaleBy", {
   outputs: [["IMAGE", "IMAGE"]]
 })
 
+export const ImageScaleToTotalPixels = Graph.node("ImageScaleToTotalPixels", {
+  title: "Scale Image to Total Pixels",
+  inputs: {
+    image: Graph.link("IMAGE"),
+    upscale_method: Graph.combo(["nearest-exact", "bilinear", "area", "bicubic", "lanczos"], {
+      default: "nearest-exact"
+    }),
+    megapixels: Graph.float({ default: 1, min: 0.01, max: 16 }),
+    resolution_steps: Graph.int({ default: 1, min: 1, max: 256 })
+  },
+  outputs: [["IMAGE", "IMAGE"]]
+})
+
 export const ImageUpscaleWithModel = Graph.node("ImageUpscaleWithModel", {
   title: "Upscale Image (using Model)",
   inputs: {
@@ -450,6 +463,7 @@ export const generatedFrom = {
     EmptySD3LatentImage: "1366f322",
     Flux3LayoutPrompt: "ff5703a5",
     ImageScaleBy: "2532119c",
+    ImageScaleToTotalPixels: "163581b2",
     ImageUpscaleWithModel: "d4c1293d",
     KSampler: "fd68f5e1",
     LoadImage: "2f4940a4",

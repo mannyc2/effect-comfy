@@ -8,6 +8,7 @@ import {
   Context,
   Deferred,
   Effect,
+  Equal,
   Exit,
   Fiber,
   HashMap,
@@ -16,6 +17,7 @@ import {
   Predicate,
   Queue,
   Record,
+  Ref,
   Schema,
   Sink,
   Stdio,
@@ -27,13 +29,17 @@ import { ChildProcessSpawner } from "effect/process"
 import type { ApiWorkflow } from "effect-comfy/workflow"
 import type { DidNotLoad } from "../app/chunk.ts"
 import * as Net from "../lab/Network.ts"
+import { Visitor } from "./browser.ts"
 import * as Calls from "./calls.ts"
 import * as Comfy from "./comfy.ts"
+import * as Comfys from "./comfys.ts"
 import { Disk } from "./files.ts"
-import { type Away, lineMark, type Set } from "./forPage.ts"
+import { type Away, lineMark, type Set, type Stop, type Visit } from "./forPage.ts"
 import { inspect } from "./inspect.ts"
-import { Output } from "./Output.ts"
+import { Output, type Seen } from "./Output.ts"
+import * as Pipes from "./pipes.ts"
 import { plain } from "./plain.ts"
+import { layerRun } from "./server.ts"
 
 /** The files of the site by their addresses, from which a program and its ComfyUI have theirs. */
 export class Site extends Context.Service<
@@ -54,6 +60,8 @@ type End = Exit.Exit<unknown, unknown>
 export interface Part {
   readonly main: Effect.Effect<End>
   readonly env: Readonly<Record<string, string>>
+  /** What its file is called, for another program to start it by. */
+  readonly file?: string
 }
 
 /** The program of a module, with its values as they are unless `set` has others. */
@@ -72,6 +80,11 @@ export interface Start extends Part {
   /** Its files, each with its address on the site. */
   readonly files: ReadonlyArray<readonly [path: string, address: string]>
   readonly away?: ReadonlyArray<Away>
+  /** What someone does in the web page, if one of these is the script of one, and what they press besides. */
+  readonly visit?: Visit | undefined
+  readonly presses?: Stream.Stream<string>
+  /** Left out for one that nobody stops. One with a caller can't be. */
+  readonly stop?: Stop | undefined
   /** Whether to tell what it asks of a ComfyUI, and what it hears back. */
   readonly hasTalk?: boolean
   /** Hears of the workflows that it has a ComfyUI run. */
@@ -96,18 +109,6 @@ export const consoleWith = (console: Console.Console, own: Partial<Console.Conso
   ...console,
   ...own
 })
-
-// As many as any program here talks to: one on its own machine, and two on others.
-const comfys = ["127.0.0.1", "gpu-0", "gpu-1"]
-const port = 8188
-const layerComfys = Layer.effectDiscard(
-  Effect.forEach(
-    comfys,
-    (name) =>
-      Layer.build(Comfy.layerAt(new URL(`http://${name}:${port}`)).pipe(Layer.provide(Net.layerServer(port, name)))),
-    { concurrency: comfys.length }
-  )
-)
 
 /** What ComfyUI says of a prompt as it works on it, as far as it is of use here. */
 const Frame = Schema.fromJsonString(
@@ -145,7 +146,37 @@ const running = (part: Part, says: Console.Console): Effect.Effect<End> =>
     Effect.provideService(Console.Console, says)
   )
 
-export const play = ({ away = [], beside, caller, env, files, hasTalk = false, main, onFailed, onTaken }: Start) =>
+/** One that others can start by its name, and so talk to over its standard input and output. */
+interface Startable {
+  readonly part: Part
+  readonly pipe: Pipes.Pipe
+}
+const startable = (part: Part) => Effect.map(Pipes.make, (pipe): Startable => ({ part, pipe }))
+/** One that serves over its standard input stops itself when that ends, so it is interrupted without an end of its own. */
+const endOf = (exit: Exit.Exit<End>): End => (Exit.isSuccess(exit) ? exit.value : exit)
+const runningPiped = ({ part, pipe }: Startable, says: Console.Console): Effect.Effect<End> =>
+  running(part, says).pipe(
+    Effect.provideService(Stdio.Stdio, pipe.stdio),
+    Effect.onExit((exit) => pipe.end(endOf(exit)))
+  )
+
+const nobody: Visit = { words: "", pause: 0, presses: [] }
+
+export const play = ({
+  away = [],
+  beside,
+  caller,
+  env,
+  file,
+  files,
+  hasTalk = false,
+  main,
+  onFailed,
+  onTaken,
+  presses = Stream.empty,
+  stop,
+  visit = nobody
+}: Start) =>
   Stream.callback<Output, DidNotLoad, Site>((queue) =>
     Effect.gen(function* () {
       const shelf = yield* Site
@@ -154,19 +185,23 @@ export const play = ({ away = [], beside, caller, env, files, hasTalk = false, m
       let start = clock.currentTimeMillisUnsafe()
       const now = () => clock.currentTimeMillisUnsafe() - start
       const tell = (output: Output) => void Queue.offerUnsafe(queue, output)
+      // A real one that is killed has no time to say or ask anything more. This one has, while it ends.
+      let isKilled = false
       const print = (
         text: string,
         by: { readonly isError?: boolean; readonly line?: number | undefined; readonly isCaller?: boolean } = {}
       ) =>
-        tell(
-          Output.cases.Printed.make({
-            at: now(),
-            text: plain(text),
-            ...(by.line !== undefined && { line: by.line }),
-            ...(by.isError === true && { isError: true as const }),
-            ...(by.isCaller === true && { isCaller: true as const })
-          })
-        )
+        isKilled
+          ? undefined
+          : tell(
+              Output.cases.Printed.make({
+                at: now(),
+                text: plain(text),
+                ...(by.line !== undefined && { line: by.line }),
+                ...(by.isError === true && { isError: true as const }),
+                ...(by.isCaller === true && { isCaller: true as const })
+              })
+            )
       const consoleOf = (who: "program" | "caller", onPrint: () => void = () => {}): Console.Console => {
         const log = (isError: boolean, all: ReadonlyArray<unknown>) => {
           const [line, rest] = readLine(all)
@@ -195,7 +230,7 @@ export const play = ({ away = [], beside, caller, env, files, hasTalk = false, m
       // Said over a cable, whether or not the client is there to hear it.
       const hear = ({ traffic }: Net.Noted) => {
         if (!isHeard(traffic)) {
-          if (hasTalk) {
+          if (hasTalk && !isKilled) {
             Option.map(follow(traffic, now()), (output) => tell(output))
           }
           return
@@ -231,28 +266,51 @@ export const play = ({ away = [], beside, caller, env, files, hasTalk = false, m
           // It is the page that has no such file, and not ComfyUI. So the program hears nothing of it, and is stopped.
           Effect.catch((error) => Effect.andThen(Deferred.fail(lacking, error), Effect.never))
         )
+      const hrefOf = (written: Uint8Array) =>
+        Option.map(
+          HashMap.findFirst(served, (each, href) => endsWithPicture(href) && isSame(each, written)),
+          ([href]) => href
+        )
+      let looks: ReadonlyArray<Seen> = []
+      const visitor = Visitor.of({
+        visit,
+        presses,
+        hrefOf,
+        onSee: (page) =>
+          Effect.sync(() => {
+            if (!Equal.equals(page, looks)) {
+              looks = page
+              tell(Output.cases.Shown.make({ at: now(), page }))
+            }
+          })
+      })
       const given = yield* Effect.forEach(files, ([path, address]) =>
         Effect.map(shelf.bytes(address), (each) => [path, each] as const)
       )
-      const diskOf = (who: "program" | "caller") =>
-        Disk.of({
-          given: HashMap.fromIterable(given),
+      const diskOf = Effect.fnUntraced(function* (who: "program" | "caller") {
+        return Disk.of({
+          files: yield* Ref.make(HashMap.fromIterable(given)),
           onWrite: ({ bytes: written, line, path }) =>
             Effect.sync(() => {
-              const picture = HashMap.findFirst(served, (each, href) => endsWithPicture(href) && isSame(each, written))
+              const href = hrefOf(written)
               tell(
                 Output.cases.Saved.make({
                   at: now(),
                   path,
                   ...(who === "program" && line !== undefined && { line }),
-                  ...(Option.isSome(picture) && { href: picture.value[0] }),
+                  ...(Option.isSome(href) && { href: href.value }),
                   ...(!endsWithPicture(path) && { text: decoder.decode(written) })
                 })
               )
             })
         })
+      })
+      const own = yield* startable({ main, env, ...(file !== undefined && { file }) })
+      const others = yield* Effect.forEach(beside, (part) => startable(part))
+      // One that has a caller is there for it to start. The one that a reader starts isn't.
+      const startables = caller === undefined ? others : [...others, own]
       const machine = Layer.mergeAll(
-        layerComfys.pipe(
+        Comfys.layer.pipe(
           Layer.provideMerge(Net.layer()),
           Layer.provideMerge([
             Layer.succeed(Comfy.Shelf, { bytes }),
@@ -264,7 +322,9 @@ export const play = ({ away = [], beside, caller, env, files, hasTalk = false, m
             })
           ])
         ),
-        Layer.succeed(Disk, diskOf("program")),
+        Layer.effect(Disk, diskOf("program")),
+        Layer.succeed(Visitor, visitor),
+        layerRun,
         Layer.succeed(
           Stdio.Stdio,
           Stdio.make({
@@ -289,15 +349,23 @@ export const play = ({ away = [], beside, caller, env, files, hasTalk = false, m
         ),
         Layer.succeed(
           ChildProcessSpawner.ChildProcessSpawner,
-          ChildProcessSpawner.make(() => Effect.die(new Error("A page starts no other program")))
+          ChildProcessSpawner.make((command) =>
+            Option.match(
+              Array.findFirst(startables, ({ part }) => part.file !== undefined && Pipes.runs(command, part.file)),
+              {
+                onNone: () => Effect.die(new Error("A page starts no program but those beside this one")),
+                onSome: (started) => Effect.succeed(started.pipe.handle)
+              }
+            )
+          )
         )
       )
       const listening = yield* Deferred.make<void>()
-      const others = Effect.forEach(
-        beside,
+      const startOthers = Effect.forEach(
+        others,
         (each) =>
           Effect.forkChild(
-            running(
+            runningPiped(
               each,
               consoleWith(console, {
                 log: () => void Deferred.doneUnsafe(listening, Effect.void),
@@ -310,11 +378,12 @@ export const play = ({ away = [], beside, caller, env, files, hasTalk = false, m
         { discard: true }
       )
       const all = Effect.gen(function* () {
-        yield* others
+        yield* startOthers
         if (beside.length > 0) {
           yield* Effect.race(Deferred.await(listening), Effect.sleep("250 millis"))
         }
         const { plug, pull, traffic } = yield* Net.Network
+        const comfys = yield* Comfys.Comfys
         const missing = Array.filter(away, ({ from }) => from === 0)
         yield* Effect.forEach(missing, ({ host }) => pull(host), { discard: true })
         yield* Effect.forkChild(Stream.runForEach(traffic, (noted) => Effect.sync(() => hear(noted))))
@@ -326,40 +395,61 @@ export const play = ({ away = [], beside, caller, env, files, hasTalk = false, m
         }
         yield* Effect.forEach(
           away,
-          ({ from, host, to }) =>
+          ({ from, host, restarts, to }) =>
             Effect.gen(function* () {
               if (from > 0) {
                 yield* Effect.sleep(from)
                 yield* pull(host)
-                tell(Output.cases.Cut.make({ at: now(), server: host }))
+                tell(Output.cases.Cut.make({ at: now(), server: host, ...(restarts && { restarts: true as const }) }))
               }
+              yield* restarts ? comfys.stop(host) : Effect.void
               if (Option.isSome(to)) {
                 yield* Effect.sleep(to.value - from)
                 yield* plug(host)
                 tell(Output.cases.Joined.make({ at: now(), server: host }))
+                // It calls itself as it starts, so the way to it has to be there.
+                yield* restarts ? comfys.start(host) : Effect.void
               }
             }).pipe(Effect.forkChild),
           { discard: true }
         )
-        const own = { main, env }
+        /** Until someone stops it, and then from its start again. It finds the files that it wrote. */
+        const twice = Effect.fnUntraced(function* ({ again, at, by }: Stop) {
+          const first = yield* Effect.forkChild(running(own.part, consoleOf("program")))
+          const early = yield* Effect.timeoutOption(Fiber.join(first), at)
+          if (Option.isSome(early)) {
+            return early.value
+          }
+          tell(Output.cases.Stopped.make({ at: now(), by }))
+          // Nor does ComfyUI hear that a killed one is gone, or what it had still wanted.
+          const unheard = by === "kill" ? Comfys.hosts : []
+          isKilled = by === "kill"
+          yield* Effect.forEach(unheard, (host) => pull(host), { discard: true })
+          yield* Fiber.interrupt(first)
+          yield* Effect.sleep(Math.max(0, again - now()))
+          yield* Effect.forEach(unheard, (host) => plug(host), { discard: true })
+          isKilled = false
+          tell(Output.cases.Started.make({ at: now() }))
+          return yield* running(own.part, consoleOf("program"))
+        })
         if (caller === undefined) {
-          return yield* running(own, consoleOf("program"))
+          return yield* stop === undefined ? running(own.part, consoleOf("program")) : twice(stop)
         }
         const listens = yield* Deferred.make<void>()
         const server = yield* Effect.forkChild(
-          running(
+          runningPiped(
             own,
             consoleOf("program", () => Deferred.doneUnsafe(listens, Effect.void))
           )
         )
-        yield* Effect.raceAll([Deferred.await(listens), Effect.sleep("250 millis"), Fiber.join(server)])
+        yield* Effect.raceAll([Deferred.await(listens), Effect.sleep("250 millis"), Fiber.await(server)])
         // Its caller only hears that it is gone, so it says itself what it failed with.
         const failed = Effect.filterOrElse(
-          Fiber.join(server),
-          (end) => Exit.isFailure(end),
+          Effect.map(Fiber.await(server), (exit) => endOf(exit)),
+          (end) => Exit.isFailure(end) && !Cause.hasInterruptsOnly(end.cause),
           () => Effect.never
         )
-        const calling = Effect.provideService(running(caller, consoleOf("caller")), Disk, diskOf("caller"))
+        const calling = Effect.provideService(running(caller, consoleOf("caller")), Disk, yield* diskOf("caller"))
         return yield* Effect.raceFirst(failed, calling)
       })
       // oxlint-disable-next-line effecttsgo/strict-effect-provide -- each run has a network, servers and files of its own
