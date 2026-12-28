@@ -25,9 +25,9 @@ const lines = (all: ReadonlyArray<Line>): string =>
     "\n"
   )
 
-/** Code under the name of the file that it is in. */
+/** Code under the name of the file that it is in, whose ending says what it is. */
 const file = (name: string, source: string): string =>
-  `\`${name}\`:\n\n${fenced(String.endsWith(name, ".json") ? "json" : "ts", String.trimEnd(source))}`
+  `\`${name}\`:\n\n${fenced(String.replace(name, /^.*\./, ""), String.trimEnd(source))}`
 
 const turn = (each: Turn): string =>
   Turn.match(each, {

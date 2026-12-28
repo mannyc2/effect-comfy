@@ -28,7 +28,8 @@ const made = Effect.gen(function* () {
   const exhibit = Exhibit.cases.Terminal.make({
     turns: [
       Turn.cases.Asked.make({ line: [{ text: "comfy " }, { text: "queue" }], output: [[{ text: "Nothing" }]] }),
-      Turn.cases.Opened.make({ file: "nodes.ts", lines: [[{ text: "const a = 1" }]] })
+      Turn.cases.Opened.make({ file: "nodes.ts", lines: [[{ text: "const a = 1" }]] }),
+      Turn.cases.Opened.make({ file: "index.html", lines: [[{ text: "<p>A page</p>" }]] })
     ]
   })
   const guide: Guide = {
@@ -102,6 +103,12 @@ Nothing
 
 \`\`\`ts
 const a = 1
+\`\`\`
+
+\`index.html\`:
+
+\`\`\`html
+<p>A page</p>
 \`\`\`
 
 ## What can go wrong
