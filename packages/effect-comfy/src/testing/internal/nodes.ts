@@ -16,6 +16,14 @@ export const classTypeOf = (workflow: ApiWorkflow.ApiWorkflow, node: string): st
 export const inputsOf = (workflow: ApiWorkflow.ApiWorkflow, node: string): Readonly<Record<string, unknown>> =>
   Option.match(Record.get(workflow, node), { onNone: () => ({}), onSome: ({ inputs }) => inputs })
 
+/** The nodes that the inputs of `node` link to. */
+export const readBy = (workflow: ApiWorkflow.ApiWorkflow, node: string): ReadonlyArray<string> =>
+  Array.getSomes(
+    Array.map(Record.values(inputsOf(workflow, node)), (value) =>
+      Option.map(decodeLink(value), ([upstream]) => upstream)
+    )
+  )
+
 /**
  * The order the fake runs the nodes of a prompt that `onPrompt` plays: each
  * after the nodes its inputs link to, and otherwise in the workflow's order;
@@ -30,14 +38,8 @@ export const runOrder = (
     Array.contains(done, node) || HashSet.has(path, node) || !Record.has(workflow, node)
       ? done
       : Array.append(
-          Array.reduce(
-            Array.getSomes(
-              Array.map(Record.values(inputsOf(workflow, node)), (value) =>
-                Option.map(decodeLink(value), ([upstream]) => upstream)
-              )
-            ),
-            done,
-            (before, upstream) => visit(before, upstream, HashSet.add(path, node))
+          Array.reduce(readBy(workflow, node), done, (before, upstream) =>
+            visit(before, upstream, HashSet.add(path, node))
           ),
           node
         )

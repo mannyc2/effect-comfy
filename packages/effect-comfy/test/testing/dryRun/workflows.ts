@@ -15,8 +15,8 @@ export const changed = (id: string, to: ReturnType<typeof node>): ApiWorkflow.Ap
 
 /**
  * A dry run of the samples' classes, of ComfyUI's `PreviewImage`, which shows
- * images from the temp folder, and of `SaveAndPass`, a node pack's saver that
- * also hands its images on.
+ * images from the temp folder, of its `SaveLatent`, which saves something else,
+ * and of `SaveAndPass`, a node pack's saver that also hands its images on.
  */
 export const sampleDryRun = Layer.unwrap(
   Effect.map(Effect.orDie(decodeObjectInfo(Samples.objectInfo)), (objectInfo) =>
@@ -27,6 +27,12 @@ export const sampleDryRun = Layer.unwrap(
           name: "PreviewImage",
           output_node: true,
           input: { required: { images: ["IMAGE", {}] } },
+          output: []
+        },
+        SaveLatent: {
+          name: "SaveLatent",
+          output_node: true,
+          input: { required: { samples: ["LATENT"], filename_prefix: ["STRING", {}] } },
           output: []
         },
         SaveAndPass: {

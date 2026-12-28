@@ -83,7 +83,7 @@ layer(Env, { buildPerTest: true })("A run whose socket is lost", (it) => {
       const { baseUrl } = yield* ComfyConnection.ComfyConnection
       const sockets = yield* Network.breakableSockets
       const context = yield* Layer.build(
-        Layer.fresh(ComfyClient.layerFromConnection).pipe(
+        ComfyClient.layerFromConnection.pipe(
           Layer.provideMerge(ComfyConnection.layer({ baseUrl, probeAfter: "2 seconds" })),
           Layer.provide(Layer.succeed(Socket.WebSocketConstructor, sockets.constructor))
         )

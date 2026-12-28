@@ -47,6 +47,11 @@ layer(sampleDryRun, { buildPerTest: true })("A dry run of a workflow", (it) => {
       }
     ],
     [
+      "after a latent of that name, which counts too",
+      { workflow: changed("2", node("SaveLatent", { samples: ["3", 0], filename_prefix: "ComfyUI" })) },
+      { "9": ["output/ComfyUI_00002_.png"] }
+    ],
+    [
       "only at the outputs asked for",
       { workflow: { ...txt2img, "10": save("8", "second") }, outputs: ["10"] },
       { "10": ["output/second_00001_.png"] }
@@ -125,6 +130,17 @@ layer(sampleDryRun, { buildPerTest: true })("A dry run of a workflow", (it) => {
       assert.deepStrictEqual(yield* imagesOf({ workflow: { "1": load("cat.png"), "5": save("1", "late") } }), {
         "5": ["output/late_00001_.png"]
       })
+    })
+  )
+})
+
+layer(sampleDryRun)("A latent saved outside the output folder", (it) => {
+  it.effect("fails the run too", () =>
+    Effect.gen(function* () {
+      const workflow = changed("9", node("SaveLatent", { samples: ["3", 0], filename_prefix: "../big" }))
+      const failed = yield* Effect.flip(run({ workflow }))
+      assert.instanceOf(failed, ComfyError.RunFailed)
+      assert.deepStrictEqual([failed.nodeId, failed.classType], ["9", "SaveLatent"])
     })
   )
 })

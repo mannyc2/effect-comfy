@@ -126,6 +126,25 @@ describe("report", () => {
     })
   )
 
+  it.effect.each([
+    ["after it", 1],
+    ["at once with it", 2]
+  ] as const)("leaves what a run with the same id gave, asked %s", ([_when, concurrency]) =>
+    Effect.gen(function* () {
+      const { session } = yield* openSession()
+      const promptId = yield* ComfySchema.randomPromptId
+      const saveOn = SaveOn({ image: Paint() })
+      const [image, report] = yield* Effect.all(
+        [session.run(saveOn, { promptId }), session.report({ saveOn }, { promptId })],
+        { concurrency }
+      )
+      assert.deepStrictEqual(report, { saveOn: saved })
+      // What a report releases is gone before another step ends.
+      yield* session.run(Count())
+      assert.isTrue(ValueInfo.ValueInfo.guards.Tensor(yield* session.inspect(image)))
+    })
+  )
+
   it.effect.each<readonly [what: string, classType: string]>([
     ["a class", "Save"],
     ["one that ComfyUI replaces", "OldSave"]

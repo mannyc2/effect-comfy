@@ -4,8 +4,8 @@ import { Cause, Context, Duration, Effect, Exit, Fiber, Formatter, Layer, Ref, S
 import { HttpClient } from "effect/http"
 import type { ComfyConnection } from "../../src/index.ts"
 import { NodeSession } from "../../src/session/index.ts"
-import { answers, first, only, proxyError, refused, type Route, type Router, silent } from "../network.ts"
-import { FakeBridge, heldCount, inTime, layer, openSession } from "./FakeBridge.ts"
+import { answers, first, inTime, only, proxyError, refused, type Route, type Router, silent } from "../network.ts"
+import { FakeBridge, heldCount, layer, openSession } from "./FakeBridge.ts"
 import { Count, Paint, Save, saved } from "./nodes.ts"
 
 const opening = (route: Route): Router => only("/api/effect_comfy/sessions/open", route)
@@ -155,7 +155,7 @@ describe("a session that closes", () => {
         Effect.gen(function* () {
           const running = yield* Effect.forkChild(using(fake, Effect.never))
           yield* fake.until((state) => heldCount(state) === 1)
-          yield* Fiber.interrupt(running)
+          yield* inTime(Fiber.interrupt(running))
         })
     ]
   ])("lets go of everything when the program %s", ([_how, program]) =>

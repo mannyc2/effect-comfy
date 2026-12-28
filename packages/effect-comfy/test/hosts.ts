@@ -2,7 +2,7 @@
  * A host that a test opens in front of the fake ComfyUI, and what the test asks
  * of it: as a browser or a proxy does, by its addresses, or through a client.
  */
-import { Context, Effect, Layer, Redacted, String } from "effect"
+import { Context, Deferred, Effect, Layer, Redacted, String } from "effect"
 import { Cookies, type Headers, HttpClient, HttpClientRequest, HttpRouter } from "effect/http"
 import type { Socket } from "effect/socket"
 import { ComfyClient, ComfyConnection, ComfyHost } from "../src/index.ts"
@@ -60,8 +60,8 @@ const clientsOf = (rpc: URL, protocol: Protocol) => {
   }
 }
 
-// Serves `routes` on a port of its own, and gives its addresses, its clients and a way to send it requests.
-const serve = Effect.fnUntraced(function* <R>(routes: Layer.Layer<never, never, R>, protocol: Protocol) {
+/** Serves `routes` on a port of its own, and gives its addresses, its clients and a way to send it requests. */
+export const serve = Effect.fnUntraced(function* <E, R>(routes: Layer.Layer<never, E, R>, protocol?: Protocol) {
   const context = yield* Layer.build(
     HttpRouter.serve(routes, { disableListenLog: true, disableLogger: true }).pipe(Layer.provideMerge(nodeHttpServer))
   )
@@ -87,7 +87,8 @@ type Pages<R = never> = Layer.Layer<never, never, HttpRouter.HttpRouter | R>
 /**
  * A host of the test's fake, or of the ComfyUI behind `connection`, with
  * `FakeComfy.token` unless `options` have another, and the app's own `pages`
- * beside it.
+ * beside it. The app calls that ComfyUI itself too, through `own`, as one that
+ * also makes pictures for its pages does.
  */
 export const openHost = Effect.fnUntraced(function* (
   options: Partial<ComfyHost.Options> = {},
@@ -97,12 +98,17 @@ export const openHost = Effect.fnUntraced(function* (
   } = {}
 ) {
   const connection = around.connection ?? (yield* ComfyConnection.ComfyConnection)
-  return yield* serve(
-    Layer.merge(ComfyHost.layer({ token: FakeComfy.token, ...options }), around.pages ?? Layer.empty).pipe(
+  const own = yield* Deferred.make<ComfyClient.ComfyClient["Service"]>()
+  const app = Layer.effectDiscard(
+    Effect.flatMap(ComfyClient.ComfyClient, (comfy) => Deferred.succeed(own, comfy))
+  ).pipe(Layer.provide(ComfyClient.layerFromConnection))
+  const host = yield* serve(
+    Layer.mergeAll(ComfyHost.layer({ token: FakeComfy.token, ...options }), app, around.pages ?? Layer.empty).pipe(
       Layer.provide(Layer.succeed(ComfyConnection.ComfyConnection, connection))
     ),
     options.protocol
   )
+  return { ...host, own: yield* Deferred.await(own) }
 })
 
 /**

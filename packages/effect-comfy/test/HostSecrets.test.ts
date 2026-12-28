@@ -17,10 +17,11 @@ import { nodeErrors, refusal, type Report, reported, traceback } from "./traced.
 
 type Comfy = ComfyClient.ComfyClient["Service"]
 
-/** A client in this process, and one of a host, of a ComfyUI that answers as `routes` say. */
+/** The client of a host's own program, and one of its callers, of a ComfyUI that answers as `routes` say. */
 const bothOf = Effect.fnUntraced(function* (routes: Routes) {
-  const { comfy, connection } = yield* through(routes)
-  return { direct: comfy, hosted: yield* (yield* openHost({}, { connection })).client() }
+  const { connection } = yield* through(routes)
+  const host = yield* openHost({}, { connection })
+  return { direct: host.own, hosted: yield* host.client() }
 })
 
 /** What a client's `Events` tell of the first message of a custom node. */

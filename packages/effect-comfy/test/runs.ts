@@ -66,6 +66,12 @@ export const waitFor = (
   matches: (event: ComfyEvents.ServerEvent) => boolean
 ) => Effect.repeat(PubSub.take(subscription), { until: matches })
 
+/** Waits until the client ids subscribed to ComfyUI's log are `ids`. */
+export const subscribed = (ids: ReadonlyArray<string>) =>
+  Effect.flatMap(FakeComfy.Fake, (fake) =>
+    Stream.runHead(Stream.filter(fake.logSubscribers, (now) => Array.join(now, " ") === Array.join(ids, " ")))
+  )
+
 /** The JSON bodies that reached ComfyUI at `path`. */
 export const posted = (path: string) => Effect.flatMap(FakeComfy.Fake, (fake) => fake.posted(path))
 

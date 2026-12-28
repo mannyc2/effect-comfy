@@ -32,8 +32,11 @@
  *   left out output nodes, which says why. Unless `includeImages` is set to
  *   `false`, up to four saved output images from a `Succeeded` run are also
  *   fetched and attached as MCP image content blocks so the agent sees them
- *   directly. A declared error becomes an `isError` tool result carrying the
- *   encoded error.
+ *   directly. A text after them names each picture of the run that is not
+ *   attached, and why: it is a preview, one too many, over 8 MiB, not a PNG,
+ *   JPEG, GIF or WebP, or could not be fetched. A declared error becomes an
+ *   `isError` tool result carrying the encoded error, which calls an input
+ *   what the tool calls it.
  *
  * Tool names follow `RpcMcp.toolName`. An empty name, a name over 64
  * characters, two templates with one name, or a name in `reserved` fail the
@@ -41,7 +44,7 @@
  *
  * @since 0.0.0
  */
-import { Array, Effect, Layer, Option, Predicate, Record, Ref, Result, Schema, Stream } from "effect"
+import { Array, Effect, Layer, Option, Order, Predicate, Record, Ref, Result, Schema, Stream } from "effect"
 import { McpSchema, McpServer, Prompt as AiPrompt, Tool, Toolkit } from "effect/ai"
 import type { Headers } from "effect/http"
 import { Rpc, RpcClient } from "effect/rpc"
@@ -51,14 +54,16 @@ import * as ComfyRpcs from "../ComfyRpcs.ts"
 import * as ComfySchema from "../ComfySchema.ts"
 import { DefinitionError, withStreamHeaders } from "../internal/erasedRpc.ts"
 import { linkValueSchema } from "../internal/linkValues.ts"
-import { isImageMimeType, mimeTypeOf } from "../internal/media.ts"
+import { listed } from "../internal/listed.ts"
 import type * as EditorWorkflow from "../workflow/EditorWorkflow.ts"
 import * as NodeSpec from "../workflow/NodeSpec.ts"
-import type * as Template from "../workflow/Template.ts"
+import * as Template from "../workflow/Template.ts"
 import {
   callHeaders,
+  inputNames,
   isInputName,
   parametersOf,
+  pictureType,
   streamSummary,
   summarize,
   toolName,
@@ -103,12 +108,10 @@ const encodeEvent = Schema.encodeEffect(Schema.fromJsonString(Schema.toCodecJson
 const encodeSummary = Schema.encodeEffect(Schema.fromJsonString(Schema.toCodecJson(Success)))
 
 const MAX_TOOL_IMAGES = 4
-const MAX_TOOL_IMAGE_BYTES = 8 * 1024 * 1024
 
-interface AttachedImage {
-  readonly filename: string
-  readonly mimeType: string
-  readonly data: Uint8Array
+interface Unseen {
+  readonly file: string
+  readonly why: string
 }
 
 const isUpload = Schema.is(ComfySchema.Upload)
@@ -117,11 +120,21 @@ const uploadValue = ComfySchema.Upload.annotate({
   description: "A file to upload for this input (filename and base64-encoded bytes)."
 })
 
+// `RunTemplate` names an input as the template does, which the agent may know by another name.
+const asToolNames = (error: Template.TemplateInvalid, names: Readonly<Record<string, string>>) => {
+  const nameOf = (name: string) => Option.getOrElse(Record.get(names, name), () => name)
+  return new Template.TemplateInvalid({
+    problems: Array.map(error.problems, (problem) =>
+      "name" in problem && problem.name !== undefined ? { ...problem, name: nameOf(problem.name) } : problem
+    )
+  })
+}
+
 const makeRunHandler = (
   comfy: ComfyClient["Service"],
   server: McpServer.McpServer["Service"],
   headers: Effect.Effect<Headers.Input>,
-  template: TemplateTool,
+  { names, template }: { readonly template: TemplateTool; readonly names: Readonly<Record<string, string>> },
   includeImages: boolean
 ) =>
   Effect.fnUntraced(function* (
@@ -151,56 +164,58 @@ const makeRunHandler = (
     ).pipe(
       Stream.tap((event) =>
         ComfySchema.RunEvent.guards.Queued(event) ? Ref.set(nodeErrors, event.nodeErrors) : Effect.void
-      )
+      ),
+      Stream.catchTag("TemplateInvalid", (error) => Stream.fail(asToolNames(error, names)))
     )
     const run = yield* summarize(server, stream, (event) => encodeEvent(event))
     const leftOut = yield* Ref.get(nodeErrors)
     const summary: typeof Success.Type = leftOut === undefined ? run : { ...run, nodeErrors: leftOut }
     if (includeImages) {
-      const images = yield* fetchOutputImages(comfy, summary, sent)
+      const [attached, unseen] = Array.separate(yield* fetchPictures(comfy, summary, sent))
       const text = yield* Effect.orDie(encodeSummary(summary))
       yield* context.modelOutput([
         AiPrompt.makePart("text", { text }),
-        ...Array.map(images, ({ data, filename, mimeType }) =>
-          AiPrompt.makePart("file", { data, mediaType: mimeType, fileName: filename })
-        )
+        ...attached,
+        // An agent that is not told says that it saw them, or runs the workflow again.
+        ...Array.map(Record.toEntries(Array.groupBy(unseen, ({ why }) => why)), ([why, pictures]) => {
+          const files = Array.map(pictures, ({ file }) => file)
+          return AiPrompt.makePart("text", { text: `${listed(files, "and")} not attached: ${why}` })
+        })
       ])
     }
     return summary
   })
 
-const fetchOutputImages = Effect.fnUntraced(function* (
+// The pictures of a run, each as the agent gets it or with why it does not.
+const fetchPictures = Effect.fnUntraced(function* (
   comfy: ComfyClient["Service"],
   summary: typeof Success.Type,
   sent: Headers.Input
-): Effect.fn.Return<ReadonlyArray<AttachedImage>> {
+): Effect.fn.Return<ReadonlyArray<Result.Result<AiPrompt.FilePart, Unseen>>> {
   if (summary.last === undefined || !ComfySchema.RunEvent.guards.Succeeded(summary.last)) {
     return []
   }
-  const refs = Array.take(
-    Array.filter(ComfySchema.imagesOf(summary.last.outputs), (ref) => ref.type === "output"),
-    MAX_TOOL_IMAGES
-  )
-  const fetched = yield* Effect.forEach(
-    refs,
-    (ref) =>
-      Effect.option(RpcClient.withHeaders(comfy("GetImage", ref), sent)).pipe(
-        Effect.map((maybe) =>
-          Option.flatMap(maybe, (data) => {
-            if (data.length > MAX_TOOL_IMAGE_BYTES) {
-              return Option.none()
-            }
-            // By its bytes alone: model providers refuse an SVG, TIFF, BMP or AVIF.
-            const mimeType = mimeTypeOf(data)
-            return isImageMimeType(mimeType)
-              ? Option.some<AttachedImage>({ filename: ref.filename, mimeType, data })
-              : Option.none()
-          })
-        )
+  return yield* Effect.forEach(
+    // The saved ones first, as only they are counted.
+    Array.sortWith(ComfySchema.imagesOf(summary.last.outputs), ({ type }) => type !== "output", Order.Boolean),
+    (ref, index) =>
+      (ref.type !== "output"
+        ? Effect.fail("only saved pictures are")
+        : index < MAX_TOOL_IMAGES
+          ? Effect.mapError(RpcClient.withHeaders(comfy("GetImage", ref), sent), ({ message }) => message)
+          : Effect.fail(`only the first ${MAX_TOOL_IMAGES} are`)
+      ).pipe(
+        Effect.flatMap((data) =>
+          Effect.map(Effect.fromResult(pictureType(data)), (mediaType) =>
+            AiPrompt.makePart("file", { data, mediaType, fileName: ref.filename })
+          )
+        ),
+        // As a file input takes it, so the agent can hand it to another tool.
+        Effect.mapError((why) => ({ file: ComfySchema.filePath(ref), why })),
+        Effect.result
       ),
     { concurrency: 4 }
   )
-  return Array.getSomes(fetched)
 })
 
 type Value = Schema.Codec<unknown, unknown>
@@ -380,14 +395,14 @@ export const layer = <RH = never>(
               comfy("DescribeTemplate", { source: template.source, settings: template.settings }),
               describing
             ),
-            (description) => ({ template, description })
+            (description) => ({ template, description, inputs: fields(description) })
           ),
         { concurrency: 4 }
       )
-      const tools = Array.map(described, ({ description, template }) =>
+      const tools = Array.map(described, ({ description, inputs, template }) =>
         Tool.make(toolName(template.name), {
           description: toolDescription(template.name, description),
-          parameters: parametersOf(fields(description)),
+          parameters: parametersOf(inputs),
           success: Success,
           failure: Failure,
           // The whole error, as `RpcMcp` sends it, not only its message.
@@ -402,8 +417,17 @@ export const layer = <RH = never>(
       const handlers = Record.fromEntries(
         Array.map(
           described,
-          ({ template }) =>
-            [toolName(template.name), makeRunHandler(comfy, server, headers, template, includeImages)] as const
+          ({ inputs, template }) =>
+            [
+              toolName(template.name),
+              makeRunHandler(
+                comfy,
+                server,
+                headers,
+                { template, names: inputNames(Record.keys(inputs)) },
+                includeImages
+              )
+            ] as const
         )
       )
       const toolkit = Toolkit.make(...tools)

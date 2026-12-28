@@ -53,6 +53,21 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("A prompt left to the fake"
       ["small"]
     ],
     [
+      "takes a node whose class it does not have for a saver when it reads another and none reads it",
+      {
+        workflow: {
+          ...twoSavers,
+          loader: node("VAELoader", { vae_name: "decoder.safetensors" }),
+          shown: node("PreviewImage", { images: ["photo", 0] }),
+          packed: node("Image Save", { images: ["sharpened", 0] }),
+          sharpened: node("ImageSharpen", { image: ["photo", 0] })
+        },
+        outputs: ["shown", "packed", "sharpened", "loader"]
+      },
+      ["photo", "shown", "sharpened", "packed"],
+      ["shown", "packed"]
+    ],
+    [
       "gives its image at a node 9 when it has no output node, which ComfyUI would refuse",
       { workflow: { photo: twoSavers.photo } },
       ["photo", "9"],
