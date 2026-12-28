@@ -142,6 +142,55 @@ describe("where the time went", () => {
     ])
   })
 
+  // A model of four steps on an RTX 4090, where a stopwatch says 3,720 ms: 5,130 with the loading, and 1,410 without.
+  it("counts no part of the first step as loading, which the GPU computes while the last weights come", () => {
+    const model = { node: "3", kind: "model", model: "Flux", device: "cuda:0", at: 10, ms: 35 } as const
+    const came = { ...model, size: 12 * gigabyte, was: 0, held: 9 * gigabyte, dynamic: true }
+    const loads = [came]
+    const spans = [{ node: "3", what: "casts", at: 45, ms: 4_030 }] as const
+    const told = [
+      [1, 4_084],
+      [2, 4_192],
+      [3, 4_532],
+      [4, 4_873]
+    ] as const
+    const nodes = { "3": { at: 0, ms: 5_130, spent: { moves: 35, casts: 4_030 }, steps: told } }
+    const [first, second] = spentOf(noted({ ms: 5_130, nodes, loads, spans })).parts
+    assert.deepInclude(first, { _tag: "Loading", ms: 3_734 })
+    assert.deepInclude(second, { _tag: "Steps", ms: 1_396, steps: 4, perStep: 340 })
+  })
+
+  it("counts the weights of every model that came before the first step", () => {
+    const model = {
+      node: "3",
+      device: "cuda:0",
+      ms: 35,
+      size: 12 * gigabyte,
+      was: 0,
+      held: 9 * gigabyte,
+      dynamic: true
+    }
+    const loads = [
+      { ...model, kind: "clip", model: "T5", at: 10 },
+      { ...model, kind: "model", model: "Flux", at: 4_060 }
+    ] as const
+    const spans = [
+      { node: "3", what: "casts", at: 45, ms: 3_950 },
+      { node: "3", what: "casts", at: 4_095, ms: 4_030 }
+    ] as const
+    const told = [
+      [1, 8_134],
+      [2, 8_242],
+      [3, 8_582],
+      [4, 8_922]
+    ] as const
+    const nodes = { "3": { at: 0, ms: 9_180, spent: { moves: 70, casts: 7_980 }, steps: told } }
+    assert.deepStrictEqual(partsOf(noted({ ms: 9_180, nodes, loads, spans })), [
+      ["Loading", "3", 7_719],
+      ["Steps", "3", 1_461]
+    ])
+  })
+
   it("counts both models of a node that uses one after the other as loading", () => {
     // With DynamicVRAM each comes in while the step after its call runs, and the first one is gone when the node ends.
     const model = { node: "3", kind: "model", model: "WAN21", device: "cuda:0", ms: 20, was: 0, dynamic: true } as const

@@ -532,7 +532,8 @@ describe("ComfyTrace.run", () => {
 
       const sampler = named(spans, "comfy.node.KSampler")
       assert.strictEqual(sampler.attributes.get("comfy.steps"), 6)
-      assert.strictEqual(sampler.attributes.get("comfy.steps_per_second"), 5 / 4)
+      // From the second reading on.
+      assert.strictEqual(sampler.attributes.get("comfy.steps_per_second"), 4 / 3)
     })
   )
 

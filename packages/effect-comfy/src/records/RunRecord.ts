@@ -99,8 +99,11 @@ export type Server = typeof Server.Type
  * - `steps`: the steps it reported, over all its progress bars.
  * - `firstStepMs`: from its first start to its first step. A sampler loads its
  *   model in that time.
- * - `timedSteps`, `timedMs`: the steps after the first of each turn, and how
- *   long they took: what `stepsPerSecond` divides.
+ * - `timedSteps`, `timedMs`: the steps after the second that each turn reported, and
+ *   how long they took: what `stepsPerSecond` divides. Of a turn that reported two, and
+ *   in records from before 0.0.16, they are those after the first. ComfyUI reports a
+ *   step before the GPU is done with it, so the second comes too soon after one that
+ *   waited for its model.
  * - `since`: when the turn it is in began, while it runs.
  * - `bar`: the progress it showed last, while it runs.
  *
@@ -429,15 +432,16 @@ export const modelsOf = ({ workflow = {} }: Pick<RunRecord, "workflow">): Readon
   Array.dedupe(Array.flatMap(Record.values(workflow), (node) => filesIn(node)))
 
 /**
- * The steps a node did in a second, from its first step on, or `undefined`
- * when it reported fewer than two.
+ * The steps a node did in a second, from its second step on, or `undefined`
+ * when it reported fewer than two. Of just two it is too high when the first
+ * waited for the model.
  *
  * **Example** (Reading how fast a sampler was)
  *
  * ```ts import.meta.vitest
  * import { RunRecord } from "effect-comfy/records"
  *
- * RunRecord.stepsPerSecond({ ms: 9000, turns: 1, steps: 20, firstStepMs: 4200, timedSteps: 19, timedMs: 4750 }) // => 4
+ * RunRecord.stepsPerSecond({ ms: 9000, turns: 1, steps: 20, firstStepMs: 4200, timedSteps: 18, timedMs: 4500 }) // => 4
  * ```
  *
  * @since 0.0.7
