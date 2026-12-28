@@ -1,5 +1,9 @@
+import { setFlagsFromString } from "node:v8"
+import { runInNewContext } from "node:vm"
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, Fiber, Stream } from "effect"
+import { Array, Effect, Fiber, Layer, Stream } from "effect"
+import { HttpBody, HttpClient, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
+import { TestClock } from "effect/testing"
 import * as Net from "../../src/lab/Network.ts"
 
 const near = "gpu-0:8188"
@@ -35,6 +39,35 @@ layer(Net.layer(), { buildPerTest: true })("Network", (it) => {
         Array.map(yield* Fiber.join(noted), (each) => each.traffic),
         [Pulled.make({ host: near }), Plugged.make({ host: near })]
       )
+    })
+  )
+})
+
+setFlagsFromString("--expose_gc")
+const collectGarbage: () => void = runInNewContext("gc")
+
+layer(Net.layerServer(8188).pipe(Layer.provideMerge(Net.layer({ latency: 10 }))))("A call over the network", (it) => {
+  // In Node 22.19, which CI also runs the tests on, a message that was cloned lost its body to this.
+  it.effect("arrives whole, and so does its answer, when garbage is collected on the way", () =>
+    Effect.gen(function* () {
+      yield* HttpServer.serveEffect(
+        Effect.flatMap(HttpServerRequest.HttpServerRequest, ({ json }) =>
+          Effect.map(json, (body) => HttpServerResponse.jsonUnsafe({ heard: body }))
+        )
+      )
+      const call = HttpClient.HttpClient.pipe(
+        Effect.flatMap((client) => client.post("http://127.0.0.1:8188/", { body: HttpBody.jsonUnsafe({ wish: 1 }) })),
+        Effect.flatMap((answer) => answer.json)
+      )
+      const answer = yield* Effect.forkChild(call, { startImmediately: true })
+      yield* Effect.repeat(
+        Effect.andThen(
+          Effect.sync(() => collectGarbage()),
+          TestClock.adjust("5 millis")
+        ),
+        { times: 6 }
+      )
+      assert.deepStrictEqual(yield* Fiber.join(answer), { heard: { wish: 1 } })
     })
   )
 })
