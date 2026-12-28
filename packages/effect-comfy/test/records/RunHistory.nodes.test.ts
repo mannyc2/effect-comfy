@@ -25,7 +25,9 @@ interface Made {
   readonly text?: string
   readonly width?: number
   readonly steps?: number
-  readonly lora?: string
+  readonly loras?: ReadonlyArray<string>
+  /** ControlNets, which all go by the same picture. */
+  readonly nets?: ReadonlyArray<string>
   /** Whether a second sampler works on what the first one made, enlarged. */
   readonly isTwice?: boolean
   readonly isAdvanced?: boolean
@@ -39,19 +41,36 @@ const recorded = Schema.decodeUnknownResult(Schema.Record(Schema.String, RunReco
  * others when a single node or value is.
  */
 const built = (
-  { isAdvanced = false, isTwice = false, lora, seed = 1, steps = 28, text = "a cat", width = 1024 }: Made,
+  {
+    isAdvanced = false,
+    isTwice = false,
+    loras = [],
+    nets = [],
+    seed = 1,
+    steps = 28,
+    text = "a cat",
+    width = 1024
+  }: Made,
   ids: Graph.Ids
 ): { readonly made: Workflow; readonly sampler: string } => {
   const checkpoint = Nodes.CheckpointLoaderSimple({ ckpt_name: "ink.safetensors" })
-  const styled =
-    lora === undefined
-      ? undefined
-      : Graph.unchecked("LoraLoader", { model: checkpoint.MODEL, clip: checkpoint.CLIP, lora_name: lora })
-  const [model, clip] =
-    styled === undefined ? [checkpoint.MODEL, checkpoint.CLIP] : [styled.output(0), styled.output(1)]
-  const conditions = {
+  let [model, clip]: [Graph.Output<"MODEL">, Graph.Output<"CLIP">] = [checkpoint.MODEL, checkpoint.CLIP]
+  for (const file of loras) {
+    const styled = Graph.unchecked("LoraLoader", { model, clip, lora_name: file })
+    ;[model, clip] = [styled.output(0), styled.output(1)]
+  }
+  let conditions: { readonly positive: Graph.Output; readonly negative: Graph.Output } = {
     positive: Nodes.CLIPTextEncode({ text, clip }),
     negative: Nodes.CLIPTextEncode({ text: "blurry", clip })
+  }
+  const pose = Graph.unchecked("LoadImage", { image: "~aaaaaaaaaaaa" }).output(0)
+  for (const file of nets) {
+    const applied = Graph.unchecked("ControlNetApplyAdvanced", {
+      ...conditions,
+      control_net: Graph.unchecked("ControlNetLoader", { control_net_name: file }).output(0),
+      image: pose
+    })
+    conditions = { positive: applied.output(0), negative: applied.output(1) }
   }
   const latent = Nodes.EmptyLatentImage({ width, height: 1024 })
   const first = isAdvanced
@@ -86,7 +105,8 @@ const apartAs = (own: Made, other: Made): ReadonlyArray<string> => {
   return counted ?? []
 }
 
-const style = { lora: "gold.safetensors" }
+const [gold, clay] = ["gold.safetensors", "clay.safetensors"]
+const style = { loras: [gold] }
 
 /** Pictures of a script that names the nodes after what they do, each with another seed. */
 const runs = (seconds: ReadonlyArray<number>, how: Made, more: (sampler: string) => More) =>
@@ -123,6 +143,26 @@ layer(Layer.empty)("the nodes of a workflow that is built anew each time", (it) 
         "KSampler steps 40 to 28"
       ])
       assert.deepStrictEqual(apartAs({}, { isTwice: true }), [`nothing to ${larger}, read by VAEDecode`])
+    })
+  )
+
+  it.effect("are told apart by their files when one run has more of them", () =>
+    Effect.sync(() => {
+      const loras = { loras: [gold, clay] }
+      assert.deepStrictEqual(apartAs(loras, { loras: [clay] }), ["LoraLoader to nothing, read by LoraLoader"])
+      assert.deepStrictEqual(apartAs(loras, style), [
+        "LoraLoader to nothing, read by CLIPTextEncode+CLIPTextEncode+KSampler"
+      ])
+      const [nets, applied] = [{ nets: [gold, clay] }, "ControlNetApplyAdvanced (ControlNetLoader)"]
+      assert.deepStrictEqual(apartAs(nets, { nets: [clay] }), [
+        `${applied} to nothing, read by ControlNetApplyAdvanced`
+      ])
+      assert.deepStrictEqual(apartAs(nets, { nets: [gold] }), [`${applied} to nothing, read by KSampler`])
+      // With as many of them, each one is what is in its place.
+      assert.deepStrictEqual(apartAs(loras, { loras: [clay, gold] }), [
+        `LoraLoader lora_name ${gold} to ${clay}`,
+        `LoraLoader lora_name ${clay} to ${gold}`
+      ])
     })
   )
 
@@ -218,6 +258,26 @@ layer(Layer.empty)("nodes that only one of two runs has", (it) => {
           told(difference)
         ),
         ["ControlNetApplyAdvanced (ControlNetLoader, Canny, LoadImage) to nothing, read by 3"]
+      )
+    })
+  )
+
+  it.effect("don't make those with the same ids others when there is one more like them", () =>
+    Effect.sync(() => {
+      const second: Workflow = {
+        "40": node("ControlNetLoader", { control_net_name: "depth.safetensors" }),
+        "41": node("LoadImage", { image: "~bbbbbbbbbbbb" }),
+        "42": node("ControlNetApplyAdvanced", {
+          positive: ["33", 0],
+          negative: ["33", 1],
+          control_net: ["40", 0],
+          image: ["41", 0]
+        }),
+        ...changed("3", { positive: ["42", 0], negative: ["42", 1] })
+      }
+      assert.deepStrictEqual(
+        Array.map(apart(posed(), posed("31", second)), ({ difference }) => told(difference)),
+        ["nothing to ControlNetApplyAdvanced (ControlNetLoader, LoadImage), read by 3"]
       )
     })
   )

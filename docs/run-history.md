@@ -11,8 +11,9 @@ And nothing is offered that another run may still be making, or may have made un
 
 A node of one run is the same as one of the other when it has the same class and the same place: what it reads from, and
 what reads from it. Its id says so too, unless the ids were given anew, as by a program that builds the workflow for each
-run. Two runs are of one workflow when at least two thirds of the nodes of either are in both. What goes together is
-worked out once for each two arrangements of nodes and the ids that they share, so new ids in each run cost little.
+run. When one run has more nodes of a class than the other, such as a second ControlNet, the files and texts that they
+hold tell which are the same. Two runs are of one workflow when at least two thirds of the nodes of either are in both.
+What goes together is kept for each two arrangements of nodes, so new ids in each run cost little.
 
 ## What a difference is (`comparing.ts`, `groups.ts`)
 

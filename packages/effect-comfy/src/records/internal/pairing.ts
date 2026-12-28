@@ -1,8 +1,9 @@
 /**
  * Which node of another run each node of a run is.
  *
- * This depends on no setting, only on the nodes and how they are linked. Whoever runs a workflow again and again keeps
- * its ids, and then those say it. Otherwise it shows in what is around each node.
+ * It goes by the nodes and how they are linked. Whoever runs a workflow again and again keeps its ids, and then those say
+ * it. Otherwise it shows in what is around each node. That doesn't tell which nodes are the same when one run has more of
+ * a class than the other, or several in the same place. Then the files and texts that they hold do.
  */
 import { Array, Function, Option, Order } from "effect"
 import { type Facts, isCounted, isGood, type Node, type Runs } from "./facts.ts"
@@ -41,7 +42,7 @@ const areNumberedAnew = (own: Shape, other: Shape): boolean =>
       ? false
       : their.classType !== mine.classType
         ? !isInPlaceOf(own, other, mine, their)
-        : // Where a result is saved can well change places with another.
+        : // One that is new can have its place now, and where a result is saved can well change places with another.
           their.whole !== mine.whole && other.alike.has(mine.whole) && own.readers.has(mine.id)
   })
 
@@ -52,9 +53,10 @@ const pastOthers = ({ byId, places }: Shape, { places: others }: Shape) => {
     let at = link
     for (const _ of places) {
       const from = byId.get(at[0])
-      const next = Array.findFirst(
-        from === undefined || classes.has(from.classType) ? [] : from.links,
-        ([name]) => stuffOf(name) === stuffOf(input)
+      const links = from === undefined || classes.has(from.classType) ? [] : Array.fromIterable(from.links)
+      const next = Option.orElse(
+        Array.findFirst(links, ([name]) => name === input),
+        () => Array.findFirst(links, ([name]) => stuffOf(name) === stuffOf(input))
       )
       if (Option.isNone(next)) {
         return at
@@ -70,15 +72,18 @@ const pastOthers = ({ byId, places }: Shape, { places: others }: Shape) => {
   return { byId: new Map(Array.map(nodes, (node) => [node.id, node])), readers: readersIn(nodes) }
 }
 
-const match = (own: Shape, other: Shape): Option.Option<Match> => {
+/** Nodes that are the same by what they hold: where one is in the list of the run itself, and where in the other's. */
+type Held = ReadonlyArray<readonly [mine: number, their: number]>
+
+const match = (own: Shape, other: Shape, unsure: ReadonlySet<string>, held: Held): Option.Option<Match> => {
   const fewest = (Math.max(own.places.length, other.places.length) * 2) / 3
   if (own.places.length === 0 || Math.min(own.places.length, other.places.length) < fewest) {
     return Option.none()
   }
   const [twins, back] = [new Map<string, Place>(), new Map<string, Place>()]
   const isFree = (mine: Place, their: Place): boolean => !twins.has(mine.id) && !back.has(their.id)
-  const put = (mine: Place, their: Place | undefined) => {
-    if (their !== undefined && isFree(mine, their)) {
+  const put = (mine: Place | undefined, their: Place | undefined) => {
+    if (mine !== undefined && their !== undefined && isFree(mine, their)) {
       twins.set(mine.id, their)
       back.set(their.id, mine)
     }
@@ -90,19 +95,27 @@ const match = (own: Shape, other: Shape): Option.Option<Match> => {
       put(mine, same)
     }
   }
+  for (const [at, theirs] of held) {
+    put(own.places[at], other.places[theirs])
+  }
   for (const mine of own.places) {
-    const same = Array.findFirst(other.alike.get(mine.whole) ?? [], (each) => isFree(mine, each))
+    const alike = unsure.has(mine.classType) ? [] : (other.alike.get(mine.whole) ?? [])
+    const same = Array.findFirst(alike, (each) => isFree(mine, each))
     put(mine, Option.getOrUndefined(same))
   }
 
   const [here, there] = [pastOthers(own, other), pastOthers(other, own)]
-  // Whether two nodes are one, as far as it is known: 2 when they are a pair, 1 when they can become one.
+  const told = new Set(Array.map(held, ([at]) => at))
+  // Whether two nodes are one, as far as it is known: 2 when they are a pair, 1 when they can become one. More for one that
+  // was told by what it holds: a ControlNet's file says more of what applies it than the two texts that go through it.
   const agree = (id: string, theirId: string): number => {
     const [mine, their] = [own.byId.get(id), other.byId.get(theirId)]
     return mine === undefined || their === undefined
       ? 0
       : twins.get(id)?.id === theirId
-        ? 2
+        ? told.has(mine.index)
+          ? 5
+          : 2
         : mine.classType === their.classType && isFree(mine, their)
           ? 1
           : 0
@@ -128,7 +141,7 @@ const match = (own: Shape, other: Shape): Option.Option<Match> => {
     }
     const isSameAround = mine.above === their.above || mine.below === their.below
     // That they go by the same inputs only tells which of several it is.
-    return sources + readers > 0 || (isSameAround && inputs > 0)
+    return sources + readers > 0 || (isSameAround && inputs > 0) || mine.whole === their.whole
       ? sources * 1e6 + readers * 1e3 + (isSameAround ? 100 : 0) + inputs
       : 0
   }
@@ -154,6 +167,32 @@ const match = (own: Shape, other: Shape): Option.Option<Match> => {
       })
 }
 
+interface Known {
+  /** The classes that one of the two has more nodes of, or several in the same place. */
+  readonly unsure: ReadonlySet<string>
+  /** By the ids that both have, and what is held by a node of each. */
+  readonly matches: Map<string, Option.Option<Match>>
+}
+
+const knownOf = Function.memoize((own: Form) =>
+  Function.memoize((other: Form): Known => {
+    const differing = Array.filter(own.counts.keys(), (name) => own.counts.get(name) !== other.counts.get(name))
+    return { unsure: new Set([...differing, ...own.doubled, ...other.doubled]), matches: new Map() }
+  })
+)
+
+const heldIn = (own: Facts, other: Facts, unsure: ReadonlySet<string>): Held =>
+  Array.flatMap(unsure.size === 0 ? [] : own.nodes, (mine, at) => {
+    const holding = ({ nodes }: Facts) =>
+      Array.filter(nodes, ({ classType, holds }) => classType === mine.classType && holds === mine.holds)
+    if (!unsure.has(mine.classType) || mine.holds === "" || holding(own).length > 1) {
+      return []
+    }
+    const [same, ...others] = holding(other)
+    const their = other.shape.byId.get(same?.id ?? "")
+    return their === undefined || others.length > 0 ? [] : [[at, their.index] as const]
+  })
+
 // Where in both workflows the ids are that they share.
 const sharedIds = (own: Shape, other: Shape): string => {
   let text = ""
@@ -164,21 +203,36 @@ const sharedIds = (own: Shape, other: Shape): string => {
   return text
 }
 
-const matchesOf = Function.memoize((_own: Form) =>
-  Function.memoize((_other: Form) => new Map<string, Option.Option<Match>>())
-)
-
-// What goes together depends on nothing else than the forms and the ids that both have. With new ids in each run, each
-// two runs have shapes of their own, but there are only a few forms.
-const pairsOf = Function.memoize((own: Shape) =>
-  Function.memoize((other: Shape): Option.Option<Pairs> => {
-    const known = matchesOf(own.form)(other.form)
-    const ids = sharedIds(own, other)
-    const its = known.get(ids) ?? match(own, other)
-    known.set(ids, its)
-    return Option.map(its, ({ back, twins }) => ({ own, other, twins, back }))
+/**
+ * What goes together depends on nothing else than the forms, the ids that both have, and what is held by a node of each.
+ * With new ids in each run, each two runs have shapes of their own, but there are only a few forms.
+ */
+const pairing = Function.memoize((own: Shape) =>
+  Function.memoize((other: Shape) => {
+    const { matches, unsure } = knownOf(own.form)(other.form)
+    const [ids, byHeld] = [sharedIds(own, other), new Map<string, Option.Option<Pairs>>()]
+    return (mine: Facts, their: Facts): Option.Option<Pairs> => {
+      // The same ids for the same nodes say all.
+      const held = own === other ? [] : heldIn(mine, their, unsure)
+      const heldText = Array.join(
+        Array.map(held, ([at, theirs]) => `${at} ${theirs}`),
+        ","
+      )
+      const known = byHeld.get(heldText)
+      if (known !== undefined) {
+        return known
+      }
+      const text = `${ids} ${heldText}`
+      const its = matches.get(text) ?? match(own, other, unsure, held)
+      matches.set(text, its)
+      const pairs = Option.map(its, ({ back, twins }) => ({ own, other, twins, back }))
+      byHeld.set(heldText, pairs)
+      return pairs
+    }
   })
 )
+
+const pairsOf = (own: Facts, other: Facts): Option.Option<Pairs> => pairing(own.shape)(other.shape)(own, other)
 
 /** A run to hold another one against, and which node of it each of that one's is. */
 export interface Other {
@@ -197,7 +251,7 @@ export const pairedWith = ({ byId }: Runs, own: Facts, isMeant: (other: Facts) =
   Array.flatMap(Array.fromIterable(byId.values()), (facts) => {
     const isComparable =
       facts.sender !== own.sender && isCounted(facts) && facts.run.key === own.run.key && isMeant(facts)
-    return Array.map(Option.toArray(isComparable ? pairsOf(own.shape)(facts.shape) : Option.none()), (pairs) => ({
+    return Array.map(Option.toArray(isComparable ? pairsOf(own, facts) : Option.none()), (pairs) => ({
       facts,
       pairs
     }))

@@ -47,7 +47,11 @@ export interface Reader {
  * forms.
  */
 export interface Form {
-  readonly places: ReadonlyArray<Pick<Place, "above" | "below" | "rank" | "whole">>
+  readonly places: ReadonlyArray<Pick<Place, "above" | "below" | "classType" | "rank" | "whole">>
+  /** How many nodes of each class there are. */
+  readonly counts: ReadonlyMap<string, number>
+  /** The classes that have several nodes in the same place. */
+  readonly doubled: ReadonlySet<string>
 }
 
 /** The nodes of a workflow without their settings. Runs that have the same share one. */
@@ -143,12 +147,19 @@ const formOf = (nodes: ReadonlyArray<Wired>, readers: Shape["readers"], numberOf
       )
   )
   const ranks = new Map(Array.map(Array.fromIterable(above.keys()), (id, rank) => [id, rank]))
-  return {
-    places: Array.map(nodes, ({ id }) => {
-      const [over, under] = [above.get(id) ?? 0, below.get(id) ?? 0]
-      return { rank: ranks.get(id) ?? 0, above: over, below: under, whole: numberOf(`whole ${over} ${under}`) }
-    })
+  const places = Array.map(nodes, ({ classType, id }) => {
+    const [over, under] = [above.get(id) ?? 0, below.get(id) ?? 0]
+    return { classType, rank: ranks.get(id) ?? 0, above: over, below: under, whole: numberOf(`whole ${over} ${under}`) }
+  })
+  const [counts, taken, doubled] = [new Map<string, number>(), new Set<number>(), new Set<string>()]
+  for (const { classType, whole } of places) {
+    counts.set(classType, (counts.get(classType) ?? 0) + 1)
+    if (taken.has(whole)) {
+      doubled.add(classType)
+    }
+    taken.add(whole)
   }
+  return { places, counts, doubled }
 }
 
 /** Reads where each node is in a workflow. Only shapes that were read by the same function can be compared. */
@@ -169,7 +180,7 @@ export const shaping = (): ((nodes: ReadonlyArray<Wired>) => Shape) => {
     forms.set(text, form)
     const places = Array.flatMap(form.places, (its, index): ReadonlyArray<Place> => {
       const node = nodes[index]
-      return node === undefined ? [] : [{ id: node.id, classType: node.classType, links: node.links, index, ...its }]
+      return node === undefined ? [] : [{ ...its, id: node.id, links: node.links, index }]
     })
     const alike = new Map<number, Array<Place>>()
     for (const place of places) {
