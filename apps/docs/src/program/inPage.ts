@@ -76,6 +76,7 @@ export const run = (id: string, values: Record.ReadonlyRecord<string, string | n
         away: setup.away,
         visit: Option.getOrUndefined(Option.map(visit, (each) => visitOf(each, guest))),
         presses: guest.presses,
+        stop: Option.getOrUndefined(setup.stop),
         hasTalk: Option.isSome(setup.talk)
       })
     })

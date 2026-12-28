@@ -78,6 +78,8 @@ describe("the notes at the top of a program", () => {
           "// @file boat.json /data/files/boat.json",
           "// @away 127.0.0.1:8188 0 1500",
           "// @away 127.0.0.1:8189 400",
+          "// @away gpu-0:8188 500 900 restarts",
+          "// @stop kill 3000 4000",
           "// @graph",
           "// @talk",
           "// @fails",
@@ -99,9 +101,11 @@ describe("the notes at the top of a program", () => {
       env: { COMFY_URL: "http://127.0.0.1:8189", GREETING: "hello you" },
       files: [["boat.json", "/data/files/boat.json"]],
       away: [
-        { host: "127.0.0.1:8188", from: 0, to: Option.some(1500) },
-        { host: "127.0.0.1:8189", from: 400, to: Option.none() }
+        { host: "127.0.0.1:8188", from: 0, to: Option.some(1500), restarts: false },
+        { host: "127.0.0.1:8189", from: 400, to: Option.none(), restarts: false },
+        { host: "gpu-0:8188", from: 500, to: Option.some(900), restarts: true }
       ],
+      stop: Option.some({ by: "kill" as const, at: 3000, again: 4000 }),
       hasGraph: true,
       talk: Option.some({ looks: false }),
       fails: true,
