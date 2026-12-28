@@ -1,0 +1,17 @@
+{
+  "name": "@effect-comfy/retouch",
+  "version": "0.0.0",
+  "private": true,
+  "description": "An app for one job: change one part of a photo, and nothing else",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "scripts": {
+    "start": "bun --conditions=@effect-comfy/source src/main.ts"
+  },
+  "dependencies": {
+    "@effect/platform-node": "4.2.0",
+    "effect": "4.2.0",
+    "effect-comfy": "workspace:*"
+  }
+}

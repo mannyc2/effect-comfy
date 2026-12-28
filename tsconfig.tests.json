@@ -16,7 +16,8 @@
     { "path": "apps/cli" },
     { "path": "apps/console" },
     { "path": "apps/tui" },
-    { "path": "apps/native" }
+    { "path": "apps/native" },
+    { "path": "apps/retouch" }
   ],
   "include": [
     "packages/*/test",

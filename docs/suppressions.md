@@ -55,6 +55,15 @@ The list should only shrink.
 - `apps/docs/test/program/play.test.ts`, `oxlint-disable-next-line effect/noTryCatch`: and this
 - `apps/docs/test/reference/small/src/Shelf.ts`, `oxlint-disable-next-line effect/noThrowStatement`: nobody runs it, and only what never returns fits both signatures
 - `apps/docs/vite.config.ts`, `oxlint-disable-next-line effecttsgo/strict-effect-provide`: Vite calls it, so each time is a program of its own
+- `apps/retouch/src/main.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: the composition root picks Node's HTTP server
+- `apps/retouch/src/main.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: a computed key widens to a string index
+- `apps/retouch/src/main.ts`, `oxlint-disable-next-line effect/noInterruptibleMemo`: a page that is closed while it is built leaves the next one to build it
+- `apps/retouch/src/main.ts`, `oxlint-disable-next-line effecttsgo/strict-effect-provide`: which ComfyUI it is depends on the arguments
+- `apps/retouch/src/main.ts`, `oxlint-disable-next-line effecttsgo/strict-effect-provide`: which ComfyUI it is depends on the arguments
+- `apps/retouch/src/page/Stage.ts`, `oxlint-disable-next-line effecttsgo/global-timers`: a press that lasts, measured where it is heard
+- `apps/retouch/src/page/Studio.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: the worker answers each question with its own kind of value
+- `apps/retouch/src/page/Studio.ts`, `oxlint-disable-next-line unicorn/require-post-message-target-origin`: a worker has no origin to name
+- `apps/retouch/src/page/worker.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: the page's side gives each question its own arguments
 - `examples/src/07-share-comfyui.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: the example picks Node's HTTP server, as an app would
 - `examples/src/11-multi-backend-host.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: the example picks Node's HTTP server, as an app would
 - `packages/effect-comfy/live.d.comfy.ts`, `oxlint-disable-next-line unicorn/require-module-specifiers`: a file that exports nothing is not a module

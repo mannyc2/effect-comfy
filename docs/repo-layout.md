@@ -138,6 +138,8 @@ apps/                     composition roots: wire layers to a platform and run
   native/                 private: Effect UI native Fabric monitor (macOS / iOS / Android) sharing ConsoleMonitorLogic
   docs/                   private: the documentation site, an Effect UI app written to static files; its
                           stack is alchemy.docs.ts
+  retouch/                private: an app for one job, changing one part of a photo and nothing else (Effect UI,
+                          ComfyHost); `bun run retouch`
 
 comfyui/                  what runs inside ComfyUI, in Python
   effect-comfy-bridge/    the add-on ./session and ./local need: a ComfyUI custom node, installed by copying the
@@ -535,6 +537,9 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   All four are private and nothing in `packages/effect-comfy` or `apps/cli` imports them. Delete
   those four folders, remove their project references from `tsconfig.json` and
   `tsconfig.tests.json`, and drop the `packages/console-data/src/**` override from `.oxlintrc.json`.
+
+- **The retouching app (`apps/retouch`).** Nothing imports it. Delete the folder, remove its project reference
+  from `tsconfig.json` and `tsconfig.tests.json`, and drop the `retouch` script from the root `package.json`.
 
 - **The documentation site (`apps/docs`).** Nothing imports it. Delete the folder and `alchemy.docs.ts`,
   remove its project reference from `tsconfig.json`, its line in `tsconfig.tests.json` and in `.gitignore`,

@@ -81,6 +81,15 @@
         "effect-comfy": "workspace:*",
       },
     },
+    "apps/retouch": {
+      "name": "@effect-comfy/retouch",
+      "version": "0.0.0",
+      "dependencies": {
+        "@effect/platform-node": "4.2.0",
+        "effect": "4.2.0",
+        "effect-comfy": "workspace:*",
+      },
+    },
     "apps/tui": {
       "name": "@effect-comfy/tui",
       "version": "0.0.0",
@@ -235,6 +244,8 @@
     "@effect-comfy/docs": ["@effect-comfy/docs@workspace:apps/docs"],
 
     "@effect-comfy/native": ["@effect-comfy/native@workspace:apps/native"],
+
+    "@effect-comfy/retouch": ["@effect-comfy/retouch@workspace:apps/retouch"],
 
     "@effect-comfy/tui": ["@effect-comfy/tui@workspace:apps/tui"],
 

@@ -8,6 +8,7 @@
     { "path": "apps/tui" },
     { "path": "apps/native" },
     { "path": "apps/docs" },
+    { "path": "apps/retouch" },
     { "path": "examples" },
     { "path": "tsconfig.tests.json" }
   ]
