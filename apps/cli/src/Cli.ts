@@ -210,9 +210,9 @@ export const commands = [
  * The procedures an MCP client sees. `QueueStatus`, `Events` and
  * `SubscribeLogs` never end, so they are not tools. `GetImage` and
  * `GetAssetContent` return an MCP image content block, or the size of a file
- * that is not an image; `UploadImage`, `UploadMask` and `UploadAsset` take
- * base64-encoded bytes. `GetImageStream` and `GetAssetContentStream` are not
- * tools, since a tool's answer is read whole.
+ * that a model is not shown, and why; `UploadImage`, `UploadMask` and
+ * `UploadAsset` take base64-encoded bytes. `GetImageStream` and
+ * `GetAssetContentStream` are not tools, since a tool's answer is read whole.
  *
  * @since 0.0.0
  * @category constants

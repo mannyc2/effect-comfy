@@ -7,10 +7,15 @@
 import { Array, Context, Effect, Layer, MutableRef, Predicate, Schedule, Stream, String } from "effect"
 import { HttpClient, HttpClientError, type HttpClientRequest, HttpClientResponse } from "effect/http"
 import { Socket } from "effect/socket"
+import { TestClock } from "effect/testing"
 import { ComfyClient, ComfyConnection } from "../src/index.ts"
 
 type Request = HttpClientRequest.HttpClientRequest
 type Answered = Effect.Effect<HttpClientResponse.HttpClientResponse, HttpClientError.HttpClientError>
+
+/** Does `effect` while time passes, for what is tried again a little later. */
+export const inTime = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.raceFirst(effect, Effect.forever(TestClock.adjust("100 millis")))
 
 /** What becomes of one request, given what ComfyUI answers when it gets there. */
 export interface Route {
@@ -216,7 +221,7 @@ export const cuttable = Effect.gen(function* () {
   const http = yield* HttpClient.HttpClient
   const webSocket = yield* Socket.WebSocketConstructor
   const context = yield* Layer.build(
-    Layer.fresh(ComfyClient.layerFromConnection).pipe(
+    ComfyClient.layerFromConnection.pipe(
       Layer.provideMerge(ComfyConnection.layer({ baseUrl, reconnect: Schedule.spaced("1 second"), probeAfter: false })),
       Layer.provide(
         Layer.succeed(
@@ -248,7 +253,7 @@ export const through = Effect.fnUntraced(function* (routes: Routes) {
   const { baseUrl } = yield* ComfyConnection.ComfyConnection
   const http = yield* HttpClient.HttpClient
   const context = yield* Layer.build(
-    Layer.fresh(ComfyClient.layerFromConnection).pipe(
+    ComfyClient.layerFromConnection.pipe(
       Layer.provideMerge(ComfyConnection.layer({ baseUrl })),
       Layer.provide(
         Layer.succeed(

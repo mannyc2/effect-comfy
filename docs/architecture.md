@@ -291,10 +291,15 @@ How the handlers do it:
 - ComfyUI sends a prompt's events only to the socket whose client id queued it, so `Run` sends the
   connection's client id with `POST /api/prompt`. It subscribes and drops stale events _before_ the
   POST, so no event of the new prompt is lost and none of an older one is mistaken for it.
-- The prompt id is chosen before sending, so a POST whose answer is lost is retried only after
-  checking the queue and the history for that id: the workflow is queued once. A caller's own prompt
-  id is looked up the same way before the first POST, since ComfyUI queues an id it already has
-  again; a caller that retries with the same id gets the prompt it queued before. Calls at once with
+- The prompt id is chosen before sending, so a POST whose answer is lost, or comes from a proxy that
+  gave up (a 5xx other than 500, the one ComfyUI sends itself), is retried only after checking the
+  queue and the history for that id: the workflow is queued once. ComfyUI reads a large workflow a
+  part at a time, answers others in between and goes on when its caller has gone, so the id is looked
+  for five times in a second and a half before it counts as lost, after the retry too. A call that is
+  stopped during a POST does not wait for that: its prompt is looked for in the background, a stopped
+  `Run` cancels it there, and the next call with the id waits until then. A caller's own prompt id is looked up before the first
+  POST too, since ComfyUI queues an id it already has again; a caller that retries with the same id
+  gets the prompt it queued before. Calls at once with
   one id take turns (`internal/gate.ts`), from the look-up until the post is answered, so the second
   finds the prompt the first queued; two processes on one ComfyUI cannot, and may still queue it
   twice. `Run` follows that prompt where it is: queued, running, or finished, to how it ended. One
@@ -304,8 +309,8 @@ How the handlers do it:
   while the queue has the id: a caller may give both runs one `queueNumber`. A stopped `Run` does
   not wait for ComfyUI, whose node only looks for the interrupt at its next step (a whole model load
   later at worst). So a `Run` made again at once waits for the cancel under way (`cancelGate` in
-  `internal/prompts.ts`), and then for the prompt last interrupted from here, by a stopped `Run` or
-  by `Interrupt`, to leave the queue, before it looks the id up. One that failed is reported as it
+  `internal/prompts.ts`), and then for its prompt to leave the queue, if a stopped `Run` or
+  `Interrupt` interrupted it from here, before it looks the id up. One that failed is reported as it
   failed; running it again takes a new id. The workflow is made, and a template's files uploaded,
   only when it is queued, so a retry of a `RunTemplate` that finds its prompt uploads nothing again.
   The workflow it sends for the files ComfyUI saves is made there too, since it names the uploaded
@@ -547,7 +552,11 @@ The contract decides the operations; the client keeps its plain service API.
     `RpcTest.makeClient` wraps, set so a defect fails only its own call), talking to ComfyUI
     directly. This is what most library users want.
   - `ComfyClient.layerFromConnection`: the same, over a `ComfyConnection` provided from outside,
-    so the client and a `ComfyHost` can share one WebSocket and client id.
+    so the client and a `ComfyHost` can share one WebSocket and client id. The layer is fresh, as are the
+    host's, a pool's client and `ComfyUploads.layer`: memoized, one over a second ComfyUI would be the first
+    one's, and a host would answer with the client's handlers, which hide no traceback from its callers. What must
+    be there once for a connection, the turns of calls with one prompt id and the hold on ComfyUI's log, is in a
+    memo map that the connection carries (`internal/oncePerConnection.ts`).
   - `ComfyClient.layerReplacing`: the same wiring in front of any other `ComfyClient`. It answers the
     procedures the caller replaces and passes every other call on. The layer is fresh, its handlers
     included, so such clients stack, and one such layer can go in front of two servers' clients: the
@@ -1012,7 +1021,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   server joins a header that is both on the connection and in a call, and `Bearer a, Bearer b` is
   nobody's token. For the same reason a remote client sends the `x-comfy-*` headers it is given in
   each call, under the call's own, and not on the connection (`internal/callHeaders.ts`). `TemplateTools` also attaches up to four saved output images as MCP
-  `ImageContent` blocks via `Toolkit.HandlerContext.modelOutput` alongside `structuredContent`
+  `ImageContent` blocks via `Toolkit.HandlerContext.modelOutput` alongside `structuredContent`,
+  with a text that names each picture it leaves out and why,
   unless `includeImages: false`, and accepts inline `{ filename, bytes }` (base64) uploads on
   upload-capable template inputs.
 - `src/RpcGuards.ts`: middleware for the host. `BearerToken` (with `layerBearerToken(token)`,

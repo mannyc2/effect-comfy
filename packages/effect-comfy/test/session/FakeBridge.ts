@@ -21,7 +21,6 @@ import {
   SubscriptionRef
 } from "effect"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
-import { TestClock } from "effect/testing"
 import { ComfyConnection } from "../../src/index.ts"
 import { IfRunning } from "../../src/internal/ifRunning.ts"
 import { NodeSession } from "../../src/session/index.ts"
@@ -470,7 +469,3 @@ export const openSession = Effect.fnUntraced(function* (options?: NodeSession.Op
   const another = (more?: NodeSession.Options) => Effect.provideContext(NodeSession.make(more), context)
   return { fake: Context.get(context, FakeBridge), session: yield* another(options), another }
 })
-
-/** Does `effect` while time passes, for what is tried again a little later. */
-export const inTime = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  Effect.raceFirst(effect, Effect.forever(TestClock.adjust("100 millis")))

@@ -3,7 +3,7 @@
  * their inputs, what a call gives the procedure, and what it answers.
  */
 import { assert, describe, layer } from "@effect/vitest"
-import { Array, Effect, Queue, Record, Schema, Stream, String } from "effect"
+import { Array, Bytes, Effect, Queue, Record, Schema, Stream, String } from "effect"
 import { Tool } from "effect/ai"
 import type { Headers } from "effect/http"
 import { OpenRpc, Rpc, RpcGroup, RpcTest } from "effect/rpc"
@@ -34,6 +34,7 @@ class Shapes extends RpcGroup.make(
   Rpc.make("models.list", { success: Schema.Array(Schema.String) }).annotate(Tool.Readonly, true),
   Rpc.make("models.clear").annotate(Tool.Destructive, true),
   Rpc.make("Picture", { success: Schema.Uint8Array }),
+  Rpc.make("Poster", { success: Schema.Uint8Array }),
   Rpc.make("Model", { success: Schema.Uint8Array }),
   Rpc.make("Queue", { error: Busy }),
   Rpc.make("Count", { payload: { to: Schema.Int }, success: Schema.Int, stream: true }),
@@ -63,11 +64,14 @@ const isNothing = Schema.is(Nothing)
 
 const callerOf = (headers: Headers.Headers) => Record.filter(headers, (_value, name) => name === "authorization")
 
+const poster = Bytes.concat([FakeComfy.imageBytes, new Uint8Array(8 * 1024 * 1024)])
+
 const Handlers = Shapes.toLayer({
   Version: () => Effect.succeed({ version: "0.48.0" }),
   "models.list": () => Effect.succeed(["sdxl", "flux"]),
   "models.clear": () => Effect.void,
   Picture: () => Effect.succeed(FakeComfy.imageBytes),
+  Poster: () => Effect.succeed(poster),
   Model: () => Effect.succeed(new Uint8Array([1, 2, 3])),
   Queue: () => new Busy({ message: "3 prompts are ahead", ahead: 3 }),
   Count: ({ to }) => Stream.take(Stream.range(1, 9), to),
@@ -218,12 +222,23 @@ layer(Handlers)("RpcMcp", (it) => {
       ["nothing without a value, not { value: null }", "models.clear", undefined, ""],
       ["a picture as one", "Picture", undefined, "image"],
       [
+        "a picture too large for a model by its size, its type and why",
+        "Poster",
+        undefined,
+        `Binary payload (${poster.length} bytes, image/png): over 8 MiB, the most a model is sent`
+      ],
+      [
         "a stream of bytes by its count and last element",
         "Chunks",
         { count: 2, last: "Ag==" },
         '{"count":2,"last":"Ag=="}'
       ],
-      ["other bytes by their size and type", "Model", undefined, "Binary payload (3 bytes, application/octet-stream)"]
+      [
+        "other bytes by their size, their type and why",
+        "Model",
+        undefined,
+        "Binary payload (3 bytes, application/octet-stream): not a PNG, JPEG, GIF or WebP"
+      ]
     ])("answers %s", ([_what, procedure, answer, content]) =>
       Effect.gen(function* () {
         const result = yield* call(procedure)

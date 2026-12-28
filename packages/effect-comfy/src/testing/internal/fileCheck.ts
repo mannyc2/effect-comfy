@@ -1,10 +1,10 @@
 /** ComfyUI's check of the files that a prompt's loaders name. */
-import { Array, Option, Record, Schema, String } from "effect"
+import { Array, HashSet, Option, Record, Schema, String } from "effect"
 import type * as ApiWorkflow from "../../workflow/ApiWorkflow.ts"
 import * as FileLoaders from "./fileLoaders.ts"
 import * as Python from "./python.ts"
 import { comfyFolders, inputFolder, pathOf } from "./folders.ts"
-import { classTypeOf, decodeLink, inputsOf } from "./nodes.ts"
+import { classTypeOf, inputsOf, readBy } from "./nodes.ts"
 
 /**
  * ComfyUI's `annotated_filepath`: a name that ends in `[output]`, `[input]` or
@@ -110,13 +110,13 @@ const ownIssues = (
 /**
  * ComfyUI's `validate_prompt`, for the one check the fake makes of a node: that
  * a loader's file `exists`. It checks each output node (each whose class the node
- * classes call one, among `targets` when the body names them), and every node
- * it links to before it; a node fails when its own check does or a node it
- * links to fails. As in ComfyUI, an output that fails adds itself to the
- * `dependent_outputs` of every node checked so far whose own check failed,
- * and the refusal's `details` give the issues of the outputs themselves. A
- * prompt with no output node is not refused here: the fake queues it, where
- * ComfyUI answers `prompt_no_outputs`.
+ * classes call one, or do not have when it reads another node and none reads it,
+ * among `targets` when the body names them), and every node it links to before it;
+ * a node fails when its own check does or a node it links to fails. As in ComfyUI,
+ * an output that fails adds itself to the `dependent_outputs` of every node
+ * checked so far whose own check failed, and the refusal's `details` give the
+ * issues of the outputs themselves. A prompt with no output node is not refused
+ * here: the fake queues it, where ComfyUI answers `prompt_no_outputs`.
  */
 export const checkFiles = (
   classes: Readonly<Record<string, unknown>>,
@@ -124,11 +124,13 @@ export const checkFiles = (
   workflow: ApiWorkflow.ApiWorkflow,
   targets: ReadonlyArray<string> | undefined
 ): FileCheck => {
+  const read = HashSet.fromIterable(Array.flatMap(Record.keys(workflow), (node) => readBy(workflow, node)))
   const isOutput = (node: string) =>
-    Option.exists(Record.get(classes, classTypeOf(workflow, node)), (definition) =>
-      Option.isSome(decodeOutputNode(definition))
-    ) &&
-    (targets === undefined || Array.contains(targets, node))
+    (targets === undefined || Array.contains(targets, node)) &&
+    Option.match(Record.get(classes, classTypeOf(workflow, node)), {
+      onNone: () => !HashSet.has(read, node) && Array.isReadonlyArrayNonEmpty(readBy(workflow, node)),
+      onSome: (definition) => Option.isSome(decodeOutputNode(definition))
+    })
   const outputs = Array.filter(Record.keys(workflow), (node) => isOutput(node))
   // Each node checked, in the order its check ended, as ComfyUI's `validated` dict.
   const validated = new Map<string, { readonly valid: boolean; readonly issues: ReadonlyArray<Issue> }>()
@@ -141,12 +143,9 @@ export const checkFiles = (
     if (Array.contains(visiting, node)) {
       return true
     }
-    const upstream = Array.filter(
-      Array.getSomes(Array.map(Record.values(inputsOf(workflow, node)), (value) => decodeLink(value))),
-      ([id]) => Record.has(workflow, id)
-    )
+    const upstream = Array.filter(readBy(workflow, node), (id) => Record.has(workflow, id))
     // Every link is checked, as ComfyUI checks every input, before the node's own check.
-    const linked = Array.map(upstream, ([id]) => validate(id, [...visiting, node]))
+    const linked = Array.map(upstream, (id) => validate(id, [...visiting, node]))
     const issues = ownIssues(exists, workflow, node)
     const valid = Array.every(linked, (passed) => passed) && Array.isReadonlyArrayEmpty(issues)
     validated.set(node, { valid, issues })

@@ -23,7 +23,8 @@
  *   array, a string) comes back as `{ value }`. A procedure without a success
  *   value returns no content. A unary procedure whose success is a `Uint8Array`
  *   (such as `GetImage`) returns an MCP image content block when the bytes are
- *   a PNG, JPEG, GIF or WebP image (or a short text summary otherwise).
+ *   a PNG, JPEG, GIF or WebP image of 8 MiB at most, and otherwise a line of
+ *   text with their size, their type and why they are not shown.
  * - A declared error, or an error from the server's RPC middleware, becomes an
  *   `isError` tool result carrying the encoded error. A defect never reaches
  *   the agent: `McpServer` logs it and answers "Tool execution failed due to
@@ -63,8 +64,8 @@ import {
   type Procedure,
   procedures
 } from "../internal/erasedRpc.ts"
-import { isImageMimeType, mimeTypeOf } from "../internal/media.ts"
-import { callHeaders, streamSummary, summarize, toolName, toolNameProblems } from "./internal/mcpTools.ts"
+import { mimeTypeOf } from "../internal/media.ts"
+import { callHeaders, pictureType, streamSummary, summarize, toolName, toolNameProblems } from "./internal/mcpTools.ts"
 
 export {
   /**
@@ -115,10 +116,16 @@ const binaryContent = (answer: unknown): McpSchema.CallToolResult["content"] => 
     return []
   }
   const { value } = answer
-  const mimeType = mimeTypeOf(value)
-  return isImageMimeType(mimeType)
-    ? [McpSchema.ImageContent.make({ type: "image", data: value, mimeType })]
-    : [McpSchema.TextContent.make({ type: "text", text: `Binary payload (${value.length} bytes, ${mimeType})` })]
+  return [
+    Result.match(pictureType(value), {
+      onFailure: (why) =>
+        McpSchema.TextContent.make({
+          type: "text",
+          text: `Binary payload (${value.length} bytes, ${mimeTypeOf(value)}): ${why}`
+        }),
+      onSuccess: (mimeType) => McpSchema.ImageContent.make({ type: "image", data: value, mimeType })
+    })
+  ]
 }
 
 // Whether a procedure that is not a stream answers with something else than an object.

@@ -553,8 +553,9 @@ pool, `PoolLifecycle.join` (from `effect-comfy/pool`) adds a backend once it is 
 
 To test code that uses the client, give it `FakeComfy.layerClient` from `effect-comfy/testing`: a
 fake ComfyUI in memory, with no server or GPU, that sends ComfyUI's messages in ComfyUI's order.
-`FakeComfy.layerClientWith` decides what each prompt does, and `FakeComfy.Fake` tells the test what
-the code queued and uploaded:
+It doesn't check the workflow: one that ComfyUI refuses runs there too. To have it checked, use
+`DryRun.layer`. `FakeComfy.layerClientWith` decides what each prompt does, and `FakeComfy.Fake` tells
+the test what the code queued and uploaded:
 
 ```ts
 import { assert, layer } from "@effect/vitest"

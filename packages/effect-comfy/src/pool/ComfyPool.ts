@@ -239,7 +239,8 @@ export const toComfyClient: Layer.Layer<ComfyClient.ComfyClient, never, PoolClie
       Effect.fail(isPoolError(error) ? toComfyRequestError(error) : error)
     )
   )
-)
+  // Fresh, so that a client of a second pool does not call the first one.
+).pipe(Layer.fresh)
 
 /**
  * Provides a location-transparent in-process `ComfyClient` backed by

@@ -135,4 +135,5 @@ export const layer: Layer.Layer<ClusterControl, never, ComfyBackends> = Layer.un
       )
     ).pipe(Layer.provide(AllClusterRpcs.toLayer(AllClusterRpcs.of(makeClusterHandlers(backends, directory, breaker)))))
   )
-)
+  // Fresh, so that the control of a second pool does not act on the first one.
+).pipe(Layer.fresh)

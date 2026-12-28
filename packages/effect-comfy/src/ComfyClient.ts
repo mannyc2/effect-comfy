@@ -117,18 +117,25 @@ export class ComfyClient extends Context.Service<ComfyClient, Client<RpcGroup.Rp
  * to share one connection (one WebSocket, one client id) between the client
  * and other users of the connection, such as a `ComfyHost`.
  *
+ * Each place it is provided has a client of its own, for the connection there.
+ * What is over one connection, these clients, a `ComfyHost` and a pool alike,
+ * still queues a prompt id once and follows ComfyUI's log together.
+ *
  * @since 0.0.0
  * @category layers
  */
 export const layerFromConnection: Layer.Layer<ComfyClient, never, ComfyConnection.ComfyConnection> =
   // Pure, so that a bundler leaves the handlers, and all they need, out of a page that only calls a host. Each call
-  // needs the mark: Bun keeps all of this when one inside lacks it.
-  /* @__PURE__ */ Layer.provide(
-    /* @__PURE__ */ Layer.effect(
-      ComfyClient,
-      /* @__PURE__ */ InProcess.makeClient(/* @__PURE__ */ ComfyRpcs.middleware(IfRunning.HonorIfRunning))
-    ),
-    [ComfyHandlers.layer, IfRunning.layer]
+  // needs the mark: Bun keeps all of this when one inside lacks it. Fresh, so that a client over a second connection
+  // is not the first one.
+  /* @__PURE__ */ Layer.fresh(
+    /* @__PURE__ */ Layer.provide(
+      /* @__PURE__ */ Layer.effect(
+        ComfyClient,
+        /* @__PURE__ */ InProcess.makeClient(/* @__PURE__ */ ComfyRpcs.middleware(IfRunning.HonorIfRunning))
+      ),
+      [ComfyHandlers.layer, IfRunning.layer]
+    )
   )
 
 /**
@@ -233,9 +240,7 @@ export const layerReplacing = <E = never, R = never>(
 export const layer = (
   options: ComfyConnection.Options
 ): Layer.Layer<ComfyClient, never, HttpClient.HttpClient | Socket.WebSocketConstructor> =>
-  // Fresh, so a client built with other options in the same program does not
-  // reuse the handlers memoized for the first one, and with them its server.
-  Layer.fresh(layerFromConnection).pipe(Layer.provide(ComfyConnection.layer(options)))
+  layerFromConnection.pipe(Layer.provide(ComfyConnection.layer(options)))
 
 /**
  * How to reach a host, over its WebSocket (`layerRemote`) or over HTTP

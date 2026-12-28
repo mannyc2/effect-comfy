@@ -174,7 +174,11 @@ export const PromptRoutes = Layer.mergeAll(
         outputsToExecute: files.good,
         imageOutputs: Array.filter(files.good, (node) => {
           const classType = classTypeOf(workflow, node)
-          return Option.exists(Record.get(classes, classType), (each) => definitionGivesImage(classType, each))
+          // Of a class it does not have, the fake cannot tell what it saves.
+          return Option.match(Record.get(classes, classType), {
+            onNone: () => true,
+            onSome: (each) => definitionGivesImage(classType, each)
+          })
         }),
         failedOutputs: files.failed,
         createTime

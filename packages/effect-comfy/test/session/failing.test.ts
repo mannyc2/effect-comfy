@@ -5,8 +5,8 @@ import { HttpClientResponse } from "effect/http"
 import { Graph } from "../../src/graph/index.ts"
 import { ComfySchema } from "../../src/index.ts"
 import { type NodeSession, SessionError } from "../../src/session/index.ts"
-import { only, passes, passesAfter, proxyError, refused, type Route, type Router, silent } from "../network.ts"
-import { type FakeBridge, heldCount, inTime, openSession } from "./FakeBridge.ts"
+import { inTime, only, passes, passesAfter, proxyError, refused, type Route, type Router, silent } from "../network.ts"
+import { type FakeBridge, heldCount, openSession } from "./FakeBridge.ts"
 import { Add, Count, Expire, Fail, GiveUp, Odd, Paint, Save } from "./nodes.ts"
 
 type Session = NodeSession.NodeSession["Service"]

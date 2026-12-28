@@ -71,13 +71,17 @@ const refusals = {
 const seconds = (n: number) => Effect.repeat(TestClock.adjust("1 second"), { times: n - 1 })
 
 /** A client whose WebSocket is refused each time, and whose requests go to `http`. */
-const socketless = (url: string, http: HttpClient.HttpClient, onTry: () => void = () => undefined) =>
+const socketless = (
+  url: string,
+  http: HttpClient.HttpClient,
+  onTry: (...opened: Parameters<Socket.WebSocketConstructor["Service"]>) => void = () => undefined
+) =>
   Effect.map(
     Layer.build(
       ComfyClient.layerRemote({ url }).pipe(
         Layer.provide([
-          Layer.succeed(Socket.WebSocketConstructor, () => {
-            onTry()
+          Layer.succeed(Socket.WebSocketConstructor, (...opened) => {
+            onTry(...opened)
             return refusedSocket
           }),
           Layer.succeed(HttpClient.HttpClient, http),
@@ -198,6 +202,29 @@ layer(FakeComfyNode, { buildPerTest: true })("A client of a host", (test) => {
         ["http://host.invalid/elsewhere", init]
       ])
     }).pipe(Effect.scoped)
+  )
+
+  // A page's WebSocket is given no header, as it fails when it is, and sends the login itself.
+  test.effect(
+    "opens its socket at an address with a login as it is given, and asks why it did not open with a header",
+    () =>
+      Effect.gen(function* () {
+        const opened = MutableRef.make<ReadonlyArray<unknown>>([])
+        const asked = MutableRef.make<ReadonlyArray<unknown>>([])
+        const http = HttpClient.make((request, url) =>
+          Effect.sync(() => {
+            MutableRef.update(asked, (all) => Array.append(all, [url.href, request.headers["authorization"]]))
+            return HttpClientResponse.fromWeb(request, new Response(null, { status: 401 }))
+          })
+        )
+        const comfy = yield* socketless("ws://me:secret@host.invalid/rpc", http, (...socket) => {
+          MutableRef.update(opened, (all) => Array.append(all, socket))
+        })
+        yield* TestClock.adjust("1 second")
+        assert.deepStrictEqual(yield* Effect.flip(comfy("GetSystemStats")), tokenRefused)
+        assert.deepStrictEqual(MutableRef.get(opened)[0], ["ws://me:secret@host.invalid/rpc", undefined])
+        assert.deepStrictEqual(MutableRef.get(asked), [["http://host.invalid/rpc", "Basic bWU6c2VjcmV0"]])
+      }).pipe(Effect.scoped)
   )
 
   test.effect("is given a stream as a queue when it asks for one", () =>
