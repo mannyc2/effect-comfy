@@ -77,7 +77,8 @@ describe("A node made by class name alone and given a node for a value", () => {
     ["outputs in a list", [photo.IMAGE, photo.IMAGE]],
     ["a node of one output in a list", [latent]],
     ["a node of several in a list", [photo]],
-    ["an output in an object", { image0: photo.IMAGE }]
+    ["an output in an object", { image0: photo.IMAGE }],
+    ["outputs in objects in a list", [{ image: photo.IMAGE }]]
   ])("is refused, since ComfyUI would be sent empty objects: %s", ([, images]) => {
     const refused = Result.succeed(new Graph.NodeInValue({ classType: "BatchImagesNode", input: "images" }))
     const calling = Result.try(() => Graph.unchecked("BatchImagesNode", { images }))

@@ -417,7 +417,8 @@ export function run<Case extends Identified, ArmId extends string, Arm, Trial ex
  * in the middle of a write leaves half a file, which later runs fail on.
  *
  * It is built anew in each place it is provided, so two evals of one program can
- * keep theirs in two stores.
+ * keep theirs in two stores. Two over one store find what the other has kept, but
+ * only under one layer around both does an equal call that still runs serve both.
  *
  * @since 0.0.5
  * @category layers

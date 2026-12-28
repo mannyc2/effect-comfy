@@ -1,6 +1,7 @@
 /** Runs under an id the caller picked: which prompt a call with the id of an earlier one follows, or queues. */
 import { assert, layer } from "@effect/vitest"
 import { Array, type Cause, Duration, Effect, Fiber, Latch, MutableRef, Queue, type Scope, Stream } from "effect"
+import { Socket } from "effect/socket"
 import { TestClock } from "effect/testing"
 import { ComfyClient, ComfyError, ComfySchema } from "../../src/index.ts"
 import { FakeComfy } from "../../src/testing/index.ts"
@@ -207,6 +208,26 @@ layer(Env, { buildPerTest: true })("A run with the id of an earlier prompt", (it
       const ended = yield* Effect.forkScoped(Effect.flip(Queue.collect(again)))
       yield* TestClock.adjust("5 seconds")
       assert.instanceOf(yield* Fiber.join(ended), ComfyError.PromptNotFound)
+    }).pipe(Effect.scoped)
+  )
+
+  // Two interrupted runs of a prompt under one number look the same in the history.
+  it.effect("finds it interrupted a second time, though it does not hear of it", () =>
+    Effect.gen(function* () {
+      const direct = yield* ComfyClient.ComfyClient
+      const sockets = yield* Network.breakableSockets
+      const network = yield* Effect.provideService(Network.cuttable, Socket.WebSocketConstructor, sockets.constructor)
+      const promptId = yield* ComfySchema.randomPromptId
+      const run = network.comfy("Run", { workflow: workflow("Busy"), promptId, queueNumber: 5 })
+      yield* stoppedOnceStarted(run)
+      const again = yield* inBackground(run)
+      assert.deepStrictEqual(names(yield* Queue.takeN(again, 2)), ["Queued 5", "Started"])
+      yield* network.reach({ http: Network.passes, sockets: false })
+      yield* sockets.cut
+      yield* direct("Interrupt", { promptId })
+      const ended = yield* Effect.forkScoped(Effect.flip(Queue.collect(again)))
+      yield* TestClock.adjust("20 seconds")
+      assert.instanceOf(yield* Fiber.join(ended), ComfyError.RunInterrupted)
     }).pipe(Effect.scoped)
   )
 

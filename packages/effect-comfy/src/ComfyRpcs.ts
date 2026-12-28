@@ -72,7 +72,7 @@ import {
 } from "./ComfyError.ts"
 import { ServerEvent } from "./ComfyEvents.ts"
 import { access } from "./internal/access.ts"
-import { checkedByHandler, JsonRecord } from "./internal/jsonValue.ts"
+import { checkedByHandler, GivenRecord, JsonRecord } from "./internal/jsonValue.ts"
 import { ObjectInfo } from "./workflow/NodeSpec.ts"
 import { ApiWorkflow } from "./workflow/ApiWorkflow.ts"
 import * as EditorWorkflow from "./workflow/EditorWorkflow.ts"
@@ -1126,7 +1126,7 @@ export const DescribeTemplate = Rpc.make("DescribeTemplate", {
 export const RunTemplate = Rpc.make("RunTemplate", {
   payload: {
     ...templatePayload,
-    params: Schema.optional(JsonRecord).annotate({
+    params: Schema.optional(GivenRecord).annotate({
       description: 'Values by input name: an address ("6.text"), a title ("Positive.text") or a name from settings'
     }),
     uploads: Schema.optional(Schema.Record(Schema.String, Upload)).annotate({

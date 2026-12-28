@@ -192,6 +192,24 @@ layer(Env)("WorkflowImage", (it) => {
     })
   )
 
+  it.effect("tells why a workflow cannot be kept in its image, and draws it without", () =>
+    Effect.gen(function* () {
+      const deep = Array.reduce<number, unknown>(Array.range(1, 20_000), [], (inner) => [inner])
+      const view = yield* viewOf({ nodes: [{ id: 1, type: "Note", properties: { deep } }] })
+      const reasons = yield* Effect.all([
+        Effect.flip(WorkflowImage.svg(view)),
+        Effect.flip(WorkflowImage.png(view)),
+        Effect.andThen(WorkflowImage.svg(view, { embed: false }), Effect.succeed({ reason: "drawn" }))
+      ])
+      const tooDeep =
+        "it has lists or objects too deep in each other to be kept in the image. Leave the workflow out of it"
+      assert.deepStrictEqual(
+        Array.map(reasons, ({ reason }) => reason),
+        [tooDeep, tooDeep, "drawn"]
+      )
+    })
+  )
+
   it.effect("draws a workflow with nothing in it", () =>
     Effect.gen(function* () {
       const scene = yield* WorkflowImage.scene(yield* viewOf({ nodes: [] }))

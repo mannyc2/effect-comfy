@@ -541,7 +541,8 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
     // running has started, which ComfyUI tells only the client that queued it. Each
     // take holds everything buffered, and a recheck any of it asks for checks once,
     // after the steps of the rest. The number in `entry` and `isNew` tell this run of the prompt
-    // from an earlier one under the same id, which the history keeps until this one ends.
+    // from an earlier one under the same id, which the history keeps until this one ends: once
+    // it has begun, what the history has after it is this one, however like the other.
     const follow = (
       subscription: PubSub.Subscription<ServerEvent>,
       prompt: Followed,
@@ -562,14 +563,16 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
             queueForChecks,
             connection
           )
+          const hasBegun = yield* Ref.make(isRunning)
 
           // How far the prompt is, if it runs or has ended. One in neither the queue nor
           // the history was taken off the queue, or ComfyUI restarted without it.
           const progress = Effect.fnUntraced(function* (look: Effect.Success<typeof readQueue>) {
+            const begun = yield* Ref.get(hasBegun)
             const place = yield* locateIn(
               look,
               prompt.promptId,
-              (ended) => ended.queueNumber === entry.queueNumber && isNew(ended)
+              (ended) => ended.queueNumber === entry.queueNumber && (begun || isNew(ended))
             )
             if (Option.isNone(place)) {
               return yield* new PromptNotFound({ promptId: prompt.promptId })
@@ -584,6 +587,9 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
           // while it found the prompt running can have its real start among them.
           const check = Effect.gen(function* () {
             const step = yield* checks.ask((look) => progress(look), Option.none())
+            if (Option.isSome(step)) {
+              yield* Ref.set(hasBegun, true)
+            }
             if (Option.isSome(step) && isLast(step.value)) {
               return Array.append(stepsBefore(yield* checks.rest), step.value)
             }
@@ -599,6 +605,7 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
             const steps = emittedSteps(reactions)
             if (Array.isReadonlyArrayNonEmpty(steps)) {
               yield* checks.postpone
+              yield* Ref.set(hasBegun, true)
             }
             const asks = Array.some(reactions, (reaction) => Reaction.$is("Check")(reaction)) || (yield* checks.isDue)
             return asks && !Array.some(steps, (step) => isLast(step)) ? Array.appendAll(steps, yield* check) : steps

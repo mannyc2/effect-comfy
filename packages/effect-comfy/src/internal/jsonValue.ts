@@ -53,6 +53,26 @@ export const checkedByHandler = <S extends Schema.Constraint>(schema: S) =>
 /** Values by name, each of which becomes JSON as `JSON.stringify` writes it. */
 export const JsonRecord = Schema.Record(Schema.String, JsonValue)
 
+const given = asWritten(Option.some(null))
+
+/**
+ * Values by the name of what they are for, which the call's handler checks. One that
+ * JSON has no word for is `null`, which the handler refuses: without its key, the
+ * call would go on as if nothing had been given. Only `undefined` means that.
+ */
+export const GivenRecord = Schema.Record(
+  Schema.String,
+  Schema.declare((_value: unknown): _value is unknown => true, {
+    toCodecJson: () =>
+      Schema.link<unknown>()(Schema.Json, {
+        decode: given.decode,
+        encode: SchemaGetter.transformOptional((value: Option.Option<unknown>) =>
+          Option.filter(value, (it) => Predicate.isNotUndefined(it))
+        ).pipe(SchemaGetter.compose(given.encode))
+      })
+  })
+)
+
 const encodeJson = Schema.encodeUnknownOption(Schema.toCodecJson(JsonValue))
 
 /** The JSON that `value` becomes, which a host gets in its place, or `value` when it becomes none. */

@@ -1599,18 +1599,15 @@ const sentAll = (prefix: string, inputs: Inputs, values: Readonly<Record<string,
   )
 ]
 
-const isNode = (value: unknown): boolean =>
-  isOutput(value) || Predicate.hasProperty(value, CallTypeId) || Predicate.hasProperty(value, NodeTypeId)
-
-// Whether a value is a node with no output of its own, or has a node or an
-// output right inside it, in the list that `toApiValue` wrapped too.
-const holdsNode = (value: unknown): boolean => {
-  if (isOutput(value) || !Predicate.isObject(value)) {
-    return false
-  }
-  const { __value__: list } = value
-  return isNode(value) || Array.some(Array.isArray(list) ? list : Record.values(value), (each) => isNode(each))
-}
+// Whether a value is a node or an output, or has one in it. It is read `depth`
+// deep, which ends in one that holds itself too.
+const holdsNode = (value: unknown, depth = 5): boolean =>
+  isOutput(value) ||
+  Predicate.hasProperty(value, CallTypeId) ||
+  Predicate.hasProperty(value, NodeTypeId) ||
+  (depth > 0 &&
+    Predicate.isObjectOrArray(value) &&
+    Array.some(Array.isArray(value) ? value : Record.values(value), (each) => holdsNode(each, depth - 1)))
 
 // What a node of a class sends for `values` given to `inputs`, which are none
 // when nothing describes them.
@@ -1619,7 +1616,7 @@ const sentBy = (classType: string, inputs: Inputs, values: Readonly<Record<strin
     Result.all(
       Array.map(sentAll("", inputs, values), (sent): Result.Result<Sent, ListReadsAsLink | NodeInValue> => {
         const [input, value] = sent
-        if (holdsNode(value)) {
+        if (!isOutput(value) && holdsNode(value)) {
           return Result.fail(new NodeInValue({ classType, input }))
         }
         return Option.match(ApiGraph.asMisread(value), {

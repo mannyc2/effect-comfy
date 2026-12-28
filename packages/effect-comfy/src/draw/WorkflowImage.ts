@@ -86,6 +86,19 @@ export class DrawFailed extends Schema.TaggedError<DrawFailed, { readonly brand:
 
 const failed = ({ reason }: Stage.Failure): DrawFailed => new DrawFailed({ reason })
 
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))
+
+// The JSON of the workflow that a picture keeps. A file can hold more lists one in
+// the other than can be written again.
+const kept = ({ workflow }: WorkflowView) =>
+  Effect.mapError(
+    encodeJson({ workflow }),
+    () =>
+      new DrawFailed({
+        reason: "it has lists or objects too deep in each other to be kept in the image. Leave the workflow out of it"
+      })
+  )
+
 // The most pixels a PNG has, on its longer side and in all, so that it can
 // still be posted and opened.
 const LONGEST = 8000
@@ -294,11 +307,13 @@ export const png = Effect.fnUntraced(function* (
     Effect.flatMap((ready) => Png.write(ready, { scale, background: "transparent" })),
     Effect.mapError((error) => failed(error))
   )
+  if (options.embed === false) {
+    return bytes
+  }
+  yield* kept(view)
   // What the rasterizer gives is a PNG.
-  return options.embed === false ? bytes : yield* Effect.orDie(PngMetadata.embed(bytes, { workflow: view.workflow }))
+  return yield* Effect.orDie(PngMetadata.embed(bytes, { workflow: view.workflow }))
 })
-
-const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))
 
 // A face for Chinese, Japanese or Korean is 20 MB and more, too large to put in
 // every SVG, so whoever looks at one sees such text in a face of their own, as
@@ -360,7 +375,7 @@ export const svg = Effect.fnUntraced(function* (
   }
   // Where ComfyUI's SaveSVG puts it. Nothing in it may end the CDATA early, and
   // XML has no place at all for two characters that JSON has.
-  const json = yield* Effect.orDie(encodeJson({ workflow: view.workflow }))
+  const json = yield* kept(view)
   const held = `<metadata><![CDATA[${escapeMatches(json, /((?<=\]\])>|[\u{fffe}\u{ffff}])/u)}]]></metadata>`
   const end = Option.getOrElse(String.lastIndexOf(text, "</svg>"), () => text.length)
   return `${String.slice(text, 0, end)}${held}</svg>`
