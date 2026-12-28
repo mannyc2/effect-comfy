@@ -181,6 +181,10 @@
   color: var(--soft);
   font-size: var(--small);
 }
+.result-problem {
+  margin: 0;
+  color: var(--wrong);
+}
 .result-again {
   display: inline-flex;
   align-items: center;

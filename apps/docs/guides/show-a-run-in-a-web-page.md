@@ -8,7 +8,9 @@ next: share-one-comfyui, stop-and-retry
 
 ::Result{file="stop"}
 
-Someone types a few words on your site, presses a button and watches their picture come. Your site needs two things for that: a page, and a route on your server that the page asks. The route has ComfyUI do the work. The page never talks to ComfyUI itself, so a visitor doesn't learn where it is.
+Someone types a few words on your site, presses a button and watches their picture come. Try it on the page here. No model paints there: a fake ComfyUI answers, with pictures that are ready.
+
+Your site needs two things for that: a page, and a route on your server that the page asks. The route has ComfyUI do the work. The page never talks to ComfyUI itself, so a visitor doesn't learn where it is.
 
 You can go from an empty folder to this page here. If you have a site already, made with Next.js, SvelteKit, Hono or anything else that answers a `Request` with a `Response`, the same files fit in there, and [See it in your browser](#see-it-in-your-browser) says where.
 
@@ -30,7 +32,7 @@ You need what [Get started](/guides/get-started#install-it) installs, and a work
 
 This is the script of the page. A press on the button sends the words to the route. What comes back are the bytes of a picture, and `URL.createObjectURL` makes an address of them for the `<img>`.
 
-The page itself is under the code. Type something else and press Paint. No model paints there: a fake ComfyUI answers with pictures that are ready.
+The page itself is under the code. Press Paint there too: the picture comes, but nothing says how long it takes.
 
 ## See it in your browser
 
@@ -153,4 +155,5 @@ The states tell the page the titles of your nodes, the names of the files, and w
 - **The answer ends too soon.** Hosting services stop a function after some time, and a run can take longer. In Next.js, `export const maxDuration = 300` in `route.ts` asks for five minutes. A server that is somewhere else also can't reach a ComfyUI at `127.0.0.1`: it needs [a host](/guides/share-one-comfyui).
 - **ComfyUI paints on after the visitor has left.** Vercel tells a function of that only if you ask for it, in `vercel.json`: `{ "functions": { "app/api/**/route.ts": { "supportsCancellation": true } } }`.
 - **An old picture is gone.** ComfyUI forgets its history when it restarts, and then `GET` finds nothing by the id. Keep pictures that have to last where your site keeps its other files.
+- **SvelteKit answers with status 403.** With `adapter-node` it has to know the address of your site, or it takes the page's request for one from somewhere else. Start it with `ORIGIN=https://example.com node build`.
 - **`next build` doesn't like the imports.** Set `allowImportingTsExtensions` in `tsconfig.json`, or leave out the `.ts`.

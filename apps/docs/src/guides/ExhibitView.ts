@@ -1,8 +1,8 @@
-/** What a step of a guide shows: a program that runs, commands and what they print, or what came out in the end. */
+/** What a step of a guide shows: a program that runs or its web page, commands and what they print, or what came out in the end. */
 import { Array } from "effect"
 import type { Html } from "effect/ui/html"
+import { LivePage } from "../program/LivePage.ts"
 import { Program } from "../program/Program.ts"
-import { WebPage } from "../program/WebPage.ts"
 import { Sample } from "../ui/Sample.ts"
 import { Developing } from "./Developing.ts"
 import { Exhibit, Turn } from "./Guide.ts"
@@ -36,7 +36,7 @@ export const ExhibitView = <M>(h: Html.H<M>, exhibit: Exhibit, { folds, key, mea
         .key(`${key}-samples`)
         .class("samples")
         .children(Array.map(samples, (code, index) => Sample(h, { key: `${key}-${index}`, props: { code } }))),
-    WebPage: ({ address, page }) => h.figure.key(`${key}-page`).class("result").children(WebPage(h, { address, page })),
+    WebPage: ({ page }) => LivePage(h, { key: `${key}-page`, props: page }),
     Result: ({ command, pictures, printed }) =>
       h.figure
         .key(`${key}-result`)

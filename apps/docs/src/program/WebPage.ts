@@ -17,8 +17,7 @@ interface Options<M> {
   /** Where the browser has it open. */
   readonly address: string
   readonly page: ReadonlyArray<Seen>
-  /** Left out where the page is only a picture of itself. */
-  readonly on?: Handlers<M> | undefined
+  readonly on: Handlers<M>
 }
 
 /** What the page says in words, one after the other. */
@@ -31,7 +30,7 @@ export const wordsIn = (page: ReadonlyArray<Seen>): ReadonlyArray<string> =>
     (text) => String.isNonEmpty(text)
   )
 
-const PartOf = <M>(h: Html.H<M>, part: Seen, key: string, on: Handlers<M> | undefined) =>
+const PartOf = <M>(h: Html.H<M>, part: Seen, key: string, on: Handlers<M>) =>
   Seen.match(part, {
     Field: ({ value }) =>
       h.input
@@ -40,18 +39,18 @@ const PartOf = <M>(h: Html.H<M>, part: Seen, key: string, on: Handlers<M> | unde
         .attrs({
           type: "text",
           "aria-label": "Words for the picture",
-          readonly: on?.isAtWork === true ? "" : undefined,
+          readonly: on.isAtWork ? "" : undefined,
           spellcheck: "false",
           autocomplete: "off"
         })
-        .value(on?.words ?? value)
-        .on("input", (typed) => on?.onType(typed.value)),
+        .value(on.words ?? value)
+        .on("input", (typed) => on.onType(typed.value)),
     Button: ({ isOff, text }) =>
       h.button
         .key(key)
         .class("web-page-button")
         .attrs({ type: "button", disabled: isOff === true ? "" : undefined })
-        .on("click", () => on?.onPress(text))
+        .on("click", on.onPress(text))
         .children(text),
     Bar: ({ value = 0 }) =>
       h.div
@@ -81,7 +80,7 @@ export const WebPage = <M>(h: Html.H<M>, { address, on, page }: Options<M>) => {
   const isPicture = ({ part }: (typeof parts)[number]) => Seen.guards.Picture(part)
   return h.div
     .class("web-page")
-    .attrs({ role: "group", "aria-label": `The page at ${address}`, inert: on === undefined ? "" : undefined })
+    .attrs({ role: "group", "aria-label": `The page at ${address}` })
     .children(
       h.div.class("web-page-address").children(h.span.children(address)),
       h.div.class("web-page-body").children(

@@ -55,9 +55,9 @@ const exhibit = (shown: Exhibit, others: ReadonlyArray<Beside>): string =>
       joined([file(program.file, program.code.source), ...Array.map(others, (each) => beside(each))]),
     Terminal: ({ turns }) => joined(Array.map(turns, (each) => turn(each))),
     Samples: ({ samples }) => joined(Array.map(samples, ({ source }) => fenced("ts", String.trimEnd(source)))),
-    WebPage: ({ address, page }) =>
+    WebPage: ({ page: { address, after } }) =>
       `In the end the page at \`${address}\` has ${joined(
-        Array.map(page, (each) => seen(each)),
+        Array.map(after, (each) => seen(each)),
         ", "
       )}.`,
     Result: ({ command, pictures, printed }) => {
