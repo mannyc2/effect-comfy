@@ -241,8 +241,10 @@ const make = Effect.fnUntraced(function* (
  * once it is full. Its calls compose inside `Effect.tx`.
  *
  * It ends with the program. After a restart a pool learns from its backends,
- * as it checks them, which prompts are in their queues (since 0.0.12). A prompt
- * that has ended by then, or is sent again before the first check, is made
+ * as it checks them, which prompts are in their queues (since 0.0.12), and the
+ * first prompt with an id waits until each has said so once, for at most
+ * `healthCheckTimeout` (since 0.0.14). One that did not answer may still have
+ * the prompt, which is then made twice. A prompt that has ended by then is made
  * anew. `keyValueStore` remembers those too.
  *
  * Dies with `ComfyConnection.InvalidOption` when `capacity`,

@@ -179,20 +179,20 @@ export const startBackendMonitor = (
   config: MonitorConfig,
   host: MonitorHost
 ): Effect.Effect<void> => {
+  // No span is made of it: it goes on after the call that added the backend, in whose trace it would be.
+  const check = Effect.withTracerEnabled(
+    probeBackend(host, config.healthCheckTimeout, id, config.probeCapabilities),
+    false
+  )
   if (config.healthCheckInterval !== false) {
     const baseSchedule = Schedule.spaced(config.healthCheckInterval)
     const schedule = config.jitter ? Schedule.jittered(baseSchedule) : baseSchedule
     const runNow = config.initialProbe || eager
-    const one = probeBackend(host, config.healthCheckTimeout, id, config.probeCapabilities)
-    const loop = runNow ? Effect.repeat(one, schedule) : Effect.schedule(one, schedule)
+    const loop = runNow ? Effect.repeat(check, schedule) : Effect.schedule(check, schedule)
     return FiberMap.run(probeFibers, id, Effect.asVoid(loop)).pipe(Effect.asVoid)
   }
   if (config.initialProbe) {
-    return FiberMap.run(
-      probeFibers,
-      id,
-      probeBackend(host, config.healthCheckTimeout, id, config.probeCapabilities)
-    ).pipe(Effect.asVoid)
+    return FiberMap.run(probeFibers, id, check).pipe(Effect.asVoid)
   }
   if (eager) {
     return FiberMap.run(

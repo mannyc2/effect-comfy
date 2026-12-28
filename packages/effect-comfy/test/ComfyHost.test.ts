@@ -160,7 +160,10 @@ layer(FakeComfyNode, { buildPerTest: true })("A host's pictures", (test) => {
     ["/previews/none", 404]
   ] as const)("%s answers %i", ([path, status]) =>
     Effect.gen(function* () {
-      assert.strictEqual((yield* (yield* openHost()).send("GET", path, login)).status, status)
+      const answer = yield* (yield* openHost()).send("GET", path, login)
+      assert.strictEqual(answer.status, status)
+      // A cache on the way keeps no refusal: the picture may be there by the next time.
+      assert.strictEqual(answer.headers["cache-control"], status === 200 ? "private, no-cache" : "no-store")
     }).pipe(Effect.scoped)
   )
 

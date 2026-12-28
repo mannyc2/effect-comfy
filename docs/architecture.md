@@ -416,6 +416,12 @@ and opt-in `healthEndpoints` on `ComfyHost`):
     next backend that the router ranked (`internal/failover.ts`): a read after any transient failure, a 500
     too, and a prompt only after one that surely did not queue it (never after a `POST /api/prompt` whose
     outcome is unknown). A stream goes on only until its first element, as its caller has the start of it then.
+    A prompt also goes on when a backend refuses it for something that another may have (`internal/lacking.ts`):
+    a node class, a value that isn't among an input's choices (a model), a node pack's gallery template. A
+    refusal for anything else, or for that and more, is what each backend would say, and comes back at once. The
+    pool doesn't keep in mind who lacked what, so a prompt that goes to such a backend first costs one refused
+    request each time. Nor does it read each backend's `/object_info` beforehand: that is megabytes, and old as
+    soon as a model is added. When no backend takes the prompt, the caller gets the error of the first.
     A node class whose definition fails is a workflow error too: ComfyUI answers 500 for it each time, but it counts as
     missing (`internal/nodeClasses.ts`), so `GetObjectInfo` for that class and a run of a template go on to a
     backend that has it, and the first one stays in use. When no backend has the class and one did not
@@ -440,8 +446,11 @@ and opt-in `healthEndpoints` on `ComfyHost`):
     them, also one built over a copy of the service, and no two pools do. The in-memory directory ends with
     the program, so a pool also records the prompt ids that each probe reads in a backend's queue (in any
     directory, but a prompt it has there already only every five minutes, as a store writes each to disk): after a
-    restart, a prompt still queued is not made again on another backend. One that ended meanwhile is known
-    only to a durable directory, which `comfy serve` keeps by default when it has several backends.
+    restart, a prompt still queued is not made again on another backend. In a pool of several, the first prompt
+    with an id waits for one read of each queue (`queueRead` in `ComfyBackends.ts`), whatever the backend's
+    health, which it doesn't touch. A backend that doesn't answer it within `healthCheckTimeout` isn't asked
+    again, so a prompt it has can still be made twice. One that ended meanwhile is known only to a durable
+    directory, which `comfy serve` keeps by default when it has several backends.
   - A call about a prompt (`WatchPrompt`, `GetHistory`, `GetJob`, `CancelQueued`, `Interrupt`) goes to the
     backend the directory names, or else asks them all (`internal/promptLookup.ts`). A backend that does not
     answer may have the prompt, so unless another has it, that failure is the answer. "No such prompt" and
@@ -468,34 +477,55 @@ and opt-in `healthEndpoints` on `ComfyHost`):
     - Pinning a write to the backend holding its uploads is no longer the pool's choice: the router's ranking
       (load, health, tags, model affinity) matters more than copying an image of a few megabytes, and a
       caller who wants the holder still names it with `x-comfy-backend` (`PoolRouting.withBackend`).
-    - Only input-folder files the pool uploaded are copied. A file no backend in the pool holds (its holder
-      left, or the pool never saw it) is left to ComfyUI, which reports it missing as it would without a pool.
-      Outputs and temp files are never copied, since each backend numbers its own outputs from 1 and a copy
+    - Only input-folder files are copied. The pool goes by its record of who has a file, and asks nobody
+      then. For one it has no record of (it started again, the record is over a day old, or the file came
+      another way), it asks the backends in use, with one `GET /view` each that ends after the first bytes
+      (`holdersOf` in `internal/scatter.ts`). When several have it, it reads the file from each once to compare,
+      and when they differ, or one can't be read, the write fails with `BackendRequired`: it would load one or
+      the other by where it runs. Each has 5 seconds to answer. The questions pass the circuits by, as a backend
+      that is slow to say is not out of order. The answer is recorded when each backend of the pool has given
+      one, so that no copy replaces a file nobody was told of. When a backend that couldn't say has a file of
+      that name after all, ComfyUI gives the copy another name, and the write goes to the next backend.
+    - It asks only for names that end as an image, a video, a sound or a 3D model does, so prompts and model
+      names cost nothing. It asks nobody in a pool of one, nor for a write that names its backend, which loads
+      what that one has. Of a template that is run with `params` or `uploads` it asks for the files those name
+      alone: its own may be those that are replaced. A file no backend holds is left to ComfyUI, which reports
+      it missing as it would without a pool.
+    - A backend may also report a file missing that the pool has on record there, when its container was made
+      anew at the same address, or that the pool didn't ask for. The pool then asks who has the file (those on
+      record, when there is a record), copies it there when it is one file, and sends the prompt once more. Runs
+      refused so at once do that one after another, so the file is copied once.
+    - Outputs and temp files are never copied, since each backend numbers its own outputs from 1 and a copy
       would replace one of them: a write loading outputs the pool knows of is offered to the router only among
       the backends holding all of them.
     - So one output name can be a different picture on each backend. Every answer that lists outputs (run
       events, history, jobs, `Events`) names the backend on each file, `ImageRef.backend`
       (`internal/fileOrigins.ts`), and `GetImage`, `GetImageStream`, `UploadMask` and the host's
       `/images/:filename?backend=` read it there. For a ref without one, the directory keeps every backend that
-      made a file of the name, and with no record the pool asks them all; when there are several, the call
-      fails with `BackendRequired`, which carries the `file`, rather than give one of them. A workflow names an
-      output as text (`ComfyUI_00001_.png [output]`), where no backend fits, so a run that loads such a name
-      fails the same way unless it is pinned. Under shared storage a name is one file, and `backend` is ignored.
+      made a file of the name, and with no record the pool asks them all, each for up to its
+      `unreachableAfter`, as it asks for the picture of a mask that none had within 5 seconds. When there are
+      several, the call fails with `BackendRequired`, which carries the `file`, rather than give one of them. A
+      workflow names an output as text (`ComfyUI_00001_.png [output]`), where no backend fits, so a run that
+      loads such a name fails the same way unless it is pinned. Under shared storage a name is one file, and
+      `backend` is ignored.
     - An upload's name is one file in the whole pool (`internal/uploadNames.ts`). ComfyUI stores a different
       file under a free name (`photo (1).png`) unless told to overwrite, but sees only its own folder. So an
-      upload without `overwrite` goes first to a backend that has a file of its name, which compares the two;
-      sent to any other (pinned, a mask, a `RunTemplate`'s, or no holder takes work), the pool compares its
-      bytes with the holder's file, and picks a name nobody in the pool has when they differ. Uploads that may
-      end up with one name are stored one at a time.
-    - Limits: the pool keeps apart the uploads it knows of, so not from a file that reached a backend another
-      way, or before a restart with the in-memory directory: a copy replaces such a file of the same name
-      (`ComfyUploads` names a file after its bytes, which avoids this). The pool cannot tell when a
-      backend's disk was wiped, so it may skip a copy the backend needs (ComfyUI then reports the file
-      missing). It can when the id came to name another server (`register`, `update`): that one is believed to
-      have only the uploads it was given since, unless no other backend has the file
-      (`internal/fileHolders.ts`). A re-upload under the same name on the
-      same backend during a copy is not seen; an artifact entry 0.0.3 persisted with one backend is dropped
-      when `PromptDirectory.keyValueStore` hydrates.
+      upload without `overwrite` goes first to a backend that has a file of its name, and the pool compares its
+      bytes with the holder's file, up to the first that differ. Without a record, it asks who has one, as for a
+      run. When they differ, it puts the start of the SHA-256 of the bytes into the name
+      (`photo-3fa9c1d27be04a65.png`): no other file has that name anywhere, so nobody is asked about it, and the
+      same bytes get it again. ComfyUI's numbers would have to be asked for one by one. A mask gets random
+      characters instead, as ComfyUI stores it with its picture. Uploads of one name are stored one at a time. A
+      pool of one leaves the name to ComfyUI.
+    - Limits: the pool asks nobody about a file it has on record, so a copy of it replaces a file of the same
+      name that reached a backend another way (`ComfyUploads` names a file after its bytes, which avoids
+      this). Nor does an upload count a file of a backend that is out of use or doesn't answer then, so a run
+      there later gets the upload in its place. The pool cannot tell when a backend's disk was wiped, until
+      ComfyUI reports a file missing. It can when the id came to name another server (`register`, `update`):
+      that one is believed to have only the uploads it was given since, unless no other backend has the file
+      (`internal/fileHolders.ts`). A re-upload under the same name on the same backend during a copy is not
+      seen; an artifact entry 0.0.3 persisted with one backend is dropped when `PromptDirectory.keyValueStore`
+      hydrates.
   - `PoolAffinity` decides the affinity key `ComfyRouter.consistentHash` places a write by. Each loader input that
     names a model file has a tier (`model`, `encoder`, `vae`, `processor`, `adapter`, heaviest first);
     `builtinLoaders` covers ComfyUI 0.46.4's loaders, DynamicGroup rows such as `loras.*.lora_name` included,

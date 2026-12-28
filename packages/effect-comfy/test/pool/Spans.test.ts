@@ -279,3 +279,21 @@ layer(Platform)("The span of a call to a pool", (test) => {
     })
   )
 })
+
+layer(Platform)("The health checks of a pool", (test) => {
+  test.effect("make no span, as they go on after the call that added the backend", () =>
+    Effect.gen(function* () {
+      const { spans, tracer } = recording()
+      const opened = yield* openPool([gpu], { initialProbe: true })
+      const { baseUrl } = yield* openFake()
+      yield* opened.dynamic
+        .register(gpu1, { connection: { baseUrl } })
+        .pipe(Effect.withSpan("add a GPU"), Effect.withTracer(tracer))
+      yield* opened.untilHealth(gpu1, "Healthy")
+      assert.deepStrictEqual(
+        Array.map(spans, ({ name }) => name),
+        ["add a GPU"]
+      )
+    })
+  )
+})

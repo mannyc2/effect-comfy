@@ -3,6 +3,7 @@
  * uploads a run loads are copied to the backend that runs it.
  */
 import { Array, Option, Predicate, Record, Schema, String } from "effect"
+import { Mime } from "effect/http"
 import { fileRef, type ImageRef } from "../../ComfySchema.ts"
 import { splitName } from "../../internal/files.ts"
 import * as Workflow from "../../workflow/Workflow.ts"
@@ -20,6 +21,8 @@ const isLink = Schema.is(Schema.Tuple([Schema.String, Schema.Int]))
 export interface FileSources {
   readonly workflow?: Workflow.Workflow | undefined
   readonly params?: Readonly<Record<string, unknown>> | undefined
+  /** Whether other values may take the place of the workflow's own, so that it may name files that are not loaded. */
+  readonly isChanged?: boolean
 }
 
 // The values a workflow gives its nodes: an editor node's widget values, its
@@ -80,6 +83,10 @@ export const canonicalRef = (ref: ImageRef): ImageRef => {
   return { filename, subfolder: canonicalSubfolder(subfolder), type }
 }
 
+/** Each file of `refs` once. */
+export const filesOf = (refs: ReadonlyArray<ImageRef>): ReadonlyArray<ImageRef> =>
+  Array.dedupe(Array.map(refs, (ref) => canonicalRef(ref)))
+
 /**
  * The file `value` names when an input that loads a file holds it, as ComfyUI
  * reads it: `<subfolder>/<filename>`, with an optional folder suffix.
@@ -87,15 +94,27 @@ export const canonicalRef = (ref: ImageRef): ImageRef => {
 export const fileRefOf = (value: string): Option.Option<ImageRef> =>
   Option.liftPredicate(fileRef(value), ({ filename }) => !String.isEmpty(filename))
 
+// What ComfyUI's nodes load from its input folder, by its type, or by its extension when Effect knows no type for it.
+const loadedType = /^(?:audio|image|model|video)\//u
+const loadedExtension =
+  /\.(?:aiff?|avi|fbx|flac|flv|hdr|ico|ksplat|latent|m4v|mka|mkv|ply|psd|splat|spz|tga|usdz|wma|wmv)$/iu
+
+/**
+ * Whether a value that names `ref` is worth asking the backends about when the
+ * pool has no record of the file. An output or temp file is: its suffix says that
+ * it is one. Of the others, most are a prompt, a sampler or a model's name, so
+ * only one with the extension of a picture, a video, a sound or a 3D model is.
+ */
+export const isAskedFor = ({ filename, type }: ImageRef): boolean =>
+  type !== "input" ||
+  loadedExtension.test(filename) ||
+  (String.includes(filename, ".") && Option.exists(Mime.getType(filename), (mimeType) => loadedType.test(mimeType)))
+
 /**
  * The files `sources` may name, or none when they hold more values than the
  * pool reads.
  */
-export const filesNamedBy = (sources: FileSources): Option.Option<ReadonlyArray<ImageRef>> =>
-  Option.map(
-    stringsIn([
-      ...(sources.workflow === undefined ? [] : nodeValues(sources.workflow)),
-      ...Record.values(sources.params ?? {})
-    ]),
-    (strings) => Array.getSomes(Array.map(Array.dedupe(strings), (value) => fileRefOf(value)))
+export const filesNamedBy = ({ params = {}, workflow }: FileSources): Option.Option<ReadonlyArray<ImageRef>> =>
+  Option.map(stringsIn([...(workflow === undefined ? [] : nodeValues(workflow)), ...Record.values(params)]), (texts) =>
+    filesOf(Array.getSomes(Array.map(Array.dedupe(texts), (value) => fileRefOf(value))))
   )

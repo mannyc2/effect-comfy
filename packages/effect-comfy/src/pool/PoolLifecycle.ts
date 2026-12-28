@@ -280,6 +280,10 @@ export interface JoinOptions {
  * leaves the newer one as it is, and fails: with `UnknownBackend`, or as its
  * own wait or warm-up did.
  *
+ * Give a machine without the disk of the one before it a new `id`. A file's ref
+ * names its backend by the `id` alone (`ImageRef.backend`), so an old picture's
+ * would give the new machine's file of that name.
+ *
  * **Example** (A GPU worker that joins once warm, and leaves once idle)
  *
  * ```ts import.meta.vitest

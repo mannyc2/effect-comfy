@@ -118,9 +118,14 @@ export const queryParam = (request: HttpServerRequest.HttpServerRequest, name: s
     UrlParams.getFirst(UrlParams.fromInput(url.searchParams), name)
   )
 
-/** Plain-text HTTP error response from a named `HttpStatus.Literal`. */
+const noStore = { "cache-control": "no-store" } as const
+
+/**
+ * Plain-text HTTP error response from a named `HttpStatus.Literal`. It is true of
+ * now: a cache on the way would give a 404 for a picture that is there by then.
+ */
 export const textError = (body: string, status: HttpStatus.Literal): HttpServerResponse.HttpServerResponse =>
-  HttpServerResponse.text(body, { status: HttpStatus.fromLiteral(status) })
+  HttpServerResponse.text(body, { status: HttpStatus.fromLiteral(status), headers: noStore })
 
 const parseOrigin = (raw: string): Option.Option<{ readonly origin: string; readonly host: string }> => {
   if (raw === "null") {
@@ -359,8 +364,6 @@ const isSecureRequest = (request: HttpServerRequest.HttpServerRequest): boolean 
   return Option.exists(HttpServerRequest.toURL(request), (url) => url.protocol === "https:")
 }
 
-const noStore = { "cache-control": "no-store" } as const
-
 /**
  * Mounts opt-in browser cookie session routes at `path`:
  * - `POST <path>`: accepts `Authorization: Bearer <token>` or JSON `{ token }`
@@ -534,7 +537,7 @@ const imageErrorResponse = (error: ComfyRequestError): HttpServerResponse.HttpSe
       status === HttpStatus.fromLiteral("NotFound")
         ? textError("Not found", "NotFound")
         : status === HttpStatus.fromLiteral("BadRequest") || status === HttpStatus.fromLiteral("Forbidden")
-          ? HttpServerResponse.text("Invalid image request", { status })
+          ? HttpServerResponse.text("Invalid image request", { status, headers: noStore })
           : textError("Bad gateway", "BadGateway")
   })
 

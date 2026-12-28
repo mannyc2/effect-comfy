@@ -142,7 +142,8 @@ export interface Options {
    * `InvalidAnswer`, fails the stream at once.
    *
    * In a pool, it is also how long a call that asks several ComfyUIs, such as
-   * `GetQueue`, waits for the answer of this one before it goes by the others.
+   * `GetQueue`, waits for the answer of this one before it goes by the others,
+   * and how long this one may send nothing of an upload that the pool reads.
    *
    * Defaults to 30 seconds; it must be a finite duration longer than zero.
    */

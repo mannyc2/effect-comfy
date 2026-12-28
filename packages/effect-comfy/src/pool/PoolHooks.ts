@@ -49,7 +49,8 @@ export interface BackendHealthChange {
 /**
  * One call that moved to the next backend: `procedure` says which, and
  * `promptId` which prompt when the caller gave it an id. `reason` is a short
- * label of why `from` could not take it (`ComfyUnreachable`, `CircuitOpen`).
+ * label of why `from` could not take it (`ComfyUnreachable`, `CircuitOpen`, or
+ * `PromptValidationError(...)` when it lacks a model that the prompt names).
  *
  * @since 0.0.5
  * @category models

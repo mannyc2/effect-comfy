@@ -175,7 +175,8 @@ export type Replacements = Partial<Handlers<RpcGroup.Rpcs<typeof ComfyRpcs>>>
  *       ComfyError.isOutOfMemory(error)
  *         ? Stream.unwrap(
  *             Effect.as(
- *               comfy("FreeMemory", { unloadModels: true, freeMemory: true }),
+ *               // A pool of several servers refuses it, as nobody says which one to free.
+ *               Effect.ignore(comfy("FreeMemory", { unloadModels: true, freeMemory: true })),
  *               // The prompt that failed keeps its id, so the second one needs its own.
  *               comfy("Run", { ...payload, promptId: undefined })
  *             )

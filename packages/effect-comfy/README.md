@@ -497,7 +497,8 @@ token only to callers who may read each other's prompts.
 To change what a call does for every caller, put `ComfyClient.layerReplacing` in front of the client
 you have. Its function gets that client and gives the calls to answer in its place, with the same
 payloads, answers and errors; every other call passes through. This one frees GPU memory and runs once
-more when a run is out of it, over a server, a host or a pool alike:
+more when a run is out of it, over a server, a host or a pool alike. A pool of several servers refuses
+`FreeMemory`, as nobody says which one to free, and then the run is only sent again:
 
 ```ts
 const Retrying = ComfyClient.layerReplacing((comfy) => ({
@@ -506,7 +507,7 @@ const Retrying = ComfyClient.layerReplacing((comfy) => ({
       ComfyError.isOutOfMemory(error)
         ? Stream.unwrap(
             Effect.as(
-              comfy("FreeMemory", { unloadModels: true, freeMemory: true }),
+              Effect.ignore(comfy("FreeMemory", { unloadModels: true, freeMemory: true })),
               comfy("Run", { ...payload, promptId: undefined })
             )
           )
@@ -664,6 +665,17 @@ and reads its log. Whoever has `token` still reads everyone's prompts and can cl
 together unless you give it a `key`. For one program without a host, `ComfyPool.layerComfyClient()` over the same `Pool` gives a
 `ComfyClient`. [Example 11](https://github.com/mannyc2/effect-comfy/blob/main/examples/src/11-multi-backend-host.ts) adds
 routing by model, metrics and `ClusterControl`.
+
+- A prompt goes to the server with the least to do. When that one can't be reached, or lacks a model or
+  a node pack that the prompt names, the next one gets it, unless the first may have queued it already.
+- A file you upload is copied to each server that a run needs it on. When the pool has no record of the
+  file, because it started again or the file came another way, it asks the servers for it, with one short
+  request to each. When they have different files of that name, or one can't be read to compare, the run
+  fails and says so.
+- An output stays on the server that made it, and says in `backend` which one that is.
+
+The guide [Use several GPUs as one](https://github.com/mannyc2/effect-comfy/blob/main/apps/docs/guides/several-gpus.md)
+shows what happens when a server goes away, how to keep a model on its server, and how to choose one yourself.
 
 ## Running single nodes
 

@@ -120,6 +120,8 @@ If your app has a server of its own, that server is the one who calls the host. 
 
 A page can also load pictures from the host itself. `/images` has every file that ComfyUI saved, by its name, with `?subfolder=` and `?type=` if it has them. `/previews` has the last preview of a run that was started with `previews`, by its prompt id. Both want the token, and an `<img>` can't send one.
 
+An open page keeps what it has loaded from an address. So if a name can come again, because someone empties the output folder, put the prompt id behind it: `?v=` and the id. The host ignores it. For previews, count them: `?n=1`, `?n=2`.
+
 So the browser logs in. `sessionPath` is where it sends the token once, and gets a cookie for it that no script can read. With `cookieAuth: true` the cookie opens `/rpc` as well, for a page that queues runs itself.
 
 `html` is your page. It has to come from the host, as here, or from the same site and be listed in `allowedOrigins`, since a browser doesn't send the cookie from any other. Anyone can open it before they log in. `ComfyHost.layerRequireLogin` is for the pages that only those with the token may see.

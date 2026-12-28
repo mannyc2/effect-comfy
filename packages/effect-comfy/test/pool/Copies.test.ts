@@ -1,13 +1,14 @@
 import { NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, Fiber, Latch, MutableRef, Stream } from "effect"
+import { Array, Effect, Fiber, Latch, MutableRef, Queue, Record, Stream } from "effect"
 import { CircuitBreaker } from "effect/persistence"
+import { TestClock } from "effect/testing"
 import { ComfyError, ComfySchema } from "../../src/index.ts"
 import { PoolError, PoolRouting, type PoolSchema } from "../../src/pool/index.ts"
 import { Samples } from "../../src/testing/index.ts"
 import { down, type Network, passes, passesAfter, refused, type Route, up } from "../network.ts"
 import { gpu0, gpu1, gpu2, openPool } from "../pools.ts"
-import { filesOf, loading, type Pool, queuedOn, uploadTo } from "../uploads.ts"
+import { bytesOf, filesOf, loading, type Pool, queuedOn, reading, uploadTo } from "../uploads.ts"
 
 const promptId = ComfySchema.PromptId.make("4f9a2c1e-6d1b-4c55-9a4e-7a8f2b1c0d21")
 
@@ -62,11 +63,10 @@ layer(NodeSocket.layerWebSocketConstructor)("A run on another ComfyUI than its u
       yield* PoolRouting.withTags(run, ["big"])
       yield* PoolRouting.withBackend(run, gpu1)
       assert.deepStrictEqual(yield* queuedOn(opened), [0, 1, 1])
-      assert.deepStrictEqual(yield* filesOf(opened), [
-        ["a.png: one"],
-        ["b.png: two", "a.png: one"],
-        ["a.png: one", "b.png: two"]
-      ])
+      const [first, second, third] = yield* filesOf(opened)
+      assert.deepStrictEqual([first, second], [["a.png: one"], ["b.png: two", "a.png: one"]])
+      // These two are copied at once.
+      assert.sameMembers([...third!], ["a.png: one", "b.png: two"])
     })
   )
 
@@ -173,6 +173,252 @@ layer(NodeSocket.layerWebSocketConstructor)("A run on another ComfyUI than its u
   )
 })
 
+/** Gives a ComfyUI a file that the pool has no record of, as of one uploaded before it started again. */
+const put = ({ on }: Pick<Pool, "on">, id: PoolSchema.BackendId, text: string, filename = photoRef.filename) =>
+  on(id, ({ UploadImage }) => UploadImage({ image: bytesOf(text), filename }))
+
+layer(NodeSocket.layerWebSocketConstructor)("A run that loads a file the pool has no record of", (test) => {
+  test.effect("has it copied from the backend that says it has it, which is asked once", () =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([{}, {}], { order: [gpu0, gpu1] })
+      yield* put(opened, gpu1, "a photo")
+      const asked = yield* reading(opened)
+      yield* opened.pool("QueuePrompt", loadsPhoto)
+      assert.deepStrictEqual(yield* queuedOn(opened), [1, 0])
+      assert.deepStrictEqual(yield* filesOf(opened), [["photo.png: a photo"], ["photo.png: a photo"]])
+      // Each is asked for it, and then it is read from the one that has it.
+      assert.sameMembers([...MutableRef.getAndSet(asked, [])], [gpu0, gpu1, gpu1])
+      yield* opened.pool("QueuePrompt", loadsPhoto)
+      assert.deepStrictEqual(MutableRef.get(asked), [])
+    })
+  )
+
+  test.effect.each<readonly [what: string, second: string, queued: ReadonlyArray<number>]>([
+    ["runs with one that several have", "a photo", [1, 0]],
+    ["is refused one that is another on each, unless it says where it runs", "another photo", [0, 0]]
+  ])("%s", ([, second, queued]) =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([{}, {}], { order: [gpu0, gpu1] })
+      yield* put(opened, gpu0, "a photo")
+      yield* put(opened, gpu1, second)
+      // Shown first, as a page does: that one was read settles nothing.
+      yield* opened.pool("GetImage", photoRef)
+      const run = opened.pool("QueuePrompt", loadsPhoto)
+      const refusal = yield* Effect.as(run, "").pipe(
+        Effect.catchTag("BackendRequired", ({ message }) => Effect.succeed(message))
+      )
+      assert.deepStrictEqual(yield* queuedOn(opened), queued)
+      if (refusal !== "") {
+        assert.include(
+          refusal,
+          "QueuePrompt names photo.png, and several ComfyUI servers have a file of that name, which may differ"
+        )
+        yield* PoolRouting.withBackend(run, gpu1)
+      }
+      assert.deepStrictEqual(yield* filesOf(opened), [["photo.png: a photo"], [`photo.png: ${second}`]])
+    })
+  )
+
+  test.effect("runs a template whose own picture is another on each once the caller gives one in its place", () =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([{}, {}], { order: [gpu0, gpu1] })
+      yield* put(opened, gpu0, "a photo")
+      yield* put(opened, gpu1, "another photo")
+      const photo = { class_type: "LoadImage", inputs: { image: "photo.png" }, _meta: { title: "Photo" } }
+      const source = ComfySchema.TemplateSource.cases.Inline.make({ workflow: { ...Samples.upscale, "1": photo } })
+      const uploads = { "Photo.image": { bytes: bytesOf("a bird"), filename: "bird.png" } }
+      const error = yield* Effect.flip(Stream.runDrain(opened.pool("RunTemplate", { source })))
+      assert.instanceOf(error, PoolError.BackendRequired)
+      yield* Stream.runDrain(opened.pool("RunTemplate", { source, uploads }))
+      yield* Stream.runDrain(opened.pool("RunTemplate", { source, params: { "Photo.image": "bird.png" } }))
+      assert.deepStrictEqual(yield* queuedOn(opened), [2, 0])
+    })
+  )
+
+  test.effect("is refused when one that has it can't be read to compare", () =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([{}, {}], { order: [gpu0, gpu1] })
+      yield* Effect.forEach([gpu0, gpu1], (id) => put(opened, id, "a photo"))
+      const reads = MutableRef.make(0)
+      const second = network("GET", "/api/view", () => (MutableRef.incrementAndGet(reads) === 2 ? refused : passes))
+      yield* opened.reach(gpu0, second)
+      const error = yield* Effect.flip(opened.pool("QueuePrompt", loadsPhoto))
+      assert.instanceOf(error, PoolError.BackendRequired)
+      assert.deepStrictEqual(yield* queuedOn(opened), [0, 0])
+    })
+  )
+
+  test.effect("neither loads nor replaces another file of a backend that couldn't say whether it has one", () =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([{}, {}], { order: [gpu0, gpu1] })
+      yield* put(opened, gpu0, "its own photo")
+      yield* put(opened, gpu1, "a photo")
+      yield* opened.reach(gpu0, unreadable)
+      yield* opened.pool("QueuePrompt", loadsPhoto)
+      assert.deepStrictEqual(yield* queuedOn(opened), [0, 1])
+      assert.deepStrictEqual(yield* opened.failovers, [["QueuePrompt", "gpu-0", "gpu-1", "UploadNotCopied(upload)"]])
+      assert.include(Array.flatten(yield* filesOf(opened)), "photo.png: its own photo")
+    })
+  )
+
+  test.effect("replaces no file of a backend that was out of use while the others were asked", () =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([{}, {}, {}], {
+        circuitBreaker: { tripPolicy: CircuitBreaker.consecutive(1), openDuration: "60 seconds" },
+        order: [gpu0, gpu1, gpu2]
+      })
+      yield* put(opened, gpu0, "a photo")
+      yield* put(opened, gpu2, "its own photo")
+      yield* opened.reach(gpu2, down)
+      yield* Effect.exit(PoolRouting.withBackend(opened.pool("GetSystemStats"), gpu2))
+      yield* opened.pool("QueuePrompt", loadsPhoto)
+      yield* opened.reach(gpu2, up)
+      yield* TestClock.adjust("60 seconds")
+      yield* PoolRouting.withBackend(opened.pool("QueuePrompt", loadsPhoto), gpu2)
+      assert.deepStrictEqual(yield* queuedOn(opened), [1, 0, 1])
+      assert.deepStrictEqual((yield* filesOf(opened))[2], ["photo.png: its own photo"])
+    })
+  )
+
+  test.effect("has it compared once, however many runs load it at once", () =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([{}, {}])
+      yield* Effect.forEach([gpu0, gpu1], (id) => put(opened, id, "a photo"))
+      const asked = yield* reading(opened)
+      const run = opened.pool("QueuePrompt", loadsPhoto)
+      yield* Effect.all([run, run, run], { concurrency: 3 })
+      // Each run asks both, and one of them reads both.
+      assert.lengthOf(MutableRef.get(asked), 8)
+    })
+  )
+
+  test.effect("waits five seconds for a frozen backend that may have it, and again when ComfyUI lacks it", () =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([{}, {}], {
+        circuitBreaker: { tripPolicy: CircuitBreaker.consecutive(1) },
+        order: [gpu0, gpu1]
+      })
+      const asked = yield* Queue.unbounded<void>()
+      yield* opened.reach(gpu1, {
+        ...up,
+        http: passesAfter(Effect.andThen(Queue.offer(asked, undefined), Effect.never))
+      })
+      const run = yield* Effect.forkChild(Effect.flip(opened.pool("QueuePrompt", loadsPhoto)))
+      yield* Queue.take(asked)
+      yield* TestClock.adjust("5 seconds")
+      yield* Queue.take(asked)
+      yield* TestClock.adjust("5 seconds")
+      assert.instanceOf(yield* Fiber.join(run), ComfyError.PromptValidationError)
+      // It may only be busy, so its circuit stays closed.
+      const circuits = Array.map(yield* opened.backends.snapshots, ({ circuit }) => circuit)
+      assert.deepStrictEqual(circuits, ["Closed", "Closed"])
+    })
+  )
+
+  test.effect("asks nobody when its caller says where it runs, until the ComfyUI there lacks it", () =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([{}, {}])
+      yield* put(opened, gpu0, "a photo")
+      const asked = yield* reading(opened)
+      const runOn = (id: PoolSchema.BackendId) => PoolRouting.withBackend(opened.pool("QueuePrompt", loadsPhoto), id)
+      yield* runOn(gpu0)
+      assert.deepStrictEqual(MutableRef.get(asked), [])
+      yield* runOn(gpu1)
+      assert.deepStrictEqual(yield* queuedOn(opened), [1, 1])
+      assert.deepStrictEqual(yield* filesOf(opened), [["photo.png: a photo"], ["photo.png: a photo"]])
+    })
+  )
+
+  test.effect("is refused by a ComfyUI that lacks it when the others have several of that name", () =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([{}, {}, {}])
+      yield* put(opened, gpu0, "a photo")
+      yield* put(opened, gpu1, "another photo")
+      const error = yield* Effect.flip(PoolRouting.withBackend(opened.pool("QueuePrompt", loadsPhoto), gpu2))
+      assert.instanceOf(error, ComfyError.PromptValidationError)
+      assert.deepStrictEqual(yield* queuedOn(opened), [0, 0, 0])
+    })
+  )
+
+  test.effect("asks nobody of its prompts and its models", () =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([{}, {}])
+      const asked = yield* reading(opened)
+      const inputs = { text: "a cat, 4.5 stars", ckpt_name: "a.safetensors", sampler_name: "euler" }
+      yield* opened.pool("QueuePrompt", { workflow: { "1": { class_type: "Any", inputs } } })
+      assert.deepStrictEqual(MutableRef.get(asked), [])
+    })
+  )
+})
+
+layer(NodeSocket.layerWebSocketConstructor)("A machine made anew at its address", (test) => {
+  const load = { workflow: loading("pets/photo.png") }
+  const template = {
+    source: ComfySchema.TemplateSource.cases.Inline.make({ workflow: Samples.upscale }),
+    params: { "Photo.image": "pets/photo.png" }
+  }
+  const sends = {
+    QueuePrompt: (pool: Pool["pool"]) => Effect.asVoid(pool("QueuePrompt", load)),
+    Run: (pool: Pool["pool"]) => Stream.runDrain(pool("Run", load)),
+    RunTemplate: (pool: Pool["pool"]) => Stream.runDrain(pool("RunTemplate", template))
+  }
+
+  test.effect.each(Record.keys(sends))("is given the uploads that its ComfyUI says it lacks, by %s", (call) =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([{}, {}])
+      yield* uploadTo(opened, gpu1, "photo.png", "a photo", { subfolder: "pets" })
+      const run = PoolRouting.withBackend(sends[call](opened.pool), gpu0)
+      yield* run
+      yield* opened.fakes[0]!.clearUploads
+      yield* run
+      assert.deepStrictEqual(yield* queuedOn(opened), [2, 0])
+      assert.deepStrictEqual((yield* filesOf(opened))[0], ["pets/photo.png: a photo"])
+    })
+  )
+
+  test.effect("is given a file once, however many runs it refused for it", () =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([{}, {}])
+      yield* uploadTo(opened, gpu1, "photo.png", "a photo")
+      const run = PoolRouting.withBackend(opened.pool("QueuePrompt", loadsPhoto), gpu0)
+      yield* run
+      yield* opened.fakes[0]!.clearUploads
+      const [before] = yield* sentTo(opened)
+      yield* Effect.all([run, run, run, run], { concurrency: 4 })
+      assert.deepStrictEqual(yield* sentTo(opened), [before! + 1, 1])
+      assert.deepStrictEqual(yield* queuedOn(opened), [5, 0])
+    })
+  )
+
+  test.effect("is given the upload on record, and not an older one that a third still has", () =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([{}, {}, {}])
+      const runOn = (id: PoolSchema.BackendId) => PoolRouting.withBackend(opened.pool("QueuePrompt", loadsPhoto), id)
+      yield* uploadTo(opened, gpu1, "photo.png", "a photo")
+      yield* runOn(gpu2)
+      yield* uploadTo(opened, gpu1, "photo.png", "a new photo", { overwrite: true })
+      yield* runOn(gpu0)
+      yield* opened.fakes[0]!.clearUploads
+      yield* runOn(gpu0)
+      const [first, , third] = yield* filesOf(opened)
+      assert.deepStrictEqual([first, third], [["photo.png: a new photo"], ["photo.png: a photo"]])
+    })
+  )
+
+  test.effect("is asked for them no more than once more when no other has them, or only a file of that name", () =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([{}, {}])
+      yield* uploadTo(opened, gpu0, "photo.png", "a photo")
+      yield* put(opened, gpu1, "another photo")
+      yield* opened.fakes[0]!.clearUploads
+      const error = yield* Effect.flip(PoolRouting.withBackend(opened.pool("QueuePrompt", loadsPhoto), gpu0))
+      assert.instanceOf(error, ComfyError.PromptValidationError)
+      assert.isTrue(ComfyError.isMissingInputFile(error))
+      assert.deepStrictEqual(yield* queuedOn(opened), [0, 0])
+    })
+  )
+})
+
 layer(NodeSocket.layerWebSocketConstructor)("A file with copies", (test) => {
   test.effect("replaced where a copy is on its way, stays as it was replaced", () =>
     Effect.gen(function* () {
@@ -268,7 +514,7 @@ layer(NodeSocket.layerWebSocketConstructor)("A machine that takes over an id", (
     Effect.gen(function* () {
       const opened = yield* takenOver((pool, machine) => joins(pool, machine))
       const { filename } = yield* uploadTo(opened, gpu0, "photo.png", "another photo")
-      assert.strictEqual(filename, "photo (1).png")
+      assert.strictEqual(filename, "photo-c33f56295a68c574.png")
     })
   )
 

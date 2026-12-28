@@ -83,7 +83,9 @@ export const withBackend: {
 /**
  * Attaches `x-comfy-tags` to every outgoing RPC call made inside `self`
  * (either an `Effect` or a `Stream`), restricting pooled routing to backends
- * carrying all given `tags`.
+ * carrying all given `tags`. A call about one backend, such as `ClearQueue`,
+ * goes to the only one that carries them, and fails when none or several do. A
+ * host of a single ComfyUI has no tags, and refuses such calls with a 404.
  *
  * **Example** (Requiring capability tags on pooled RPC calls)
  *
