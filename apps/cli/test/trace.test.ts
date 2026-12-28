@@ -176,6 +176,8 @@ const looked: RunProfile.Looked = {
   computes: 714,
   moves: 56,
   waits: 12,
+  arrives: 356,
+  stalls: 56,
   ops: [
     ["aten::mm", 420, 494],
     ["copy to the GPU", 960, 356],
@@ -344,7 +346,7 @@ Timeline
         `\n${String.slice(text, from, to)}\n`,
         `
 One step of KSampler (3), on the GPU
-  Data was copied to the GPU for 178 of 391 ms of a step, and for 28 ms the GPU did nothing else. Most likely not all of the model fits there: a lighter version of it, or more of the GPU's memory free, makes a step faster.
+  Data was copied to the GPU for 178 of 391 ms of a step, and for 28 ms of that the GPU computed nothing. Most likely not all of the model fits there: a lighter version of it, or more of the GPU's memory free, makes a step faster.
 
   391 ms       on average over 2 steps
   247 ms  63%  multiplying matrices                   210 x mm
@@ -357,8 +359,11 @@ One step of KSampler (3), on the GPU
       )
       assert.include(
         yield* show({ missing: "steps" }),
-        "No close look at the steps\n  No sampler took more than one step, and the first one is left out: the model comes in with it.\n"
+        "No close look at the steps\n  None of ComfyUI's own samplers ran for more than one step"
       )
+      // The run went on, and may have been looked at after that.
+      yield* save(directory, { ...sample, inside: { ...noted, profile: { missing: "steps" }, unfinished: true } })
+      assert.notInclude(yield* traced(directory, "show", "5f0c1a"), "close look")
     }).pipe(Effect.scoped)
   )
 

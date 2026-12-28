@@ -1,8 +1,8 @@
 /** What a close look at a few steps says of one of them. */
 import { assert, describe, it } from "@effect/vitest"
 import { Array, Effect, Schema, String } from "effect"
-import { RunProfile } from "../../src/records/index.ts"
-import { looked } from "./notes.ts"
+import { RunInside, RunProfile } from "../../src/records/index.ts"
+import { looked, notes } from "./notes.ts"
 
 describe("the kind of an operation", () => {
   // Names as PyTorch gave them for real models, on an RTX 4090.
@@ -19,6 +19,8 @@ describe("the kind of an operation", () => {
     ["aten::copy_", "rewriting"],
     ["aten::index_select", "rewriting"],
     ["aten::mul", "elements"],
+    ["aten::upsample_bilinear2d", "elements"],
+    ["aten::normal_", "elements"],
     ["aten::addcmul_", "elements"],
     ["copy to the GPU", "copies"],
     ["copy from the GPU", "copies"],
@@ -32,7 +34,7 @@ describe("the kind of an operation", () => {
 describe("one step", () => {
   it("is the average of those that were looked at, the longest work first", () => {
     const { kinds, ...times } = RunProfile.step(looked)
-    assert.deepStrictEqual(times, { ms: 400, computes: 340, moves: 40, waits: 20, arrives: 180 })
+    assert.deepStrictEqual(times, { ms: 400, computes: 340, moves: 40, waits: 20, arrives: 150, stalls: 40 })
     assert.deepStrictEqual(kinds, [
       {
         kind: "matrices",
@@ -48,26 +50,27 @@ describe("one step", () => {
 
   const limit = "it is what limits a step"
   const fits = "not all of the model fits"
-  const copied = "while data was copied to or from it"
+  const copied = "while data was copied from it"
   const waited = "it waited for the rest of the computer"
   it.each<
     readonly [
       name: string,
-      times: Partial<Pick<RunProfile.Step, "arrives" | "moves" | "waits">>,
+      times: Partial<Pick<RunProfile.Step, "arrives" | "moves" | "stalls" | "waits">>,
       said: ReadonlyArray<string>
     ]
   >([
     ["the GPU was the limit", { waits: 10 }, [limit]],
     // Too little to gain anything from.
-    ["copies held it up for a moment", { arrives: 39, moves: 19 }, [limit]],
-    ["the model came in anew", { arrives: 180, moves: 28 }, [fits]],
+    ["copies held it up for a moment", { arrives: 39, moves: 19, stalls: 19 }, [limit]],
+    ["the model came in anew", { arrives: 180, moves: 28, stalls: 28 }, [fits]],
     // They went on while it computed, and a step takes longer all the same.
     ["copies never held it up", { arrives: 180 }, [fits]],
-    ["pictures were copied from it", { moves: 40 }, [copied]],
+    ["it came in while nothing else went on", { arrives: 30, moves: 30, stalls: 30 }, [fits]],
+    ["pictures were copied from it", { arrives: 10, moves: 40, stalls: 10 }, [copied]],
     ["the rest of the computer held it up", { waits: 60 }, [waited]],
-    ["both did", { arrives: 180, moves: 40, waits: 60 }, [fits, waited]]
+    ["both did", { arrives: 180, moves: 40, stalls: 40, waits: 60 }, [fits, waited]]
   ])("says what to do when %s", (_, times, said) => {
-    const step = { ms: 400, computes: 340, arrives: 0, moves: 0, waits: 0, kinds: [], ...times }
+    const step = { ms: 400, computes: 340, arrives: 0, moves: 0, stalls: 0, waits: 0, kinds: [], ...times }
     const means = RunProfile.means(step)
     assert.deepStrictEqual(
       Array.filter([limit, fits, copied, waited], (part) => String.includes(means, part)),
@@ -91,6 +94,13 @@ describe("what the add-on answers", () => {
   it.effect("can have a reason that this library does not know yet", () =>
     Effect.gen(function* () {
       assert.deepStrictEqual(yield* read({ missing: "the moon" }), { missing: "failed" })
+    })
+  )
+
+  it.effect("costs a run none of its other notes when it makes no sense", () =>
+    Effect.gen(function* () {
+      const inside = yield* Schema.decodeEffect(RunInside.Inside)(notes({ ms: 900, profile: { ...looked, steps: 0 } }))
+      assert.deepStrictEqual(inside, notes({ ms: 900, profile: { missing: "failed" } }))
     })
   )
 })

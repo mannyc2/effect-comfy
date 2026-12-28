@@ -60,7 +60,7 @@ them, as they can ask ComfyUI's own `/history` for every prompt with all its tex
 A prompt can ask for more: every operation that the GPU ran in two steps of its first sampler, by PyTorch's own
 profiler. `comfy run --profile` asks for it, and any client can, with `"effect_comfy_profile": 2` in the
 prompt's `extra_data` (4 steps at most). The notes then have `profile`: how long the GPU computed, only copied and did
-nothing, how often each operation ran and how long that took, and up to 10,000 of them one by one.
+nothing, how often each operation ran and how long that took, and the first 10,000 of them one by one.
 
 - **Nobody asks, nothing happens.** The profiler isn't even imported.
 - **What it costs**, measured on an RTX 4090 with a run of 1.55 seconds: 0.05 to 0.09 seconds more, the same picture bit
@@ -68,11 +68,12 @@ nothing, how often each operation ran and how long that took, and up to 10,000 o
   and no more with later ones.
 - **When it doesn't look**, `profile` says why in one word: no NVIDIA GPU, no sampler with more than one step, less than
   1.5 GB of memory free, another profiler that is on, or a step that goes through the model more than 16 times, which
-  would fill the memory. The run goes on in each case.
+  would fill the memory. The run goes on in each case. Samplers that a custom node brings along instead of using ComfyUI's
+  are not seen.
 - **It begins after the sampler's first step**, since the model comes in with that one, and ends after two more. With a
   sampler that was interrupted there is nothing to tell.
-- **What is in it** are the names of PyTorch's and well-known libraries' operations (`aten::mm`). What a custom node calls
-  its own is `other`.
+- **What is in it** are the names of operations of PyTorch, ComfyUI and well-known libraries (`aten::mm`). Any other is
+  `other`, such as one that a custom node made.
 - ComfyUI's log has one line of PyTorch's own the first time, `External init callback must run in same thread as
   registerClient`. It means nothing here.
 

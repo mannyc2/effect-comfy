@@ -40,8 +40,11 @@ NEEDED = 1536 * 1024 * 1024
 
 # Who may name an operation. A custom node can call its own after anything.
 KNOWN = re.compile(
-    r"^(?:aten|torchvision|torchao|comfy_\w+|sageattention\w*|xformers|flash_attn\w*|bitsandbytes)::\w[\w.]*$"
+    r"^(?:aten|torchvision|torchao|comfy|comfy_aimdo|comfy_kitchen|sageattention\w*|xformers|flash_attn\w*|bitsandbytes)"
+    r"::\w[\w.]*$"
 )
+
+SAMPLERS, MODELS = "/comfy/samplers.py", "/comfy/model_base.py"
 
 
 def steps_of(asked: Any) -> int:
@@ -51,14 +54,16 @@ def steps_of(asked: Any) -> int:
     return min(asked, MAX_STEPS)
 
 
-def is_sampling() -> bool:
-    """Whether this thread is in one of ComfyUI's samplers. Many a node counts something else as steps."""
+def innermost(*files: str) -> str:
+    """The one of these files that this thread was in last, on its way here, or nothing."""
     frame = sys._getframe(1)
     while frame is not None:
-        if frame.f_code.co_filename.replace("\\", "/").endswith("/comfy/samplers.py"):
-            return True
+        at = frame.f_code.co_filename.replace("\\", "/")
+        found = next((file for file in files if at.endswith(file)), None)
+        if found is not None:
+            return found
         frame = frame.f_back
-    return False
+    return ""
 
 
 def _off(torch: Any) -> None:
@@ -107,6 +112,9 @@ class Look:
         """What was seen, as JSON has it, with the times of the prompt that began at `began`."""
         result, self._result = self._result, None
         found = summed(result.events(), self._ns, round((self.until - self.at) * 1e9))
+        if not found["ops"]:
+            # PyTorch goes on without the GPU's events when it can't get at them.
+            raise RuntimeError("it saw nothing on the GPU")
         return {
             "node": self.node,
             "steps": self.last - self.step,
@@ -128,13 +136,17 @@ def _lasted(times: Iterable[tuple[int, int]]) -> int:
 
 def _said(name: str, called: str | None) -> str:
     if name.startswith("Memcpy"):
-        if "HtoD" in name:
+        if _is_arrival(name):
             return "copy to the GPU"
         return "copy from the GPU" if "DtoH" in name else "copy"
     if called is not None and KNOWN.match(called):
         return called
     # What `torch.compile` made has no operation behind it.
     return "compiled" if name.startswith("triton_") else "other"
+
+
+def _is_arrival(name: str) -> bool:
+    return name.startswith("Memcpy") and "HtoD" in name
 
 
 def _is_move(name: str) -> bool:
@@ -178,12 +190,17 @@ def summed(events: Iterable[Any], began: int, length: int) -> dict[str, Any]:
             index = names.setdefault(operation, len(names))
             each.append([index, round((start - began) / 1000, 1), round((end - start) / 1000, 1)])
 
+    # Copies can go on beside each other, and beside what the GPU computes.
     computes = _lasted((start, end) for start, end, name, _, _ in ran if not _is_move(name))
+    arrives = _lasted((start, end) for start, end, name, _, _ in ran if _is_arrival(name))
+    either = _lasted((start, end) for start, end, name, _, _ in ran if _is_arrival(name) or not _is_move(name))
     busy = _lasted((start, end) for start, end, _, _, _ in ran)
     return {
         "computes": _ms(computes),
         "moves": _ms(busy - computes),
         "waits": _ms(max(0, length - busy)),
+        "arrives": _ms(arrives),
+        "stalls": _ms(either - computes),
         "ops": [
             [operation, count, _ms(took)]
             for operation, (count, took) in sorted(sums.items(), key=lambda one: -one[1][1])
@@ -222,8 +239,10 @@ class Profiling:
         self._kept: deque[Any] = deque()
 
     def begin(self, prompt: Any, steps: int) -> None:
-        # One before it may never have said that it ended.
-        self._over()
+        # One before it may never have said that it ended. With `--max-concurrent-workflows` it may also wait for its
+        # sampler still, and goes on waiting unless this one asks too.
+        if steps > 0 or self._look is not None or self._seen is not None:
+            self._over()
         if steps > 0:
             # A profiler can only be ended where it was begun, and the end of a prompt is told on this thread.
             self._prompt, self._steps, self._thread = prompt, steps, threading.get_ident()
@@ -234,8 +253,11 @@ class Profiling:
         look = self._look
         if self._prompt is None or self._prompt.id != prompt_id or threading.get_ident() != self._thread:
             return
+        # Many a node counts something else as steps, and some models count their blocks.
+        if self._seen is not None or innermost(SAMPLERS, MODELS) != SAMPLERS:
+            return
         if look is None:
-            if self._seen is None and 1 <= value < most and is_sampling():
+            if 1 <= value < most:
                 self._start(node_id, value, most)
         elif look.node == node_id:
             if value < look.last or most != look.most:
@@ -243,8 +265,10 @@ class Profiling:
                 self._cut("stopped")
                 return
             look.last = value
-            # Two steps can be one too many where one goes through the model often.
-            if value >= look.step + self._steps or value >= most or look.passes * 2 > MAX_PASSES:
+            # Two steps can be one too many where one goes through the model often. Some samplers tell of one step
+            # more than once.
+            is_enough = value >= look.step + self._steps or value >= most or look.passes * 2 > MAX_PASSES
+            if value > look.step and is_enough:
                 self._stop()
 
     def _start(self, node_id: str, value: float, most: float) -> None:
@@ -277,6 +301,12 @@ class Profiling:
             if look.passes > MAX_PASSES:
                 self._cut("large")
 
+    def loads(self) -> None:
+        """Models are about to be loaded. Outside of a sampler that is for what comes after it, also when the node
+        went on after an error in it."""
+        if self._look is not None and threading.get_ident() == self._thread and not innermost(SAMPLERS):
+            self._cut("stopped")
+
     def finish(self, prompt_id: str, node_id: str) -> None:
         look = self._look
         if look is not None and look.node == node_id and self._prompt.id == prompt_id:
@@ -290,6 +320,8 @@ class Profiling:
         look, self._look = self._look, None
         self._undo()
         look.stop()
+        # Before 0.48 ComfyUI tells its clients of the end of a prompt before anyone tells it here.
+        self._prompt.reading = threading.Event()
         self._seen, self._prompt.profile = look, {"missing": "unread"}
 
     def _cut(self, why: str) -> None:
@@ -310,7 +342,6 @@ class Profiling:
             self._kept.append(prompt)
             if len(self._kept) > KEPT:
                 self._kept.popleft().profile = None
-            prompt.reading = threading.Event()
             threading.Thread(target=_read, args=(look, prompt), name="effect-comfy-reads", daemon=True).start()
 
 

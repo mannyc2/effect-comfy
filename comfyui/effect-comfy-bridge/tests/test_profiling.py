@@ -2,14 +2,13 @@
 
 import threading
 import time
-from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
 import torch
 
 from bridge import profiling
-from bridge.profiling import Profiling, steps_of, summed
+from bridge.profiling import MODELS, SAMPLERS, Profiling, innermost, steps_of, summed
 
 US = 1000
 MS = 1000 * US
@@ -69,6 +68,19 @@ class TestSummed:
         assert (found["computes"], found["moves"], found["waits"]) == (15.0, 15.0, 10.0)
         assert [each[0] for each in found["ops"]] == ["copy to the GPU", "aten::mm", "copy"]
 
+    def test_data_that_arrives_counts_once_however_many_copies_there_are(self):
+        found = summed(
+            [
+                *ran("gemm", 0, 10, "aten::mm"),
+                *ran("Memcpy HtoD (Pinned -> Device)", 5, 10, "aten::copy_"),
+                *ran("Memcpy HtoD (Pinned -> Device)", 5, 8, "aten::copy_"),
+                *ran("Memcpy DtoH (Device -> Pageable)", 14, 6, "aten::copy_"),
+            ],
+            0,
+            20 * MS,
+        )
+        assert (found["arrives"], found["stalls"], found["moves"]) == (10.0, 5.0, 10.0)
+
     def test_only_the_gpu_that_computes_the_most(self):
         found = summed(
             [
@@ -86,7 +98,7 @@ class TestSummed:
             [
                 *ran("k", 0, 1, "/home/someone/secret prompt"),
                 *ran("k", 1, 1, "aten::mm a red dress"),
-                *ran("my_kernel", 2, 1, "their_pack::thing"),
+                *ran("my_kernel", 2, 1, "comfy_someones_pack::thing"),
                 event("CUDA", "triton_poi_fused_add_12", 3, 1),
             ],
             0,
@@ -111,10 +123,14 @@ def test_how_many_steps_are_asked_for(asked, steps):
     assert steps_of(asked) == steps
 
 
+# Something that the GPU did, without which nothing was seen.
+SOMETHING = ran("gemm", 0, 1, "aten::mm")
+
+
 class Gpu:
     """Stands in for `torch` and its profiler, and writes down what it is asked."""
 
-    def __init__(self, monkeypatch, events=(), has_gpu=True, is_on=False, cuda="13.0"):
+    def __init__(self, monkeypatch, events=SOMETHING, has_gpu=True, is_on=False, cuda="13.0"):
         self.did = []
         self.events, self.fails, self.is_on = events, (), is_on
         self.version = SimpleNamespace(cuda=cuda)
@@ -161,19 +177,17 @@ def prompt(name="p"):
     return SimpleNamespace(id=name, at=0.0, profile=None, reading=None)
 
 
-@contextmanager
-def sampling():
-    """Calls that come out of a file which is called as ComfyUI's samplers are."""
+def calls_from(file):
+    """Calls that come out of a file which is called like this one of ComfyUI's."""
     space = {}
-    exec(compile("def call(work, *given):\n    return work(*given)", "/app/ComfyUI/comfy/samplers.py", "exec"), space)
-    yield space["call"]
+    exec(compile("def call(work, *given):\n    return work(*given)", f"/app/ComfyUI{file}", "exec"), space)
+    return space["call"]
 
 
 class TestProfiling:
     @pytest.fixture
     def call(self):
-        with sampling() as call:
-            yield call
+        return calls_from(SAMPLERS)
 
     def profiling(self, gpu, free=8 * 1024**3):
         return Profiling(gpu, lambda: free, time.perf_counter, gpu.each_pass)
@@ -193,8 +207,8 @@ class TestProfiling:
         self.steps(call, looks, "7", [3, 4, 5, 6, 7, 8])
         assert gpu.did == ["synchronize", "start", "synchronize", "stop"]
         looks.finish("p", "7")
-        # Not read while the run goes on.
-        assert (one.reading, one.profile, gpu.before) == (None, {"missing": "unread"}, [])
+        # Not read while the run goes on, and whoever asks can wait for it.
+        assert (one.reading.is_set(), one.profile, gpu.before) == (False, {"missing": "unread"}, [])
         looks.end("p")
         assert one.reading.wait(5)
         assert (one.profile["node"], one.profile["steps"]) == ("7", 2)
@@ -302,8 +316,9 @@ class TestProfiling:
         looks.end("p")
         assert one.profile == {"missing": "failed"}
 
-    def test_what_cannot_be_read(self, monkeypatch, call):
-        gpu, one = Gpu(monkeypatch, events=[None]), prompt()
+    @pytest.mark.parametrize("events", [[None], []])
+    def test_what_cannot_be_read(self, monkeypatch, call, events):
+        gpu, one = Gpu(monkeypatch, events=events), prompt()
         looks = self.profiling(gpu)
         looks.begin(one, 2)
         self.steps(call, looks, "7", [1, 2, 3])
@@ -345,6 +360,52 @@ class TestProfiling:
         looks.end("p")
         assert one.profile == {"missing": "large"}
 
+    def test_a_sampler_that_tells_of_a_step_again_and_again(self, monkeypatch, call):
+        gpu, one = Gpu(monkeypatch), prompt()
+        looks = self.profiling(gpu)
+        looks.begin(one, 2)
+        for _ in range(10):
+            self.steps(call, looks, "7", [1])
+            gpu.passes(1)
+        assert gpu.did[-1] == "start"
+        self.steps(call, looks, "7", [2])
+        looks.end("p")
+        assert one.reading.wait(5) and one.profile["steps"] == 1
+
+    def test_what_a_model_counts_is_no_step(self, monkeypatch, call):
+        gpu, one, model = Gpu(monkeypatch), prompt(), calls_from(MODELS)
+        looks = self.profiling(gpu)
+        looks.begin(one, 2)
+        call(model, looks.step, "p", "7", 1, 30)
+        assert gpu.did == []
+        self.steps(call, looks, "7", [1])
+        call(model, looks.step, "p", "7", 2, 30)
+        self.steps(call, looks, "7", [2, 3])
+        looks.end("p")
+        assert one.reading.wait(5) and one.profile["steps"] == 2
+
+    def test_a_node_that_goes_on_after_its_sampler_failed(self, monkeypatch, call):
+        gpu, one = Gpu(monkeypatch), prompt()
+        looks = self.profiling(gpu)
+        looks.begin(one, 2)
+        looks.loads()
+        self.steps(call, looks, "7", [1])
+        # Something that a step needs.
+        call(looks.loads)
+        assert gpu.did[-1] == "start"
+        looks.loads()
+        assert (gpu.did[-1], one.profile) == ("stop", {"missing": "stopped"})
+
+    def test_two_prompts_at_the_same_time(self, monkeypatch, call):
+        gpu, one, other = Gpu(monkeypatch), prompt(), prompt("q")
+        looks = self.profiling(gpu)
+        looks.begin(one, 2)
+        looks.begin(other, 0)
+        looks.end("q")
+        self.steps(call, looks, "7", [1, 2, 3])
+        looks.end("p")
+        assert one.reading.wait(5) and (one.profile["steps"], other.profile) == (2, None)
+
     def test_another_thread_neither_begins_nor_counts(self, monkeypatch, call):
         gpu, one = Gpu(monkeypatch), prompt()
         looks = self.profiling(gpu)
@@ -374,7 +435,9 @@ class TestProfiling:
         assert [one.profile is None for one in prompts] == [True] + [False] * profiling.KEPT
 
 
-def test_is_sampling_looks_at_who_called():
-    with sampling() as call:
-        assert call(profiling.is_sampling)
-    assert not profiling.is_sampling()
+def test_the_innermost_of_some_files():
+    sampler, model = calls_from(SAMPLERS), calls_from(MODELS)
+    assert innermost(SAMPLERS, MODELS) == ""
+    assert sampler(innermost, SAMPLERS, MODELS) == SAMPLERS
+    assert sampler(model, innermost, SAMPLERS, MODELS) == MODELS
+    assert sampler(model, innermost, SAMPLERS) == SAMPLERS

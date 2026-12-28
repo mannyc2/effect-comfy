@@ -56,6 +56,8 @@ export type Missing = typeof Missing.Type
  *
  * - `computes`: how long it computed. `moves`: how long it did nothing but copy to or from the computer's
  *   memory. `waits`: how long it did nothing. Together they are `ms`.
+ * - `arrives`: how long data came from the computer's memory, which can go on while it computes. `stalls`: the
+ *   part of that in which it computed nothing.
  * - `ops`: each operation as PyTorch calls it, how often it ran, and how long that took. Copies are among them,
  *   most of which can go on while it computes.
  * - `each`: every single one in turn: which operation, as a place in `names`, when it began, in microseconds
@@ -74,6 +76,8 @@ export const Looked = Schema.Struct({
   computes: Ms,
   moves: Ms,
   waits: Ms,
+  arrives: Ms,
+  stalls: Ms,
   ops: Schema.Array(Schema.Tuple([Schema.String, Schema.Int, Ms])),
   names: Schema.Array(Schema.String),
   each: Schema.Array(Schema.Tuple([Schema.Int, Schema.Finite, Ms])),
@@ -87,10 +91,14 @@ export const Looked = Schema.Struct({
 export type Looked = typeof Looked.Type
 
 /**
+ * One that can't be read counts as failed, and costs a run none of its other notes.
+ *
  * @since 0.0.16
  * @category models
  */
-export const Profile = Schema.Union([Missing, Looked])
+export const Profile = Schema.Union([Missing, Looked]).pipe(
+  Schema.catchDecoding(() => Effect.succeedSome({ missing: "failed" as const }))
+)
 
 /**
  * @since 0.0.16
@@ -142,8 +150,8 @@ const kinds: ReadonlyArray<readonly [name: RegExp, kind: Kind]> = [
   [/^other$/, "other"],
   [/attention|attn|^sage/i, "attention"],
   [/conv(?:olution|_?[123]d|_transpose|_depthwise)/, "convolution"],
-  [/norm|adaln/, "normalization"],
-  [/^_?(?:mm|bmm|addmm|baddbmm|addbmm|matmul|linear|mv|addmv)$|gemm|gemv|scaled_mm|linear/, "matrices"]
+  [/norm(?!al)|adaln/, "normalization"],
+  [/^_?(?:mm|bmm|addmm|baddbmm|addbmm|matmul|linear|mv|addmv)$|gemm|gemv|scaled_mm|(?:^|_)linear(?:_|$)/, "matrices"]
 ]
 
 /**
@@ -185,7 +193,6 @@ export interface Operation {
 /**
  * Where the time of one step went, on average over those that were looked at, the longest first.
  *
- * - `arrives`: how long data was copied to the GPU, of which it stood still for a part of `moves`.
  * - `kinds`: what the GPU computed, with the operations. Copies to and from the GPU are not among them.
  *
  * @since 0.0.16
@@ -197,6 +204,7 @@ export interface Step {
   readonly moves: number
   readonly waits: number
   readonly arrives: number
+  readonly stalls: number
   readonly kinds: ReadonlyArray<{
     readonly kind: Kind
     readonly ms: number
@@ -205,9 +213,6 @@ export interface Step {
 }
 
 const longestFirst = Order.mapInput(Order.flip(Order.Number), ({ ms }: { readonly ms: number }) => ms)
-
-// What the add-on calls a copy from the computer's memory.
-const arriving = "copy to the GPU"
 
 const sumOf = (all: ReadonlyArray<{ readonly ms: number }>): number => Number.sumAll(Array.map(all, ({ ms }) => ms))
 
@@ -227,6 +232,8 @@ const sumOf = (all: ReadonlyArray<{ readonly ms: number }>): number => Number.su
  *   computes: 600,
  *   moves: 180,
  *   waits: 20,
+ *   arrives: 360,
+ *   stalls: 180,
  *   ops: [
  *     ["aten::mm", 420, 500],
  *     ["copy to the GPU", 200, 360],
@@ -245,7 +252,7 @@ const sumOf = (all: ReadonlyArray<{ readonly ms: number }>): number => Number.su
  * @since 0.0.16
  * @category getters
  */
-export const step = ({ computes, moves, ms, ops, steps, waits }: Looked): Step => {
+export const step = ({ arrives, computes, moves, ms, ops, stalls, steps, waits }: Looked): Step => {
   const all = Array.sort(
     Array.map(ops, ([name, count, took]) => ({ name, count: count / steps, ms: took / steps })),
     longestFirst
@@ -255,7 +262,8 @@ export const step = ({ computes, moves, ms, ops, steps, waits }: Looked): Step =
     computes: computes / steps,
     moves: moves / steps,
     waits: waits / steps,
-    arrives: sumOf(Array.filter(all, ({ name }) => name === arriving)),
+    arrives: arrives / steps,
+    stalls: stalls / steps,
     kinds: Array.sort(
       Array.flatMap(Kind.literals, (kind) => {
         const operations = Array.filter(all, ({ name }) => kind !== "copies" && kindOf(name) === kind)
@@ -285,29 +293,31 @@ const outOf = (part: number, whole: number): string => `${Math.round(part)} of $
  * ```ts import.meta.vitest
  * import { RunProfile } from "effect-comfy/records"
  *
- * RunProfile.means({ ms: 345, computes: 339, moves: 0, waits: 6, arrives: 0, kinds: [] }) // => "The GPU computed 98% of the time, so it is what limits a step. A smaller picture or a lighter version of the model makes one faster, more memory does not."
+ * RunProfile.means({ ms: 345, computes: 339, moves: 0, waits: 6, arrives: 0, stalls: 0, kinds: [] }) // => "The GPU computed 98% of the time, so it is what limits a step. A smaller picture or a lighter version of the model makes one faster, more memory does not."
  * ```
  *
  * @since 0.0.16
  * @category getters
  */
-export const means = ({ arrives, computes, moves, ms, waits }: Step): string => {
-  const moving =
-    arrives >= ms * muchArriving
+export const means = ({ arrives, computes, moves, ms, stalls, waits }: Step): string => {
+  const coming =
+    arrives >= ms * muchArriving || stalls >= ms * muchMoving
       ? [
-          `Data was copied to the GPU for ${outOf(arrives, ms)}, and for ${Math.round(moves)} ms the GPU did nothing else. ` +
+          `Data was copied to the GPU for ${outOf(arrives, ms)}, and for ${Math.round(stalls)} ms of that the GPU computed nothing. ` +
             "Most likely not all of the model fits there: a lighter version of it, or more of the GPU's memory free, makes a step faster."
         ]
-      : moves >= ms * muchMoving
-        ? [`The GPU stood still for ${outOf(moves, ms)} while data was copied to or from it.`]
-        : []
+      : []
+  const leaving =
+    moves - stalls >= ms * muchMoving
+      ? [`The GPU stood still for ${outOf(moves - stalls, ms)} while data was copied from it.`]
+      : []
   const waiting =
     waits >= ms * muchWaiting
       ? [
           `The GPU had nothing to do for ${outOf(waits, ms)}: it waited for the rest of the computer, such as its processor, its disk, or a preview being drawn. A faster GPU would not shorten that.`
         ]
       : []
-  const held = [...moving, ...waiting]
+  const held = [...coming, ...leaving, ...waiting]
   return Array.isReadonlyArrayNonEmpty(held)
     ? Array.join(held, " ")
     : `The GPU computed ${percent(computes / ms)} of the time, so it is what limits a step. A smaller picture or a lighter version of the model makes one faster, more memory does not.`
@@ -332,7 +342,9 @@ export const why = ({ missing }: Missing): string =>
     Match.withReturnType<string>(),
     Match.when(
       "steps",
-      () => "No sampler took more than one step, and the first one is left out: the model comes in with it."
+      () =>
+        "None of ComfyUI's own samplers ran for more than one step, and the first one is left out: the model comes in with it. " +
+        "A run with the same settings as one before takes its result from the cache. With another seed the sampler runs."
     ),
     Match.when("gpu", () => "It needs an NVIDIA GPU."),
     Match.when("busy", () => "PyTorch's profiler was on already, for something else."),

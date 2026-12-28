@@ -513,9 +513,12 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   saved has the size its EmptyImage made" and its import in `test/recorded/Recorded.test.ts`, the
   paragraph in the package README and the `ImageInfo` line in `docs/effect-audit.md`'s `Bytes` row.
 - **A close look at a few steps (`RunProfile`).** Delete `RunProfile.ts` in `packages/effect-comfy/src/records/`, its test and
-  `looked` in `notes.ts` there, `apps/cli/test/profile.test.ts`, and in `comfyui/effect-comfy-bridge/` `bridge/profiling.py`
-  with its test, what has `profile`, `profiling` or `looked` in its name in `bridge/hooks.py`, `_before_each_pass` there, `profile`, `reading` and `wait` in
-  `bridge/watching.py` and `PATIENCE` in `bridge/routes.py`. Then drop `profile` from `RunInside` and `internal/hiding.ts`,
+  `looked` in `notes.ts` there with the tests that use it (`RunNotes`, `RunTimeline`), its export in `index.ts`,
+  `apps/cli/test/profile.test.ts` and the test of it in `trace.test.ts`, and in `comfyui/effect-comfy-bridge/`
+  `bridge/profiling.py` with its test, `profiling`, `PROFILE`, `_before_each_pass`, `each_pass`, `looks`, `looked` and
+  what begins with `looked_` in `bridge/hooks.py`, with the last two tests before `raises` in `tests/test_hooks.py`,
+  `profile`, `reading` and `wait` in `bridge/watching.py` and `PATIENCE` in `bridge/routes.py`. Then drop `profile` from
+  `RunInside` and `internal/hiding.ts`,
   `gpu` from `internal/insideTracks.ts` and `RunTimeline`, `--profile` from `apps/cli/src/commands/run.ts`, `lookedRows` from
   `internal/traceText.ts`, and the section of that name in `docs/run-records.md` and in the add-on's README.
 - **What went on inside ComfyUI (`RunInside`, `RunNotes`).** Delete `RunProfile` as above, then both in `packages/effect-comfy/src/records/`, with

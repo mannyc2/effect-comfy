@@ -275,6 +275,11 @@ def watch(queue: Any) -> Watching:
             profiling.step(prompt_id, node_id, value, most)
 
     @functools.partial(quietly, "profile", inner=True)
+    def looked_away() -> None:
+        if profiling is not None:
+            profiling.loads()
+
+    @functools.partial(quietly, "profile", inner=True)
     def looked_at(prompt_id: str, node_id: str) -> None:
         if profiling is not None:
             profiling.finish(prompt_id, node_id)
@@ -319,6 +324,7 @@ def watch(queue: Any) -> Watching:
 
     @functools.wraps(load_models_gpu)
     def load(*arguments: Any, **options: Any) -> Any:
+        looked_away()
         before = asked()
         if before is None:
             return load_models_gpu(*arguments, **options)

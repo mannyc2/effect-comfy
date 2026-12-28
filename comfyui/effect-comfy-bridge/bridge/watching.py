@@ -168,7 +168,7 @@ class Prompt:
     # The add-on took too much of its time, so it goes on without being looked at.
     unseen: bool = False
     # What a close look at some steps saw, or why there was none, when the prompt asked for one (`profiling.py`). Its
-    # `reading` is there from the end of the prompt on, and set once it is known.
+    # `reading` is there from the end of the look on, and set once it is read.
     profile: dict[str, Any] | None = None
     reading: threading.Event | None = None
 

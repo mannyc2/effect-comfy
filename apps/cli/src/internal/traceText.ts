@@ -485,7 +485,8 @@ const lookedRows = (record: Run): readonly [heading: string, lines: Lines] => {
     return ["", []]
   }
   if (!RunProfile.isLooked(profile)) {
-    return ["No close look at the steps", [RunProfile.why(profile)]]
+    // While a run goes on, there is no look yet.
+    return record.inside?.unfinished === true ? ["", []] : ["No close look at the steps", [RunProfile.why(profile)]]
   }
   const step = RunProfile.step(profile)
   const rows = [

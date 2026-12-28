@@ -71,14 +71,18 @@ const destination = Effect.gen(function* () {
 // What `--profile` found, or why it found nothing, once the run's record is written.
 const sayProfile = Effect.fnUntraced(function* (records: RunRecords.RunRecords["Service"], promptId: string) {
   const record = yield* Effect.option(records.find(promptId))
-  const profile = Option.getOrUndefined(record)?.inside?.profile
-  yield* Console.error(
-    profile === undefined
-      ? "--profile: nothing looked at the steps. ComfyUI needs the effect-comfy add-on for that, 0.4.0 or newer, and a comfy host does not pass on what it saw."
-      : RunProfile.isLooked(profile)
-        ? `${RunProfile.means(RunProfile.step(profile))} comfy trace show has the rest.`
-        : `--profile: no close look at the steps. ${RunProfile.why(profile)}`
-  )
+  const { off = [], profile, unfinished = false } = Option.getOrUndefined(record)?.inside ?? {}
+  if (profile !== undefined && RunProfile.isLooked(profile)) {
+    return yield* Console.error(`${RunProfile.means(RunProfile.step(profile))} comfy trace show has the rest.`)
+  }
+  const why = Array.contains(off, "profile")
+    ? "The add-on failed at it, and does not try again until ComfyUI is restarted. ComfyUI's log says why."
+    : profile === undefined
+      ? "ComfyUI needs the effect-comfy add-on for that, 0.4.0 or newer, and a comfy host does not pass on what it saw."
+      : unfinished
+        ? "ComfyUI did not say at the end of the run what it saw."
+        : RunProfile.why(profile)
+  return yield* Console.error(`--profile: no close look at the steps. ${why}`)
 })
 
 /**

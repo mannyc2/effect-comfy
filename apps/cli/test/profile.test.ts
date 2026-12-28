@@ -6,7 +6,7 @@ import { type RunInside, RunNotes, RunProfile } from "effect-comfy/records"
 import { FakeComfy } from "effect-comfy/testing"
 import { comfyIn, Env, setUp } from "./recording.ts"
 
-const inside = (profile?: RunProfile.Profile): RunInside.Inside => ({
+const inside = (profile?: RunProfile.Profile, off: ReadonlyArray<string> = []): RunInside.Inside => ({
   addOn: "0.4.0",
   ms: 2_000,
   nodes: { "3": { at: 0, ms: 2_000 } },
@@ -14,12 +14,12 @@ const inside = (profile?: RunProfile.Profile): RunInside.Inside => ({
   out: [],
   spans: [],
   profile,
-  off: []
+  off
 })
 
 // ComfyUI's add-on, which noted this.
-const noting = (profile?: RunProfile.Profile) =>
-  Layer.succeed(RunNotes.RunNotes, { look: () => Effect.succeedSome(inside(profile)) })
+const noting = (profile?: RunProfile.Profile, off?: ReadonlyArray<string>) =>
+  Layer.succeed(RunNotes.RunNotes, { look: () => Effect.succeedSome(inside(profile, off)) })
 
 const looked: RunProfile.Looked = {
   node: "3",
@@ -29,6 +29,8 @@ const looked: RunProfile.Looked = {
   computes: 680,
   moves: 0,
   waits: 10,
+  arrives: 0,
+  stalls: 0,
   ops: [["aten::mm", 420, 680]],
   names: [],
   each: [],
@@ -78,6 +80,7 @@ layer(Env, { buildPerTest: true })("comfy run --profile", (it) => {
 
   it.effect.each<readonly [name: string, notes: ReturnType<typeof noting> | undefined, said: string]>([
     ["the add-on could not look", noting({ missing: "gpu" }), "It needs an NVIDIA GPU."],
+    ["the add-on failed at it in a run before", noting(undefined, ["profile"]), "until ComfyUI is restarted"],
     ["the add-on is older", noting(), "0.4.0 or newer"],
     ["there is no add-on", undefined, "0.4.0 or newer"]
   ])("runs all the same, and says why it saw nothing, when %s", ([, notes, said]) =>

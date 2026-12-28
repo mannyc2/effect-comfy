@@ -87,6 +87,8 @@ export const looked: RunProfile.Looked = {
   computes: 680,
   moves: 80,
   waits: 40,
+  arrives: 300,
+  stalls: 80,
   ops: [
     ["aten::mm", 420, 500],
     ["copy to the GPU", 200, 360],

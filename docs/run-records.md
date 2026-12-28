@@ -179,7 +179,7 @@ first sampler. `comfy trace show` then has one more part, here for a model that 
 
 ```
 One step of KSampler (3), on the GPU
-  Data was copied to the GPU for 178 of 391 ms of a step, and for 28 ms the GPU did nothing else. Most likely not all of the model fits there: a lighter version of it, or more of the GPU's memory free, makes a step faster.
+  Data was copied to the GPU for 178 of 391 ms of a step, and for 28 ms of that the GPU computed nothing. Most likely not all of the model fits there: a lighter version of it, or more of the GPU's memory free, makes a step faster.
 
   391 ms       on average over 2 steps
   247 ms  63%  multiplying matrices                   210 x mm
@@ -192,9 +192,10 @@ One step of KSampler (3), on the GPU
   what a person can do something about is in it.
 - Copies that go on while the GPU computes hold nothing up by themselves, and so are no row of their own. A step takes
   longer with them all the same: the same model took 345 ms a step when all of it fitted.
-- `comfy trace export` has a track with every single operation of the two steps, for Perfetto.
+- `comfy trace export` has a track with every single operation of the two steps, up to the first 10,000, for Perfetto.
 - The step that the model comes in with is not looked at. Within the two steps ComfyUI also draws two previews, when they are on.
-- It needs an NVIDIA GPU, and says why when it saw nothing. A record is about 100 KB larger with it.
+- It needs an NVIDIA GPU and one of ComfyUI's own samplers, and says why when it saw nothing. A run whose result ComfyUI
+  still has runs no sampler: give it another seed. A record is about 100 KB larger with it.
 - Which part of the model an operation was for is not told. PyTorch has only one way to find out, which can leave a model
   that `torch.compile` compiles slower for good.
 
