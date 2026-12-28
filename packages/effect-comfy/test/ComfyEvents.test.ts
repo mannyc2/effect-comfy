@@ -50,6 +50,18 @@ const runs: ReadonlyArray<Row> = [
     })
   ],
   [
+    "an error without words, which its type stands in for",
+    "execution_error",
+    { ...raised, exception_type: "AssertionError", exception_message: "\n" },
+    cases.ExecutionError.make({
+      promptId,
+      nodeId: "5",
+      classType: "KSampler",
+      exceptionType: "AssertionError",
+      message: "AssertionError"
+    })
+  ],
+  [
     "a blocked output, which ComfyUI sends as an error",
     "execution_error",
     { ...raised, exception_type: "ExecutionBlocked", exception_message: "Execution Blocked: no mask" },

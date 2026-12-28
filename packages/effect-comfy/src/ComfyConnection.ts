@@ -93,7 +93,12 @@ export interface Options {
    * own. They are in no request's URL, so in no log or span.
    */
   readonly baseUrl: URL
-  /** The WebSocket client id. A random one is made when it is left out. */
+  /**
+   * The WebSocket client id. A random one is made when it is left out.
+   * ComfyUI sends a prompt's events only to the id that queued it, so a
+   * program that keeps its id when it starts again gets the progress of its
+   * earlier prompts too. Two connections at once need two ids.
+   */
   readonly clientId?: string | undefined
   /**
    * How long `events` waits for the WebSocket to connect, and how long one
@@ -117,8 +122,10 @@ export interface Options {
    * for the prompt, or a check) before it checks on it in the history and
    * the queue, so a prompt still ends when its events are lost, as when the
    * WebSocket is down. `QueueStatus` reads the queue at least as often,
-   * whatever events come. Defaults to 5 seconds; it must be a finite duration
-   * longer than zero and shorter than `unreachableAfter`.
+   * whatever events come. The streams of a client share one read of the
+   * queue, which comes with every workflow that waits in it. Defaults to 5
+   * seconds; it must be a finite duration longer than zero and shorter than
+   * `unreachableAfter`.
    */
   readonly checkAfter?: Duration.Input | undefined
   /**
@@ -352,8 +359,8 @@ const healthyUptime = Duration.seconds(1)
 
 const unreachable = () => Effect.fail(new ComfyRequestError({ reason: new ComfyUnreachable({}) }))
 
-// The defaults of `checkAfter` and `unreachableAfter`. A check is one small
-// GET; half a minute rides out a proxy or tunnel reconnecting.
+// The defaults of `checkAfter` and `unreachableAfter`. A check is one GET for
+// all streams of a client; half a minute rides out a proxy or tunnel reconnecting.
 const defaultCheckAfter = Duration.seconds(5)
 const defaultUnreachableAfter = Duration.seconds(30)
 

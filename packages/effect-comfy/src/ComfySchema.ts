@@ -856,7 +856,8 @@ export const Queue = Schema.Struct({
 export type Queue = typeof Queue.Type
 
 /**
- * What ComfyUI reports about a node that raised.
+ * What ComfyUI reports about a node that raised. `message` is the exception's
+ * text, or its type when it has none.
  *
  * @since 0.0.0
  * @category models
@@ -1182,7 +1183,8 @@ export type NodeProgress = typeof NodeProgress.Type
  *   not ask for all of them. `found` is true when ComfyUI had the prompt already, as
  *   for a `WatchPrompt`, or a `Run` with the id of an earlier one. What that prompt
  *   gives is then what it was first queued for, whatever this call asked for.
- * - `Started`: ComfyUI began running it.
+ * - `Started`: ComfyUI began running it. `found` (since 0.0.14) is true when the
+ *   stream found it running, so that it began some time ago.
  * - `Cached`: these nodes' results came from the cache.
  * - `Executing`: this node is running.
  * - `Progress`: a node's progress bar, `value` of `max`.
@@ -1203,7 +1205,7 @@ export const RunEvent = Schema.TaggedUnion({
     outputs: Schema.optional(Schema.Array(Schema.String)),
     found: Schema.optional(Schema.Boolean)
   },
-  Started: { promptId: PromptId },
+  Started: { promptId: PromptId, found: Schema.optional(Schema.Boolean) },
   Cached: { promptId: PromptId, nodes: Schema.Array(Schema.String) },
   Executing: { promptId: PromptId, nodeId: Schema.String },
   Progress: {

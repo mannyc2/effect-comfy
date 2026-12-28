@@ -324,11 +324,21 @@ How the handlers do it:
   checks as well, so a prompt still ends while the socket is down, or while it is busy with other
   prompts. A check (`internal/checks.ts`) reads the queue, then the history when the prompt is not in
   it. ComfyUI moves a prompt from one to the other in one step, so one in neither left the queue
-  without running (deleted, or ComfyUI restarted), and the stream fails with `PromptNotFound`. When a check
-  finds the end, the events already queued are taken without waiting and their steps emitted
+  without running (deleted, or ComfyUI restarted), and the stream fails with `PromptNotFound`. One that
+  runs gives `Started` with `found: true`, unless the stream has shown it running already, or its events
+  came meanwhile. When a check finds the end, the events already queued are taken without waiting and their steps emitted
   first, so no `executed` before the end is dropped. `QueueStatus` reads the queue on a
   `status` message or a reconnect, and whenever `checkAfter` passes without a read, whatever
   other events come, so a read ComfyUI did not answer is made again while a prompt sends progress.
+- The streams of a client share their reads of the queue (`internal/sharedRead.ts`), since each answer
+  holds every workflow that waits: 200 idle runs make one read every `checkAfter`, and one after a
+  reconnect. Another client or a host over the same connection makes its own, as it may send its requests
+  another way. A stream takes only a read that began after it last heard something, so a prompt posted
+  while ComfyUI was listing its queue is not taken for gone. A read that failed counts only for those who
+  waited for it. One that hangs holds up the next for 5 seconds at most, so a run that is stopped can
+  still take its prompt off the queue.
+- Only the events that a stream waits for are put in its `Queue`. The others show that ComfyUI is there
+  and are let go, or a stream that is read slowly, or no more, would hold every preview of everyone's runs.
 - A check that ComfyUI does not answer, or answers with a status that means try later (408, 429,
   500, 502, 503, 504, as `HttpClient.isTransientError` decides), is let go until ComfyUI has gone
   `unreachableAfter` (30 s) without being heard from, counted from the last event or answer before
@@ -793,7 +803,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `comfy/assets` and `comfy/assets:<id>`. `QueuePrompt`
   and `Run` always send a `prompt_id` (the caller's, or a fresh UUID from `SecureRandom`) and the
   connection's `client_id`. When the request fails in transit, they look the id up in `/queue`
-  and `/history/{id}` and post again only when the id is in neither. `RpcServer` opens a span
+  and `/history/{id}` and post again only when the id is in neither. While it is not answered they
+  look every `checkAfter`, and go on once ComfyUI has the prompt. `RpcServer` opens a span
   for each call, named after the procedure; the handlers add `comfy.*` attributes to it (ids,
   counts, sizes, flags, a node class or model folder asked for), never a workflow's values, a
   prompt's text, a file's bytes or the name of a file or saved workflow. Effect's HTTP client

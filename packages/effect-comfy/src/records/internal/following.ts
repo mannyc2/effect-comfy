@@ -125,6 +125,10 @@ const asked = (before: Following, { found, nodeErrors, outputs }: typeof RunEven
 
 /** What is known after an event that arrived at `at`. */
 export const observe = (before: Following, event: RunEvent, at: number): Following => {
+  // Found running, it began at a time that nobody told.
+  if (RunEvent.guards.Started(event) && event.found === true) {
+    return { ...before, promptId: event.promptId, lastEvent: at }
+  }
   const after = {
     ...moved(before, RunTracker.track(before.tracker, event, at), at),
     ...(RunEvent.guards.Queued(event) ? asked(before, event) : {}),

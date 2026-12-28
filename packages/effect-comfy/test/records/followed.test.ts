@@ -81,6 +81,7 @@ layer(Folder, { buildPerTest: true })("the record of a run", (it) => {
           // It lost contact, and found the prompt again.
           [found, started, found, executing("3")],
           [found, executing("3")],
+          [found, RunEvent.cases.Started.make({ promptId, found: true }), executing("3")],
           // One that queued it was there from the beginning.
           [queued, started, executing("3")]
         ],
@@ -88,18 +89,27 @@ layer(Folder, { buildPerTest: true })("the record of a run", (it) => {
       )
       assert.deepStrictEqual(
         Array.map(records, ({ began }) => began),
-        [2_000, 2_000, undefined, undefined]
+        [2_000, 2_000, undefined, undefined, undefined]
       )
     })
   )
 
-  it.effect("does not say when a prompt ran that was only seen to succeed", () =>
+  it.effect("does not say when a prompt ran that was only seen to succeed, or found running before", () =>
     Effect.gen(function* () {
-      const record = yield* followed([
-        ["1 second", queued],
-        ["4 seconds", succeeded]
-      ])
-      assert.deepStrictEqual([record.queued, record.running, record.ended], [1_000, undefined, 5_000])
+      const records = yield* Effect.forEach(
+        [
+          [queued, succeeded],
+          [queued, RunEvent.cases.Started.make({ promptId, found: true }), succeeded]
+        ],
+        (events) => followed(Array.map(events, (event) => ["1 second", event]))
+      )
+      assert.deepStrictEqual(
+        Array.map(records, ({ ended, queued: at, running }) => [at, running, ended]),
+        [
+          [1_000, undefined, 2_000],
+          [1_000, undefined, 3_000]
+        ]
+      )
     })
   )
 

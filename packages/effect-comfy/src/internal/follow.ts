@@ -17,6 +17,13 @@ export type Step = Result.Result<RunEvent, RunFailed | RunInterrupted>
 /** The step that ends a stream: the prompt succeeded or failed. */
 export const isLast = (step: Step): boolean => Result.isFailure(step) || RunEvent.guards.Succeeded(step.success)
 
+/** The step of a prompt that began to run. */
+export const isStart = (step: Step): boolean => Result.isSuccess(step) && RunEvent.guards.Started(step.success)
+
+/** The step of a prompt that ComfyUI's queue says is running, so it began earlier. */
+export const foundRunning = (promptId: PromptId): Step =>
+  Result.succeed(RunEvent.cases.Started.make({ promptId, found: true }))
+
 /** How a finished prompt ends a stream: its outputs, or the matching failure. */
 export const finish: (entry: HistoryEntry) => Step = HistoryEntry.match({
   Succeeded: ({ promptId, outputs }) => Result.succeed(RunEvent.cases.Succeeded.make({ promptId, outputs })),
