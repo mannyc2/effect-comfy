@@ -115,6 +115,9 @@ const viewOf = Effect.fnUntraced(function* (plan: Plan) {
   return { hasNotes, view: isWhole ? pictured : WorkflowView.withoutNotes(pictured) }
 })
 
+/** A name as `comfy draw --only` compares it. */
+const compared = (name: string): string => String.toLowerCase(String.trim(name))
+
 /** A worker that cannot draw, and says why. Without an answer the page would wait for one. */
 export const layerWithout = (reason: string) => {
   const why = new CannotDraw({ reason })
@@ -158,10 +161,9 @@ export const layer = Drawing.toLayer(
         const workflow = yield* refused(EditorWorkflow.decode(editor))
         const { groups, links, nodes } = yield* refused(WorkflowView.make(workflow, specs))
         const feeding = new Set(Array.map(links, ({ from }) => from.nodeId))
-        const plain = (name: string) => String.toLowerCase(String.trim(name))
         const names = Array.map(
           [...Array.flatMap(nodes, ({ id, title }) => [id, title]), ...Array.map(groups, ({ title }) => title)],
-          (name) => plain(name)
+          (name) => compared(name)
         )
         return {
           groups: Array.map(
@@ -169,7 +171,7 @@ export const layer = Drawing.toLayer(
             ({ index, title }) => ({
               index,
               title,
-              hasOwnTitle: Array.filter(names, (name) => name === plain(title)).length === 1
+              hasOwnTitle: Array.filter(names, (name) => name === compared(title)).length === 1
             })
           ),
           subgraphs: Array.map(

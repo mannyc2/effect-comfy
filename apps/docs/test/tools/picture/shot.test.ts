@@ -80,27 +80,28 @@ describe("commandOf", () => {
   })
 })
 
-describe("remarksOf", () => {
-  const others = (shot: Parameters<typeof remarksOf>[0]) => remarksOf(shot).slice(1)
+/** Without the first one, which is there for every picture. */
+const othersOf = (shot: Parameters<typeof remarksOf>[0]) => remarksOf(shot).slice(1)
 
+describe("remarksOf", () => {
   it("says when a picture is someone's own, and that a file which is a picture is always shown", () => {
-    expect(others(shotWith({}))).toEqual([])
-    expect(others(shotWith({}, {}, made))).toEqual([])
-    expect(others(shotWith({}, {}, { ...plain, pictures: [result] }))).toEqual([
+    expect(othersOf(shotWith({}))).toEqual([])
+    expect(othersOf(shotWith({}, {}, made))).toEqual([])
+    expect(othersOf(shotWith({}, {}, { ...plain, pictures: [result] }))).toEqual([
       "Put the name of your own picture in place of result.png."
     ])
-    expect(others(shotWith({ ground: "gradient" }, { pictures: [] }, made))).toEqual([
+    expect(othersOf(shotWith({ ground: "gradient" }, { pictures: [] }, made))).toEqual([
       "The file is a picture itself, and the command shows it on the node that saved it."
     ])
   })
 
   it("says what the command draws of a group that the page doesn't", () => {
     const part = Part.cases.Group.make({ index: 1 })
-    expect(others(shotWith({ part }, { hasNotes: true }))).toEqual([
+    expect(othersOf(shotWith({ part }, { hasNotes: true }))).toEqual([
       "This group isn’t the only one of its name, and the command draws all of them.",
       "The command shows the notes in a group too."
     ])
-    expect(others(shotWith({ part: Part.cases.Group.make({ index: 0 }) }))).toEqual([])
+    expect(othersOf(shotWith({ part: Part.cases.Group.make({ index: 0 }) }))).toEqual([])
   })
 })
 
