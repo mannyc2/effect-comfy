@@ -8,7 +8,7 @@
 import { Array, Equal, Number, Option, Order, Predicate, Record } from "effect"
 import { isLink } from "../../internal/apiGraph.ts"
 import type { Difference, InputDifference, NodeRef, NodeWithHelpers, Patch } from "../RunHistory.ts"
-import { isHidden, type Problem } from "../RunRecord.ts"
+import { isHidden, modelsOf, type Problem } from "../RunRecord.ts"
 import { type Facts, goesRound, type Node, runningWith, type Spot } from "./facts.ts"
 import { type Group, rewiredOf, type Side } from "./groups.ts"
 import { type Kind, ratioOf } from "./inputs.ts"
@@ -136,6 +136,15 @@ const strongerOf = (one: Kind | undefined, two: Kind | undefined): Kind =>
 export const withTheirHelpers = (nodes: ReadonlyArray<NodeWithHelpers>): ReadonlyArray<NodeRef> =>
   Array.flatMap(nodes, ({ classType, helpers, node }) => [{ node, classType }, ...helpers])
 
+/** A node with its model, if it is a LoRA or a ControlNet: only the file tells one of these from another. */
+const withModel = ({ run: { workflow = {} } }: Facts, node: NodeWithHelpers): NodeWithHelpers => {
+  const ids = Array.map(withTheirHelpers([node]), (each) => each.node)
+  const [model, ...others] = /lora|^ControlNetApply/i.test(node.classType)
+    ? modelsOf({ workflow: Record.filter(workflow, (_, id) => Array.contains(ids, id)) })
+    : []
+  return model === undefined || others.length > 0 ? node : { ...node, model }
+}
+
 const nodesOf = ({ byId }: Facts, nodes: ReadonlyArray<NodeWithHelpers>): ReadonlyArray<Node> =>
   Array.flatMap(withTheirHelpers(nodes), ({ node }) => Option.toArray(Option.fromUndefinedOr(byId.get(node))))
 
@@ -242,8 +251,8 @@ export const differencesOf = (
     return {
       difference: {
         _tag: "Nodes",
-        own: group.own,
-        other: group.other,
+        own: Array.map(group.own, (each) => withModel(own, each)),
+        other: Array.map(group.other, (each) => withModel(other, each)),
         readers: Array.map(Record.values(Array.groupBy(group.readers, ({ node }) => node)), (same) => ({
           node: same[0].node,
           classType: same[0].classType,

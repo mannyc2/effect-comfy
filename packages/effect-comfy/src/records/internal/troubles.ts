@@ -7,7 +7,7 @@
  * differently up to that node can be the reason, as far as a setting of its kind
  * can be: a prompt takes no memory, and neither does a picture that is smaller.
  */
-import { Array, DateTime, Option, Order, Predicate, Record, String } from "effect"
+import { Array, DateTime, Option, Order, Predicate, Record, Result, String } from "effect"
 import { isLink } from "../../internal/apiGraph.ts"
 import type { Difference, Fix, Patch, Trouble, Why } from "../RunHistory.ts"
 import { isHidden, Outcome, type Problem, type RunId } from "../RunRecord.ts"
@@ -33,6 +33,9 @@ import { addressOf, type End, foundNone, isSameStart } from "./sent.ts"
 import { textOf } from "./values.ts"
 
 type Read = Omit<Trouble, "run">
+
+/** What to offer, and the run that keeps something else from being offered. */
+type Offer = Pick<Trouble, "fixes" | "open">
 
 // An id begins with when its run started.
 const isLater = Order.isGreaterThan(Order.String)
@@ -426,42 +429,47 @@ const openBy = (runs: Runs, wanted: Facts): RunId | undefined => {
   return newestOf(runs, wanted, (other) => (isOpen(runs, other) || isUnknown(other)) && mayGive(wanted, other))
 }
 
-// Whether another run may have made the same, or may still. One that worked may have too, when its record doesn't
+// The newest other run that may have made the same, or may still. One that worked may have too, when its record doesn't
 // show all that it gave.
-const mayBeMade = (runs: Runs, wanted: Facts, isMeant: (other: Facts) => boolean = () => true): boolean => {
+const madeBy = (runs: Runs, wanted: Facts, isMeant: (other: Facts) => boolean = () => true): RunId | undefined => {
   const { mayGive } = resultsIn(runs)
-  const newest = newestOf(
+  return newestOf(
     runs,
     wanted,
     (other) => isMeant(other) && (isGood(other) || isOpen(runs, other)) && mayGive(wanted, other)
   )
-  return newest !== undefined
 }
 
 // Whoever asked for the same after another run wanted it anyway, and one from later is that other try. A run that only
 // found its prompt may have come long after that had failed, so for that one any other counts.
-const mayBeMadeSince = (runs: Runs, own: Facts): boolean =>
-  mayBeMade(runs, own, ({ run }) => own.isFound || isLater(run.id, own.run.id))
+const madeSince = (runs: Runs, own: Facts): RunId | undefined =>
+  madeBy(runs, own, ({ run }) => own.isFound || isLater(run.id, own.run.id))
 
 /**
- * The same once more. When it may have been made, or may still be, only if another run surely did. None when nobody
- * knows what it was, since then neither is it known who else made that.
+ * The same once more. When it may be there already, or another run may have made it or may still, only if one surely
+ * did. None when nobody knows what it was, since then neither is it known who else made that.
  */
-const again = (runs: Runs, own: Facts, mayBe: boolean): ReadonlyArray<Fix> => {
+const again = (runs: Runs, own: Facts, open: RunId | undefined, mayBeThere = false): Offer => {
   const done = doneBy(runs, own)
-  return own.run.workflow === undefined || (mayBe && done === undefined) ? [] : [{ _tag: "Again", patch: {}, done }]
+  const isHeld = done === undefined && (mayBeThere || open !== undefined)
+  return own.run.workflow === undefined || isHeld
+    ? { fixes: [], open }
+    : { fixes: [{ _tag: "Again", patch: {}, done }] }
 }
 
 /**
  * What to offer of these, each with the run that did it already. None that another run may have done, or may be
  * doing: it would be done twice.
  */
-const offered = (runs: Runs, own: Facts, ideas: ReadonlyArray<Idea>): ReadonlyArray<Fix> =>
-  Array.flatMap(ideas, (idea) => {
+const offered = (runs: Runs, own: Facts, ideas: ReadonlyArray<Idea>): Offer => {
+  const [fixes, [open]] = Array.partition(ideas, (idea): Result.Result<Fix, RunId> => {
     const wanted = runs.patched(own, idea.patch)
     const done = doneBy(runs, wanted)
-    return done === undefined && mayBeMade(runs, wanted) ? [] : [{ ...idea, done }]
+    const by = done === undefined ? madeBy(runs, wanted) : undefined
+    return by === undefined ? Result.succeed({ ...idea, done }) : Result.fail(by)
   })
+  return { fixes, open }
+}
 
 // -----------------------------------------------------------------------------
 // Each way to go wrong
@@ -476,11 +484,11 @@ const black = (runs: Runs, own: Facts): Read => {
   return {
     what: { _tag: "Black" },
     why,
-    fixes: isNotSettings(why)
+    ...(isNotSettings(why)
       ? isChance
-        ? again(runs, own, mayBeMadeSince(runs, own))
-        : []
-      : offered(runs, own, changesOf(own, evidence, isInVain))
+        ? again(runs, own, madeSince(runs, own))
+        : { fixes: [] }
+      : offered(runs, own, changesOf(own, evidence, isInVain)))
   }
 }
 
@@ -512,18 +520,17 @@ const failed = (runs: Runs, own: Facts, outcome: Ended<"Failed">): Read => {
   const why = Option.getOrElse(surroundingsOf(outcome), () => whyOf(evidence, isInVain, (each) => sayOf(each), at))
   const leftOut = outOfMemory && at !== undefined ? Option.toArray(without(runs, own, at)) : []
   const isLeftOut = ({ patch }: Idea): boolean => Array.some(leftOut, (each) => textOf(each.patch) === textOf(patch))
+  const isAgain = isNotSettings(why) || Predicate.isTagged(why, "Surroundings")
+  const changes = isAgain ? [] : Array.filter(changesOf(own, evidence, isInVain), (each) => !isLeftOut(each))
+  const same = isAgain ? again(runs, own, madeSince(runs, own)) : { fixes: [] }
+  const other = offered(runs, own, [...leftOut, ...changes])
   return {
     what: outOfMemory
       ? { _tag: "OutOfMemory", node, classType }
       : { _tag: "Failed", node, classType, exceptionType, message },
     why,
-    fixes:
-      isNotSettings(why) || Predicate.isTagged(why, "Surroundings")
-        ? [...again(runs, own, mayBeMadeSince(runs, own)), ...offered(runs, own, leftOut)]
-        : offered(runs, own, [
-            ...leftOut,
-            ...Array.filter(changesOf(own, evidence, isInVain), (each) => !isLeftOut(each))
-          ])
+    fixes: [...same.fixes, ...other.fixes],
+    open: same.open ?? other.open
   }
 }
 
@@ -581,7 +588,7 @@ const refused = (runs: Runs, own: Facts, { error, ...outcome }: Ended<"Refused">
           : notSettings(first)
       }
     }),
-    fixes: offered(
+    ...offered(
       runs,
       own,
       isFixable
@@ -607,18 +614,18 @@ const cutOff = (runs: Runs, own: Facts, broken: Ended<"Broken">): Read => {
     return {
       what: left === "Dropped" ? { _tag: "Dropped" } : { _tag: "Lost", error, status },
       why: { _tag: "Unknown" },
-      fixes: again(runs, own, true)
+      ...again(runs, own, undefined, true)
     }
   }
-  const open = openBy(runs, own)
+  const open = openBy(runs, own) ?? madeSince(runs, own)
   const mayBeThere = own.run.promptId !== undefined
   // Whoever is not let in, or gives a file that is not there, gets the same answer the next time.
   const isPassing =
     error === "ComfyUnreachable" || (status !== undefined && (status >= 500 || status === 408 || status === 429))
   return {
-    what: { _tag: "NotQueued", error, status, open, mayBeThere },
+    what: { _tag: "NotQueued", error, status, mayBeThere },
     why: { _tag: "Unknown" },
-    fixes: isPassing ? again(runs, own, mayBeThere || open !== undefined || mayBeMadeSince(runs, own)) : []
+    ...(isPassing ? again(runs, own, open, mayBeThere) : { fixes: [], open })
   }
 }
 

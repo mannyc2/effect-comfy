@@ -114,7 +114,9 @@ const explain = Effect.fnUntraced(function* (id: RunRecord.RunId, workflow: ApiW
       workflow: Result.getOrThrow(ApiWorkflow.patch(workflow, fix.patch)),
       // A run that made exactly this already. Show what it gave instead of making it again.
       done: fix.done
-    }))
+    })),
+    // Another run that may be making what would help, so there is no button for it. Show that run instead.
+    open: trouble.open
   }))
 })
 ```
@@ -131,13 +133,13 @@ else used the GPU, which of two models is larger, or that a picture was replaced
 
 **Why it failed** is one of five answers, here with what `RunWords` says:
 
-| `why`          | What it means                                                                           | For example                                                                                                          |
-| -------------- | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `Setting`      | One difference is left that can be the reason, and no run worked with it                | Guidance 11 is most likely too high: 7 worked.                                                                       |
-| `Unclear`      | It is one of these differences, or several together                                     | The most similar run that worked was made with 20 steps instead of 30 and without the LoRA, which may be the reason. |
-| `NotSettings`  | A run worked that differs in nothing that can be the reason                             | The same settings had enough memory there in another run, so something else most likely used it.                     |
-| `Surroundings` | A full disk, a network that doesn't answer, or a file that ComfyUI isn't allowed to use | The disk of ComfyUI's computer is full.                                                                              |
-| `Unknown`      | No run tells                                                                            | The other runs don't show why.                                                                                       |
+| `why`          | What it means                                                                           | For example                                                                                                              |
+| -------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `Setting`      | One difference is left that can be the reason, and no run worked with it                | Guidance 11 is most likely too high: 7 worked.                                                                           |
+| `Unclear`      | It is one of these differences, or several together                                     | The most similar run that worked was made with 20 steps instead of 30 and without the LoRA ink, which may be the reason. |
+| `NotSettings`  | A run worked that differs in nothing that can be the reason                             | The same settings had enough memory there in another run, so something else most likely used it.                         |
+| `Surroundings` | A full disk, a network that doesn't answer, or a file that ComfyUI isn't allowed to use | The disk of ComfyUI's computer is full.                                                                                  |
+| `Unknown`      | No run tells                                                                            | The other runs don't show why.                                                                                           |
 
 **What would help.** A fix changes at most three settings to what they were in a run that worked, leaves out a node
 that ran out of memory once the picture itself was made, or makes the same again. There is none when:
@@ -146,6 +148,7 @@ that ran out of memory once the picture itself was made, or makes the same again
 - it would go wrong the same way again, or did already,
 - a patch can't do it, such as adding a node,
 - another run may be making the same already, or may have finished it with nobody there to see. So nothing runs twice.
+  `open` is that run.
 
 For the last one, `make` has to see every run, also those that have no end yet. Tell the recorder the `promptId` if your
 program chooses it or watches a prompt by it, the `outputs` if a run asks for only some of them, and the `url` if you use

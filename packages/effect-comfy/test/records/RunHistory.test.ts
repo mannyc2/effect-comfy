@@ -1,6 +1,6 @@
 /** What `RunHistory` reads from hand-made runs of one text-to-image workflow. */
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, Layer, Option, Predicate, Record, Result } from "effect"
+import { Array, Effect, Layer, Option, Record, Result } from "effect"
 import { RunHistory, type RunRecord } from "../../src/records/index.ts"
 import { ApiWorkflow } from "../../src/workflow/index.ts"
 import {
@@ -198,6 +198,16 @@ layer(Layer.empty)("what went wrong with a run", (it) => {
       assert.deepStrictEqual(
         Array.map(RunHistory.troubles(history), (same) => Array.map(same, (trouble) => trouble.run)),
         [[id(40), id(20)], [id(30)]]
+      )
+      // Two LoRAs are two reasons.
+      const styled = Array.map(["gold", "ink", "gold"], (file, i) =>
+        run(20 + i, through({ "12": lora(file) }), failed("3"))
+      )
+      assert.deepStrictEqual(
+        Array.map(RunHistory.troubles(RunHistory.make([run(10, plainWith()), ...styled])), (same) =>
+          Array.map(same, (trouble) => trouble.run)
+        ),
+        [[id(22), id(20)], [id(21)]]
       )
     })
   )
@@ -721,7 +731,6 @@ layer(Layer.empty)("a run that lost ComfyUI", (it) => {
         _tag: "NotQueued",
         error: "ErrorStatus",
         status: 503,
-        open: undefined,
         mayBeThere: false
       })
       // A server in front of ComfyUI says these, and may have passed the workflow on.
@@ -752,7 +761,7 @@ layer(Layer.empty)("a run that lost ComfyUI", (it) => {
       ]
       for (const [error, status, more] of cases) {
         const { fixes, what } = troubleOf(broken(error, status, { ...more, promptId: "0a1b" }), [run(10, { seed: 1 })])
-        assert.deepStrictEqual(what, { _tag: "NotQueued", error, status, open: undefined, mayBeThere: true })
+        assert.deepStrictEqual(what, { _tag: "NotQueued", error, status, mayBeThere: true })
         assert.deepStrictEqual(fixes, [])
       }
     })
@@ -805,8 +814,8 @@ layer(Layer.empty)("a run that lost ComfyUI", (it) => {
     Effect.sync(() => {
       const own = broken("ComfyUnreachable", undefined, unseen)
       const asked = (other: RunRecord.RunRecord) => {
-        const { fixes, what } = troubleOf(own, [other])
-        return [Predicate.isTagged(what, "NotQueued") ? what.open : what, ...Array.map(fixes, (each) => fixTold(each))]
+        const { fixes, open } = troubleOf(own, [other])
+        return [open, ...Array.map(fixes, (each) => fixTold(each))]
       }
       const dropped: More = { outcome: { _tag: "Broken", error: "PromptNotFound" }, queued: 200, running: undefined }
       // Before it, as when a program tries again under the same id, or after it.
@@ -943,7 +952,7 @@ layer(Layer.empty)("what differs between two runs", (it) => {
       assert.deepStrictEqual(differences(styled, plainWith()), [
         {
           _tag: "Nodes",
-          own: [{ node: "12", classType: "LoraLoader", helpers: [] }],
+          own: [{ node: "12", classType: "LoraLoader", model: "ink.safetensors", helpers: [] }],
           other: [],
           readers: [
             { node: "3", classType: "KSampler", inputs: [{ input: "model", own: ["12", 0], other: ["4", 0] }] },

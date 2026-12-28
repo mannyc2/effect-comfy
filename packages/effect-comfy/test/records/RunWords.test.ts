@@ -5,14 +5,17 @@ import { RunHistory, type RunRecord, RunWords } from "../../src/records/index.ts
 import {
   changed,
   failed,
+  lora,
   type More,
   node,
   outOfMemory,
   plainWith,
+  posed,
   refused,
   run,
   sampled,
   type Settings,
+  through,
   timed,
   took,
   unheard,
@@ -115,6 +118,45 @@ layer(Layer.empty)("what is said of a run that went wrong", (it) => {
     })
   )
 
+  it.effect("for one of several LoRAs or ControlNets, which go by their files", () =>
+    Effect.sync(() => {
+      const styled = through({ "12": lora("gold"), "13": lora("styles/ink") })
+      const inSampler = "It stopped with an error. It happened in the sampler. ComfyUI's log has the message."
+      assert.deepStrictEqual(saidBeside(through({ "12": lora("gold") }), styled), [
+        `${inSampler} It may be the LoRA ink: a run without it worked.`,
+        "Make it without the LoRA ink"
+      ])
+      assert.deepStrictEqual(saidBeside(plainWith(), styled), [
+        `${inSampler} It may be the 2 LoRAs: a run without them worked.`,
+        "Make it without the 2 LoRAs"
+      ])
+      // One node can load several, and leave out those that are switched off.
+      const listed = (isGoldOn: boolean) =>
+        saidBeside(
+          plainWith(),
+          through({
+            "12": node("Power Lora Loader (rgthree)", {
+              lora_1: listedLora("gold", isGoldOn),
+              lora_2: listedLora("ink", true)
+            })
+          })
+        )[1]
+      assert.deepStrictEqual(
+        [listed(true), listed(false)],
+        ["Make it without the LoRA", "Make it without the LoRA ink"]
+      )
+      const loaded: Workflow = {
+        ...posed(1),
+        "32": node("ControlNetLoader", { control_net_name: "sd15/openpose.pth" })
+      }
+      const held = { ...loaded, "33": node("ControlNetApply", { ...loaded["33"]?.inputs, control_net: ["32", 0] }) }
+      assert.deepStrictEqual(saidBeside(plainWith(), held), [
+        `${inSampler} It is most likely the ControlNet openpose: a run without it worked.`,
+        "Make it without the ControlNet openpose"
+      ])
+    })
+  )
+
   it.effect("for nodes in the place of others", () =>
     Effect.sync(() => {
       const [plain, tiled] = [plainWith(), decoded("VAEDecodeTiled", "3")]
@@ -134,7 +176,7 @@ layer(Layer.empty)("what is said of a run that went wrong", (it) => {
         "It ran out of memory. It happened in the sampler. It may be LatentUpscaleBy, KSampler and VAEDecode: a run with VAEDecodeTiled worked."
       ])
       assert.deepStrictEqual(said([run(10, plain), run(20, pictured, outOfMemory("3"))]), [
-        "It ran out of memory. It happened in the sampler. The most similar run that worked was made with EmptyLatentImage instead of LoadImage and VAEEncode, and without the LoRA, which may be the reason."
+        "It ran out of memory. It happened in the sampler. The most similar run that worked was made with EmptyLatentImage instead of LoadImage and VAEEncode, and without the LoRA gold, which may be the reason."
       ])
     })
   )
@@ -208,6 +250,12 @@ const lacks = (id: string, classType: string, input: string, code = "value_not_i
   classType,
   input
 })
+
+/** A line of a list of LoRAs. */
+const listedLora = (file: string, on: boolean) => ({ on, lora: `${file}.safetensors`, strength: 1 })
+
+/** What is said of a run whose sampler failed, when one with another workflow worked. */
+const saidBeside = (other: Workflow, own: Workflow) => said([run(10, other), run(20, own, failed("3"))])
 
 const broken = (error: string, status?: number, more: More = {}) =>
   said([run(20, {}, { outcome: { _tag: "Broken", error, status }, ...unheard, ...more })])
@@ -316,7 +364,7 @@ layer(Layer.empty)("what is said of a run that did not start", (it) => {
       const after = (error: string, status?: number) =>
         said([lost, run(20, {}, { outcome: { _tag: "Broken", error, status }, ...unheard, server: {} })])
       const lookFirst = "Look in ComfyUI's queue and output folder before you make it again."
-      const other = `Another run may be making the same already, or may have made it. ${lookFirst}`
+      const other = `Another run may be making it already, or may have made it. ${lookFirst}`
       assert.deepStrictEqual(after("ComfyUnreachable"), [
         `It most likely did not start. ComfyUI did not answer. ${other}`
       ])
@@ -326,6 +374,10 @@ layer(Layer.empty)("what is said of a run that did not start", (it) => {
       assert.deepStrictEqual(after("PlatformError"), [
         `It most likely did not start. Something went wrong on the way to ComfyUI. ${other}`
       ])
+      const own = run(20, large, outOfMemory("3"))
+      const tooLarge =
+        "It ran out of memory. It happened in the sampler. 1536 \u{d7} 1024 is most likely too large: 1152 \u{d7} 768 worked."
+      assert.deepStrictEqual(said([run(5, { seed: 2 }), lost, own]), [`${tooLarge} ${other}`])
       // The program gave the prompt its id, and may have sent it before.
       const told = { server: {}, promptId: "0a0b0c0d-0000-4000-8000-000000000001" }
       const before = `ComfyUI may have it from an earlier try. ${lookFirst}`
@@ -542,7 +594,7 @@ layer(Layer.empty)("why a run took long, in words", (it) => {
     Effect.sync(() => {
       assert.strictEqual(
         slow(run(30, pictured, timed({ "3": sampled(28, 1250), "8": 500 })))[1],
-        "The sampler took 35 seconds instead of the usual 7, maybe because it was made with LoadImage and VAEEncode instead of EmptyLatentImage, and with the LoRA."
+        "The sampler took 35 seconds instead of the usual 7, maybe because it was made with LoadImage and VAEEncode instead of EmptyLatentImage, and with the LoRA gold."
       )
       // The second sampler has its model from the LoRA too, which is not why there is one.
       const twice: Workflow = plainWith({
