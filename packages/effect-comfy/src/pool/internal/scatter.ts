@@ -13,7 +13,14 @@ import {
   ModelMetadataNotFound,
   NodeSlotNotFound
 } from "../../ComfyError.ts"
-import { type AssetHash, type AssetId, filesOf, type HistoryEntry, type ImageRef } from "../../ComfySchema.ts"
+import {
+  type AssetHash,
+  type AssetId,
+  filesOf,
+  type HistoryEntry,
+  type ImageRef,
+  type TemplateSource
+} from "../../ComfySchema.ts"
 import type { ImageRequest } from "../../internal/files.ts"
 import * as ComfyHttp from "../../internal/http.ts"
 import type { BackendHandle, ComfyBackends } from "../ComfyBackends.ts"
@@ -553,14 +560,48 @@ export const makeScatter = (
       Option.isSome(known) ? Effect.succeed(known.value) : askWhoHolds(file, ids, ask)
     )
 
+  const inUse = Effect.map(backends.snapshots, (all) =>
+    Array.map(
+      Array.filter(all, (each) => !isOutOfUse(each)),
+      ({ id }) => id
+    )
+  )
+
   /**
    * Whom a write asks for a file it has no record of: the backends in use, so
    * that one that is down holds up no upload and no run. Nobody when that is
    * one, which has no other to get a file from.
    */
-  const idsInUse = Effect.map(backends.snapshots, (all) => {
-    const inUse = Array.filter(all, (each) => !isOutOfUse(each))
-    return inUse.length > 1 ? Array.map(inUse, ({ id }) => id) : []
+  const idsInUse = Effect.map(inUse, (ids) => (ids.length > 1 ? ids : []))
+
+  /**
+   * The workflow of a saved template that is the same on every backend: only it
+   * says which files a run of it loads. All in use are asked at once, or `only`
+   * the one that runs it, since a choice by the router would count as a call. The
+   * first to answer speaks for all, so that a silent one holds up no run, also
+   * when it says that there is no such workflow, or none that can be read. None in
+   * a pool of one, which has no other to get a file from.
+   */
+  const savedWorkflow = Effect.fnUntraced(function* (source: TemplateSource, only: Option.Option<BackendId>) {
+    if ((yield* backends.ids).length < 2) {
+      return Option.none()
+    }
+    const read = ({ id }: BackendHandle) =>
+      internalsOf(backends)
+        .readTemplate(id, source)
+        .pipe(
+          Effect.map((workflow) => Result.succeed(workflow)),
+          Effect.catchTag(["WorkflowNotFound", "PromptValidationError"], (error) => Effect.succeed(Result.fail(error)))
+        )
+    const [answers, errors] = yield* scatter(
+      Option.isSome(only) ? [only.value] : yield* inUse,
+      (id) => askBackend(id, (handle) => read(handle)),
+      { enough: () => true }
+    )
+    if (Array.isReadonlyArrayNonEmpty(answers)) {
+      return Option.some(yield* Effect.fromResult(answers[0].value))
+    }
+    return Array.isReadonlyArrayNonEmpty(errors) ? yield* failWith(errors) : Option.none()
   })
 
   /**
@@ -719,10 +760,12 @@ export const makeScatter = (
     holdersOf,
     idsInUse,
     heldUnder,
+    isSame,
     knownHolders,
     leaseForCall,
     locateImage,
     locateImageStream,
+    savedWorkflow,
     search,
     streamOf,
     throughCircuit,

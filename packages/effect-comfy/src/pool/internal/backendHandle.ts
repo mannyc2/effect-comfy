@@ -60,6 +60,7 @@ export class BackendEntry extends Context.Service<
      * waits until the pool's count of the queue comes from there.
      */
     readonly followQueue: Effect.Effect<void, ComfyRequestError>
+    readonly readTemplate: Templates.Templates["Service"]["read"]
   }
 >()("effect-comfy/pool/internal/BackendEntry") {}
 
@@ -116,7 +117,8 @@ const makeHandle = (id: BackendId, bindCallbacks: Effect.Effect<BackendCallbacks
       id,
       connection,
       procedures: checkingWorkflows<never, never>(procedures),
-      followQueue: Effect.scoped(Effect.andThen(connection.events, counted.await))
+      followQueue: Effect.scoped(Effect.andThen(connection.events, counted.await)),
+      readTemplate: templates.read
     })
   })
 

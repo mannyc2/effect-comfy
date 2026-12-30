@@ -966,6 +966,7 @@ const buildPool = Effect.fnUntraced(function* <R>(
       circuitKeyFor,
       directory,
       queueRead: (id) => Effect.flatMap(serverOf(id), (server) => Cache.get(queueReads, { id, server })),
+      readTemplate: (id, source) => Effect.scoped(Effect.flatMap(entryOf(id), (entry) => entry.readTemplate(source))),
       queueGate: yield* makeGate<ComfySchema.PromptId>(),
       copyGate: yield* makeGate<string>()
     }

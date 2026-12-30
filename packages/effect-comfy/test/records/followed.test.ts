@@ -282,6 +282,40 @@ layer(Folder, { buildPerTest: true })("the nodes in the record of a run", (it) =
       [["3", 0, 7_020]]
     ],
     [
+      "are timed from the last step of the first word, when that is of two at once",
+      [
+        [0, executing("3")],
+        ["4 seconds", progress("3", 1, 3)],
+        [0, progress("3", 2, 3)],
+        ["1 second", progress("3", 3, 3)],
+        ["1 second", succeeded]
+      ],
+      { "3": { ms: 6_000, turns: 1, steps: 3, firstStepMs: 4_000, timedSteps: 1, timedMs: 1_000 } },
+      [["3", 0, 6_000]]
+    ],
+    [
+      "are told at once when their messages came together, which are read some microseconds apart",
+      [
+        [0, executing("3")],
+        ["4 seconds", progress("3", 1, 4)],
+        ["1 second", progress("3", 2, 4)],
+        ["60 micros", progress("3", 3, 4)],
+        ["1 second", progress("3", 4, 4)],
+        [0, executing("5")],
+        ["1 second", progress("5", 1, 2)],
+        ["60 micros", progress("5", 2, 2)],
+        ["1 second", succeeded]
+      ],
+      {
+        "3": { ms: 6_000.1, turns: 1, steps: 4, firstStepMs: 4_000, timedSteps: 1, timedMs: 1_000.1 },
+        "5": { ms: 2_000.1, turns: 1, steps: 2, firstStepMs: 1_000, timedSteps: 0, timedMs: 0 }
+      },
+      [
+        ["3", 0, 6_000.1],
+        ["5", 6_000.1, 8_000.1]
+      ]
+    ],
+    [
       "ran several times in a loop, beside the node that starts it",
       [
         [0, reported({ "8": "running", [turn(1)]: ["running", "3"] })],

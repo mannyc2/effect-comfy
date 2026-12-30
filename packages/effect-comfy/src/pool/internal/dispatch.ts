@@ -1100,16 +1100,24 @@ export const makeHandlers = (
     RunTemplate: (payload) =>
       Stream.unwrap(
         Effect.gen(function* () {
-          const isSavedOnOne =
-            TemplateSource.guards.Saved(payload.source) && storage === "local" && userdataBackend !== "shared"
-          const workflow = TemplateSource.guards.Inline(payload.source) ? payload.source.workflow : undefined
+          const isSaved = TemplateSource.guards.Saved(payload.source) && storage === "local"
+          const isSavedOnOne = isSaved && userdataBackend !== "shared"
+          const read =
+            isSaved && !isSavedOnOne
+              ? yield* scatter.savedWorkflow(payload.source, yield* pinned)
+              : Option.none<Workflow.Workflow>()
+          // It runs as it was read, so that one saved anew meanwhile loads no file that nobody was asked about.
+          const source = Option.isSome(read)
+            ? TemplateSource.cases.Inline.make({ workflow: read.value })
+            : payload.source
+          const workflow = TemplateSource.guards.Inline(source) ? source.workflow : undefined
           const start = ({ id, procedures }: BackendHandle) =>
-            Stream.provideService(procedures.RunTemplate(payload), StoreUpload, (uploading, upload) =>
+            Stream.provideService(procedures.RunTemplate({ ...payload, source }), StoreUpload, (uploading, upload) =>
               storeUpload(id, uploading, upload)
             )
           return runPrompt("RunTemplate", payload.promptId, (handle) => start(handle), {
             savedOn: isSavedOnOne ? yield* oneBackend("RunTemplate", userdataBackend) : undefined,
-            // An inline workflow and the params may name files uploaded earlier;
+            // The workflow and the params may name files uploaded earlier;
             // `uploads` go with the run to its backend, which stores them.
             files: {
               params: payload.params,
@@ -1117,7 +1125,7 @@ export const makeHandlers = (
               settings: payload.settings ?? (yield* ownSettings(workflow)),
               workflow
             },
-            affinity: (config) => describedAffinity(payload, config)
+            affinity: (config) => describedAffinity({ ...payload, source }, config)
           })
         })
       ),

@@ -54,6 +54,10 @@ export class Templates extends Context.Service<
       settings: Template.Settings | undefined,
       options?: Template.MakeOptions
     ) => Effect.Effect<Template.Template, LoadError>
+    /** The workflow of a source, in the format it is in. */
+    readonly read: (
+      source: TemplateSource
+    ) => Effect.Effect<Workflow.Workflow, PromptValidationError | WorkflowNotFound | ComfyRequestError>
     readonly run: (
       payload: Rpc.Payload<typeof ComfyRpcs.RunTemplate>
     ) => Stream.Stream<Rpc.SuccessChunk<typeof ComfyRpcs.RunTemplate>, Rpc.ErrorExit<typeof ComfyRpcs.RunTemplate>>
@@ -292,6 +296,6 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | Files | Node
         })
       )
 
-    return Templates.of({ load, run })
+    return Templates.of({ load, read: (source) => fetchSource(source), run })
   })
 )

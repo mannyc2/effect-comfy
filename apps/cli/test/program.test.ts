@@ -22,6 +22,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { TestClock } from "effect/testing"
 import { RunRecord, RunRecords } from "effect-comfy/records"
 import { FakeComfy, Samples } from "effect-comfy/testing"
+import { TestRunner } from "vitest"
 import { ephemeralLoopbackServer } from "./nodeServer.ts"
 
 // A prompt takes 50 steps of a second each, on the test's clock.
@@ -73,6 +74,11 @@ const start = Effect.fnUntraced(function* (options: {
 
 // What a script writes to each of its streams, and the code it ends with.
 const ran = Effect.fnUntraced(function* (options: Parameters<typeof start>[0]) {
+  // Linux has a disk that is always full. Where there is none, as on macOS, a test that writes to it is skipped.
+  const fs = yield* FileSystem.FileSystem
+  if (String.includes(options.script, "/dev/full") && !(yield* fs.exists("/dev/full"))) {
+    TestRunner.getCurrentTest()?.context.skip("there is no /dev/full here")
+  }
   const { child } = yield* start(options)
   const [stdout, stderr, exitCode] = yield* Effect.all(
     [
@@ -89,16 +95,10 @@ layer(Env)("comfy", (it) => {
   it.effect.each<readonly [what: string, script: string, says: RegExp, env?: Readonly<Record<string, string>>]>([
     ["an address that is none", "$comfy get-queue", /Expected a valid URL string/, { COMFYUI_URL: "127.0.0.1:8188" }],
     ["the same for an MCP server", "$comfy mcp", /Expected a valid URL string/, { COMFYUI_URL: "127.0.0.1:8188" }],
-    ["a workflow file that is missing", "$comfy run missing.json", /missing\.json/],
-    ["a disk that is full", "$comfy convert ok.json > /dev/full", /ENOSPC/],
-    ["the same for a longer text", "$comfy to-ts ok.json --object-info nodes.json > /dev/full", /ENOSPC/]
+    ["a workflow file that is missing", "$comfy run missing.json", /missing\.json/]
   ])("says what is wrong on stderr alone, and once: %s", ([, script, says, env = {}]) =>
     Effect.gen(function* () {
-      const { exitCode, stderr, stdout } = yield* ran({
-        script,
-        files: { "ok.json": Samples.txt2img, "nodes.json": Samples.objectInfo },
-        env
-      })
+      const { exitCode, stderr, stdout } = yield* ran({ script, env })
       assert.strictEqual(stdout, "")
       assert.match(stderr, says)
       assert.strictEqual(Array.length(Array.fromIterable(String.matchAll(stderr, /ERROR/g))), 1)
@@ -121,10 +121,23 @@ layer(Env)("comfy", (it) => {
       "a picture that it may not read",
       "chmod 000 ok.json && $comfy upload-image ok.json",
       /^ERROR\n {2}comfy: \S+ok\.json: Permission denied$/
+    ],
+    [
+      "what it prints, on a full disk",
+      "$comfy convert ok.json > /dev/full",
+      /^ERROR\n {2}comfy: stdout: ENOSPC: no space left on device, write$/
+    ],
+    [
+      "the same for a longer text",
+      "$comfy to-ts ok.json --object-info nodes.json > /dev/full",
+      /^ERROR\n {2}comfy: stdout: ENOSPC: no space left on device, write$/
     ]
   ])("says in one line what it could not do with a file: %s", ([, script, says]) =>
     Effect.gen(function* () {
-      const { exitCode, stderr, stdout } = yield* ran({ script, files: { "ok.json": Samples.txt2img } })
+      const { exitCode, stderr, stdout } = yield* ran({
+        script,
+        files: { "ok.json": Samples.txt2img, "nodes.json": Samples.objectInfo }
+      })
       assert.match(String.trim(stderr), says)
       assert.deepStrictEqual([stdout, exitCode], ["", 1])
     })

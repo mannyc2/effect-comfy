@@ -17,7 +17,6 @@ import { about, type Unusable } from "../internal/unusable.ts"
 const CreatedAssetJson = Schema.fromJsonString(Schema.toCodecJson(ComfySchema.CreatedAsset), { space: 2 })
 const TagsAddedJson = Schema.fromJsonString(Schema.toCodecJson(ComfySchema.AssetTagsAdded), { space: 2 })
 const TagsRemovedJson = Schema.fromJsonString(Schema.toCodecJson(ComfySchema.AssetTagsRemoved), { space: 2 })
-const UserMetadata = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
 
 const assetId = Argument.String("id").pipe(
   Argument.withSchema(ComfySchema.AssetId),
@@ -39,8 +38,8 @@ const changedTags = Argument.String("tag").pipe(
 const describing = {
   name: Flag.String("name").pipe(Flag.withDescription("The asset's name"), Flag.optional),
   userMetadata: Flag.String("user-metadata").pipe(
-    Flag.withSchema(UserMetadata),
-    Flag.withDescription("A JSON object of your own to keep with the asset"),
+    Flag.withSchema(RpcCli.JsonObject),
+    Flag.withDescription("A JSON object of your own to keep with the asset (JSON, or @file, or @- for stdin)"),
     Flag.optional
   ),
   previewId: Flag.String("preview-id").pipe(

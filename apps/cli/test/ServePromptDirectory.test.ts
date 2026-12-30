@@ -2,7 +2,8 @@ import { assert, layer } from "@effect/vitest"
 import { Array, Context, Effect, FileSystem, Layer, Stream, String } from "effect"
 import { ComfyClient, ComfySchema } from "effect-comfy"
 import { PoolRouting } from "effect-comfy/pool"
-import { anotherComfyUI, layerWith, printed, serve } from "./comfy.ts"
+import { Unusable } from "../src/internal/unusable.ts"
+import { anotherComfyUI, layerWith, printed, refused, serve } from "./comfy.ts"
 
 const promptId = ComfySchema.PromptId.make("5d0b2c6e-7f41-4a39-9c1e-2b8f6d3a7e10")
 
@@ -96,8 +97,36 @@ layer(layerWith({}), { buildPerTest: true })(
       Effect.gen(function* () {
         const comfy = yield* twoComfyUIs
         yield* comfy.serving([], {}, (client) => run(client))
-        assert.isTrue(Array.some((yield* printed).err, (line) => String.includes(line, "--prompt-directory")))
+        const warning = Array.filter((yield* printed).err, (line) => String.includes(line, "--prompt-directory"))
+        assert.match(Array.join(warning, "\n"), /\(--prompt-directory\)\. your state directory: HOME is not set$/)
         assert.deepStrictEqual(yield* comfy.made, [1, 0])
+      })
+    )
+
+    test.effect.each<readonly [where: string, says: string]>([
+      ["$home/locked/prompts", "$home/locked/prompts: Permission denied"],
+      ["$home/notes.txt/prompts", "$home/notes.txt/prompts: A part of this path is a file, not a folder"],
+      ["auto", "$home/locked/effect-comfy/prompt-directory/8201: Permission denied"]
+    ])("nothing, when it can't make the folder %s, and says so in one line", ([where, says]) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const { home } = yield* twoComfyUIs
+        yield* fs.makeDirectory(`${home}/locked`, { mode: 0o555 })
+        yield* fs.writeFileString(`${home}/notes.txt`, "notes")
+        const { err, error } = yield* refused(
+          [
+            "serve",
+            "--backend",
+            "gpu-0=http://127.0.0.1:1",
+            "--port",
+            "8201",
+            "--prompt-directory",
+            String.replace(where, "$home", home)
+          ],
+          { COMFY_HOST_TOKEN: "chosen", XDG_STATE_HOME: `${home}/locked` }
+        )
+        assert.instanceOf(error, Unusable)
+        assert.deepStrictEqual(err, [`\nERROR\n  comfy: ${String.replace(says, "$home", home)}`])
       })
     )
   }

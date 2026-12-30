@@ -20,6 +20,10 @@ const askedFor = Effect.gen(function* () {
 
 const upscaling = ["ImageScaleBy", "LoadImage", "SaveImage"]
 
+/** A node list of one class, whose widget's `max` is written as `max` says. */
+const listing = (max: string) =>
+  `{"Odd": {"name": "Odd", "input": {"required": {"strength": ["FLOAT", {"max": ${max}}]}}, "output": ["IMAGE"]}}`
+
 layer(layerWith({}), { buildPerTest: true })("comfy codegen", (it) => {
   it.effect("writes the classes of a module, with the server's version, in a folder it makes", () =>
     Effect.gen(function* () {
@@ -212,6 +216,24 @@ layer(layerWith({}), { buildPerTest: true })("comfy codegen", (it) => {
       const { err } = yield* comfy(["codegen", "--out", at("live.ts"), "--check", ...saved], nowhere)
       assert.deepStrictEqual(err, [`${at("live.ts")} matches the 9 node classes in the saved node list`])
       yield* refused(["codegen", "--out", at("saved.ts")], nowhere)
+    })
+  )
+
+  it.effect("reads one that curl saved, with an infinity as Python writes it, and names one it can't read", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const at = yield* folderOf({
+        "curl.json": listing("Infinity"),
+        "null.json": listing("null"),
+        "cut.json": '{"Odd"'
+      })
+      const codeFrom = Effect.fnUntraced(function* (list: string) {
+        yield* comfy(["codegen", "--out", at("nodes.ts"), "--object-info", at(list)], nowhere)
+        return yield* fs.readFileString(at("nodes.ts"))
+      })
+      assert.strictEqual(yield* codeFrom("curl.json"), yield* codeFrom("null.json"))
+      const { err } = yield* refused(["codegen", "--out", at("cut.ts"), "--object-info", at("cut.json")], nowhere)
+      assert.match(Array.join(err, "\n"), /--object-info: "\S+cut\.json"\. Expected: .*valid JSON/)
     })
   )
 })

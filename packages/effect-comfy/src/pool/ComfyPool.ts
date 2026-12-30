@@ -138,7 +138,9 @@ const isPoolError = Schema.is(PoolError)
  * backends holding all of them. The files are the values of the workflow's node
  * inputs (an editor workflow's widget values) and of a template's params, read
  * as ComfyUI reads a file name; a request with more than 10,000 values copies
- * nothing.
+ * nothing. A saved template that any backend may run (`userdataBackend:
+ * "shared"`) is read first, since 0.0.16, for the files that it names, and its
+ * values count too.
  *
  * When the router ranks by affinity (`ComfyRouter.consistentHash`) and
  * the call carries no `x-comfy-affinity`, a `RunTemplate` is described on one
