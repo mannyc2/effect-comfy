@@ -1,107 +1,199 @@
 /**
- * Bundled model prompt-writing Agent Skills (`krea2`, `mossImage`,
- * `flux3Klein`, `qwenImage21`), parsed as Effect `Skill` values from the
- * repository's `skills/<name>/SKILL.md` files.
+ * Which skill writes the prompts for a model: found by the name of the model's file,
+ * or from a workflow. No language model is asked and nothing is guessed, so a model
+ * without a skill, or with two that fit it as well, gives none.
+ *
+ * What a skill is for stands in its header, under `metadata`:
+ *
+ * - `model-files`: how the names of the model's files begin, such as `krea 2`. Several
+ *   are separated by commas. A number that a name goes on with is another version, so
+ *   `my model` is not for `my_model_2`, and `my model 2` is.
+ * - `clip-type`: the `type` that ComfyUI's `CLIPLoader` has for the model, when no other
+ *   model has the same.
+ * - `makes`: `image` or `video`.
+ *
+ * Every function takes the skills to choose from, so a list with your own is all it
+ * takes to add one: `[...Skills.all, mine]`. Of two skills with one name the later
+ * counts, so your own `krea-2` takes the place of the one that is here.
  *
  * @since 0.0.17
  */
-import { Array, Effect, type Option } from "effect"
-import { Skill } from "effect/ai"
-import * as Files from "./internal/files.ts"
+import { Array, Option, Predicate, Record, String } from "effect"
+import type { Skill } from "effect/ai"
+import { modelName } from "../internal/modelFiles.ts"
+import type * as ApiWorkflow from "../workflow/ApiWorkflow.ts"
+import type * as NodeSpec from "../workflow/NodeSpec.ts"
+import * as Recipe from "../workflow/Recipe.ts"
+import { all } from "./Models.ts"
 
-const read = (markdown: string): Skill.Skill => Effect.runSync(Skill.fromFiles({ "SKILL.md": markdown }))
+/** Of skills with one name, the last. */
+const named = (skills: ReadonlyArray<Skill.Skill>): ReadonlyArray<Skill.Skill> =>
+  Record.values(Record.fromIterableBy(skills, (skill) => skill.frontmatter.name))
 
-/**
- * Prompt-writing skill for Krea 2 (Apache-2.0, from Krea AI's `docs/expansion.txt`).
- *
- * **Example** (Using a skill with any Effect `LanguageModel`)
- *
- * ```ts import.meta.vitest
- * import { Effect } from "effect"
- * import { LanguageModel } from "effect/ai"
- * import { krea2 } from "effect-comfy/skills"
- *
- * const model = LanguageModel.make({
- *   generateText: () =>
- *     Effect.succeed([
- *       { type: "text", text: "Two shopkeepers shaking hands on a sunlit cobblestone street." },
- *       { type: "finish", reason: "stop", usage: { inputTokens: {}, outputTokens: {} } }
- *     ]),
- *   streamText: () => {
- *     throw new Error("unused")
- *   }
- * })
- *
- * const written = await Effect.runPromise(
- *   LanguageModel.generateText({
- *     prompt: [
- *       { role: "system", content: krea2.instructions },
- *       { role: "user", content: "two shopkeepers shaking hands" }
- *     ]
- *   }).pipe(
- *     Effect.map((response) => response.text),
- *     Effect.provideServiceEffect(LanguageModel.LanguageModel, model)
- *   )
- * )
- *
- * krea2.frontmatter.name // => "krea-2"
- * written // => "Two shopkeepers shaking hands on a sunlit cobblestone street."
- * ```
- *
- * @since 0.0.17
- * @category skills
- */
-export const krea2: Skill.Skill = /*#__PURE__*/ read(Files.krea2)
+const listed = (skill: Skill.Skill, key: "model-files" | "clip-type" | "makes"): ReadonlyArray<string> =>
+  Option.match(Record.get(skill.frontmatter.metadata ?? {}, key), {
+    onNone: () => [],
+    onSome: (text) =>
+      Array.filter(
+        Array.map(String.split(text, ","), (part) => String.trim(part)),
+        (part) => String.isNonEmpty(part)
+      )
+  })
+
+// `krea2_turbo_fp8`, `Krea-2 Turbo` and `krea 2` all begin with the words `krea` and `2`.
+// A number keeps the letters after it, so `ltx-2.3-22b` is not version 2.3.22.
+const words = (name: string): ReadonlyArray<string> =>
+  Array.map(Array.fromIterable(String.matchAll(String.toLowerCase(name), /\p{L}+|\d+\p{L}*/gu)), ([word]) => word)
+
+const isBegunBy = (name: ReadonlyArray<string>, start: ReadonlyArray<string>): boolean =>
+  start.length > 0 && Array.every(start, (word, index) => word === name[index])
+
+// How many words of a name a skill's `model-files` cover. Where the name goes on with a
+// number it is another version: `krea2.5` is not `krea 2`.
+const fit = (skill: Skill.Skill, name: ReadonlyArray<string>): number =>
+  Math.max(
+    0,
+    ...Array.map(listed(skill, "model-files"), (start) => {
+      const beginning = words(start)
+      return isBegunBy(name, beginning) && !/^\d+$/.test(name[beginning.length] ?? "") ? beginning.length : 0
+    })
+  )
+
+/** Whether a model's name begins as the skill's do, whatever version it goes on with. */
+const isOfFamily = (skill: Skill.Skill, model: string): boolean =>
+  Array.some(listed(skill, "model-files"), (start) => isBegunBy(words(modelName(model)), words(start)))
 
 /**
- * Prompt-writing skill for MOSS-Image (Apache-2.0, adapted from OpenMOSS's
- * `moss-image-prompt-enhancer` skill).
+ * The skill with this name, which is also its folder's.
  *
- * @since 0.0.17
- * @category skills
- */
-export const mossImage: Skill.Skill = /*#__PURE__*/ read(Files.mossImage)
-
-/**
- * Prompt-writing skill for FLUX 3 Klein (MIT).
- *
- * @since 0.0.17
- * @category skills
- */
-export const flux3Klein: Skill.Skill = /*#__PURE__*/ read(Files.flux3Klein)
-
-/**
- * Prompt-writing skill for Qwen-Image 2.1 (MIT).
- *
- * @since 0.0.17
- * @category skills
- */
-export const qwenImage21: Skill.Skill = /*#__PURE__*/ read(Files.qwenImage21)
-
-/**
- * All bundled model prompt-writing skills, in order.
- *
- * @since 0.0.17
- * @category skills
- */
-export const all: ReadonlyArray<Skill.Skill> = [krea2, mossImage, flux3Klein, qwenImage21]
-
-/**
- * Look up a bundled skill by its `frontmatter.name` (such as `"krea-2"` or
- * `"moss-image"`).
- *
- * **Example** (Finding a bundled skill by name)
+ * **Example** (Finding a skill by its name)
  *
  * ```ts import.meta.vitest
  * import { Option } from "effect"
- * import { byName } from "effect-comfy/skills"
+ * import * as Skills from "effect-comfy/skills"
  *
- * Option.map(byName("krea-2"), (skill) => skill.frontmatter.license) // => Option.some("Apache-2.0")
- * byName("unknown-model") // => Option.none()
+ * Skills.byName("krea-2") // => Option.some(Skills.krea2)
+ * Skills.byName("krea-9") // => Option.none()
  * ```
  *
  * @since 0.0.17
  * @category lookup
  */
-export const byName = (name: string): Option.Option<Skill.Skill> =>
-  Array.findFirst(all, (skill) => skill.frontmatter.name === name)
+export const byName = (name: string, skills: ReadonlyArray<Skill.Skill> = all): Option.Option<Skill.Skill> =>
+  Array.findLast(skills, (skill) => skill.frontmatter.name === name)
+
+/**
+ * The skill for a model, by the name of its file or the name that a partner node gives
+ * it. Folders, the file's ending, capitals and separators do not count. When several
+ * skills fit, the one that covers more of the name is meant: `minimax_h3_image` is MiniMax
+ * H3 Image, not MiniMax H3.
+ *
+ * **Example** (Finding the skill for a model)
+ *
+ * ```ts import.meta.vitest
+ * import { Option } from "effect"
+ * import * as Skills from "effect-comfy/skills"
+ *
+ * Skills.forModel("krea2_turbo_fp8_scaled.safetensors") // => Option.some(Skills.krea2)
+ * Skills.forModel("Krea 2 Medium") // => Option.some(Skills.krea2)
+ * Skills.forModel("krea2.5_turbo.safetensors") // => Option.none()
+ * ```
+ *
+ * @since 0.0.17
+ * @category lookup
+ */
+export const forModel = (model: string, skills: ReadonlyArray<Skill.Skill> = all): Option.Option<Skill.Skill> => {
+  const name = words(modelName(model))
+  const fits = Array.map(named(skills), (skill) => ({ skill, covers: fit(skill, name) }))
+  const most = Math.max(0, ...Array.map(fits, ({ covers }) => covers))
+  const best = Array.filter(fits, ({ covers }) => covers > 0 && covers === most)
+  return best.length === 1 ? Option.map(Array.head(best), ({ skill }) => skill) : Option.none()
+}
+
+/** The one thing they all are, if they are. */
+const only = <A>(found: ReadonlyArray<A>): Option.Option<A> => {
+  const [first, ...others] = found
+  return first !== undefined && Array.every(others, (other) => other === first) ? Option.some(first) : Option.none()
+}
+
+const textsOf = (
+  workflow: ApiWorkflow.ApiWorkflow,
+  read: (node: ApiWorkflow.ApiNode) => Option.Option<unknown>
+): ReadonlyArray<string> =>
+  Array.filter(Array.getSomes(Array.map(Record.values(workflow), (node) => read(node))), (text) =>
+    Predicate.isString(text)
+  )
+
+// Loops and nodes of someone's own can hide from `Recipe` which model draws. The files
+// that are loaded to draw with are in the workflow all the same.
+const loaded = (workflow: ApiWorkflow.ApiWorkflow): ReadonlyArray<string> =>
+  textsOf(workflow, ({ inputs }) =>
+    Option.orElse(Record.get(inputs, "unet_name"), () => Record.get(inputs, "ckpt_name"))
+  )
+
+// A `CLIPLoader` is told which model it is to encode for.
+const clipTypes = (workflow: ApiWorkflow.ApiWorkflow): ReadonlyArray<string> =>
+  textsOf(workflow, ({ class_type: classType, inputs }) =>
+    String.includes(classType, "CLIPLoader") ? Record.get(inputs, "type") : Option.none()
+  )
+
+const has = (workflow: ApiWorkflow.ApiWorkflow, classType: RegExp): boolean =>
+  Record.some(workflow, (node) => classType.test(node.class_type))
+
+// Some video models draw single pictures too, whose prompts tell of no movement or sound.
+const isForPictures = (workflow: ApiWorkflow.ApiWorkflow): boolean =>
+  has(workflow, /^(?:Save|Preview)Image/) &&
+  !has(workflow, /(?:save|create|preview).*(?:video|webm|animated)|video.*(?:save|combine)/i)
+
+/**
+ * The skill for the model that makes a workflow's picture or video, as `Recipe` finds it.
+ * Models that work on it one after the other all have to lead to the same skill, and the
+ * skill of a video model is not for a workflow that saves a picture.
+ *
+ * When no model's name leads to one, as with someone's own finetune, the `type` of the
+ * workflow's `CLIPLoader` tells, unless the name is that of another version.
+ *
+ * It reads what ComfyUI runs, the API format: `EditorWorkflow.toApi` turns a workflow in
+ * the editor's format into it. Partner nodes, whose models run elsewhere, are found only
+ * with ComfyUI's `specs`.
+ *
+ * **Example** (Finding the skill for a workflow)
+ *
+ * ```ts import.meta.vitest
+ * import { Option } from "effect"
+ * import * as Skills from "effect-comfy/skills"
+ * import { Samples } from "effect-comfy/testing"
+ *
+ * // It draws with Stable Diffusion 1.5, which has no skill.
+ * Skills.forWorkflow(Samples.txt2img) // => Option.none()
+ * ```
+ *
+ * @since 0.0.17
+ * @category lookup
+ */
+export const forWorkflow = (
+  workflow: ApiWorkflow.ApiWorkflow,
+  options: {
+    readonly skills?: ReadonlyArray<Skill.Skill> | undefined
+    readonly specs?: Readonly<Record<string, NodeSpec.NodeSpec>> | undefined
+  } = {}
+): Option.Option<Skill.Skill> => {
+  const skills = named(options.skills ?? all)
+  const { models } = Recipe.make(workflow, options.specs ?? {})
+  const names = models.length > 0 ? models : loaded(workflow)
+  const found = Array.map(names, (name) => forModel(name, skills))
+  const byType = () =>
+    Option.flatMap(only(clipTypes(workflow)), (type) =>
+      only(
+        Array.filter(
+          skills,
+          (skill) =>
+            Array.contains(listed(skill, "clip-type"), type) && !Array.some(names, (name) => isOfFamily(skill, name))
+        )
+      )
+    )
+  const skill = Array.some(found, (each) => Option.isSome(each))
+    ? Option.flatMap(Option.all(found), (each) => only(each))
+    : byType()
+  return Option.filter(skill, (each) => !(isForPictures(workflow) && Array.contains(listed(each, "makes"), "video")))
+}

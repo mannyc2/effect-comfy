@@ -103,9 +103,12 @@ scripts/                  repo scripts, plus the fixture recorder (docs/fixtures
   comfyui/                a clean, pinned ComfyUI and headless Chrome (Docker Compose)
   fixtures/               records them into packages/effect-comfy/test/fixtures/comfyui/
   node-links/             counts what workflows link, for NodeSuggestions (docs/workflows.md)
-  skills/                 embeds repo-root skills/<name>/SKILL.md into packages/effect-comfy/src/skills/internal/files.ts
+  skills/                 writes what follows from skills/<model>/SKILL.md: src/skills/Models.ts and NOTICE of the
+                          package, and skills/comfyui-prompts/ (`bun run skills:update`)
 
-skills/                   Agent Skills (`skills/<name>/SKILL.md`) for picture models, installable by agents (`npx skills add`)
+skills/                   a folder for each picture or video model: SKILL.md says how to write its prompts, LICENSE is
+                          there when the words are someone else's. comfyui-prompts/ is all of them in one, generated.
+                          Agents install them with `npx skills add`
 
 packages/
   effect-comfy/           npm "effect-comfy"; peer dependency: effect, and four optional ones for ./draw
@@ -122,7 +125,7 @@ packages/
       records/index.ts    "effect-comfy/records": RunRecord, RunRecorder, RunRecords, RunDiff, RunHistory, RunInside, RunNotes, RunProfile, RunTimeline and RunWords
       cli/index.ts        "effect-comfy/cli": RpcCli
       mcp/index.ts        "effect-comfy/mcp": RpcMcp and TemplateTools
-      skills/index.ts     "effect-comfy/skills": krea2, mossImage, flux3Klein, qwenImage21, all, byName (Effect Skill values)
+      skills/index.ts     "effect-comfy/skills": an Effect Skill for each model (generated), byName, forModel and forWorkflow
       eval/index.ts       "effect-comfy/eval": Eval, Step, Scorer, Compare, ComfyEval (not published yet)
       testing/index.ts    "effect-comfy/testing": FakeComfy, Samples, DryRun and Cassette
       internal/
@@ -250,7 +253,7 @@ anything. The library now has twelve entry points, chosen by what each one needs
 | `effect-comfy/records`  | `RunRecord`, `RunRecorder`, `RunRecords`, `RunDiff`, `RunHistory`, `RunInside`, `RunNotes`, `RunProfile`, `RunTimeline`, `RunWords`                                                                                                                                                                               | the client, `workflow`; a `FileSystem`                                                      |
 | `effect-comfy/cli`      | `RpcCli`                                                                                                                                                                                                                                                                                                          | `effect/cli`, any `RpcGroup`                                                                |
 | `effect-comfy/mcp`      | `RpcMcp`, `TemplateTools`                                                                                                                                                                                                                                                                                         | `effect/ai`; the client for `TemplateTools`                                                 |
-| `effect-comfy/skills`   | `Skills`: one skill for each picture model                                                                                                                                                                                                                                                                        | `effect/ai`'s `Skill`                                                                       |
+| `effect-comfy/skills`   | `Models` (a skill for each model, generated), `Skills`                                                                                                                                                                                                                                                            | `effect/ai`'s `Skill`, `workflow`                                                           |
 | `effect-comfy/eval`     | `Artifact`, `ComfyEval`, `Compare`, `Eval`, `EvalError`, `Report`, `Scorer`, `Step` (not published yet)                                                                                                                                                                                                           | `effect/ai`; the client and `workflow` for `ComfyEval`                                      |
 | `effect-comfy/testing`  | `Cassette`, `DryRun`, `FakeComfy`, `Samples`                                                                                                                                                                                                                                                                      | the client; an `HttpServer` for `layer`, none in memory (`layerClient`)                     |
 
@@ -262,12 +265,12 @@ anything. The library now has twelve entry points, chosen by what each one needs
   numbers `NodeSpec.valueSchema` and `Graph.toSchema` both check, and `internal/linkValues.ts`, the
   lists both take in a link's place; `internal/itemsOf.ts` and
   `internal/png.ts`, how `draw` reads a damaged list and a PNG too; `internal/modelFiles.ts`, how
-  `Recipe` and `records` know the file of a model), `graph` and the client only
+  `Recipe`, `records` and `skills` know the file of a model), `graph` and the client only
   `workflow` and those helpers (`internal/validation.ts` is the check `Graph.validate` and
   `ComfyPreflight` share, `internal/linkTypes.ts` says for it and for `NodeSuggestions` which types a
   link can join, `internal/fileList.ts` says for them and for codegen which choices are
   files, and `internal/replaceNodes.ts` replaces a workflow's retired classes, as ComfyUI does, for
-  `ComfyPreflight` and `testing`), `draw` only `workflow` and those helpers too, `session` the client and `graph`, `local` the client, `pool` the client and
+  `ComfyPreflight` and `testing`), `draw` and `skills` only `workflow` and those helpers too, `session` the client and `graph`, `local` the client, `pool` the client and
   `workflow`, `records` too, and `host`, `cli` and `mcp` sit on top (`RpcCli` and `RpcMcp` take any `RpcGroup`;
   `TemplateTools` and `host` use the client). `eval` sits on top too: only its `ComfyEval.ts` uses the
   client and `workflow`, and the rest of it nothing outside its folder, by path or by the package's name.
@@ -299,6 +302,25 @@ anything. The library now has twelve entry points, chosen by what each one needs
   both ways, in one module: they need the schema's private classes as values, and `fromApi` writes
   widgets from the same tables `toApi` reads them with, so splitting it would need a re-export layer
   that hides the docs.
+
+## Adding a prompt skill
+
+Add `skills/<model>/SKILL.md` and run `bun run skills:update`. It writes everything else from that file, and
+says what the file lacks. Its header has:
+
+- `description`: `Write a prompt for <model>, ` and then what form the model reads. Say that a model is good at
+  something only with a source or a result of our benchmark for it.
+- `metadata`: `version` and `since` (the package's version that first has it), `model-files` (how the names of the
+  model's files begin), `clip-type` (only when no other model has that `type` in ComfyUI's `CLIPLoader`), `makes`
+  (`image` or `video`), `writes` (`prose`, `json`, ...) and `source`.
+
+When the words are the maker's, `source` is their address, pinned to a commit where there is one, `adapted` says
+what was changed, and the maker's license goes beside the file as `LICENSE`. Take them only where that license
+allows it. Otherwise write your own, and say in `source` what they are based on.
+
+Then read the change of `packages/effect-comfy/test/recorded/__snapshots__/prompt-skills-*.txt`
+(`bun run test packages/effect-comfy/test/recorded/PromptSkills.test.ts -u`): it lists the skill of each template in
+ComfyUI's gallery. Try the skill with a real language model before you open a pull request.
 
 ## Adding a package or a subpath
 
@@ -377,13 +399,14 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `docs/effect-audit.md` says of it.
 - **Model prompt skills (`effect-comfy/skills`, `skills/`, `comfy write-prompt`).** Delete `skills/`,
   `scripts/skills/`, `packages/effect-comfy/src/skills/`, `packages/effect-comfy/test/skills/`,
-  `packages/effect-comfy/NOTICE`, `packages/effect-comfy/LICENSE-APACHE-2.0`,
+  `packages/effect-comfy/test/recorded/PromptSkills.test.ts` and its snapshot, `packages/effect-comfy/NOTICE`,
   `apps/cli/src/commands/writePrompt.ts`, `apps/cli/test/writePrompt.test.ts`,
   `examples/src/16-benchmark-skills.ts`, `examples/src/prompt-bench/` and `examples/test/16-benchmark-skills.test.ts`.
-  Then drop the `./skills` entry and the two notice/license entries from `packages/effect-comfy/package.json`,
+  Then drop the `./skills` entry and `NOTICE` from `packages/effect-comfy/package.json`,
   `skills:update` from the root `package.json`, `@effect/ai-openai-compat` from `apps/cli/package.json` and
   `examples/package.json`, `writePrompt` and `AiError` from `apps/cli/src/Cli.ts`, the `src/skills/**` override
-  and `**/skills/**` patterns from `.oxlintrc.json`, the skills row from `scripts/lint/boundaries.test.ts`,
+  and `**/skills/**` patterns from `.oxlintrc.json`, the two generated paths from `.oxfmtrc.json`, the skills row
+  from `scripts/lint/boundaries.test.ts`,
   and the sections in the READMEs and `docs/effect-audit.md`.
 - **In-ComfyUI language models (`ComfyLanguageModel`).** Delete `packages/effect-comfy/src/ComfyLanguageModel.ts`
   and `packages/effect-comfy/test/ComfyLanguageModel.test.ts`, drop its export line in

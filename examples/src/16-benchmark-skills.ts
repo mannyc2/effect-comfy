@@ -122,7 +122,7 @@ const cli = Command.make(
   {
     model: Flag.Literals("model", ModelId.literals).pipe(
       Flag.withDefault("krea-2"),
-      Flag.withDescription("Target picture model (krea-2, moss-image, flux-3-klein, qwen-image-2-1)")
+      Flag.withDescription("Target picture model")
     ),
     stage: Flag.Literals("stage", ["text", "full"]).pipe(
       Flag.withDefault("text"),

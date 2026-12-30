@@ -4,6 +4,11 @@ description: Write a prompt for Krea 2, a picture model that takes prose. Use it
 license: Apache-2.0
 metadata:
   version: "1"
+  since: 0.0.17
+  model-files: krea 2
+  clip-type: krea2
+  makes: image
+  writes: prose
   source: https://github.com/krea-ai/krea-2/blob/main/docs/expansion.txt
 ---
 

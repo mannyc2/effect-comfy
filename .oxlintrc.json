@@ -782,7 +782,6 @@
                 "group": [
                   "**/Comfy*.ts",
                   "**/Rpc*.ts",
-                  "**/workflow/**",
                   "**/graph/**",
                   "**/draw/**",
                   "**/session/**",
@@ -800,7 +799,7 @@
                   "@resvg/*",
                   "@effect/platform-*"
                 ],
-                "message": "effect-comfy/skills is pure Skill values only: no client, no network, no platform."
+                "message": "effect-comfy/skills reads names and workflows only: no client, no network, no platform."
               }
             ]
           }

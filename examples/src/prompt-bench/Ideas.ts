@@ -1,6 +1,6 @@
 /**
  * Benchmark ideas: self-written requests with concrete yes/no checklists and
- * canvas dimensions (multiples of 16, so all four models accept them).
+ * canvas dimensions (multiples of 16, so every model accepts them).
  *
  * The 50 checked-in ideas in `public-ideas.json` are the public half (25 short
  * under 20 words, 25 detailed). A hidden half stays outside the repository and

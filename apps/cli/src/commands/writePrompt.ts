@@ -1,8 +1,11 @@
 /**
- * `comfy write-prompt <request> --for <skill>`: turns a plain request into a
- * prompt written for one picture model, using its Agent Skill (`effect-comfy/skills`
- * or a local `SKILL.md` file) and any OpenAI-compatible language model or a text
- * encoder running inside ComfyUI (`ComfyLanguageModel`).
+ * `comfy write-prompt <request> --for <workflow>`: turns a plain request into a
+ * prompt written the way the workflow's model reads one, by that model's Agent
+ * Skill (`effect-comfy/skills`, or a folder of your own with `--skills`). It is
+ * written by any OpenAI-compatible language model, or by a text encoder inside
+ * ComfyUI (`ComfyLanguageModel`).
+ *
+ * `--for` also takes the name of a model or of a skill, and the path to a skill.
  *
  * Environment variables for OpenAI-compatible services (read only when `--clip`
  * is not used):
@@ -36,15 +39,16 @@ import { Argument, Command, Flag } from "effect/cli"
 import type { Headers, HttpClient } from "effect/http"
 import { RpcClient } from "effect/rpc"
 import { ComfyClient, ComfyLanguageModel } from "effect-comfy"
+import type { RpcCli } from "effect-comfy/cli"
 import * as Skills from "effect-comfy/skills"
+import { EditorWorkflow, NodeSpec, Recipe, Workflow } from "effect-comfy/workflow"
 import { HttpUrl, HttpUrlFromString } from "../internal/config.ts"
+import { nodeClasses } from "../internal/nodeClasses.ts"
+import { objectInfoFlag } from "../internal/objectInfo.ts"
+import { isDeclared, printDeclared } from "../internal/printError.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
-import { about, Unusable } from "../internal/unusable.ts"
-
-const skillNames = Array.join(
-  Array.map(Skills.all, (skill) => skill.frontmatter.name),
-  ", "
-)
+import { about, safe, Unusable } from "../internal/unusable.ts"
+import { readWorkflowFile } from "../internal/workflows.ts"
 
 const NonEmptyEnv = Schema.Trimmed.check(Schema.isNonEmpty())
 const RedactedEnv = Schema.Redacted(NonEmptyEnv)
@@ -57,25 +61,95 @@ const promptApiKeyEnv = Config.option(Config.schema(RedactedEnv, "COMFY_PROMPT_A
 const openAiApiKeyEnv = Config.option(Config.schema(RedactedEnv, "OPENAI_API_KEY"))
 const deepSeekApiKeyEnv = Config.option(Config.schema(RedactedEnv, "DEEPSEEK_API_KEY"))
 
-const loadSkill = Effect.fnUntraced(function* (
-  target: string
-): Effect.fn.Return<Skill.Skill, Unusable, FileSystem.FileSystem | Path.Path> {
-  const bundled = Skills.byName(target)
-  if (Option.isSome(bundled)) {
-    return bundled.value
+/** The skill in a `SKILL.md`, or in the folder that holds one. */
+const readSkill = Effect.fnUntraced(function* (file: string) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const markdown = path.extname(file) === ".md" ? file : path.join(file, "SKILL.md")
+  return yield* about(markdown)(
+    Effect.flatMap(fs.readFileString(markdown), (text) => Skill.fromFiles({ "SKILL.md": text }))
+  )
+})
+
+/** The skills of a folder that has one in each of its folders, as `skills/` of this repository has. */
+const readSkills = Effect.fnUntraced(function* (folder: string) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const inside = yield* about(folder)(fs.readDirectory(folder))
+  const withSkill = yield* Effect.filter(inside, (name) =>
+    Effect.orElseSucceed(fs.exists(path.join(folder, name, "SKILL.md")), () => false)
+  )
+  return withSkill.length === 0
+    ? yield* new Unusable({ given: folder, reason: "None of its folders has a SKILL.md" })
+    : yield* Effect.forEach(withSkill, (name) => readSkill(path.join(folder, name)))
+})
+
+const listed = (names: ReadonlyArray<string>): string => Array.join(names, ", ")
+
+/** The skill for a workflow's model. ComfyUI is asked for node classes only when the file alone does not tell. */
+const skillOfWorkflow = Effect.fnUntraced(function* <E, R, EH, RH>(
+  file: string,
+  skills: ReadonlyArray<Skill.Skill>,
+  saved: Option.Option<NodeSpec.ObjectInfo>,
+  client: Effect.Effect<ComfyClient.ComfyClient["Service"], E, R>,
+  headers: Effect.Effect<Headers.Headers, EH, RH> | undefined
+) {
+  const workflow = yield* readWorkflowFile(file)
+  const known = Workflow.isEditor(workflow) ? Option.none() : Skills.forWorkflow(workflow, { skills })
+  if (Option.isSome(known)) {
+    return known.value
+  }
+  const specs = NodeSpec.fromObjectInfo(yield* nodeClasses(Workflow.classTypes(workflow), saved, client, headers))
+  const api = Workflow.isEditor(workflow) ? yield* EditorWorkflow.toApi(workflow, specs) : workflow
+  return yield* Option.match(Skills.forWorkflow(api, { skills, specs }), {
+    onSome: (skill) => Effect.succeed(skill),
+    onNone: () => {
+      const { models } = Recipe.make(api, specs)
+      return new Unusable({
+        given: file,
+        reason: `${
+          models.length === 0
+            ? "It does not tell which model it draws with"
+            : `No skill is for what it makes with ${listed(models)}`
+        }. Name one with --for: ${listed(Array.map(skills, (skill) => skill.frontmatter.name))}`
+      })
+    }
+  })
+})
+
+/** What `--for` names: a skill, a file that is one, a workflow, or a model. */
+const findSkill = Effect.fnUntraced(function* <E, R, EH, RH>(
+  target: string,
+  skills: ReadonlyArray<Skill.Skill>,
+  saved: Option.Option<NodeSpec.ObjectInfo>,
+  client: Effect.Effect<ComfyClient.ComfyClient["Service"], E, R>,
+  headers: Effect.Effect<Headers.Headers, EH, RH> | undefined
+) {
+  const named = Skills.byName(target, skills)
+  if (Option.isSome(named)) {
+    return named.value
   }
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
-  const info = yield* Effect.option(fs.stat(target))
-  if (Option.isNone(info)) {
-    return yield* new Unusable({
-      given: target,
-      reason: `Unknown skill (bundled: ${skillNames}) and no such SKILL.md file`
-    })
+  const extension = String.toLowerCase(path.extname(target))
+  if (extension === ".json" || extension === ".png") {
+    const skill = yield* skillOfWorkflow(target, skills, saved, client, headers)
+    yield* Console.error(`writing for ${skill.frontmatter.name}, the model of ${safe(target)}`)
+    return skill
   }
-  const file = info.value.type === "Directory" ? path.join(target, "SKILL.md") : target
-  const markdown = yield* about(file)(fs.readFileString(file))
-  return yield* about(file)(Skill.fromFiles({ "SKILL.md": markdown }))
+  if (extension === ".md" || (yield* Effect.orElseSucceed(fs.exists(path.join(target, "SKILL.md")), () => false))) {
+    return yield* readSkill(target)
+  }
+  return yield* Option.match(Skills.forModel(target, skills), {
+    onSome: (skill) => Effect.succeed(skill),
+    onNone: () =>
+      new Unusable({
+        given: target,
+        reason: `This is no workflow, model or skill that is known. The skills are ${listed(
+          Array.map(skills, (skill) => skill.frontmatter.name)
+        )}`
+      })
+  })
 })
 
 const readRequest = Effect.fnUntraced(function* (raw: string): Effect.fn.Return<string, Unusable, Stdio.Stdio> {
@@ -129,7 +203,15 @@ const writeWithSkill = (skill: Skill.Skill, request: string) =>
     ]
   }).pipe(
     Effect.retry({ times: 1, while: (error) => error.isRetryable }),
-    Effect.map((response) => response.text)
+    Effect.map((response) => String.trim(response.text)),
+    Effect.filterOrFail(
+      (text) => String.isNonEmpty(text),
+      () =>
+        new Unusable({
+          given: "the language model",
+          reason: "It answered without a prompt. One that thinks first may need more room: see --max-length"
+        })
+    )
   )
 
 const writeInComfy = Effect.fnUntraced(function* <E, R, EH, RH>(options: {
@@ -164,26 +246,45 @@ const writeInOpenAi = (
 }
 
 /**
- * The `comfy write-prompt` subcommand. Connects to ComfyUI only when `--clip`
- * is passed.
+ * The `comfy write-prompt` subcommand. Connects to ComfyUI only for `--clip`, and
+ * for a workflow in the editor's format or with partner nodes when `--object-info`
+ * is not given.
  */
 export const writePrompt = <E, R, EH = never, RH = never>(
   client: Effect.Effect<ComfyClient.ComfyClient["Service"], E, R>,
   headers?: Effect.Effect<Headers.Headers, EH, RH>
 ): Subcommand<
   "write-prompt",
-  Unusable | Config.ConfigError | AiError.AiError | PlatformError.PlatformError | E | EH,
+  | Unusable
+  | Config.ConfigError
+  | AiError.AiError
+  | PlatformError.PlatformError
+  | Schema.SchemaError
+  | RpcCli.ProcedureFailed
+  | E
+  | EH,
   FileSystem.FileSystem | Path.Path | Stdio.Stdio | HttpClient.HttpClient | Exclude<R, Scope.Scope> | RH
 > =>
   Command.make(
     "write-prompt",
     {
       request: Argument.String("request").pipe(
-        Argument.withDescription("What the picture should show, or - to read it from stdin")
+        Argument.withDescription("What the picture or video should show, or - to read it from stdin")
       ),
       for: Flag.String("for").pipe(
-        Flag.withDescription(`Picture model skill (${skillNames}), or the path to a SKILL.md file`)
+        Flag.withDescription(
+          `What the prompt is for: a workflow file, a PNG that ComfyUI saved, a model's name, or a skill (${listed(
+            Array.map(Skills.all, (skill) => skill.frontmatter.name)
+          )}, or the path to a SKILL.md)`
+        )
       ),
+      skills: Flag.Directory("skills", { mustExist: true }).pipe(
+        Flag.withDescription(
+          "A folder of your own skills, each in a folder with a SKILL.md. One with the name of a bundled skill replaces it"
+        ),
+        Flag.optional
+      ),
+      objectInfo: objectInfoFlag,
       model: Flag.String("model").pipe(
         Flag.withSchema(NonEmptyEnv),
         Flag.withDescription("Language model name for an OpenAI-compatible API (or COMFY_PROMPT_MODEL / OPENAI_MODEL)"),
@@ -218,53 +319,60 @@ export const writePrompt = <E, R, EH = never, RH = never>(
         Flag.optional
       )
     },
-    Effect.fnUntraced(function* (input) {
-      const hasComfyFlag =
-        Option.isSome(input.clip) ||
-        Option.isSome(input.clipType) ||
-        input.thinking ||
-        Option.isSome(input.maxLength) ||
-        Option.isSome(input.seed)
-      if (hasComfyFlag && (Option.isSome(input.model) || Option.isSome(input.apiUrl))) {
-        return yield* new Unusable({
-          given: "--clip",
-          reason: "Choose either --clip (ComfyUI) or --model / --api-url (OpenAI-compatible API), not both"
-        })
-      }
-      if (hasComfyFlag && (Option.isNone(input.clip) || Option.isNone(input.clipType))) {
-        return yield* new Unusable({
-          given: Option.isNone(input.clip) ? "--clip" : "--clip-type",
-          reason: "Both --clip and --clip-type are required to run a language model inside ComfyUI"
-        })
-      }
-      const skill = yield* loadSkill(input.for)
-      const request = yield* readRequest(input.request)
-      let written: string
-      if (Option.isSome(input.clip) && Option.isSome(input.clipType)) {
-        written = yield* writeInComfy({
-          skill,
-          request,
-          clipFile: input.clip.value,
-          config: {
-            type: input.clipType.value,
-            ...(input.thinking ? { thinking: true } : {}),
-            ...(Option.isSome(input.maxLength) ? { maxLength: input.maxLength.value } : {}),
-            ...(Option.isSome(input.seed) ? { seed: input.seed.value } : {})
-          },
-          client,
-          headers
-        })
-      } else {
-        const openAi = yield* resolveOpenAi(input.model, input.apiUrl)
-        written = yield* writeInOpenAi(skill, request, openAi)
-      }
-      if (Option.isNone(input.out)) {
-        return yield* Console.log(written)
-      }
-      const fs = yield* FileSystem.FileSystem
-      const path = yield* Path.Path
-      yield* fs.makeDirectory(path.dirname(input.out.value), { recursive: true })
-      yield* fs.writeFileString(input.out.value, `${written}\n`)
-      return yield* Console.error(`wrote ${input.out.value}`)
-    })
-  ).pipe(Command.withDescription("Write a prompt for a picture model using its skill."))
+    Effect.fnUntraced(
+      function* (input) {
+        const hasComfyFlag =
+          Option.isSome(input.clip) ||
+          Option.isSome(input.clipType) ||
+          input.thinking ||
+          Option.isSome(input.maxLength) ||
+          Option.isSome(input.seed)
+        if (hasComfyFlag && (Option.isSome(input.model) || Option.isSome(input.apiUrl))) {
+          return yield* new Unusable({
+            given: "--clip",
+            reason: "Choose either --clip (ComfyUI) or --model / --api-url (OpenAI-compatible API), not both"
+          })
+        }
+        if (hasComfyFlag && (Option.isNone(input.clip) || Option.isNone(input.clipType))) {
+          return yield* new Unusable({
+            given: Option.isNone(input.clip) ? "--clip" : "--clip-type",
+            reason: "Both --clip and --clip-type are required to run a language model inside ComfyUI"
+          })
+        }
+        const own = Option.isSome(input.skills) ? yield* readSkills(input.skills.value) : []
+        const skill = yield* findSkill(input.for, [...Skills.all, ...own], input.objectInfo, client, headers)
+        const request = yield* readRequest(input.request)
+        let written: string
+        if (Option.isSome(input.clip) && Option.isSome(input.clipType)) {
+          written = yield* writeInComfy({
+            skill,
+            request,
+            clipFile: input.clip.value,
+            config: {
+              type: input.clipType.value,
+              ...(input.thinking ? { thinking: true } : {}),
+              ...(Option.isSome(input.maxLength) ? { maxLength: input.maxLength.value } : {}),
+              ...(Option.isSome(input.seed) ? { seed: input.seed.value } : {})
+            },
+            client,
+            headers
+          })
+        } else {
+          const openAi = yield* resolveOpenAi(input.model, input.apiUrl)
+          written = yield* writeInOpenAi(skill, request, openAi)
+        }
+        if (Option.isNone(input.out)) {
+          return yield* Console.log(written)
+        }
+        const fs = yield* FileSystem.FileSystem
+        const path = yield* Path.Path
+        yield* fs.makeDirectory(path.dirname(input.out.value), { recursive: true })
+        yield* fs.writeFileString(input.out.value, `${written}\n`)
+        return yield* Console.error(`wrote ${input.out.value}`)
+      },
+      Effect.catchIf(
+        (error) => isDeclared(error),
+        (error) => printDeclared(error, "write-prompt")
+      )
+    )
+  ).pipe(Command.withDescription("Write a prompt in the form that a picture or video model reads."))

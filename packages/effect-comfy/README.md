@@ -976,30 +976,62 @@ What is not in the picture:
 
 ## Prompt skills and in-ComfyUI language models
 
-`effect-comfy/skills` ships one Agent Skill per picture model (`krea2`, `mossImage`, `flux3Klein`, `qwenImage21`) as pure Effect `Skill` values embedded in the package (so they work in browsers too). Coding agents can install the same files directly from the repo root:
+Every picture and video model was trained on prompts of one form: prose, named fields, or JSON with a
+place for each thing. `effect-comfy/skills` has a skill for each of 18 models that says how to write its
+prompts, as an Effect `Skill`: Krea 2, MOSS-Image, FLUX.2 [klein], FLUX 3 Klein, Qwen-Image, Ideogram 4,
+MiniMax H3, LTX-2.5, Wan 2.2 and more. Give a skill's `instructions` to any Effect `LanguageModel`:
+
+```ts
+import { Effect, Option } from "effect"
+import { LanguageModel } from "effect/ai"
+import * as Skills from "effect-comfy/skills"
+
+const promptFor = Effect.fnUntraced(function* (workflow: ApiWorkflow.ApiWorkflow, request: string) {
+  const skill = yield* Effect.fromOption(Skills.forWorkflow(workflow))
+  const { text } = yield* LanguageModel.generateText({
+    prompt: [
+      { role: "system", content: skill.instructions },
+      { role: "user", content: request }
+    ]
+  })
+  return text
+})
+```
+
+`Skills.forWorkflow` finds the model that makes the workflow's picture, and `Skills.forModel` reads the
+name of a model's file. Neither asks a language model or guesses: a model without a skill gives `None`.
+A skill can also be named, as `Skills.krea2`.
+
+To add a skill of your own, put it in the list they choose from. One with the name of a bundled skill
+takes its place:
+
+```ts
+const mine = yield * Skill.fromFiles({ "SKILL.md": markdown })
+Skills.forModel("my_model_v3.safetensors", [...Skills.all, mine])
+```
+
+Its header says which models it is for:
+
+```yaml
+metadata:
+  model-files: my model # how the names of the model's files begin; `my_model_4` would be another model
+  clip-type: my_model # the CLIPLoader's type, if no other model has the same
+  makes: image # or video
+```
+
+Coding agents install the same skills from the repository, one model's or all in one:
 
 ```sh
 npx skills add mannyc2/effect-comfy --skill krea-2
+npx skills add mannyc2/effect-comfy --skill comfyui-prompts
 ```
 
-In TypeScript, pass a skill's `instructions` to any Effect `LanguageModel` (or start a multi-turn `Chat`):
+Where a model's maker published how to write its prompts under a license that allows it, the skill has
+those words. [NOTICE](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/NOTICE)
+says which, and what was changed. The others are our own.
 
-```ts
-import { Effect } from "effect"
-import { LanguageModel } from "effect/ai"
-import { krea2 } from "effect-comfy/skills"
-
-const { text } =
-  yield *
-  LanguageModel.generateText({
-    prompt: [
-      { role: "system", content: krea2.instructions },
-      { role: "user", content: "Two shopkeepers shaking hands." }
-    ]
-  }).pipe(Effect.retry({ times: 1, while: (error) => error.isRetryable }))
-```
-
-`ComfyLanguageModel` wraps ComfyUI's own `CLIPLoader` + `TextGenerateV2` nodes as an Effect `Model<"comfyui", LanguageModel, ComfyClient>`, so the same code can run on a local text encoder inside ComfyUI without an external API key:
+`ComfyLanguageModel` runs a language model in ComfyUI itself, with its `CLIPLoader` and `TextGenerateV2`
+nodes, so writing a prompt needs no other server and no API key:
 
 ```ts
 import { ComfyLanguageModel } from "effect-comfy"
@@ -1022,7 +1054,7 @@ const localWriter = ComfyLanguageModel.model("qwen3vl_4b_fp8_scaled.safetensors"
 | `effect-comfy/local`    | `LocalComfy` (a ComfyUI on this computer that starts on demand and stops when idle) and `LocalError`                                                                                                                                                                                                                                  |
 | `effect-comfy/cli`      | `RpcCli`: any `RpcGroup` as command-line subcommands                                                                                                                                                                                                                                                                                  |
 | `effect-comfy/mcp`      | `RpcMcp` and `TemplateTools`: any `RpcGroup`, and workflows, as MCP tools                                                                                                                                                                                                                                                             |
-| `effect-comfy/skills`   | One skill for each picture model that says how to write its prompts, as Effect `Skill`s                                                                                                                                                                                                                                               |
+| `effect-comfy/skills`   | How to write a prompt for each picture and video model, as Effect `Skill`s, and which of them a model or a workflow needs                                                                                                                                                                                                             |
 | `effect-comfy/testing`  | `FakeComfy`, a fake ComfyUI to test against, on your server or in memory, `Samples`, the data it serves, `DryRun`, your code run without a GPU, and `Cassette`, a ComfyUI's answers recorded and replayed                                                                                                                             |
 
 `effect-comfy` also has `ComfySchema` (the types of every call), `ComfyEvents` (what ComfyUI sends over

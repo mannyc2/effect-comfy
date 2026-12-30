@@ -1,8 +1,9 @@
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, FileSystem, Option, Predicate, Record, Schema, Stdio, Stream } from "effect"
+import { Array, Effect, FileSystem, Option, Predicate, Record, Schema, Stdio, Stream, String as Str } from "effect"
 import { Headers, HttpClient, HttpClientResponse } from "effect/http"
 import * as Skills from "effect-comfy/skills"
-import { FakeComfy } from "effect-comfy/testing"
+import { FakeComfy, Samples } from "effect-comfy/testing"
+import { PngMetadata } from "effect-comfy/workflow"
 import { comfy, folderOf, layerWith, nowhere, queued, refused } from "./comfy.ts"
 
 interface RecordedRequest {
@@ -70,7 +71,126 @@ const Env = layerWith({
     )
 })
 
+const toJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))
+
+/** A workflow of the samples, drawing with another model. */
+const drawingWith = (workflow: unknown, model: string) =>
+  Effect.map(toJson(workflow), (text) => Str.replaceAll(text, "v1-5-pruned-emaonly", model))
+
+const skillText = (name: string, says: string, metadata: ReadonlyArray<string> = []) =>
+  Array.join(
+    [
+      "---",
+      `name: ${name}`,
+      "description: Mine.",
+      ...(metadata.length > 0 ? ["metadata:", ...metadata] : []),
+      "---",
+      "",
+      says
+    ],
+    "\n"
+  )
+
+/** What the language model was told to do. */
+const instructionsIn = (seen: ReadonlyArray<RecordedRequest>) =>
+  Effect.gen(function* () {
+    const { body } = yield* Effect.fromOption(Array.last(seen))
+    return (yield* Schema.decodeUnknownEffect(ChatRequest)(body)).messages[0]?.content
+  })
+
+/** Runs the command for "a cat", with a language model that answers "A cat." */
+const writtenBy = (...args: ReadonlyArray<string>) =>
+  withFakeApi(() => completion("A cat."))(comfy(["write-prompt", "a cat", "--model", "m", ...args], nowhere))
+
+const told = (...args: ReadonlyArray<string>) => Effect.flatMap(writtenBy(...args), ({ seen }) => instructionsIn(seen))
+
 layer(Env)("comfy write-prompt", (it) => {
+  it.effect("finds the skill for the model of a workflow, by itself when its file tells enough", () =>
+    Effect.gen(function* () {
+      const api = yield* drawingWith(Samples.txt2img, "krea2_turbo")
+      const file = yield* folderOf({
+        "api.json": api,
+        "cat.png": yield* PngMetadata.embed(Samples.png(), { prompt: Samples.txt2img }),
+        "editor.json": yield* drawingWith(Samples.txt2imgEditor, "krea2_turbo"),
+        "nodes.json": Samples.objectInfo,
+        "other.json": Samples.txt2img
+      })
+      const fromApi = yield* writtenBy("--for", file("api.json"))
+      assert.strictEqual(yield* instructionsIn(fromApi.seen), Skills.krea2.instructions)
+      assert.deepStrictEqual(
+        [fromApi.value.out, fromApi.value.err],
+        [["A cat."], [`writing for krea-2, the model of ${file("api.json")}`]]
+      )
+
+      const fromEditor = yield* writtenBy("--for", file("editor.json"), "--object-info", file("nodes.json"))
+      assert.strictEqual(yield* instructionsIn(fromEditor.seen), Skills.krea2.instructions)
+
+      for (const name of ["other.json", "cat.png"]) {
+        const { error } = yield* refused(
+          ["write-prompt", "a cat", "--model", "m", "--for", file(name), "--object-info", file("nodes.json")],
+          nowhere
+        )
+        assert.match(
+          String(error),
+          /No skill is for what it makes with v1-5-pruned-emaonly\. Name one with --for: .*krea-2/
+        )
+      }
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("asks ComfyUI for the node classes of a workflow in the editor's format", () =>
+    Effect.gen(function* () {
+      const file = yield* folderOf({ "editor.json": yield* drawingWith(Samples.txt2imgEditor, "krea2_turbo") })
+      const { out } = yield* comfy([
+        "write-prompt",
+        "three pears",
+        "--for",
+        file("editor.json"),
+        "--clip",
+        "a.safetensors",
+        "--clip-type",
+        "krea2"
+      ])
+      assert.deepStrictEqual(out, ["From ComfyUI: three pears"])
+      const sent = Option.getOrThrow(Array.last(yield* queued))
+      assert.strictEqual(sent.prompt["write"]?.inputs["system_prompt"], Skills.krea2.instructions)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("takes the name of a model, and skills of your own", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const file = yield* folderOf({ "readme.txt": "No skill." })
+      for (const [name, text] of [
+        ["ink-1", skillText("ink-1", "Write for ink.", ["  model-files: ink 1"])],
+        ["krea-2", skillText("krea-2", "Write as I do.", ["  model-files: krea 2"])]
+      ] as const) {
+        yield* fs.makeDirectory(file(`mine/${name}`), { recursive: true })
+        yield* fs.writeFileString(file(`mine/${name}/SKILL.md`), text)
+      }
+      yield* fs.makeDirectory(file("empty"))
+      assert.strictEqual(yield* told("--for", "z_image_turbo_bf16.safetensors"), Skills.zImage.instructions)
+      assert.strictEqual(yield* told("--for", "ink1_v2.safetensors", "--skills", file("mine")), "Write for ink.")
+      assert.strictEqual(yield* told("--for", "krea2_turbo.safetensors", "--skills", file("mine")), "Write as I do.")
+      assert.strictEqual(yield* told("--for", "z-image", "--skills", file("mine")), Skills.zImage.instructions)
+
+      const { error } = yield* refused(
+        ["write-prompt", "a cat", "--model", "m", "--for", "krea-2", "--skills", file("empty")],
+        nowhere
+      )
+      assert.match(error.message, /None of its folders has a SKILL\.md/)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("fails when the language model writes nothing", () =>
+    Effect.gen(function* () {
+      const { value } = yield* withFakeApi(() => completion(" \n"))(
+        refused(["write-prompt", "a cat", "--for", "krea-2", "--model", "m"], nowhere)
+      )
+      assert.match(value.error.message, /the language model: It answered without a prompt/)
+    })
+  )
+
   it.effect("writes a prompt with a bundled skill over an OpenAI-compatible API without calling ComfyUI", () =>
     Effect.gen(function* () {
       const { seen, value } = yield* withFakeApi(() =>
@@ -187,7 +307,11 @@ layer(Env)("comfy write-prompt", (it) => {
   )
 
   it.effect.each<readonly [what: string, args: ReadonlyArray<string>, says: RegExp]>([
-    ["unknown skill", ["write-prompt", "a cat", "--for", "no-such-model", "--model", "m"], /Unknown skill.*krea-2/],
+    [
+      "unknown skill",
+      ["write-prompt", "a cat", "--for", "no-such-model", "--model", "m"],
+      /no workflow, model or skill.*krea-2/
+    ],
     ["missing model", ["write-prompt", "a cat", "--for", "krea-2"], /Name a language model/],
     [
       "clip without clip-type",

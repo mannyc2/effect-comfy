@@ -1,16 +1,12 @@
 /**
- * Workflows and in-ComfyUI text encoders for the four picture-test models
- * (`krea-2`, `moss-image`, `flux-3-klein`, `qwen-image-2-1`), matching the
- * ComfyUI 0.48.0 templates.
+ * The picture models that can be benchmarked: each one's skill, and its workflow and
+ * text encoder as ComfyUI 0.48.0's templates have them. A model is added here alone.
  */
-import { Schema } from "effect"
+import { Schema, Struct } from "effect"
 import type { LanguageModel, Model, Skill } from "effect/ai"
 import { type ComfyClient, ComfyLanguageModel } from "effect-comfy"
 import * as Skills from "effect-comfy/skills"
 import type { ApiWorkflow } from "effect-comfy/workflow"
-
-export const ModelId = Schema.Literals(["krea-2", "moss-image", "flux-3-klein", "qwen-image-2-1"])
-export type ModelId = typeof ModelId.Type
 
 export interface Size {
   readonly width: number
@@ -18,7 +14,6 @@ export interface Size {
 }
 
 export interface TargetModel {
-  readonly id: ModelId
   readonly skill: Skill.Skill
   readonly draw: (text: string, size: Size, seed: number) => ApiWorkflow.ApiWorkflow
   readonly comfyRewriter: Model.Model<"comfyui", LanguageModel.LanguageModel, ComfyClient.ComfyClient>
@@ -62,9 +57,8 @@ const standardDraw =
     save: { class_type: "SaveImage", inputs: { images: ["decode", 0], filename_prefix: options.prefix } }
   })
 
-export const models: Readonly<Record<ModelId, TargetModel>> = {
+export const models = {
   "krea-2": {
-    id: "krea-2",
     skill: Skills.krea2,
     draw: standardDraw({
       unet: "krea2_turbo_fp8_scaled.safetensors",
@@ -90,7 +84,6 @@ export const models: Readonly<Record<ModelId, TargetModel>> = {
     })
   },
   "moss-image": {
-    id: "moss-image",
     skill: Skills.mossImage,
     draw: standardDraw({
       unet: "moss_image_sft_int8_convrot.safetensors",
@@ -116,7 +109,6 @@ export const models: Readonly<Record<ModelId, TargetModel>> = {
     })
   },
   "flux-3-klein": {
-    id: "flux-3-klein",
     skill: Skills.flux3Klein,
     draw: standardDraw({
       unet: "flux3-image-klein-base-int8-convrot.safetensors",
@@ -142,7 +134,6 @@ export const models: Readonly<Record<ModelId, TargetModel>> = {
     })
   },
   "qwen-image-2-1": {
-    id: "qwen-image-2-1",
     skill: Skills.qwenImage21,
     draw: standardDraw({
       unet: "qwen_image_2.1_int8_convrot.safetensors",
@@ -167,4 +158,7 @@ export const models: Readonly<Record<ModelId, TargetModel>> = {
       presencePenalty: 1.5
     })
   }
-}
+} satisfies Readonly<Record<string, TargetModel>>
+
+export const ModelId = Schema.Literals(Struct.keys(models))
+export type ModelId = typeof ModelId.Type

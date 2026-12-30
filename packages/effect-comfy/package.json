@@ -18,7 +18,6 @@
     "dist/comfyui/**/LICENSE",
     "fonts/*.ttf",
     "fonts/*.txt",
-    "LICENSE-APACHE-2.0",
     "NOTICE",
     "live.comfy",
     "live.d.comfy.ts",
