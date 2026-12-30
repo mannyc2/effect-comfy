@@ -7,6 +7,7 @@ import {
   DateTime,
   Effect,
   Equivalence,
+  HashSet,
   Option,
   Order,
   Predicate,
@@ -56,15 +57,9 @@ import {
 import { PromptValidationError } from "../ComfyError.ts"
 import type { ObjectInfo } from "../workflow/NodeSpec.ts"
 import { pathPart } from "./http.ts"
-import { ExceptionMessage } from "./exceptionMessage.ts"
+import { ExceptionMessage, failureText } from "./exceptionMessage.ts"
 import { NullAsMissing } from "./nullAsMissing.ts"
 import { typedField } from "./typedField.ts"
-
-/**
- * A saved or gallery workflow, in either format, read as a JSON object; the
- * formats are told apart afterwards.
- */
-export const AnyWorkflow = Schema.Record(Schema.String, Schema.Unknown)
 
 // -----------------------------------------------------------------------------
 // Prompts and the queue
@@ -91,7 +86,9 @@ export const PromptRejected = Schema.Struct({
   node_errors: Schema.optional(Schema.Unknown)
 })
 
-const isJsonObject = Schema.is(AnyWorkflow)
+const JsonObject = Schema.Record(Schema.String, Schema.Unknown)
+
+const isJsonObject = Schema.is(JsonObject)
 
 /** `withoutTracebacks` for a value that may be no record, such as what a custom node sends. */
 export const scrubTraceback = (value: unknown): unknown => {
@@ -117,7 +114,7 @@ export const withoutTracebacks = (record: Readonly<Record<string, unknown>>): Re
 // ComfyUI writes a validation report itself, but a custom node or another
 // server may answer with anything, so each part is read on its own: one that
 // cannot be read gives "" or nothing, and the rest of the report stays.
-const decodeObject = Schema.decodeUnknownOption(AnyWorkflow)
+const decodeObject = Schema.decodeUnknownOption(JsonObject)
 const decodeList = Schema.decodeUnknownOption(Schema.Array(Schema.Unknown))
 const decodeText = Schema.decodeUnknownOption(Schema.String)
 const decodeTexts = Schema.decodeUnknownOption(Schema.Array(Schema.String))
@@ -240,8 +237,17 @@ export const toRejection = (
   })
 }
 
+// A prompt that is to run last can have the number `float("inf")`, from a script in Python. JSON has no
+// word for it, so it comes as `null`, and `float("-inf")`, to run first, as the lowest number (`pythonJson.ts`).
+const QueueNumber = Schema.NullOr(Schema.Finite).pipe(
+  Schema.decodeTo(Schema.Finite, {
+    decode: SchemaGetter.transform((number) => number ?? Number.MAX_VALUE),
+    encode: SchemaGetter.passthrough()
+  })
+)
+
 /** A queue entry, or a history entry's `prompt`: `[number, prompt id, prompt, extra_data, outputs]`. */
-export const QueueItem = Schema.TupleWithRest(Schema.Tuple([Schema.Finite, PromptId]), [Schema.Unknown])
+export const QueueItem = Schema.TupleWithRest(Schema.Tuple([QueueNumber, PromptId]), [Schema.Unknown])
 
 /** `GET /api/queue`. */
 export const RawQueue = Schema.Struct({
@@ -253,9 +259,15 @@ const decodeExtraData = Schema.decodeUnknownOption(
   Schema.Struct({ client_id: Schema.optional(Schema.NullOr(Schema.String)) })
 )
 
-/** Whether the client with this id queued the item, from its `extra_data`. */
-export const queuedBy = (item: typeof QueueItem.Type, clientId: string): boolean =>
-  Option.exists(decodeExtraData(item[3]), (extra) => extra.client_id === clientId)
+/** The prompts in the queue that the client with this id queued, from their `extra_data`. */
+export const queuedBy = (raw: typeof RawQueue.Type, clientId: string): HashSet.HashSet<PromptId> =>
+  HashSet.fromIterable(
+    Array.filterMap([...raw.queue_running, ...raw.queue_pending], (item) =>
+      Option.exists(decodeExtraData(item[3]), (extra) => extra.client_id === clientId)
+        ? Result.succeed(item[1])
+        : Result.failVoid
+    )
+  )
 
 const toEntry = ([queueNumber, promptId]: typeof QueueItem.Type): QueueEntry => ({ promptId, queueNumber })
 
@@ -276,16 +288,6 @@ export const toQueue = (raw: typeof RawQueue.Type): Queue => ({
   running: toEntries(raw.queue_running),
   pending: toEntries(raw.queue_pending)
 })
-
-/** The queue entry and item for this prompt id, if it is running or pending. */
-export const findItem = (
-  raw: typeof RawQueue.Type,
-  promptId: string
-): Option.Option<{ readonly entry: QueueEntry; readonly item: typeof QueueItem.Type }> =>
-  Option.map(
-    Array.findFirst([...raw.queue_running, ...raw.queue_pending], (item) => item[1] === promptId),
-    (item) => ({ entry: toEntry(item), item })
-  )
 
 const sameIds = Array.makeEquivalence(Equivalence.Struct({ promptId: Equivalence.String }))
 
@@ -344,7 +346,7 @@ const toHistoryEntry = (raw: typeof RawHistoryItem.Type): HistoryEntry => {
         nodeId: error.node_id,
         classType: error.node_type,
         exceptionType: error.exception_type,
-        message: error.exception_message ?? "ComfyUI reported the prompt as failed"
+        message: failureText(error.exception_message ?? "ComfyUI reported the prompt as failed", error.exception_type)
       })
     }
   })
@@ -434,7 +436,7 @@ const toJobError = (raw: typeof RawJobError.Type, keepTracebacks: boolean): JobE
   nodeId: raw.node_id,
   classType: raw.node_type,
   exceptionType: raw.exception_type,
-  message: raw.exception_message,
+  message: failureText(raw.exception_message, raw.exception_type),
   ...(keepTracebacks && raw.traceback !== undefined ? { traceback: raw.traceback } : {})
 })
 

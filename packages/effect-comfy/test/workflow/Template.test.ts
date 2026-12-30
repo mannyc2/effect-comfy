@@ -7,10 +7,9 @@ import { assert, describe, it } from "@effect/vitest"
 import { Array, Effect, Formatter, Option, Random, Record, Redacted, Result, Schema, String } from "effect"
 import { Samples } from "../../src/testing/index.ts"
 import { type ApiWorkflow, NodeSpec, Template } from "../../src/workflow/index.ts"
-import { brief, load, node, problemsOf, save, scale } from "../templates.ts"
+import { load, node, problemsOf, save, scale } from "../templates.ts"
 
 const { txt2img, upscale } = Samples
-const { Choices, Problem } = Template
 
 type Workflow = ApiWorkflow.ApiWorkflow
 type Inputs = Readonly<Record<string, unknown>>
@@ -106,8 +105,18 @@ const specs = Schema.decodeUnknownEffect(NodeSpec.ObjectInfo)({
         }
       }),
       Labels: showing({
-        required: { items: ["COMFY_DYNAMICGROUP_V3", { min: 0, template: { required: { label: ["STRING", {}] } } }] }
+        required: {
+          items: ["COMFY_DYNAMICGROUP_V3", { min: 0, max: 3, template: { required: { label: ["STRING", {}] } } }]
+        }
       }),
+      // Its choices are typed into the node.
+      CustomCombo: { input: { required: { choice: ["COMBO", { options: [] }] } }, output: ["STRING", "INT"] },
+      // The first of two series that the class takes any number of.
+      Stack: showing({ optional: { lora_1: ["STRING", {}], text_a: ["STRING", {}] } }),
+      // TextEncodeQwenImageEditPlus's images.
+      Edit: showing({ optional: { image1: ["IMAGE", {}], image2: ["IMAGE", {}], image3: ["IMAGE", {}] } }),
+      // Choices of a kind that only a custom node has.
+      Objects: showing({ required: { pick: [["none", { content: "a", image: null }]] } }),
       // ComfyUI 0.48.0's canvas for boxes without its picture and size, a node
       // that reads what is on it, and one that writes a list as text.
       CreateBoundingBoxes: {
@@ -238,30 +247,20 @@ describe("Template.make", () => {
         ...txt2img,
         "4": node("CheckpointLoaderSimple", { ckpt_name: "missing.safetensors" }),
         "5": node("EmptyLatentImage", { height: 512, batch_size: 1, widht: 640 }),
-        "10": node("UpscaleModelLoader", { model_name: "4x.pth" }),
-        "11": "not a node"
+        "10": node("UpscaleModelLoader", { model_name: "4x.pth" })
       },
       [
-        "MalformedNode 11",
         "UnknownNodeClass 10: UpscaleModelLoader",
         "UnknownInput 5.widht, near width",
-        "UnknownChoice 4.ckpt_name (4.ckpt_name): missing.safetensors, of sd_xl_base_1.0.safetensors, v1-5-pruned-emaonly.safetensors"
+        "UnknownChoice 4.ckpt_name: missing.safetensors, of sd_xl_base_1.0.safetensors, v1-5-pruned-emaonly.safetensors"
       ]
     ],
-    ["the editor's format", { nodes: [], links: [], version: 0.4 }, ["EditorFormat"]],
-    ["the editor's format without links", { nodes: [] }, ["EditorFormat"]],
-
     ["an empty workflow", {}, ["NoOutputNode"]],
     ["one that saves nothing", { "1": load("cat.png"), "2": scale({ image: ["1", 0] }) }, ["NoOutputNode"]],
     [
       "a class it lacks, which may be the output node",
       { "1": load("cat.png"), "2": node("SaveImageWebsocket", { images: ["1", 0] }) },
       ["UnknownNodeClass 2: SaveImageWebsocket"]
-    ],
-    [
-      "an entry that is no node, which may be the output node",
-      { "1": load("cat.png"), "2": { class_type: "SaveImage", inputs: "images" } },
-      ["MalformedNode 2"]
     ],
 
     // ComfyUI reads every list as a link, of the id of a node and the number of an output.
@@ -293,18 +292,34 @@ describe("Template.make", () => {
         "5": node("Odd", { odd: likeLink })
       },
       [
-        'BadValue 3.mode (3.mode): Expected "fast" | "encode" | "plain"',
         "MalformedLink 1.editor_state",
         "MalformedLink 1.last_incoming",
-        "MalformedLink 5.odd",
-        "BadValue 2.scale_by (2.scale_by): Expected number"
+        'WrongKind 2.scale_by: ["1",0] for FLOAT',
+        'WrongKind 3.mode: {"__value__":["1",0]} for COMFY_DYNAMICCOMBO_V3',
+        "MalformedLink 5.odd"
       ]
+    ],
+    // It unwraps any other value too, and checks what is inside.
+    [
+      "no value for being wrapped, but one that is wrong inside",
+      {
+        "1": node("LoadImage", { image: { __value__: "cat.png" } }),
+        "2": scale({ image: ["1", 0], upscale_method: { __value__: "area" }, scale_by: { __value__: 100 } }),
+        "3": node("SaveImage", { images: ["2", 0], filename_prefix: { __value__: "x" } })
+      },
+      ["AboveMax 2.scale_by: 100 > 8"]
     ],
     ["a link to no node", { "1": save(["9", 0]) }, ["MissingSource 1.images: 9"]],
     [
       "a link to an output the source lacks",
       { "1": load("cat.png"), "2": save(["1", 2]) },
       ["MissingOutput 2.images: 2 of the 2 of 1 (LoadImage)"]
+    ],
+    // ComfyUI gives the class `None` for it.
+    [
+      "a link to an output the source lacks, on an input its class does not declare",
+      { "1": load("cat.png"), "2": node("Stack", { extra: ["1", 9] }) },
+      ["MissingOutput 2.extra: 9 of the 2 of 1 (LoadImage)"]
     ],
     [
       "nodes that feed each other, and one that feeds itself",
@@ -340,7 +355,20 @@ describe("Template.make", () => {
       { "3": node("Pick", { extra: undefined }), "4": node("Pick", { mode: "encode" }) },
       ["MissingInput 3.mode", "MissingInput 4.mode.codec"]
     ],
-    ["no option that is linked", { "1": load("cat.png"), "3": node("Pick", { mode: ["1", 0] }) }, []],
+    [
+      "an option that is linked, since ComfyUI selects none for it",
+      { "1": load("cat.png"), "3": node("Pick", { mode: ["1", 0] }) },
+      ['WrongKind 3.mode: ["1",0] for COMFY_DYNAMICCOMBO_V3']
+    ],
+    [
+      "each input left out that no value can be given, when every output node misses one",
+      {
+        "1": node("CustomCombo", { index: 0, option1: "a" }),
+        "2": node("Any", { source: ["1", 0] }),
+        "3": node("Pick")
+      },
+      ["MissingInput 1.choice", "MissingInput 3.mode"]
+    ],
     [
       "each link left out when every output node misses one",
       { "2": save(undefined), "3": scale({}), "4": save(["3", 0]) },
@@ -364,7 +392,7 @@ describe("Template.make", () => {
     [
       "a link left out beside an output node that reads a loop",
       { "1": save(undefined), "2": save(["3", 0]), "3": scale({ image: ["3", 0] }) },
-      ["MissingInput 1.images", "Loop 3"]
+      ["Loop 3", "MissingInput 1.images"]
     ],
     [
       "a link left out beside an output node that reads a class it lacks",
@@ -381,13 +409,21 @@ describe("Template.make", () => {
           upload: "image",
           "Open in editor": null,
           image_2: "cat.png",
-          // ComfyUI passes over it, whatever it looks like.
-          ratio: { __value__: ["16:9", 1.5] }
+          // ComfyUI passes over a list there, whatever it looks like.
+          ratio: { __value__: ["16:9", 1.5] },
+          size: [512, 512, 1]
         }),
         "2": save(["1", 0])
       },
       []
     ],
+    ["no input for being like the first of its series", { "1": node("Stack", { lora_2: "b", text_b: "c" }) }, []],
+    [
+      "an input that is like those of a series but has no number",
+      { "1": load("cat.png"), "2": node("Edit", { image: ["1", 0] }) },
+      ["UnknownInput 2.image, near image1, image2, image3"]
+    ],
+    ["no choice that is an object", { "1": node("Objects", { pick: { content: "a", image: null } }) }, []],
     [
       "no list that ComfyUI takes for a link where it reads only an input's copies or rows",
       {
@@ -457,7 +493,7 @@ describe("Template.make", () => {
     Effect.gen(function* () {
       const workflow = { "1": load("fish.png"), "2": save(["1", 0], "Whole"), "3": save(["1", 0], "Whole") }
       const outputs = ["Missing", "Whole"]
-      const image = "UnknownChoice 1.image (1.image): fish.png, of cat.png, dog.png"
+      const image = "UnknownChoice 1.image: fish.png, of cat.png, dog.png"
       assert.deepStrictEqual(yield* problemsOf(make(workflow, undefined, { outputs })), [
         "UnknownOutput Missing, near nothing",
         "AmbiguousName Whole: 2, 3",
@@ -624,19 +660,31 @@ describe("the inputs a dynamic input expands into", () => {
       "with an option that is none",
       "Pick",
       { mode: "medium" },
-      ["UnknownChoice 1.mode (1.mode): medium, of fast, encode, plain"]
+      ["UnknownOption 1.mode: medium, of fast, encode, plain"]
+    ],
+    [
+      "with an option wrapped as a list's value is, which ComfyUI does not unwrap",
+      "Pick",
+      { mode: { __value__: "plain" } },
+      ['WrongKind 1.mode: {"__value__":"plain"} for COMFY_DYNAMICCOMBO_V3']
     ],
     [
       "with one that is near another's",
       "Pick",
       { mode: "encode", "mode.codec": "h265" },
-      ["UnknownChoice 1.mode.codec (1.mode.codec): h265, near h264"]
+      ["UnknownOption 1.mode.codec: h265, near h264"]
     ],
     [
       "with values its option's inputs do not take",
       "Pick",
       { mode: "fast", "mode.steps": 0, "mode.seed": 7 },
-      ["BadValue 1.mode.steps (1.mode.steps): Expected a value greater than or equal to 1"]
+      ["BelowMin 1.mode.steps: 0 < 1"]
+    ],
+    [
+      "past the most rows, or by a name that no row has",
+      "Labels",
+      { "items.0.label": "a", "items.0.lable": "b", "items.00.label": "c", "items.3.label": "d" },
+      ["UnknownRowInput 1.items.0.lable", "UnknownRowInput 1.items.00.label", "TooManyRows 1.items"]
     ],
     [
       "with values a row past the fewest does not take",
@@ -648,8 +696,8 @@ describe("the inputs a dynamic input expands into", () => {
         "loras.1.strength": 99
       },
       [
-        "UnknownChoice 1.loras.1.name (1.loras.1.name): missing.safetensors, of a.safetensors, b.safetensors",
-        "BadValue 1.loras.1.strength (1.loras.1.strength): Expected a value less than or equal to 10"
+        "UnknownChoice 1.loras.1.name: missing.safetensors, of a.safetensors, b.safetensors",
+        "AboveMax 1.loras.1.strength: 99 > 10"
       ]
     ]
   ])("are refused %s", ([, classType, inputs, problems]) =>
@@ -665,8 +713,8 @@ describe("the inputs a dynamic input expands into", () => {
         "mode.seed": 7
       })
       assert.deepStrictEqual(yield* problemsOf(Template.apply(template, { "1.mode.steps": 0, "1.mode": "plain" })), [
-        "BadValue 1.mode.steps (1.mode.steps): Expected a value greater than or equal to 1",
-        "NotSettable 1.mode (1.mode): it chooses which other inputs the node has, which a template cannot change yet"
+        "BelowMin 1.mode.steps: 0 < 1",
+        "NotSettable 1.mode: it chooses which other inputs the node has, which a template cannot change yet"
       ])
     })
   )
@@ -726,7 +774,7 @@ describe("a template's settings", () => {
     [
       "a connected input",
       { model: { input: "KSampler.model" } },
-      ["NotSettable KSampler.model (3.model): it is connected to node 4"]
+      ["NotSettable KSampler.model = 3.model: it is connected to node 4"]
     ],
     [
       "an input by the name of another",
@@ -737,7 +785,7 @@ describe("a template's settings", () => {
     [
       "an input with a default it does not take",
       { steps: { input: "3.steps", default: 0 } },
-      ["BadValue steps (3.steps): Expected a value greater than or equal to 1"]
+      ["BelowMin steps = 3.steps: 0 < 1"]
     ],
     [
       "one input twice, each with a default",
@@ -768,13 +816,66 @@ describe("a template's settings", () => {
       const photo = { input: "1.image", default: "fish.png" }
       const template = yield* make(elsewhere, params({ photo }), { uploading: ["photo"] })
       assert.strictEqual(inputsOf(template.workflow, "1")["image"], "fish.png")
-      // An input that takes no upload: `apply` reports the name.
+      // An input that takes no upload keeps its value.
       const method = { ...upscale, "2": scale({ image: ["1", 0], upscale_method: "sinc" }) }
       assert.deepStrictEqual(
         yield* problemsOf(make(method, undefined, { uploading: ["2.upscale_method", "nothing"] })),
-        ["UnknownChoice 2.upscale_method (2.upscale_method): sinc, of nearest-exact, bilinear, area"]
+        ["UnknownChoice 2.upscale_method: sinc, of nearest-exact, bilinear, area", "UnknownName nothing, near nothing"]
       )
+      assert.deepStrictEqual(yield* problemsOf(make(upscale, undefined, { uploading: ["nothing"] })), [])
     })
+  )
+
+  it.effect("leave a value a run replaces unchecked, by whatever name, and nothing else", () =>
+    Effect.gen(function* () {
+      const wrong = withInputs(txt2img, { "3": { steps: 0, sampler_name: "theirs" } })
+      const sampler = { input: "3.sampler_name", default: "also theirs" }
+      const replacing = (...names: ReadonlyArray<string>) =>
+        problemsOf(make(wrong, params({ sampler }), { replacing: names }))
+      assert.lengthOf(yield* replacing(), 3)
+      for (const name of ["3.sampler_name", "KSampler.sampler_name", "sampler"]) {
+        assert.deepStrictEqual(yield* replacing(name), ["BelowMin 3.steps: 0 < 1"])
+      }
+      assert.deepStrictEqual(yield* replacing("sampler", "3.steps"), [])
+    })
+  )
+
+  it.effect.each<
+    readonly [
+      how: string,
+      name: string,
+      workflow: Workflow,
+      settings: Template.Settings,
+      problems: ReadonlyArray<string>
+    ]
+  >([
+    ["not when that is all, as `apply` reports it", "prompt", txt2img, {}, []],
+    ["not while a class is unknown", "prompt", { ...txt2img, "10": node("Gone") }, {}, ["UnknownNodeClass 10: Gone"]],
+    [
+      "with what else is wrong",
+      "prompt",
+      withInputs(txt2img, { "3": { steps: 0 } }),
+      {},
+      ["BelowMin 3.steps: 0 < 1", "UnknownName prompt, near nothing"]
+    ],
+    [
+      "once, when the settings have it wrong",
+      "prompt",
+      txt2img,
+      params({ prompt: { input: "Positive.txt" } }),
+      ["UnknownName Positive.txt, near Positive.text"]
+    ],
+    [
+      "but none for an input of an option that the server lacks",
+      "1.mode.steps",
+      { "1": node("Pick", { mode: "newer", "mode.steps": 4 }) },
+      {},
+      ["UnknownOption 1.mode: newer, of fast, encode, plain"]
+    ]
+  ])("report a wrong name for a value to come %s", ([, name, workflow, settings, problems]) =>
+    Effect.map(problemsOf(make(workflow, settings, { replacing: [name] })), (found) =>
+      assert.deepStrictEqual(found, problems)
+    )
   )
 })
 
@@ -930,8 +1031,8 @@ describe("Template.apply", () => {
       "every bad name and value at once",
       { "3.model": "nope", "3.steps": 0, denoise: 0.5, "KSampler.cfg": 7, "3.cfg": 6 },
       [
-        "NotSettable 3.model (3.model): it is connected to node 4",
-        "BadValue 3.steps (3.steps): Expected a value greater than or equal to 1",
+        "NotSettable 3.model: it is connected to node 4",
+        "BelowMin 3.steps: 0 < 1",
         "UnknownName denoise, near KSampler.denoise",
         "Conflict 3.cfg: KSampler.cfg, 3.cfg"
       ]
@@ -940,27 +1041,25 @@ describe("Template.apply", () => {
     ["a name without its node", { steps: 30 }, ["UnknownName steps, near KSampler.steps"]],
     ["the nearest of an input's names, a declared one", { promt: "a fox" }, ["UnknownName promt, near prompt"]],
     ["the nearest of an input's names, its address", { "3.step": 30 }, ["UnknownName 3.step, near 3.steps"]],
-    [
-      "a choice in the wrong case",
-      { "3.sampler_name": "Euler" },
-      ["UnknownChoice 3.sampler_name (3.sampler_name): Euler, near euler"]
-    ],
+    ["a choice in the wrong case", { "3.sampler_name": "Euler" }, ["UnknownChoice 3.sampler_name: Euler, near euler"]],
     [
       "a choice near none",
       { "3.sampler_name": "ddim" },
-      ["UnknownChoice 3.sampler_name (3.sampler_name): ddim, of euler, euler_ancestral, dpmpp_2m"]
+      ["UnknownChoice 3.sampler_name: ddim, of euler, euler_ancestral, dpmpp_2m"]
     ],
-    ["text for a number", { "3.steps": "12" }, ["BadValue 3.steps (3.steps): Expected number"]],
-    ["what is no number", { "3.cfg": Number.NaN }, ["BadValue 3.cfg (3.cfg): Expected a finite number"]],
-    // As JSON it is the text "<redacted>", which would be drawn.
-    ["a secret for a text", { "6.text": Redacted.make("key") }, ["BadValue 6.text (6.text): Expected string"]],
+    ["text for a number", { "3.steps": "12" }, ['WrongKind 3.steps: "12" for INT']],
+    ["what is no number", { "3.cfg": Number.NaN }, ["WrongKind 3.cfg: NaN for FLOAT"]],
     [
-      "text that reads as no number, and why",
+      "what is wrong inside a wrapped value, which ComfyUI unwraps",
+      { "3.cfg": { __value__: 7 }, "3.sampler_name": { __value__: "euler" }, "3.steps": { __value__: 0 } },
+      ["BelowMin 3.steps: 0 < 1"]
+    ],
+    // As JSON it is the text "<redacted>", which would be drawn.
+    ["a secret for a text", { "6.text": Redacted.make("key") }, ["WrongKind 6.text: <redacted> for STRING"]],
+    [
+      "text that reads as no number",
       { "3.steps": "0x10", "3.cfg": " 8 " },
-      [
-        'BadValue 3.steps (3.steps): Expected a decimal number, got "0x10"',
-        'BadValue 3.cfg (3.cfg): Expected a decimal number, got " 8 "'
-      ]
+      ['WrongKind 3.steps: "0x10" for INT', 'WrongKind 3.cfg: " 8 " for FLOAT']
     ]
   ])("reports %s", ([, values, problems]) =>
     Effect.gen(function* () {
@@ -983,7 +1082,7 @@ describe("Template.apply", () => {
     Effect.gen(function* () {
       const samplers = count === 0 ? [] : Array.makeBy(count, (index) => `s${index}`)
       assert.deepStrictEqual(yield* problemsOf(withSamplers(samplers)), [
-        `UnknownChoice 3.sampler_name (3.sampler_name): ddim, ${offered}`
+        `UnknownChoice 3.sampler_name: ddim, ${offered}`
       ])
     })
   )
@@ -999,7 +1098,7 @@ describe("Template.apply", () => {
         image_2: "cat.png"
       })
       assert.deepStrictEqual(yield* problemsOf(Template.apply(template, { "1.image_2": "dog.png" })), [
-        "NotSettable 1.image_2 (1.image_2): the server does not say what values it takes"
+        "NotSettable 1.image_2: the server does not say what values it takes"
       ])
     })
   )
@@ -1015,7 +1114,7 @@ describe("Template.apply", () => {
         "MissingValue 2.upscale_method"
       ])
       assert.deepStrictEqual(yield* problemsOf(Template.apply(template, { "2.upscale_method": 7 })), [
-        "UnknownChoice 2.upscale_method (2.upscale_method): 7, of nearest-exact, bilinear, area"
+        "UnknownChoice 2.upscale_method: 7, of nearest-exact, bilinear, area"
       ])
       const set = yield* Template.apply(template, { "2.sharpen": true, "2.upscale_method": "area" })
       assert.deepStrictEqual(inputsOf(set, "2"), {
@@ -1062,8 +1161,8 @@ describe("Template.apply", () => {
           )
         ),
         [
-          "NotUploadable 2.scale_by (2.scale_by)",
-          "NotSettable 4.images (4.images): it is connected to node 1",
+          "NotUploadable 2.scale_by",
+          "NotSettable 4.images: it is connected to node 1",
           "Conflict 1.image: 1.image, Photo.image"
         ]
       )
@@ -1131,15 +1230,15 @@ describe("an input that takes a link or a list", () => {
         "2.color_palette": [0xf5f5f0]
       }
       assert.deepStrictEqual(yield* problemsOf(Template.apply(yield* make(drawn), values)), [
-        "BadValue 1.bboxes (1.bboxes): Expected a list",
-        "BadValue 1.editor_state (1.editor_state): Expected a list other than one text and one number, which ComfyUI reads as a link",
-        "NotSettable 1.last_incoming (1.last_incoming): the editor fills this input of the node itself",
-        "NotSettable 2.element (2.element): it is connected to node 1",
-        "BadValue 2.color_palette (2.color_palette): Expected string\n  at [0]"
+        "BadValue 1.bboxes: Expected a list",
+        "BadValue 1.editor_state: Expected a list other than one text and one number, which ComfyUI reads as a link",
+        "NotSettable 1.last_incoming: the editor fills this input of the node itself",
+        "NotSettable 2.element: it is connected to node 1",
+        "BadValue 2.color_palette: Expected string\n  at [0]"
       ])
       const box = Template.apply(yield* make(drawn), { "1.bboxes": boxes[0] })
       assert.deepStrictEqual(yield* problemsOf(box), [
-        'BadValue 1.bboxes (1.bboxes): Expected a list, or an object with one here\n  at ["__value__"]'
+        'BadValue 1.bboxes: Expected a list, or an object with one here\n  at ["__value__"]'
       ])
     })
   )
@@ -1183,14 +1282,14 @@ describe("an input that takes a link or a list", () => {
       words,
       undefined,
       { "1.array": 7 },
-      ["BadValue 1.array (1.array): Expected a list"]
+      ["BadValue 1.array: Expected a list"]
     ],
     [
       "the other one, beside a value that is refused",
       both,
       undefined,
       { "1.array": 7 },
-      ["BadValue 1.array (1.array): Expected a list", "MissingValue 2.element"]
+      ["BadValue 1.array: Expected a list", "MissingValue 2.element"]
     ],
     ["only what a value can mend", { ...words, ...unlinked }, undefined, {}, ["MissingValue 1.array"]],
     [
@@ -1322,7 +1421,7 @@ describe("the seeds of a run", () => {
       assert.deepStrictEqual(yield* problemsOf(Template.apply(template, {})), ["MissingValue 1.seed"])
       const refused = Template.apply(template, { "1.noise_seed": -1 }, drawing)
       assert.deepStrictEqual(yield* problemsOf(Effect.provideService(refused, Random.Random, unused)), [
-        "BadValue 1.noise_seed (1.noise_seed): Expected a value greater than or equal to 0"
+        "BelowMin 1.noise_seed: -1 < 0"
       ])
     })
   )
@@ -1360,170 +1459,6 @@ describe("Template.outputNodes", () => {
         "UnknownOutput Photo, near nothing",
         "UnknownOutput Bigg, near Big"
       ])
-    })
-  )
-})
-
-// -----------------------------------------------------------------------------
-// The text of a problem
-// -----------------------------------------------------------------------------
-
-// Keyed by tag, so a new kind of problem does not type-check until its text is pinned here.
-const examples: { readonly [Tag in Template.Problem["_tag"]]: readonly [Template.Problem, string] } = {
-  EditorFormat: [
-    Problem.cases.EditorFormat.make({}),
-    "This workflow is in the editor's format (File > Save). Export it in the API format (File > Export (API)), or convert it with EditorWorkflow.toApi."
-  ],
-  BadSettings: [
-    Problem.cases.BadSettings.make({ message: "Expected string" }),
-    "The workflow's effect-comfy settings cannot be read: Expected string. Fix them, or remove them to use the defaults."
-  ],
-  MalformedNode: [
-    Problem.cases.MalformedNode.make({ nodeId: "11", message: "Expected object" }),
-    "Node 11 is not a ComfyUI node: Expected object. Export the workflow from ComfyUI again."
-  ],
-  UnknownNodeClass: [
-    Problem.cases.UnknownNodeClass.make({ nodeId: "10", classType: "UpscaleModelLoader" }),
-    "Node 10 is a UpscaleModelLoader, which this server does not have. Install the custom node that provides it, or remove node 10. If it is installed, ComfyUI's log says why it does not work."
-  ],
-  UnknownInput: [
-    Problem.cases.UnknownInput.make({ nodeId: "5", classType: "EmptyLatentImage", input: "widht" }),
-    'Node 5 sets "widht", which EmptyLatentImage does not have. Remove it, or update the node to the version that has it.'
-  ],
-  NoOutputNode: [
-    Problem.cases.NoOutputNode.make({}),
-    "The workflow has no output node, one that saves or shows a result (such as SaveImage or PreviewImage), so ComfyUI would run nothing and refuses it. Add one, linked to the result to keep."
-  ],
-  MalformedLink: [
-    Problem.cases.MalformedLink.make({ nodeId: "3", input: "model" }),
-    'Node 3\'s model holds a list that is not a link, and ComfyUI reads it as one. A link is the id of a node and the number of one of its outputs, such as ["4", 0]. A list value is sent as { "__value__": [...] }, but for one text and one number, which ComfyUI reads as a link even there: write that number as text.'
-  ],
-  MissingSource: [
-    Problem.cases.MissingSource.make({ nodeId: "3", input: "model", source: "40" }),
-    "Node 3's model is linked to node 40, which this workflow does not have. Link it to a node that is there."
-  ],
-  MissingOutput: [
-    Problem.cases.MissingOutput.make({
-      nodeId: "6",
-      input: "clip",
-      source: "4",
-      sourceClass: "CheckpointLoaderSimple",
-      slot: 3,
-      outputs: 3
-    }),
-    "Node 6's clip is linked to output 3 of node 4 (CheckpointLoaderSimple), which has outputs 0 to 2. Link it to an output that is there."
-  ],
-  MissingInput: [
-    Problem.cases.MissingInput.make({ nodeId: "9", classType: "SaveImage", input: "images" }),
-    "Node 9 (SaveImage) requires images, which the workflow neither links nor gives a value. Link it to another node's output, or, when it has options, give it the key of one. When the editor fills it (a 3D viewer's state, say), export the workflow from the editor with File > Export (API)."
-  ],
-  Loop: [
-    Problem.cases.Loop.make({ nodes: ["2", "3"] }),
-    "Nodes 2, 3 feed each other in a loop, which ComfyUI cannot run. Remove one of the links."
-  ],
-  UnknownName: [
-    Problem.cases.UnknownName.make({ name: "Positive.txt", closest: ["Positive.text"] }),
-    '"Positive.txt" names no input of this workflow. Did you mean "Positive.text"?'
-  ],
-  AmbiguousName: [
-    Problem.cases.AmbiguousName.make({ name: "Negative.text", candidates: ["6.text", "7.text"] }),
-    '"Negative.text" could mean 6.text or 7.text. Use one of those addresses instead.'
-  ],
-  NotSettable: [
-    Problem.cases.NotSettable.make({
-      name: "KSampler.model",
-      address: "3.model",
-      reason: "it is connected to node 4"
-    }),
-    '"KSampler.model" (3.model) cannot be set: it is connected to node 4. Set an input that takes a value instead.'
-  ],
-  BadValue: [
-    Problem.cases.BadValue.make({
-      name: "steps",
-      address: "3.steps",
-      message: "Expected a value greater than or equal to 1"
-    }),
-    '"steps" (3.steps): Expected a value greater than or equal to 1. Give it a value the input takes.'
-  ],
-  UnknownChoice: [
-    Problem.cases.UnknownChoice.make({
-      name: "Model.ckpt_name",
-      address: "4.ckpt_name",
-      value: "sd_xl_base.safetensors",
-      choices: Choices.cases.Closest.make({
-        choices: ["sd_xl_base_1.0.safetensors", "SDXL/sd_xl_base.safetensors"]
-      })
-    }),
-    '"Model.ckpt_name" (4.ckpt_name) is "sd_xl_base.safetensors", which is not one of the server\'s choices for it. Did you mean "sd_xl_base_1.0.safetensors" or "SDXL/sd_xl_base.safetensors"?'
-  ],
-  Conflict: [
-    Problem.cases.Conflict.make({ address: "5.width", names: ["width", "wide"] }),
-    "5.width is set more than once, by width and wide. Keep one of them."
-  ],
-  MissingValue: [
-    Problem.cases.MissingValue.make({ address: "2.upscale_method" }),
-    "2.upscale_method is required and has no value. Give it one by its address or a name."
-  ],
-  NotUploadable: [
-    Problem.cases.NotUploadable.make({ name: "Upscale.scale_by", address: "2.scale_by" }),
-    '"Upscale.scale_by" (2.scale_by) does not take an uploaded file. Upload to an image input, or give this one a value.'
-  ],
-  UnknownOutput: [
-    Problem.cases.UnknownOutput.make({ name: "Preview", closest: [] }),
-    '"Preview" names no output node of this workflow. Use the title or id of one of its output nodes.'
-  ]
-}
-
-const unknownChoice = (value: NodeSpec.Choice, choices: Template.Choices) =>
-  Template.describeProblem(
-    Problem.cases.UnknownChoice.make({ name: "sampler", address: "3.sampler_name", value, choices })
-  )
-
-describe("Template.describeProblem", () => {
-  it.each(Record.toEntries(examples))("says what is wrong and how to fix it: %s", (_, [problem, description]) => {
-    assert.strictEqual(Template.describeProblem(problem), description)
-    // Each has its words in the tests of templates too.
-    assert.isNotEmpty(brief(problem))
-  })
-
-  it.each<readonly [what: string, choices: Template.Choices, offered: string]>([
-    [
-      "a few choices",
-      Choices.cases.All.make({ choices: ["euler", "euler_ancestral", "dpmpp_2m"] }),
-      'Use one of its choices: "euler", "euler_ancestral" or "dpmpp_2m".'
-    ],
-    ["the only choice", Choices.cases.All.make({ choices: ["euler"] }), 'Its only choice is "euler".'],
-    [
-      "none, where there are none",
-      Choices.cases.All.make({ choices: [] }),
-      "The server has no choices for it. Add one to the server (such as a model file), then try again."
-    ],
-    [
-      "none of many, but how many there are",
-      Choices.cases.Many.make({ count: 240 }),
-      "The server has 240 choices for it. List the parameters to see them."
-    ],
-    ["the nearest", Choices.cases.Closest.make({ choices: ["ddim_a", "ddim_b"] }), 'Did you mean "ddim_a" or "ddim_b"?']
-  ])("offers %s", (_, choices, offered) => {
-    assert.strictEqual(
-      unknownChoice("ddim", choices),
-      `"sampler" (3.sampler_name) is "ddim", which is not one of the server's choices for it. ${offered}`
-    )
-  })
-
-  it.each<readonly [what: string, value: NodeSpec.Choice, repeated: string]>([
-    ["escaped", 'say "hi"\n\\\u0001', '"say \\"hi\\"\\n\\\\\\u0001"'],
-    ["cut when it is long", String.repeat("a", 500), `"${String.repeat("a", 200)}..." (500 characters)`],
-    ["bare when it is a number", 7, "7"]
-  ])("repeats a value %s", (_, value, repeated) => {
-    assert.include(unknownChoice(value, Choices.cases.All.make({ choices: [] })), ` is ${repeated}, which`)
-  })
-
-  it.effect("reads and makes a name problem without nearest names, as older servers and code have it", () =>
-    Effect.gen(function* () {
-      const without = Problem.cases.UnknownOutput.make({ name: "x", closest: [] })
-      assert.deepStrictEqual(Problem.cases.UnknownOutput.make({ name: "x" }), without)
-      assert.deepStrictEqual(yield* Schema.decodeEffect(Problem)({ _tag: "UnknownOutput", name: "x" }), without)
     })
   )
 })

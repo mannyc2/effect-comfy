@@ -1,5 +1,6 @@
 /** The editor's format as a file has it: the schemas of a workflow, its nodes, links and subgraphs. */
 import { Schema } from "effect"
+import { NullAsMissing } from "../../../internal/nullAsMissing.ts"
 import * as Format from "../format.ts"
 
 export const Rest = [Schema.Record(Schema.String, Schema.Unknown)] as const
@@ -58,7 +59,8 @@ export const OutputSlot = Schema.StructWithRest(
 
 /**
  * A node. `type` is its class, or a subgraph's id for a subgraph instance.
- * `mode` 2 is muted and 4 bypassed.
+ * `mode` 2 is muted and 4 bypassed. A field that holds `null` is read as left
+ * out, as in the editor.
  *
  * @since 0.0.0
  * @category models
@@ -67,14 +69,14 @@ export const Node = Schema.StructWithRest(
   Schema.Struct({
     id: NodeId,
     type: Schema.String,
-    mode: Schema.optional(Schema.Finite),
-    title: Schema.optional(Schema.String),
-    inputs: Schema.optional(Schema.Array(InputSlot)),
-    outputs: Schema.optional(Schema.Array(OutputSlot)),
-    widgets_values: Schema.optional(
+    mode: NullAsMissing(Schema.Finite),
+    title: NullAsMissing(Schema.String),
+    inputs: NullAsMissing(Schema.Array(InputSlot)),
+    outputs: NullAsMissing(Schema.Array(OutputSlot)),
+    widgets_values: NullAsMissing(
       Schema.Union([Schema.Array(Schema.Unknown), Schema.Record(Schema.String, Schema.Unknown)])
     ),
-    widgets_values_named: Schema.optional(Schema.Record(Schema.String, Schema.Unknown))
+    widgets_values_named: NullAsMissing(Schema.Record(Schema.String, Schema.Unknown))
   }),
   Rest
 )
@@ -170,15 +172,18 @@ export const Definitions = Schema.StructWithRest(
  * @since 0.0.0
  * @category models
  */
-export const EditorWorkflow = Schema.StructWithRest(
-  Schema.Struct({
-    version: Schema.optional(Schema.Finite),
-    nodes: Schema.Array(Node),
-    links: Schema.optional(Schema.Array(Link)),
-    extra: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
-    definitions: Schema.optional(Definitions)
-  }),
-  Rest
+export const EditorWorkflow = Format.workflowOf(
+  "editor",
+  Schema.StructWithRest(
+    Schema.Struct({
+      version: Schema.optional(Schema.Finite),
+      nodes: Schema.Array(Node),
+      links: NullAsMissing(Schema.Array(Link)),
+      extra: NullAsMissing(Schema.Record(Schema.String, Schema.Unknown)),
+      definitions: NullAsMissing(Definitions)
+    }),
+    Rest
+  )
 )
 
 /**
@@ -186,22 +191,3 @@ export const EditorWorkflow = Schema.StructWithRest(
  * @category models
  */
 export type EditorWorkflow = typeof EditorWorkflow.Type
-
-/**
- * Whether a workflow is in the editor's format rather than the API format:
- * it has a `nodes` list, which no API-format workflow has.
- *
- * **Example** (Telling the two formats apart)
- *
- * ```ts import.meta.vitest
- * import { Samples } from "effect-comfy/testing"
- * import { EditorWorkflow } from "effect-comfy/workflow"
- *
- * EditorWorkflow.isEditorFormat(Samples.txt2imgEditor) // => true
- * EditorWorkflow.isEditorFormat(Samples.txt2img) // => false
- * ```
- *
- * @since 0.0.0
- * @category guards
- */
-export const isEditorFormat: (workflow: unknown) => boolean = Format.isEditorFormat

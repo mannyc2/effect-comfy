@@ -3,14 +3,14 @@
  * know what became of it: a pool never has it made twice.
  */
 import { assert, layer } from "@effect/vitest"
-import { Array, Context, Effect, Layer, Option, Record, Stream } from "effect"
+import { Array, Context, Deferred, Effect, Fiber, Layer, Option, Record, Stream } from "effect"
 import { CircuitBreaker } from "effect/persistence"
 import { TestClock } from "effect/testing"
 import { ComfyConnection, ComfyError, ComfySchema } from "../../src/index.ts"
 import { ComfyBackends, ComfyPool, PoolError, PoolRouting, PoolSchema, PromptDirectory } from "../../src/pool/index.ts"
 import { Samples } from "../../src/testing/index.ts"
 import { defectOf } from "../defects.ts"
-import { answers, down, first, lost, only, up } from "../network.ts"
+import { answers, answersAfter, down, first, lost, only, up } from "../network.ts"
 import { gpu0, gpu1, gpu2, openPool, Platform } from "../pools.ts"
 import { queuedOn } from "../uploads.ts"
 
@@ -80,7 +80,7 @@ layer(Platform)("A prompt with an id of its own", (test) => {
     Effect.gen(function* () {
       const openDuration = "60 seconds"
       const opened = yield* openPool([{}, {}], {
-        breaker: { tripPolicy: CircuitBreaker.consecutive(1), openDuration },
+        circuitBreaker: { tripPolicy: CircuitBreaker.consecutive(1), openDuration },
         order
       })
       const send = sends[call](opened.pool)
@@ -109,6 +109,40 @@ layer(Platform)("A prompt with an id of its own", (test) => {
     })
   )
 
+  test.effect.each(calls)("goes back by %s to the backend that took it as its caller gave up", (call) =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([{}, {}], { order })
+      const isTaken = yield* Deferred.make<void>()
+      const unanswered = answersAfter(Effect.andThen(Deferred.succeed(isTaken, undefined), Effect.never))
+      yield* opened.reach(gpu0, { ...up, http: only("/api/prompt", unanswered) })
+      const waiting = yield* Effect.forkChild(sends[call](opened.pool))
+      yield* Deferred.await(isTaken)
+      yield* Fiber.interrupt(waiting)
+      yield* opened.until(gpu0, ({ inFlight }) => inFlight === 0)
+
+      yield* opened.reach(gpu0, up)
+      // A new prompt would go to the other.
+      yield* opened.backends.drain(gpu0)
+      yield* sends[call](opened.pool)
+      assert.deepStrictEqual(yield* queuedOn(opened), [1, 0])
+    })
+  )
+
+  test.effect.each(calls)(
+    "goes back by %s to a backend that left and joined again, though it was refused meanwhile",
+    (call) =>
+      Effect.gen(function* () {
+        const opened = yield* openPool([{}, {}], { order })
+        yield* PoolRouting.withBackend(opened.pool("QueuePrompt", sent), gpu1)
+        yield* opened.dynamic.deregister(gpu1)
+        const refused = yield* Effect.flip(PoolRouting.withTags(sends[call](opened.pool), ["big"]))
+        assert.instanceOf(refused, PoolError.NoAvailableBackend)
+        yield* opened.dynamic.register(gpu1, Option.getOrThrow(Array.get(opened.specs, 1)))
+        yield* sends[call](opened.pool)
+        assert.deepStrictEqual(yield* queuedOn(opened), [0, 1])
+      })
+  )
+
   test.effect.each(calls)("goes back by %s to its backend, though that takes no new ones", (call) =>
     Effect.gen(function* () {
       const opened = yield* openPool([{}, {}], { order })
@@ -122,8 +156,8 @@ layer(Platform)("A prompt with an id of its own", (test) => {
 
 /** As a program may write its own: a class, whose methods need their `this`. */
 class OwnDirectory {
-  readonly #inner: PromptDirectory.PromptDirectory["Service"]
-  constructor(inner: PromptDirectory.PromptDirectory["Service"]) {
+  readonly #inner: PromptDirectory.PromptDirectory
+  constructor(inner: PromptDirectory.PromptDirectory) {
     this.#inner = inner
   }
   getOrReserve<E, R>(id: ComfySchema.PromptId, choose: Effect.Effect<PoolSchema.BackendId, E, R>) {
@@ -158,12 +192,8 @@ class OwnDirectory {
 layer(Platform)("A pool with a directory of the program's own", (test) => {
   test.effect.each(calls)("places a prompt anew by %s when it is on a backend the pool has no more", (call) =>
     Effect.gen(function* () {
-      const memory = Context.get(yield* Layer.build(PromptDirectory.layerMemory()), PromptDirectory.PromptDirectory)
-      const directory = new OwnDirectory(memory)
-      const opened = yield* openPool([{}, {}], {
-        order,
-        directory: Layer.succeed(PromptDirectory.PromptDirectory, PromptDirectory.PromptDirectory.of(directory))
-      })
+      const memory = yield* PromptDirectory.memory()
+      const opened = yield* openPool([{}, {}], { order, promptDirectory: Effect.succeed(new OwnDirectory(memory)) })
       yield* memory.set(promptId, { backendId: PoolSchema.BackendId.make("gpu-9"), uncertain: false })
       const send = sends[call](opened.pool)
       // As a new prompt, it goes where its caller asks for, or nowhere.

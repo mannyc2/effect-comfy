@@ -5,20 +5,11 @@
  * has a replacement for. `ComfyPreflight` and templates check a workflow, and
  * `FakeComfy` runs one, as it is after this.
  */
-import { Array, Effect, Option, Predicate, Record, Result, Schema } from "effect"
+import { Array, Effect, Option, Predicate, Record, Result } from "effect"
 import { InputMapping, type NodeReplacement, type NodeReplacements } from "../ComfySchema.ts"
-import type { ApiWorkflow } from "../workflow/ApiWorkflow.ts"
+import type { ApiNode, ApiWorkflow } from "../workflow/ApiWorkflow.ts"
 
-const decodeNode = Schema.decodeUnknownOption(
-  Schema.StructWithRest(
-    Schema.Struct({ class_type: Schema.String, inputs: Schema.Record(Schema.String, Schema.Unknown) }),
-    [Schema.Record(Schema.String, Schema.Unknown)]
-  )
-)
-
-type Node = NonNullable<Option.Option.Value<ReturnType<typeof decodeNode>>>
-
-const replaced = (node: Node, { inputs, newClass }: NodeReplacement): Node => ({
+const replaced = (node: ApiNode, { inputs, newClass }: NodeReplacement): ApiNode => ({
   ...node,
   class_type: newClass,
   inputs: Record.fromEntries(
@@ -47,15 +38,10 @@ export const replaceNodes = (
   has: (classType: string) => boolean
 ): ApiWorkflow => {
   const applied = Record.getSomes(
-    Record.map(workflow, (value) =>
-      Option.flatMap(decodeNode(value), (node) =>
-        has(node.class_type)
-          ? Option.none()
-          : Option.map(
-              Option.filter(replacementFor(replacements, node.class_type), ({ newClass }) => has(newClass)),
-              (replacement) => ({ node, replacement })
-            )
-      )
+    Record.map(workflow, (node) =>
+      has(node.class_type)
+        ? Option.none()
+        : Option.filter(replacementFor(replacements, node.class_type), ({ newClass }) => has(newClass))
     )
   )
   if (Record.isEmptyReadonlyRecord(applied)) {
@@ -68,21 +54,18 @@ export const replaceNodes = (
     }
     const [source, slot] = value
     const output = Predicate.isString(source)
-      ? Option.flatMap(Record.get(applied, source), ({ replacement }) =>
-          Array.findLast(replacement.outputs, ({ oldIndex }) => oldIndex === slot)
+      ? Option.flatMap(Record.get(applied, source), ({ outputs }) =>
+          Array.findLast(outputs, ({ oldIndex }) => oldIndex === slot)
         )
       : Option.none()
     return Option.match(output, { onNone: () => value, onSome: ({ newIndex }) => [source, newIndex] })
   }
-  return Record.map(workflow, (value, id) => {
+  return Record.map(workflow, (old, id) => {
     const node = Option.match(Record.get(applied, id), {
-      onNone: () => decodeNode(value),
-      onSome: ({ node: old, replacement }) => Option.some(replaced(old, replacement))
+      onNone: () => old,
+      onSome: (replacement) => replaced(old, replacement)
     })
-    return Option.match(node, {
-      onNone: () => value,
-      onSome: (each) => ({ ...each, inputs: Record.map(each.inputs, (input) => relinked(input)) })
-    })
+    return { ...node, inputs: Record.map(node.inputs, (input) => relinked(input)) }
   })
 }
 
@@ -95,8 +78,9 @@ export interface Lookup<A, E, R> {
 
 /**
  * Looks up `classTypes`, and for those the server lacks the classes it puts in
- * their place. `replace` makes a workflow of `classTypes` the one ComfyUI
- * checks. The replacements are asked for only when a class is missing.
+ * their place (`newClasses`, by the old one). `replace` makes a workflow of
+ * `classTypes` the one ComfyUI checks. The replacements are asked for only when
+ * a class is missing.
  */
 export const lookUp = Effect.fnUntraced(function* <A, E, R>(
   classTypes: ReadonlyArray<string>,
@@ -104,6 +88,7 @@ export const lookUp = Effect.fnUntraced(function* <A, E, R>(
 ): Effect.fn.Return<
   {
     readonly classes: Readonly<Record<string, A>>
+    readonly newClasses: Readonly<Record<string, string>>
     readonly replace: (workflow: ApiWorkflow) => ApiWorkflow
   },
   E,
@@ -112,16 +97,20 @@ export const lookUp = Effect.fnUntraced(function* <A, E, R>(
   const own = yield* lookup.classes(classTypes)
   const lacking = Array.filter(classTypes, (classType) => !Record.has(own, classType))
   if (Array.isReadonlyArrayEmpty(lacking)) {
-    return { classes: own, replace: (workflow) => workflow }
+    return { classes: own, newClasses: {}, replace: (workflow) => workflow }
   }
   const replacements = yield* lookup.replacements
-  const newClasses = Array.map(
-    Array.getSomes(Array.map(lacking, (classType) => replacementFor(replacements, classType))),
-    ({ newClass }) => newClass
+  const offered = Record.getSomes(
+    Record.fromIterableWith(lacking, (classType) => [
+      classType,
+      Option.map(replacementFor(replacements, classType), ({ newClass }) => newClass)
+    ])
   )
-  const classes = { ...own, ...(yield* lookup.classes(Array.difference(Array.dedupe(newClasses), classTypes))) }
+  const others = Array.difference(Array.dedupe(Record.values(offered)), classTypes)
+  const classes = { ...own, ...(yield* lookup.classes(others)) }
   return {
     classes,
+    newClasses: Record.filter(offered, (newClass) => Record.has(classes, newClass)),
     replace: (workflow) => replaceNodes(workflow, replacements, (classType) => Record.has(classes, classType))
   }
 })

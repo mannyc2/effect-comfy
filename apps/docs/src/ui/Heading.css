@@ -16,8 +16,8 @@
   height: 0.72em;
   margin-left: 0.35em;
 }
-/* A finger has no use for it: the words are the link. */
-@media (hover: none) {
+/* A finger has no use for it: the words are the link. On a narrow window there is no room beside them. */
+@media (hover: none), (max-width: 48rem) {
   .heading-sign {
     display: none;
   }

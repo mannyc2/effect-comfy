@@ -14,10 +14,8 @@
  * so unauthenticated and rate-limited callers fail before backend existence is
  * checked.
  *
- * Over the network, call a `MultiHost` through `ClusterClient.layerComfyClient`
- * or `ClusterClient.layerRemote` from `effect-comfy/host`, which decode these
- * errors: `ComfyClient.layerRemote` decodes only a `ComfyHost`'s, so an
- * unknown backend or unmatched tags reach it as defects.
+ * Over the network, `ComfyPool.layerRemote` gives these errors as they are, and
+ * `ComfyClient.layerRemote` as a `ComfyRequestError` with a status.
  *
  * @since 0.0.3
  */
@@ -43,11 +41,11 @@ export const backendHeader = CallHeaders.backend
  * @since 0.0.3
  * @category constants
  */
-export const tagsHeader = "x-comfy-tags"
+export const tagsHeader = CallHeaders.tags
 
 /**
  * RPC header carrying an optional model/checkpoint affinity key for
- * consistent-hashing routers (`ComfyRouter.layerConsistentHash`).
+ * consistent-hashing routers (`ComfyRouter.consistentHash`).
  *
  * @since 0.0.3
  * @category constants
@@ -57,7 +55,6 @@ export const affinityHeader = "x-comfy-affinity"
 /**
  * Attaches `x-comfy-backend` to every outgoing RPC call made inside `self`
  * (either an `Effect` or a `Stream`), pinning pooled calls to `backend`.
- * Against a `MultiHost`, connect with `ClusterClient` (see the module notes).
  *
  * **Example** (Pinning an RPC call to a named backend)
  *
@@ -86,8 +83,9 @@ export const withBackend: {
 /**
  * Attaches `x-comfy-tags` to every outgoing RPC call made inside `self`
  * (either an `Effect` or a `Stream`), restricting pooled routing to backends
- * carrying all given `tags`. Against a `MultiHost`, connect with
- * `ClusterClient` (see the module notes).
+ * carrying all given `tags`. A call about one backend, such as `ClearQueue`,
+ * goes to the only one that carries them, and fails when none or several do. A
+ * host of a single ComfyUI has no tags, and refuses such calls with a 404.
  *
  * **Example** (Requiring capability tags on pooled RPC calls)
  *
@@ -118,7 +116,7 @@ export const withTags: {
 /**
  * Attaches `x-comfy-affinity` to every outgoing RPC call made inside `self`
  * (either an `Effect` or a `Stream`), hinting consistent-hashing routers
- * (`ComfyRouter.layerConsistentHash`) to prefer the same warm GPU for matching
+ * (`ComfyRouter.consistentHash`) to prefer the same warm GPU for matching
  * keys.
  *
  * **Example** (Attaching a model affinity key to pooled RPC calls)

@@ -1,10 +1,11 @@
 import { NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import { Array, Effect, Stream } from "effect"
+import { TestClock } from "effect/testing"
 import { ComfyError, type ComfySchema } from "../../src/index.ts"
-import { PoolRouting } from "../../src/pool/index.ts"
+import { PoolError, PoolRouting } from "../../src/pool/index.ts"
 import { FakeComfy, Samples } from "../../src/testing/index.ts"
-import { passes, silent, up } from "../network.ts"
+import { only, passes, passesAfter, silent, up } from "../network.ts"
 import { gpu0, gpu1, openPool } from "../pools.ts"
 import { loading, type Pool } from "../uploads.ts"
 
@@ -32,22 +33,47 @@ layer(NodeSocket.layerWebSocketConstructor)("A mask", (test) => {
     })
   )
 
-  test.effect("fails with status 404 when no backend has its original", () =>
+  test.effect("goes to the only backend that has its original, though it is slow to say so", () =>
     Effect.gen(function* () {
       const opened = yield* openPool([{}, {}])
-      const error = yield* Effect.flip(opened.pool("UploadMask", maskOf(photoRef)))
-      assert.instanceOf(error, ComfyError.ComfyRequestError)
-      assert.strictEqual(error.status, 404)
+      yield* opened.on(gpu1, (comfy) => comfy.UploadImage(photo))
+      yield* opened.reach(gpu1, { ...up, http: only("/api/view", passesAfter(TestClock.adjust("20 seconds"))) })
+      yield* opened.pool("UploadMask", maskOf(photoRef))
+      assert.deepStrictEqual(yield* namesOn(opened), [[], ["photo.png", "mask.png"]])
     })
   )
 
-  test.effect("does not wait for the backends that are still looking, once one has its original", () =>
+  test.effect.each([
+    ["none of several backends has", [{}, {}]],
+    ["the only backend has not", [{}]]
+  ] as const)("fails with status 404 when %s its original", ([, gpus]) =>
+    Effect.gen(function* () {
+      const opened = yield* openPool(gpus)
+      const error = yield* Effect.flip(opened.pool("UploadMask", maskOf(photoRef)))
+      assert.instanceOf(error, ComfyError.ComfyRequestError)
+      assert.strictEqual(error.status, 404)
+      assert.include(error.message, "photo.png, the picture of the mask")
+    })
+  )
+
+  test.effect("waits only a moment for the backends that are still looking, once one has its original", () =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([{}, { connection: { unreachableAfter: "1000 days" } }])
+      yield* opened.on(gpu0, (comfy) => comfy.UploadImage(photo))
+      yield* opened.reach(gpu1, { ...up, http: ({ path }) => (path === "/api/view" ? silent : passes) })
+      yield* Effect.raceFirst(opened.pool("UploadMask", maskOf(photoRef)), Effect.forever(TestClock.adjust("1 second")))
+      assert.deepStrictEqual(yield* namesOn(opened), [["photo.png", "mask.png"], []])
+    })
+  )
+
+  test.effect("is refused when backends have a different file under the name of its original", () =>
     Effect.gen(function* () {
       const opened = yield* openPool([{}, {}])
       yield* opened.on(gpu0, (comfy) => comfy.UploadImage(photo))
-      yield* opened.reach(gpu1, { ...up, http: ({ path }) => (path === "/api/view" ? silent : passes) })
-      yield* opened.pool("UploadMask", maskOf(photoRef))
-      assert.deepStrictEqual(yield* namesOn(opened), [["photo.png", "mask.png"], []])
+      yield* opened.on(gpu1, (comfy) => comfy.UploadImage({ ...photo, image: new Uint8Array([1, 2, 3]) }))
+      const error = yield* Effect.flip(opened.pool("UploadMask", maskOf(photoRef)))
+      assert.instanceOf(error, PoolError.BackendRequired)
+      assert.deepStrictEqual(error.availableBackends, [gpu0, gpu1])
     })
   )
 
@@ -62,15 +88,6 @@ layer(NodeSocket.layerWebSocketConstructor)("A mask", (test) => {
     })
   )
 
-  test.effect("is what ComfyUI makes of it in a pool of one, which looks for nothing first", () =>
-    Effect.gen(function* () {
-      const opened = yield* openPool([{}])
-      const answer = yield* opened.pool("UploadMask", maskOf(photoRef))
-      assert.deepStrictEqual(answer, { filename: "mask.png", subfolder: "", type: "input" })
-      assert.deepStrictEqual(yield* namesOn(opened), [[]])
-    })
-  )
-
   test.effect("of an output goes to the backend that made it, under a name no other mask has", () =>
     Effect.gen(function* () {
       const opened = yield* openPool([{}, {}])
@@ -80,7 +97,9 @@ layer(NodeSocket.layerWebSocketConstructor)("A mask", (test) => {
           yield* opened.pool("UploadMask", maskOf({ ...FakeComfy.outputImage, backend }))
         })
       )
-      assert.deepStrictEqual(yield* namesOn(opened), [["mask.png"], ["mask (1).png"]])
+      const [first, second] = yield* namesOn(opened)
+      assert.deepStrictEqual(first, ["mask.png"])
+      assert.match(second![0]!, /^mask-[-0-9a-f]{36}\.png$/u)
     })
   )
 })

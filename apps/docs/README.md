@@ -12,18 +12,19 @@ DOCS_DATA=kept bun run build                  # with the data of the last build
 bun run test apps/docs                        # from the root
 ```
 
-A whole build writes about 1,500 pages. It takes two minutes and needs the network: it fetches ComfyUI's
-template gallery, at the commit in `scripts/gallery.ts`.
+A whole build writes about 1,500 pages. It needs the network: it fetches ComfyUI's template gallery, at
+the commit in `scripts/gallery.ts`. The first one runs every program of the guides, which takes more than
+seven minutes on three cores. A later one keeps what has not changed, and takes about three.
 
-| Setting        | What it does                                                                        |
-| -------------- | ----------------------------------------------------------------------------------- |
-| `DOCS_PAGES`   | Writes only these pages, with commas between them                                   |
-| `DOCS_ONLY`    | Writes the data of only these workflows, by their ids                               |
-| `DOCS_DATA`    | `kept` builds from the data that is there                                           |
-| `DOCS_JOBS`    | How many processes write the data at a time. 3 without it, each of up to a gigabyte |
-| `DOCS_GALLERY` | A folder with the gallery's templates, instead of GitHub's                          |
-| `DOCS_OUT`     | Where the pages go, instead of `dist`                                               |
-| `DOCS_REF`     | The commit or tag that the reference links to. `GITHUB_SHA`, or `main`              |
+| Setting        | What it does                                                                  |
+| -------------- | ----------------------------------------------------------------------------- |
+| `DOCS_PAGES`   | Writes only these pages, with commas between them                             |
+| `DOCS_ONLY`    | Writes the data of only these workflows, by their ids                         |
+| `DOCS_DATA`    | `kept` builds from the data that is there                                     |
+| `DOCS_JOBS`    | How many processes write the data at a time. 3 without it, each of up to 2 GB |
+| `DOCS_GALLERY` | A folder with the gallery's templates, instead of GitHub's                    |
+| `DOCS_OUT`     | Where the pages go, instead of `dist`                                         |
+| `DOCS_REF`     | The commit or tag that the reference links to. `GITHUB_SHA`, or `main`        |
 
 ## Where things are
 

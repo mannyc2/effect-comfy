@@ -8,23 +8,13 @@
  * counts.
  */
 import { Array, Effect, Option, Order, Result } from "effect"
-import type { CircuitBreaker } from "effect/persistence"
 import type { ComfyRequestError } from "../../ComfyError.ts"
 import type { HistoryEntry, PromptId } from "../../ComfySchema.ts"
 import type { BackendHandle, ComfyBackends } from "../ComfyBackends.ts"
 import type { NoAvailableBackend } from "../PoolError.ts"
 import type { BackendId } from "../PoolSchema.ts"
 import type { PromptDirectory } from "../PromptDirectory.ts"
-import {
-  askBackend,
-  emptyPool,
-  type Found,
-  firstScatterFailure,
-  nameBackends,
-  recordOutputs,
-  SCATTER_CONCURRENCY,
-  search
-} from "./scatter.ts"
+import { emptyPool, failWith, type Found, nameBackends, recordOutputs, type Scatter, scatter } from "./scatter.ts"
 
 type LookupError = ComfyRequestError | NoAvailableBackend
 
@@ -52,8 +42,8 @@ const placeOn = (handle: BackendHandle, promptId: PromptId) =>
 
 export const makePromptLookup = (
   backends: ComfyBackends["Service"],
-  directory: PromptDirectory["Service"],
-  breaker: Option.Option<CircuitBreaker.CircuitBreaker>
+  directory: PromptDirectory,
+  { askBackend, search }: Scatter
 ) => {
   // Where the pool sent the prompt, or saw it, on a backend it still has. It is
   // uncertain while ComfyUI has not said that it queued the prompt.
@@ -83,7 +73,7 @@ export const makePromptLookup = (
   ): Effect.fn.Return<Option.Option<Found<A>>, LookupError> {
     const owner = yield* recorded(promptId)
     const ids = Option.isSome(owner) && !owner.value.uncertain ? [owner.value.backendId] : yield* backends.ids
-    const found = yield* search(backends, breaker, ids, (handle) =>
+    const found = yield* search(ids, (handle) =>
       Effect.map(ask(handle), (answer) => Result.fromOption(answer, () => undefined))
     )
     return Result.isSuccess(found)
@@ -156,12 +146,8 @@ export const makePromptLookup = (
         Order.String
       )
     )
-    const [, failures] = yield* Effect.partition(
-      batches,
-      ({ batch, id }) => askBackend(backends, breaker, id, (handle) => run(handle, batch)),
-      { concurrency: SCATTER_CONCURRENCY }
-    )
-    return Array.isReadonlyArrayNonEmpty(failures) ? yield* firstScatterFailure(failures) : undefined
+    const [, failures] = yield* scatter(batches, ({ batch, id }) => askBackend(id, (handle) => run(handle, batch)))
+    return Array.isReadonlyArrayNonEmpty(failures) ? yield* failWith(failures) : undefined
   })
 
   return { askOwner, backendOf, historyOf, placeOf, sendToOwners }

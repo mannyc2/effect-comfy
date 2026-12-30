@@ -5,6 +5,7 @@
 import { Array, Context, Effect, Layer, Option, Predicate, Record, Schema, Stream, String } from "effect"
 import { HttpBody, HttpClientRequest, type HttpClientResponse } from "effect/http"
 import {
+  filePath,
   type FolderType,
   type GalleryEntry,
   type GalleryName,
@@ -14,7 +15,7 @@ import {
   type WorkflowEntry,
   type WorkflowPath
 } from "../ComfySchema.ts"
-import { type ComfyRequestError, ModelMetadataNotFound, WorkflowExists, WorkflowNotFound } from "../ComfyError.ts"
+import { ComfyRequestError, ModelMetadataNotFound, WorkflowExists, WorkflowNotFound } from "../ComfyError.ts"
 import type * as EditorWorkflow from "../workflow/EditorWorkflow.ts"
 import { ComfyHttp, decodeJson, errorByStatus, errorStatus, isNotFound, pathPart, requestError } from "./http.ts"
 import * as Wire from "./wire.ts"
@@ -114,6 +115,22 @@ export const byteStream = (
     Stream.rechunk(1)
   )
 
+const isRequestError = Schema.is(ComfyRequestError)
+
+const noTemplate = "ComfyUI's template gallery has no workflow named"
+
+/** Whether `error` is the 404 of a gallery template's own file, and not one of another request of its run. */
+export const isTemplateMiss = (error: ComfyRequestError): boolean =>
+  isNotFound(error) && String.startsWith(error.message, noTemplate)
+
+/** What was `asked` about the `original` of a mask: its 404 names the file. */
+export const orNoOriginal = <A, E>(asked: Effect.Effect<A, E | ComfyRequestError>, original: ImageRef) =>
+  Effect.mapError(asked, (error) =>
+    isRequestError(error) && isNotFound(error)
+      ? errorStatus(404, `ComfyUI does not have ${filePath(original)}, the picture of the mask`, { body: error.body })
+      : error
+  )
+
 /** ComfyUI's files. */
 export class Files extends Context.Service<
   Files,
@@ -147,7 +164,7 @@ export class Files extends Context.Service<
     readonly readGallery: (
       name: GalleryName,
       module: GalleryName | undefined
-    ) => Effect.Effect<typeof Wire.AnyWorkflow.Type, ComfyRequestError>
+    ) => Effect.Effect<unknown, ComfyRequestError>
   }
 >()("effect-comfy/internal/Files") {}
 
@@ -189,9 +206,11 @@ export const layer: Layer.Layer<Files, never, ComfyHttp> = Layer.effect(
 
     const upload = (uploading: Uploading) => store("/api/upload/image", uploading)
 
+    // Without the original, ComfyUI stores nothing and answers as if it had.
     const uploadMask = (uploading: UploadingMask) =>
-      Effect.flatMap(Effect.orDie(encodeImageRefJson(uploading.originalRef)), (originalRef) =>
-        store("/api/upload/mask", uploading, originalRef)
+      orNoOriginal(Stream.runHead(imageStream(uploading.originalRef)), uploading.originalRef).pipe(
+        Effect.andThen(Effect.orDie(encodeImageRefJson(uploading.originalRef))),
+        Effect.flatMap((originalRef) => store("/api/upload/mask", uploading, originalRef))
       )
 
     const listWorkflows = getJson("/api/v2/userdata", Schema.Array(Wire.RawUserFile), { path: "workflows" }).pipe(
@@ -299,15 +318,13 @@ export const layer: Layer.Layer<Files, never, ComfyHttp> = Layer.effect(
     )
 
     const readGallery = (name: GalleryName, module: GalleryName | undefined) =>
-      getJson(Wire.galleryUrl(name, module), Wire.AnyWorkflow).pipe(
+      getJson(Wire.galleryUrl(name, module), Schema.Unknown).pipe(
         Effect.catchTag("ComfyRequestError", (error) =>
           errorByStatus(error, {
             404: () =>
-              errorStatus(
-                404,
-                `ComfyUI's template gallery has no workflow named "${name}"${module === undefined ? "" : ` from ${module}`}`,
-                error.body
-              )
+              errorStatus(404, `${noTemplate} "${name}"${module === undefined ? "" : ` from ${module}`}`, {
+                body: error.body
+              })
           })
         )
       )

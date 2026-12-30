@@ -10,8 +10,10 @@
  */
 import { Array, Effect, Option, Predicate, Record, Result, Schema, Stream, String } from "effect"
 import { Url, UrlParams } from "effect/http"
+import { checkedByHandler } from "./internal/jsonValue.ts"
 import { secureRandom } from "./internal/random.ts"
 import { ApiWorkflow } from "./workflow/ApiWorkflow.ts"
+import { Workflow } from "./workflow/Workflow.ts"
 
 // -----------------------------------------------------------------------------
 // Identifiers
@@ -377,6 +379,12 @@ export type FolderType = typeof FolderType.Type
  * outputs, so two backends both make a `ComfyUI_00001_.png`, and only `backend`
  * tells them apart. Keep it with the rest of the ref: `GetImage` reads the file
  * from there. One ComfyUI sets none, and ignores it.
+ *
+ * A ref says where a file is, not which: ComfyUI gives the name to another once
+ * its output folder was emptied, and that of a temp file once it started again.
+ * An open page keeps the picture it has for an address, so one that shows a
+ * host's files (`/images/:filename`) adds the run to it: `?v=${promptId}`,
+ * which the host ignores.
  *
  * @since 0.0.0
  * @category models
@@ -854,7 +862,8 @@ export const Queue = Schema.Struct({
 export type Queue = typeof Queue.Type
 
 /**
- * What ComfyUI reports about a node that raised.
+ * What ComfyUI reports about a node that raised. `message` is the exception's
+ * text, or its type when it has none.
  *
  * @since 0.0.0
  * @category models
@@ -1176,7 +1185,12 @@ export type NodeProgress = typeof NodeProgress.Type
  * - `Queued`: in the queue under `queueNumber`, with the `nodeErrors` of a workflow
  *   ComfyUI queued without some of its outputs (see `Queued`), and the `workflow`
  *   itself when `RunTemplate` queued it and was asked for it (`withWorkflow`).
- * - `Started`: ComfyUI began running it.
+ *   `outputs` are the ids of the output nodes that the call asked for, when it did
+ *   not ask for all of them. `found` is true when ComfyUI had the prompt already, as
+ *   for a `WatchPrompt`, or a `Run` with the id of an earlier one. What that prompt
+ *   gives is then what it was first queued for, whatever this call asked for.
+ * - `Started`: ComfyUI began running it. `found` (since 0.0.14) is true when the
+ *   stream found it running, so that it began some time ago.
  * - `Cached`: these nodes' results came from the cache.
  * - `Executing`: this node is running.
  * - `Progress`: a node's progress bar, `value` of `max`.
@@ -1191,8 +1205,13 @@ export type NodeProgress = typeof NodeProgress.Type
  * @category models
  */
 export const RunEvent = Schema.TaggedUnion({
-  Queued: { ...Queued.fields, workflow: Schema.optional(ApiWorkflow) },
-  Started: { promptId: PromptId },
+  Queued: {
+    ...Queued.fields,
+    workflow: Schema.optional(ApiWorkflow),
+    outputs: Schema.optional(Schema.Array(Schema.String)),
+    found: Schema.optional(Schema.Boolean)
+  },
+  Started: { promptId: PromptId, found: Schema.optional(Schema.Boolean) },
   Cached: { promptId: PromptId, nodes: Schema.Array(Schema.String) },
   Executing: { promptId: PromptId, nodeId: Schema.String },
   Progress: {
@@ -1325,7 +1344,7 @@ export type GalleryEntry = typeof GalleryEntry.Type
  * @category models
  */
 export const TemplateSource = Schema.TaggedUnion({
-  Inline: { workflow: ApiWorkflow },
+  Inline: { workflow: checkedByHandler(Workflow) },
   Saved: { path: WorkflowPath },
   Gallery: { name: GalleryName, module: Schema.optional(GalleryName) }
 })

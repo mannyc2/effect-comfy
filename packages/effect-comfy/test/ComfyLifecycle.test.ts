@@ -52,7 +52,7 @@ const startingClient = Effect.fnUntraced(function* (initially: { readonly up: bo
   )
   const context = yield* Layer.build(
     // Fresh, or the build would reuse the handlers memoized over the fake's own connection.
-    Layer.fresh(ComfyClient.layerFromConnection).pipe(
+    ComfyClient.layerFromConnection.pipe(
       Layer.provide(Layer.succeed(ComfyConnection.ComfyConnection, { ...connection, http }))
     )
   )

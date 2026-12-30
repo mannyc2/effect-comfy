@@ -20,8 +20,9 @@
  * @since 0.0.7
  */
 import { Array, DateTime, Effect, Option, Order, Predicate, Record, Schema, String } from "effect"
-import { isModelFile } from "../internal/modelFiles.ts"
-import { isLoraRow, markPrefix } from "./internal/hiding.ts"
+import { markPrefix } from "./internal/hiding.ts"
+import { filesIn } from "./internal/models.ts"
+import { Inside } from "./RunInside.ts"
 
 const ms = Schema.Finite
 
@@ -64,7 +65,10 @@ export type Source = typeof Source.Type
  * a login. What ComfyUI says of itself is there when it answered in time;
  * through a host with several backends it is known only for a run pinned to
  * one. `bootId` is another each time ComfyUI starts, which empties its cache,
- * from a version that reports it (0.48).
+ * from a version that reports it (0.48). A run that queued its prompt has that of
+ * the start in which it did. `answered` is true when ComfyUI or such
+ * a host was there, but gave no `bootId`, and false when it was asked and gave no
+ * answer (since 0.0.13).
  *
  * @since 0.0.7
  * @category models
@@ -72,6 +76,7 @@ export type Source = typeof Source.Type
 export const Server = Schema.Struct({
   url: Schema.optional(Schema.String),
   backend: Schema.optional(Schema.String),
+  answered: Schema.optional(Schema.Boolean),
   comfyui: Schema.optional(Schema.String),
   pytorch: Schema.optional(Schema.String),
   python: Schema.optional(Schema.String),
@@ -94,8 +99,11 @@ export type Server = typeof Server.Type
  * - `steps`: the steps it reported, over all its progress bars.
  * - `firstStepMs`: from its first start to its first step. A sampler loads its
  *   model in that time.
- * - `timedSteps`, `timedMs`: the steps after the first of each turn, and how
- *   long they took: what `stepsPerSecond` divides.
+ * - `timedSteps`, `timedMs`: the steps after the second that each turn reported, and
+ *   how long they took: what `stepsPerSecond` divides. Of a turn that reported two, and
+ *   in records from before 0.0.16, they are those after the first. ComfyUI reports a
+ *   step before the GPU is done with it, so the second comes too soon after one that
+ *   waited for its model.
  * - `since`: when the turn it is in began, while it runs.
  * - `bar`: the progress it showed last, while it runs.
  *
@@ -162,8 +170,10 @@ export type Problem = typeof Problem.Type
  *   known wording of PyTorch's or ComfyUI's (`mat1 and mat2 shapes cannot be
  *   multiplied (77x768 and 1024x320)`), and hidden when there is none.
  * - `Interrupted`: someone interrupted the prompt.
- * - `Stopped`: whoever followed the run stopped, as Ctrl-C does, which takes
- *   the prompt off ComfyUI too.
+ * - `Stopped`: whoever followed the run stopped, as Ctrl-C does. That takes the
+ *   prompt off ComfyUI too, but not one that the run had only `found` there, nor
+ *   when ComfyUI can't be told, nor over plain HTTP to a `ComfyHost`. The record
+ *   doesn't say whether it did, so the prompt may have gone on.
  * - `Refused`: it was never queued, for its `problems`.
  * - `Broken`: contact with ComfyUI was lost, or something else than the
  *   workflow went wrong. How the prompt ended is not known when it had been
@@ -195,8 +205,8 @@ export type Outcome = typeof Outcome.Type
 
 /**
  * A node of the recorded workflow. It has the shape of ComfyUI's API format,
- * for `ApiWorkflow`'s functions to read, but hidden texts keep it from running
- * again.
+ * for `ApiWorkflow`'s functions to read. It is not for running again: ComfyUI
+ * would take the mark of a hidden text for the prompt.
  *
  * @since 0.0.7
  * @category models
@@ -220,10 +230,21 @@ export type RecordedNode = typeof RecordedNode.Type
  *   while the run lasts.
  * - `key`: names the key the hidden texts are marked with. Marks of different
  *   keys say nothing about each other.
- * - `workflow`: what was queued. Absent until it is known, and for a prompt
- *   that was in the queue before the run.
- * - `queued`, `running`: when ComfyUI took the prompt, and when it was first
- *   seen running.
+ * - `promptId`: what ComfyUI calls it. Several runs have the same one when a
+ *   program followed its prompt again, or sent it again under that id.
+ * - `workflow`: what the run was to queue. Absent until it is known, and when
+ *   nobody told the run, such as one that only watched its prompt.
+ * - `outputs`: the output nodes that the run asked for, when it was only some of
+ *   them. Absent when it was all of them, and when nobody told the run, such as one
+ *   from before 0.0.13.
+ * - `found`: true when ComfyUI had the prompt already, under an id that the program
+ *   chose or watched. It may have been queued with another `workflow`, or for other
+ *   `outputs`, than this run was told. A run that found it finished has no `queued`
+ *   instead, and one from before 0.0.13 says nothing of it.
+ * - `queued`, `running`: when ComfyUI took the prompt, and when an event first
+ *   showed it running, which is absent when only ComfyUI's queue did.
+ * - `began`: when a run that `found` its prompt heard ComfyUI start it. Without
+ *   that it may have come later, and `nodes` and `cached` can lack what was before.
  * - `lastEvent`: when ComfyUI was last heard from about it.
  * - `ended` and `outcome`: absent while it runs.
  * - `cached`: the nodes whose results came from the cache.
@@ -232,6 +253,8 @@ export type RecordedNode = typeof RecordedNode.Type
  *   more than are kept: `turnsLeftOut` counts the rest, whose times are still
  *   in `nodes`.
  * - `leftOut`: why ComfyUI queued the workflow without some of its outputs.
+ * - `inside`: what ComfyUI's add-on noted of the run (`RunInside`), when it has the
+ *   add-on. Its times count from when ComfyUI began with the prompt.
  *
  * @since 0.0.7
  * @category models
@@ -247,8 +270,11 @@ export const RunRecord = Schema.Struct({
   promptId: Schema.optional(Schema.String),
   queueNumber: Schema.optional(Schema.Finite),
   workflow: Schema.optional(Schema.Record(Schema.String, RecordedNode)),
+  outputs: Schema.optional(Schema.Array(Schema.String)),
+  found: Schema.optional(Schema.Boolean),
   queued: Schema.optional(ms),
   running: Schema.optional(ms),
+  began: Schema.optional(ms),
   lastEvent: Schema.optional(ms),
   ended: Schema.optional(ms),
   outcome: Schema.optional(Outcome),
@@ -256,7 +282,8 @@ export const RunRecord = Schema.Struct({
   nodes: Schema.Record(Schema.String, NodeRun),
   turns: Schema.Array(Turn),
   turnsLeftOut: Schema.optional(Schema.Int),
-  leftOut: Schema.optional(Schema.Array(Problem))
+  leftOut: Schema.optional(Schema.Array(Problem)),
+  inside: Schema.optional(Inside)
 })
 
 /**
@@ -401,29 +428,20 @@ export const timesOf = (record: RunRecord, now: DateTime.DateTime): Times => {
  * @since 0.0.7
  * @category getters
  */
-export const modelsOf = ({ workflow = {} }: RunRecord): ReadonlyArray<string> =>
-  Array.dedupe(
-    Array.flatMap(Record.values(workflow), ({ inputs }) =>
-      Array.getSomes(
-        Array.map(Record.values(inputs), (value) => {
-          // A row of a LoRA list holds its file one level down.
-          const file = isLoraRow(value) ? (value.on ? value.lora : null) : value
-          return Predicate.isString(file) && isModelFile(file) ? Option.some(file) : Option.none()
-        })
-      )
-    )
-  )
+export const modelsOf = ({ workflow = {} }: Pick<RunRecord, "workflow">): ReadonlyArray<string> =>
+  Array.dedupe(Array.flatMap(Record.values(workflow), (node) => filesIn(node)))
 
 /**
- * The steps a node did in a second, from its first step on, or `undefined`
- * when it reported fewer than two.
+ * The steps a node did in a second, from its second step on, or `undefined`
+ * when it reported fewer than two. Of just two it is too high when the first
+ * waited for the model.
  *
  * **Example** (Reading how fast a sampler was)
  *
  * ```ts import.meta.vitest
  * import { RunRecord } from "effect-comfy/records"
  *
- * RunRecord.stepsPerSecond({ ms: 9000, turns: 1, steps: 20, firstStepMs: 4200, timedSteps: 19, timedMs: 4750 }) // => 4
+ * RunRecord.stepsPerSecond({ ms: 9000, turns: 1, steps: 20, firstStepMs: 4200, timedSteps: 18, timedMs: 4500 }) // => 4
  * ```
  *
  * @since 0.0.7

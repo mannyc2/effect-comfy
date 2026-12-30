@@ -86,6 +86,22 @@ describe("labelsOf", () => {
     )
   })
 
+  // Each has nodes of its own, so it goes down past all before it. Looking through all of them again at each step took
+  // 10 seconds.
+  it("puts hundreds that are tied to one place below each other", { timeout: 5_000 }, () => {
+    const all = Array.map(
+      Array.makeBy(500, (index) => wire(index + 1)),
+      (each, index) => ({
+        ...each,
+        link: { ...each.link, from: { nodeId: `${index}`, slot: 0 }, to: { nodeId: `${index + 500}`, slot: 0 } }
+      })
+    )
+    assert.deepStrictEqual(
+      Array.map(placed(all), ([, , y]) => y),
+      Array.flatMap([0, 1], () => Array.makeBy(500, (index) => -9 + index * (18 + 4)))
+    )
+  })
+
   it("fades one only when all its links are", () => {
     assert.deepStrictEqual([fadedOf(true, true), fadedOf(true, false), fadedOf(false)], [true, false, false])
   })

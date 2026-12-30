@@ -26,7 +26,7 @@ const kinds = Record.keys(controls)
 const idOf = (n: number) => ComfySchema.PromptId.make(`00000000-0000-4000-8000-00000000000${n}`)
 const [running, pending, finished, unknown] = [idOf(1), idOf(2), idOf(3), idOf(4)]
 
-const breaker = { tripPolicy: CircuitBreaker.consecutive(1), openDuration: "1 minute" } as const
+const circuitBreaker = { tripPolicy: CircuitBreaker.consecutive(1), openDuration: "1 minute" } as const
 
 const trip = Effect.fnUntraced(function* ({ backends, reach, until }: Pool, id: PoolSchema.BackendId) {
   yield* reach(id, down)
@@ -188,7 +188,7 @@ layer(Platform)("ClusterControl", (test) => {
 
   test.effect("says how each backend is, or in a few words why it can't", () =>
     Effect.gen(function* () {
-      const pool = yield* openPool([{}, {}, {}, {}, {}], { breaker })
+      const pool = yield* openPool([{}, {}, {}, {}, {}], { circuitBreaker })
       const { control, reach } = pool
       yield* reach(PoolSchema.BackendId.make("gpu-1"), down)
       yield* trip(pool, PoolSchema.BackendId.make("gpu-2"))
@@ -212,7 +212,7 @@ layer(Platform)("ClusterControl", (test) => {
 
   test.effect.each(kinds)("%s closes a circuit at once, for good", (kind) =>
     Effect.gen(function* () {
-      const pool = yield* openPool([{}, {}], { breaker })
+      const pool = yield* openPool([{}, {}], { circuitBreaker })
       const control = yield* controls[kind](pool)
       yield* trip(pool, gpu1)
       yield* control("ResetCircuit", { backendId: gpu1 })
@@ -226,7 +226,7 @@ layer(Platform)("ClusterControl", (test) => {
 
   test.effect.each(kinds)("%s fails as an unreachable ComfyUI does, while no backend can be asked", (kind) =>
     Effect.gen(function* () {
-      const pool = yield* openPool([{}, {}], { breaker })
+      const pool = yield* openPool([{}, {}], { circuitBreaker })
       const control = yield* controls[kind](pool)
       yield* trip(pool, gpu0)
       yield* trip(pool, gpu1)

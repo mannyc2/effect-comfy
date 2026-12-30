@@ -30,7 +30,7 @@ import { FakeComfy, Samples } from "effect-comfy/testing"
 import { ApiWorkflow, EditorWorkflow, PngMetadata } from "effect-comfy/workflow"
 import * as Cli from "../src/Cli.ts"
 import { NotCopied } from "../src/internal/clipboard.ts"
-import { NotDrawn } from "../src/internal/drawImage.ts"
+import { blanks, NotDrawn } from "../src/internal/drawImage.ts"
 import { Unusable } from "../src/internal/unusable.ts"
 import * as FakeClipboard from "./fakeClipboard.ts"
 import { nodeServer } from "./nodeServer.ts"
@@ -371,8 +371,8 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
       const lines = String.split(note ?? "", "\n")
       assert.lengthOf(lines, 3)
       assert.match(lines[0] ?? "", /^The picture is without some of this workflow/)
-      assert.match(lines[1] ?? "", /^Node 9's images: it is a socket in the editor/)
-      assert.match(lines[2] ?? "", /^Node 9 sets "tiles", which SaveImage does not have/)
+      assert.match(lines[1] ?? "", /^Node 9 \(SaveImage\)'s images: it is a socket in the editor/)
+      assert.match(lines[2] ?? "", /^Node 9 \(SaveImage\) sets "tiles", which it does not take/)
       const { links, nodes } = yield* heldBy(yield* readText(file("b.svg")))
       assert.deepStrictEqual([nodes.length, links?.length], [7, 8])
     })
@@ -766,7 +766,8 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
   it.effect("sets what its own typefaces lack in the font given, or in that of the settings", () =>
     Effect.gen(function* () {
       const file = yield* writeFiles({
-        "note.json": { nodes: [{ id: 1, type: "Note", widgets_values: ["\u{732b}"] }], links: [] },
+        "note.json": { nodes: [noteOf(1, "\u{732b}")], links: [] },
+        "arabic.json": { nodes: [noteOf(1, "\u{642}\u{637}")], links: [] },
         "font.ttf": "not a font"
       })
       const note = [file("note.json"), "--out", file("a.png"), "--size", "480x300"]
@@ -776,6 +777,13 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
       const missing = /^comfy: .*gone\.ttf: There is no such file$/
       assert.match(yield* refusal(draw([...note, "--font", file("gone.ttf")])), missing)
       assert.match(yield* refusal(withConfig({ COMFY_DRAW_FONT: file("gone.ttf") })(draw(note))), missing)
+      const arabic = [file("arabic.json"), "--out", file("b.png"), "--size", "480x300"]
+      assert.match(yield* refusal(draw([...arabic, "--font", file("font.ttf")])), says)
+      yield* draw(arabic)
+      assert.include(
+        yield* stderr,
+        `${blanks.other} Pass a font file with --font that has it and the picture's other scripts.`
+      )
     })
   )
 
@@ -887,6 +895,7 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
         "sampler.json": Samples.txt2imgEditor,
         "broken.json": "{",
         "plain.png": picture,
+        "made.png": yield* savedBy(Samples.txt2imgEditor, Samples.txt2img),
         "photo.jpg": Uint8Array.from([0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 0, 1, 0, 1, 1, 1, 0x11, 0]),
         "notes.txt": "not a picture",
         "corrupt.png": Samples.png(header, corrupt("workflow")),
@@ -908,9 +917,10 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
         [[file("corrupt.png"), ...out], /corrupt\.png: The PNG's zTXt chunk "workflow" cannot be read: /],
         [[file("sampler.json"), "--out", file("mine/a.svg")], /^comfy: .*mine\/a\.svg: Permission denied$/],
         [[file("sampler.json"), "--out", file("mine/new/a.svg")], /mine\/new\/a\.svg: Permission denied$/],
+        [[file("made.png"), "--out", file("made.png")], /made\.png: This is the file it is made from/],
         [[file("broken.json"), ...out], /broken\.json: /],
         [[file("plain.png"), ...out], /plain\.png: This PNG holds no workflow/],
-        [[file("photo.jpg"), ...out], /photo\.jpg: This picture is not a PNG/],
+        [[file("photo.jpg"), ...out], /photo\.jpg: This is neither JSON nor a PNG/],
         [["saved:../secrets.json", ...out], /^comfy: saved:\.\.\/secrets\.json: /],
         [["gallery:default", ...out], /gallery:default: Workflows of the gallery cannot be drawn from there/],
         [
@@ -1257,7 +1267,7 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw --card
     "knows what made a picture inside a subgraph, by the node that is one, and refuses a node there is not",
     () =>
       Effect.gen(function* () {
-        const outside = yield* Schema.decodeUnknownEffect(ApiWorkflow.Nodes)(saying("a red fox", 7))
+        const outside = saying("a red fox", 7)
         const inside = Record.fromEntries(
           Array.map(Record.toEntries(outside), ([id, node]) => [
             `57:${id}`,

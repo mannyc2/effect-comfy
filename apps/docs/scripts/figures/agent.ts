@@ -86,7 +86,7 @@ const subsets = Array.reduce<Param, ReadonlyArray<Params>>(params, [[]], (all, p
 ])
 
 const formOf = Effect.fnUntraced(function* (plan: Plan, specs: Readonly<Record<string, NodeSpec.NodeSpec>>) {
-  const nodes = yield* Schema.decodeEffect(ApiWorkflow.Nodes)(workflow)
+  const nodes = yield* Schema.decodeEffect(ApiWorkflow.ApiWorkflow)(workflow)
 
   const drawnWith = Effect.fnUntraced(function* (sets: ReadonlyArray<Param>) {
     const fed = Record.map(nodes, (node) => ({

@@ -4,6 +4,7 @@ import { Effect, FileSystem } from "effect"
 import { ComfySchema } from "effect-comfy"
 import { RpcCli } from "effect-comfy/cli"
 import { FakeComfy } from "effect-comfy/testing"
+import { Unusable } from "../src/internal/unusable.ts"
 import { comfy, folderOf, layerWith, parsed, refused } from "./comfy.ts"
 
 const refIn = parsed(ComfySchema.ImageRef)
@@ -51,9 +52,13 @@ layer(layerWith({}), { buildPerTest: true })("pictures", (it) => {
       assert.strictEqual(yield* fs.readFileString(at("kept.png")), "kept")
 
       const get = ["get-image", "photo.png", "--type", "input", "--out"]
-      yield* refused([...get, at("locked.png")])
+      const locked = yield* refused([...get, at("locked.png")])
+      assert.instanceOf(locked.error, Unusable)
+      assert.strictEqual(locked.error.message, `${at("locked.png")}: Permission denied`)
       assert.strictEqual(yield* fs.readFileString(at("locked.png")), "locked")
-      yield* refused([...get, at("folder")])
+      const folder = yield* refused([...get, at("folder")])
+      assert.instanceOf(folder.error, Unusable)
+      assert.strictEqual(folder.error.message, `${at("folder")}: This is not a file`)
       assert.deepStrictEqual(yield* fs.readDirectory(at("folder")), [])
     })
   )

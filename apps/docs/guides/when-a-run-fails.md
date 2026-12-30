@@ -1,7 +1,8 @@
 ---
 title: When a run fails
 summary: Know what went wrong from the error alone, and do something about it in your program.
-search: errors, exceptions, catch, crash, out of memory
+search: errors, exceptions, catch, crash, out of memory, OOM
+messages: CUDA out of memory, allocation on device, prompt outputs failed validation, value not in list, required input is missing, node not found, the custom node may not be installed, cannot execute because node does not exist, exception during processing, Traceback (most recent call last), ComfyUI Error Report, Error Details, Node ID, Node Type, Exception Type, Exception Message, Stack Trace, RuntimeError, ValueError, KeyError, TypeError, AttributeError, ModuleNotFoundError no module named, mat1 and mat2 shapes cannot be multiplied, expected all tensors to be on the same device, given groups=1 weight of size expected input to have channels but got channels instead, size mismatch, fetch failed, WebSocket connection failed, unable to connect, connection refused, ECONNREFUSED, ENOTFOUND, ETIMEDOUT, socket hang up
 section: Runs you can rely on
 next: stop-and-retry, test-without-a-gpu
 ---
@@ -63,7 +64,7 @@ ComfyUI answers only when it has loaded all of its nodes, which takes a while wi
 | Error                   | It means                                                                                                | What helps                          |
 | ----------------------- | ------------------------------------------------------------------------------------------------------- | ----------------------------------- |
 | `ComfyRequestError`     | No answer, or not a good one. `reason` says which: `ComfyUnreachable`, `ErrorStatus` or `InvalidAnswer` | Try again if `isTransient` says so  |
-| `PromptValidationError` | ComfyUI refused the workflow                                                                            | Change the workflow                 |
+| `PromptValidationError` | ComfyUI refused the workflow, or what you gave isn't one                                                | Change the workflow                 |
 | `RunFailed`             | A node broke                                                                                            | Read `message`, and `isOutOfMemory` |
 | `RunInterrupted`        | Someone stopped it while it ran                                                                         | Ask, or run it again                |
 | `PromptNotFound`        | It was taken out of the queue, or ComfyUI started again and forgot it                                   | Run it again. The same id will do   |

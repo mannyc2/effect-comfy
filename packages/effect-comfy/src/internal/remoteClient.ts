@@ -1,6 +1,6 @@
 /**
- * Shared transport and error-mapping helpers for flat RPC clients
- * (`ComfyClient.layerRemote` and `effect-comfy/host`'s `ClusterClient`).
+ * Shared transport and error-mapping helpers for the clients of a host
+ * (`ComfyClient.layerRemote`, `ComfyPool.layerRemote`, `ClusterControl.layerRemote`).
  */
 import {
   Duration,
@@ -12,42 +12,57 @@ import {
   Predicate,
   Record,
   Redacted,
+  Result,
+  Schema,
   Stream,
   String,
   SynchronizedRef
 } from "effect"
-import { FetchHttpClient, Headers, HttpClient, HttpClientError, HttpClientRequest } from "effect/http"
+import {
+  FetchHttpClient,
+  Headers,
+  HttpClient,
+  HttpClientError,
+  HttpClientRequest,
+  type HttpClientResponse,
+  Url
+} from "effect/http"
 import { type Rpc, RpcClient, RpcClientError, type RpcSchema, RpcSerialization } from "effect/rpc"
 import { Socket } from "effect/socket"
-import { ComfyRequestError, ErrorStatus } from "../ComfyError.ts"
-import type { RateLimited, Unauthorized } from "../RpcGuards.ts"
+import type { ComfyRequestError } from "../ComfyError.ts"
+import { RateLimited, Unauthorized } from "../RpcGuards.ts"
 import * as CallHeaders from "./callHeaders.ts"
+import { splitLogin } from "./comfyAddress.ts"
 import { now } from "./monotonic.ts"
 import { type CallError, erase, flatClient } from "./erasedRpc.ts"
-import { errorStatus, noAnswer } from "./http.ts"
+import { errorStatus, invalidAnswer, noAnswer, notJson } from "./http.ts"
 import { adminTokenRefused } from "./tokenAuth.ts"
 
-/** WebSocket transport options shared by remote RPC client layers. */
-export interface SocketProtocolOptions {
+/** Transport options of a host's clients, over a WebSocket and over HTTP. */
+export interface ProtocolOptions {
   readonly url: string
   readonly token?: Redacted.Redacted | undefined
   readonly headers?: Headers.Input | undefined
   readonly serialization?: Layer.Layer<RpcSerialization.RpcSerialization> | undefined
 }
 
-/** HTTP transport options shared by remote HTTP RPC client layers. */
-export interface HttpProtocolOptions {
-  readonly url: string
-  readonly token?: Redacted.Redacted | undefined
-  readonly headers?: Headers.Input | undefined
-  readonly serialization?: Layer.Layer<RpcSerialization.RpcSerialization> | undefined
-}
-
-const splitHeaders = ({ headers, token }: SocketProtocolOptions | HttpProtocolOptions): CallHeaders.Split => {
-  const given = Headers.fromInput(headers)
-  return CallHeaders.split(
-    token === undefined ? given : Headers.set(given, "authorization", `Bearer ${Redacted.value(token)}`)
+// Where the host is, and the headers for it: the caller's `own`, and with them
+// the login that its URL may hold (see `comfyAddress`), unless the token or a
+// header of the caller's is in its place.
+const readOptions = (options: ProtocolOptions) => {
+  // A page may give a path alone, which holds no login.
+  const { login, url } = Result.match(Url.fromString(options.url), {
+    onFailure: () => ({ login: Headers.empty, url: options.url }),
+    onSuccess: (parsed) => {
+      const split = splitLogin(parsed)
+      return { login: split.login, url: split.url.href }
+    }
+  })
+  const given = Headers.fromInput(options.headers)
+  const { calls, connection: own } = CallHeaders.split(
+    options.token === undefined ? given : Headers.set(given, "authorization", `Bearer ${Redacted.value(options.token)}`)
   )
+  return { url, own, headers: { calls, connection: Headers.merge(login, own) } }
 }
 
 // Gives each call its headers (see `CallHeaders.ofCall`).
@@ -269,19 +284,19 @@ const silenceLimit = Duration.seconds(30)
  * `silenceLimit` is taken for gone.
  */
 export const socketProtocolLayer = (
-  options: SocketProtocolOptions
+  options: ProtocolOptions
 ): Layer.Layer<RpcClient.Protocol, never, Socket.WebSocketConstructor> => {
-  const headers = splitHeaders(options)
-  const { connection } = headers
+  const { headers, own, url } = readOptions(options)
   const socket = Layer.effect(
     Socket.Socket,
     Effect.gen(function* () {
+      // A WebSocket sends the login that its URL holds itself, and a browser's fails when it is given a header.
       const opened = yield* Socket.makeWebSocket(
         options.url,
-        Record.isEmptyReadonlyRecord(connection) ? undefined : { headers: connection }
+        Record.isEmptyReadonlyRecord(own) ? undefined : { headers: own }
       )
       const http = yield* Effect.serviceOption(HttpClient.HttpClient)
-      return Option.isSome(http) ? yield* tellingRefusals(opened, http.value, options.url, connection) : opened
+      return Option.isSome(http) ? yield* tellingRefusals(opened, http.value, url, headers.connection) : opened
     })
   )
   const protocol = Effect.gen(function* () {
@@ -301,25 +316,38 @@ export const socketProtocolLayer = (
 
 /** Builds an `RpcClient.Protocol` layer over authenticated HTTP (NDJSON streaming by default). */
 export const httpProtocolLayer = (
-  options: HttpProtocolOptions
+  options: ProtocolOptions
 ): Layer.Layer<RpcClient.Protocol, never, HttpClient.HttpClient> => {
-  const headers = splitHeaders(options)
-  // A status the host answers without an RPC body is a failure the caller can
-  // read (see `mapRpcClientError`), not a body that fails to decode.
+  const { headers, url } = readOptions(options)
+  // An answer without an RPC body, a bare status or a page, is a failure the
+  // caller can read (see `fromClientError`), not a body that fails to decode.
   const client = Layer.effect(
     HttpClient.HttpClient,
-    Effect.map(HttpClient.HttpClient, (base) =>
-      HttpClient.filterStatusOk(
-        HttpClient.mapRequest(base, (request) => HttpClientRequest.setHeaders(request, headers.connection))
+    Effect.gen(function* () {
+      const { contentType } = yield* RpcSerialization.RpcSerialization
+      return (yield* HttpClient.HttpClient).pipe(
+        HttpClient.mapRequest((request) => HttpClientRequest.setHeaders(request, headers.connection)),
+        HttpClient.filterStatusOk,
+        HttpClient.filterOrFail(
+          (response) =>
+            Option.exists(Headers.get(response.headers, "content-type"), (type) =>
+              String.startsWith(type, contentType)
+            ),
+          (response) =>
+            new HttpClientError.HttpClientError({
+              reason: new HttpClientError.StatusCodeError({ request: response.request, response })
+            })
+        )
       )
-    )
+    })
   )
   return Layer.effect(
     RpcClient.Protocol,
     Effect.map(RpcClient.Protocol, (protocol) => withCallHeaders(protocol, headers))
   ).pipe(
-    Layer.provide(RpcClient.layerProtocolHttp({ url: options.url })),
-    Layer.provide([client, options.serialization ?? RpcSerialization.layerNdjson])
+    Layer.provide(RpcClient.layerProtocolHttp({ url })),
+    Layer.provide(client),
+    Layer.provide(options.serialization ?? RpcSerialization.layerNdjson)
   )
 }
 
@@ -336,12 +364,12 @@ const statusMessage = (status: number): string =>
         ? "The request is larger than the ComfyUI host accepts"
         : `The ComfyUI host answered ${status}`
 
-// The status of an HTTP call the host answered with a bare status, or of a
-// WebSocket it refused (`tellingRefusals`).
-const answeredStatus = (error: RpcClientError.RpcClientError): number | undefined =>
+// What an HTTP call got in place of an RPC answer, or a WebSocket that the host
+// refused (`tellingRefusals`).
+const answered = (error: RpcClientError.RpcClientError): HttpClientResponse.HttpClientResponse | undefined =>
   (Predicate.isTagged(error.reason, "HttpError") || Predicate.isTagged(error.reason, "SocketOpenError")) &&
   error.reason.cause instanceof HttpClientError.StatusCodeError
-    ? error.reason.cause.response.status
+    ? error.reason.cause.response
     : undefined
 
 // Why nothing answered a call, without the request that an HTTP client's error
@@ -353,40 +381,14 @@ const whyUnanswered = ({ reason }: RpcClientError.RpcClientError): unknown =>
       ? reason.cause.cause
       : undefined
 
-/**
- * What only a host fails with, as the `ComfyRequestError` every procedure
- * declares, with what the caller can do about it.
- */
-export const mapGuardError = (error: Unauthorized | RateLimited): ComfyRequestError =>
-  Match.valueTags(error, {
-    Unauthorized: ({ message }) =>
-      errorStatus(
-        401,
-        message === adminTokenRefused
-          ? "The ComfyUI host takes only its admin token for this call; comfy reads it from COMFY_HOST_ADMIN_TOKEN"
-          : statusMessage(401)
-      ),
-    RateLimited: ({ message, retryAfterMs }) =>
-      retryAfterMs === undefined
-        ? errorStatus(429, message)
-        : new ComfyRequestError({
-            reason: new ErrorStatus({
-              status: 429,
-              message: `${message}: try again in ${Duration.format(Duration.millis(retryAfterMs))}`,
-              retryAfterMs
-            })
-          })
-  })
-
-/**
- * Maps an `RpcClientError` to `ComfyUnreachable`, or to `ErrorStatus` when the
- * host answered an HTTP call with a bare status or refused the WebSocket,
- * dying on a protocol defect. A call whose own message was too large for the
- * host is no outage either: it is a 413 that names the limit, so the caller
- * sends less or raises it. The calls that message took down with it are
- * `ComfyUnreachable`: ComfyUI may have done what they asked.
- */
-export const mapRpcClientError = (error: RpcClientError.RpcClientError): Effect.Effect<never, ComfyRequestError> => {
+// `ComfyUnreachable`, `ErrorStatus` when the host answered an HTTP call with a
+// bare status or refused the WebSocket, or `InvalidAnswer` when a page came in
+// its place, such as a proxy's to sign in. A protocol defect, a bug on one side
+// or the other, stays one. A call whose own message was too large for the host is
+// no outage either: it is a 413 that names the limit, so the caller sends less or
+// raises it. The calls that message took down with it are `ComfyUnreachable`:
+// ComfyUI may have done what they asked.
+const fromClientError = (error: RpcClientError.RpcClientError): Effect.Effect<never, ComfyRequestError> => {
   if (Predicate.isTagged(error.reason, "RpcClientDefect")) {
     return Effect.die(error)
   }
@@ -398,11 +400,50 @@ export const mapRpcClientError = (error: RpcClientError.RpcClientError): Effect.
       )
     )
   }
-  const status = answeredStatus(error)
-  return status === undefined
-    ? noAnswer("The ComfyUI host", whyUnanswered(error))
-    : Effect.fail(errorStatus(status, statusMessage(status)))
+  const response = answered(error)
+  if (response === undefined) {
+    return noAnswer("The ComfyUI host", whyUnanswered(error))
+  }
+  const { status } = response
+  return Effect.fail(
+    status < 300
+      ? invalidAnswer(status, notJson(response), "The ComfyUI host")
+      : errorStatus(status, statusMessage(status))
+  )
 }
+
+const HostError = Schema.Union([Unauthorized, RateLimited, RpcClientError.RpcClientError])
+
+/** Whether only a host, or the way to it, fails with `error`. */
+export const isHostError = Schema.is(HostError)
+
+/**
+ * What only a host fails with, as the `ComfyRequestError` every procedure
+ * declares, with what the caller can do about it.
+ */
+export const fromHostError = (error: typeof HostError.Type): Effect.Effect<never, ComfyRequestError> =>
+  Match.valueTags(error, {
+    Unauthorized: ({ message }) =>
+      Effect.fail(
+        errorStatus(
+          401,
+          message === adminTokenRefused
+            ? "The ComfyUI host takes only its admin token for this call; comfy reads it from COMFY_HOST_ADMIN_TOKEN"
+            : statusMessage(401)
+        )
+      ),
+    RateLimited: ({ message, retryAfterMs }) =>
+      Effect.fail(
+        errorStatus(
+          429,
+          retryAfterMs === undefined
+            ? message
+            : `${message}: try again in ${Duration.format(Duration.millis(retryAfterMs))}`,
+          { retryAfterMs }
+        )
+      ),
+    RpcClientError: (failed) => fromClientError(failed)
+  })
 
 // Whether a call made with `Out`'s payload can be sent to `In` and `In`'s result
 // read as `Out`'s: both unary or both streams, the success fits, and `Out`

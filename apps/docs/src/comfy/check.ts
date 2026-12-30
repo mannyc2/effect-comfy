@@ -1,18 +1,17 @@
 /** Asks a ComfyUI, before a run, for what the run would need. */
 import { Array, Effect, Match, Option, Predicate, Record } from "effect"
 import { ComfyClient, type ComfyError, ComfyPreflight } from "effect-comfy"
-import { type ApiWorkflow, NodeSpec } from "effect-comfy/workflow"
+import { type ApiWorkflow, NodeSpec, type WorkflowProblem } from "effect-comfy/workflow"
 import type { Finding } from "../describe/findings.ts"
 import type { Lacking } from "./Lacking.ts"
 
 type Lacks = Omit<Lacking, "has">
 const nothing: Lacks = { files: [], inputs: [], classes: [], findings: [] }
 
-type Problem = ComfyPreflight.Problem
-type Choices = Extract<Problem, { readonly _tag: "MissingModel" }>["choices"]
+type Problem = WorkflowProblem.WorkflowProblem
 
 /** The nearest that it does have, to take in its place. */
-const instead = (choices: Choices, node: string, key: string): Pick<Finding, "fix"> =>
+const instead = (choices: WorkflowProblem.Choices, node: string, key: string): Pick<Finding, "fix"> =>
   Option.match(
     Option.filter(Predicate.isTagged(choices, "Closest") ? Array.head(choices.choices) : Option.none(), (each) =>
       Predicate.isString(each)
@@ -83,7 +82,7 @@ const lackOf = (problem: Problem): Option.Option<Lack> =>
  * input that takes any text has no list, and neither has a node that this
  * ComfyUI doesn't know, so a file there can be missing without a problem.
  */
-const listed = Effect.fnUntraced(function* (nodes: ApiWorkflow.Nodes) {
+const listed = Effect.fnUntraced(function* (nodes: ApiWorkflow.ApiWorkflow) {
   const comfy = yield* ComfyClient.ComfyClient
   const naming = Array.filter(Record.values(nodes), ({ inputs }) => !Record.isEmptyRecord(inputs))
   const answers = yield* Effect.forEach(
@@ -111,8 +110,8 @@ const listed = Effect.fnUntraced(function* (nodes: ApiWorkflow.Nodes) {
 })
 
 export const check = Effect.fnUntraced(function* (
-  nodes: ApiWorkflow.Nodes
-): Effect.fn.Return<Lacking, ComfyError.ComfyRequestError, ComfyClient.ComfyClient> {
+  nodes: ApiWorkflow.ApiWorkflow
+): Effect.fn.Return<Lacking, ComfyError.ComfyRequestError | ComfyError.PromptValidationError, ComfyClient.ComfyClient> {
   const [{ problems }, has] = yield* Effect.all([ComfyPreflight.check(nodes), listed(nodes)], { concurrency: 2 })
   const lacks = Array.reduce(
     Array.getSomes(Array.map(problems, (problem) => lackOf(problem))),

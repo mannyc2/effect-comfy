@@ -4,7 +4,7 @@
  */
 import { assert, describe, it } from "@effect/vitest"
 import { Array, Effect, Record } from "effect"
-import { EditorWorkflow } from "../../../src/workflow/index.ts"
+import { EditorWorkflow, WorkflowProblem } from "../../../src/workflow/index.ts"
 import { classOf } from "../../classes.ts"
 import {
   bypassed,
@@ -20,6 +20,8 @@ import {
   widget,
   workflowOf
 } from "./graphs.ts"
+
+const Problem = WorkflowProblem.WorkflowProblem
 
 const load: Node = { type: "LoadImage", outputs: ["IMAGE", "MASK"], values: ["cat.png", "image"] }
 const save = (from?: From): Node => ({
@@ -442,8 +444,9 @@ describe("A Reroute", () => {
       assert.deepStrictEqual(
         yield* problemsOf(workflowOf({ 2: reroute([3, 0]), 3: reroute([2, 0]), 9: save([3, 0]) })),
         [
-          EditorWorkflow.Problem.cases.Unresolved.make({
+          Problem.cases.Unresolved.make({
             nodeId: "9",
+            classType: "SaveImage",
             input: "images",
             reason: "its links form a loop"
           })
@@ -461,6 +464,13 @@ describe("A Reroute", () => {
   )
 })
 
+const setNode = (name: string, from: From): Node => ({
+  type: "SetNode",
+  inputs: { IMAGE: socket("IMAGE", from) },
+  values: [name]
+})
+const getNode = (name: string, mode = 0): Node => ({ type: "GetNode", mode, outputs: ["IMAGE"], values: [name] })
+
 describe("A GetNode", () => {
   it.effect.each<readonly [mode: string, value: number, reads: Readonly<Record<string, unknown>>]>([
     ["when active", 0, savedFrom("1", 0)],
@@ -472,12 +482,29 @@ describe("A GetNode", () => {
       const api = yield* sent(
         workflowOf({
           1: load,
-          2: { type: "SetNode", inputs: { IMAGE: socket("IMAGE", [1, 0]) }, values: ["photo"] },
-          3: { type: "GetNode", mode, outputs: ["IMAGE"], values: ["photo"] },
+          2: setNode("photo", [1, 0]),
+          3: getNode("photo", mode),
           9: save([3, 0])
         })
       )
       assert.deepStrictEqual(api, { "1": loaded, "9": reads })
+    })
+  )
+
+  it.effect("finds that SetNode in the graphs around its subgraph too, the nearest first", () =>
+    Effect.gen(function* () {
+      const api = yield* sent(
+        workflowOf({ 1: load, 2: setNode("photo", [1, 0]), 3: setNode("other", [1, 0]), 4: { type: "outer" } }, [
+          subgraph("outer", {}, {}, { 5: load, 6: setNode("other", [5, 0]), 7: { type: "inner" } }),
+          subgraph("inner", {}, {}, { 8: getNode("photo"), 9: save([8, 0]), 10: getNode("other"), 11: save([10, 0]) })
+        ])
+      )
+      assert.deepStrictEqual(api, {
+        "1": loaded,
+        "4:5": loaded,
+        "4:7:9": savedFrom("1", 0),
+        "4:7:11": savedFrom("4:5", 0)
+      })
     })
   )
 })
@@ -491,6 +518,34 @@ describe("A PrimitiveNode", () => {
     Effect.gen(function* () {
       const api = yield* sent(workflowOf({ 1: primitive(mode), 2: latent([1, 0], 512) }))
       assert.deepStrictEqual(api, { "2": { width: 768, height: 512, batch_size: 1 } })
+    })
+  )
+
+  // The editor fills in a date and another widget's value, and leaves ComfyUI the rest.
+  it.effect.each<readonly [text: string, fills: boolean, sends: string | null]>([
+    ["%date:yyyy-MM-dd%/cat", true, null],
+    ["%KSampler.seed%", true, null],
+    ["%year%/cat", true, "%year%/cat"],
+    ["%date:yyyy-MM-dd%/cat", false, "%date:yyyy-MM-dd%/cat"]
+  ])("sends %s, when it fills patterns in (%s), as %s", ([text, fills, sends]) =>
+    Effect.gen(function* () {
+      const workflow = workflowOf({
+        1: {
+          type: "PrimitiveNode",
+          outputs: ["STRING"],
+          values: [text],
+          properties: { "Run widget replace on values": fills }
+        },
+        2: { type: "Show", inputs: { text: widget("STRING", [1, 0]) }, values: ["a"] }
+      })
+      const specs = yield* passing
+      if (sends === null) {
+        const [problem, ...others] = yield* problemsOf(workflow, specs)
+        assert.isTrue(Problem.guards.Unresolved(problem))
+        assert.isEmpty(others)
+      } else {
+        assert.deepStrictEqual(yield* sent(workflow, specs), { "2": { text: sends } })
+      }
     })
   )
 
@@ -534,7 +589,7 @@ describe("A class that only the editor has", () => {
   it.effect("is unknown until VirtualNodes says what it does", () =>
     Effect.gen(function* () {
       assert.deepStrictEqual(yield* problemsOf(relay), [
-        EditorWorkflow.Problem.cases.UnknownNodeClass.make({ nodeId: "2", classType: "Relay" })
+        Problem.cases.UnknownNodeClass.make({ nodeId: "2", classType: "Relay" })
       ])
       const api = yield* Effect.provideService(sent(relay), EditorWorkflow.VirtualNodes, {
         ...EditorWorkflow.builtinVirtualNodes,

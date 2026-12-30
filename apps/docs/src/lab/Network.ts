@@ -175,7 +175,7 @@ const pulled = (host: string) => Traffic.cases.Pulled.make({ host })
 /** The way over the network, one way. It is long enough to be seen. */
 const usual = 45
 
-class Wires extends Context.Service<
+export class Wires extends Context.Service<
   Wires,
   { readonly to: (host: string) => Cable; readonly note: (traffic: Traffic) => void; readonly latency: number }
 >()("docs/Network/Wires") {}
@@ -227,7 +227,8 @@ const layerWires = (latency: number) =>
   )
 
 const pathOf = ({ pathname, search }: URL): string => `${pathname}${search}`
-const isText = ({ headers }: Request | Response): boolean =>
+type Message = Pick<Request | Response, "headers" | "text">
+const isText = ({ headers }: Message): boolean =>
   String.startsWith(headers.get("content-type") ?? "", "application/json")
 
 /** What a browser says when nothing answers, whatever the reason is. */
@@ -237,8 +238,23 @@ class Unreached extends Schema.TaggedError<Unreached, { readonly brand: unique s
   }
 }
 
-const textIn = (message: Request | Response): Effect.Effect<string> =>
-  isText(message) ? Effect.promise(() => message.clone().text()) : Effect.succeed("")
+/**
+ * What a message says, if it is a text, and the message to hand on, since a body
+ * is read once. That is the clone and not the message itself, which in Node 22.19
+ * (undici 6.21.2) loses its body as soon as a clone of it is garbage.
+ */
+const opened = <M extends Message & { readonly clone: () => M }>(
+  message: M
+): Effect.Effect<{ readonly handedOn: M; readonly said: { readonly text?: string } }> =>
+  isText(message)
+    ? Effect.suspend(() => {
+        const handedOn = message.clone()
+        return Effect.map(
+          Effect.promise(() => message.text()),
+          (text) => ({ handedOn, said: { text } })
+        )
+      })
+    : Effect.succeed({ handedOn: message, said: {} })
 
 /** `fetch`, over the network. `FetchHttpClient.layer` uses it. */
 export const layerFetch = Layer.effect(
@@ -253,22 +269,24 @@ export const layerFetch = Layer.effect(
       const keep = cable.during(() => Deferred.doneUnsafe(cut, Effect.fail(new Unreached())))
 
       const trip = Effect.gen(function* () {
-        const sent = isText(request) ? { text: yield* textIn(request) } : {}
-        note(Traffic.cases.Requested.make({ ...about, ...sent }))
+        const sent = yield* opened(request)
+        note(Traffic.cases.Requested.make({ ...about, ...sent.said }))
         yield* Effect.sleep(latency)
         const { isIn, server } = cable
         if (server === undefined || !isIn || (yield* Deferred.isDone(cut))) {
           return yield* new Unreached()
         }
-        const response = yield* Effect.promise(() => server.answer(request))
-        const text = yield* textIn(response)
+        // A clone's own signal no longer tells that the caller hung up once garbage has been collected.
+        const onward = new Request(sent.handedOn, { signal: request.signal })
+        const { handedOn, said } = yield* opened(yield* Effect.promise(() => server.answer(onward)))
+        const { text = "" } = said
         yield* Effect.sleep(latency)
         if (yield* Deferred.isDone(cut)) {
           note(Traffic.cases.Lost.make({ host: url.host, text }))
           return yield* new Unreached()
         }
-        note(Traffic.cases.Answered.make({ ...about, status: response.status, text }))
-        return response
+        note(Traffic.cases.Answered.make({ ...about, status: handedOn.status, text }))
+        return handedOn
       })
       // Nobody waits for it once the cable is out, but it goes on, and what the server says gets lost.
       const going = yield* Effect.forkDetach(trip)

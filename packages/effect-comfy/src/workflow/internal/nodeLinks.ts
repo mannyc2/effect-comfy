@@ -4,6 +4,8 @@
  * input of another: by the class that the link comes from, the number of its
  * output, the class that it goes to, and the name of its input.
  * Written by `bun run node-links:update`.
+ *
+ * Load it with `import()` only, so that a page has it when it asks for it.
  */
 import type { NodeLinks } from "./nodeRanking.ts"
 

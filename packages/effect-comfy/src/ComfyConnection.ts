@@ -93,7 +93,12 @@ export interface Options {
    * own. They are in no request's URL, so in no log or span.
    */
   readonly baseUrl: URL
-  /** The WebSocket client id. A random one is made when it is left out. */
+  /**
+   * The WebSocket client id. A random one is made when it is left out.
+   * ComfyUI sends a prompt's events only to the id that queued it, so a
+   * program that keeps its id when it starts again gets the progress of its
+   * earlier prompts too. Two connections at once need two ids.
+   */
   readonly clientId?: string | undefined
   /**
    * How long `events` waits for the WebSocket to connect, and how long one
@@ -117,8 +122,10 @@ export interface Options {
    * for the prompt, or a check) before it checks on it in the history and
    * the queue, so a prompt still ends when its events are lost, as when the
    * WebSocket is down. `QueueStatus` reads the queue at least as often,
-   * whatever events come. Defaults to 5 seconds; it must be a finite duration
-   * longer than zero and shorter than `unreachableAfter`.
+   * whatever events come. The streams of a client share one read of the
+   * queue, which comes with every workflow that waits in it. Defaults to 5
+   * seconds; it must be a finite duration longer than zero and shorter than
+   * `unreachableAfter`.
    */
   readonly checkAfter?: Duration.Input | undefined
   /**
@@ -135,7 +142,8 @@ export interface Options {
    * `InvalidAnswer`, fails the stream at once.
    *
    * In a pool, it is also how long a call that asks several ComfyUIs, such as
-   * `GetQueue`, waits for the answer of this one before it goes by the others.
+   * `GetQueue`, waits for the answer of this one before it goes by the others,
+   * and how long this one may send nothing of an upload that the pool reads.
    *
    * Defaults to 30 seconds; it must be a finite duration longer than zero.
    */
@@ -291,6 +299,15 @@ export class ComfyConnection extends Context.Service<
     readonly checkAfter: Duration.Duration
     /** How long a stream following a prompt goes without answers from ComfyUI before it fails. */
     readonly unreachableAfter: Duration.Duration
+    /**
+     * What this library's own clients, hosts and pools over the connection share
+     * (`internal/oncePerConnection.ts`). A copy with some members changed
+     * (`{ ...connection, http }`) keeps it. Over a connection made by hand
+     * without it, each has its own.
+     *
+     * @internal
+     */
+    readonly "~effect-comfy/ComfyConnection"?: Layer.MemoMap
   }
 >()("effect-comfy/ComfyConnection") {}
 
@@ -343,8 +360,8 @@ const healthyUptime = Duration.seconds(1)
 
 const unreachable = () => Effect.fail(new ComfyRequestError({ reason: new ComfyUnreachable({}) }))
 
-// The defaults of `checkAfter` and `unreachableAfter`. A check is one small
-// GET; half a minute rides out a proxy or tunnel reconnecting.
+// The defaults of `checkAfter` and `unreachableAfter`. A check is one GET for
+// all streams of a client; half a minute rides out a proxy or tunnel reconnecting.
 const defaultCheckAfter = Duration.seconds(5)
 const defaultUnreachableAfter = Duration.seconds(30)
 
@@ -623,7 +640,8 @@ export const layerWithoutReactivity = (
         state: SubscriptionRef.changes(state),
         reactivity,
         checkAfter,
-        unreachableAfter
+        unreachableAfter,
+        "~effect-comfy/ComfyConnection": yield* Layer.makeMemoMap
       })
     })
   )

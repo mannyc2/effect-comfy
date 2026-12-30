@@ -86,6 +86,19 @@ export class DrawFailed extends Schema.TaggedError<DrawFailed, { readonly brand:
 
 const failed = ({ reason }: Stage.Failure): DrawFailed => new DrawFailed({ reason })
 
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))
+
+// The JSON of the workflow that a picture keeps. A file can hold more lists one in
+// the other than can be written again.
+const kept = ({ workflow }: WorkflowView) =>
+  Effect.mapError(
+    encodeJson({ workflow }),
+    () =>
+      new DrawFailed({
+        reason: "it has lists or objects too deep in each other to be kept in the image. Leave the workflow out of it"
+      })
+  )
+
 // The most pixels a PNG has, on its longer side and in all, so that it can
 // still be posted and opened.
 const LONGEST = 8000
@@ -156,10 +169,9 @@ export const fitsPng = ({ mime }: Picture): boolean =>
  * import { Effect } from "effect"
  * import { Fonts, Layout, Theme, WorkflowImage, WorkflowView } from "effect-comfy/draw"
  * import { Samples } from "effect-comfy/testing"
- * import { EditorWorkflow } from "effect-comfy/workflow"
  *
  * const drawn = Effect.gen(function* () {
- *   const view = yield* WorkflowView.make(yield* EditorWorkflow.decode(Samples.txt2imgEditor), {})
+ *   const view = yield* WorkflowView.make(Samples.txt2imgEditor, {})
  *   const placed = yield* WorkflowImage.place(view, { layout: Layout.tidy })
  *   return yield* Effect.forEach([Theme.dark, Theme.light], (theme) => WorkflowImage.scene(placed, { theme }))
  * })
@@ -184,10 +196,9 @@ export const place = (view: WorkflowView, options: Options): Effect.Effect<Workf
  * import { Array, Effect } from "effect"
  * import { Fonts, Frame, WorkflowImage, WorkflowView } from "effect-comfy/draw"
  * import { Samples } from "effect-comfy/testing"
- * import { EditorWorkflow } from "effect-comfy/workflow"
  *
  * const drawn = Effect.gen(function* () {
- *   const view = yield* WorkflowView.make(yield* EditorWorkflow.decode(Samples.txt2imgEditor), {})
+ *   const view = yield* WorkflowView.make(Samples.txt2imgEditor, {})
  *   return yield* WorkflowImage.scene(view, { size: Frame.sizes.og, frame: Frame.window({ title: "Fox" }) })
  * })
  * const scene = await Effect.runPromise(drawn.pipe(Effect.provide(Fonts.layer), Effect.provide(NodeServices.layer)))
@@ -246,10 +257,10 @@ export const scene = Effect.fnUntraced(function* (
  * import { Effect, Option } from "effect"
  * import { Frame, Look, WorkflowImage, WorkflowView } from "effect-comfy/draw"
  * import { Samples } from "effect-comfy/testing"
- * import { EditorWorkflow, PngMetadata } from "effect-comfy/workflow"
+ * import { PngMetadata } from "effect-comfy/workflow"
  *
  * const drawn = Effect.gen(function* () {
- *   const view = yield* WorkflowView.make(yield* EditorWorkflow.decode(Samples.txt2imgEditor), {})
+ *   const view = yield* WorkflowView.make(Samples.txt2imgEditor, {})
  *   return yield* WorkflowImage.png(view, { look: Look.classic, size: Frame.sizes.og, scale: 1 })
  * })
  * const bytes = await Effect.runPromise(
@@ -296,18 +307,21 @@ export const png = Effect.fnUntraced(function* (
     Effect.flatMap((ready) => Png.write(ready, { scale, background: "transparent" })),
     Effect.mapError((error) => failed(error))
   )
+  if (options.embed === false) {
+    return bytes
+  }
+  yield* kept(view)
   // What the rasterizer gives is a PNG.
-  return options.embed === false ? bytes : yield* Effect.orDie(PngMetadata.embed(bytes, { workflow: view.workflow }))
+  return yield* Effect.orDie(PngMetadata.embed(bytes, { workflow: view.workflow }))
 })
 
-const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))
-
 // A face for Chinese, Japanese or Korean is 20 MB and more, too large to put in
-// every SVG, so whoever looks at one sees such text in a face of their own.
+// every SVG, so whoever looks at one sees such text in a face of their own, as
+// they do any other text that this package has no typeface for.
+const ofViewer: ReadonlyArray<string> = [Fonts.wide, Fonts.korean, Fonts.other]
 const withoutLarge = (fonts: Text.Fonts["Service"]): Text.Fonts["Service"] => ({
   ...fonts,
-  inline: (font) =>
-    font.family === Fonts.wide || font.family === Fonts.korean ? Effect.succeed(font) : fonts.inline(font)
+  inline: (font) => (Array.contains(ofViewer, font.family) ? Effect.succeed(font) : fonts.inline(font))
 })
 
 // Every typeface by its name alone.
@@ -327,10 +341,9 @@ const withoutFiles = (fonts: Text.Fonts["Service"]): Text.Fonts["Service"] => ({
  * import { Effect, String } from "effect"
  * import { Fonts, WorkflowImage, WorkflowView } from "effect-comfy/draw"
  * import { Samples } from "effect-comfy/testing"
- * import { EditorWorkflow } from "effect-comfy/workflow"
  *
  * const drawn = Effect.gen(function* () {
- *   const view = yield* WorkflowView.make(yield* EditorWorkflow.decode(Samples.txt2imgEditor), {})
+ *   const view = yield* WorkflowView.make(Samples.txt2imgEditor, {})
  *   return yield* WorkflowImage.svg(view, { embed: false })
  * })
  * const text = await Effect.runPromise(drawn.pipe(Effect.provide(Fonts.layer), Effect.provide(NodeServices.layer)))
@@ -362,7 +375,7 @@ export const svg = Effect.fnUntraced(function* (
   }
   // Where ComfyUI's SaveSVG puts it. Nothing in it may end the CDATA early, and
   // XML has no place at all for two characters that JSON has.
-  const json = yield* Effect.orDie(encodeJson({ workflow: view.workflow }))
+  const json = yield* kept(view)
   const held = `<metadata><![CDATA[${escapeMatches(json, /((?<=\]\])>|[\u{fffe}\u{ffff}])/u)}]]></metadata>`
   const end = Option.getOrElse(String.lastIndexOf(text, "</svg>"), () => text.length)
   return `${String.slice(text, 0, end)}${held}</svg>`

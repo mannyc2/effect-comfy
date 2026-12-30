@@ -11,7 +11,7 @@ import { KeyValueStore } from "effect/persistence"
 import { AtomRegistry } from "effect/reactivity"
 import { RpcTest } from "effect/rpc"
 import { TestClock } from "effect/testing"
-import { Command, Component, Mount } from "effect/ui"
+import { Command, Component, Mount, Router, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { HtmlLocator, HtmlPlay, TestAnimationFrames, TestFiles } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
@@ -27,6 +27,7 @@ import { type Changes, none } from "../../src/engine/changes.ts"
 import { CannotOpen, Reopen, WarmUp, WriteFile } from "../../src/engine/Engine.ts"
 import { Opening } from "../../src/open/Opening.ts"
 import { layer as openingLayer } from "../../src/open/opens.ts"
+import { DocsRoute } from "../../src/routes.ts"
 import type { Heard, Plan, RunBroke } from "../../src/run/Heard.ts"
 import { RunWorkflow } from "../../src/run/Runner.ts"
 import { jsonOf } from "../../src/value/json.ts"
@@ -121,6 +122,7 @@ export class Site extends Context.Service<
 /** Everything that a page needs of a browser. Each test has one of its own. */
 export const Browser = Layer.mergeAll(
   TestHost.layer(),
+  Router.memory({ routes: DocsRoute, url: "/guides" }),
   TestAnimationFrames.layer,
   TestFiles.layer,
   Layer.effectDiscard(Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals())))
@@ -148,16 +150,21 @@ interface Options {
   readonly isYours?: boolean
   /** No layout can be found for it. */
   readonly refuses?: (arrangement: Arrangement) => boolean
+  /** It takes longer to draw it than anyone waits. */
+  readonly isSlow?: () => boolean
 }
 
 const address = "http://127.0.0.1:8188"
+
+const Message = UiSchema.TaggedEnum({ Changed: { route: DocsRoute } })
 
 /** Someone opens the page. */
 export const opened = Effect.fnUntraced(function* ({
   isSaved = false,
   isYours = false,
   plays = false,
-  refuses = () => false
+  refuses = () => false,
+  isSlow = () => false
 }: Options = {}) {
   const { draw, page, saved, write } = yield* Site
   const own = isSaved ? saved : page
@@ -217,6 +224,9 @@ export const opened = Effect.fnUntraced(function* ({
     Reopen.toLayer(({ arrangement, changes }) =>
       Effect.suspend(() => {
         drawn.push(arrangement)
+        if (isSlow()) {
+          return Effect.never
+        }
         return refuses(arrangement)
           ? Effect.fail(new CannotOpen({ cause: "It is too large." }))
           : draw(changes, arrangement)
@@ -226,19 +236,27 @@ export const opened = Effect.fnUntraced(function* ({
     WarmUp.toLayer(() => Effect.void),
     GetLacking.toLayer(() => Effect.succeed({ classes: [], files: [], inputs: [], has: [], findings: [] }))
   )
-  const Page = Html.component({ name: "Page", model: Schema.Null, message: Schema.Never }).make({
-    init: ($) =>
-      isYours
-        ? $.set(null).run(
+  // One page of two. On the other one there is nothing.
+  const Page = Html.component({ name: "Page", model: Schema.Struct({ route: DocsRoute }), message: Message }).make({
+    init: ($) => {
+      const step = $.set({ route: DocsRoute.cases.Guides.make({}) })
+      return isYours
+        ? step.run(
             Connect.make({ address }).pipe(
               Command.match({ onSuccess: () => Component.noop, onFailure: () => Component.noop })
             )
           )
-        : null,
-    update: ($) => $.model,
-    view: (h) => h.main.children(Bench(h, { key: "bench", props: own }))
+        : step
+    },
+    update: { Changed: (_, { route }) => ({ route }) },
+    subscriptions: ({ model }) => [Router.subscription(DocsRoute, model.route, (route) => Message.Changed({ route }))],
+    view: (h, { route }) =>
+      h.main.children(
+        DocsRoute.guards.Guides(route) ? Bench(h, { key: "bench", props: own }) : h.p.key("other").children("Elsewhere")
+      )
   })
 
+  const router = yield* Router.Router
   const play = yield* HtmlPlay.make(Page.pipe(Component.provide(Layer.mergeAll(commands, machine))), {})
   yield* TestHost.settle
   const { root } = play
@@ -255,6 +273,9 @@ export const opened = Effect.fnUntraced(function* ({
     )
   return {
     play,
+    /** Someone goes to another page, and comes back with the browser's button. */
+    leaves: Effect.andThen(router.navigate("/reference"), TestHost.settle),
+    returns: Effect.andThen(router.back, TestHost.settle),
     /** What was asked to run so far. */
     plans,
     /** How many of those were ended by someone. */

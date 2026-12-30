@@ -21,6 +21,7 @@ import { TestClock } from "effect/testing"
 import { ComfyClient, ComfyConnection, ComfyError, ComfySchema, ComfyUploads } from "../src/index.ts"
 import { ComfyBackends, ComfyPool, ComfyRouter, PoolSchema } from "../src/pool/index.ts"
 import { FakeComfy, Samples } from "../src/testing/index.ts"
+import type { ApiWorkflow } from "../src/workflow/index.ts"
 import { nodeHttpServer } from "./FakeComfyNode.ts"
 
 // The requests to `/upload/image` on their way to the fake, and a gate they
@@ -67,8 +68,7 @@ const Counted = Layer.unwrap(
       )
     })
     return ComfyUploads.layer.pipe(
-      // Fresh: the fake's client is built from the same layer, over its own connection.
-      Layer.provideMerge(Layer.fresh(ComfyClient.layerFromConnection)),
+      Layer.provideMerge(ComfyClient.layerFromConnection),
       Layer.provideMerge(Layer.succeed(ComfyConnection.ComfyConnection, counted)),
       Layer.merge(Layer.succeed(Requests, requests))
     )
@@ -291,7 +291,7 @@ layer(Env, { buildPerTest: true })("ComfyUploads", (it) => {
             effect
           )
         )
-      const queue = (workflow: Record<string, unknown>) => comfy("QueuePrompt", { workflow })
+      const queue = (workflow: ApiWorkflow.ApiWorkflow) => comfy("QueuePrompt", { workflow })
 
       // Uploaded before the effect, so the second run names the lost file too.
       const ref = yield* uploads.upload(FakeComfy.imageBytes)
@@ -353,26 +353,20 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyUploads over a pool", (it) =>
         )
       )
       // Uploads go to gpu-0, runs to gpu-1, so every run needs a copy.
-      const router = Layer.succeed(
-        ComfyRouter.ComfyRouter,
-        ComfyRouter.ComfyRouter.of({
-          route: (request, candidates) =>
-            Effect.map(ComfyRouter.filterEligible(request, candidates), (eligible) => {
-              const wanted = request.procedure === "UploadImage" ? gpu0 : gpu1
-              const offered = Array.map(eligible, (snapshot) => snapshot.id)
-              return Array.contains(offered, wanted) ? Array.of(wanted) : offered
-            })
-        })
-      )
+      const router: Effect.Effect<ComfyRouter.ComfyRouter> = Effect.succeed({
+        route: (request, candidates) =>
+          Effect.map(ComfyRouter.filterEligible(request, candidates), (eligible) => {
+            const wanted = request.procedure === "UploadImage" ? gpu0 : gpu1
+            const offered = Array.map(eligible, (snapshot) => snapshot.id)
+            return Array.contains(offered, wanted) ? Array.of(wanted) : offered
+          })
+      })
       const pool = ComfyBackends.layer(
         { [gpu0]: { connection: { baseUrl: backends[0].url } }, [gpu1]: { connection: { baseUrl: backends[1].url } } },
         { healthCheckInterval: false }
       ).pipe(Layer.provide(counting))
       const context = yield* Layer.build(
-        ComfyUploads.layer.pipe(
-          Layer.provideMerge(ComfyPool.layerComfyClient()),
-          Layer.provide(Layer.mergeAll(pool, router))
-        )
+        ComfyUploads.layer.pipe(Layer.provideMerge(ComfyPool.layerComfyClient({ router })), Layer.provide(pool))
       )
       const uploads = Context.get(context, ComfyUploads.ComfyUploads)
       const runs = yield* Ref.make(0)

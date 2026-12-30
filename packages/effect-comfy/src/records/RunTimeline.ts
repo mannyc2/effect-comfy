@@ -7,9 +7,14 @@
  * same time are on tracks of their own. A slice that a run had not finished
  * when its record ended says so in its name.
  *
+ * With what the add-on noted inside ComfyUI (`RunInside`), more tracks show what its
+ * worker was busy with, each step, and which models were in place, from when to when. A run that
+ * was looked at closely (`RunProfile`) has a track with each operation of the GPU in those steps.
+ *
  * @since 0.0.7
  */
 import { Array, DateTime, Option, Order, Predicate, Record, Schema } from "effect"
+import * as InsideTracks from "./internal/insideTracks.ts"
 import { lastedMs, type RunRecord, statusOf, stepsPerSecond, type Turn } from "./RunRecord.ts"
 
 /**
@@ -63,7 +68,9 @@ interface Slice extends Turn {
 
 // Puts each slice on the first track that is free when it starts: two slices
 // of one track may not overlap.
-const onTracks = (slices: ReadonlyArray<Slice>): ReadonlyArray<readonly [track: number, slice: Slice]> => {
+const onTracks = <S extends { readonly start: number; readonly end: number }>(
+  slices: ReadonlyArray<S>
+): ReadonlyArray<readonly [track: number, slice: S]> => {
   const freeFrom: Array<number> = []
   return Array.map(
     Array.sortWith(slices, ({ start }) => start, Order.Number),
@@ -85,6 +92,17 @@ const slice = (
   args?: Record.ReadonlyRecord<string, Schema.Json>
 ): TraceEvent => ({ name, ph: "X", pid, tid, ts: start * 1000, dur: (end - start) * 1000, args })
 
+// Something at one moment.
+const moment = (name: string, at: number, args?: Record.ReadonlyRecord<string, Schema.Json>): TraceEvent => ({
+  name,
+  ph: "i",
+  pid,
+  tid: runTrack,
+  ts: at * 1000,
+  s: "p",
+  args
+})
+
 const named = (name: "process_name" | "thread_name", tid: number, value: string): TraceEvent => ({
   name,
   ph: "M",
@@ -103,6 +121,34 @@ const stepsOf = (nodes: RunRecord["nodes"], id: string) =>
         Predicate.isNotUndefined(value)
       )
   })
+
+// The tracks of what went on inside ComfyUI, from `firstTrack` on.
+const insideEvents = (record: RunRecord, firstTrack: number): ReadonlyArray<TraceEvent> => {
+  if (record.inside === undefined) {
+    return []
+  }
+  const { busy, gpu, models, out, steps } = InsideTracks.tracksOf(record, record.inside)
+  const lanes = Array.flatMap(
+    [
+      ["inside ComfyUI", busy],
+      ["steps", steps],
+      ["GPU, looked at closely", gpu],
+      ["models in place", models]
+    ] as const,
+    ([name, slices]) =>
+      Array.map(Record.values(Array.groupBy(onTracks(slices), ([track]) => `${track}`)), (on, index) => ({
+        name: index === 0 ? name : `${name} ${index + 1}`,
+        on
+      }))
+  )
+  return [
+    ...Array.flatMap(lanes, ({ name, on }, index) => [
+      named("thread_name", firstTrack + index, name),
+      ...Array.map(on, ([, { args, end, name: what, start }]) => slice(what, firstTrack + index, [start, end], args))
+    ]),
+    ...Array.map(out, ({ args, name, start }) => moment(name, start, args))
+  ]
+}
 
 const inputsOf = (workflow: NonNullable<RunRecord["workflow"]>, id: string) =>
   Option.match(Record.get(workflow, id), { onNone: () => ({}), onSome: ({ inputs }) => ({ inputs }) })
@@ -182,19 +228,10 @@ export const trace = (record: RunRecord, now: DateTime.DateTime): Trace => {
         return slice(`${classOf(node)}${isFinished ? "" : ", not finished"}`, runTrack + 1 + track, [start, end], args)
       }),
       ...(Array.isReadonlyArrayNonEmpty(cached) && running !== undefined
-        ? [
-            {
-              name: `${cached.length} from the cache`,
-              ph: "i",
-              pid,
-              tid: runTrack,
-              ts: running * 1000,
-              s: "p",
-              args: { nodes: Array.map(cached, (id) => classOf(id)) }
-            } as const
-          ]
+        ? [moment(`${cached.length} from the cache`, running, { nodes: Array.map(cached, (id) => classOf(id)) })]
         : []),
-      { name: status, ph: "i", pid, tid: runTrack, ts: until * 1000, s: "p" }
+      ...insideEvents(record, runTrack + 1 + tracks.length),
+      moment(status, until)
     ]
   }
 }

@@ -3,12 +3,14 @@
  * and nothing is ever answered. What the others say does not wait for it.
  */
 import { assert, layer } from "@effect/vitest"
-import { Effect, Fiber, Predicate, Queue, Record, String } from "effect"
+import { Array, Effect, Fiber, Option, Predicate, Queue, Record, Stream, String } from "effect"
 import { TestClock } from "effect/testing"
 import { ComfySchema } from "../../src/index.ts"
 import { HostSchema } from "../../src/host/index.ts"
+import { PoolSchema } from "../../src/pool/index.ts"
 import { passesAfter, up } from "../network.ts"
-import { gpu0, gpu1, openPool, Platform } from "../pools.ts"
+import { gpu0, gpu1, gpu2, openPool, Platform } from "../pools.ts"
+import { loading, uploadTo } from "../uploads.ts"
 
 type Pool = Effect.Success<ReturnType<typeof openPool>>
 
@@ -16,6 +18,7 @@ const promptId = ComfySchema.PromptId.make("00000000-0000-4000-8000-000000000001
 const id = ComfySchema.AssetId.make("00000000-0000-4000-8000-000000000002")
 const hash = ComfySchema.AssetHash.make(`blake3:${String.repeat("0", 64)}`)
 const nobodys: ComfySchema.ImageRef = { filename: "nobodys.png", subfolder: "", type: "output" }
+const photo: ComfySchema.ImageRef = { filename: "photo.png", subfolder: "", type: "input" }
 
 const unreachable = "unreachable"
 
@@ -54,13 +57,17 @@ const lookups = {
   "GetImage of an output": ({ pool }: Pool) => endOf(pool("GetImage", nobodys))
 }
 
-/** Has `ask` wait for a frozen `gpu-0`, up to a moment before that counts as unreachable, and then past it. */
-const waited = Effect.fnUntraced(function* <A, E>(ask: (pool: Pool) => Effect.Effect<A, E>) {
-  const assets = { assets: true, assetHashing: true }
-  const opened = yield* openPool(
-    [{ fake: assets, connection: { checkAfter: "1 second", unreachableAfter: "2 seconds" } }, { fake: assets }],
-    { storage: "local", order: [gpu1, gpu0] }
-  )
+/** What loads an upload that the frozen one has, and another too. */
+const loads = {
+  GetImage: ({ pool }: Pool) => endOf(pool("GetImage", photo)),
+  GetImageStream: ({ pool }: Pool) => endOf(Stream.runDrain(pool("GetImageStream", photo))),
+  "a run on a third": ({ pool }: Pool) => endOf(pool("QueuePrompt", { workflow: loading(photo.filename) }))
+}
+
+const impatient = { checkAfter: "1 second", unreachableAfter: "2 seconds" } as const
+
+/** Freezes `gpu-0`, and has `ask` wait for it up to a moment before it counts as unreachable, and then past that. */
+const waitedIn = Effect.fnUntraced(function* <A, E>(opened: Pool, ask: (pool: Pool) => Effect.Effect<A, E>) {
   const asked = yield* Queue.unbounded<void>()
   yield* opened.reach(gpu0, { ...up, http: passesAfter(Effect.andThen(Queue.offer(asked, undefined), Effect.never)) })
   const call = yield* Effect.forkChild(ask(opened))
@@ -70,6 +77,13 @@ const waited = Effect.fnUntraced(function* <A, E>(ask: (pool: Pool) => Effect.Ef
   yield* TestClock.adjust("1 millis")
   return yield* Fiber.join(call)
 })
+
+const waited = <A, E>(ask: (pool: Pool) => Effect.Effect<A, E>) => {
+  const fake = { assets: true, assetHashing: true }
+  return Effect.flatMap(openPool([{ fake, connection: impatient }, { fake }], { order: [gpu1, gpu0] }), (opened) =>
+    waitedIn(opened, ask)
+  )
+}
 
 layer(Platform)("A pool of which one ComfyUI is frozen", (test) => {
   test.effect.each(Record.keys(merged))("answers %s with what the others say", (call) =>
@@ -81,6 +95,40 @@ layer(Platform)("A pool of which one ComfyUI is frozen", (test) => {
   test.effect.each(Record.keys(lookups))("cannot say for sure on %s when no other has it", (call) =>
     Effect.gen(function* () {
       assert.strictEqual(yield* waited(lookups[call]), unreachable)
+    })
+  )
+
+  test.effect.each(Record.keys(loads))("has an upload for %s from another that has it", (call) =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([{ connection: impatient }, {}, {}], { order: [gpu2, gpu1, gpu0] })
+      yield* uploadTo(opened, gpu0, photo.filename, "a photo")
+      yield* uploadTo(opened, gpu1, photo.filename, "a photo")
+      assert.strictEqual(yield* waitedIn(opened, loads[call]), "answered")
+    })
+  )
+
+  test.effect.each(["GetQueue", "CancelQueued"] as const)("asks every other for %s at once, however many", (call) =>
+    Effect.gen(function* () {
+      const ids = Array.makeBy(10, (n) => PoolSchema.BackendId.make(`gpu-${n}`))
+      const opened = yield* openPool(Array.map(ids, () => ({})))
+      const asked = yield* Queue.unbounded<PoolSchema.BackendId>()
+      yield* Effect.forEach(ids, (each) =>
+        opened.reach(each, {
+          ...up,
+          http: passesAfter(Effect.andThen(Queue.offer(asked, each), each === gpu0 ? Effect.never : Effect.void))
+        })
+      )
+      yield* Effect.forkChild({ ...merged, ...lookups }[call](opened))
+      // The clock stands still, so `gpu-0` never counts as unreachable.
+      const all = yield* Stream.fromQueue(asked).pipe(
+        Stream.scan(
+          () => Array.empty<PoolSchema.BackendId>(),
+          (before, each) => Array.union(before, [each])
+        ),
+        Stream.filter((before) => before.length === ids.length),
+        Stream.runHead
+      )
+      assert.isTrue(Option.isSome(all))
     })
   )
 

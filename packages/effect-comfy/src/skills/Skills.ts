@@ -3,7 +3,7 @@
  * `flux3Klein`, `qwenImage21`), parsed as Effect `Skill` values from the
  * repository's `skills/<name>/SKILL.md` files.
  *
- * @since 0.0.13
+ * @since 0.0.17
  */
 import { Array, Effect, type Option } from "effect"
 import { Skill } from "effect/ai"
@@ -48,7 +48,7 @@ const read = (markdown: string): Skill.Skill => Effect.runSync(Skill.fromFiles({
  * written // => "Two shopkeepers shaking hands on a sunlit cobblestone street."
  * ```
  *
- * @since 0.0.13
+ * @since 0.0.17
  * @category skills
  */
 export const krea2: Skill.Skill = /*#__PURE__*/ read(Files.krea2)
@@ -57,7 +57,7 @@ export const krea2: Skill.Skill = /*#__PURE__*/ read(Files.krea2)
  * Prompt-writing skill for MOSS-Image (Apache-2.0, adapted from OpenMOSS's
  * `moss-image-prompt-enhancer` skill).
  *
- * @since 0.0.13
+ * @since 0.0.17
  * @category skills
  */
 export const mossImage: Skill.Skill = /*#__PURE__*/ read(Files.mossImage)
@@ -65,7 +65,7 @@ export const mossImage: Skill.Skill = /*#__PURE__*/ read(Files.mossImage)
 /**
  * Prompt-writing skill for FLUX 3 Klein (MIT).
  *
- * @since 0.0.13
+ * @since 0.0.17
  * @category skills
  */
 export const flux3Klein: Skill.Skill = /*#__PURE__*/ read(Files.flux3Klein)
@@ -73,7 +73,7 @@ export const flux3Klein: Skill.Skill = /*#__PURE__*/ read(Files.flux3Klein)
 /**
  * Prompt-writing skill for Qwen-Image 2.1 (MIT).
  *
- * @since 0.0.13
+ * @since 0.0.17
  * @category skills
  */
 export const qwenImage21: Skill.Skill = /*#__PURE__*/ read(Files.qwenImage21)
@@ -81,7 +81,7 @@ export const qwenImage21: Skill.Skill = /*#__PURE__*/ read(Files.qwenImage21)
 /**
  * All bundled model prompt-writing skills, in order.
  *
- * @since 0.0.13
+ * @since 0.0.17
  * @category skills
  */
 export const all: ReadonlyArray<Skill.Skill> = [krea2, mossImage, flux3Klein, qwenImage21]
@@ -100,7 +100,7 @@ export const all: ReadonlyArray<Skill.Skill> = [krea2, mossImage, flux3Klein, qw
  * byName("unknown-model") // => Option.none()
  * ```
  *
- * @since 0.0.13
+ * @since 0.0.17
  * @category lookup
  */
 export const byName = (name: string): Option.Option<Skill.Skill> =>

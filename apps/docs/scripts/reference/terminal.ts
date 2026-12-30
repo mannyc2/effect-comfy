@@ -22,7 +22,7 @@ import {
 } from "effect"
 import { Tool } from "effect/ai"
 import { ComfyClient, ComfyConnection, ComfyRpcs } from "effect-comfy"
-import { ClusterClient, ClusterRpcs } from "effect-comfy/host"
+import { ClusterControl, ClusterRpcs } from "effect-comfy/host"
 import { RunRecords } from "effect-comfy/records"
 import * as Cli from "../../../cli/src/Cli.ts"
 import * as Client from "../../../cli/src/internal/client.ts"
@@ -266,11 +266,11 @@ const pool = Effect.gen(function* () {
   const url = yield* Effect.timeout(Deferred.await(address), "20 seconds")
   const context = yield* Layer.build(
     Layer.mergeAll(
-      ClusterClient.layerComfyClient({ url, token: Redacted.make(token) }),
-      ClusterClient.layerControlRemote({ url, token: Redacted.make(token) })
+      ComfyClient.layerRemote({ url, token: Redacted.make(token) }),
+      ClusterControl.layerRemote({ url, token: Redacted.make(token) })
     )
   )
-  yield* untilHealthy(Context.get(context, ClusterClient.ClusterControl))
+  yield* untilHealthy(Context.get(context, ClusterControl.ClusterControl))
   const client = Context.get(context, ComfyClient.ComfyClient)
   yield* occupyPool(client)
 

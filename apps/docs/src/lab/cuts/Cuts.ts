@@ -88,7 +88,9 @@ export const CutsNoDeps = Html.component({
     /** Changes with what is drawn when nothing runs. */
     version: Schema.Int
   }),
-  message: Message
+  message: Message,
+  // The round ends when someone leaves the page or loads it again.
+  restore: (model) => ({ ...model, live: undefined })
 }).make({
   init: ({ props }) => ({
     way: "library",

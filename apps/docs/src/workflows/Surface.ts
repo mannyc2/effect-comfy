@@ -4,8 +4,8 @@
  * it was chosen from.
  */
 import { Array, Option, Order, Schema, String } from "effect"
-import { Command, Router, UiSchema } from "effect/ui"
-import { Html } from "effect/ui/html"
+import { Command, Component, Router, UiSchema } from "effect/ui"
+import { Html, HtmlCommand } from "effect/ui/html"
 import { type Chosen, gpuFor, Machine } from "../app/Machine.ts"
 import { MachineChoice } from "../app/MachineChoice.ts"
 import { Recipe } from "../data/Collection.ts"
@@ -18,7 +18,7 @@ import { Glance } from "../open/Glance.ts"
 import { saysAll } from "../peek/Following.ts"
 import { DocsRoute, WorkflowsRoute } from "../routes.ts"
 import { Aloud } from "../ui/Aloud.ts"
-import { ButtonLink } from "../ui/Button.ts"
+import { Button, ButtonLink } from "../ui/Button.ts"
 import { Cable, Socket } from "../ui/Cable.ts"
 import { Choice } from "../ui/Choice.ts"
 import { Icon } from "../ui/Icon.ts"
@@ -30,6 +30,8 @@ import { Shot } from "./Shot.ts"
 
 const Message = UiSchema.TaggedEnum({
   PickedMake: { make: Schema.String },
+  /** Someone wants to see what a search has found among those that make something else. */
+  AskedForAll: {},
   PickedWait: { seconds: Schema.Finite },
   DraggedWait: { at: Schema.Finite },
   DroppedWait: { at: Schema.Finite },
@@ -41,6 +43,8 @@ const Message = UiSchema.TaggedEnum({
 type Message = typeof Message.Type
 
 const isMake = Schema.is(Make)
+
+const AllRef = Html.ref("AllRecipes", "section")
 
 const pointing = { onPoint: (id: string) => Message.Pointed({ id }), onLeave: Message.Left() }
 
@@ -194,6 +198,17 @@ const Each = <M>(
     )
   )
 
+/** Of a search that finds nothing on the canvas, and `elsewhere` so many workflows that make something else. */
+const NoneFound = (h: Html.H<Message>, find: string, make: Make, elsewhere: number) =>
+  elsewhere === 0
+    ? [`Nothing here has “${find}” in its name, its model or its parts.`]
+    : [
+        `Nothing that makes ${madeOf(make)} has “${find}”. `,
+        Button(h, { look: "word", onPress: Message.AskedForAll() }).children(
+          elsewhere === 1 ? "Show the one that does" : `Show the ${elsewhere} that do`
+        )
+      ]
+
 export const Surface = Html.component({
   name: "Surface",
   props: Schema.Struct({
@@ -219,6 +234,9 @@ export const Surface = Html.component({
     const waitAt = (at: number) => near(scaleFor(recipes, route.search.make ?? usually.make).seconds(at))
     return Message.match(message, {
       PickedMake: ({ make }) => (isMake(make) ? look({ make }) : $.model),
+      // What was pressed is gone then.
+      AskedForAll: () =>
+        look({ make: "anything" }).run(HtmlCommand.focus(AllRef, () => Component.noop, { preventScroll: true })),
       PickedWait: ({ seconds }) => look({ in: seconds }),
       DraggedWait: ({ at }) => $.evolve({ dragged: waitAt(at) }),
       DroppedWait: ({ at }) =>
@@ -335,8 +353,9 @@ export const Surface = Html.component({
         h.p.class("honest").children(measuredIn(recipes))
       ),
       h.section
+        .ref(AllRef)
         .class("field canvas-scope")
-        .attrs({ "aria-label": "All recipes", "data-by": by })
+        .attrs({ "aria-label": "All recipes", "data-by": by, tabindex: "-1" })
         .children(
           h.div.class("field-bar").children(
             SearchField(h, {
@@ -359,7 +378,11 @@ export const Surface = Html.component({
           h.p
             .class("none-found")
             .attr("role", "status")
-            .children(isNoneFound && `Nothing here has “${find}” in its name, its model or its parts.`),
+            .children(
+              ...(isNoneFound
+                ? NoneFound(h, find, make, Array.filter(recipes, (recipe) => matches(recipe, find)).length)
+                : [])
+            ),
           Canvas(h, {
             field,
             by,

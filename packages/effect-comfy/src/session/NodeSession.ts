@@ -289,7 +289,8 @@ export class NodeSession extends Context.Service<
      * output, such as the files `SaveImage` saved. Gives each node's report by
      * the name it was given under, which `ComfySchema.imagesOf` and `filesOf`
      * read the files of. A node that reports nothing gives `{}`. It holds no
-     * output, so a node to be read as well belongs in `run`.
+     * output, so a node to be read as well belongs in `run`; asked with the
+     * same id for a step that `run` ran, it leaves what that gave.
      */
     readonly report: <const N extends Readonly<Record<string, Called>>>(
       nodes: N,
@@ -362,11 +363,10 @@ export const make = Effect.fnUntraced(function* (
   ComfyConnection | Scope.Scope
 > {
   const connection = yield* ComfyConnection
-  const scope = yield* Effect.scope
   const random = yield* secureRandom
   // A client of its own, over this connection: one from the program could go
   // through a host or a pool, to a ComfyUI that does not have the values.
-  const comfy = Context.get(yield* Layer.build(Layer.fresh(layerFromConnection)), ComfyClient)
+  const comfy = Context.get(yield* Layer.build(layerFromConnection), ComfyClient)
   const bridge = Bridge.make(connection)
   const seconds = yield* leaseOf(options)
   const { key, lease } = yield* Effect.acquireRelease(bridge.open(seconds), (opened) =>
@@ -418,9 +418,7 @@ export const make = Effect.fnUntraced(function* (
     nodes: Readonly<Record<string, Called>>,
     stepOptions: StepOptions = {}
   ): Effect.fn.Return<Readonly<Record<string, NodeOutput>>, StepError> {
-    const { collected, promptId, reports } = yield* runStep(Record.values(nodes), "report", stepOptions.promptId)
-    const names = Array.map(Record.keys(collected.values), (name) => `${promptId}.${name}`)
-    yield* Effect.forkIn(Effect.ignore(routes.release({ values: names })), scope)
+    const { reports } = yield* runStep(Record.values(nodes), "report", stepOptions.promptId)
     return Record.fromEntries(Array.zip(Record.keys(nodes), reports))
   })
 

@@ -2,10 +2,11 @@
 import { assert, layer } from "@effect/vitest"
 import { Array, Effect, Fiber, Predicate, Queue, Record, Runtime, Schema, Sink, Stdio, Stream } from "effect"
 import { TestClock } from "effect/testing"
+import { ComfyError } from "effect-comfy"
 import { FakeComfy, Samples } from "effect-comfy/testing"
 import * as Cli from "../src/Cli.ts"
 import { ReadonlyTemplates, readonlyTemplates } from "../src/commands/mcp.ts"
-import { comfy, folderOf, layerWith, queued, refused } from "./comfy.ts"
+import { comfy, folderOf, layerWith, nowhere, queued, refused } from "./comfy.ts"
 
 const toLine = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))
 
@@ -198,6 +199,15 @@ layer(layerWith({}), { buildPerTest: true })("comfy mcp", (it) => {
       assert.isDefined((yield* server.call("ClearQueue", {})).error)
       const { posted } = yield* FakeComfy.Fake
       assert.deepStrictEqual([yield* posted("/prompt"), yield* posted("/queue")], [[], []])
+    })
+  )
+
+  it.effect("says where nothing answers that could describe its workflow", () =>
+    Effect.gen(function* () {
+      const at = yield* folderOf({ "fox.json": Samples.txt2img })
+      const { err, error } = yield* refused(["mcp", at("fox.json")], nowhere)
+      assert.instanceOf(error, ComfyError.ComfyRequestError)
+      assert.include(err.at(-1), "No answer from ComfyUI at http://127.0.0.1:1/. Start it there")
     })
   )
 

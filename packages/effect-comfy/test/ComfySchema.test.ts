@@ -3,6 +3,7 @@ import { Array, DateTime, Effect, Option, Schema } from "effect"
 import { SchemaBinary } from "effect/encoding"
 import { ComfyEvents, ComfySchema } from "../src/index.ts"
 import * as Wire from "../src/internal/wire.ts"
+import { Samples } from "../src/testing/index.ts"
 
 const promptId = ComfySchema.PromptId.make("00000000-0000-4000-8000-000000000001")
 const image = { filename: "a.png", subfolder: "", type: "output" } as const
@@ -136,6 +137,22 @@ describe("JobEntry", () => {
       assert.deepStrictEqual(yield* Schema.decodeEffect(json)(yield* Schema.encodeEffect(json)(jobs)), jobs)
       const binary = SchemaBinary.toCodec(schema)
       assert.deepStrictEqual(yield* Schema.decodeEffect(binary)(yield* Schema.encodeEffect(binary)(jobs)), jobs)
+    })
+  )
+})
+
+const queued = (workflow: unknown) => ({ _tag: "Queued", promptId, queueNumber: 1, nodeErrors: {}, workflow })
+
+describe("RunEvent", () => {
+  // A host's answer, or what `RunSse` sent, is checked by nothing else.
+  it.effect("has a workflow when it is queued with one, and nothing else in its place", () =>
+    Effect.gen(function* () {
+      const decode = Schema.decodeUnknownEffect(Schema.toCodecJson(ComfySchema.RunEvent))
+      const event = yield* decode(queued(Samples.txt2img))
+      assert.deepStrictEqual<unknown>(event, queued(Samples.txt2img))
+      for (const wrong of ["a fox", { "1": null }, Samples.txt2imgEditor]) {
+        assert.instanceOf(yield* Effect.flip(decode(queued(wrong))), Schema.SchemaError)
+      }
     })
   )
 })

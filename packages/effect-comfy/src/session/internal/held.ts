@@ -85,6 +85,9 @@ export const makeLedger = (session: string) => {
       [HeldTypeId]: { session, name }
     }),
 
+    /** Whether the program can read the value called `name`. */
+    holds: (name: string): boolean => live.has(name),
+
     /** Whether a call of this session got what `step` gave. */
     knows: (step: string): boolean => steps.has(step),
 

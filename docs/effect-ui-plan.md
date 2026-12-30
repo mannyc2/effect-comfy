@@ -130,7 +130,7 @@ export class SystemStats extends Query.Service<SystemStats>()("comfy/SystemStats
 query folds them with a pure reducer that lives next to the contract and is tested once:
 
 ```ts
-// domain: PromptState.initial, PromptState.reduce(state, event)
+// domain: PromptState.fold(events)
 export class PromptProgress extends Query.StreamService<PromptProgress>()("comfy/PromptProgress", {
   args: { promptId: Schema.String },
   success: PromptState,
@@ -140,7 +140,7 @@ export class PromptProgress extends Query.StreamService<PromptProgress>()("comfy
     ComfyClient.useSync(
       (comfy) =>
         ({ promptId }) =>
-          comfy.WatchPrompt({ promptId }).pipe(Stream.scan(PromptState.initial, PromptState.reduce))
+          comfy.WatchPrompt({ promptId }).pipe(PromptState.fold())
     )
   )
 }

@@ -3,16 +3,18 @@
  * store, and what is left of it once the program starts again.
  */
 import { NodeServices } from "@effect/platform-node"
-import { assert, describe, it } from "@effect/vitest"
-import { Array, Context, DateTime, Effect, FileSystem, Layer, Option, Ref, Schema, String } from "effect"
+import { assert, describe, expectTypeOf, it } from "@effect/vitest"
+import { Array, Context, DateTime, Effect, FileSystem, Layer, Option, Ref, Schema, type Scope, String } from "effect"
+import type { HttpClient } from "effect/http"
 import { KeyValueStore } from "effect/persistence"
+import type { Socket } from "effect/socket"
 import { TestClock } from "effect/testing"
 import { ComfyConnection, ComfySchema } from "../../src/index.ts"
-import { type PoolSchema, PromptDirectory } from "../../src/pool/index.ts"
+import { ComfyBackends, type PoolSchema, PromptDirectory } from "../../src/pool/index.ts"
 import { defectOf } from "../defects.ts"
 import { gpu0, gpu1, gpu2 } from "../pools.ts"
 
-type Directory = PromptDirectory.PromptDirectory["Service"]
+type Directory = PromptDirectory.PromptDirectory
 type Options = PromptDirectory.KeyValueStoreOptions
 
 const cat = ComfySchema.PromptId.make("a cat")
@@ -28,32 +30,26 @@ const upload = fileOf("input")
 
 const confirmed = (backendId: PoolSchema.BackendId) => ({ backendId, uncertain: false })
 
-const build = <R>(directory: Layer.Layer<PromptDirectory.PromptDirectory, never, R>) =>
-  Effect.map(Layer.build(directory), (context) => Context.get(context, PromptDirectory.PromptDirectory))
-
 const memoryStore = Effect.map(Layer.build(KeyValueStore.layerMemory), (context) =>
   Context.get(context, KeyValueStore.KeyValueStore)
 )
 
 const over = (store: KeyValueStore.KeyValueStore, options?: Options) =>
-  PromptDirectory.layerKeyValueStore(options).pipe(Layer.provide(Layer.succeed(KeyValueStore.KeyValueStore, store)))
+  Effect.provideService(PromptDirectory.keyValueStore(options), KeyValueStore.KeyValueStore, store)
 
 /** What `use` does with the directory of one run of a program, which ends with it. */
 const run = <A, E, R>(
   store: KeyValueStore.KeyValueStore,
   use: (directory: Directory) => Effect.Effect<A, E, R>,
   options?: Options
-) => Effect.scoped(Effect.flatMap(build(over(store, options)), (directory) => use(directory)))
+) => Effect.scoped(Effect.flatMap(over(store, options), (directory) => use(directory)))
 
 /** Both ways to have a directory, by where it is. */
 const directories: ReadonlyArray<
-  readonly [where: string, layerOf: (options?: Options) => Layer.Layer<PromptDirectory.PromptDirectory>]
+  readonly [where: string, make: (options?: Options) => Effect.Effect<Directory, never, Scope.Scope>]
 > = [
-  ["in memory", (options) => PromptDirectory.layerMemory(options)],
-  [
-    "in a store",
-    (options) => PromptDirectory.layerKeyValueStore(options).pipe(Layer.provide(Layer.fresh(KeyValueStore.layerMemory)))
-  ]
+  ["in memory", (options) => PromptDirectory.memory(options)],
+  ["in a store", (options) => Effect.flatMap(memoryStore, (store) => over(store, options))]
 ]
 
 const ownerOf = (directory: Directory, promptId: ComfySchema.PromptId) =>
@@ -76,9 +72,9 @@ describe("the options", () => {
     ["ttl", { ttl: "0 seconds" }, '"0 seconds"', "a finite duration longer than zero"]
   ])("a directory cannot have any %s", ([option, options, value, expected]) =>
     Effect.gen(function* () {
-      for (const [, layerOf] of directories) {
+      for (const [, make] of directories) {
         assert.deepStrictEqual(
-          yield* defectOf(Layer.build(layerOf(options))),
+          yield* defectOf(make(options)),
           new ComfyConnection.InvalidOption({ option, value, expected })
         )
       }
@@ -87,9 +83,9 @@ describe("the options", () => {
 })
 
 describe("a prompt", () => {
-  it.effect.each(directories)("is reserved once, whoever asks at the same time, %s", ([, layerOf]) =>
+  it.effect.each(directories)("is reserved once, whoever asks at the same time, %s", ([, make]) =>
     Effect.gen(function* () {
-      const directory = yield* build(layerOf())
+      const directory = yield* make()
       const chosen = yield* Ref.make(0)
       const choose = Effect.as(
         Ref.update(chosen, (times) => times + 1),
@@ -109,9 +105,9 @@ describe("a prompt", () => {
     })
   )
 
-  it.effect.each(directories)("is not reserved when none is chosen, or the transaction fails, %s", ([, layerOf]) =>
+  it.effect.each(directories)("is not reserved when none is chosen, or the transaction fails, %s", ([, make]) =>
     Effect.gen(function* () {
-      const directory = yield* build(layerOf())
+      const directory = yield* make()
       assert.strictEqual(yield* Effect.flip(directory.getOrReserve(cat, Effect.fail("none is up"))), "none is up")
       const rolledBack = Effect.andThen(directory.getOrReserve(cat, Effect.succeed(gpu0)), Effect.fail("no slot"))
       assert.strictEqual(yield* Effect.flip(Effect.tx(rolledBack)), "no slot")
@@ -136,7 +132,7 @@ describe("a prompt", () => {
     ["an eviction leaves another backend's prompt", false, "evict", gpu1, gpu0]
   ])("%s", ([, uncertain, call, by, left]) =>
     Effect.gen(function* () {
-      const directory = yield* build(PromptDirectory.layerMemory())
+      const directory = yield* PromptDirectory.memory()
       yield* directory.set(cat, { backendId: gpu0, uncertain })
       yield* directory[call](cat, by)
       assert.strictEqual(yield* ownerOf(directory, cat), left)
@@ -145,7 +141,7 @@ describe("a prompt", () => {
 
   it.effect("was recorded now, unless its record says when", () =>
     Effect.gen(function* () {
-      const directory = yield* build(PromptDirectory.layerMemory())
+      const directory = yield* PromptDirectory.memory()
       yield* TestClock.adjust("3 seconds")
       yield* directory.set(cat, confirmed(gpu0))
       yield* directory.set(dog, { ...confirmed(gpu1), recordedAt: DateTime.makeUnsafe(1) })
@@ -167,7 +163,7 @@ describe("a file", () => {
     ["temp", "each backend has made one of its own, the last first", [gpu0, gpu1]]
   ])("of a name in the %s folder is on the backends that hold it: %s", ([type, , holders]) =>
     Effect.gen(function* () {
-      const directory = yield* build(PromptDirectory.layerMemory())
+      const directory = yield* PromptDirectory.memory()
       const ref = fileOf(type)
       assert.deepStrictEqual(yield* directory.locateArtifact(ref), [])
       for (const backendId of [gpu0, gpu1, gpu0]) {
@@ -183,7 +179,7 @@ describe("a file", () => {
 
   it.effect("is also where it was copied to, once each, in the order of the copies", () =>
     Effect.gen(function* () {
-      const directory = yield* build(PromptDirectory.layerMemory())
+      const directory = yield* PromptDirectory.memory()
       yield* copyTo(directory, upload, gpu1)
       assert.deepStrictEqual(yield* directory.locateArtifact(upload), [], "a file nobody has recorded")
       yield* directory.recordArtifact(upload, gpu0)
@@ -194,9 +190,20 @@ describe("a file", () => {
     })
   )
 
+  it.effect("is one to replace any of its name only when it is recorded so", () =>
+    Effect.gen(function* () {
+      const directory = yield* PromptDirectory.memory()
+      const replaces = Effect.map(directory.getArtifact(upload), (found) => Option.getOrThrow(found).replaces)
+      yield* directory.recordArtifact(upload, gpu0, { replaces: true })
+      assert.isTrue(yield* replaces)
+      yield* directory.recordArtifact(upload, gpu1)
+      assert.isFalse(yield* replaces)
+    })
+  )
+
   it.effect.each([gpu0, gpu1])("replaced on %s while it was copied has no copy", (backendId) =>
     Effect.gen(function* () {
-      const directory = yield* build(PromptDirectory.layerMemory())
+      const directory = yield* PromptDirectory.memory()
       yield* directory.recordArtifact(upload, gpu0)
       const read = yield* versionOf(directory, upload)
       yield* directory.recordArtifact(upload, backendId)
@@ -207,9 +214,9 @@ describe("a file", () => {
 })
 
 describe("an entry", () => {
-  it.effect.each(directories)("expires, counted from when it was last set, %s", ([, layerOf]) =>
+  it.effect.each(directories)("expires, counted from when it was last set, %s", ([, make]) =>
     Effect.gen(function* () {
-      const directory = yield* build(layerOf({ ttl: "10 seconds" }))
+      const directory = yield* make({ ttl: "10 seconds" })
       const known = Effect.all([
         ownerOf(directory, cat),
         ownerOf(directory, dog),
@@ -231,9 +238,9 @@ describe("an entry", () => {
     })
   )
 
-  it.effect.each(directories)("leaves for a new one when it was set longest ago, %s", ([, layerOf]) =>
+  it.effect.each(directories)("leaves for a new one when it was set longest ago, %s", ([, make]) =>
     Effect.gen(function* () {
-      const directory = yield* build(layerOf({ capacity: 2, artifactCapacity: 1 }))
+      const directory = yield* make({ capacity: 2, artifactCapacity: 1 })
       const owners = Effect.forEach([cat, dog, fox], (promptId) => ownerOf(directory, promptId))
       yield* directory.set(cat, confirmed(gpu0))
       yield* directory.set(dog, confirmed(gpu0))
@@ -258,6 +265,16 @@ describe("an entry", () => {
 })
 
 describe("a directory in a store", () => {
+  it("needs the store around the pool it is given to, which the pool's type says", () => {
+    const pool = ComfyBackends.layer(
+      { "gpu-0": { connection: { baseUrl: new URL("http://127.0.0.1:8188") } } },
+      { promptDirectory: PromptDirectory.keyValueStore() }
+    )
+    expectTypeOf<Layer.Services<typeof pool>>().toEqualTypeOf<
+      HttpClient.HttpClient | Socket.WebSocketConstructor | KeyValueStore.KeyValueStore
+    >()
+  })
+
   it.effect("is the same after a restart", () =>
     Effect.gen(function* () {
       const store = yield* memoryStore
@@ -268,7 +285,7 @@ describe("a directory in a store", () => {
           yield* directory.getOrReserve(dog, Effect.succeed(gpu1))
           yield* directory.getOrReserve(fox, Effect.succeed(gpu1))
           yield* directory.release(fox, gpu1)
-          yield* directory.recordArtifact(upload, gpu0)
+          yield* directory.recordArtifact(upload, gpu0, { replaces: true })
           yield* copyTo(directory, upload, gpu1)
         })
       )
@@ -280,7 +297,10 @@ describe("a directory in a store", () => {
             Option.some({ backendId: gpu1, uncertain: true, recordedAt: DateTime.makeUnsafe(0) })
           )
           assert.isUndefined(yield* ownerOf(directory, fox))
-          assert.deepStrictEqual(yield* directory.locateArtifact(upload), [gpu0, gpu1])
+          assert.deepStrictEqual(
+            yield* directory.getArtifact(upload),
+            Option.some({ holders: [gpu0, gpu1], version: 0, replaces: true })
+          )
         })
       )
     })
@@ -346,6 +366,16 @@ describe("a directory in a store", () => {
       )
       assert.deepStrictEqual(owners, [gpu0, undefined, undefined])
       assert.strictEqual(yield* store.size, 1)
+    })
+  )
+
+  it.effect("takes a file of effect-comfy 0.0.15 for one that replaces no other", () =>
+    Effect.gen(function* () {
+      const store = yield* memoryStore
+      const old = { artifactKey: "input\u{0}\u{0}cat.png", backendIds: [gpu0], expiresAtMs: 60_000 }
+      yield* store.set("comfy-dir-a-old", yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Json))(old))
+      const found = yield* run(store, (directory) => directory.getArtifact(upload))
+      assert.deepStrictEqual(found, Option.some({ holders: [gpu0], version: 0, replaces: false }))
     })
   )
 

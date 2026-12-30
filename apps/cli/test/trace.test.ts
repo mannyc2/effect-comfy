@@ -1,8 +1,8 @@
 /** What `comfy trace` says of the records that `comfy run` leaves. */
 import { assert, layer } from "@effect/vitest"
-import { Array, DateTime, Effect, Exit, FileSystem, Predicate, Schema, String } from "effect"
+import { Array, DateTime, Effect, Exit, FileSystem, Layer, Option, Predicate, Schema, String } from "effect"
 import { TestClock, TestConsole } from "effect/testing"
-import { RunDiff, RunRecord, RunRecords } from "effect-comfy/records"
+import { RunDiff, type RunInside, RunNotes, type RunProfile, RunRecord, RunRecords } from "effect-comfy/records"
 import { comfyIn, Env, provideNew, setUp } from "./recording.ts"
 
 const lines = Effect.map(TestConsole.logLines, (logged) => Array.filter(logged, (line) => Predicate.isString(line)))
@@ -125,6 +125,84 @@ const later: RunRecord.RunRecord = {
   ]
 }
 
+const gigabyte = 1024 ** 3
+
+// What ComfyUI's add-on noted of `sample`: the run with this prompt had pushed its model out.
+const inside = (by: string): RunInside.Inside => ({
+  addOn: "0.3.0",
+  ms: 51_000,
+  nodes: {
+    "4": {
+      at: 0,
+      ms: 33_000,
+      had: { why: "room", ago: 60_000, by },
+      spent: { reads: 32_500 },
+      read: 9.75e9,
+      reading: 30_000
+    },
+    "6": { at: 33_000, ms: 2_000, spent: { moves: 1_500 } },
+    "3": {
+      at: 35_000,
+      ms: 14_500,
+      spent: { moves: 4_000 },
+      steps: [
+        [1, 39_500],
+        [2, 40_000],
+        [20, 49_000]
+      ]
+    },
+    "8": { at: 49_500, ms: 1_400 }
+  },
+  loads: [],
+  out: [],
+  spans: [
+    { node: "4", what: "reads", at: 0, ms: 32_500 },
+    { node: "6", what: "moves", at: 33_100, ms: 1_500 },
+    { node: "3", what: "moves", at: 35_000, ms: 4_000 }
+  ],
+  memory: {
+    ram: { least: 1.5 * gigabyte, total: 64 * gigabyte, node: "4" },
+    gpu: { least: 0.4 * gigabyte, total: 24 * gigabyte, node: "3" }
+  },
+  off: []
+})
+
+// A close look at two steps of a model that does not fit on the GPU, with the numbers of a real one.
+const looked: RunProfile.Looked = {
+  node: "3",
+  steps: 2,
+  at: 39_900,
+  ms: 782,
+  computes: 714,
+  moves: 56,
+  waits: 12,
+  arrives: 356,
+  stalls: 56,
+  ops: [
+    ["aten::mm", 420, 494],
+    ["copy to the GPU", 960, 356],
+    ["aten::mul", 800, 120],
+    ["sageattention_sm89::qk_int8_sv_f8_accum_f16_fuse_v_scale_attn_inst_buf", 88, 44],
+    ["aten::tanh", 88, 44],
+    ["other", 40, 10],
+    ["aten::copy_", 12, 2]
+  ],
+  names: [],
+  each: [],
+  more: 0
+}
+
+// The run with this prompt, which used another model than `sample`.
+const between = (promptId: string): RunRecord.RunRecord => ({
+  ...later,
+  id: RunRecord.RunId.make("20260314-150700000-77aa01"),
+  promptId,
+  workflow: {
+    ...later.workflow,
+    "4": { class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: "made-up-oil.safetensors" } }
+  }
+})
+
 layer(Env, { buildPerTest: true })("comfy trace", (it) => {
   it.effect("reads the runs that comfy run recorded", () =>
     Effect.gen(function* () {
@@ -191,6 +269,16 @@ Why
   VAEDecode (8) raised ValueError
   What the error said is hidden, since it may quote your prompt. ComfyUI has it, unless it was restarted: comfy get-job --prompt-id 00000000-0000-4000-8000-000000000001
 
+Timeline
+                      0 s     2 s     4 s     6 s     8 s     10 s
+  CLIPTextEncode (6)  █
+  KSampler (3)         ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒█████████████████████████████
+  VAEDecode (8)                                                    █
+                      ▒ before its first step   █ at work
+
+  With its add-on, ComfyUI also tells what it did before the first step, such as loading a model:
+  https://github.com/mannyc2/effect-comfy/tree/main/comfyui/effect-comfy-bridge
+
 Time
   before the queue   41 ms
   in the queue       3.1 s
@@ -205,6 +293,132 @@ From the cache: 1 node
   CheckpointLoaderSimple (4)
 `
       )
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("says where the time went, when ComfyUI's add-on noted it", () =>
+    Effect.gen(function* () {
+      const { directory } = yield* setUp
+      const promptId = "00000000-0000-4000-8000-000000000002"
+      yield* save(directory, between(promptId))
+      yield* save(directory, { ...sample, outcome: later.outcome, inside: inside(promptId) })
+      const text = yield* traced(directory, "show", "5f0c1a")
+      const from = Option.getOrElse(String.indexOf(text, "Where the time went"), () => 0)
+      const to = Option.getOrElse(String.indexOf(text, "\n\nTime\n"), () => text.length)
+      assert.strictEqual(
+        `\n${String.slice(text, from, to)}\n`,
+        `
+Where the time went, inside ComfyUI
+  38 of 51 seconds went on loading a model that ComfyUI had just dropped from memory.
+  ComfyUI had made-up-xl in memory until run 77aa01, 60 seconds before. 9.8 GB came from the disk, at 325 MB a second. Runs with the same models one after another load them once.
+
+  38.0 s  75%  loading made-up-xl.safetensors  CheckpointLoaderSimple (4), CLIPTextEncode (6), KSampler (3), 9.8 GB from the disk
+  10.5 s  21%  20 steps                        KSampler (3), 500 ms each
+   1.4 s   3%  its own work                    VAEDecode (8)
+
+  The computer had only 1.5 GB of 64 GB free during CheckpointLoaderSimple (4).
+
+Timeline
+                              0 s      10 s     20 s     30 s     40 s     50 s
+  CheckpointLoaderSimple (4)  ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒█
+  CLIPTextEncode (6)                                        ▒█
+  KSampler (3)                                                ▒▒▒██████████
+  VAEDecode (8)                                                            █
+                              ▒ loading a model   █ at work
+`
+      )
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("shows what the GPU did in a step that was looked at closely", () =>
+    Effect.gen(function* () {
+      const { directory } = yield* setUp
+      const noted = inside("00000000-0000-4000-8000-000000000002")
+      const show = (profile: RunProfile.Profile) =>
+        Effect.andThen(
+          save(directory, { ...sample, outcome: later.outcome, inside: { ...noted, profile } }),
+          traced(directory, "show", "5f0c1a")
+        )
+      const text = yield* show(looked)
+      const from = Option.getOrElse(String.indexOf(text, "One step of"), () => 0)
+      const to = Option.getOrElse(String.indexOf(text, "\n\nTimeline\n"), () => text.length)
+      assert.strictEqual(
+        `\n${String.slice(text, from, to)}\n`,
+        `
+One step of KSampler (3), on the GPU
+  Data was copied to the GPU for 178 of 391 ms of a step, and for 28 ms of that the GPU computed nothing. Most likely not all of the model fits there: a lighter version of it, or more of the GPU's memory free, makes a step faster.
+
+  391 ms       on average over 2 steps
+  247 ms  63%  multiplying matrices                   210 x mm
+   82 ms  21%  activations, scaling, adding           400 x mul, 44 x tanh
+   28 ms   7%  waiting for a copy to or from the GPU
+   22 ms   6%  attention                              44 x qk_int8_sv_f8_accum_f16_fus…
+    6 ms   2%  waiting for the rest of the computer
+    5 ms   1%  other
+`
+      )
+      assert.include(
+        yield* show({ missing: "steps" }),
+        "No close look at the steps\n  None of ComfyUI's own samplers ran for more than one step"
+      )
+      // The run went on, and may have been looked at after that.
+      yield* save(directory, { ...sample, inside: { ...noted, profile: { missing: "steps" }, unfinished: true } })
+      assert.notInclude(yield* traced(directory, "show", "5f0c1a"), "close look")
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("says how full the GPU was only when that failed the run", () =>
+    Effect.gen(function* () {
+      const { directory } = yield* setUp
+      const message = "Allocation on device"
+      const outcome = { _tag: "Failed", node: "3", classType: "KSampler", outOfMemory: true, message } as const
+      yield* save(directory, { ...sample, outcome, inside: inside("00000000-0000-4000-8000-000000000002") })
+      assert.include(
+        yield* traced(directory, "show", "5f0c1a"),
+        "  The GPU had only 0.4 GB of 24 GB free during KSampler (3).\n"
+      )
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("says what the add-on's notes lack", () =>
+    Effect.gen(function* () {
+      const { directory } = yield* setUp
+      const noted = inside("00000000-0000-4000-8000-000000000002")
+      yield* save(directory, { ...sample, outcome: later.outcome, inside: { ...noted, off: ["nodes"] } })
+      const without = yield* traced(directory, "show", "5f0c1a")
+      assert.include(without, "ComfyUI's add-on could not note the nodes of this run. ComfyUI's log says why.")
+      assert.notInclude(without, "went on")
+      // Its program was killed, so nothing says how it ended.
+      yield* save(directory, { ...sampling, inside: { ...noted, unfinished: true } })
+      yield* TestClock.setTime(DateTime.toEpochMillis(DateTime.add(startedAt, { hours: 1 })))
+      assert.include(yield* traced(directory, "show", "5f0c1a"), "  This is only of the first 51.0 s.\n")
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("says under the list how much of the time went on loading models", () =>
+    Effect.gen(function* () {
+      const { directory } = yield* setUp
+      const promptId = "00000000-0000-4000-8000-000000000002"
+      yield* save(directory, between(promptId))
+      yield* save(directory, { ...sample, outcome: later.outcome, inside: inside(promptId) })
+      const list = String.split(yield* traced(directory, "list"), "\n")
+      assert.deepStrictEqual(Array.drop(list, 3), [
+        "",
+        "38 of 51 seconds in one run went on loading models, all of it on models that ComfyUI had dropped for those of another run. Runs with the same models one after another load them once."
+      ])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("has what the add-on noted of a run that comfy run made", () =>
+    Effect.gen(function* () {
+      const { directory, file } = yield* setUp
+      const notes = Layer.succeed(RunNotes.RunNotes, {
+        look: (prompt) => Effect.succeedSome({ ...inside(prompt), addOn: "0.3.7" })
+      })
+      yield* comfyIn(directory, ["run", file("api.json")], notes)
+      assert.include(yield* traced(directory, "show"), "Where the time went, inside ComfyUI")
+      assert.include(yield* traced(directory, "show", "--json"), '"addOn": "0.3.7"')
+      assert.include(yield* traced(directory, "show", "--json"), '"_tag": "Loading"')
     }).pipe(Effect.scoped)
   )
 
@@ -231,6 +445,15 @@ How far it got
   KSampler (3), for 5.7 s, 12 of 20, 4.0 steps/s
   ComfyUI was last heard from 500 ms before the record ends
 
+Timeline
+                      0 s     1 s     2 s    3 s     4 s     5 s
+  CLIPTextEncode (6)  ██
+  KSampler (3)          ▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒██████████████
+                      ▒ before its first step   █ at work
+
+  With its add-on, ComfyUI also tells what it did before the first step, such as loading a model:
+  https://github.com/mannyc2/effect-comfy/tree/main/comfyui/effect-comfy-bridge
+
 Time
   before the queue  41 ms
   in the queue      3.1 s
@@ -245,6 +468,14 @@ From the cache: 1 node
 `
       )
     }).pipe(Effect.scoped)
+  )
+
+  it.effect("says of a stopped run that its prompt may have gone on", () =>
+    Effect.gen(function* () {
+      const { directory } = yield* setUp
+      yield* save(directory, { ...sample, outcome: { _tag: "Stopped" } })
+      assert.include(yield* traced(directory, "show"), "That usually takes the prompt off ComfyUI too.")
+    })
   )
 
   it.effect("compares two runs, and calls a guess a guess", () =>
@@ -279,6 +510,63 @@ Ran again (ComfyUI does not say why, so these are guesses)
     }).pipe(Effect.scoped)
   )
 
+  it.effect("says of a run that was stopped that its time says little", () =>
+    Effect.gen(function* () {
+      const { directory } = yield* setUp
+      const noted = inside("00000000-0000-4000-8000-000000000003")
+      yield* save(directory, { ...sample, outcome: later.outcome, inside: noted })
+      yield* save(directory, {
+        ...later,
+        workflow: sample.workflow,
+        outcome: { _tag: "Stopped" },
+        inside: { ...noted, ms: 12_000, nodes: { "4": { at: 0, ms: 12_000, spent: { reads: 11_900 } } } }
+      })
+      const text = yield* traced(directory, "diff")
+      assert.include(text, "The later run took 42 seconds less, most of it")
+      assert.include(text, ". It did not get to its end.\n")
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("compares where the time of two runs went, when ComfyUI's add-on noted both", () =>
+    Effect.gen(function* () {
+      const { directory } = yield* setUp
+      const other = "00000000-0000-4000-8000-000000000003"
+      const nodes = {
+        "3": {
+          at: 0,
+          ms: 10_600,
+          steps: [
+            [1, 530],
+            [2, 1_060],
+            [20, 10_600]
+          ] as const
+        },
+        "8": { at: 10_600, ms: 1_400 }
+      }
+      const { workflow } = sample
+      yield* save(directory, { ...sample, outcome: later.outcome, inside: { ...inside(other), ms: 12_000, nodes } })
+      const again = { ...sample.nodes, "4": { ms: 33_000, turns: 1 } }
+      yield* save(directory, { ...later, workflow, nodes: again, inside: inside(other) })
+      const text = yield* traced(directory, "diff")
+      const from = Option.getOrElse(String.indexOf(text, "Where the time went"), () => 0)
+      const to = Option.getOrElse(String.indexOf(text, "\n\nTime\n"), () => text.length)
+      assert.strictEqual(
+        `\n${String.slice(text, from, to)}\n`,
+        `
+Where the time went, inside ComfyUI
+  The later run took 36 seconds longer, nearly all of it for loading made-up-xl, which ComfyUI had just dropped from memory.
+
+                                  BEFORE   AFTER
+  loading made-up-xl.safetensors       -  38.0 s  +38.0 s  CheckpointLoaderSimple (4), CLIPTextEncode (6), KSampler (3), 9.8 GB from the disk
+  20 steps                        10.6 s  10.5 s  -100 ms  KSampler (3), 500 ms each
+  its own work                     1.4 s   1.4 s     same  VAEDecode (8)
+`
+      )
+      assert.include(text, "Ran again\n")
+      assert.include(text, "CheckpointLoaderSimple (4): ComfyUI had its result until another run")
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("says what a run in progress does now", () =>
     Effect.gen(function* () {
       const { directory } = yield* setUp
@@ -295,6 +583,32 @@ Run 20260314-150926535-5f0c1a has been going for 10.0 s
   ComfyUI was last heard from 1.5 s ago
 `
       )
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("says that a node loads a model now, when ComfyUI's add-on was asked", () =>
+    Effect.gen(function* () {
+      const { directory } = yield* setUp
+      const now = yield* TestClock.withLive(DateTime.now)
+      yield* TestClock.setTime(DateTime.toEpochMillis(now))
+      const { inside: _, ...outside } = sampling
+      const loading = {
+        addOn: "0.3.0",
+        ms: 6_000,
+        nodes: { "3": { at: 1_000, spent: { reads: 4_900 } } },
+        loads: [],
+        out: [],
+        spans: [{ node: "3", what: "reads", at: 1_100, ms: 4_900 }],
+        off: []
+      } as const
+      yield* save(directory, {
+        ...outside,
+        nodes: { ...sampling.nodes, "3": { ms: 0, turns: 1, since: 3_340 } },
+        inside: loading,
+        startedAt: DateTime.subtract(now, { seconds: 9 }),
+        writtenAt: now
+      })
+      assert.include(yield* traced(directory, "now"), "KSampler (3), for 6.7 s, loading a model\n")
     }).pipe(Effect.scoped)
   )
 

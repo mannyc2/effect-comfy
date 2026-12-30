@@ -86,7 +86,7 @@ layer(Platform)("A call that no backend can take", (test) => {
   ])("says so when it %s", ([, pinned, arrange, backendIds, message]) =>
     Effect.gen(function* () {
       const opened = yield* openPool([{ maxQueueDepth: 1 }, { maxQueueDepth: 1 }], {
-        breaker: { tripPolicy: CircuitBreaker.consecutive(1) }
+        circuitBreaker: { tripPolicy: CircuitBreaker.consecutive(1) }
       })
       yield* arrange(opened)
       const call = opened.pool("QueuePrompt", { workflow })

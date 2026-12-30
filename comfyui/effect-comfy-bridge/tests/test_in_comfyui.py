@@ -33,6 +33,7 @@ class ComfyUI:
         # The only cache that keeps more than the last prompt had, so that what a
         # session let go of stays in the memory.
         self.keeps_old = cache == "lru"
+        self.keeps_none = cache == "none"
 
     def ask(self, path, body=None, headers=None):
         data = None if body is None else json.dumps(body).encode()
@@ -133,6 +134,9 @@ class Program:
 def started(cache="default", options=(), arguments=""):
     """A ComfyUI with the add-on in its custom_nodes folder, and its container's name."""
     command = docker("image", "inspect", IMAGE, "--format", "{{index .Config.Cmd 2}}")
+    if SOURCE:
+        # The image has moved what ComfyUI ships as its input folder out of the way.
+        command = command.replace("/comfyui/input.dist", "/comfyui/input")
     name = f"effect-comfy-bridge-test-{uuid.uuid4().hex[:8]}"
     docker(
         *("run", "--detach", "--init", "--name", name, "--publish", "127.0.0.1::8188"),
@@ -355,6 +359,123 @@ def test_the_nodes_are_known_and_marked_for_developers(comfyui):
         assert found["dev_only"] is True
 
 
+def drawing(label, kind, sampled="once", crowded=False):
+    """A model is loaded, which takes a while, and used for eight steps. ComfyUI tells of ten steps a second at most."""
+    loader = {"label": label, "kind": kind, "megabytes": 64, "seconds": 0.3, "crowded": crowded}
+    sampler = {"label": f"{label} {sampled}", "model": ["1", 0], "steps": 8, "seconds": 0.11}
+    return {
+        "1": {"class_type": "ProbeLoader", "inputs": loader},
+        "3": {"class_type": "ProbeSampler", "inputs": sampler},
+        "9": {"class_type": "ProbeEnd", "inputs": {"label": label, "value": ["3", 0]}},
+    }
+
+
+def noted(comfyui, workflow):
+    """Runs a workflow, and gives its prompt's id and what the add-on noted of it."""
+    status, queued = comfyui.ask("/prompt", {"prompt": workflow})
+    assert status == 200, queued
+    prompt = queued["prompt_id"]
+    assert comfyui.wait(prompt)["status"]["status_str"] == "success"
+    found = {}
+
+    def ended():
+        found.update(comfyui.ask("/api/effect_comfy/runs/look", {"prompt": prompt})[1])
+        return found["state"] != "running"
+
+    comfyui.until(ended)
+    return prompt, found
+
+
+def test_it_notes_what_a_run_did(comfyui, label):
+    _, found = noted(comfyui, drawing(label, "Flux"))
+    assert (found["state"], found["off"]) == ("ended", [])
+    (load,) = found["loads"]
+    assert (load["node"], load["kind"], load["model"]) == ("3", "model", "Flux")
+    assert (load["was"], load["held"]) == (0, load["size"])
+    sampler = found["nodes"]["3"]
+    assert [value for value, _ in sampler["steps"]] == list(range(1, 9))
+    # The model came in first, and then the steps ran.
+    assert 300 <= load["ms"] <= sampler["spent"]["moves"] + 1
+    assert sampler["ms"] >= load["ms"] + 8 * 110
+    assert sampler["ms"] <= found["ms"]
+    assert found["memory"]["ram"]["least"] > 0
+
+
+def test_it_knows_why_something_was_gone(comfyui, label):
+    noted(comfyui, drawing(f"{label} a", "Flux"))
+    other, there = noted(comfyui, drawing(f"{label} b", "SDXL", crowded=True))
+    _, found = noted(comfyui, drawing(f"{label} a", "Flux", sampled="again"))
+    if comfyui.keeps_old:
+        # The loader's result was still there, but the model had to go for the other one.
+        assert ("3", "Flux") in {(out["node"], out["model"]) for out in there["out"]}
+        assert "1" not in found["nodes"]
+        gone = found["loads"][0]["gone"]
+        assert (gone["why"], gone["by"], gone["for"]) == ("room", other, {"kind": "model", "model": "SDXL"})
+    elif comfyui.keeps_none:
+        assert "had" not in found["nodes"]["1"]
+    else:
+        had = found["nodes"]["1"]["had"]
+        assert (had["why"], had["by"]) == ("room", other)
+
+
+def test_it_names_no_class_of_someones_own_and_knows_a_node_that_always_runs(comfyui, label):
+    workflow = drawing(label, "Mine")
+    workflow["5"] = {"class_type": "ProbeAlways", "inputs": {"label": label}}
+    workflow["6"] = {"class_type": "ProbeEnd", "inputs": {"label": f"{label} always", "value": ["5", 0]}}
+    _, found = noted(comfyui, workflow)
+    assert ("model" in found["loads"][0], found["loads"][0]["kind"]) == (False, "other")
+    # Without a cache ComfyUI has no need to ask a node whether it changed.
+    assert found["nodes"]["5"].get("check") == (None if comfyui.keeps_none else "always")
+
+
+def test_it_follows_comfyuis_own_loader_and_sampler():
+    """On two made-up models of Wan's kind, 590 MB each."""
+
+    def sampled(file, seed):
+        sampler = {
+            **{"model": ["1", 0], "positive": ["2", 0], "negative": ["2", 0], "latent_image": ["4", 0], "seed": seed},
+            **{"steps": 6, "cfg": 1.0, "sampler_name": "euler", "scheduler": "simple", "denoise": 1.0},
+        }
+        latent = {"width": 64, "height": 64, "length": 1, "batch_size": 1}
+        return {
+            "1": {"class_type": "UNETLoader", "inputs": {"unet_name": file, "weight_dtype": "default"}},
+            "2": {"class_type": "ProbeText", "inputs": {"label": "text"}},
+            "4": {"class_type": "EmptyHunyuanLatentVideo", "inputs": latent},
+            "3": {"class_type": "KSampler", "inputs": sampler},
+            "9": {"class_type": "ProbeEnd", "inputs": {"label": f"{file} {seed}", "value": ["3", 0]}},
+        }
+
+    weights = "PROBE_WEIGHTS=one.safetensors:1024:8,two.safetensors:1024:8"
+    with started(options=("--env", weights)) as (it, _):
+        _, first = noted(it, sampled("one.safetensors", 1))
+        _, again = noted(it, sampled("one.safetensors", 2))
+        other, _ = noted(it, sampled("two.safetensors", 3))
+        _, back = noted(it, sampled("one.safetensors", 4))
+    size = first["loads"][0]["size"]
+    assert size > 500_000_000
+    assert [(load["node"], load["kind"], load["model"], load["was"], load["held"]) for load in first["loads"]] == [
+        ("3", "model", "WAN21", 0, size)
+    ]
+    assert first["nodes"]["1"]["spent"]["reads"] > 0
+    steps = [value for value, _ in first["nodes"]["3"]["steps"]]
+    assert (steps[0], steps[-1]) == (1, 6)
+    assert ("1" in again["nodes"], again["loads"][0]["was"]) == (False, size)
+    assert (back["nodes"]["1"]["had"]["why"], back["nodes"]["1"]["had"]["by"]) == ("room", other)
+    assert {
+        what for found in (first, again, back) for node in found["nodes"].values() for what in node.get("spent", ())
+    } <= {
+        "reads",
+        "moves",
+        "casts",
+    }
+
+
+def test_its_notes_can_be_switched_off(label):
+    with started(options=("--env", "EFFECT_COMFY_WATCH=0")) as (it, _):
+        assert it.ask("/api/effect_comfy/greet", {})[1]["watches"] is False
+        assert noted(it, drawing(label, "Flux"))[1]["state"] == "unknown"
+
+
 def test_on_demand_it_unloads_and_ends_once_nobody_uses_it():
     copy = "/effect-comfy/effect-comfy-bridge"
     options = (
@@ -368,8 +489,10 @@ def test_on_demand_it_unloads_and_ends_once_nobody_uses_it():
         # An open session keeps it, also with nothing to run.
         program = Program(it)
         program.call("ProbeCount", label="a")
+        noted(it, drawing("a", "Flux"))
         time.sleep(5)
         assert it.ask("/api/effect_comfy/greet", {})[1]["stays"]
+        assert noted(it, drawing("a", "Flux"))[1]["nodes"]["1"]["had"]["why"] == "idle"
         program.ask("sessions/close")
         ended = subprocess.run(["docker", "wait", name], capture_output=True, text=True, timeout=30, check=True)
         assert ended.stdout.strip() == "0"

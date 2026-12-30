@@ -1,16 +1,8 @@
-/** The nodes of a workflow as the fake ComfyUI reads them, whatever else they hold. */
+/** The nodes of a workflow as the fake ComfyUI reads them. */
 import { Array, HashSet, Option, Record, Result, Schema } from "effect"
 import type * as ApiWorkflow from "../../workflow/ApiWorkflow.ts"
 
 export const decodeObject = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))
-
-/** The nodes of what a request sent as its workflow: none when that is no object. */
-export const workflowOf = (prompt: unknown): ApiWorkflow.ApiWorkflow =>
-  Option.getOrElse(decodeObject(prompt), () => ({}))
-
-const decodeClassType = Schema.decodeUnknownOption(Schema.Struct({ class_type: Schema.String }))
-
-const decodeInputs = Schema.decodeUnknownOption(Schema.Struct({ inputs: Schema.Record(Schema.String, Schema.Unknown) }))
 
 /**
  * An input linked to another node's output, as the API format writes it:
@@ -19,19 +11,17 @@ const decodeInputs = Schema.decodeUnknownOption(Schema.Struct({ inputs: Schema.R
 export const decodeLink = Schema.decodeUnknownOption(Schema.Tuple([Schema.String, Schema.Finite]))
 
 export const classTypeOf = (workflow: ApiWorkflow.ApiWorkflow, node: string): string =>
-  Option.getOrElse(
-    Option.flatMap(Record.get(workflow, node), (fields) =>
-      Option.map(decodeClassType(fields), (decoded) => decoded.class_type)
-    ),
-    () => ""
-  )
+  Option.match(Record.get(workflow, node), { onNone: () => "", onSome: ({ class_type: classType }) => classType })
 
 export const inputsOf = (workflow: ApiWorkflow.ApiWorkflow, node: string): Readonly<Record<string, unknown>> =>
-  Option.getOrElse(
-    Option.flatMap(Record.get(workflow, node), (fields) =>
-      Option.map(decodeInputs(fields), (decoded) => decoded.inputs)
-    ),
-    () => ({})
+  Option.match(Record.get(workflow, node), { onNone: () => ({}), onSome: ({ inputs }) => inputs })
+
+/** The nodes that the inputs of `node` link to. */
+export const readBy = (workflow: ApiWorkflow.ApiWorkflow, node: string): ReadonlyArray<string> =>
+  Array.getSomes(
+    Array.map(Record.values(inputsOf(workflow, node)), (value) =>
+      Option.map(decodeLink(value), ([upstream]) => upstream)
+    )
   )
 
 /**
@@ -48,14 +38,8 @@ export const runOrder = (
     Array.contains(done, node) || HashSet.has(path, node) || !Record.has(workflow, node)
       ? done
       : Array.append(
-          Array.reduce(
-            Array.getSomes(
-              Array.map(Record.values(inputsOf(workflow, node)), (value) =>
-                Option.map(decodeLink(value), ([upstream]) => upstream)
-              )
-            ),
-            done,
-            (before, upstream) => visit(before, upstream, HashSet.add(path, node))
+          Array.reduce(readBy(workflow, node), done, (before, upstream) =>
+            visit(before, upstream, HashSet.add(path, node))
           ),
           node
         )

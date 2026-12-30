@@ -18,7 +18,7 @@ import { Graph, Look, whole } from "./Graph.ts"
 import { KeepInSight } from "./KeepInSight.ts"
 import { linesOn, nodeOn } from "./links.ts"
 import { Beside, Output, Program as ProgramOf, type Setting } from "./Output.ts"
-import { RunProgram } from "./Programs.ts"
+import { PressInPage, RunProgram } from "./Programs.ts"
 import { FieldRef, Picture, Row, ValueRef } from "./Row.ts"
 import { flat, lastOf, type Printed, type Saved, sourceWith, stretchesOf, telling, type Values } from "./rows.ts"
 import { sayingOf } from "./saying.ts"
@@ -27,6 +27,7 @@ import { Talk } from "./Talk.ts"
 import { talkOf } from "./talking.ts"
 import { Head, Scale } from "./Time.ts"
 import { shownAt } from "./turns.ts"
+import { WebPage, wordsIn } from "./WebPage.ts"
 import { atWork, lanesOf } from "./works.ts"
 
 const ValueOf = Schema.Union([Schema.String, Schema.Finite])
@@ -55,6 +56,9 @@ const Message = UiSchema.TaggedEnum({
   /** Someone wants the value that was there before they typed. */
   CancelledValue: {},
   ClickedReset: {},
+  /** Someone uses its web page. */
+  TypedInPage: { words: Schema.String },
+  PressedInPage: { button: Schema.String },
   Unfolded: { from: Schema.Int },
   /** At a line that makes a node, or at the node. */
   PointedNode: { node: Schema.String },
@@ -66,11 +70,16 @@ const Message = UiSchema.TaggedEnum({
 
 const isPrinted = Output.guards.Printed
 const isSaved = Output.guards.Saved
+const isShown = Output.guards.Shown
 
 const lasts = (outputs: ReadonlyArray<Output>): number =>
   Array.match(outputs, { onEmpty: () => 0, onNonEmpty: (all) => Array.lastNonEmpty(all).at })
 const ofLine = <A extends Printed | Saved>(outputs: ReadonlyArray<A>, index: number): ReadonlyArray<A> =>
   Array.filter(outputs, ({ line }) => line === index)
+
+/** The pictures that no shown line saved, each as it is now. */
+const unplaced = (saved: ReadonlyArray<Saved>) =>
+  Array.filter(lastOf(saved), ({ href, line }) => href !== undefined && line === undefined)
 
 export const Program = Html.component({
   name: "Program",
@@ -104,6 +113,8 @@ export const Program = Html.component({
     moment: Schema.NullOr(Schema.Struct({ id: Schema.String, at: Schema.Finite })),
     /** What someone put in the place of values, each by its line's key and its column. */
     values: ValuesOf,
+    /** What they typed into its web page. */
+    words: Schema.NullOr(Schema.String),
     /** The value that they are at, and what they had put there earlier. */
     open: Schema.NullOr(Schema.Struct({ key: Schema.String, before: Schema.NullOr(ValueOf) })),
     unfolded: Schema.Array(Schema.Int),
@@ -113,12 +124,19 @@ export const Program = Html.component({
     pointed: Schema.NullOr(Schema.String),
     look: Look
   }),
-  message: Message
+  message: Message,
+  // The run ends when someone leaves the page or loads it again. What it printed stays. A web page that it
+  // showed doesn't, since that would still say how far it is.
+  restore: (model) =>
+    model.run?.isRunning === true
+      ? { ...model, run: Array.some(model.run.outputs, isShown) ? null : ended(model.run, "stopped") }
+      : model
 }).make({
   init: () => ({
     run: null,
     moment: null,
     values: {},
+    words: null,
     open: null,
     unfolded: [],
     file: null,
@@ -127,23 +145,23 @@ export const Program = Html.component({
   }),
   update: {
     ClickedRun: ($) => {
-      const { open } = $.model
+      const { open, words } = $.model
       const values = ownValues($.props, $.model.values)
-      const step = $.evolve({
-        run: { id: $.props.id, values, outputs: [], isRunning: true, now: 0 },
-        moment: null,
-        open: null,
-        file: { id: $.props.id, name: null },
-        look: whole
-      }).run(
-        RunProgram.make({ id: $.props.id, values }).pipe(
-          Command.match({
-            onSuccess: (output) => Message.Heard({ output }),
-            onFailure: ({ message: problem }) => Message.Failed({ problem })
-          })
-        )
+      const step = $.evolve({ ...begun($.props.id, values), file: { id: $.props.id, name: null } }).run(
+        running({ id: $.props.id, values, ...(words !== null && { visit: { words } }) })
       )
       return open === null ? step : step.run(focus(ValueRef.at(open.key)))
+    },
+    TypedInPage: ($, { words }) => $.evolve({ words, moment: null }),
+    PressedInPage: ($, { button }) => {
+      const { id, page } = $.props
+      const { run } = $.model
+      if (run?.id === id && run.isRunning) {
+        return $.run(PressInPage.make({ id, button }).pipe(Command.asNoop))
+      }
+      const values = ownValues($.props, $.model.values)
+      const words = $.model.words ?? page?.words ?? ""
+      return $.evolve(begun(id, values)).run(running({ id, values, visit: { words, pressed: button } }))
     },
     ClickedStop: ($) => $.evolve({ run: ended($.model.run, "stopped") }).run(Command.interrupt(RunProgram)),
     Failed: ($, { problem }) =>
@@ -196,7 +214,7 @@ export const Program = Html.component({
     model.run?.isRunning === true && HtmlSubscription.onAnimationFrame((delta) => Message.Ticked({ delta }))
   ],
   view: (h, model) => {
-    const { look, moment, open, pointed, run, unfolded, values } = model
+    const { look, moment, open, pointed, run, unfolded, values, words } = model
     const {
       code,
       file,
@@ -208,6 +226,7 @@ export const Program = Html.component({
       meant = [],
       named = [],
       outputs: recorded,
+      page,
       rows,
       settings,
       talk
@@ -230,10 +249,19 @@ export const Program = Html.component({
       ? { printed: Array.filter(recorded, isPrinted), saved: Array.filter(recorded, isSaved) }
       : { printed: [], saved: [] }
     const pictures = Array.filter(lastOf(saved), ({ href }) => href !== undefined)
+    // Until its page is there, it looks as it did at first.
+    const seen = Array.findLast(until, isShown)
+    const looks = Option.match(
+      Option.orElse(seen, () => Array.findFirst(recorded, isShown)),
+      { onNone: () => [], onSome: (each) => each.page }
+    )
     const shell = {
       file,
       caller: h.props.caller,
-      printed: Array.filter(printed, ({ line }) => line === undefined)
+      isStarted: h.props.isStarted === true,
+      printed: Array.filter(printed, ({ line }) => line === undefined),
+      pictures: unplaced(saved),
+      isAwaited: unplaced(before.saved).length > unplaced(saved).length
     }
     const current = Option.flatMapNullishOr(isWithin ? Array.last(printed) : Option.none(), ({ line }) => line)
     const now = ownValues(h.props, values)
@@ -415,6 +443,17 @@ export const Program = Html.component({
                     ...(isWithin && { now: { talk: talkOf(until, talk.looks), at } })
                   }
                 }),
+              page !== undefined &&
+                WebPage(h, {
+                  address: page.address,
+                  page: looks,
+                  on: {
+                    words: isWithin && Option.isSome(seen) ? undefined : (words ?? page.words),
+                    isAtWork: isRunning,
+                    onType: (typed) => Message.TypedInPage({ words: typed }),
+                    onPress: (button) => Message.PressedInPage({ button })
+                  }
+                }),
               hasShell(shell) && Shell(h, shell),
               lasts(recorded) > 1500 &&
                 Head(h, {
@@ -423,7 +462,12 @@ export const Program = Html.component({
                   words: Array.join(
                     [
                       ...atWork(lanes, at),
-                      Option.match(Array.last(printed), { onNone: () => "the start", onSome: ({ text }) => flat(text) })
+                      Option.match(
+                        page === undefined
+                          ? Option.map(Array.last(printed), ({ text }) => text)
+                          : Array.last(wordsIn(looks)),
+                        { onNone: () => "the start", onSome: (text) => flat(text) }
+                      )
                     ],
                     ", "
                   ),
@@ -447,6 +491,22 @@ export const Program = Html.component({
       )
   }
 })
+
+/** What starts anew with each run. */
+const begun = (id: string, values: Values) => ({
+  run: { id, values, outputs: [], isRunning: true, now: 0 },
+  moment: null,
+  open: null,
+  look: whole
+})
+
+const running = (args: Parameters<typeof RunProgram.make>[0]) =>
+  RunProgram.make(args).pipe(
+    Command.match({
+      onSuccess: (output) => Message.Heard({ output }),
+      onFailure: ({ message: problem }) => Message.Failed({ problem })
+    })
+  )
 
 interface Run {
   readonly outputs: ReadonlyArray<Output>

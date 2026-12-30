@@ -49,7 +49,7 @@ export const sentBodies = Effect.flatMap(FakeComfy.Fake, (fake) => fake.posted("
 
 export const workflow = { "3": { class_type: "KSampler", inputs: { seed: 1 } } }
 export const workflowJson = '{"3":{"class_type":"KSampler","inputs":{"seed":1}}}'
-export const badWorkflow = { "9": { class_type: "BadNode" } }
+export const badWorkflow = { "9": { class_type: "BadNode", inputs: {} } }
 export const promptId = ComfySchema.NewPromptId.make("3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b")
 
 // Streaming procedures go through the same adapters: the CLI prints one line per

@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Effect } from "effect"
+import { Array, Effect, String } from "effect"
 import { guideText, siteText } from "../../scripts/guides/markdown.ts"
 import { readGuide, withTroubles } from "../../scripts/guides/words.ts"
 import { Exhibit, type Guide, Turn } from "../../src/guides/Guide.ts"
@@ -28,7 +28,8 @@ const made = Effect.gen(function* () {
   const exhibit = Exhibit.cases.Terminal.make({
     turns: [
       Turn.cases.Asked.make({ line: [{ text: "comfy " }, { text: "queue" }], output: [[{ text: "Nothing" }]] }),
-      Turn.cases.Opened.make({ file: "nodes.ts", lines: [[{ text: "const a = 1" }]] })
+      Turn.cases.Opened.make({ file: "nodes.ts", lines: [[{ text: "const a = 1" }]] }),
+      Turn.cases.Opened.make({ file: "index.html", lines: [[{ text: "<p>A page</p>" }]] })
     ]
   })
   const guide: Guide = {
@@ -68,6 +69,10 @@ const program = (name: string, files: Program["files"]): Exhibit =>
     lit: []
   })
 
+const codeOf = (name: string, text: string) => Beside.cases.Code.make({ name, code: { source: text, lines: [] } })
+/** The program that calls the one of a step. It has the same name in each. */
+const caller = (text: string) => codeOf("agent.ts", text)
+
 describe("a guide as Markdown", () => {
   it.effect("has its words, what its commands print, and links to other Markdown", () =>
     Effect.gen(function* () {
@@ -78,6 +83,8 @@ describe("a guide as Markdown", () => {
         `# Stop and retry
 
 What happens then.
+
+[The page of this guide](/guides/retry) runs its programs, and shows a timeline of each run.
 
 \`Run\` waits.
 
@@ -99,6 +106,12 @@ Nothing
 
 \`\`\`ts
 const a = 1
+\`\`\`
+
+\`index.html\`:
+
+\`\`\`html
+<p>A page</p>
 \`\`\`
 
 ## What can go wrong
@@ -140,9 +153,11 @@ const a = 1
 
 What happens then.
 
+[The page of this guide](/guides/retry) runs its programs, and shows a timeline of each run.
+
 \`Run\` waits.
 
-You run the finished program like this:
+A run looks like this:
 
 \`\`\`sh
 node b.ts
@@ -181,6 +196,47 @@ run(b)
 \`sketch.png\` is [this picture](/data/files/sketch.png).
 `
       )
+    })
+  )
+
+  it.effect("has a file again once it has changed, since a reader goes on from the last one", () =>
+    Effect.gen(function* () {
+      const guide = yield* made
+      const step = { words: { blocks: [] }, meant: {} }
+      const text = guideText(
+        {
+          ...guide,
+          steps: [
+            { ...step, id: "a", title: "A", exhibit: program("a", [caller("ask(1)")]) },
+            { ...step, id: "b", title: "B", exhibit: program("b", [caller("ask(4)")]) },
+            { ...step, id: "c", title: "C", exhibit: program("c", [caller("ask(4)")]) },
+            { ...step, id: "d", title: "D", exhibit: program("d", [caller("ask(1)")]) }
+          ]
+        },
+        []
+      )
+      const found = Array.map(Array.fromIterable(String.matchAll(text, /ask\(\d\)|## [A-D]/g)), ([each]) => each)
+      assert.deepStrictEqual(found, ["## A", "ask(1)", "## B", "ask(4)", "## C", "## D", "ask(1)"])
+    })
+  )
+
+  it.effect("doesn't repeat a program that the step after it has beside its own", () =>
+    Effect.gen(function* () {
+      const guide = yield* made
+      const step = { words: { blocks: [] }, meant: {} }
+      const text = guideText(
+        {
+          ...guide,
+          steps: [
+            { ...step, id: "a", title: "A", exhibit: program("a", []) },
+            { ...step, id: "b", title: "B", exhibit: program("b", [codeOf("a.ts", "run(a)")]) },
+            { ...step, id: "c", title: "C", exhibit: program("c", [codeOf("a.ts", "run(again)")]) }
+          ]
+        },
+        []
+      )
+      const found = Array.map(Array.fromIterable(String.matchAll(text, /run\(\w+\)/g)), ([each]) => each)
+      assert.deepStrictEqual(found, ["run(a)", "run(b)", "run(c)", "run(again)"])
     })
   )
 

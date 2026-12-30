@@ -157,6 +157,12 @@ layer(layerWith({}), { buildPerTest: true })("comfy codegen", (it) => {
       ["--module", "nodes", "--module", "node", "--module", "comfyui-kjnodes"],
       ["--module node, comfyui-kjnodes: none of the 9 node classes is in it"]
     ],
+    [
+      "a module that no class named is in",
+      ["--classes", "KSampler", "--module", "nodez"],
+      ["--module nodez: none of the node classes asked for is in it"]
+    ],
+    ["a saved node list without a class", ["--object-info", "none.json"], ["the node list has no node class"]],
     // Asked for one class at a time, the server names no others, so the nearest is one asked for.
     [
       "classes the server lacks",
@@ -171,12 +177,12 @@ layer(layerWith({}), { buildPerTest: true })("comfy codegen", (it) => {
   ])("refuses %s, and leaves the file alone", ([, args, says]) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
-      const at = yield* folderOf({ "nodes.ts": "kept", "object_info.json": Samples.objectInfo })
+      const at = yield* folderOf({ "nodes.ts": "kept", "object_info.json": Samples.objectInfo, "none.json": {} })
       const { err, error } = yield* refused([
         "codegen",
         "--out",
         at("nodes.ts"),
-        ...Array.map(args, (arg) => (arg === "object_info.json" ? at(arg) : arg))
+        ...Array.map(args, (arg) => (String.endsWith(arg, ".json") ? at(arg) : arg))
       ])
       assert.instanceOf(error, RpcCli.ProcedureFailed)
       assert.deepStrictEqual(err, says)

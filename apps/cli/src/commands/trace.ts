@@ -9,19 +9,20 @@ import {
   Console,
   DateTime,
   Effect,
-  FileSystem,
+  type FileSystem,
   Option,
-  Path,
-  type PlatformError,
+  type Path,
   Record,
   Result,
   Schema
 } from "effect"
 import { Argument, CliError, Command, Flag } from "effect/cli"
-import { RunDiff, RunRecord, RunRecords, RunTimeline } from "effect-comfy/records"
+import { RunDiff, RunInside, RunRecord, RunRecords, RunTimeline, type RunWords } from "effect-comfy/records"
 import { comfyRecord } from "../internal/config.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
 import * as Text from "../internal/traceText.ts"
+import type { Unusable } from "../internal/unusable.ts"
+import { writeOut } from "../internal/writeOut.ts"
 
 const Json = { space: 2 }
 
@@ -42,7 +43,12 @@ const Summary = Schema.Struct({
 const Unreadable = Schema.Struct({ id: RunRecord.RunId, unreadable: RunRecord.UnreadableRecord.fields.reason })
 const ListJson = Schema.fromJsonString(Schema.Array(Schema.Union([Summary, Unreadable])), Json)
 
-const Shown = Schema.Struct({ status: Schema.String, times: RunRecord.Times, record: RunRecord.RunRecord })
+const Shown = Schema.Struct({
+  status: Schema.String,
+  times: RunRecord.Times,
+  spent: Schema.optional(RunInside.Spent),
+  record: RunRecord.RunRecord
+})
 const ShownJson = Schema.fromJsonString(Shown, Json)
 const InProgressJson = Schema.fromJsonString(Schema.Array(Shown), Json)
 const DiffJson = Schema.fromJsonString(RunDiff.RunDiff, Json)
@@ -65,6 +71,7 @@ const summaryOf = (record: RunRecord.RunRecord, now: DateTime.DateTime): typeof 
 const shownOf = (record: RunRecord.RunRecord, now: DateTime.DateTime): typeof Shown.Type => ({
   status: RunRecord.statusOf(record, now),
   times: RunRecord.timesOf(record, now),
+  spent: Option.getOrUndefined(RunInside.spent(record)),
   record
 })
 
@@ -86,6 +93,34 @@ const orUnavailable = <A, R>(self: Effect.Effect<A, RunRecords.FindError, R>): E
   Effect.mapError(self, ({ message }) => new TraceUnavailable({ reason: message }))
 
 const find = (run: string) => Effect.flatMap(RunRecords.RunRecords, (records) => orUnavailable(records.find(run)))
+
+// What to call the runs that this one's notes name by their prompts, as far as they are recorded here.
+const othersOf = Effect.fnUntraced(function* (record: RunRecord.RunRecord) {
+  const { inside, promptId } = record
+  const records = yield* RunRecords.RunRecords
+  const gone = [
+    ...Array.map(Record.values(inside?.nodes ?? {}), ({ had }) => had),
+    ...Array.map(inside?.loads ?? [], (load) => load.gone)
+  ]
+  const prompts = Array.dedupe(Array.flatMap(gone, (each) => (each?.by === undefined ? [] : [each.by])))
+  const runs = new Map(
+    yield* Effect.forEach(prompts, (prompt) =>
+      Effect.map(Effect.option(records.find(prompt)), (found) => [prompt, Option.getOrUndefined(found)] as const)
+    )
+  )
+  const others: RunWords.Others = {
+    prompt: promptId,
+    nameOf: (prompt) => {
+      const other = runs.get(prompt)
+      return other === undefined ? undefined : `run ${Text.shortId(other.id)}`
+    },
+    hasOtherModels: (prompt) => {
+      const other = runs.get(prompt)
+      return other !== undefined && RunInside.hasOtherModels(other, record)
+    }
+  }
+  return others
+})
 
 const json = Flag.Boolean("json").pipe(Flag.withDescription("Print JSON, for programs"), Flag.withDefault(false))
 
@@ -136,7 +171,9 @@ const show = Command.make(
     const record = yield* find(input.run)
     const now = yield* DateTime.now
     yield* Console.log(
-      input.json ? yield* Schema.encodeEffect(ShownJson)(shownOf(record, now)) : Text.print(Text.show(record, now))
+      input.json
+        ? yield* Schema.encodeEffect(ShownJson)(shownOf(record, now))
+        : Text.print(Text.show(record, now, yield* othersOf(record)))
     )
   })
 ).pipe(
@@ -158,7 +195,9 @@ const diff = Command.make(
     const now = yield* DateTime.now
     const compared = RunDiff.compare(before, after, now)
     yield* Console.log(
-      input.json ? yield* Schema.encodeEffect(DiffJson)(compared) : Text.print(Text.diff(before, after, compared, now))
+      input.json
+        ? yield* Schema.encodeEffect(DiffJson)(compared)
+        : Text.print(Text.diff(before, after, compared, now, yield* othersOf(after)))
     )
   })
 ).pipe(
@@ -192,15 +231,12 @@ const exportRun = Command.make(
     )
   },
   Effect.fnUntraced(function* (input) {
-    const fs = yield* FileSystem.FileSystem
-    const path = yield* Path.Path
     const record = yield* find(input.run)
     const trace = yield* Schema.encodeEffect(TraceJson)(RunTimeline.trace(record, yield* DateTime.now))
     if (Option.isNone(input.out)) {
       return yield* Console.log(trace)
     }
-    yield* fs.makeDirectory(path.dirname(input.out.value), { recursive: true })
-    yield* fs.writeFileString(input.out.value, trace)
+    yield* writeOut(input.out.value, trace)
     return yield* Console.error(`wrote run ${record.id} to ${input.out.value}: open it at https://ui.perfetto.dev`)
   })
 ).pipe(
@@ -212,7 +248,7 @@ const exportRun = Command.make(
 /** The command, which reads the records in `RunRecords`. */
 export const trace: Subcommand<
   "trace",
-  CliError.CliError | TraceUnavailable | Schema.SchemaError | PlatformError.PlatformError | Config.ConfigError,
+  CliError.CliError | TraceUnavailable | Schema.SchemaError | Unusable | Config.ConfigError,
   RunRecords.RunRecords | FileSystem.FileSystem | Path.Path
 > = Command.make("trace").pipe(
   Command.withDescription("Look into the runs that comfy run recorded on this computer."),

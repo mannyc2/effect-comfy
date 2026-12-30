@@ -56,7 +56,7 @@ layer(Layer.merge(handlers, fonts))("the drawing worker", (it) => {
       const { Classes, Read } = yield* drawer
       assert.include(yield* Classes({ editor }), "KSampler")
       assert.deepStrictEqual(yield* Read({ editor, specs }), {
-        groups: [{ index: 0, title: "Prompts" }],
+        groups: [{ index: 0, title: "Prompts", hasOwnTitle: true }],
         subgraphs: [],
         ends: [{ id: "9", title: "Save Image" }]
       })
@@ -173,6 +173,17 @@ layer(Layer.merge(handlers, fonts))("the drawing worker", (it) => {
       assert.deepStrictEqual(unread, ["9"])
       assert.strictEqual(imagesOf(scene.marks), 0)
       assert.deepStrictEqual((yield* Draw(subject())).unread, [])
+    })
+  )
+
+  it.effect("names the nodes that aren't in the part that it draws", () =>
+    Effect.gen(function* () {
+      const { Draw } = yield* drawer
+      const shown = [{ node: "3", bytes: new Uint8Array() }]
+      const absentFrom = (part: Part) =>
+        Effect.map(Draw(subject({ part }, { editor: nested, shown })), ({ absent }) => absent)
+      assert.deepStrictEqual(yield* absentFrom(Part.cases.Whole.make({})), [])
+      assert.deepStrictEqual(yield* absentFrom(Part.cases.Inside.make({ id: "2" })), ["3"])
     })
   )
 

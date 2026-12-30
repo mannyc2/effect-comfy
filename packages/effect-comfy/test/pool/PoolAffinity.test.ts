@@ -1,6 +1,6 @@
 /** Which models of a workflow make the key that a router keeps it on one backend by. */
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Effect, Option } from "effect"
+import { Array, Option } from "effect"
 import { PoolAffinity } from "../../src/pool/index.ts"
 import type { ApiWorkflow } from "../../src/workflow/index.ts"
 import { node } from "../templates.ts"
@@ -28,9 +28,7 @@ const ofFlux = ["encoder:clip_l.st", "encoder:t5.st", "model:flux.gguf"]
 const custom = { model: node("NunchakuLoader", { path: "svdq.st" }), base: checkpoint("sdxl.st") }
 
 describe("PoolAffinity.workflowKey", () => {
-  it.effect.each<
-    readonly [of: string, workflow: Workflow, key: ReadonlyArray<string>, options?: PoolAffinity.Options | undefined]
-  >([
+  it.each<[of: string, workflow: Workflow, key: ReadonlyArray<string>, options?: PoolAffinity.Options | undefined]>([
     ["the diffusion model and its encoders", flux, ofFlux],
     [
       "the same for another LoRA and VAE",
@@ -75,12 +73,11 @@ describe("PoolAffinity.workflowKey", () => {
       ["adapter:ink.st", "adapter:oil.st"]
     ],
     [
-      "no link, empty name, number or node without a class",
+      "no link, empty name or number",
       {
         link: checkpoint(["9", 0]),
         empty: checkpoint(""),
         number: checkpoint(3),
-        classless: { inputs: { ckpt_name: "orphan.st" } },
         lora: lora("ink.st")
       },
       ["adapter:ink.st"]
@@ -99,17 +96,10 @@ describe("PoolAffinity.workflowKey", () => {
       ["encoder:sdxl.st"],
       { loaders: { CheckpointLoaderSimple: { ckpt_name: "encoder" } } }
     ]
-  ])("is of %s", ([, workflow, key, options]) =>
-    Effect.gen(function* () {
-      const made = yield* Effect.provideService(
-        PoolAffinity.workflowKey(workflow),
-        PoolAffinity.PoolAffinity,
-        PoolAffinity.make(options)
-      )
-      assert.strictEqual(
-        Option.getOrElse(made, () => ""),
-        Array.join(key, "|")
-      )
-    })
-  )
+  ])("is of %s", (_, workflow, key, options) => {
+    assert.strictEqual(
+      Option.getOrElse(PoolAffinity.workflowKey(workflow, PoolAffinity.make(options)), () => ""),
+      Array.join(key, "|")
+    )
+  })
 })

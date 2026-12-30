@@ -7,8 +7,8 @@ import type { Command } from "effect/cli"
 import type { HttpClient } from "effect/http"
 import type { Socket } from "effect/socket"
 import { ComfyClient, ComfyConnection } from "effect-comfy"
-import { ClusterClient } from "effect-comfy/host"
 import { LocalComfy } from "effect-comfy/local"
+import { RunNotes } from "effect-comfy/records"
 import { clientToken, comfyUser, hostToken, hostUrl } from "./config.ts"
 import { comfyTarget, type InvalidLocalFile } from "./local.ts"
 
@@ -38,18 +38,29 @@ const clientLayer = (
       if (Option.isNone(host)) {
         return ComfyClient.layerFromConnection.pipe(Layer.provide(layerConnection))
       }
-      return ClusterClient.layerComfyClient({ url: host.value.href, token: Option.getOrUndefined(yield* token) })
+      return ComfyClient.layerRemote({ url: host.value.href, token: Option.getOrUndefined(yield* token) })
     })
   )
 
 /**
  * The client of every command but `serve`, `backends` and `subscribe-logs`:
- * the host at `COMFY_HOST_URL` (supporting both single-backend `ComfyHost` and
- * multi-backend `MultiHost` via `ClusterClient.layerComfyClient`), with
+ * the host at `COMFY_HOST_URL`, of one ComfyUI or of several, with
  * `COMFY_HOST_TOKEN`, when set, and ComfyUI over `layerConnection` otherwise.
  * It never sends `COMFY_HOST_ADMIN_TOKEN`, which these commands do not need.
  */
 export const layerClient: Layer.Layer<ComfyClient.ComfyClient, Unreadable, Reaching> = clientLayer(hostToken)
+
+/**
+ * What ComfyUI's add-on notes of a run, asked over `layerConnection`. Through a host
+ * there is none.
+ */
+export const layerNotes: Layer.Layer<RunNotes.RunNotes, Unreadable, Reaching> = Layer.unwrap(
+  Effect.map(hostUrl, (host) =>
+    Option.isNone(host)
+      ? RunNotes.layer.pipe(Layer.provide(layerConnection))
+      : Layer.succeed(RunNotes.RunNotes, { look: () => Effect.succeedNone })
+  )
+)
 
 /**
  * The client of `subscribe-logs`: `layerClient`, but with

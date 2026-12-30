@@ -18,6 +18,8 @@ import type {
 import * as ComfySchema from "../ComfySchema.ts"
 import { ComfyUploads } from "../ComfyUploads.ts"
 import { mimeTypeOf } from "../internal/media.ts"
+import { checkApi } from "../internal/checkWorkflow.ts"
+import { checkedByHandler } from "../internal/jsonValue.ts"
 import * as ApiWorkflow from "../workflow/ApiWorkflow.ts"
 import * as Artifact from "./Artifact.ts"
 import { NotOneImage, StoreError } from "./EvalError.ts"
@@ -72,24 +74,16 @@ type Around = <A>(run: Effect.Effect<A, RenderError>) => Effect.Effect<A, Render
 // How a call sends its workflow. Not part of its payload, since the pictures don't depend on it.
 class Sending extends Context.Service<Sending, { readonly around: Around }>()("effect-comfy/eval/ComfyEval/Sending") {}
 
-const isNode = Schema.is(ApiWorkflow.ApiNode)
-
 // Titles and file names don't change a picture, so they are the same for all.
 const withoutNames = (workflow: ApiWorkflow.ApiWorkflow): ApiWorkflow.ApiWorkflow =>
-  Record.map(workflow, (entry) => {
-    if (!isNode(entry)) {
-      return entry
-    }
-    const { _meta, ...node } = entry
-    return {
-      ...node,
-      inputs: Record.map(node.inputs, (value, name) => (name === "filename_prefix" ? "eval/render" : value))
-    }
-  })
+  Record.map(workflow, ({ _meta, ...node }) => ({
+    ...node,
+    inputs: Record.map(node.inputs, (value, name) => (name === "filename_prefix" ? "eval/render" : value))
+  }))
 
 const renderStep = Step.make("comfy-render", {
   version: 1,
-  payload: { workflow: ApiWorkflow.ApiWorkflow, revision: Schema.String },
+  payload: { workflow: checkedByHandler(ApiWorkflow.ApiWorkflow), revision: Schema.String },
   success: Rendered,
   run: Effect.fnUntraced(function* ({ workflow }) {
     const comfy = yield* ComfyClient
@@ -115,8 +109,11 @@ const renderStep = Step.make("comfy-render", {
   })
 })
 
+// Checked here too, since the names are taken out before the call sees the workflow.
 const send = (workflow: ApiWorkflow.ApiWorkflow, around: Around) =>
-  Effect.flatMap(Revision, (revision) => renderStep({ workflow: withoutNames(workflow), revision })).pipe(
+  checkApi(workflow).pipe(
+    Effect.andThen(Revision),
+    Effect.flatMap((revision) => renderStep({ workflow: withoutNames(workflow), revision })),
     Effect.provideService(Sending, { around })
   )
 

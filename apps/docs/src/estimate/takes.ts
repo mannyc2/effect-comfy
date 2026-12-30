@@ -37,7 +37,7 @@ const shareIn = (all: typeof shares, classType: string): Option.Option<number> =
 const round = (value: number): number => Number.round(value, 3)
 
 export const takesOf = (
-  workflow: ApiWorkflow.Nodes,
+  workflow: ApiWorkflow.ApiWorkflow,
   order: ReadonlyArray<string>,
   { load, once, step, steps }: Cost
 ): ReadonlyArray<Take> => {
@@ -78,7 +78,7 @@ export const takesOf = (
 
 /** A workflow, and what a run of it costs. */
 interface Priced {
-  readonly workflow: ApiWorkflow.Nodes
+  readonly workflow: ApiWorkflow.ApiWorkflow
   readonly cost: Cost
   readonly takes: ReadonlyArray<Take>
 }
@@ -89,7 +89,7 @@ const ratio = (to: number, from: number): number => (from === 0 ? 1 : to / from)
  * A measured workflow once it is set to something else. Each sampler makes its
  * own steps, which take their own time, so all of it is worked out node by node.
  */
-export const pricedWith = (from: Priced, workflow: ApiWorkflow.Nodes, task: Task): Priced => {
+export const pricedWith = (from: Priced, workflow: ApiWorkflow.ApiWorkflow, task: Task): Priced => {
   // Another sampler can come to have the most steps, so each is compared with itself.
   const settingsIn = (node: string) => [settingsAt(from.workflow, node), settingsAt(workflow, node)] as const
   const cost = Option.match(longestOf(from.workflow), {

@@ -1,7 +1,7 @@
 /** What a dry run does with a prompt: ComfyUI's check, then a run that gives the images it would. */
-import { Array, Effect, Option, Predicate, Random, Record, Ref, Schema, String } from "effect"
+import { Array, Effect, Option, Predicate, Random, Record, Ref, String } from "effect"
 import * as ComfySchema from "../../ComfySchema.ts"
-import * as ApiWorkflow from "../../workflow/ApiWorkflow.ts"
+import type * as ApiWorkflow from "../../workflow/ApiWorkflow.ts"
 import * as NodeSpec from "../../workflow/NodeSpec.ts"
 import * as Python from "./python.ts"
 import * as ValidatePrompt from "./validatePrompt.ts"
@@ -15,20 +15,22 @@ export const isSameFile = (a: ComfySchema.ImageRef, b: ComfySchema.ImageRef): bo
   a.filename === b.filename && a.subfolder === b.subfolder && a.type === b.type
 
 /**
- * A node that gives an image: one that saves it in the output folder under a
- * prefix, as `SaveImage` does, or, with none, one that shows it from the temp
- * folder, as `PreviewImage` does.
+ * A node that writes a file: one that saves it in the output folder under a
+ * prefix, as `SaveImage` and `SaveAudio` do, or, with none, one that shows an
+ * image from the temp folder, as `PreviewImage` does.
  */
-interface ImageNode {
+interface Writer {
   readonly id: string
   readonly prefix: Option.Option<string>
+  readonly isImage: boolean
 }
 
-const decodeNode = Schema.decodeUnknownOption(ApiWorkflow.ApiNode)
+const takesPrefix = (spec: NodeSpec.NodeSpec): boolean =>
+  Array.some(spec.inputs, (slot) => slot.name === "filename_prefix")
 
 // A node's `filename_prefix`, or ComfyUI's default for one another node gives.
 const prefixOf = (spec: NodeSpec.NodeSpec, node: ApiWorkflow.ApiNode): Option.Option<string> =>
-  Array.some(spec.inputs, (slot) => slot.name === "filename_prefix")
+  takesPrefix(spec)
     ? Option.orElseSome(
         Option.filter(Record.get(node.inputs, "filename_prefix"), (prefix) => Predicate.isString(prefix)),
         () => "ComfyUI"
@@ -42,7 +44,7 @@ const pathUnder = (prefix: string) => Python.resolve(outputFolder, prefix)
 
 const climbsOut = (prefix: string): boolean => Option.isNone(Python.within(outputFolder, pathUnder(prefix)))
 
-// How ComfyUI ends a prompt whose node saves outside the output folder.
+// How ComfyUI ends a prompt whose node saves outside the output folder, an image or anything else.
 const savedOutside = (nodeId: string, prefix: string, outputs: ComfySchema.Outputs) =>
   Outcome.cases.Fail.make({
     nodeId,
@@ -73,16 +75,19 @@ const shownImage = Effect.map(Effect.replicateEffect(previewLetter, 5), (letters
 
 /**
  * What the dry run of a ComfyUI with these classes answers to each prompt, as
- * `FakeComfy.Options.onPrompt`. It counts the images it saves, from one prompt
+ * `FakeComfy.Options.onPrompt`. It counts the files it saves, from one prompt
  * to the next.
  */
 export const makeOnPrompt = Effect.fnUntraced(function* (objectInfo: NodeSpec.ObjectInfo) {
   const classes = ValidatePrompt.classesOf(objectInfo)
-  const imageClasses = Record.filter(NodeSpec.fromObjectInfo(objectInfo), (spec) => givesImage(spec))
+  const writerClasses = Record.filter(
+    NodeSpec.fromObjectInfo(objectInfo),
+    (spec) => givesImage(spec) || (spec.outputNode && takesPrefix(spec))
+  )
   const counters = yield* Ref.make<Readonly<Record<string, number>>>({})
 
-  // As `get_save_image_path` counts them: from 1, for each folder and name.
-  const savedImage = Effect.fnUntraced(function* (prefix: string) {
+  // As `get_save_image_path` counts them: from 1, for each folder and name, whatever the file is.
+  const savedFile = Effect.fnUntraced(function* (prefix: string) {
     const parts = Array.drop(pathUnder(prefix), outputFolder.length)
     const key = Array.join(parts, "/")
     const counter = yield* Ref.modify(counters, (all) => {
@@ -97,15 +102,15 @@ export const makeOnPrompt = Effect.fnUntraced(function* (objectInfo: NodeSpec.Ob
     return image
   })
 
-  // The nodes of a prompt that will give an image, in the order they run.
-  const imageNodes = ({ missingFiles, outputs, workflow }: Prompt): ReadonlyArray<ImageNode> => {
+  // The nodes of a prompt that will write a file, in the order they run.
+  const writers = ({ missingFiles, outputs, workflow }: Prompt): ReadonlyArray<Writer> => {
     const needed = Array.difference(ValidatePrompt.outputNodes(classes, workflow, outputs), missingFiles)
     return Array.getSomes(
       Array.map(runOrder(workflow, needed), (id) =>
         Option.gen(function* () {
-          const node = yield* Option.flatMap(Record.get(workflow, id), (value) => decodeNode(value))
-          const spec = yield* Record.get(imageClasses, node.class_type)
-          return { id, prefix: prefixOf(spec, node) }
+          const node = yield* Record.get(workflow, id)
+          const spec = yield* Record.get(writerClasses, node.class_type)
+          return { id, prefix: prefixOf(spec, node), isImage: givesImage(spec) }
         })
       )
     )
@@ -123,14 +128,15 @@ export const makeOnPrompt = Effect.fnUntraced(function* (objectInfo: NodeSpec.Ob
     // A node that saves outside the output folder ends the prompt, so those
     // after it write nothing, and count nothing.
     const [written, rest] = Array.span(
-      imageNodes(prompt),
+      writers(prompt),
       ({ prefix }) => !Option.exists(prefix, (each) => climbsOut(each))
     )
     const outputs = Record.fromEntries(
-      yield* Effect.forEach(written, ({ id, prefix }) =>
-        Effect.map(
-          Option.match(prefix, { onNone: () => shownImage, onSome: (each) => savedImage(each) }),
-          (image) => [id, { images: [image] }] as const
+      Array.getSomes(
+        yield* Effect.forEach(written, ({ id, isImage, prefix }) =>
+          Effect.map(Option.match(prefix, { onNone: () => shownImage, onSome: (each) => savedFile(each) }), (file) =>
+            isImage ? Option.some([id, { images: [file] }] as const) : Option.none()
+          )
         )
       )
     )

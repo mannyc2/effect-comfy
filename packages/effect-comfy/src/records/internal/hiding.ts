@@ -9,10 +9,13 @@
 import { Array, Effect, Option, Predicate, Record, Result, Schema, String, Struct } from "effect"
 import { Url } from "effect/http"
 import type { NodeErrors } from "../../ComfySchema.ts"
-import { validationIssues } from "../../ComfyError.ts"
+import { type PromptValidationError, validationIssues } from "../../ComfyError.ts"
 import { isLink } from "../../internal/apiGraph.ts"
 import { isModelFile, modelFile } from "../../internal/modelFiles.ts"
 import { ApiNode, type ApiWorkflow } from "../../workflow/ApiWorkflow.ts"
+import type { WorkflowProblem } from "../../workflow/WorkflowProblem.ts"
+import type { Gone, Inside, Load } from "../RunInside.ts"
+import { isLooked, type Profile } from "../RunProfile.ts"
 import type { Problem, RecordedNode, Source } from "../RunRecord.ts"
 import { isSetting } from "./settings.ts"
 
@@ -24,6 +27,9 @@ export type Mark = (text: string) => Effect.Effect<string>
 
 /** What a mark starts with. A text that starts with it is never shown, so a mark can be told from a text. */
 export const markPrefix = "~"
+
+/** A text with all marks in it made the same, since those of two keys can't be compared. */
+export const withoutMarks = (text: string): string => String.replace(text, /~[0-9a-f]{12}/g, markPrefix)
 
 const shownIf =
   (isShown: (text: string) => boolean) =>
@@ -145,6 +151,7 @@ const node = Effect.fnUntraced(function* (mark: Mark, { class_type, inputs }: Ap
   return recorded
 })
 
+// A recorder sees the workflow of a run that is refused for not being one.
 const isNode = Schema.is(ApiNode)
 
 /** A workflow as a record keeps it, with no title. An entry that is no node is left out. */
@@ -192,32 +199,93 @@ export const reported = (mark: Mark, nodeErrors: NodeErrors | undefined): Effect
     })
   )
 
-// What the problems of `Template` and `EditorWorkflow` have in common: some
-// name the input by an address, `<node>.<input>`, and an input's name can hold
-// a dot where an id has none.
-const Checked = Schema.Struct({
-  _tag: Schema.String,
-  nodeId: Schema.optional(Schema.String),
-  classType: Schema.optional(Schema.String),
-  input: Schema.optional(Schema.String),
-  address: Schema.optional(Schema.String)
-})
-const decodeChecked = Schema.decodeUnknownOption(Checked)
+/**
+ * Why ComfyUI refused a workflow as a whole, as it does one without an output node.
+ * Which class it does not have, and of which node, it says only here.
+ */
+export const refused = (
+  mark: Mark,
+  { errorType, extraInfo = {} }: Pick<PromptValidationError, "errorType" | "extraInfo">
+): Effect.Effect<Problem> =>
+  problem(mark, { code: errorType, nodeId: extraInfo.nodeId, classType: extraInfo.classType })
 
 /** The problems this library's own checks of a workflow found, without their words. */
-export const checked = (mark: Mark, problems: ReadonlyArray<unknown>): Effect.Effect<ReadonlyArray<Problem>> =>
-  Effect.forEach(
-    Array.getSomes(Array.map(problems, (found) => decodeChecked(found))),
-    ({ _tag: code, address = "", classType: name, input, nodeId: id }) => {
-      const dot = String.indexOf(address, ".")
-      return problem(mark, {
-        code,
-        nodeId: id ?? Option.getOrUndefined(Option.map(dot, (at) => String.slice(address, 0, at))),
-        classType: name,
-        input: input ?? Option.getOrUndefined(Option.map(dot, (at) => String.slice(address, at + 1)))
+export const checked = (mark: Mark, problems: ReadonlyArray<WorkflowProblem>): Effect.Effect<ReadonlyArray<Problem>> =>
+  Effect.forEach(problems, ({ _tag: code, ...at }) => problem(mark, { code, ...at }))
+
+// A model's class in ComfyUI's code, a device (`cuda:0`), a part of the add-on, its version.
+const fromCode = shownIf((name) => /^[A-Za-z0-9][\w.:+-]{0,63}$/.test(name))
+
+const model = <A extends Pick<Load, "kind" | "model">>(mark: Mark, of: A): Effect.Effect<A> =>
+  Effect.map(maybe(fromCode, mark, of.model), (name) => ({ ...of, model: name }))
+
+const gone = Effect.fnUntraced(function* (mark: Mark, of: Gone) {
+  return {
+    ...of,
+    by: yield* maybe(promptId, mark, of.by),
+    for: of.for === undefined ? undefined : yield* model(mark, of.for)
+  }
+})
+
+const placed = <A extends { readonly node: string }>(mark: Mark, all: ReadonlyArray<A>): Effect.Effect<Array<A>> =>
+  Effect.forEach(all, (each) => Effect.map(nodeId(mark, each.node), (id) => ({ ...each, node: id })))
+
+// An operation of PyTorch or of a library (`aten::mm`), or what the add-on calls the rest.
+const operation = shownIf((name) =>
+  /^(?:[\w.]{1,64}::[\w.]{1,100}|other|compiled|copy(?: (?:to|from) the GPU)?)$/.test(name)
+)
+
+const profile = Effect.fnUntraced(function* (mark: Mark, of: Profile) {
+  return isLooked(of)
+    ? {
+        ...of,
+        node: yield* nodeId(mark, of.node),
+        ops: yield* Effect.forEach(of.ops, ([name, count, ms]) =>
+          Effect.map(operation(mark, name), (shown) => [shown, count, ms] as const)
+        ),
+        names: yield* Effect.forEach(of.names, (name) => operation(mark, name))
+      }
+    : of
+})
+
+/**
+ * What the add-on noted. It has no text of a run, but the ids of nodes and prompts, and names from code,
+ * which are hidden when they are not made as such.
+ */
+export const inside = Effect.fnUntraced(function* (mark: Mark, notes: Inside) {
+  const least = <A extends { readonly node?: string | undefined }>(of: A | undefined) =>
+    of === undefined ? Effect.undefined : Effect.map(maybe(nodeId, mark, of.node), (id) => ({ ...of, node: id }))
+  const { memory } = notes
+  const hidden: Inside = {
+    ...notes,
+    addOn: yield* fromCode(mark, notes.addOn),
+    nodes: Record.fromEntries(
+      yield* Effect.forEach(Record.toEntries(notes.nodes), ([id, noted]) =>
+        Effect.all([
+          nodeId(mark, id),
+          noted.had === undefined
+            ? Effect.succeed(noted)
+            : Effect.map(gone(mark, noted.had), (had) => ({ ...noted, had }))
+        ])
+      )
+    ),
+    loads: yield* Effect.forEach(yield* placed(mark, notes.loads), (load) =>
+      Effect.gen(function* () {
+        return {
+          ...(yield* model(mark, load)),
+          device: yield* fromCode(mark, load.device),
+          gone: load.gone === undefined ? undefined : yield* gone(mark, load.gone)
+        }
       })
-    }
-  )
+    ),
+    out: yield* Effect.forEach(yield* placed(mark, notes.out), (each) => model(mark, each)),
+    spans: yield* placed(mark, notes.spans),
+    memory: memory === undefined ? undefined : { ram: yield* least(memory.ram), gpu: yield* least(memory.gpu) },
+    profile: notes.profile === undefined ? undefined : yield* profile(mark, notes.profile),
+    off: yield* Effect.forEach(notes.off, (part) => fromCode(mark, part))
+  }
+  return hidden
+})
 
 /** The name of a workflow: that of a template ComfyUI ships is no one's own. */
 export const sourceName = (mark: Mark, { kind, name }: Source): Effect.Effect<string> =>

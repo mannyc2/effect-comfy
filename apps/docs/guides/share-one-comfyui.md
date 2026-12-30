@@ -2,7 +2,7 @@
 title: Share one ComfyUI
 summary: Let a team or an app use one GPU, through a small server that asks for a token.
 section: When others depend on it
-next: several-gpus, stop-and-retry
+next: several-gpus, show-a-run-in-a-web-page, stop-and-retry
 ---
 
 ::Result{file="paint"}
@@ -76,7 +76,7 @@ The queue and the history are ComfyUI's, and the host keeps neither. So a restar
 
 ::Program{file="limited"}
 
-`RpcGuards.layerRateLimit` says how much one may ask for. Here that is two runs, and after them one more every 30 seconds. `procedures` has the calls that count. Leave it out and all of them do, down to the one that gets a picture.
+`rateLimit` says how much one may ask for. Here that is two runs, and after them one more every 30 seconds. `procedures` has the calls that count. Leave it out and all of them do, down to the one that gets a picture.
 
 `key` says who is counted together. Without it, everyone shares one limit. Here it is the name in the header `x-user`, which `app.ts` sets for each of its users with `ComfyClient.withHeaders`. A program for one person gives it to `layerRemote` once, as `headers`.
 
@@ -116,9 +116,11 @@ await fetch("/session", {
 picture.src = `/images/${image.filename}`
 ```
 
-If your app has a server of its own, that server is the one who calls the host. It gets a picture with `GetImage` and hands it on, and your users see neither the host nor the token.
+If your app has a server of its own, that server is the one who calls the host. It gets a picture with `GetImage` and hands it on, and your users see neither the host nor the token. [Show a run in a web page](/guides/show-a-run-in-a-web-page) has the whole of it.
 
 A page can also load pictures from the host itself. `/images` has every file that ComfyUI saved, by its name, with `?subfolder=` and `?type=` if it has them. `/previews` has the last preview of a run that was started with `previews`, by its prompt id. Both want the token, and an `<img>` can't send one.
+
+An open page keeps what it has loaded from an address. So if a name can come again, because someone empties the output folder, put the prompt id behind it: `?v=` and the id. The host ignores it. For previews, count them: `?n=1`, `?n=2`.
 
 So the browser logs in. `sessionPath` is where it sends the token once, and gets a cookie for it that no script can read. With `cookieAuth: true` the cookie opens `/rpc` as well, for a page that queues runs itself.
 
@@ -152,4 +154,3 @@ So give it to those whom you would let use the machine. For all others write an 
 - **The proxy doesn't pass WebSockets on.** Give `ComfyHost.layer` the `protocol` `"http"`, and use `ComfyClient.layerRemoteHttp`. Then a run goes on when you stop your program, so stop it with `Interrupt`.
 - **`UploadStream.direct` doesn't compile.** It needs a `ComfyConnection`, which only a program has that talks to ComfyUI itself. `UploadStream.buffered` goes through the host.
 - **An error says less than it did.** The host leaves out tracebacks and what ComfyUI answered word for word, since they can name files and addresses on its machine. ComfyUI's own log has them.
-- **The browser shows an old picture.** It keeps what `/images` gives it for a year. When someone empties ComfyUI's `output` folder, the numbers begin at 1 again, and a new picture gets an old name. Give each run a `filename_prefix` of its own.

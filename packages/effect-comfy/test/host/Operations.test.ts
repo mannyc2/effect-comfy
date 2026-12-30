@@ -59,7 +59,7 @@ layer(Platform)("The probes of a host of several ComfyUIs", (test) => {
 
   test.effect("count out a backend with its circuit open", () =>
     Effect.gen(function* () {
-      const pool = yield* openPool([{}], { breaker: { tripPolicy: CircuitBreaker.consecutive(1) } })
+      const pool = yield* openPool([{}], { circuitBreaker: { tripPolicy: CircuitBreaker.consecutive(1) } })
       const { send } = yield* openPoolHost(pool)
       yield* pool.reach(gpu0, down)
       yield* pool.backends.probe(gpu0)
@@ -84,11 +84,12 @@ layer(Platform)("The metrics of a host of several ComfyUIs", (test) => {
       yield* Effect.gen(function* () {
         const taken = yield* Ref.make<ReadonlyArray<string>>([])
         const pool = yield* openPool([{}, {}], {
-          metrics: true,
           order: [gpu0, gpu1],
           hooks: { onRouteSettled: ({ backendId }) => Ref.update(taken, (all) => Array.append(all, backendId)) }
         })
         const host = yield* openPoolHost(pool, {}, { pages: HostObservability.layerPrometheus() })
+        // As another server over the pool has it.
+        yield* Layer.build(HostObservability.layerMetrics.pipe(Layer.provide(Layer.succeedContext(pool.context))))
         // The lines of the page that tell of a backend, once `holds` is true of them.
         const linesOf = (id: string, holds: (lines: ReadonlyArray<string>) => boolean) =>
           host.send("GET", "/metrics").pipe(
@@ -97,7 +98,7 @@ layer(Platform)("The metrics of a host of several ComfyUIs", (test) => {
             Effect.repeat({ until: holds })
           )
         yield* pool.reach(gpu0, down)
-        yield* (yield* host.typedClient())("GetObjectInfo", {})
+        yield* (yield* host.poolClient())("GetObjectInfo", {})
         yield* PoolRouting.withBackend(pool.pool("GetSystemStats"), gpu1)
         yield* pool.on(gpu1, ({ QueuePrompt }) => QueuePrompt({ workflow: workflow("Busy") }))
         yield* pool.backends.probe(gpu1)
@@ -138,7 +139,7 @@ layer(Platform)("The metrics of a host of several ComfyUIs", (test) => {
   test.effect("say nothing more of a graphics card's memory once a backend has none", () =>
     Effect.gen(function* () {
       const pool = yield* openPool([{}])
-      yield* Layer.build(HostObservability.layerBackendMetrics.pipe(Layer.provide(Layer.succeedContext(pool.context))))
+      yield* Layer.build(HostObservability.layerMetrics.pipe(Layer.provide(Layer.succeedContext(pool.context))))
       const isTold = Effect.map(Metric.snapshot, (all) =>
         Array.some(all, ({ id }) => id === HostObservability.metrics.backendVramFreeBytes.id)
       )

@@ -1,6 +1,8 @@
 /** What the tests of templates share: small workflows, and problems in a few words. */
-import { Array, Effect, Schema } from "effect"
-import { type ApiWorkflow, Template } from "../src/workflow/index.ts"
+import { Array, Effect, Formatter, Schema } from "effect"
+import { type ApiWorkflow, Template, WorkflowProblem } from "../src/workflow/index.ts"
+
+const Problem = WorkflowProblem.WorkflowProblem
 
 type Inputs = Readonly<Record<string, unknown>>
 
@@ -21,35 +23,41 @@ export const save = (images: unknown, title?: string) =>
 
 const or = (names: ReadonlyArray<string>) => (Array.isReadonlyArrayEmpty(names) ? "nothing" : Array.join(names, ", "))
 
-/** A problem in a few words: its kind, where it is, and what it says of it. */
-export const brief: (problem: Template.Problem) => string = Template.Problem.match({
-  EditorFormat: () => "EditorFormat",
-  BadSettings: ({ message }) => `BadSettings: ${message}`,
-  MalformedNode: ({ nodeId }) => `MalformedNode ${nodeId}`,
-  UnknownNodeClass: ({ classType, nodeId }) => `UnknownNodeClass ${nodeId}: ${classType}`,
-  UnknownInput: ({ closest, input, nodeId }) => `UnknownInput ${nodeId}.${input}, near ${or(closest ?? [])}`,
-  NoOutputNode: () => "NoOutputNode",
-  MalformedLink: ({ input, nodeId }) => `MalformedLink ${nodeId}.${input}`,
-  MissingSource: ({ input, nodeId, source }) => `MissingSource ${nodeId}.${input}: ${source}`,
-  MissingOutput: ({ input, nodeId, outputs, slot, source, sourceClass }) =>
-    `MissingOutput ${nodeId}.${input}: ${slot} of the ${outputs} of ${source} (${sourceClass})`,
-  MissingInput: ({ input, nodeId }) => `MissingInput ${nodeId}.${input}`,
-  Loop: ({ nodes }) => `Loop ${or(nodes)}`,
-  UnknownName: ({ closest, name }) => `UnknownName ${name}, near ${or(closest)}`,
-  AmbiguousName: ({ candidates, name }) => `AmbiguousName ${name}: ${or(candidates)}`,
-  NotSettable: ({ address, name, reason }) => `NotSettable ${name} (${address}): ${reason}`,
-  BadValue: ({ address, message, name }) => `BadValue ${name} (${address}): ${message}`,
-  UnknownChoice: ({ address, choices, name, value }) =>
-    `UnknownChoice ${name} (${address}): ${value}, ${Template.Choices.match(choices, {
-      Closest: (near) => `near ${or(Array.map(near.choices, (choice) => `${choice}`))}`,
-      All: (all) => `of ${or(Array.map(all.choices, (choice) => `${choice}`))}`,
-      Many: ({ count }) => `of ${count}`
-    })}`,
-  Conflict: ({ address, names }) => `Conflict ${address}: ${or(names)}`,
-  MissingValue: ({ address }) => `MissingValue ${address}`,
-  NotUploadable: ({ address, name }) => `NotUploadable ${name} (${address})`,
-  UnknownOutput: ({ closest, name }) => `UnknownOutput ${name}, near ${or(closest)}`
+// An input by its address, after the name it was given by, when that is another.
+const at = (of: { readonly nodeId: string; readonly input: string; readonly name?: string | undefined }) =>
+  `${of.name === undefined ? "" : `${of.name} = `}${of.nodeId}.${of.input}`
+
+const offered: (choices: WorkflowProblem.Choices) => string = WorkflowProblem.Choices.match({
+  Closest: ({ choices }) => `near ${or(Array.map(choices, (choice) => `${choice}`))}`,
+  All: ({ choices }) => `of ${or(Array.map(choices, (choice) => `${choice}`))}`,
+  Many: ({ count }) => `of ${count}`
 })
+
+/** A problem in a few words: its kind, where it is, and what it says of it. */
+export const brief = Problem.matchOrElse(
+  {
+    BadSettings: ({ message }) => `BadSettings: ${message}`,
+    UnknownNodeClass: ({ classType, nodeId }) => `UnknownNodeClass ${nodeId}: ${classType}`,
+    UnknownInput: ({ closest, ...of }) => `UnknownInput ${at(of)}, near ${or(closest)}`,
+    MissingSource: ({ source, ...of }) => `MissingSource ${at(of)}: ${source}`,
+    MissingOutput: ({ outputs, slot, source, sourceClass, ...of }) =>
+      `MissingOutput ${at(of)}: ${slot} of the ${outputs} of ${source} (${sourceClass})`,
+    Loop: ({ nodes }) => `Loop ${or(nodes)}`,
+    UnknownName: ({ closest, name }) => `UnknownName ${name}, near ${or(closest)}`,
+    AmbiguousName: ({ candidates, name }) => `AmbiguousName ${name}: ${or(candidates)}`,
+    NotSettable: ({ reason, ...of }) => `NotSettable ${at(of)}: ${reason}`,
+    BadValue: ({ message, ...of }) => `BadValue ${at(of)}: ${message}`,
+    WrongKind: ({ type, value, ...of }) => `WrongKind ${at(of)}: ${Formatter.format(value)} for ${type}`,
+    NotInteger: ({ value, ...of }) => `NotInteger ${at(of)}: ${value}`,
+    BelowMin: ({ min, value, ...of }) => `BelowMin ${at(of)}: ${value} < ${min}`,
+    AboveMax: ({ max, value, ...of }) => `AboveMax ${at(of)}: ${value} > ${max}`,
+    UnknownChoice: ({ choices, value, ...of }) => `UnknownChoice ${at(of)}: ${value}, ${offered(choices)}`,
+    UnknownOption: ({ choices, value, ...of }) => `UnknownOption ${at(of)}: ${value}, ${offered(choices)}`,
+    Conflict: ({ names, ...of }) => `Conflict ${at(of)}: ${or(names)}`,
+    UnknownOutput: ({ closest, name }) => `UnknownOutput ${name}, near ${or(closest)}`
+  },
+  ({ _tag: tag, ...of }) => `${tag}${"input" in of ? ` ${at(of)}` : ""}`
+)
 
 const isInvalid = Schema.is(Template.TemplateInvalid)
 

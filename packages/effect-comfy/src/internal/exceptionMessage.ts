@@ -10,3 +10,6 @@ export const ExceptionMessage = Schema.String.pipe(
     encode: SchemaGetter.passthrough()
   })
 )
+
+/** What a failure says: the exception's text, or its type when it has none, as for a bare `assert`. */
+export const failureText = (text: string, exceptionType = ""): string => (text === "" ? exceptionType : text)

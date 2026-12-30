@@ -189,14 +189,21 @@ export const validateEntry = Effect.fnUntraced(function* <Spec extends BackendSp
   }
 })
 
-const computeHealth = (record: BackendRecord, unhealthyThreshold: number): BackendHealth => {
+/** What the options of a pool say of the health of its backends. */
+export interface HealthRules {
+  readonly unhealthyThreshold: number
+  /** Whether its health checks open a WebSocket again that gave up. Without them only a call does. */
+  readonly isChecked: boolean
+}
+
+const computeHealth = (record: BackendRecord, { isChecked, unhealthyThreshold }: HealthRules): BackendHealth => {
   if (record.draining) {
     return BackendHealth.cases.Draining.make({})
   }
   if (record.circuit === "Open") {
     return BackendHealth.cases.Unhealthy.make({ reason: "Circuit open" })
   }
-  if (record.gaveUp) {
+  if (record.gaveUp && isChecked) {
     return BackendHealth.cases.Unhealthy.make({ reason: "WebSocket gave up reconnecting" })
   }
   if (record.probeFailures >= unhealthyThreshold) {
@@ -204,6 +211,9 @@ const computeHealth = (record: BackendRecord, unhealthyThreshold: number): Backe
   }
   if (record.circuit === "HalfOpen") {
     return BackendHealth.cases.Degraded.make({ reason: "Circuit half-open" })
+  }
+  if (record.gaveUp) {
+    return BackendHealth.cases.Degraded.make({ reason: "WebSocket gave up reconnecting" })
   }
   if (ComfyConnection.ConnectionState.guards.Reconnecting(record.snapshot.connection)) {
     return BackendHealth.cases.Degraded.make({ reason: "WebSocket reconnecting" })
@@ -217,8 +227,8 @@ const computeHealth = (record: BackendRecord, unhealthyThreshold: number): Backe
   return BackendHealth.cases.Unknown.make({})
 }
 
-export const finalizeRecord = (nextRaw: BackendRecord, unhealthyThreshold: number): BackendRecord => {
-  const nextHealth = computeHealth(nextRaw, unhealthyThreshold)
+export const finalizeRecord = (nextRaw: BackendRecord, rules: HealthRules): BackendRecord => {
+  const nextHealth = computeHealth(nextRaw, rules)
   const { circuit: _prevCircuit, ...restSnapshot } = nextRaw.snapshot
   return {
     ...nextRaw,

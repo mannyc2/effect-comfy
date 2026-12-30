@@ -3,13 +3,40 @@
  * go to, a move to the next one, and, once, the backend that took it.
  * `host/Operations.test.ts` has the metrics made of it.
  */
-import { assert, layer } from "@effect/vitest"
-import { Array, Deferred, Effect, Exit, Fiber, Latch, Layer, Option, Record, Ref, Stream, String } from "effect"
+import { assert, expectTypeOf, layer } from "@effect/vitest"
+import {
+  Array,
+  Context,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  Latch,
+  Layer,
+  Option,
+  Record,
+  Ref,
+  Stream,
+  String
+} from "effect"
 import { CircuitBreaker } from "effect/persistence"
-import { ComfySchema } from "../../src/index.ts"
-import { ComfyRouter, type PoolHooks, PoolRouting, type PoolSchema } from "../../src/pool/index.ts"
+import type { MultiHost } from "../../src/host/index.ts"
+import { ComfyError, ComfySchema } from "../../src/index.ts"
+import { ComfyBackends, ComfyPool, PoolHooks, PoolRouting, type PoolSchema } from "../../src/pool/index.ts"
 import { Samples } from "../../src/testing/index.ts"
-import { answers, type Network, only, passesAfter, proxyError, refused, signInPage, up } from "../network.ts"
+import { openPoolHost, rpcOf } from "../hosts.ts"
+import {
+  answers,
+  cutShort,
+  inTime,
+  type Network,
+  only,
+  passesAfter,
+  proxyError,
+  refused,
+  signInPage,
+  up
+} from "../network.ts"
 import { gpu0, gpu1, gpu2, openPool, Platform, type PoolSetup } from "../pools.ts"
 import { workflow } from "../runs.ts"
 import { keepingLog } from "../telemetry.ts"
@@ -136,11 +163,8 @@ layer(Platform)("The hooks of a pool", (test) => {
   ])("are told why a read goes on: %s", ([reason, first, network]) =>
     Effect.gen(function* () {
       const { opened, told } = yield* listening({
-        router: Layer.succeed(
-          ComfyRouter.ComfyRouter,
-          ComfyRouter.ComfyRouter.of({ route: () => Effect.succeed([first, gpu1]) })
-        ),
-        breaker: { tripPolicy: CircuitBreaker.consecutive(1) }
+        router: Effect.succeed({ route: () => Effect.succeed([first, gpu1]) }),
+        circuitBreaker: { tripPolicy: CircuitBreaker.consecutive(1) }
       })
       yield* opened.reach(gpu0, network)
       yield* Effect.when(calls.GetObjectInfo(opened), Effect.succeed(reason === "CircuitOpen"))
@@ -176,6 +200,35 @@ layer(Platform)("The hooks of a pool", (test) => {
     })
   )
 
+  test.effect("are told of no move when a file breaks off that the caller has the start of", () =>
+    Effect.gen(function* () {
+      const { opened, told } = yield* listening()
+      yield* opened.reach(gpu0, { ...up, http: only("/api/view", cutShort) })
+      const read = yield* Ref.make("")
+      const reading = Stream.runForEach(Stream.decodeText(opened.pool("GetImageStream", photo)), (text) =>
+        Ref.update(read, (all) => all + text)
+      )
+      assert.instanceOf(yield* Effect.flip(reading), ComfyError.ComfyRequestError)
+      assert.strictEqual(yield* Ref.get(read), "a ")
+      assert.deepStrictEqual(yield* told, storyOf("GetImageStream", [gpu0]))
+    })
+  )
+
+  test.effect.each([
+    ["dies", Effect.die("broken")],
+    ["interrupts itself", Effect.interrupt]
+  ] as const)("keep no call from going on when one is told of the move and %s", ([, onFailover]) =>
+    Effect.gen(function* () {
+      const { opened, told } = yield* listening({ hooks: { onFailover: () => onFailover } })
+      yield* opened.reach(gpu0, mute)
+      yield* calls.GetObjectInfo(opened)
+      assert.deepStrictEqual(yield* told, [
+        "to GetObjectInfo gpu-0 of gpu-0,gpu-1",
+        "by GetObjectInfo gpu-1 of gpu-0,gpu-1"
+      ])
+    })
+  )
+
   test.effect.each([up, mute])("are told of a call to the backend that it names, whatever comes of it", (network) =>
     Effect.gen(function* () {
       const { opened, told } = yield* listening()
@@ -197,7 +250,7 @@ layer(Platform)("The hooks of a pool", (test) => {
       yield* Deferred.await(isAsked)
       assert.deepStrictEqual(yield* told, Array.take(storyOf(call, [gpu0]), 1))
       yield* Fiber.interrupt(waiting)
-      const all = yield* Effect.repeat(told, { until: (lines) => lines.length > 1 })
+      const all = yield* inTime(Effect.repeat(told, { until: (lines) => lines.length > 1 }))
       assert.deepStrictEqual(all, storyOf(call, [gpu0]))
     })
   )
@@ -215,6 +268,27 @@ layer(Platform)("The hooks of a pool", (test) => {
     })
   )
 
+  test.effect("are told who took a write once it holds its slot no more", () =>
+    Effect.gen(function* () {
+      const inFlight = yield* Deferred.make<ReadonlyArray<number>>()
+      const backends = yield* Deferred.make<Pool["backends"]>()
+      const onRouteSettled = () =>
+        Deferred.await(backends).pipe(
+          Effect.flatMap(({ snapshots }) => snapshots),
+          Effect.flatMap((all) =>
+            Deferred.succeed(
+              inFlight,
+              Array.map(all, (each) => each.inFlight)
+            )
+          )
+        )
+      const { opened } = yield* listening({ hooks: { onRouteSettled } })
+      yield* Deferred.succeed(backends, opened.backends)
+      yield* calls.UploadImage(opened)
+      assert.deepStrictEqual(yield* Deferred.await(inFlight), [0, 0])
+    })
+  )
+
   test.effect("are told who took a run to the end, though the run is given up meanwhile", () =>
     Effect.gen(function* () {
       const [isTold, goesOn, isDone] = yield* Effect.all([Latch.make(), Latch.make(), Ref.make(false)])
@@ -229,6 +303,139 @@ layer(Platform)("The hooks of a pool", (test) => {
     })
   )
 
+  test.effect.each<readonly [does: string, end: Effect.Effect<void>]>([
+    ["ends well", Effect.void],
+    ["dies", Effect.die("broken")],
+    ["interrupts itself", Effect.interrupt]
+  ])("are all told, in the order they were attached, when the first %s", ([, end]) =>
+    Effect.gen(function* () {
+      const heard = yield* Ref.make<ReadonlyArray<string>>([])
+      const hear = (name: string) => Ref.update(heard, (all) => Array.append(all, name))
+      const { context, pool } = yield* openPool([{}])
+      const attach = (hooks: PoolHooks.PoolHooks) =>
+        Layer.build(PoolHooks.layer(hooks).pipe(Layer.provide(Layer.succeedContext(context))))
+      yield* attach({ onRouteSettled: () => Effect.andThen(hear("first"), end) })
+      yield* attach({ onRouteSettled: () => hear("second") })
+      yield* pool("GetObjectInfo", {})
+      assert.deepStrictEqual(yield* Ref.get(heard), ["first", "second"])
+    })
+  )
+
+  // As two servers have, and a program with two pools.
+  test.effect("of one layer hear once of each pool it is over, in however many builds", () =>
+    Effect.gen(function* () {
+      const heard = yield* Ref.make(0)
+      const Counting = PoolHooks.layer({ onRouteDecision: () => Ref.update(heard, (times) => times + 1) })
+      const [first, second] = yield* Effect.all([openPool([{}]), openPool([{}])])
+      const over = ({ context }: typeof first) => Counting.pipe(Layer.provide(Layer.succeedContext(context)))
+      yield* Layer.build(Layer.merge(over(first), over(second)))
+      yield* Effect.scoped(Effect.andThen(Layer.build(over(first)), first.pool("GetObjectInfo", {})))
+      assert.strictEqual(yield* Ref.get(heard), 1)
+      yield* second.pool("GetObjectInfo", {})
+      assert.strictEqual(yield* Ref.get(heard), 2)
+      // What closed was not the last to have them.
+      yield* first.pool("GetObjectInfo", {})
+      assert.strictEqual(yield* Ref.get(heard), 3)
+    })
+  )
+
+  test.effect("have what the effect that makes them opens until their layer closes", () =>
+    Effect.gen(function* () {
+      const heard = yield* Ref.make<ReadonlyArray<string>>([])
+      const hear = (line: string) => Ref.update(heard, (all) => Array.append(all, line))
+      const { context, pool } = yield* openPool([{}])
+      const Made = PoolHooks.layerEffect(
+        Effect.as(
+          Effect.acquireRelease(hear("opened"), () => hear("closed")),
+          { onRouteDecision: () => hear("told") }
+        )
+      ).pipe(Layer.provide(Layer.succeedContext(context)))
+      yield* Effect.scoped(Effect.andThen(Layer.build(Made), pool("GetObjectInfo", {})))
+      yield* pool("GetObjectInfo", {})
+      assert.deepStrictEqual(yield* Ref.get(heard), ["opened", "told", "closed"])
+    })
+  )
+
+  // `HttpRouter.serve` builds what it serves apart, as `Served` does here.
+  test.effect("leave what a program shares above and below them shared", () =>
+    Effect.gen(function* () {
+      const built = yield* Ref.make(0)
+      const { backends } = yield* openPool([{}])
+      const Shared = Layer.effectDiscard(Ref.update(built, (times) => times + 1))
+      const Pool = Layer.provideMerge(PoolHooks.layer({}), Layer.succeed(ComfyBackends.ComfyBackends, backends))
+      const Served = Layer.effectDiscard(Layer.build(Shared))
+      yield* Layer.build(Served.pipe(Layer.provide(Layer.merge(Pool, Shared))))
+      assert.strictEqual(yield* Ref.get(built), 1)
+    })
+  )
+
+  test.effect("of one host or client hear of its calls alone, once each, as the pool's own do of all", () =>
+    Effect.gen(function* () {
+      const heard = yield* Ref.make<ReadonlyArray<string>>([])
+      const hooksOf = (name: string): PoolHooks.CallHooks => {
+        const hear = (line: string) => Ref.update(heard, (all) => Array.append(all, `${name}: ${line}`))
+        return {
+          onRouteDecision: ({ backendId }) => hear(`to ${backendId}`),
+          onFailover: ({ to }) => hear(`on to ${to}`),
+          onRouteSettled: ({ backendId }) => hear(`by ${backendId}`)
+        }
+      }
+      const opened = yield* openPool([{}, {}], { order: [gpu0, gpu1], storage: "shared", hooks: hooksOf("pool") })
+      yield* opened.reach(gpu0, mute)
+      const { context, router } = opened
+      const listened = yield* openPoolHost(opened, { hooks: hooksOf("host") })
+      const other = yield* openPoolHost(opened)
+      const client = yield* Layer.build(
+        ComfyPool.layerClient({ router, hooks: hooksOf("client") }).pipe(Layer.provide(Layer.succeedContext(context)))
+      )
+      const heardOf = (pool: Pool["pool"]) =>
+        Effect.andThen(Effect.andThen(Ref.set(heard, []), pool("GetObjectInfo", {})), Ref.get(heard))
+      const lines = ["to gpu-0", "on to gpu-1", "by gpu-1"]
+      const toldTo = (...names: ReadonlyArray<string>) =>
+        Array.flatMap(lines, (line) => Array.map(names, (name) => `${name}: ${line}`))
+      assert.deepStrictEqual(yield* heardOf(yield* listened.poolClient()), toldTo("pool", "host"))
+      assert.deepStrictEqual(yield* heardOf(yield* other.poolClient()), toldTo("pool"))
+      assert.deepStrictEqual(yield* heardOf(Context.get(client, ComfyPool.PoolClient)), toldTo("pool", "client"))
+      yield* Ref.set(heard, [])
+      yield* (yield* listened.poolClient(undefined, rpcOf(gpu1)))("GetSystemStats")
+      assert.deepStrictEqual(yield* Ref.get(heard), [
+        "pool: to gpu-1",
+        "host: to gpu-1",
+        "pool: by gpu-1",
+        "host: by gpu-1"
+      ])
+    })
+  )
+
+  test("of one host cannot ask for the health of a backend, which only the pool's are told", () => {
+    type Options = Pick<MultiHost.Options, "hooks"> | Pick<ComfyPool.Options, "hooks">
+    expectTypeOf<{ readonly hooks: PoolHooks.PoolHooks }>().not.toExtend<Options>()
+    expectTypeOf<{ readonly hooks: PoolHooks.CallHooks }>().toExtend<Options>()
+  })
+
+  test.effect("hear of a call to its end when they are detached meanwhile, and of none after it", () =>
+    Effect.gen(function* () {
+      const [isTold, goesOn, settled] = yield* Effect.all([Latch.make(), Latch.make(), Ref.make(0)])
+      const { context, pool } = yield* openPool([{}])
+      const Slow = PoolHooks.layer({
+        onRouteDecision: () => Effect.andThen(isTold.open, goesOn.await),
+        onRouteSettled: () => Ref.update(settled, (times) => times + 1)
+      })
+      const asking = yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* Layer.build(Slow.pipe(Layer.provide(Layer.succeedContext(context))))
+          const fiber = yield* Effect.forkDetach(pool("GetObjectInfo", {}))
+          yield* isTold.await
+          return fiber
+        })
+      )
+      yield* goesOn.open
+      yield* Fiber.join(asking)
+      yield* pool("GetObjectInfo", {})
+      assert.strictEqual(yield* Ref.get(settled), 1)
+    })
+  )
+
   test.effect.each(Record.keys(prompts))("keep a %s from being sent when one interrupts it at the decision", (call) =>
     Effect.gen(function* () {
       const { opened } = yield* listening({ hooks: { onRouteDecision: () => Effect.interrupt } })
@@ -240,7 +447,7 @@ layer(Platform)("The hooks of a pool", (test) => {
 
   // ComfyUI has the prompt when `onRouteSettled` is called: a caller who is
   // told that the call failed would send it again.
-  test.effect.each<readonly [says: string, hooks: PoolHooks.PoolHooks["Service"], call: keyof typeof prompts]>(
+  test.effect.each<readonly [says: string, hooks: PoolHooks.PoolHooks, call: keyof typeof prompts]>(
     Array.flatMap(Record.keys(prompts), (call) => [
       ["is told of the decision and dies", { onRouteDecision: () => Effect.die("broken") }, call] as const,
       ["is told who took it and dies", { onRouteSettled: () => Effect.die("broken") }, call] as const,

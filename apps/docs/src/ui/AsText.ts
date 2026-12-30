@@ -51,7 +51,9 @@ export const AsText = Html.component({
   name: "AsText",
   props: Schema.Struct({ href: Schema.String }),
   model: Schema.Struct({ open: Schema.Boolean, copy: Schema.Literals(["Ready", "Copied", "Failed"]) }),
-  message: Message
+  message: Message,
+  // Nothing takes the word away again for someone who comes back.
+  restore: false
 }).make({
   init: () => ({ open: false, copy: "Ready" as const }),
   update: {

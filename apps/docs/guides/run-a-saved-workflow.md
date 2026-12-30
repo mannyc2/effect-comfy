@@ -3,7 +3,7 @@ title: Run a workflow you saved
 summary: Take a workflow out of ComfyUI's editor and run it from code, with your own words in it.
 search: template, parameters
 section: Workflows in your code
-next: change-a-workflow, images-and-files
+next: change-a-workflow, images-and-files, give-an-agent-a-workflow
 ---
 
 ::Result{file="save"}
@@ -34,6 +34,8 @@ So give nodes a title in the editor, by a double click on the one they have. Whe
 
 Each value is checked before ComfyUI gets any of it. A name that no input has, a model that isn't there, a number out of range: the run fails at once and says what to write.
 
+A workflow that someone sent you often names a model you don't have. The error says where, such as node 4's `ckpt_name`. Put the name of one you have in `params`, as `"4.ckpt_name"`, and it runs.
+
 ## Make another picture each time
 
 ::Program{file="save"}
@@ -53,6 +55,7 @@ A JSON file works the same, in both formats that the editor writes: Save, and Ex
 ## From a terminal
 
 ```sh beside
+$? npm install --global effect-comfy-cli
 $ comfy run saved:postcards/autumn.json --set Positive.text="a fox in the snow" --out . | tail -n 1
 $ comfy run saved:postcards/autumn.json --set Positive.txt="a fox in the snow" || true
 ```
@@ -66,4 +69,4 @@ $ comfy run saved:postcards/autumn.json --set Positive.txt="a fox in the snow" |
 - **TemplateInvalid.** A name or a value in `params` doesn't fit, or this ComfyUI lacks a model, or a node of a PNG or an Export (API) file. The error lists everything that is wrong at once, and what you may have meant.
 - **WorkflowNotFound.** There is no such workflow. Look at what `ListWorkflows` gives, and write the folder and `.json` too. On a ComfyUI with several users, `user` in `comfy.ts` says whose workflows you mean.
 - **ConversionFailed.** What the editor saved is translated before it runs, and one of the nodes can't be: it isn't installed there, or it has changed since. The error says which node it is. Install or update it, then open the workflow and save it again.
-- **PromptValidationError.** ComfyUI refused it for something that only ComfyUI can check, such as a rule of a custom node's own.
+- **PromptValidationError.** ComfyUI refused it for something that only ComfyUI can check, such as a rule of a custom node's own. Or the file you gave isn't a workflow, and the message says what to do.

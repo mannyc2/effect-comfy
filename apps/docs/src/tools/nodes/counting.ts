@@ -84,7 +84,7 @@ export const endsAt = (
 
 /** Counts workflows. Each wire is counted at the socket that its input has on `socketsOf` its class. */
 export const countsOf = (
-  workflows: ReadonlyArray<ApiWorkflow.Nodes>,
+  workflows: ReadonlyArray<ApiWorkflow.ApiWorkflow>,
   socketsOf: (name: string) => ReadonlyArray<string> = () => []
 ): Counts => {
   const nodes = Array.flatMap(workflows, (workflow, flow) =>

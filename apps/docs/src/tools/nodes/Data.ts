@@ -58,6 +58,8 @@ export const NodeCard = Schema.Struct({
   name: Schema.String,
   title: Schema.String,
   category: Schema.String,
+  /** What it is for, in our own words. Only the classes that people use most have it. */
+  purpose: Schema.optionalKey(Schema.String),
   isEnd: Schema.optionalKey(Schema.Literal(true)),
   isPaid: Schema.optionalKey(Schema.Literal(true)),
   /** How many nodes of it the templates have, how many of the templates have one, and how many there are. */

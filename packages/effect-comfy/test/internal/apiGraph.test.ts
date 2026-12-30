@@ -3,7 +3,7 @@ import { Array, Option, Order, Record } from "effect"
 import * as ApiGraph from "../../src/internal/apiGraph.ts"
 
 const sorted = (nodes: Readonly<Record<string, Readonly<Record<string, unknown>>>>) =>
-  ApiGraph.sourcesFirst(ApiGraph.fromNodes(Record.map(nodes, (inputs) => ({ inputs }))).graph)
+  ApiGraph.sourcesFirst(ApiGraph.fromNodes(Record.map(nodes, (inputs) => ({ class_type: "Any", inputs }))).graph)
 
 const indexOf = (ids: ReadonlyArray<string>, id: string) =>
   Option.getOrElse(
@@ -41,35 +41,5 @@ describe("sourcesFirst", () => {
     assert.notDeepEqual(Record.get(loopOf, "a"), Record.get(loopOf, "save"))
     assert.isBelow(indexOf(ids, "source"), indexOf(ids, "a"))
     assert.isBelow(indexOf(ids, "b"), indexOf(ids, "save"))
-  })
-})
-
-describe("missingOutputs", () => {
-  it("finds the links past the last output of their source's class, and none from a class it does not know", () => {
-    const nodes = {
-      load: { class_type: "LoadImage", inputs: {} },
-      other: { class_type: "Unknown", inputs: {} },
-      // Not `Object.prototype`'s: neither the node nor its class is in what it is looked up in.
-      named: { class_type: "toString", inputs: {} },
-      save: {
-        class_type: "SaveImage",
-        inputs: {
-          last: ["load", 1],
-          past: ["load", 2],
-          unknown: ["other", 9],
-          inherited: ["named", 9],
-          gone: ["constructor", 9]
-        }
-      }
-    }
-
-    assert.deepStrictEqual(
-      ApiGraph.missingOutputs(
-        nodes,
-        { LoadImage: { outputs: ["IMAGE", "MASK"] }, SaveImage: { outputs: [] } },
-        ApiGraph.fromNodes(nodes).links
-      ),
-      [{ nodeId: "save", input: "past", source: "load", slot: 2, sourceClass: "LoadImage", outputs: 2 }]
-    )
   })
 })

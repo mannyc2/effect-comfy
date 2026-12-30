@@ -18,7 +18,7 @@
  *   output node that saves or shows images gives one, a PNG `GetImage` serves,
  *   named as `SaveImage` or `PreviewImage` names its files, but with the tokens
  *   of a `filename_prefix` (`%year%`) left in. A prefix that leaves the output
- *   folder fails the run at its node, as in ComfyUI.
+ *   folder fails the run at its node, as in ComfyUI, whatever the node saves.
  * - The files a server's loaders offer (`LoadImage`'s images) are there, so a
  *   workflow loading one passes as it would, and files uploaded during the
  *   run are kept (`DryRun.uploads`) for a later workflow to load. A file that

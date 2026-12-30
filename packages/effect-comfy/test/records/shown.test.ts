@@ -6,13 +6,15 @@ import { assert, layer } from "@effect/vitest"
 import { Array, Effect, Predicate, Record, type Schema, Stream, String } from "effect"
 import { ComfyError } from "../../src/index.ts"
 import { RunRecord } from "../../src/records/index.ts"
+import type { ApiWorkflow } from "../../src/workflow/index.ts"
 import { promptId } from "../reported.ts"
+import { untyped } from "../untyped.ts"
 import { Folder, recordOf } from "./recording.ts"
 
 const mark = /^~[0-9a-f]{12}$/
 
 /** The only node in the record of a run of this workflow. */
-const recorded = (nodes: Readonly<Record<string, unknown>>) =>
+const recorded = (nodes: ApiWorkflow.ApiWorkflow) =>
   Effect.gen(function* () {
     const { workflow } = yield* recordOf(Stream.empty, { workflow: nodes })
     return yield* Effect.fromOption(Array.head(Record.toEntries(workflow ?? {})))
@@ -101,7 +103,7 @@ layer(Folder)("a name in a workflow", (it) => {
   const places: ReadonlyArray<
     readonly [
       place: string,
-      nameIn: (name: string) => Readonly<Record<string, unknown>>,
+      nameIn: (name: string) => ApiWorkflow.ApiWorkflow,
       read: (id: string, node: RunRecord.RecordedNode) => string,
       shown: ReadonlyArray<string>,
       hidden: ReadonlyArray<string>
@@ -150,10 +152,25 @@ layer(Folder)("a name in a workflow", (it) => {
     })
   )
 
+  it.effect("is written for an output that was asked for as it is for the node", () =>
+    Effect.gen(function* () {
+      const saved = { class_type: "SaveImage", inputs: {} }
+      const { outputs = [], workflow } = yield* recordOf(Stream.empty, {
+        workflow: { "9": saved, "my viewer": saved },
+        outputs: ["9", "my viewer"]
+      })
+      assert.deepStrictEqual(outputs, Record.keys(workflow ?? {}))
+      assert.deepStrictEqual(
+        Array.map(outputs, (each) => RunRecord.isHidden(each)),
+        [false, true]
+      )
+    })
+  )
+
   it.effect("is not there for a node's title, nor for an entry that is no node", () =>
     Effect.gen(function* () {
       const { workflow } = yield* recordOf(Stream.empty, {
-        workflow: { "1": { class_type: "Any", inputs: {}, _meta: { title: "my node" } }, "2": "a text" }
+        workflow: { "1": { class_type: "Any", inputs: {}, _meta: { title: "my node" } }, "2": untyped("a text") }
       })
       assert.deepStrictEqual(workflow, { "1": { class_type: "Any", inputs: {} } })
     })

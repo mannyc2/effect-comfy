@@ -1,18 +1,20 @@
 /** The nodes that only the editor has, such as a Reroute, and what stands in for each. */
 import { Array, Context, Option, Predicate, Record, Schema } from "effect"
 import { type Node, NodeId } from "./model.ts"
+import { filledPattern } from "./queuedValues.ts"
 
 /**
  * What an editor-only node's output stands for.
  *
- * - `Follow`: whatever feeds input `input` of node `nodeId` in the same graph
- *   (a Reroute follows its own input).
+ * - `Follow`: whatever feeds input `input` of node `nodeId` in the graph that
+ *   the handler was given (a Reroute follows its own input).
  * - `Value`: a value for the widget of an input it is linked to (a
  *   PrimitiveNode's). As in the editor, an input it reaches through another
  *   node, such as a Reroute or a subgraph's input, keeps its own widget's
  *   value.
  * - `Nothing`: the input it feeds keeps its widget value, or is left out.
- * - `Unresolved`: it cannot be followed, for `reason`.
+ * - `Unresolved`: it cannot be followed, for `reason`, in this graph. The
+ *   handler is then asked again with the graph around it, if there is one.
  *
  * @since 0.0.0
  * @category virtual nodes
@@ -32,7 +34,7 @@ export type Resolution = typeof Resolution.Type
 
 /**
  * How one class of editor-only node resolves output `slot`, given the node
- * and the other nodes of its graph.
+ * and the nodes of its graph, or of a graph around that (see `Unresolved`).
  *
  * @since 0.0.0
  * @category virtual nodes
@@ -48,15 +50,21 @@ const followSameSlot: VirtualNode = (node, slot) => Resolution.cases.Follow.make
 
 const nothing: VirtualNode = () => Resolution.cases.Nothing.make({})
 
+// The property of a PrimitiveNode that has the editor fill in the patterns of its text.
+const fillsPatterns = Schema.is(
+  Schema.Struct({ properties: Schema.Struct({ "Run widget replace on values": Schema.Literal(true) }) })
+)
+
 /**
  * The handlers for the editor-only nodes of ComfyUI and of popular custom
  * nodes:
  *
  * - `Reroute`: passes its input through.
- * - `PrimitiveNode`: its value goes into the widgets it is linked to.
+ * - `PrimitiveNode`: its value goes into the widgets it is linked to, but not
+ *   a text whose patterns only the editor can fill in, when it queues.
  * - `Note`, `MarkdownNote`: text only.
  * - KJNodes' `SetNode` and `GetNode`: a GetNode reads what feeds the
- *   SetNode whose name widget matches its own.
+ *   SetNode whose name widget matches its own, in its graph or one around it.
  *
  * @since 0.0.0
  * @category virtual nodes
@@ -66,7 +74,14 @@ export const builtinVirtualNodes: Readonly<Record<string, VirtualNode>> = {
   PrimitiveNode: (node) =>
     Option.match(firstWidgetValue(node), {
       onNone: () => Resolution.cases.Nothing.make({}),
-      onSome: (value) => Resolution.cases.Value.make({ value })
+      onSome: (value) =>
+        Option.match(fillsPatterns(node) && Predicate.isString(value) ? filledPattern(value) : Option.none(), {
+          onNone: () => Resolution.cases.Value.make({ value }),
+          onSome: (pattern) =>
+            Resolution.cases.Unresolved.make({
+              reason: `only the editor fills in the ${pattern} patterns of its PrimitiveNode's text, which has "Run widget replace on values" on`
+            })
+        })
     }),
   Note: nothing,
   MarkdownNote: nothing,

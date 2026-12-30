@@ -41,10 +41,12 @@
  * reads; a sampler (`KSampler`, `SamplerCustom` and those named like them)
  * takes two steps, with a preview at the second; and each output node that
  * takes an image gives `outputImage`, the same one at every node, whatever its
- * `filename_prefix`. A workflow with no output node, which ComfyUI refuses,
- * runs whole and gives the image at a node `"9"`. For files named as ComfyUI
- * names them, and a workflow checked as ComfyUI checks it, take
- * `DryRun.layer`. These class types change what the prompt does:
+ * `filename_prefix`. A node of a class the fake does not have, such as a node
+ * pack's saver, counts as one when it reads another node and none reads it. A
+ * workflow with no output node, which ComfyUI refuses, runs whole and gives the
+ * image at a node `"9"`. For files named as ComfyUI names them, and a workflow
+ * checked as ComfyUI checks it, take `DryRun.layer`. These class types change
+ * what the prompt does:
  *
  * - `Fails`: that node raises, as one out of memory (`execution_error`).
  * - `Interrupted`: the prompt is interrupted at that node, after its first
@@ -72,9 +74,11 @@
  * file name change nothing.
  *
  * A workflow that succeeded is cached: sent again, it runs no node, until
- * `POST /free` asks for `free_memory`. The times of a prompt are made up, so
- * that a test can compare them: it runs from start to end at one moment in
- * November 2025, and so takes 0 ms by its history and its job.
+ * `POST /free` asks for `free_memory`. ComfyUI caches each node: a workflow
+ * changed near its end runs only what comes after the change, which an outcome
+ * plays with `cached`. The times of a prompt are made up, so that a test can
+ * compare them: it runs from start to end at one moment in November 2025, and so
+ * takes 0 ms by its history and its job.
  *
  * `POST /prompt` first replaces the nodes of each class the fake lacks and has
  * a replacement for (`nodeReplacements`), as ComfyUI does. Then, unless it
@@ -184,6 +188,7 @@ import { Socket } from "effect/socket"
 import type * as ComfyClient from "../ComfyClient.ts"
 import type * as ComfyConnection from "../ComfyConnection.ts"
 import * as ComfyHost from "../ComfyHost.ts"
+import * as RpcGuards from "../RpcGuards.ts"
 import { Connection, baseUrl } from "./internal/connection.ts"
 import { type Fake, type Options } from "./internal/fake.ts"
 import { fakeLayer } from "./internal/fakeLayer.ts"
@@ -261,6 +266,8 @@ export const layerWith = (
       disableListenLog: true,
       disableLogger: true
     }).pipe(
+      // A test of limited procedures may have a limit around the fake.
+      Layer.provide(RpcGuards.layerRateLimitDisabled),
       Layer.provideMerge(Connection),
       Layer.provideMerge(fakeLayer(options)),
       Layer.provide(Socket.layerWebSocketConstructorGlobal)

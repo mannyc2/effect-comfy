@@ -138,8 +138,8 @@ interface Uploaded {
   readonly connects: number
 }
 
-// ComfyUI adds ` (1)` to the name when it has another file under it.
-const contentName = /^[0-9a-f]{64}(?: \(\d+\))?(?:\.[0-9a-z]+)?$/u
+// ComfyUI adds ` (1)` to the name when it has another file under it, and a pool `-` and the start of the hash.
+const contentName = /^[0-9a-f]{64}(?: \(\d+\)|-[0-9a-f]{16})?(?:\.[0-9a-z]+)?$/u
 
 const extensionPattern = /^[0-9a-z]+$/u
 
@@ -179,6 +179,9 @@ const staleFiles = (error: unknown): ReadonlyArray<string> =>
  * `ComfyClient.layer` keeps its connection to itself; to give it to the cache,
  * build the client with `ComfyClient.layerFromConnection` and provide
  * `ComfyConnection.layer` with `Layer.provideMerge`.
+ *
+ * Each place it is provided has a cache of its own, for the client there. To
+ * send a photo once from several places, provide it once, around them all.
  *
  * @since 0.0.4
  * @category layers
@@ -290,4 +293,5 @@ export const layer: Layer.Layer<ComfyUploads, never, ComfyClient> = Layer.effect
       retryStale
     })
   })
-).pipe(Layer.provide(Digest.layerWebCrypto))
+  // Fresh, so that uploads for a second client do not go to the first one's ComfyUI.
+).pipe(Layer.provide(Digest.layerWebCrypto), Layer.fresh)

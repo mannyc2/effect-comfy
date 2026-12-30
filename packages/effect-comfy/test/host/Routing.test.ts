@@ -3,9 +3,9 @@
  * what a caller is told when the host doesn't take it.
  */
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, Equal, Formatter, Layer, Order, Record, Stream } from "effect"
+import { Array, Effect, Equal, Formatter, Order, Record, Stream } from "effect"
 import { TestClock } from "effect/testing"
-import { ComfyError, ComfySchema, RpcGuards } from "../../src/index.ts"
+import { ComfyError, ComfySchema } from "../../src/index.ts"
 import { ComfyRouter, PoolError, PoolRouting, PoolSchema } from "../../src/pool/index.ts"
 import { FakeComfy } from "../../src/testing/index.ts"
 import { openPoolHost, rpcOf } from "../hosts.ts"
@@ -17,19 +17,16 @@ const protocols = ["websocket", "http"] as const
 const render = workflow("KSampler")
 
 // Prefers the backend that an affinity names, and `gpu-0` without one.
-const byAffinity = Layer.succeed(
-  ComfyRouter.ComfyRouter,
-  ComfyRouter.ComfyRouter.of({
-    route: (request, candidates) =>
-      Effect.map(ComfyRouter.filterEligible(request, candidates), (eligible) =>
-        Array.sortWith(
-          Array.map(eligible, ({ id }) => id),
-          (id) => id !== (request.affinityKey ?? gpu0),
-          Order.Boolean
-        )
+const byAffinity: Effect.Effect<ComfyRouter.ComfyRouter> = Effect.succeed({
+  route: (request, candidates) =>
+    Effect.map(ComfyRouter.filterEligible(request, candidates), (eligible) =>
+      Array.sortWith(
+        Array.map(eligible, ({ id }) => id),
+        (id) => id !== (request.affinityKey ?? gpu0),
+        Order.Boolean
       )
-  })
-)
+    )
+})
 
 const ways = {
   names: PoolRouting.withBackend("gpu-1"),
@@ -42,7 +39,7 @@ layer(Platform)("A call to a host of several ComfyUIs", (test) => {
     Effect.gen(function* () {
       const asking = ways[way]
       const pool = yield* openPool([{}, { tags: [PoolSchema.BackendTag.make("big")] }], { router: byAffinity })
-      const comfy = yield* (yield* openPoolHost(pool, { protocol })).typedClient()
+      const comfy = yield* (yield* openPoolHost(pool, { protocol })).poolClient()
       yield* comfy("QueuePrompt", { workflow: render })
       assert.deepStrictEqual(yield* queuedOn(pool), [1, 0])
       yield* asking(comfy("QueuePrompt", { workflow: render }))
@@ -82,8 +79,8 @@ layer(Platform)("A call that a host of several ComfyUIs doesn't take", (test) =>
       const host = yield* openPoolHost(yield* openPool([{}, {}]), { protocol })
       const elsewhere = PoolRouting.withBackend("gpu-9")
       assertRefused(
-        yield* Effect.flip(elsewhere((yield* host.typedClient())("GetSystemStats"))),
         yield* Effect.flip(elsewhere((yield* host.poolClient())("GetSystemStats"))),
+        yield* Effect.flip(elsewhere((yield* host.client())("GetSystemStats"))),
         new PoolError.UnknownBackend({ backendId: PoolSchema.BackendId.make("gpu-9") }),
         404
       )
@@ -94,8 +91,8 @@ layer(Platform)("A call that a host of several ComfyUIs doesn't take", (test) =>
     Effect.gen(function* () {
       const host = yield* openPoolHost(yield* openPool([{}, {}]), { protocol })
       assertRefused(
-        yield* Effect.flip((yield* host.typedClient())("GetSystemStats")),
         yield* Effect.flip((yield* host.poolClient())("GetSystemStats")),
+        yield* Effect.flip((yield* host.client())("GetSystemStats")),
         new PoolError.BackendRequired({ procedure: "GetSystemStats", availableBackends: [gpu0, gpu1] }),
         400
       )
@@ -108,8 +105,8 @@ layer(Platform)("A call that a host of several ComfyUIs doesn't take", (test) =>
       const host = yield* openPoolHost(pool, { protocol })
       const huge = PoolRouting.withTags(["huge"])
       assertRefused(
-        yield* Effect.flip(Stream.runDrain(huge((yield* host.typedClient())("Run", { workflow: render })))),
         yield* Effect.flip(Stream.runDrain(huge((yield* host.poolClient())("Run", { workflow: render })))),
+        yield* Effect.flip(Stream.runDrain(huge((yield* host.client())("Run", { workflow: render })))),
         new PoolError.NoAvailableBackend({
           reason: PoolError.NoBackendReason.cases.NoMatchingTags.make({ requiredTags: ["huge"] }),
           backendIds: [gpu0, gpu1]
@@ -125,27 +122,33 @@ layer(Platform)("A host with a limit on calls", (test) => {
   test.effect.each(protocols)("refuses those above it, over %s, and says when to try again", (protocol) =>
     Effect.gen(function* () {
       const pool = yield* openPool([{}])
-      const host = yield* openPoolHost(
-        pool,
-        { protocol },
-        { limit: { limit: 2, window: "1 minute", procedures: ["QueuePrompt"] } }
-      )
-      const comfy = yield* host.typedClient()
+      const host = yield* openPoolHost(pool, {
+        protocol,
+        rateLimit: { limit: 2, window: "1 minute", procedures: ["QueuePrompt"] }
+      })
+      const comfy = yield* host.poolClient()
       const queue = comfy("QueuePrompt", { workflow: render })
       yield* queue
       yield* queue
       const refused = yield* Effect.flip(queue)
-      assert.instanceOf(refused, RpcGuards.RateLimited)
-      assert.isAbove(refused.retryAfterMs ?? 0, 0)
+      const tooMany = new ComfyError.ComfyRequestError({
+        reason: new ComfyError.ErrorStatus({
+          status: 429,
+          message: "Rate limit exceeded: try again in 30s",
+          retryAfterMs: 30_000
+        })
+      })
+      assert.deepStrictEqual(refused, tooMany)
       const elsewhere = yield* Effect.flip(PoolRouting.withBackend(queue, "gpu-9"))
-      assert.instanceOf(elsewhere, RpcGuards.RateLimited, "nor is it told that there is no such backend")
-      const asStatus = yield* Effect.flip((yield* host.poolClient())("QueuePrompt", { workflow: render }))
-      assert.instanceOf(asStatus, ComfyError.ComfyRequestError)
-      assert.strictEqual(asStatus.status, 429)
+      assert.deepStrictEqual(elsewhere, tooMany, "nor is it told that there is no such backend")
+      const toComfy = yield* Effect.flip((yield* host.client())("QueuePrompt", { workflow: render }))
+      assert.deepStrictEqual(toComfy, tooMany)
+      const pinned = yield* host.poolClient(undefined, rpcOf(gpu0))
+      assert.deepStrictEqual(yield* Effect.flip(pinned("QueuePrompt", { workflow: render })), tooMany)
       // Only the procedures it lists are counted.
       yield* comfy("GetSystemStats")
       assert.deepStrictEqual(yield* queuedOn(pool), [2])
-      yield* TestClock.adjust(refused.retryAfterMs ?? 0)
+      yield* TestClock.adjust("30 seconds")
       yield* queue
     }).pipe(Effect.scoped)
   )

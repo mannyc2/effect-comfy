@@ -1,7 +1,7 @@
 /** A workflow saved in the editor's format, converted whole, and the template settings it carries. */
 import { assert, describe, it } from "@effect/vitest"
 import { Array, Effect, Option } from "effect"
-import { EditorWorkflow, Template } from "../../../src/workflow/index.ts"
+import { EditorWorkflow, WorkflowProblem } from "../../../src/workflow/index.ts"
 import {
   nestedApi,
   nestedEditor,
@@ -11,6 +11,8 @@ import {
   txt2imgEditor
 } from "../../../src/testing/Samples.ts"
 import { samples } from "./graphs.ts"
+
+const Problem = WorkflowProblem.WorkflowProblem
 
 // The sample says of its last node which pack it is from too, which the library leaves out.
 const txt2imgApi = {
@@ -34,12 +36,19 @@ describe("A saved workflow", () => {
     })
   )
 
-  it("is told from one in the API format", () => {
-    assert.deepStrictEqual(
-      Array.map([txt2imgEditor, txt2img], (workflow) => EditorWorkflow.isEditorFormat(workflow)),
-      [true, false]
-    )
-  })
+  // The editor skips such a field of a node (`configureCanonicalField`) and of the file.
+  it.effect("may hold null in a field it can leave out", () =>
+    Effect.gen(function* () {
+      const nodes = Array.map(txt2imgEditor.nodes, (node) => ({
+        title: null,
+        widgets_values_named: null,
+        ...node,
+        mode: null
+      }))
+      const editor = yield* EditorWorkflow.decode({ ...txt2imgEditor, nodes, extra: null, definitions: null })
+      assert.deepStrictEqual(yield* EditorWorkflow.toApi(editor, yield* samples), txt2imgApi)
+    })
+  )
 
   it.effect("names the classes it uses, those inside its subgraphs too", () =>
     Effect.gen(function* () {
@@ -66,7 +75,7 @@ describe("The template settings in a workflow's extra", () => {
     Effect.gen(function* () {
       const refused = yield* Effect.flip(settingsIn({ "effect-comfy": 1 }))
       assert.deepStrictEqual(
-        Array.map(refused.problems, (problem) => Template.Problem.guards.BadSettings(problem)),
+        Array.map(refused.problems, (problem) => Problem.guards.BadSettings(problem)),
         [true]
       )
     })

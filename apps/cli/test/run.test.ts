@@ -7,6 +7,7 @@ import { ComfyError, ComfySchema } from "effect-comfy"
 import { RpcCli } from "effect-comfy/cli"
 import { FakeComfy, Samples } from "effect-comfy/testing"
 import { Template } from "effect-comfy/workflow"
+import { Unusable } from "../src/internal/unusable.ts"
 import { comfy, folderOf, layerWith, nowhere, parsed, printed, queued, refused, until } from "./comfy.ts"
 
 const eventsIn = (lines: ReadonlyArray<string>) => Effect.forEach(lines, (line) => parsed(ComfySchema.RunEvent)([line]))
@@ -48,6 +49,18 @@ layer(layerWith({}), { buildPerTest: true })("comfy run", (it) => {
       assert.strictEqual(error.tag, "Run")
       assert.strictEqual((yield* parsed(ComfyError.RunFailed)(err)).exceptionType, "torch.OutOfMemoryError")
       assert.deepStrictEqual(yield* fs.readDirectory(at("images")), [])
+    })
+  )
+
+  it.effect("says in a line that it may not make the folder for its images, before it runs anything", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const at = yield* folderOf({ "fox.json": Samples.txt2img })
+      yield* fs.makeDirectory(at("locked"), { mode: 0o555 })
+      const { error } = yield* refused(["run", at("fox.json"), "--out", at("locked/today")])
+      assert.instanceOf(error, Unusable)
+      assert.strictEqual(error.message, `${at("locked/today")}: Permission denied`)
+      assert.deepStrictEqual(yield* queued, [])
     })
   )
 
@@ -109,14 +122,9 @@ layer(layerWith({}), { buildPerTest: true })("comfy run", (it) => {
       assert.strictEqual(error.tag, "RunTemplate")
       const { problems } = yield* parsed(Template.TemplateInvalid)(err)
       assert.deepStrictEqual(problems, [
-        {
-          _tag: "BadValue",
-          name: "3.steps",
-          address: "3.steps",
-          message: "Expected a value greater than or equal to 1"
-        },
-        { _tag: "BadValue", name: "3.seed", address: "3.seed", message: 'Expected a decimal number, got "0x10"' },
-        { _tag: "BadValue", name: "3.cfg", address: "3.cfg", message: 'Expected a finite number, got "1e999"' },
+        { _tag: "BelowMin", nodeId: "3", classType: "KSampler", input: "steps", value: 0, min: 1 },
+        { _tag: "WrongKind", nodeId: "3", classType: "KSampler", input: "seed", type: "INT", value: "0x10" },
+        { _tag: "WrongKind", nodeId: "3", classType: "KSampler", input: "cfg", type: "FLOAT", value: "1e999" },
         { _tag: "UnknownName", name: "Nowhere.x", closest: [] }
       ])
       assert.deepStrictEqual(yield* queued, [])
@@ -259,6 +267,25 @@ layer(layerWith({}), { buildPerTest: true })("comfy run", (it) => {
       assert.strictEqual((yield* inputsOf("1"))?.["image"], "bird.png")
       const { error } = yield* refused(["run", at("upscale.json"), "--upload", `Photo.image=${at("gone.png")}`])
       assert.include(String.String(error), `${at("gone.png")}: There is no such file`)
+    })
+  )
+
+  it.effect("sets a model in place of one that ComfyUI lacks", () =>
+    Effect.gen(function* () {
+      const elsewhere = Record.set(Samples.txt2img, "4", {
+        class_type: "CheckpointLoaderSimple",
+        inputs: { ckpt_name: "theirs.safetensors" }
+      })
+      const at = yield* folderOf({ "fox.json": elsewhere })
+      const model = "sd_xl_base_1.0.safetensors"
+      const run = ["run", at("fox.json"), "--set", `4.ckpt_name=${model}`]
+      const { parameters } = yield* parsed(Template.Description)((yield* comfy([...run, "--params"])).out)
+      assert.lengthOf(
+        Array.filter(parameters, ({ value }) => value === "theirs.safetensors"),
+        1
+      )
+      yield* comfy(run)
+      assert.strictEqual((yield* inputsOf("4"))?.["ckpt_name"], model)
     })
   )
 

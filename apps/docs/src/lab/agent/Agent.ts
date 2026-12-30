@@ -18,7 +18,7 @@ import { feeds, rows, sceneOf } from "./draw.ts"
 import { Drawn } from "./Drawn.ts"
 import { RunAgent } from "./RunAgent.ts"
 import { Seen } from "./Seen.ts"
-import { type Story, storyOf } from "./story.ts"
+import { isOver, type Story, storyOf } from "./story.ts"
 import { Param, params, usual, type Values, WishId, wishes } from "./wishes.ts"
 
 const Message = UiSchema.TaggedEnum({
@@ -82,7 +82,9 @@ export const AgentNoDeps = Html.component({
     picked: Schema.Array(Param),
     seen: Schema.Array(Seen)
   }),
-  message: Message
+  message: Message,
+  // The run ends when someone leaves the page or loads it again.
+  restore: (model, { drawn }) => (isOver(storyOf(model.seen)) ? model : { ...model, ...usual, seen: drawn.seen })
 }).make({
   init: ({ props }) => ({ view: "demo" as const, ...usual, seen: props.drawn.seen }),
   update: ($, message) => {

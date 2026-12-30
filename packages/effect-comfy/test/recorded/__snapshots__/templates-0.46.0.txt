@@ -518,7 +518,7 @@ image_z_image_turbo_int8: seeds KSampler.seed
 llm_gemma4_text_gen: seeds none
 llm_qwen3_5_text_gen: seeds none
 llm_qwen3_text_gen: seeds none
-llm_qwen3vl_text_gen: refused: BadValue 10.mtp, BadValue 10.thinking
+llm_qwen3vl_text_gen: refused: UnknownChoice 10.mtp, WrongKind 10.thinking
 ltxv_image_to_video: seeds SamplerCustom.noise_seed
 ltxv_text_to_video: seeds SamplerCustom.noise_seed
 sd3.5_large_blur: seeds KSampler.seed

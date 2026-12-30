@@ -27,12 +27,12 @@ import { RpcClient } from "effect/rpc"
 import type { ComfyClient } from "effect-comfy"
 import { RpcCli } from "effect-comfy/cli"
 import { NodeCodegen } from "effect-comfy/graph"
-import { EditorWorkflow, NodeSpec, Template } from "effect-comfy/workflow"
+import { EditorWorkflow, NodeSpec, Workflow } from "effect-comfy/workflow"
 import { objectInfoFlag } from "../internal/objectInfo.ts"
 import { isDeclared, printDeclared } from "../internal/printError.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
-import type { Unusable } from "../internal/unusable.ts"
-import { nodesIn, readWorkflowFile } from "../internal/workflows.ts"
+import { about, type Unusable } from "../internal/unusable.ts"
+import { readWorkflowFile } from "../internal/workflows.ts"
 
 // The library's errors say to generate the file again; the CLI says how.
 const reportStale = Effect.fnUntraced(function* (error: NodeCodegen.Outdated | NodeCodegen.Unreadable) {
@@ -60,17 +60,16 @@ const classNames = (given: ReadonlyArray<string>): ReadonlyArray<string> =>
 // which the editor replaces and never queues.
 const workflowClasses = Effect.fnUntraced(function* (file: string) {
   const workflow = yield* readWorkflowFile(file)
-  if (EditorWorkflow.isEditorFormat(workflow)) {
-    const virtual = yield* EditorWorkflow.VirtualNodes
-    return Array.difference(EditorWorkflow.classTypes(yield* EditorWorkflow.decode(workflow)), Record.keys(virtual))
-  }
-  return Template.classTypes(yield* nodesIn(file, workflow))
+  return Array.difference(
+    Workflow.classTypes(workflow),
+    Workflow.isEditor(workflow) ? Record.keys(yield* EditorWorkflow.VirtualNodes) : []
+  )
 })
 
 /**
  * The command, which builds `client` only to ask the server for its node
- * classes, in a scope that closes once it has them. A declared error, and a
- * workflow in the editor's format it cannot read, are printed as JSON.
+ * classes, in a scope that closes once it has them. A declared error is
+ * printed as JSON.
  */
 export const codegen = <E, R, EH = never, RH = never>(
   client: Effect.Effect<ComfyClient.ComfyClient["Service"], E, R>,
@@ -159,27 +158,33 @@ export const codegen = <E, R, EH = never, RH = never>(
               ? fromServer
               : Effect.provideServiceEffect(fromServer, RpcClient.CurrentHeaders, headers)
         })
-        // Beside classes someone named, a module keeps those of them that it has,
-        // which can be none.
-        const unknown = picked
-          ? []
-          : Array.filter(input.module, (name) => Record.isEmptyRecord(NodeCodegen.selectModules(specs, [name])))
-        if (Array.isReadonlyArrayNonEmpty(unknown)) {
+        const selected = NodeCodegen.selectModules(specs, input.module)
+        const without = Array.filter(input.module, (name) =>
+          Record.isEmptyRecord(NodeCodegen.selectModules(specs, [name]))
+        )
+        // Of classes someone named, one of several modules may have none. A file
+        // without any class would replace one that works.
+        if (Record.isEmptyRecord(selected) || (!picked && Array.isReadonlyArrayNonEmpty(without))) {
           yield* Console.error(
-            `--module ${Array.join(unknown, ", ")}: none of the ${Record.size(specs)} node classes is in it`
+            Array.isReadonlyArrayEmpty(without)
+              ? "the node list has no node class"
+              : `--module ${Array.join(without, ", ")}: none of the ${
+                  picked ? "node classes asked for" : `${Record.size(specs)} node classes`
+                } is in it`
           )
           return yield* new RpcCli.ProcedureFailed({ tag: "codegen" })
         }
-        const selected = NodeCodegen.selectModules(specs, input.module)
         const classes = Record.size(selected)
         if (!input.check) {
           const fs = yield* FileSystem.FileSystem
           const path = yield* Path.Path
-          yield* fs.makeDirectory(path.dirname(input.out), { recursive: true })
-          const written = yield* NodeCodegen.sync(input.out, selected, {
+          const sync = NodeCodegen.sync(input.out, selected, {
             importFrom: input.importFrom,
             ...(comfyui === undefined ? {} : { comfyui })
           })
+          const written = yield* about(input.out)(
+            Effect.andThen(fs.makeDirectory(path.dirname(input.out), { recursive: true }), sync)
+          )
           return yield* Console.error(
             written
               ? `wrote ${classes} node classes to ${input.out}`

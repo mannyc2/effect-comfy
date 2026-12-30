@@ -99,6 +99,28 @@ describe("An answer only ComfyUI gives", () => {
     }).pipe(Effect.scoped)
   )
 
+  // `float(json_data["number"])` takes the `float("inf")` of a script whose prompt is to run last.
+  it.effect("holds prompts with an infinite number, which are the first and the last of the queue", () =>
+    Effect.gen(function* () {
+      const [first, next] = ["00000000-0000-4000-8000-000000000003", "00000000-0000-4000-8000-000000000002"]
+      const last = `[Infinity, "${promptId}", {}, {}, []]`
+      const comfy = yield* Network.answering((request) =>
+        python(
+          String.includes(request.url, "/api/queue")
+            ? `{"queue_running": [], "queue_pending": [${last}, [7.0, "${next}", {}, {}, []], [-Infinity, "${first}", {}, {}, []]]}`
+            : `{"${promptId}": {"prompt": ${last}, "status": {"status_str": "success"}, "outputs": {}}}`
+        )
+      )
+      const { pending } = yield* comfy("GetQueue")
+      assert.deepStrictEqual(
+        Array.map(pending, (entry) => entry.promptId),
+        [first, next, promptId]
+      )
+      const [entry] = yield* comfy("GetHistory", {})
+      assert.strictEqual(entry?.promptId, promptId)
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("lists a job whose workflow has a number for its id", () =>
     Effect.gen(function* () {
       const comfy = yield* Network.answering(() =>
@@ -119,14 +141,17 @@ describe("An answer only ComfyUI gives", () => {
   )
 
   // `"{}\n{}".format(exception, tips)`: without tips, the message ends in a line break.
-  it.effect("ends a node's error in a line break, which is left out", () =>
+  it.effect.each<readonly [how: string, sent: string, message: string]>([
+    ["without the line break at its end", "mat1 and mat2\nmust match\n", "mat1 and mat2\nmust match"],
+    ["by its type when it has no words", "\n", "RuntimeError"]
+  ])("gives what a node raised %s", ([, sent, message]) =>
     Effect.gen(function* () {
       const raised = {
         prompt_id: promptId,
         node_id: "3",
         node_type: "KSampler",
         exception_type: "RuntimeError",
-        exception_message: "mat1 and mat2\nmust match\n"
+        exception_message: sent
       }
       const comfy = yield* Network.answering((request) =>
         String.includes(request.url, "/api/jobs")
@@ -144,7 +169,6 @@ describe("An answer only ComfyUI gives", () => {
       )
       const [entry] = yield* comfy("GetHistory", {})
       const { jobs } = yield* comfy("ListJobs", {})
-      const message = "mat1 and mat2\nmust match"
       assert.deepInclude(entry, { _tag: "Failed", message })
       assert.strictEqual(jobs[0]?.executionError?.message, message)
     }).pipe(Effect.scoped)
@@ -219,21 +243,36 @@ layer(Env, { buildPerTest: true })("A prompt whose answers break off", (test) =>
     }).pipe(Effect.scoped)
   )
 
-  test.effect("is queued once, though the caller gave it no id", () =>
+  test.effect.each<readonly [what: string, route: Network.Route]>([
+    ["breaks off", Network.cutShort],
+    ["is lost", Network.lost],
+    ["is a proxy's 502", Network.proxyError(502, { reaches: true })],
+    ["is a proxy's 504", Network.proxyError(504, { reaches: true })],
+    ["is Cloudflare's 524", Network.proxyError(524, { reaches: true })]
+  ])("is queued once when the answer %s, though the caller gave it no id", ([, route]) =>
     Effect.gen(function* () {
-      const fake = yield* FakeComfy.Fake
       const network = yield* Network.cuttable
-      yield* network.reach({
-        http: ({ path }) => (path === "/api/prompt" ? Network.cutShort : Network.passes),
-        sockets: true
-      })
+      yield* network.reach({ http: Network.only("/api/prompt", route), sockets: true })
       const queued = yield* network.comfy("QueuePrompt", { workflow: waits })
       const { pending, running } = yield* network.comfy("GetQueue")
       assert.deepStrictEqual(
         Array.map([...running, ...pending], (entry) => entry.promptId),
         [queued.promptId]
       )
-      assert.lengthOf(yield* fake.posted("/prompt"), 1)
+      assert.lengthOf(yield* (yield* FakeComfy.Fake).posted("/prompt"), 1)
+    }).pipe(Effect.scoped)
+  )
+
+  test.effect("is sent once more when the proxy never passed it on", () =>
+    Effect.gen(function* () {
+      const network = yield* Network.cuttable
+      yield* network.reach({ http: Network.first("/api/prompt", Network.proxyError(502)), sockets: true })
+      const queued = yield* Network.inTime(network.comfy("QueuePrompt", { workflow: waits }))
+      const { pending, running } = yield* network.comfy("GetQueue")
+      assert.deepStrictEqual(
+        Array.map([...running, ...pending], (entry) => entry.promptId),
+        [queued.promptId]
+      )
     }).pipe(Effect.scoped)
   )
 })

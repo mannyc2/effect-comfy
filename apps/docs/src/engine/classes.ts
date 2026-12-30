@@ -37,7 +37,9 @@ const settingOf = ({ name, spec }: NodeSpec.InputSlot): Setting =>
       key: name,
       type: "COMBO",
       ...Record.getSomes({ usual: some(usual) }),
-      ...(files !== true && upload === undefined && options.length <= most && { choices: options })
+      ...(files !== true &&
+        upload === undefined &&
+        options.length <= most && { choices: Array.filter(options, (one) => isValue(one)) })
     }),
     DynamicCombo: ({ options }): Setting => ({
       key: name,
@@ -64,7 +66,7 @@ const settingsUnder = (slot: NodeSpec.InputSlot, inputs: Readonly<Record<string,
 
 /** The classes that a workflow uses, each with the inputs that its nodes have. */
 export const classesOf = (
-  workflow: ApiWorkflow.Nodes,
+  workflow: ApiWorkflow.ApiWorkflow,
   specs: Specs,
   /** Those that nothing but a workflow's file tells of. */
   guessed: ReadonlyArray<string> = []

@@ -1,9 +1,9 @@
 ---
 title: Follow a run
 summary: What your program hears while ComfyUI works, from the queue to the last file, and how to show it.
-search: streams, events, progress, websocket, webhook, callback, polling, web page, browser
+search: streams, events, progress, websocket, webhook, callback, polling
 section: Runs you can rely on
-next: when-a-run-fails, stop-and-retry
+next: when-a-run-fails, stop-and-retry, show-a-run-in-a-web-page
 ---
 
 ::Result{file="previews"}
@@ -34,11 +34,11 @@ ComfyUI reports steps twice, by two kinds of message, and you get both: `Progres
 
 ::Program{file="state"}
 
-For a progress bar you want to know how things stand, not what just happened. `PromptState.fold` adds the events up, and gives you the whole state after each: how far the run is, which node is on and what it is called, how long it has taken.
+For a progress bar you want to know how things stand, not what just happened. `PromptState.fold` adds the events up, and gives you the whole state after each. While the prompt is `Running` that is how far it is, which node is on and what it is called, and how long it has taken. The other states are `Queued`, `Succeeded`, `Failed` and `Interrupted`, and `PromptState.match` takes a function for each.
 
 It needs the `workflow` to know how many nodes there are, and what they are called.
 
-A state is plain data with a schema, `PromptState.PromptState`, so a server can send each one on to a browser as JSON.
+A state is plain data with a schema, `PromptState.PromptState`, so a server can send each one on to a browser as JSON. [Show a run in a web page](/guides/show-a-run-in-a-web-page) does that.
 
 ## See the picture develop
 
@@ -52,7 +52,7 @@ They cost bandwidth, so ask for them only where someone looks.
 
 ::Program{file="times"}
 
-`nodeMs` has how long each node took. The nodes that aren't in it had nothing to do, since ComfyUI had their results from before.
+`nodeMs` of a run that `Succeeded` has how long each node took. The nodes that aren't in it had nothing to do, since ComfyUI had their results from before.
 
 For a service there is `ComfyTrace.run`: it makes a trace of each run, with the wait in the queue and every node in it.
 
@@ -62,7 +62,7 @@ For a service there is `ComfyTrace.run`: it makes a trace of each run, with the 
 
 `QueueStatus` tells you who waits, now and after every change, whoever queued it. ComfyUI runs one prompt at a time, unless it was started with `--max-concurrent-workflows`.
 
-You can follow a prompt that is already there too: `WatchPrompt` takes its id, and goes on until it ends. ComfyUI tells its steps only to the one who queued it, so of somebody else's prompt you hear that it is queued and how it ended.
+You can follow a prompt that is already there too: `WatchPrompt` takes its id, and goes on until it ends. ComfyUI tells its steps only to the one who queued it, so of somebody else's prompt you hear that it is queued, that it runs (`Started` with `found: true`, up to five seconds late) and how it ended.
 
 ## What can go wrong
 

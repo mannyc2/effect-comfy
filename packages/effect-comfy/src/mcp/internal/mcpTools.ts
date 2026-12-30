@@ -7,6 +7,7 @@ import { Array, Context, Effect, Option, Predicate, Record, Result, Schema, Stre
 import { McpSchema, type McpServer, Tool } from "effect/ai"
 import { Headers, HttpServerRequest } from "effect/http"
 import { clashes } from "../../internal/erasedRpc.ts"
+import { isImageMimeType, mimeTypeOf } from "../../internal/media.ts"
 
 /**
  * The tool name for a procedure tag or template name: each character other
@@ -118,6 +119,22 @@ export const callHeaders = <R = never>(
     : Effect.map(Effect.context<R>(), (made) =>
         Effect.updateContext(headers, (call: Context.Context<never>) => Context.merge(made, call))
       )
+
+const MOST_PICTURE_MIB = 8
+
+/**
+ * The type of a picture that a model can be sent, or why it is not sent these
+ * bytes as one. It is read from the bytes alone, since model providers refuse
+ * an SVG, TIFF, BMP or AVIF.
+ */
+export const pictureType = (bytes: Uint8Array): Result.Result<string, string> => {
+  const mimeType = mimeTypeOf(bytes)
+  return !isImageMimeType(mimeType)
+    ? Result.fail("not a PNG, JPEG, GIF or WebP")
+    : bytes.length > MOST_PICTURE_MIB * 1024 * 1024
+      ? Result.fail(`over ${MOST_PICTURE_MIB} MiB, the most a model is sent`)
+      : Result.succeed(mimeType)
+}
 
 /** What a streaming tool returns: how many elements arrived and the last one. */
 export const streamSummary = <S extends Schema.Top>(element: S) =>

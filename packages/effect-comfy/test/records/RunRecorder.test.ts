@@ -1,5 +1,5 @@
 /** When `RunRecorder.record` writes, whose run it writes down, and what it does when it cannot. */
-import { NodeServices } from "@effect/platform-node"
+import { NodeServices, NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import {
   Array,
@@ -14,17 +14,21 @@ import {
   Fiber,
   FileSystem,
   Layer,
+  MutableRef,
   Option,
   Path,
   Ref,
-  Stream
+  Stream,
+  String
 } from "effect"
-import { HttpClient } from "effect/http"
+import { FetchHttpClient, HttpClient } from "effect/http"
 import { TestClock } from "effect/testing"
 import { ComfyClient, ComfyConnection, ComfyError, ComfySchema } from "../../src/index.ts"
+import { ComfyBackends, ComfyPool, ComfyRouter } from "../../src/pool/index.ts"
 import { RunRecord, RunRecorder, RunRecords } from "../../src/records/index.ts"
 import { FakeComfy, Samples } from "../../src/testing/index.ts"
 import { FakeComfyNode } from "../FakeComfyNode.ts"
+import { answering } from "../network.ts"
 import { promptId } from "../reported.ts"
 import {
   asTimePasses,
@@ -50,6 +54,7 @@ const inSampler = [
 ]
 const succeeded = RunEvent.cases.Succeeded.make({ promptId, outputs: {} })
 const failing = new ComfyError.RunFailed({ promptId, message: "a node failed" })
+const unanswered = new ComfyError.ComfyRequestError({ reason: new ComfyError.ComfyUnreachable({}) })
 
 /** These events, and then nothing more for as long as anyone waits. */
 const thenNothing = (events: ReadonlyArray<ComfySchema.RunEvent>) =>
@@ -88,6 +93,20 @@ layer(Folder, { buildPerTest: true })("a record", (it) => {
         recordWhen(() => true)
       )
       assert.deepStrictEqual([record.promptId, record.queued, record.outcome], [undefined, undefined, undefined])
+    })
+  )
+
+  it.effect("has the id that the program chose, though ComfyUI never answers", () =>
+    Effect.gen(function* () {
+      const options = { promptId }
+      const waiting = yield* whileRecorded(
+        Stream.never,
+        recordWhen(() => true),
+        options
+      )
+      const record = yield* recordOf(Stream.fail(unanswered), options)
+      assert.deepStrictEqual([waiting.promptId, record.promptId, record.queued], [promptId, promptId, undefined])
+      assert.deepStrictEqual(record.outcome, { _tag: "Broken", error: "ComfyUnreachable" })
     })
   )
 
@@ -288,6 +307,129 @@ layer(Layer.merge(Folder, NumberedBoots))("a ComfyUI that says when it was start
       const { server } = yield* recordOf(comfy("Run", { workflow }), { comfy })
       assert.isDefined(server?.comfyui)
       assert.isUndefined(server?.bootId)
+    }).pipe(Effect.scoped)
+  )
+})
+
+const Network = Layer.merge(FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor)
+
+// Nothing answers there.
+const nowhere = { baseUrl: new URL("http://127.0.0.1:9") }
+
+const Several = ComfyPool.layerComfyClient({ router: ComfyRouter.roundRobin }).pipe(
+  Layer.provide(
+    ComfyBackends.layer(
+      { "gpu-0": { connection: nowhere }, "gpu-1": { connection: nowhere } },
+      { healthCheckInterval: false }
+    )
+  )
+)
+
+layer(Layer.merge(Folder, Network), { buildPerTest: true })("a run through what doesn't say what it is", (it) => {
+  it.effect.each<readonly [name: string, client: typeof Several, server: RunRecord.Server]>([
+    ["is recorded with that a pool of several ComfyUIs answered", Several, { answered: true }],
+    ["is recorded with that nothing did", ComfyClient.layer(nowhere), { answered: false }]
+  ])("%s", ([, client, server]) =>
+    Effect.gen(function* () {
+      const comfy = Context.get(yield* buildNew(client), ComfyClient.ComfyClient)
+      const record = yield* recordOf(Stream.fail(unanswered), { comfy })
+      assert.deepStrictEqual(record.server, server)
+    }).pipe(Effect.scoped)
+  )
+})
+
+/** What stands in front of a ComfyUI that is off says so for every path. */
+const always = (answer: () => Response) => ({ stats: answer, features: answer })
+
+layer(Folder, { buildPerTest: true })("a run that something answered", (it) => {
+  it.effect.each<
+    readonly [
+      name: string,
+      answers: { readonly stats: () => Response; readonly features: () => Response },
+      server: RunRecord.Server
+    ]
+  >([
+    [
+      "is recorded with a ComfyUI that can't say what it is, and doesn't tell its starts",
+      {
+        stats: () => new Response("CUDA unknown error", { status: 500 }),
+        features: () => Response.json({ supports_preview_metadata: true })
+      },
+      { answered: true }
+    ],
+    ...Array.map(
+      [
+        ["a proxy", () => new Response("", { status: 502 })],
+        ["a tunnel", () => new Response("", { status: 404 })],
+        ["a page to sign in", () => new Response("<html>Sign in</html>")]
+      ] as const,
+      ([name, answer]) =>
+        [`is recorded with that no ComfyUI did when it was ${name}`, always(answer), { answered: false }] as const
+    )
+  ])("%s", ([, { features, stats }, server]) =>
+    Effect.gen(function* () {
+      const comfy = yield* answering(({ url }) => (String.endsWith(url, "/system_stats") ? stats() : features()))
+      const record = yield* recordOf(Stream.fail(unanswered), { comfy })
+      assert.deepStrictEqual(record.server, server)
+    }).pipe(Effect.scoped)
+  )
+})
+
+const inStart = (bootId: string) => Response.json({ server_boot_id: bootId })
+const nothing = () => new Response("", { status: 502 })
+const [finished, lost] = [Stream.make(queued, started, succeeded), Stream.fail(unanswered)]
+
+layer(Folder, { buildPerTest: true })("a ComfyUI that is started during a run", (it) => {
+  it.effect.each<
+    readonly [
+      name: string,
+      events: Stream.Stream<ComfySchema.RunEvent, typeof unanswered>,
+      answers: ReadonlyArray<Response>,
+      before: RunRecord.Server,
+      after: RunRecord.Server
+    ]
+  >([
+    [
+      "is recorded with the start in which the prompt was queued",
+      finished,
+      [inStart("boot-1"), inStart("boot-2")],
+      { bootId: "boot-1" },
+      { bootId: "boot-2" }
+    ],
+    [
+      "is recorded with the last start that is known",
+      finished,
+      [inStart("boot-1"), nothing()],
+      { bootId: "boot-1" },
+      { bootId: "boot-1" }
+    ],
+    [
+      "may have got a prompt that it gave no answer to",
+      lost,
+      [nothing(), inStart("boot-1")],
+      { answered: false },
+      { bootId: "boot-1" }
+    ],
+    ["got none when it never answers", lost, [nothing(), nothing()], { answered: false }, { answered: false }]
+  ])("%s", ([, events, answers, before, after]) =>
+    Effect.gen(function* () {
+      const next = MutableRef.make(answers)
+      const comfy = yield* answering(({ url }) => {
+        const [answer = nothing(), ...rest] = String.endsWith(url, "/features") ? MutableRef.get(next) : []
+        if (rest.length > 0) {
+          MutableRef.set(next, rest)
+        }
+        return answer
+      })
+      const gate = yield* Deferred.make<void>()
+      const following = yield* Effect.forkChild(recordOf(behind(gate, events), { comfy }))
+      // The first answer is there before ComfyUI has the prompt.
+      const first = yield* asTimePasses(
+        recordWhen(({ server }) => server?.bootId !== undefined || server?.answered !== undefined)
+      )
+      yield* Deferred.succeed(gate, undefined)
+      const last = yield* Fiber.join(following)
+      assert.deepStrictEqual([first.server, last.server], [before, after])
     }).pipe(Effect.scoped)
   )
 })

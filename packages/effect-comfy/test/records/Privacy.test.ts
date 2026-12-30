@@ -8,9 +8,12 @@ import { Array, Effect, Layer, Record, Stream, String } from "effect"
 import { ComfyClient, ComfyError, ComfySchema } from "../../src/index.ts"
 import { RunRecord, type RunRecorder } from "../../src/records/index.ts"
 import { FakeComfy, Samples } from "../../src/testing/index.ts"
-import { EditorWorkflow, Template } from "../../src/workflow/index.ts"
+import { EditorWorkflow, Template, WorkflowProblem } from "../../src/workflow/index.ts"
 import { promptId } from "../reported.ts"
+import { untyped } from "../untyped.ts"
 import { files, Folder, recordOf, texts } from "./recording.ts"
+
+const Problem = WorkflowProblem.WorkflowProblem
 
 const { RunEvent } = ComfySchema
 
@@ -54,7 +57,7 @@ const workflow = {
   "10": { class_type: "LoadImage", inputs: { image: `${secret}.png` } },
   "11": { class_type: `workflow>${secret}`, inputs: {} },
   "12": { class_type: `SubgraphBlueprint.${secret}`, inputs: {} },
-  "13": secret,
+  "13": untyped(secret),
   [secret]: { class_type: "EmptyLatentImage", inputs: { width: 512, height: 512, batch_size: 1 } }
 }
 
@@ -77,7 +80,8 @@ const nodeErrors: ComfySchema.NodeErrors = {
 const picture = { filename: `${secret}.png`, subfolder: secret, type: "output" } as const
 
 const events = Stream.fromIterable<ComfySchema.RunEvent>([
-  RunEvent.cases.Queued.make({ promptId, queueNumber: 1, nodeErrors, workflow }),
+  // Not made with `make`, which refuses a workflow with an entry that is no node.
+  { _tag: "Queued", promptId, queueNumber: 1, nodeErrors, workflow, outputs: ["9", secret] },
   RunEvent.cases.Started.make({ promptId }),
   RunEvent.cases.Cached.make({ promptId, nodes: ["4", `${secret} cached`] }),
   RunEvent.cases.ProgressState.make({
@@ -120,22 +124,36 @@ const errors: Readonly<Record<string, unknown>> = {
     errorType: `${secret} error`,
     nodeErrors: {}
   }),
+  "a node that ComfyUI does not have": new ComfyError.PromptValidationError({
+    message: secret,
+    errorType: "missing_node_type",
+    details: secret,
+    extraInfo: { nodeId: secret, classType: `workflow/${secret}`, nodeTitle: secret },
+    nodeErrors: {}
+  }),
   "the template's check": new Template.TemplateInvalid({
     problems: [
-      Template.Problem.cases.BadValue.make({
+      Problem.cases.BadValue.make({
+        nodeId: secret,
+        classType: `workflow>${secret}`,
+        input: `${secret} input`,
         name: `${secret}.text`,
-        address: `${secret}.${secret} input`,
         message: `Expected a number, got "${secret}"`
       }),
-      Template.Problem.cases.BadSettings.make({ message: secret }),
-      Template.Problem.cases.UnknownNodeClass.make({ nodeId: secret, classType: `workflow>${secret}` }),
-      Template.Problem.cases.AmbiguousName.make({ name: secret, candidates: [secret] })
+      Problem.cases.BadSettings.make({ message: secret }),
+      Problem.cases.UnknownNodeClass.make({ nodeId: secret, classType: `workflow>${secret}` }),
+      Problem.cases.AmbiguousName.make({ name: secret, candidates: [secret] })
     ]
   }),
   "the conversion": new EditorWorkflow.ConversionFailed({
     problems: [
-      EditorWorkflow.Problem.cases.Malformed.make({ message: secret }),
-      EditorWorkflow.Problem.cases.Unresolved.make({ nodeId: secret, input: `${secret} input`, reason: secret })
+      Problem.cases.Malformed.make({ message: secret }),
+      Problem.cases.Unresolved.make({
+        nodeId: secret,
+        classType: `workflow>${secret}`,
+        input: `${secret} input`,
+        reason: secret
+      })
     ]
   }),
   "a missing workflow": new ComfyError.WorkflowNotFound({ path: ComfySchema.WorkflowPath.make(`${secret}.json`) }),
@@ -158,6 +176,7 @@ const endings: ReadonlyArray<readonly [name: string, ending: Stream.Stream<Comfy
 
 const options: RunRecorder.Options = {
   workflow,
+  outputs: ["9", secret],
   source: { kind: "file", name: `${secret}.json` },
   url: `http://${secret}:${secret}@127.0.0.1:8188/${secret}?token=${secret}#${secret}`
 }

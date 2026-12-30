@@ -2,7 +2,7 @@
 import { Schema } from "effect"
 import { Markdown } from "effect/ui/html"
 import { Code, Line } from "../data/Doc.ts"
-import { Program } from "../program/Output.ts"
+import { Page, Program } from "../program/Output.ts"
 
 /** The parts of the list of guides, in its order. */
 export const Section = Schema.Literals([
@@ -44,7 +44,9 @@ export const Exhibit = Schema.TaggedUnion({
     printed: Schema.Array(Schema.Struct({ text: Schema.String, isError: Schema.Boolean })),
     /** Each with what it was at first, if the program wrote it more than once. */
     pictures: Schema.Array(Schema.Struct({ name: Schema.String, frames: Schema.NonEmptyArray(Frame) }))
-  }
+  },
+  /** The same of a program with a web page. */
+  WebPage: { page: Page }
 })
 export type Exhibit = typeof Exhibit.Type
 

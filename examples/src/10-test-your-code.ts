@@ -18,7 +18,7 @@ import { NodeRuntime, NodeServices, NodeSocket } from "@effect/platform-node"
 import { Array, Config, Console, Context, Effect, FileSystem, Layer, Option, Schema, Stdio, String } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { ComfyClient, ComfyError, ComfySchema } from "effect-comfy"
-import { Template } from "effect-comfy/workflow"
+import { WorkflowProblem } from "effect-comfy/workflow"
 
 /** A cover could not be made. `reason` says why, for a person to read. */
 export class CoverFailed extends Schema.TaggedError<CoverFailed, { readonly brand: unique symbol }>()("CoverFailed", {
@@ -76,7 +76,7 @@ export const layer = (options: { readonly workflow: string }) =>
               fail(
                 title,
                 Array.join(
-                  Array.map(error.problems, (problem) => Template.describeProblem(problem)),
+                  Array.map(error.problems, (problem) => WorkflowProblem.describe(problem)),
                   "; "
                 )
               ),

@@ -18,7 +18,7 @@ You have a workflow as a file, and want it a little different: another text, mor
 
 ::Program{file="read"}
 
-A workflow in this format is an object with a node for each number. `ApiWorkflow.Nodes` is its schema, so a file that isn't a workflow fails here, and says where.
+A workflow in this format is an object with a node for each number. `ApiWorkflow.ApiWorkflow` is its schema, so a file that isn't a workflow fails here, and says where.
 
 ## Set values
 
@@ -50,6 +50,7 @@ A link is the number of a node, and which of its outputs, counted from 0.
 
 ```sh beside
 $$ cp $SITE/samples/files/poster.json .
+$? npm install --global effect-comfy-cli
 $ comfy to-ts poster.json
 ```
 
@@ -61,5 +62,5 @@ From there on it is a workflow like any that [you write yourself](/guides/write-
 
 - **SingleNodeNotFound.** No node is like that, or several are. The error names them. Give the one you mean a title in the editor, or pass `findSingle` a function that picks it.
 - **UnknownNodes.** You gave `patch` the number of a node that isn't there.
-- **The file has `nodes` and `links` in it.** That is the editor's own format. Export it with **Export (API)**, or run `comfy convert`. In a program, `EditorWorkflow.toApi` does the same, with the node definitions that `GetObjectInfo` gives.
+- **"This workflow is as ComfyUI's editor saves it."** The file is in the editor's own format, with `nodes` and `links` in it. Export it with **Export (API)**, or run `comfy convert`. In a program, `EditorWorkflow.toApi` does the same, with the node definitions that `GetObjectInfo` gives.
 - **ComfyUI refuses the result.** `patch` sets what you give it, whether the node takes it or not. `ComfyPreflight.check` tells you before you queue, as in [write a workflow](/guides/write-a-workflow#mistakes-that-only-your-comfyui-knows).

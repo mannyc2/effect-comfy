@@ -11,9 +11,11 @@
 import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import { Array, Effect, Equal, Layer, Option, Order, Predicate, Record, Result, Schema, String } from "effect"
-import { type ApiWorkflow, EditorWorkflow, NodeSpec } from "../../src/workflow/index.ts"
+import { type ApiWorkflow, EditorWorkflow, NodeSpec, WorkflowProblem } from "../../src/workflow/index.ts"
 import * as EditorInputs from "../../src/internal/editorInputs.ts"
 import * as Recording from "./Recording.ts"
+
+const Problem = WorkflowProblem.WorkflowProblem
 
 /** What the recorder writes for an input the editor's 3D viewer fills (`scripts/fixtures/Record.ts`). */
 const viewerValue = "<filled by the editor's 3D viewer when it queues>"
@@ -89,23 +91,15 @@ const line = Effect.fnUntraced(function* (
   if (Result.isFailure(ours)) {
     const reasons = Array.dedupe(
       Array.map(ours.failure.problems, (problem) =>
-        EditorWorkflow.Problem.match(problem, {
-          WidgetsMismatch: ({ classType, expected, actual }) =>
-            `WidgetsMismatch ${classType} (${actual} saved for ${expected})`,
-          UnknownNodeClass: ({ classType }) => `UnknownNodeClass ${classType}`,
-          QueueTimeValue: ({ input }) => `QueueTimeValue ${input}`,
-          Unresolved: ({ input }) => `Unresolved ${input}`,
-          GroupNodes: () => "GroupNodes",
-          Malformed: () => "Malformed",
-          // What only `fromApi` reports.
-          EditorOnlyClass: ({ classType }) => `EditorOnlyClass ${classType}`,
-          MalformedLink: ({ input }) => `MalformedLink ${input}`,
-          MissingSource: ({ input }) => `MissingSource ${input}`,
-          MissingOutput: ({ input }) => `MissingOutput ${input}`,
-          Loop: () => "Loop",
-          UnknownInput: ({ classType, input }) => `UnknownInput ${classType}.${input}`,
-          Unplaceable: ({ input }) => `Unplaceable ${input}`
-        })
+        Problem.matchOrElse(
+          problem,
+          {
+            WidgetsMismatch: ({ classType, expected, actual }) =>
+              `WidgetsMismatch ${classType} (${actual} saved for ${expected})`,
+            UnknownNodeClass: ({ classType }) => `UnknownNodeClass ${classType}`
+          },
+          ({ _tag: tag, ...of }) => `${tag}${"input" in of ? ` ${of.input}` : ""}`
+        )
       )
     )
     return ["refused", `${template.name}: refused: ${Array.join(Array.sort(reasons, Order.String), ", ")}`]
@@ -217,9 +211,8 @@ for (const version of Recording.recorded) {
               if (Result.isFailure(written)) {
                 // One saved value can feed two inputs, of which `withOthers` changed
                 // one. Then the refusal is about the other, and all it changed is held.
-                const isKept = (problem: EditorWorkflow.Problem) =>
-                  EditorWorkflow.Problem.guards.Unplaceable(problem) &&
-                  Equal.equals(inputOf(api, problem), inputOf(prompt, problem))
+                const isKept = (problem: WorkflowProblem.WorkflowProblem) =>
+                  Problem.guards.Unplaceable(problem) && Equal.equals(inputOf(api, problem), inputOf(prompt, problem))
                 const problems = Array.filter(written.failure.problems, (problem) => !isKept(problem))
                 return Array.isReadonlyArrayNonEmpty(problems)
                   ? [`${name}: ${new EditorWorkflow.ConversionFailed({ problems }).message}`]

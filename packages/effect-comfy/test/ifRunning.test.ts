@@ -45,7 +45,7 @@ const watched = Effect.fnUntraced(function* (options?: { readonly losesAnswer?: 
 })
 
 const clientOver = (connection: Layer.Layer<ComfyConnection.ComfyConnection>) =>
-  Effect.map(Layer.build(Layer.fresh(ComfyClient.layerFromConnection).pipe(Layer.provide(connection))), (context) =>
+  Effect.map(Layer.build(ComfyClient.layerFromConnection.pipe(Layer.provide(connection))), (context) =>
     Context.get(context, ComfyClient.ComfyClient)
   )
 

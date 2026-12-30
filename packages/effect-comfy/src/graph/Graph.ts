@@ -58,11 +58,13 @@ import { Array, Formatter, Match, Option, Order, Predicate, Record, Result, Sche
 import type { Choice, UploadKind } from "../workflow/NodeSpec.ts"
 import * as ApiWorkflow from "../workflow/ApiWorkflow.ts"
 import type { ApiNode } from "../workflow/ApiWorkflow.ts"
+import type { WorkflowProblem } from "../workflow/WorkflowProblem.ts"
 import * as ApiGraph from "../internal/apiGraph.ts"
 import { dependencyOrder } from "../internal/dependencyOrder.ts"
 import { type linkValues, linkValueSchema, widgetValueSchema } from "../internal/linkValues.ts"
 import { byNameAndPosition } from "../internal/nodeOutputs.ts"
 import * as Numbers from "../internal/numbers.ts"
+import { oneOf } from "../internal/oneOf.ts"
 import * as Validation from "../internal/validation.ts"
 import { hashOf } from "./internal/fingerprint.ts"
 import type { ModelNames } from "./ModelNames.ts"
@@ -183,7 +185,7 @@ export interface Dynamic extends Input<never, true> {
  * How an Autogrow names the inputs it grows: from a list of names, or as a
  * `prefix` numbered from 0 to below `max` (`image0`, `image1`, ...).
  *
- * @since 0.0.4
+ * @since 0.0.5
  * @category models
  */
 export type CopyNames = ReadonlyArray<string> | { readonly prefix: string; readonly max: number }
@@ -997,7 +999,8 @@ type NoNodes<I> = {
  * Makes a node by class name alone, for a class without generated types, or to
  * send a node as it is given: its inputs are not checked and get no defaults.
  * Another node is linked by its output, never by a `["4", 0]` as a workflow has
- * it, which throws `ListReadsAsLink`.
+ * it, which throws `ListReadsAsLink`. An input that takes several has a name for
+ * each (`images.image0`), and a list of outputs throws `NodeInValue`.
  *
  * **Example** (Using a node class that has no generated types)
  *
@@ -1256,7 +1259,7 @@ export class NoNodeId extends Schema.TaggedError<NoNodeId, { readonly brand: uni
  * list, so it cannot be sent: it would give the node that output instead, or,
  * with no such node, stop ComfyUI. `input` is the name it is sent under.
  *
- * @since 0.0.12
+ * @since 0.0.13
  * @category errors
  */
 export class ListReadsAsLink extends Schema.TaggedError<ListReadsAsLink, { readonly brand: unique symbol }>()(
@@ -1269,6 +1272,28 @@ export class ListReadsAsLink extends Schema.TaggedError<ListReadsAsLink, { reado
   override get message(): string {
     const [text, number] = this.value
     return `${this.classType}'s ${this.input} was given ${Formatter.format(this.value)}, which ComfyUI reads as a link to output ${number} of node ${Formatter.format(text)}, not as a list. To send a list, write its number as text; to link to a node, give one of its outputs.`
+  }
+}
+
+/**
+ * A node was given another node where ComfyUI takes a value or one output, or
+ * a list or an object that holds a node or an output. Only an input itself can
+ * be linked, so it would be sent as an empty object. The types let one through
+ * for a node made by class name alone, and behind `unknown`. `input` is the
+ * name it is sent under.
+ *
+ * @since 0.0.16
+ * @category errors
+ */
+export class NodeInValue extends Schema.TaggedError<NodeInValue, { readonly brand: unique symbol }>()("NodeInValue", {
+  classType: Schema.String,
+  input: Schema.String
+}) {
+  /**
+   * @since 0.0.16
+   */
+  override get message(): string {
+    return `${this.classType}'s ${this.input} was given a node, or a list or an object that holds a node or an output, which ComfyUI cannot read. Give each input one output of a node, such as loader.VAE or node.output(0). An input that takes several has a name for each, such as images.image0.`
   }
 }
 
@@ -1431,7 +1456,7 @@ export interface BuildOptions {
    *
    * @since 0.0.5
    */
-  readonly onto?: ApiWorkflow.Nodes | undefined
+  readonly onto?: ApiWorkflow.ApiWorkflow | undefined
 }
 
 /**
@@ -1446,10 +1471,9 @@ export interface BuildOptions {
  * **Example** (Putting a LoRA between a saved workflow's loader and its sampler)
  *
  * ```ts import.meta.vitest
- * import { Result, Schema } from "effect"
+ * import { Result } from "effect"
  * import { Graph } from "effect-comfy/graph"
  * import { Samples } from "effect-comfy/testing"
- * import { ApiWorkflow } from "effect-comfy/workflow"
  *
  * const Loader = Graph.node("CheckpointLoaderSimple", {
  *   inputs: { ckpt_name: Graph.file() },
@@ -1460,14 +1484,13 @@ export interface BuildOptions {
  *   outputs: [["MODEL", "MODEL"]]
  * })
  *
- * const saved = Schema.decodeUnknownSync(ApiWorkflow.Nodes)(Samples.txt2img)
- * const withLora = Result.map(Graph.findSingle(saved, Loader), (loader) =>
+ * const withLora = Result.map(Graph.findSingle(Samples.txt2img, Loader), (loader) =>
  *   Graph.build(
  *     (graph) => {
  *       const lora = graph.add(Lora, { model: loader.MODEL, lora_name: "ink.safetensors" })
  *       graph.replaceUses(loader.MODEL, lora)
  *     },
- *     { onto: saved }
+ *     { onto: Samples.txt2img }
  *   )
  * )
  * const workflow = Result.getOrThrow(withLora)
@@ -1480,7 +1503,7 @@ export interface BuildOptions {
  * @category getters
  */
 export const findSingle = <I extends Inputs, O extends Outputs>(
-  workflow: ApiWorkflow.Nodes,
+  workflow: ApiWorkflow.ApiWorkflow,
   nodeClass: Node<I, O>,
   filter: ApiWorkflow.NodeFilter = {}
 ): Result.Result<Handle<O>, ApiWorkflow.SingleNodeNotFound> =>
@@ -1576,13 +1599,26 @@ const sentAll = (prefix: string, inputs: Inputs, values: Readonly<Record<string,
   )
 ]
 
+// Whether a value is a node or an output, or has one in it. It is read `depth`
+// deep, which ends in one that holds itself too.
+const holdsNode = (value: unknown, depth = 5): boolean =>
+  isOutput(value) ||
+  Predicate.hasProperty(value, CallTypeId) ||
+  Predicate.hasProperty(value, NodeTypeId) ||
+  (depth > 0 &&
+    Predicate.isObjectOrArray(value) &&
+    Array.some(Array.isArray(value) ? value : Record.values(value), (each) => holdsNode(each, depth - 1)))
+
 // What a node of a class sends for `values` given to `inputs`, which are none
 // when nothing describes them.
 const sentBy = (classType: string, inputs: Inputs, values: Readonly<Record<string, unknown>>): ReadonlyArray<Sent> =>
   Result.getOrThrow(
     Result.all(
-      Array.map(sentAll("", inputs, values), (sent): Result.Result<Sent, ListReadsAsLink> => {
+      Array.map(sentAll("", inputs, values), (sent): Result.Result<Sent, ListReadsAsLink | NodeInValue> => {
         const [input, value] = sent
+        if (!isOutput(value) && holdsNode(value)) {
+          return Result.fail(new NodeInValue({ classType, input }))
+        }
         return Option.match(ApiGraph.asMisread(value), {
           onNone: () => Result.succeed(sent),
           onSome: (list) => Result.fail(new ListReadsAsLink({ classType, input, value: list }))
@@ -1994,7 +2030,7 @@ const valueSchema = (input: Input): Option.Option<Schema.Top> => {
         Match.when("BOOLEAN", () => Option.some(Schema.Boolean)),
         // A `file` input's choices are the server's, so any name is one.
         Match.when("COMBO", () => {
-          const choice = input.options === undefined ? Schema.String : Schema.Literals(input.options)
+          const choice = input.options === undefined ? Schema.String : oneOf(input.options)
           return Option.some(input.multiselect === true ? Schema.Array(choice).check(ApiGraph.isNoLink) : choice)
         }),
         Match.when("widget", () => Option.some(widgetValueSchema(input.type))),
@@ -2119,69 +2155,6 @@ export function toSchema(described: Node | Input): Schema.Top {
 // -----------------------------------------------------------------------------
 
 /**
- * One thing wrong with a workflow that ComfyUI would refuse, or could not
- * run, as `validate` finds it. Each names the node (its id and class) and
- * the input, as the workflow names it (`images.image1`, `loras.0.strength`),
- * and holds what it takes to fix it.
- *
- * - `UnknownNodeClass`: the node classes have none of the node's class;
- *   `closest` holds the class names nearest to it.
- * - `MissingInput`: a required input is neither linked nor given a value.
- * - `WrongKind`: a value of another kind than the input's `type` takes: not a
- *   number for an `INT` or a `FLOAT`, not text for a `STRING`, not `true` or
- *   `false` for a `BOOLEAN`, not a choice for a `COMBO`, or anything but one
- *   of its keys (a link, say) for a DynamicCombo (`COMFY_DYNAMICCOMBO_V3`).
- * - `NotInteger`: a number with a fraction for an `INT`.
- * - `BelowMin`, `AboveMax`: a number past the input's `min` or `max`.
- * - `UnknownChoice`: a value that is not one of a combo's choices; `choices` holds
- *   the nearest, or all of them when none is near and there are few.
- * - `UnknownOption`: a DynamicCombo holds a key that none of its options has.
- * - `MalformedLink`: a list that is no link (ComfyUI reads every list as one), or
- *   a list value of one text and one number, which it reads as one too.
- * - `MissingSource`, `MissingOutput`: a link to a node the workflow does not
- *   have, or to an output its class does not have.
- * - `TypeMismatch`: a link to an output of a type the input does not take.
- * - `Loop`: `nodes` feed each other in a loop.
- * - `TooFewCopies`: an Autogrow is given fewer than the `min` copies its
- *   template requires; `missing` names those left out.
- * - `TooFewRows`, `TooManyRows`: a DynamicGroup has fewer rows than its `min`,
- *   or a row numbered `max` or more.
- * - `UnknownRowInput`: a name under a DynamicGroup that is no
- *   `<group>.<row>.<field>` of it.
- *
- * @since 0.0.4
- * @category validating
- */
-export const Problem = Validation.OfflineProblem
-
-/**
- * @since 0.0.4
- * @category validating
- */
-export type Problem = typeof Problem.Type
-
-/**
- * What is wrong, and what to do about it.
- *
- * **Example** (Explaining a value past an input's maximum)
- *
- * ```ts import.meta.vitest
- * import { Graph } from "effect-comfy/graph"
- *
- * const problem = Graph.Problem.cases.AboveMax.make({ nodeId: "3", classType: "KSampler", input: "denoise", value: 1.5, max: 1 })
- *
- * Graph.describeProblem(problem) // => "Node 3 (KSampler)'s denoise is 1.5, above its maximum of 1. Give it 1 or less."
- * ```
- *
- * @since 0.0.4
- * @category validating
- */
-export const describeProblem: (problem: Problem) => string = Validation.describe({
-  lacks: "a class the node classes it was checked against do not have",
-  otherwise: (id) => `Generate the node classes again (comfy codegen) from a server that has it, or remove node ${id}.`
-})
-
-/**
  * The node classes `validate` checks a workflow against: `Node`s by any
  * name, such as the module `comfy codegen` writes
  * (`import * as Nodes from "./nodes.ts"`), whose `generatedFrom`, no class,
@@ -2275,11 +2248,13 @@ const classOf = (nodeClass: Node): Validation.Class => ({
  * check a value given to an input that takes links, nor a name the class does
  * not declare, but for two things that can stop ComfyUI: a list value that it
  * reads as a link, and, under such a name, a link to a node that is not there.
+ * `WorkflowProblem.describe` puts a problem in words.
  *
  * **Example** (Finding a value past its maximum and a missing link)
  *
  * ```ts import.meta.vitest
  * import { Graph } from "effect-comfy/graph"
+ * import { WorkflowProblem } from "effect-comfy/workflow"
  *
  * const EmptyLatentImage = Graph.node("EmptyLatentImage", {
  *   inputs: { width: Graph.int({ default: 512, min: 16, max: 16384 }), height: Graph.int({ default: 512, min: 16, max: 16384 }) },
@@ -2295,7 +2270,7 @@ const classOf = (nodeClass: Node): Validation.Class => ({
  * }
  *
  * const problems = Graph.validate(workflow, { EmptyLatentImage, VAEDecode })
- * problems.map((problem) => Graph.describeProblem(problem)) // => ["Node 1 (EmptyLatentImage)'s width is 20000, above its maximum of 16384. Give it 16384 or less.", "Node 2 (VAEDecode) requires vae, which it neither links nor gives a value. Link it to another node's output or give it a value."]
+ * problems.map((problem) => WorkflowProblem.describe(problem)) // => ["Node 1 (EmptyLatentImage)'s width is 20000, above its maximum of 16384. Give it 16384 or less.", "Node 2 (VAEDecode) requires vae, which it neither links nor gives a value. Link it to another node's output or give it a value. If only the editor fills it, as with a 3D viewer's state, export the workflow from there with File > Export (API)."]
  * ```
  *
  * **Example** (Checking a workflow built with the same classes)
@@ -2318,7 +2293,10 @@ const classOf = (nodeClass: Node): Validation.Class => ({
  * @since 0.0.4
  * @category validating
  */
-export const validate = (workflow: Readonly<Record<string, ApiNode>>, nodes: Classes): ReadonlyArray<Problem> => {
+export const validate = (
+  workflow: Readonly<Record<string, ApiNode>>,
+  nodes: Classes
+): ReadonlyArray<WorkflowProblem> => {
   const given: ReadonlyArray<Node> = Array.filterMap(Record.values(nodes), (value) =>
     "classType" in value ? Result.succeed(value) : Result.failVoid
   )
@@ -2327,7 +2305,6 @@ export const validate = (workflow: Readonly<Record<string, ApiNode>>, nodes: Cla
   return Validation.check(
     workflow,
     (classType) => Option.map(Record.get(byClass, classType), (nodeClass) => classOf(nodeClass)),
-    Array.map(classes, (nodeClass) => ({ classType: nodeClass.classType, title: nodeClass.title })),
-    (miss) => Validation.notInList(miss)
+    Array.map(classes, (nodeClass) => ({ classType: nodeClass.classType, title: nodeClass.title }))
   )
 }

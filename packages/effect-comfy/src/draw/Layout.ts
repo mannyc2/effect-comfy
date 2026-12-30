@@ -27,10 +27,9 @@ import type { Style } from "./internal/layout/search.ts"
  * import { Array, Effect } from "effect"
  * import { Fonts, Frame, Layout, WorkflowImage, WorkflowView } from "effect-comfy/draw"
  * import { Samples } from "effect-comfy/testing"
- * import { EditorWorkflow } from "effect-comfy/workflow"
  *
  * const drawn = Effect.gen(function* () {
- *   const view = yield* WorkflowView.make(yield* EditorWorkflow.decode(Samples.txt2imgEditor), {})
+ *   const view = yield* WorkflowView.make(Samples.txt2imgEditor, {})
  *   return yield* WorkflowImage.scene(view, { layout: Layout.tidy, size: Frame.sizes.og })
  * })
  * const scene = await Effect.runPromise(drawn.pipe(Effect.provide(Fonts.layer), Effect.provide(NodeServices.layer)))

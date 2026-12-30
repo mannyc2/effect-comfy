@@ -8,11 +8,9 @@ import { Array, Effect, Schema, Stream } from "effect"
 import type { Reactivity } from "effect/reactivity"
 import type { Rpc, RpcGroup } from "effect/rpc"
 import type { ComfyConnection } from "../ComfyConnection.ts"
-import { PromptValidationError } from "../ComfyError.ts"
 import { ServerEvent } from "../ComfyEvents.ts"
 import { type ComfyRpcs, ReactivityKeys } from "../ComfyRpcs.ts"
 import { type AssetId, RunEvent, SystemStats } from "../ComfySchema.ts"
-import type { ApiWorkflow } from "../workflow/ApiWorkflow.ts"
 import * as EditorWorkflow from "../workflow/EditorWorkflow.ts"
 import { ObjectInfo } from "../workflow/NodeSpec.ts"
 import * as Template from "../workflow/Template.ts"
@@ -31,19 +29,6 @@ import * as Wire from "./wire.ts"
 const isPreview = ServerEvent.isAnyOf(["Preview", "UnlabeledPreview"])
 
 const Names = Schema.Array(Schema.String)
-
-// ComfyUI answers a workflow as its editor saves it with a bare 500, which
-// reads as a server in trouble that another try might find well.
-const editorFormat = new PromptValidationError({
-  errorType: "editor_format",
-  message:
-    "This workflow is as ComfyUI's editor saves it, and this call takes ComfyUI's API format. Run the file with RunTemplate, which takes both, turn it into the API format with EditorWorkflow.toApi, or export it from ComfyUI with File > Export (API)",
-  nodeErrors: {}
-})
-
-// Asked before anything else, so a ComfyUI that is started when needed is not
-// started for it.
-const inApiFormat = (workflow: ApiWorkflow) => (EditorWorkflow.isEditorFormat(workflow) ? editorFormat : Effect.void)
 
 /**
  * Direct in-fiber call signature for one `Rpc` definition: takes the decoded
@@ -149,16 +134,13 @@ export const makeProcedures = (services: BackendServices): BackendProcedures => 
       getJson(`/api/models/${ComfyHttp.pathPart(folder)}`, Names).pipe(
         Effect.catchTag("ComfyRequestError", (error) =>
           ComfyHttp.errorByStatus(error, {
-            404: () => ComfyHttp.errorStatus(404, `ComfyUI has no model folder named "${folder}"`, error.body)
+            404: () => ComfyHttp.errorStatus(404, `ComfyUI has no model folder named "${folder}"`, { body: error.body })
           })
         )
       ),
     GetModelMetadata: (model) => files.modelMetadata(model),
     ListEmbeddings: () => getJson("/api/embeddings", Names),
-    QueuePrompt: (queueing) =>
-      Effect.andThen(inApiFormat(queueing.workflow), prompts.queuePrompt(queueing)).pipe(
-        mutating([ReactivityKeys.queue])
-      ),
+    QueuePrompt: (queueing) => prompts.queuePrompt(queueing).pipe(mutating([ReactivityKeys.queue])),
     GetQueue: () => prompts.queue,
     CancelQueued: ({ promptIds }) =>
       postJson("/api/queue", { delete: promptIds }).pipe(mutating([ReactivityKeys.queue])),
@@ -180,12 +162,7 @@ export const makeProcedures = (services: BackendServices): BackendProcedures => 
     UploadImage: (uploading) => files.upload(uploading).pipe(storing(reactivity)),
     UploadMask: (uploading) => files.uploadMask(uploading).pipe(storing(reactivity)),
     Run: ({ extraData, workflow, ...queueing }) =>
-      Stream.unwrap(
-        Effect.as(
-          inApiFormat(workflow),
-          notifyRun(prompts.run({ ...queueing, prompt: Effect.succeed({ workflow, extraData }) }))
-        )
-      ),
+      notifyRun(prompts.run({ ...queueing, prompt: Effect.succeed({ workflow, extraData }) })),
     WatchPrompt: (watching) => prompts.watch(watching),
     QueueStatus: () => prompts.queueStatus,
     // ComfyUI's log reaches the connection while a `SubscribeLogs` runs on
@@ -206,8 +183,8 @@ export const makeProcedures = (services: BackendServices): BackendProcedures => 
         })
       ),
     SubscribeLogs: ({ backlog }) => logs.follow({ backlog }),
-    DescribeTemplate: ({ outputs, settings, source, uploading }) =>
-      Effect.map(templates.load(source, settings, { uploading, outputs }), (template) => Template.describe(template)),
+    DescribeTemplate: ({ settings, source, ...options }) =>
+      Effect.map(templates.load(source, settings, options), (template) => Template.describe(template)),
     RunTemplate: (input) => notifyRun(templates.run(input)),
     ListWorkflows: () => files.listWorkflows,
     GetWorkflow: ({ path }) => files.readWorkflow(path, EditorWorkflow.EditorWorkflow),

@@ -4,7 +4,7 @@ import type { ApiNode } from "../../src/workflow/ApiWorkflow.ts"
 const encodeJson = Schema.encodeOption(Schema.fromJsonString(Schema.Unknown))
 
 /** The title a node holds, if any. */
-export const titleOf = ({ _meta: meta }: ApiNode): string | undefined => meta?.title
+export const titleOf = ({ _meta: meta }: ApiNode): string | null | undefined => meta?.title
 
 const byName = Order.mapInput(Order.String, ([name]: readonly [string, unknown]) => name)
 

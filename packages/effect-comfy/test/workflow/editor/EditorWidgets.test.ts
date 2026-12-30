@@ -1,11 +1,11 @@
 /** The widgets that the editor itself gives a class, or draws for a type: what they save, and what they send. */
 import { assert, describe, it } from "@effect/vitest"
 import { Array, Effect, Record } from "effect"
-import { EditorWorkflow, Template } from "../../../src/workflow/index.ts"
+import { EditorWorkflow, Template, WorkflowProblem } from "../../../src/workflow/index.ts"
 import { classOf, type Declared, type Inputs, pack } from "../../classes.ts"
 import { type Node, problemsOf, sent, shown, socket, widget, workflowOf } from "./graphs.ts"
 
-const { Problem } = EditorWorkflow
+const Problem = WorkflowProblem.WorkflowProblem
 
 type Values = NonNullable<Node["values"]>
 
@@ -61,6 +61,7 @@ describe("The widgets that the editor adds to a class", () => {
       assert.deepStrictEqual(yield* problemsOf(workflow, specs), [
         Problem.cases.QueueTimeValue.make({
           nodeId: "3",
+          classType: "Load3D",
           input: "image",
           reason: "the editor renders the scene in its 3D viewer for this when it queues, which only it can do"
         })
@@ -254,14 +255,16 @@ describe("A template of inputs that the editor gives a class", () => {
       )
       const refused = yield* Effect.flip(Template.apply(template, { "2.choice": "Quality", "2.index": 0 }))
       assert.deepStrictEqual(refused.problems, [
-        Template.Problem.cases.NotSettable.make({
-          name: "2.choice",
-          address: "2.choice",
+        Problem.cases.NotSettable.make({
+          nodeId: "2",
+          classType: "CustomCombo",
+          input: "choice",
           reason: "the editor works out the node's index from it when it queues, which a template cannot do yet"
         }),
-        Template.Problem.cases.NotSettable.make({
-          name: "2.index",
-          address: "2.index",
+        Problem.cases.NotSettable.make({
+          nodeId: "2",
+          classType: "CustomCombo",
+          input: "index",
           reason: "the editor fills this input of the node itself"
         })
       ])
@@ -276,7 +279,7 @@ describe("A template of inputs that the editor gives a class", () => {
         "3": { class_type: "SaveGLB", inputs: { mesh: ["1", 0], filename_prefix: ["2", 0], imag: "" } }
       }
       const refused = yield* Effect.flip(Template.make(misspelled, yield* classes))
-      const { UnknownInput } = Template.Problem.cases
+      const { UnknownInput } = Problem.cases
       assert.deepStrictEqual(refused.problems, [
         UnknownInput.make({ nodeId: "2", classType: "CustomCombo", input: "indx", closest: ["index"] }),
         UnknownInput.make({ nodeId: "3", classType: "SaveGLB", input: "imag", closest: ["image"] })

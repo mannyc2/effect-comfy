@@ -1,10 +1,13 @@
 import { assert, layer } from "@effect/vitest"
-import { Cause, Effect, Exit, Formatter, Layer, Redacted } from "effect"
+import { Array, Cause, Context, Effect, Exit, Formatter, Layer, Redacted, Result } from "effect"
 import { RateLimiter } from "effect/persistence"
 import { Rpc, RpcGroup, RpcTest } from "effect/rpc"
 import { ComfyConnection, RpcGuards } from "../src/index.ts"
-import { authorization, Env, guardedClient } from "./ComfyRpcEnv.ts"
+import { MultiHost } from "../src/host/index.ts"
+import { authorization, Env, guardedClient, token as userToken } from "./ComfyRpcEnv.ts"
 import { defectOf } from "./defects.ts"
+import { adminToken, bearer, openHost, openPoolHost } from "./hosts.ts"
+import { openPool, Platform } from "./pools.ts"
 
 layer(Env, { buildPerTest: true })("RpcGuards", (it) => {
   it.effect("the in-process client runs the bearer token check", () =>
@@ -40,6 +43,56 @@ layer(Layer.empty)("RpcGuards.layerBearerToken", (it) => {
         Exit.isSuccess(yield* Effect.exit(Layer.build(RpcGuards.layerBearerToken(Redacted.make("s3cret")))))
       )
     }).pipe(Effect.scoped)
+  )
+})
+
+// A call that says users may make it, and one that says nothing.
+class DoorRpcs extends RpcGroup.make(
+  Rpc.make("ForUsers").annotate(RpcGuards.Access, "user"),
+  Rpc.make("Unsaid")
+).middleware(RpcGuards.BearerToken) {}
+const DoorHandlers = DoorRpcs.toLayer({ ForUsers: () => Effect.void, Unsaid: () => Effect.void })
+
+layer(DoorHandlers)("A call's Access", (it) => {
+  it.effect.each<
+    readonly [
+      name: string,
+      options: Parameters<typeof RpcGuards.layerBearerToken>[1],
+      user: string | undefined,
+      admin: string | undefined
+    ]
+  >([
+    ["keeps one that says nothing for the admin", { adminToken }, "missing or wrong admin bearer token", undefined],
+    ["keeps none back when there is one token", undefined, undefined, "missing or wrong bearer token"]
+  ])("%s", ([, options, user, admin]) =>
+    Effect.gen(function* () {
+      const guard = yield* Layer.build(RpcGuards.layerBearerToken(userToken, options))
+      const doors = yield* Effect.provide(RpcTest.makeClient(DoorRpcs, { flatten: true }), guard)
+      const refusal = (tag: "ForUsers" | "Unsaid", sent: Redacted.Redacted) =>
+        Effect.map(Effect.result(doors(tag, undefined, { headers: bearer(sent) })), (result) =>
+          Result.isFailure(result) ? result.failure.message : undefined
+        )
+      assert.isUndefined(yield* refusal("ForUsers", userToken))
+      assert.strictEqual(yield* refusal("Unsaid", userToken), user)
+      assert.strictEqual(yield* refusal("Unsaid", adminToken), admin)
+      assert.strictEqual(yield* refusal("ForUsers", adminToken), admin)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("is the admin's for the log and for what changes a pool, and for nothing else a host serves", () =>
+    Effect.sync(() => {
+      const served = MultiHost.MultiHostClusterRpcs.requests.values()
+      assert.deepStrictEqual(
+        Array.map(
+          Array.filter(
+            Array.fromIterable(served),
+            ({ annotations }) => Context.get(annotations, RpcGuards.Access) === "admin"
+          ),
+          ({ _tag }) => _tag
+        ),
+        ["SubscribeLogs", "DrainBackend", "UndrainBackend", "ResetCircuit"]
+      )
+    })
   )
 })
 
@@ -102,6 +155,41 @@ layer(Layer.merge(BoomHandlers, RpcGuards.layerHideDefects))("RpcGuards.HideDefe
   )
 })
 
+const assertUnlimited = <A, E, R>(host: Effect.Effect<A, E, R>) =>
+  Effect.map(defectOf(host), (defect) => {
+    assert.deepStrictEqual(
+      defect,
+      new ComfyConnection.InvalidOption({
+        option: "rateLimit",
+        value: "undefined",
+        expected: "set, since a RateLimit provided around a host does not limit it"
+      })
+    )
+  })
+
+// Until 0.0.13 this was how to limit a host, and it would now have no limit.
+layer(Layer.mergeAll(Env, Platform, RpcGuards.layerRateLimit({ limit: 1, window: "1 minute" })))(
+  "Inside a RateLimit, which would not limit it,",
+  (it) => {
+    it.effect("a host of one ComfyUI doesn't start", () => assertUnlimited(openHost()))
+    // The fakes of its pool do, whose own host has no limit.
+    it.effect("a host of several doesn't start", () =>
+      Effect.flatMap(openPool([{}]), (pool) => assertUnlimited(openPoolHost(pool)))
+    )
+  }
+)
+
+class Pings extends RpcGroup.make(Rpc.make("Ping")).middleware(RpcGuards.RateLimit) {}
+
+const openPings = Effect.fnUntraced(function* (options: RpcGuards.RateLimitOptions, memoMap?: Layer.MemoMap) {
+  const context = yield* Layer.buildWithMemoMap(
+    Layer.merge(Pings.toLayer({ Ping: () => Effect.void }), RpcGuards.layerRateLimit(options)),
+    memoMap ?? (yield* Layer.makeMemoMap),
+    yield* Effect.scope
+  )
+  return yield* RpcTest.makeClient(Pings, { flatten: true }).pipe(Effect.provide(context))
+})
+
 layer(Layer.empty)("RpcGuards.layerRateLimit", (it) => {
   it.effect.each([
     ["limit", { limit: 0, window: "1 minute" }],
@@ -118,22 +206,50 @@ layer(Layer.empty)("RpcGuards.layerRateLimit", (it) => {
       }).pipe(Effect.scoped)
   )
 
+  // Two limits of one program, whose layers share what they can.
+  const openTwo = Effect.fnUntraced(function* (limits: readonly [first: number, second: number]) {
+    const memoMap = yield* Layer.makeMemoMap
+    const open = (limit: number) => openPings({ limit, window: "1 minute" }, memoMap)
+    return [yield* open(limits[0]), yield* open(limits[1])] as const
+  })
+
   it.effect("counts in the store that the program gives it, as several hosts of one limit do", () =>
     Effect.gen(function* () {
       const store = yield* Layer.build(RateLimiter.layerStoreMemory)
-      class Pings extends RpcGroup.make(Rpc.make("Ping")).middleware(RpcGuards.RateLimit) {}
-      const openPing = Effect.gen(function* () {
-        const context = yield* Layer.build(
-          Layer.merge(
-            Pings.toLayer({ Ping: () => Effect.void }),
-            RpcGuards.layerRateLimit({ limit: 1, window: "1 minute" }).pipe(Layer.provide(Layer.succeedContext(store)))
-          )
-        )
-        return yield* RpcTest.makeClient(Pings, { flatten: true }).pipe(Effect.provide(context))
-      })
-      const [first, second] = [yield* openPing, yield* openPing]
+      const [first, second] = yield* openTwo([1, 1]).pipe(Effect.provide(store))
       yield* first("Ping", undefined)
       assert.instanceOf(yield* Effect.flip(second("Ping", undefined)), RpcGuards.RateLimited)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("counts apart from another limit without one", () =>
+    Effect.gen(function* () {
+      const [loose, tight] = yield* openTwo([600, 1])
+      yield* loose("Ping", undefined)
+      yield* tight("Ping", undefined)
+      yield* loose("Ping", undefined)
+      assert.instanceOf(yield* Effect.flip(tight("Ping", undefined)), RpcGuards.RateLimited)
+    }).pipe(Effect.scoped)
+  )
+})
+
+layer(Layer.mergeAll(Env, Platform, RateLimiter.layerStoreMemory))("In a store that several limits share,", (it) => {
+  const keys: ReadonlyArray<readonly [name: string, key?: () => string]> = [["none"], ["the same", () => "everyone"]]
+
+  it.effect.each(keys)("a loose limit doesn't loosen a host's, with a key of %s for both", ([, key]) =>
+    Effect.gen(function* () {
+      const byKey = key === undefined ? {} : { key }
+      const loose = yield* openPings({ limit: 600, window: "1 minute", ...byKey })
+      const hosts = Effect.flatMap(openHost({ rateLimit: { limit: 1, window: "1 minute", ...byKey } }), (host) =>
+        host.client()
+      )
+      const [first, second] = [yield* hosts, yield* hosts]
+      yield* loose("Ping", undefined)
+      yield* first("GetSystemStats")
+      yield* loose("Ping", undefined)
+      // Two hosts still count together.
+      const refused = yield* Effect.flip(second("GetSystemStats"))
+      assert.strictEqual(refused.message, "Rate limit exceeded: try again in 1m")
     }).pipe(Effect.scoped)
   )
 })

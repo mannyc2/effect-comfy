@@ -17,7 +17,7 @@
  * to the `bboxes` of a `CreateBoundingBoxes`, and its `elements` to the layout
  * node.
  *
- * @since 0.0.12
+ * @since 0.0.13
  */
 import { Schema } from "effect"
 
@@ -99,7 +99,7 @@ const color_palette = Schema.optionalKey(
  * workflow["1"]?.inputs["element"] // => { __value__: elements }
  * ```
  *
- * @since 0.0.12
+ * @since 0.0.13
  * @category models
  */
 export const PromptElement = Schema.Union([
@@ -109,7 +109,7 @@ export const PromptElement = Schema.Union([
 ])
 
 /**
- * @since 0.0.12
+ * @since 0.0.13
  * @category models
  */
 export type PromptElement = typeof PromptElement.Type

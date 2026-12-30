@@ -220,11 +220,10 @@ layer(Env, { buildPerTest: true })("RunSse", (it) => {
       const events = yield* collectEvents(yield* http.execute(postWorkflow("/states", workflow("KSampler"))))
       assert.isTrue(Array.every(namesOf(events), (name) => name === "state"))
       const states = yield* Effect.forEach(events, (event) => decodeState(event.data))
-      assert.deepStrictEqual(Array.dedupeAdjacent(Array.map(states, (state) => state.status)), [
-        "idle",
-        "queued",
-        "running",
-        "succeeded"
+      assert.deepStrictEqual(Array.dedupeAdjacent(Array.map(states, (state) => Struct.get(state, "_tag"))), [
+        "Queued",
+        "Running",
+        "Succeeded"
       ])
     })
   )
@@ -244,7 +243,11 @@ layer(Env, { buildPerTest: true })("RunSse", (it) => {
       const states = nonEmpty(yield* collectEvents(yield* http.execute(postWorkflow("/states", workflow("Fails")))))
       assert.isTrue(Array.every(namesOf(states), (name) => name === "state"))
       const final = yield* decodeState(Array.lastNonEmpty(states).data)
-      assert.strictEqual(final.status, "failed")
+      assert.isTrue(PromptState.guards.Failed(final))
+
+      // A workflow ComfyUI refuses never has a state.
+      const refused = yield* collectEvents(yield* http.execute(postWorkflow("/states", workflow("BadNode"))))
+      assert.deepStrictEqual(namesOf(refused), ["error"])
     })
   )
 

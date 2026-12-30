@@ -1,64 +1,39 @@
 /**
- * Bounded-concurrency fan-out and scatter-probe helpers for `MultiHost` and
- * `ClusterRpcs`.
+ * Calls to the backends of a pool: to one, through its circuit, and to several
+ * at once, for `MultiHost`, `ClusterRpcs` and the pooled procedures.
  */
-import { Array, Effect, Match, Number, Option, Order, Ref, Result, Schema, Stream } from "effect"
+import { Array, Duration, Effect, Match, Option, Order, Ref, Result, Schema, Sink, Stream } from "effect"
 import type { CircuitBreaker } from "effect/persistence"
-import type { Rpc } from "effect/rpc"
 import {
   AssetBlobNotFound,
   type AssetNotFound,
   AssetRefused,
   AssetsDisabled,
   ComfyRequestError,
-  type ModelMetadataNotFound,
-  type NodeSlotNotFound
+  ModelMetadataNotFound,
+  NodeSlotNotFound
 } from "../../ComfyError.ts"
-import type * as ComfyRpcs from "../../ComfyRpcs.ts"
-import {
-  type Asset,
-  type AssetHash,
-  type AssetId,
-  filesOf,
-  type HistoryEntry,
-  type ImageRef,
-  type ModelMetadata
-} from "../../ComfySchema.ts"
+import { type AssetHash, type AssetId, filesOf, type HistoryEntry, type ImageRef } from "../../ComfySchema.ts"
 import type { ImageRequest } from "../../internal/files.ts"
 import * as ComfyHttp from "../../internal/http.ts"
-import type * as NodeSuggestions from "../../workflow/NodeSuggestions.ts"
 import type { BackendHandle, ComfyBackends } from "../ComfyBackends.ts"
 import { BackendRequired, NoAvailableBackend, NoBackendReason, UnknownBackend } from "../PoolError.ts"
 import type { BackendId } from "../PoolSchema.ts"
 import type { PromptDirectory } from "../PromptDirectory.ts"
-import {
-  circuitErrorToNoAvailableBackend,
-  executeWithCircuit,
-  executeWithCircuitMapped,
-  guardStreamOpenMapped,
-  isCircuitBreakerError,
-  openStream
-} from "./circuit.ts"
+import { executeWithCircuit, isCircuitBreakerError, openStream, withoutCircuitError } from "./circuit.ts"
 import { internalsOf } from "./backendInternals.ts"
+import { isOutOfUse } from "./eligibility.ts"
 
 /** Maximum number of backends probed or fanned out to concurrently. */
 export const SCATTER_CONCURRENCY = 8
 
-type BackendsService = ComfyBackends["Service"]
-type DirectoryService = PromptDirectory["Service"]
-type MaybeBreaker = Option.Option<CircuitBreaker.CircuitBreaker>
+/** How long a run, an upload or a mask waits for a backend to say whether it has a file. */
+const PATIENCE = Duration.seconds(5)
 
 const isUnknownBackend = Schema.is(UnknownBackend)
-
-/** Typed error returned by per-backend circuit-guarded probes. */
-export type ProbeError = ComfyRequestError | CircuitBreaker.CircuitBreakerError
-
-/** Runs `f` with a scoped lease on `id`. */
-export const withBackend = <A, E, R>(
-  backends: BackendsService,
-  id: BackendId,
-  f: (handle: BackendHandle) => Effect.Effect<A, E, R>
-) => Effect.scoped(Effect.flatMap(backends.get(id), (handle) => f(handle)))
+const isComfyRequestError = Schema.is(ComfyRequestError)
+const isAssetRefused = Schema.is(AssetRefused)
+const isAssetsDisabled = Schema.is(AssetsDisabled)
 
 /**
  * Says on the span of the current call which backends do its work: the last
@@ -73,124 +48,6 @@ export const nameBackends = (ids: ReadonlyArray<BackendId>): Effect.Effect<void>
       Effect.annotateCurrentSpan(named.length === 1 ? { "comfy.backend": named[0] } : { "comfy.backends": named })
   })
 
-/** A scoped lease on `id` to do the work of a call, whose span then names it. */
-export const leaseForCall = (backends: BackendsService, id: BackendId) =>
-  Effect.tap(backends.get(id), () => nameBackends([id]))
-
-/** Runs a call, or one attempt at it, with a scoped lease on `id` (`leaseForCall`). */
-export const withCallBackend = <A, E, R>(
-  backends: BackendsService,
-  id: BackendId,
-  f: (handle: BackendHandle) => Effect.Effect<A, E, R>
-) => Effect.scoped(Effect.flatMap(leaseForCall(backends, id), (handle) => f(handle)))
-
-// `backends.get(id)` runs *inside* `executeWithCircuitMapped`, so an
-// already-open circuit fails fast without building a fresh `LayerMap` entry.
-const guarded = <A, E, R>(
-  backends: BackendsService,
-  breaker: MaybeBreaker,
-  id: BackendId,
-  leased: Effect.Effect<A, E, R>
-) => Effect.flatMap(internalsOf(backends).circuitKeyFor(id), (key) => executeWithCircuitMapped(breaker, key, leased))
-
-/**
- * Runs a call with a scoped lease on `id` (`leaseForCall`), guarded by
- * `breaker` (when present) and mapping any `CircuitBreakerError` into
- * `NoAvailableBackend`.
- */
-export const withGuardedBackend = <A, E, R>(
-  backends: BackendsService,
-  breaker: MaybeBreaker,
-  id: BackendId,
-  f: (handle: BackendHandle) => Effect.Effect<A, E, R>
-): Effect.Effect<A, E | UnknownBackend | NoAvailableBackend, R> =>
-  guarded(backends, breaker, id, withCallBackend(backends, id, f))
-
-/** `withGuardedBackend` for a read the pool makes for a call, which its span names no backend for. */
-export const withGuardedRead = <A, E, R>(
-  backends: BackendsService,
-  breaker: MaybeBreaker,
-  id: BackendId,
-  f: (handle: BackendHandle) => Effect.Effect<A, E, R>
-): Effect.Effect<A, E | UnknownBackend | NoAvailableBackend, R> =>
-  guarded(backends, breaker, id, withBackend(backends, id, f))
-
-/**
- * Runs a single backend read through `breaker` using `internalsOf(backends).circuitKeyFor(id)`,
- * collapsing `UnknownBackend` to `Option.none()` while keeping the read's own
- * errors and `CircuitBreakerError` in the error channel.
- */
-export const withCircuitBackend = <A, E>(
-  backends: BackendsService,
-  breaker: MaybeBreaker,
-  id: BackendId,
-  f: (handle: BackendHandle) => Effect.Effect<A, E>
-): Effect.Effect<Option.Option<A>, E | CircuitBreaker.CircuitBreakerError> =>
-  Effect.flatMap(internalsOf(backends).circuitKeyFor(id), (key) =>
-    executeWithCircuit(breaker, key, withBackend(backends, id, f))
-  ).pipe(
-    Effect.asSome,
-    Effect.catchIf(
-      (error) => isUnknownBackend(error),
-      () => Effect.succeedNone
-    )
-  )
-
-/**
- * `withCircuitBackend` for a question that a call puts to several backends.
- * One that has not answered it after `unreachableAfter`, such as a ComfyUI that
- * is frozen while its machine still takes connections, counts as unreachable,
- * so that it does not hold up what the others say.
- */
-export const askBackend = <A, E>(
-  backends: BackendsService,
-  breaker: MaybeBreaker,
-  id: BackendId,
-  ask: (handle: BackendHandle) => Effect.Effect<A, E>
-) =>
-  withCircuitBackend(backends, breaker, id, (handle) =>
-    Effect.timeoutOrElse(ask(handle), {
-      duration: handle.connection.unreachableAfter,
-      orElse: () => Effect.fail(ComfyHttp.unreachable())
-    })
-  )
-
-const isComfyRequestError = Schema.is(ComfyRequestError)
-const isAssetRefused = Schema.is(AssetRefused)
-const isAssetsDisabled = Schema.is(AssetsDisabled)
-
-const toScatterFailure = <E>(error: E | CircuitBreaker.CircuitBreakerError): E | NoAvailableBackend =>
-  isCircuitBreakerError(error) ? circuitErrorToNoAvailableBackend(error) : error
-
-// Of the reasons no backend answered: a non-404 request failure, then an open
-// circuit (which both may pass), then a concrete refusal (`AssetRefused`),
-// then `AssetsDisabled`, then anything else (such as a 404 from an older server).
-export const firstScatterFailure = <E>(
-  errors: Array.NonEmptyReadonlyArray<E | CircuitBreaker.CircuitBreakerError>
-): E | NoAvailableBackend =>
-  toScatterFailure(
-    Option.getOrElse(
-      Array.findFirst(errors, (error) => isComfyRequestError(error) && !ComfyHttp.isNotFound(error)).pipe(
-        Option.orElse(() => Array.findFirst(errors, (error) => isCircuitBreakerError(error))),
-        Option.orElse(() => Array.findFirst(errors, (error) => isAssetRefused(error))),
-        Option.orElse(() => Array.findFirst(errors, (error) => isAssetsDisabled(error)))
-      ),
-      () => errors[0]
-    )
-  )
-
-/** Why a pool without backends answers nothing. */
-export const emptyPool = () => new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
-
-// How a call fails that no backend answered, with the `errors` of all that were asked.
-const failWith = <E>(
-  errors: ReadonlyArray<E | CircuitBreaker.CircuitBreakerError>
-): Effect.Effect<never, E | NoAvailableBackend> =>
-  Array.match(errors, {
-    onEmpty: () => Effect.fail(emptyPool()),
-    onNonEmpty: (failed) => Effect.fail(firstScatterFailure(failed))
-  })
-
 /** What a backend that was asked for it has. */
 export interface Found<A> {
   readonly backendId: BackendId
@@ -201,476 +58,677 @@ export interface Found<A> {
 export const answerFrom = <A>({ backendId, value }: Found<A>): Effect.Effect<A> =>
   Effect.as(nameBackends([backendId]), value)
 
-// Asks `ids`, at most `concurrency` at a time, up to the first answer that is
-// `enough`: gives the answers until then, in the order they came, and the
-// errors. The backends not done by then are interrupted. `ask` gives `None`
-// for one that has left the pool.
-const askUntil = <A, E>(
-  ids: ReadonlyArray<BackendId>,
-  ask: (id: BackendId) => Effect.Effect<Option.Option<A>, E>,
-  enough: (answer: A) => boolean,
-  concurrency = SCATTER_CONCURRENCY
+/** Why a pool without backends answers nothing. */
+export const emptyPool = () => new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
+
+/**
+ * How a call fails that no backend answered, with the `errors` of all that were
+ * asked: with a request failure other than a 404, then an open circuit (which
+ * both may pass), then a concrete refusal (`AssetRefused`), then
+ * `AssetsDisabled`, then anything else (such as a 404 from an older server).
+ */
+export const failWith = <E>(
+  errors: ReadonlyArray<E | CircuitBreaker.CircuitBreakerError>
+): Effect.Effect<never, E | NoAvailableBackend> =>
+  Array.match(errors, {
+    onEmpty: () => Effect.fail(emptyPool()),
+    onNonEmpty: (failed) =>
+      Effect.fail(
+        withoutCircuitError(
+          Array.findFirst(failed, (error) => isComfyRequestError(error) && !ComfyHttp.isNotFound(error)).pipe(
+            Option.orElse(() => Array.findFirst(failed, (error) => isCircuitBreakerError(error))),
+            Option.orElse(() => Array.findFirst(failed, (error) => isAssetRefused(error))),
+            Option.orElse(() => Array.findFirst(failed, (error) => isAssetsDisabled(error))),
+            Option.getOrElse(() => failed[0])
+          )
+        )
+      )
+  })
+
+/**
+ * Asks `items`, one for each backend, at most `concurrency` at a time, so that
+ * one that is slow holds up no other, and gives the answers and the errors in the
+ * order of `items`. With `enough`, it stops at the first answer that is: they are
+ * in the order they came, and the backends not done by then are interrupted.
+ * `ask` gives `None` for a backend that has left the pool.
+ */
+export const scatter = <Item, A, E>(
+  items: ReadonlyArray<Item>,
+  ask: (item: Item) => Effect.Effect<Option.Option<A>, E>,
+  {
+    concurrency = SCATTER_CONCURRENCY,
+    enough
+  }: { readonly concurrency?: number; readonly enough?: (answer: A) => boolean } = {}
 ): Effect.Effect<readonly [answers: ReadonlyArray<A>, errors: ReadonlyArray<E>]> =>
-  Stream.fromIterable(ids).pipe(
-    Stream.mapEffect((id) => Effect.result(ask(id)), { concurrency, unordered: true }),
-    Stream.takeUntil(
-      (attempt) => Result.isSuccess(attempt) && Option.exists(attempt.success, (answer) => enough(answer))
-    ),
-    Stream.runCollect,
-    Effect.map((attempts) => {
-      const [answered, errors] = Array.separate(attempts)
+  Effect.map(
+    enough === undefined
+      ? Effect.forEach(items, (item) => Effect.result(ask(item)), { concurrency })
+      : Stream.fromIterable(items).pipe(
+          Stream.mapEffect((item) => Effect.result(ask(item)), { concurrency, unordered: true }),
+          Stream.takeUntil(
+            (asked) => Result.isSuccess(asked) && Option.exists(asked.success, (answer) => enough(answer))
+          ),
+          Stream.runCollect
+        ),
+    (asked) => {
+      const [answered, errors] = Array.separate(asked)
       return [Array.getSomes(answered), errors]
-    })
+    }
   )
 
-/** Records that `backendId` has every file of `outputs`. */
+/**
+ * Records that `backendId` has every file of `outputs`. One of the input folder that it had
+ * before, as a run may report what it loaded, stays one to replace any of its name if it was.
+ */
 export const recordFiles = (
-  directory: DirectoryService,
+  directory: PromptDirectory,
   backendId: BackendId,
   outputs: HistoryEntry["outputs"]
 ): Effect.Effect<void> =>
-  Effect.forEach(filesOf(outputs), (ref) => directory.recordArtifact(ref, backendId), { discard: true })
+  Effect.forEach(
+    filesOf(outputs),
+    (ref) =>
+      Effect.flatMap(directory.getArtifact(ref), (known) =>
+        directory.recordArtifact(ref, backendId, {
+          replaces: Option.exists(
+            known,
+            ({ holders, replaces }) => replaces === true && Array.contains(holders, backendId)
+          )
+        })
+      ),
+    { discard: true }
+  )
 
 /** Records that `backendId` has every file that the prompts of `entries` made. */
 export const recordOutputs = (
-  directory: DirectoryService,
+  directory: PromptDirectory,
   backendId: BackendId,
   entries: ReadonlyArray<Pick<HistoryEntry, "outputs">>
 ): Effect.Effect<void> =>
   Effect.forEach(entries, ({ outputs }) => recordFiles(directory, backendId, outputs), { discard: true })
 
-// The backends that have a file at `ref`: each is asked for its first bytes.
-// One that cannot answer may have one too; it is left out when another does, so
-// that a backend out of use does not take every file with it, and nothing is
-// recorded then, so that the next read asks it again.
-const askWhoHolds = Effect.fnUntraced(function* (
-  backends: BackendsService,
-  directory: DirectoryService,
-  ref: ImageRef,
-  breaker: MaybeBreaker
-): Effect.fn.Return<Array.NonEmptyReadonlyArray<BackendId>, ComfyRequestError | NoAvailableBackend> {
-  const probes = yield* Effect.forEach(
-    yield* backends.ids,
-    (id) =>
-      askBackend(backends, breaker, id, (handle) =>
-        Effect.as(Stream.runHead(handle.procedures.GetImageStream(ref)), id)
-      ).pipe(Effect.result),
-    { concurrency: SCATTER_CONCURRENCY }
+/** How a backend says that it has not what is looked for, and which of them says the most, first. */
+export interface Misses<Miss> {
+  readonly isMiss: (error: Miss | ComfyRequestError) => error is Miss
+  readonly order: Order.Order<Miss>
+}
+
+/** Of a model's metadata: the file without metadata, then the folder without the file. */
+export const modelMisses: Misses<ModelMetadataNotFound> = {
+  isMiss: Schema.is(ModelMetadataNotFound),
+  order: Order.mapInput(Order.Number, ({ missing }) => ({ metadata: 0, file: 1, folder: 2 })[missing])
+}
+
+/** Of what to link: the class without the input or output, then classes with names like the one asked for. */
+export const slotMisses: Misses<NodeSlotNotFound> = {
+  isMiss: Schema.is(NodeSlotNotFound),
+  order: Order.combine(
+    Order.mapInput(Order.Boolean, ({ missing }) => missing === "class"),
+    Order.mapInput(Order.Boolean, ({ choices }) => Array.isReadonlyArrayEmpty(choices))
   )
-  const [answers, errors] = Array.separate(probes)
-  const holders = Array.getSomes(answers)
-  if (Array.isReadonlyArrayNonEmpty(holders)) {
-    if (Array.every(errors, (error) => !isCircuitBreakerError(error) && ComfyHttp.isNotFound(error))) {
-      yield* Effect.forEach(holders, (id) => directory.recordArtifact(ref, id), { discard: true })
-    }
-    return holders
-  }
-  return yield* failWith(errors)
-})
-
-/**
- * The backend whose output or temp file `ref` is, under `storage: "local"`:
- * the one it names (`ImageRef.backend`), the one the directory saw make it, or
- * without either, the only one that has it. Each backend numbers its own
- * outputs, so when several made a file of that name and `ref` says no more,
- * this fails with `BackendRequired` rather than give one of them.
- */
-export const findMaker = Effect.fnUntraced(function* (
-  backends: BackendsService,
-  directory: DirectoryService,
-  procedure: string,
-  { backend, filename, subfolder, type }: ImageRef,
-  breaker: MaybeBreaker
-): Effect.fn.Return<BackendId, ComfyRequestError | UnknownBackend | NoAvailableBackend | BackendRequired> {
-  if (backend !== undefined) {
-    return yield* Array.findFirst(yield* backends.ids, (id) => id === backend).pipe(
-      Effect.fromOption,
-      Effect.mapError(() => new UnknownBackend({ backendId: backend }))
-    )
-  }
-  const ids = yield* backends.ids
-  if (Array.isReadonlyArrayNonEmpty(ids) && ids.length === 1) {
-    return ids[0]
-  }
-  const file: ImageRef = { filename, subfolder, type }
-  const known = yield* Effect.filter(yield* directory.locateArtifact(file), (id) => backends.has(id))
-  const holders = Array.isReadonlyArrayNonEmpty(known) ? known : yield* askWhoHolds(backends, directory, file, breaker)
-  return holders.length === 1 ? holders[0] : yield* new BackendRequired({ procedure, availableBackends: holders, file })
-})
-
-// The search `findImage` describes, with `probe` asking one backend for the
-// file and giving `None` when that backend left the pool.
-const findHolder = Effect.fnUntraced(function* <A>(
-  backends: BackendsService,
-  directory: DirectoryService,
-  { filename, subfolder, type }: ImageRequest,
-  probe: (id: BackendId) => Effect.Effect<Option.Option<A>, ProbeError>
-): Effect.fn.Return<Found<A>, ComfyRequestError | NoAvailableBackend> {
-  const file: ImageRef = { filename, subfolder, type }
-  const firstOf = (ids: ReadonlyArray<BackendId>, concurrency?: number) =>
-    askUntil(
-      ids,
-      (backendId) => Effect.map(probe(backendId), (found) => Option.map(found, (value) => ({ backendId, value }))),
-      () => true,
-      concurrency
-    )
-  const known = yield* Effect.filter(yield* directory.locateArtifact(file), (id) => backends.has(id))
-  const [atKnown, knownErrors] = yield* firstOf(known, 1)
-  if (Array.isReadonlyArrayNonEmpty(atKnown)) {
-    return atKnown[0]
-  }
-  const [elsewhere, errors] = yield* firstOf(Array.difference(yield* backends.ids, known))
-  if (Array.isReadonlyArrayNonEmpty(elsewhere)) {
-    yield* directory.recordArtifact(file, elsewhere[0].backendId)
-    return elsewhere[0]
-  }
-  return yield* failWith([...knownErrors, ...errors])
-})
-
-/** Streams `ref` from `id`, whose circuit guards the read up to its first chunk. */
-export const streamFromBackend = (
-  backends: BackendsService,
-  breaker: MaybeBreaker,
-  id: BackendId,
-  ref: ImageRequest
-): Stream.Stream<Uint8Array, ComfyRequestError | UnknownBackend | NoAvailableBackend> =>
-  Stream.unwrap(
-    Effect.map(internalsOf(backends).circuitKeyFor(id), (key) =>
-      guardStreamOpenMapped(
-        breaker,
-        key,
-        Stream.unwrap(Effect.map(leaseForCall(backends, id), (handle) => handle.procedures.GetImageStream(ref)))
-      )
-    )
-  )
-
-/**
- * Finds a backend holding the upload `ref` in `storage: "local"` mode, and
- * downloads it: tries the backends `PromptDirectory` records as holding it first, in
- * order, then a bounded scatter-probe across the remaining backends that
- * stops at the first one that has it, and records it. Fails with the 404 of
- * `/view` when no backend has it.
- */
-export const findImage = (
-  backends: BackendsService,
-  directory: DirectoryService,
-  ref: ImageRequest,
-  breaker: MaybeBreaker
-): Effect.Effect<Found<Uint8Array>, ComfyRequestError | NoAvailableBackend> =>
-  findHolder(backends, directory, ref, (id) =>
-    withCircuitBackend(backends, breaker, id, (handle) => handle.procedures.GetImage(ref))
-  )
-
-/**
- * Streams the upload `ref` in `storage: "local"` mode from a backend that holds
- * it, found as `findImage` finds it. Each backend asked is pulled up to its first
- * chunk (`openStream`), so one without the file answers its 404 before a
- * byte reaches the caller. The first to answer with the file is read; any
- * other that answers with it too has its request closed at once rather than
- * held while the winner is read.
- */
-const streamUpload = (
-  backends: BackendsService,
-  directory: DirectoryService,
-  ref: ImageRequest,
-  breaker: MaybeBreaker
-): Stream.Stream<Uint8Array, ComfyRequestError | UnknownBackend | NoAvailableBackend> =>
-  Stream.unwrap(
-    Effect.gen(function* () {
-      const scope = yield* Effect.scope
-      const claimed = yield* Ref.make(false)
-      // Once a stream is open, nothing interrupts the probe before it is
-      // claimed or closed, so no request is left open with no one to read it.
-      const openAndClaim = (id: BackendId) =>
-        Effect.uninterruptibleMask((restore) =>
-          Effect.flatMap(
-            restore(
-              openStream(
-                scope,
-                Stream.unwrap(Effect.map(backends.get(id), (handle) => handle.procedures.GetImageStream(ref)))
-              )
-            ),
-            (opened) =>
-              Effect.flatMap(Ref.getAndSet(claimed, true), (lost) =>
-                lost ? Effect.as(opened.close, Option.none()) : Effect.succeedSome(opened.stream)
-              )
-          )
-        )
-      const probe = (id: BackendId) =>
-        Effect.flatMap(internalsOf(backends).circuitKeyFor(id), (key) =>
-          executeWithCircuit(breaker, key, openAndClaim(id))
-        ).pipe(Effect.catchTag("UnknownBackend", () => Effect.succeedNone))
-      return yield* answerFrom(yield* findHolder(backends, directory, ref, (id) => probe(id)))
-    })
-  )
-
-// How much a `ModelMetadataNotFound` found, most first: the file without
-// metadata, then the folder without the file.
-const foundRank: Readonly<Record<ModelMetadataNotFound["missing"], number>> = { metadata: 0, file: 1, folder: 2 }
-
-/**
- * Asks the backends `ids`, at most `SCATTER_CONCURRENCY` at a time, up to the
- * first that has what `ask` looks for; `ask` succeeds with why a backend has
- * it not, and those misses are the answer when none has it. One that does not
- * answer may have it, so unless another does, this fails with its request
- * error or open circuit.
- */
-export const search = Effect.fnUntraced(function* <A, Miss>(
-  backends: BackendsService,
-  breaker: MaybeBreaker,
-  ids: ReadonlyArray<BackendId>,
-  ask: (handle: BackendHandle) => Effect.Effect<Result.Result<A, Miss>, ComfyRequestError | NoAvailableBackend>
-): Effect.fn.Return<Result.Result<Found<A>, ReadonlyArray<Miss>>, ComfyRequestError | NoAvailableBackend> {
-  const [answers, errors] = yield* askUntil(
-    ids,
-    (id) =>
-      askBackend(backends, breaker, id, (handle) =>
-        Effect.map(ask(handle), (answer) => Result.map(answer, (value) => ({ backendId: id, value })))
-      ),
-    (answer) => Result.isSuccess(answer)
-  )
-  const [found, misses] = Array.separate(answers)
-  if (Array.isReadonlyArrayNonEmpty(found)) {
-    return Result.succeed(found[0])
-  }
-  return Array.isReadonlyArrayNonEmpty(errors) ? yield* failWith(errors) : Result.fail(misses)
-})
-
-// `search` over the whole pool, which fails with the first of the misses by
-// `missOrder` when no backend has it.
-const findFirst = Effect.fnUntraced(function* <A, Miss>(
-  backends: BackendsService,
-  breaker: MaybeBreaker,
-  ask: (handle: BackendHandle) => Effect.Effect<Result.Result<A, Miss>, ComfyRequestError | NoAvailableBackend>,
-  missOrder: Order.Order<Miss>
-): Effect.fn.Return<Found<A>, Miss | ComfyRequestError | NoAvailableBackend> {
-  const found = yield* search(backends, breaker, yield* backends.ids, (handle) => ask(handle))
-  if (Result.isSuccess(found)) {
-    return found.success
-  }
-  const misses = found.failure
-  return yield* Effect.fail(Array.isReadonlyArrayNonEmpty(misses) ? Array.min(misses, missOrder) : emptyPool())
-})
-
-/**
- * Reads a model file's metadata from a backend that has the file. Each
- * backend keeps models of its own, whatever the pool's storage, so this asks
- * them all. When none answers with metadata, it fails with the
- * `ModelMetadataNotFound` that found the most.
- */
-export const findModelMetadata = (
-  backends: BackendsService,
-  model: { readonly folder: string; readonly filename: string },
-  breaker: MaybeBreaker
-): Effect.Effect<ModelMetadata, ModelMetadataNotFound | ComfyRequestError | NoAvailableBackend> =>
-  Effect.flatMap(
-    findFirst(
-      backends,
-      breaker,
-      (handle) =>
-        handle.procedures.GetModelMetadata(model).pipe(
-          Effect.map((metadata) => Result.succeed(metadata)),
-          Effect.catchTag("ModelMetadataNotFound", (notFound) => Effect.succeed(Result.fail(notFound)))
-        ),
-      Order.mapInput(Number.Order, (error: ModelMetadataNotFound) => foundRank[error.missing])
-    ),
-    (found) => answerFrom(found)
-  )
-
-// How much a `NodeSlotNotFound` found, most first: the class without the input
-// or output, then classes with names like the one asked for.
-const nearestSlot: Order.Order<NodeSlotNotFound> = Order.combine(
-  Order.mapInput(Order.Boolean, ({ missing }) => missing === "class"),
-  Order.mapInput(Order.Boolean, ({ choices }) => Array.isReadonlyArrayEmpty(choices))
-)
-
-/**
- * Suggests what to link to a node, from a backend that has its class. All the
- * classes suggested are of that one backend, since a prompt runs on one. When
- * no backend has what was asked for, it fails with the `NodeSlotNotFound` that
- * found the most.
- */
-export const findSuggestions = (
-  backends: BackendsService,
-  asked: Rpc.Payload<typeof ComfyRpcs.SuggestNodes>,
-  breaker: MaybeBreaker
-): Effect.Effect<NodeSuggestions.Suggestions, NodeSlotNotFound | ComfyRequestError | NoAvailableBackend> =>
-  Effect.flatMap(
-    findFirst(
-      backends,
-      breaker,
-      (handle) =>
-        handle.procedures.SuggestNodes(asked).pipe(
-          Effect.map((suggestions) => Result.succeed(suggestions)),
-          Effect.catchTag("NodeSlotNotFound", (notFound) => Effect.succeed(Result.fail(notFound)))
-        ),
-      nearestSlot
-    ),
-    (found) => answerFrom(found)
-  )
+}
 
 type AssetMiss = AssetNotFound | AssetRefused | AssetsDisabled | ComfyRequestError
 
-// How much an answer says about an asset, most first. The request error is the
-// 404 of a ComfyUI older than its Assets API.
-const missRank = (miss: AssetMiss): number =>
-  Match.valueTags(miss, {
-    AssetRefused: () => 0,
-    AssetNotFound: () => 1,
-    AssetsDisabled: () => 2,
-    ComfyRequestError: () => 3
-  })
+/**
+ * Of an asset, however ComfyUI says that there is none. The request error is the
+ * 404 of a ComfyUI older than its Assets API.
+ */
+export const assetMisses: Misses<AssetMiss> = {
+  isMiss: (error): error is AssetMiss => !isComfyRequestError(error) || ComfyHttp.isNotFound(error),
+  order: Order.mapInput(Order.Number, (miss) =>
+    Match.valueTags(miss, {
+      AssetRefused: () => 0,
+      AssetNotFound: () => 1,
+      AssetsDisabled: () => 2,
+      ComfyRequestError: () => 3
+    })
+  )
+}
 
-/** Takes it for an answer that there is no such asset, however ComfyUI says so. */
-export const orAssetMiss = <A>(
-  asked: Effect.Effect<A, AssetMiss | NoAvailableBackend>
-): Effect.Effect<Result.Result<A, AssetMiss>, ComfyRequestError | NoAvailableBackend> =>
+// One answer among those of several backends: `None` from one that left the pool.
+const answerOf = <A, E>(
+  id: BackendId,
+  asked: Effect.Effect<A, E | UnknownBackend>
+): Effect.Effect<Option.Option<Found<A>>, E> =>
   asked.pipe(
-    Effect.map((found) => Result.succeed(found)),
-    Effect.catchTag(["AssetNotFound", "AssetRefused", "AssetsDisabled"], (miss) => Effect.succeed(Result.fail(miss))),
-    Effect.catchTag("ComfyRequestError", (error) =>
-      ComfyHttp.isNotFound(error) ? Effect.succeed(Result.fail(error)) : Effect.fail(error)
+    Effect.map((value) => Option.some<Found<A>>({ backendId: id, value })),
+    Effect.catchIf(
+      (error) => isUnknownBackend(error),
+      () => Effect.succeedNone
     )
   )
 
+/** The backends that have a file of one name. */
+export interface Holders {
+  readonly holders: Array.NonEmptyReadonlyArray<BackendId>
+  /** Whether it is one file, which any of them can give. Outputs of one name never are: each backend made its own. */
+  readonly isOne: boolean
+}
+
+/** One name for a file, however its ref was made. */
+export const fileKey = ({ filename, subfolder, type }: ImageRef): string => `${type}\0${subfolder}\0${filename}`
+
 /**
- * Finds the backend with an asset's record, and the record. Each backend has
- * a database of its own, whatever the pool's storage, so this asks them all;
- * one without the Assets API has no asset.
+ * One file on one backend, as `BackendInternals.copyGate` keys what writes it
+ * there: a copy, or an upload through the pool.
  */
-export const findAsset = (
-  backends: BackendsService,
-  id: AssetId,
-  breaker: MaybeBreaker
-): Effect.Effect<Found<Asset>, AssetMiss | NoAvailableBackend> =>
-  findFirst(
-    backends,
-    breaker,
-    (handle) => orAssetMiss(handle.procedures.GetAsset({ id })),
-    Order.mapInput(Number.Order, (miss: AssetMiss) => missRank(miss))
-  )
-
-// The backends that say they hold `hash`, or none when every backend that has
-// the Assets API says it does not. One that could not answer may hold it, so
-// unless another does, its failure is the answer. `enough` stops the search.
-const askForHash = Effect.fnUntraced(function* (
-  backends: BackendsService,
-  hash: AssetHash,
-  breaker: MaybeBreaker,
-  enough: (holds: boolean) => boolean
-): Effect.fn.Return<ReadonlyArray<BackendId>, AssetsDisabled | AssetRefused | ComfyRequestError | NoAvailableBackend> {
-  const [answers, errors] = yield* askUntil(
-    yield* backends.ids,
-    (id) =>
-      askBackend(backends, breaker, id, (handle) =>
-        Effect.map(handle.procedures.HasAssetHash({ hash }), (holds) => ({ id, holds }))
-      ),
-    ({ holds }) => enough(holds)
-  )
-  const holders = Array.filter(answers, ({ holds }) => holds)
-  if (Array.isReadonlyArrayNonEmpty(holders)) {
-    return Array.map(holders, ({ id }) => id)
-  }
-  // A backend whose Assets API is off holds no asset.
-  const unsure = Array.filter(errors, (error) => !isAssetsDisabled(error))
-  if (Array.isReadonlyArrayNonEmpty(unsure)) {
-    return yield* failWith(unsure)
-  }
-  return Array.isReadonlyArrayNonEmpty(answers) ? [] : yield* failWith(errors)
-})
-
-/** Whether a backend of the pool holds the bytes of `hash`, asking up to the first that does. */
-export const hasAssetHash = (
-  backends: BackendsService,
-  hash: AssetHash,
-  breaker: MaybeBreaker
-): Effect.Effect<boolean, AssetsDisabled | AssetRefused | ComfyRequestError | NoAvailableBackend> =>
-  Effect.flatMap(
-    askForHash(backends, hash, breaker, (holds) => holds),
-    (holders) => Effect.as(nameBackends(holders), Array.isReadonlyArrayNonEmpty(holders))
-  )
-
-/** Every backend that holds the bytes of `hash`; `AssetBlobNotFound` when none does. */
-export const findHashHolders = (
-  backends: BackendsService,
-  hash: AssetHash,
-  breaker: MaybeBreaker
-): Effect.Effect<
-  Array.NonEmptyReadonlyArray<BackendId>,
-  AssetBlobNotFound | AssetsDisabled | AssetRefused | ComfyRequestError | NoAvailableBackend
-> =>
-  Effect.filterOrFail(
-    askForHash(backends, hash, breaker, () => false),
-    (holders) => Array.isReadonlyArrayNonEmpty(holders),
-    () => new AssetBlobNotFound({ hash })
-  )
+export const copyKey = (file: ImageRef, to: BackendId): string => `${fileKey(file)}\0${to}`
 
 // Whether any backend with a file at `ref` has the file meant: an upload that
 // names no backend, which the pool copies under its name.
 const isOnAnyHolder = (ref: ImageRef): boolean => ref.type === "input" && ref.backend === undefined
 
-/**
- * Downloads `ref` in `storage: "local"` mode: an upload from whichever backend
- * holds it (`findImage`), an output from the one that made it (`findMaker`).
- */
-export const locateImage = (
-  backends: BackendsService,
-  directory: DirectoryService,
-  ref: ImageRequest,
-  breaker: MaybeBreaker
-): Effect.Effect<Uint8Array, ComfyRequestError | UnknownBackend | NoAvailableBackend | BackendRequired> =>
-  isOnAnyHolder(ref)
-    ? Effect.flatMap(findImage(backends, directory, ref, breaker), (found) => answerFrom(found))
-    : Effect.flatMap(findMaker(backends, directory, "GetImage", ref, breaker), (id) =>
-        withGuardedBackend(backends, breaker, id, (handle) => handle.procedures.GetImage(ref))
-      )
+// What a backend answers to a question. One that has not answered it after `unreachableAfter`, or `patience` when that is
+// sooner, such as a ComfyUI that is frozen while its machine still takes connections, counts as unreachable.
+const waitFor = <A, E>(
+  { connection }: BackendHandle,
+  asked: Effect.Effect<A, E>,
+  patience = connection.unreachableAfter
+): Effect.Effect<A, E | ComfyRequestError> =>
+  Effect.timeoutOrElse(asked, {
+    duration: Duration.min(patience, connection.unreachableAfter),
+    orElse: () => Effect.fail(ComfyHttp.unreachable())
+  })
 
-/** `locateImage`, streaming the file as `GetImageStream` does. */
-export const locateImageStream = (
-  backends: BackendsService,
-  directory: DirectoryService,
+// The file at `ref` on a backend, which may take as long for each piece as `waitFor` gives it for an answer.
+const streamFile = (
+  { connection, procedures }: BackendHandle,
   ref: ImageRequest,
-  breaker: MaybeBreaker
-): Stream.Stream<Uint8Array, ComfyRequestError | UnknownBackend | NoAvailableBackend | BackendRequired> =>
-  isOnAnyHolder(ref)
-    ? streamUpload(backends, directory, ref, breaker)
-    : Stream.unwrap(
-        Effect.map(findMaker(backends, directory, "GetImageStream", ref, breaker), (id) =>
-          streamFromBackend(backends, breaker, id, ref)
+  patience = connection.unreachableAfter
+) =>
+  Stream.timeoutOrElse(procedures.GetImageStream(ref), {
+    duration: Duration.min(patience, connection.unreachableAfter),
+    orElse: () => Stream.fail(ComfyHttp.unreachable())
+  })
+
+/** The whole file at `ref` on a backend. Fails when it stops coming, so that another that has it can be asked. */
+export const readFile = (handle: BackendHandle, ref: ImageRequest) => Stream.mkUint8Array(streamFile(handle, ref))
+
+/** The calls to the backends of one pool, which its clients share. */
+export type Scatter = ReturnType<typeof makeScatter>
+
+export const makeScatter = (
+  backends: ComfyBackends["Service"],
+  directory: PromptDirectory,
+  breaker: Option.Option<CircuitBreaker.CircuitBreaker>
+) => {
+  /** Runs `use` of the backend `id` through its circuit, by the circuit's key as it is before. */
+  const throughCircuit = <A, E>(id: BackendId, use: (key: string) => Effect.Effect<A, E>) =>
+    Effect.flatMap(internalsOf(backends).circuitKeyFor(id), (key) => executeWithCircuit(breaker, key, use(key)))
+
+  /** Runs `use` with a scoped lease on `id`. */
+  const withBackend = <A, E>(id: BackendId, use: (handle: BackendHandle) => Effect.Effect<A, E>) =>
+    Effect.scoped(Effect.flatMap(backends.get(id), (handle) => use(handle)))
+
+  /** A scoped lease on `id` to do the work of a call, whose span then names it. */
+  const leaseForCall = (id: BackendId) => Effect.tap(backends.get(id), () => nameBackends([id]))
+
+  /** Runs a call, or one attempt at it, with a scoped lease on `id` (`leaseForCall`). */
+  const withCallBackend = <A, E>(id: BackendId, use: (handle: BackendHandle) => Effect.Effect<A, E>) =>
+    Effect.scoped(Effect.flatMap(leaseForCall(id), (handle) => use(handle)))
+
+  /**
+   * `withCallBackend` through the circuit of `id`: one that is open fails with
+   * `NoAvailableBackend`, before the backend is leased.
+   */
+  const withGuardedBackend = <A, E>(
+    id: BackendId,
+    use: (handle: BackendHandle, key: string) => Effect.Effect<A, E>
+  ): Effect.Effect<A, E | UnknownBackend | NoAvailableBackend> =>
+    Effect.mapError(
+      throughCircuit(id, (key) => withCallBackend(id, (handle) => use(handle, key))),
+      (error) => withoutCircuitError(error)
+    )
+
+  /** `withGuardedBackend` for a read the pool makes for a call, which its span names no backend for. */
+  const withGuardedRead = <A, E>(
+    id: BackendId,
+    use: (handle: BackendHandle) => Effect.Effect<A, E>
+  ): Effect.Effect<A, E | UnknownBackend | NoAvailableBackend> =>
+    Effect.mapError(
+      throughCircuit(id, () => withBackend(id, use)),
+      (error) => withoutCircuitError(error)
+    )
+
+  /** The stream of a call from `id`, on a lease that lasts as long as it does. */
+  const streamOf = <A, E>(id: BackendId, open: (handle: BackendHandle) => Stream.Stream<A, E>) =>
+    Stream.unwrap(Effect.map(leaseForCall(id), (handle) => open(handle)))
+
+  /** `streamOf` through the circuit of `id`, which guards it up to its first chunk. */
+  const guardedStreamOf = <A, E>(
+    id: BackendId,
+    open: (handle: BackendHandle) => Stream.Stream<A, E>
+  ): Stream.Stream<A, E | UnknownBackend | NoAvailableBackend> =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const scope = yield* Effect.scope
+        const opened = yield* throughCircuit(id, () => openStream(scope, streamOf(id, open)))
+        return opened.stream
+      }).pipe(Effect.mapError((error) => withoutCircuitError(error)))
+    )
+
+  const probe = <A, E>(id: BackendId, ask: (handle: BackendHandle) => Effect.Effect<A, E>) =>
+    answerOf<A, E | CircuitBreaker.CircuitBreakerError>(
+      id,
+      throughCircuit(id, () => withBackend(id, ask))
+    )
+
+  /**
+   * Puts a question that a call asks several backends to one of them, which
+   * then holds up what the others say for `unreachableAfter` at most.
+   */
+  const askBackend = <A, E>(id: BackendId, ask: (handle: BackendHandle) => Effect.Effect<A, E>) =>
+    probe(id, (handle) => waitFor(handle, ask(handle)))
+
+  // The same for `PATIENCE` at most, and past its circuit: one that is busy then is not out of order.
+  const askBriefly: typeof askBackend = (id, ask) =>
+    answerOf(
+      id,
+      withBackend(id, (handle) => waitFor(handle, ask(handle), PATIENCE))
+    )
+
+  /**
+   * The answers of all the backends that give one; fails when none does. Names
+   * no backend on the call's span.
+   */
+  const askAll = Effect.fnUntraced(function* <A, E>(
+    ask: (handle: BackendHandle) => Effect.Effect<A, E>
+  ): Effect.fn.Return<
+    {
+      readonly answers: Array.NonEmptyReadonlyArray<Found<A>>
+      readonly errors: ReadonlyArray<E | ComfyRequestError | CircuitBreaker.CircuitBreakerError>
+    },
+    E | ComfyRequestError | NoAvailableBackend
+  > {
+    const [answers, errors] = yield* scatter(yield* backends.ids, (id) => askBackend(id, ask))
+    return { answers: Array.isReadonlyArrayNonEmpty(answers) ? answers : yield* failWith(errors), errors }
+  })
+
+  /** `askAll` for a call that merges the answers, whose span names the backends that gave one. */
+  const fanOutRead = <A, E>(ask: (handle: BackendHandle) => Effect.Effect<A, E>) =>
+    askAll(ask).pipe(
+      Effect.map(({ answers }) => answers),
+      Effect.tap((answers) => nameBackends(Array.map(answers, ({ backendId }) => backendId)))
+    )
+
+  /**
+   * Asks the backends `ids` up to the first that has what `ask` looks for; `ask`
+   * succeeds with why a backend has it not, and those misses are the answer when
+   * none has it. One that does not answer may have it, so unless another does,
+   * this fails with its request error or open circuit.
+   */
+  const search = Effect.fnUntraced(function* <A, Miss, E>(
+    ids: ReadonlyArray<BackendId>,
+    ask: (handle: BackendHandle) => Effect.Effect<Result.Result<A, Miss>, E>
+  ): Effect.fn.Return<Result.Result<Found<A>, ReadonlyArray<Miss>>, E | ComfyRequestError | NoAvailableBackend> {
+    const [answers, errors] = yield* scatter(ids, (id) => askBackend(id, ask), {
+      enough: ({ value }) => Result.isSuccess(value)
+    })
+    const [found, misses] = Array.partition(answers, ({ backendId, value }) =>
+      Result.map(value, (has) => ({ backendId, value: has }))
+    )
+    if (Array.isReadonlyArrayNonEmpty(found)) {
+      return Result.succeed(found[0])
+    }
+    return Array.isReadonlyArrayNonEmpty(errors) ? yield* failWith(errors) : Result.fail(misses)
+  })
+
+  /**
+   * Looks for something that one backend of the pool has, whatever its storage
+   * (a model file, an asset's record). When none has it, fails with the miss
+   * that says the most.
+   */
+  const findFirst = Effect.fnUntraced(function* <A, Miss>(
+    ask: (handle: BackendHandle) => Effect.Effect<A, Miss | ComfyRequestError>,
+    { isMiss, order }: Misses<Miss>
+  ): Effect.fn.Return<Found<A>, Miss | ComfyRequestError | NoAvailableBackend> {
+    const found = yield* search(yield* backends.ids, (handle) =>
+      Effect.matchEffect(ask(handle), {
+        onSuccess: (value) => Effect.succeed(Result.succeed(value)),
+        onFailure: (error) => (isMiss(error) ? Effect.succeed(Result.fail(error)) : Effect.fail(error))
+      })
+    )
+    if (Result.isSuccess(found)) {
+      return found.success
+    }
+    const misses = found.failure
+    return yield* Effect.fail(Array.isReadonlyArrayNonEmpty(misses) ? Array.min(misses, order) : emptyPool())
+  })
+
+  /**
+   * Finds the backend with an asset's record, and the record: each backend has
+   * a database of its own, and one without the Assets API has no asset.
+   */
+  const findAsset = (id: AssetId) => findFirst((handle) => handle.procedures.GetAsset({ id }), assetMisses)
+
+  // The backends that say they hold `hash`, or none when every backend that has
+  // the Assets API says it does not. One that could not answer may hold it, so
+  // unless another does, its failure is the answer. `enough` stops the search.
+  const askForHash = Effect.fnUntraced(function* (hash: AssetHash, enough?: (holds: Found<boolean>) => boolean) {
+    const [answers, errors] = yield* scatter(
+      yield* backends.ids,
+      (id) => askBackend(id, (handle) => handle.procedures.HasAssetHash({ hash })),
+      enough === undefined ? {} : { enough }
+    )
+    const holders = Array.filter(answers, ({ value }) => value)
+    if (Array.isReadonlyArrayNonEmpty(holders)) {
+      return Array.map(holders, ({ backendId }) => backendId)
+    }
+    // A backend whose Assets API is off holds no asset.
+    const unsure = Array.filter(errors, (error) => !isAssetsDisabled(error))
+    if (Array.isReadonlyArrayNonEmpty(unsure)) {
+      return yield* failWith(unsure)
+    }
+    return Array.isReadonlyArrayNonEmpty(answers) ? [] : yield* failWith(errors)
+  })
+
+  /** Whether a backend of the pool holds the bytes of `hash`, asking up to the first that does. */
+  const hasAssetHash = (hash: AssetHash) =>
+    Effect.flatMap(
+      askForHash(hash, ({ value }) => value),
+      (holders) => Effect.as(nameBackends(holders), Array.isReadonlyArrayNonEmpty(holders))
+    )
+
+  /** Every backend that holds the bytes of `hash`; `AssetBlobNotFound` when none does. */
+  const findHashHolders = (hash: AssetHash) =>
+    Effect.filterOrFail(
+      askForHash(hash),
+      (holders) => Array.isReadonlyArrayNonEmpty(holders),
+      () => new AssetBlobNotFound({ hash })
+    )
+
+  /** The backends still in the pool that the directory knows to hold `file`. */
+  const knownHolders = (file: ImageRef): Effect.Effect<ReadonlyArray<BackendId>> =>
+    Effect.flatMap(directory.locateArtifact(file), (ids) => Effect.filter(ids, (id) => backends.has(id)))
+
+  const versionOf = (file: ImageRef) =>
+    Effect.map(directory.getArtifact(file), (found) => Option.getOrUndefined(found)?.version)
+
+  // Records that `holders` all have the one file at `file`, unless it was uploaded anew since its version was `before`.
+  const recordHolders = (file: ImageRef, [first, ...others]: Holders["holders"], before: number | undefined) =>
+    Effect.tx(
+      Effect.gen(function* () {
+        const known = Option.getOrUndefined(yield* directory.getArtifact(file))
+        if (before !== known?.version) {
+          return
+        }
+        yield* directory.recordArtifact(file, first, { replaces: known?.replaces })
+        const version = yield* versionOf(file)
+        if (version !== undefined) {
+          yield* Effect.forEach(others, (id) => directory.recordCopy(file, version, id), { discard: true })
+        }
+      })
+    )
+
+  // Who has `file` by the record. An upload is one file, which its holders share; each backend made its own output.
+  const recorded = (file: ImageRef) =>
+    Effect.map(knownHolders(file), (holders) =>
+      Array.isReadonlyArrayNonEmpty(holders)
+        ? Option.some<Holders>({ holders, isOne: file.type === "input" || holders.length === 1 })
+        : Option.none()
+    )
+
+  // Whether `file` on `id` is `bytes`, read up to the first that differ.
+  const isSame = (id: BackendId, file: ImageRef, bytes: Uint8Array) =>
+    withBackend(id, (handle) =>
+      Stream.run(
+        streamFile(handle, file, PATIENCE),
+        Sink.reduceWhile(
+          () => 0,
+          (end) => end >= 0,
+          (start, chunk) => (chunk.every((byte, index) => byte === bytes[start + index]) ? start + chunk.length : -1)
         )
       )
+    ).pipe(Effect.map((end) => end === bytes.length))
 
-/**
- * Fans out a read across all registered backends with bounded concurrency.
- * Succeeds if at least one backend answers; fails with the first
- * `ComfyRequestError`, `NoAvailableBackend` or other error of the read when
- * every backend fails or has an open circuit. Names no backend on the call's
- * span: for a call that looks for the one that has something.
- */
-export const askAll = Effect.fnUntraced(function* <A, E>(
-  backends: BackendsService,
-  run: (handle: BackendHandle) => Effect.Effect<A, E>,
-  breaker: MaybeBreaker
-): Effect.fn.Return<
-  ReadonlyArray<{ readonly id: BackendId; readonly value: A }>,
-  E | ComfyRequestError | NoAvailableBackend
-> {
-  const results = yield* Effect.forEach(
-    yield* backends.ids,
-    (id) =>
-      askBackend(backends, breaker, id, (handle) => Effect.map(run(handle), (value) => ({ id, value }))).pipe(
-        Effect.result
-      ),
-    { concurrency: SCATTER_CONCURRENCY }
+  // Whether `file` is the same on all of `holders`. No, when one can't be read.
+  const isOneFile = Effect.fnUntraced(
+    function* (file: ImageRef, [first, ...others]: Holders["holders"]) {
+      if (Array.isReadonlyArrayEmpty(others)) {
+        return true
+      }
+      const bytes = yield* withBackend(first, (handle) => Stream.mkUint8Array(streamFile(handle, file, PATIENCE)))
+      const same = yield* Effect.filter(others, (id) => isSame(id, file, bytes), { concurrency: SCATTER_CONCURRENCY })
+      return same.length === others.length
+    },
+    Effect.orElseSucceed(() => false)
   )
-  const [successes, errors] = Array.separate(results)
-  const present = Array.getSomes(successes)
-  return Array.isReadonlyArrayNonEmpty(present) ? present : yield* failWith(errors)
-})
 
-/** `askAll` for a call that merges the answers, whose span names the backends that gave one. */
-export const fanOutRead = <A, E>(
-  backends: BackendsService,
-  run: (handle: BackendHandle) => Effect.Effect<A, E>,
-  breaker: MaybeBreaker
-) => Effect.tap(askAll(backends, run, breaker), (answers) => nameBackends(Array.map(answers, ({ id }) => id)))
+  /**
+   * Asks who has a file at `file`, by its first bytes, and records those that
+   * say so: those on record, one of which has lost it, or else `ids`. Fails as
+   * `failWith` does when none has one.
+   *
+   * One that is not asked, or does not answer `ask`, may have a file of its own
+   * under that name. It is left out then, so that a backend that is
+   * down does not take every file with it, and nothing is recorded, so that the
+   * next call asks again. Nor are files that differ. Calls that ask at once
+   * compare them one after another, and once one has recorded who has the file,
+   * the others go by that.
+   */
+  const askWhoHolds = Effect.fnUntraced(function* (
+    file: ImageRef,
+    ids: ReadonlyArray<BackendId>,
+    ask: typeof askBackend = askBriefly
+  ) {
+    const before = yield* versionOf(file)
+    const known = yield* knownHolders(file)
+    const isKnown = Array.isReadonlyArrayNonEmpty(known)
+    const [answers, errors] = yield* scatter(isKnown ? known : ids, (id) =>
+      ask(id, ({ procedures }) => Stream.runHead(procedures.GetImageStream(file)))
+    )
+    const holders = Array.map(answers, ({ backendId }) => backendId)
+    if (!Array.isReadonlyArrayNonEmpty(holders)) {
+      return yield* failWith(errors)
+    }
+    yield* Effect.asVoid(internalsOf(backends).copyGate(`holders\0${fileKey(file)}`))
+    const now = yield* recorded(file)
+    if (Option.isSome(now) && before !== (yield* versionOf(file))) {
+      return now.value
+    }
+    const isOne = file.type === "input" ? yield* isOneFile(file, holders) : holders.length === 1
+    const areAll =
+      isKnown ||
+      (ids.length === (yield* backends.ids).length &&
+        Array.every(errors, (error) => isComfyRequestError(error) && ComfyHttp.isNotFound(error)))
+    if (isOne && areAll) {
+      yield* recordHolders(file, holders, before)
+    }
+    return { holders, isOne }
+  }, Effect.scoped)
+
+  /**
+   * The backends that have a file at `file`: those on record, which are not
+   * asked, or else those of `ids` that say so (`askWhoHolds`). A read of an
+   * output has nothing better to do than to wait for them, so it asks with
+   * `askBackend`.
+   */
+  const holdersOf = (
+    file: ImageRef,
+    ids: ReadonlyArray<BackendId>,
+    ask?: typeof askBackend
+  ): Effect.Effect<Holders, ComfyRequestError | NoAvailableBackend> =>
+    Effect.flatMap(recorded(file), (known) =>
+      Option.isSome(known) ? Effect.succeed(known.value) : askWhoHolds(file, ids, ask)
+    )
+
+  /**
+   * Whom a write asks for a file it has no record of: the backends in use, so
+   * that one that is down holds up no upload and no run. Nobody when that is
+   * one, which has no other to get a file from.
+   */
+  const idsInUse = Effect.map(backends.snapshots, (all) => {
+    const inUse = Array.filter(all, (each) => !isOutOfUse(each))
+    return inUse.length > 1 ? Array.map(inUse, ({ id }) => id) : []
+  })
+
+  /**
+   * What the backends have under the name of an upload: the `same` file, or
+   * `another`, as one that can't be read to compare may be. None have none.
+   */
+  const heldUnder = Effect.fnUntraced(function* (
+    file: ImageRef,
+    bytes: Uint8Array
+  ): Effect.fn.Return<Option.Option<"same" | "another">> {
+    const held = yield* Effect.option(holdersOf(file, yield* idsInUse))
+    if (Option.isNone(held) || !held.value.isOne) {
+      return Option.as(held, "another")
+    }
+    // The first that has it speaks for all. One on record may have lost it since.
+    const [compared, errors] = yield* scatter(held.value.holders, (id) => answerOf(id, isSame(id, file, bytes)), {
+      concurrency: 1,
+      enough: () => true
+    })
+    if (Array.isReadonlyArrayNonEmpty(compared)) {
+      return Option.some(compared[0].value ? "same" : "another")
+    }
+    return Array.every(errors, (error) => ComfyHttp.isNotFound(error)) ? Option.none() : Option.some("another")
+  })
+
+  /**
+   * Who can give an upload to `id`, whose ComfyUI refused a prompt for lacking
+   * it, so that what is on record is wrong. Fails when none has it, or when
+   * they have several of that name. `id` is one of them when another run that
+   * was refused too has had the file copied there by now.
+   */
+  const heldAnew = Effect.fnUntraced(function* (id: BackendId, file: ImageRef) {
+    yield* Effect.asVoid(internalsOf(backends).copyGate(copyKey(file, id)))
+    const { holders } = yield* Effect.filterOrFail(askWhoHolds(file, yield* idsInUse), ({ isOne }) => isOne)
+    return { file, holders }
+  }, Effect.scoped)
+
+  /**
+   * The backend whose output or temp file `ref` is, under `storage: "local"`:
+   * the one it names (`ImageRef.backend`), the one the directory saw make it, or
+   * without either, the only one that has it. Each backend numbers its own
+   * outputs, so when several made a file of that name and `ref` says no more,
+   * this fails with `BackendRequired` rather than give one of them.
+   */
+  const findMaker = Effect.fnUntraced(function* (
+    procedure: string,
+    { backend, filename, subfolder, type }: ImageRef
+  ): Effect.fn.Return<BackendId, ComfyRequestError | UnknownBackend | NoAvailableBackend | BackendRequired> {
+    const ids = yield* backends.ids
+    if (backend !== undefined) {
+      return yield* Array.findFirst(ids, (id) => id === backend).pipe(
+        Effect.fromOption,
+        Effect.mapError(() => new UnknownBackend({ backendId: backend }))
+      )
+    }
+    if (Array.isReadonlyArrayNonEmpty(ids) && ids.length === 1) {
+      return ids[0]
+    }
+    const file: ImageRef = { filename, subfolder, type }
+    const { holders, isOne } = yield* holdersOf(file, ids, (id, ask) => askBackend(id, ask))
+    return isOne ? holders[0] : yield* new BackendRequired({ procedure, availableBackends: holders, file })
+  })
+
+  // Finds a backend that holds an upload, under `storage: "local"`, with `ask`
+  // reading it from one: those the directory knows of first, in order, then the
+  // others at once, up to the first that has it. That one is not recorded as a
+  // holder: the others were not waited for, and may have another file of that
+  // name, which a run would then replace with this one. Fails with the 404 of
+  // `/view` when no backend has it.
+  const findHolder = Effect.fnUntraced(function* <A, E>(
+    { filename, subfolder, type }: ImageRequest,
+    ask: (id: BackendId) => Effect.Effect<Option.Option<Found<A>>, E | CircuitBreaker.CircuitBreakerError>
+  ): Effect.fn.Return<Found<A>, E | NoAvailableBackend> {
+    const known = yield* knownHolders({ filename, subfolder, type })
+    const [atKnown, knownErrors] = yield* scatter(known, ask, { concurrency: 1, enough: () => true })
+    if (Array.isReadonlyArrayNonEmpty(atKnown)) {
+      return atKnown[0]
+    }
+    const [elsewhere, errors] = yield* scatter(Array.difference(yield* backends.ids, known), ask, {
+      enough: () => true
+    })
+    return Array.isReadonlyArrayNonEmpty(elsewhere) ? elsewhere[0] : yield* failWith([...knownErrors, ...errors])
+  })
+
+  // Streams the upload `ref` from a backend that holds it (`findHolder`). Each
+  // backend asked is pulled up to its first chunk (`openStream`), so one without
+  // the file answers its 404 before a byte reaches the caller. The first to
+  // answer with the file is read; any other that answers with it too has its
+  // request closed at once rather than held while the winner is read.
+  const streamUpload = (ref: ImageRequest) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const scope = yield* Effect.scope
+        const claimed = yield* Ref.make(false)
+        const read = (id: BackendId) => Stream.unwrap(Effect.map(backends.get(id), (handle) => streamFile(handle, ref)))
+        // Once a stream is open, nothing interrupts the probe before it is
+        // claimed or closed, so no request is left open with no one to read it.
+        const openAndClaim = (id: BackendId) =>
+          Effect.uninterruptibleMask((restore) =>
+            Effect.flatMap(restore(openStream(scope, read(id))), (opened) =>
+              Effect.flatMap(Ref.getAndSet(claimed, true), (lost) =>
+                lost ? Effect.as(opened.close, Option.none()) : Effect.succeedSome(opened.stream)
+              )
+            )
+          )
+        const found = yield* findHolder(ref, (id) =>
+          Effect.map(
+            answerOf(
+              id,
+              throughCircuit(id, () => openAndClaim(id))
+            ),
+            (answer) =>
+              Option.flatMap(answer, ({ backendId, value }) =>
+                Option.map(value, (stream) => ({ backendId, value: stream }))
+              )
+          )
+        )
+        return yield* answerFrom(found)
+      })
+    )
+
+  /**
+   * Downloads `ref` in `storage: "local"` mode: an upload from whichever backend
+   * holds it (`findHolder`), an output from the one that made it (`findMaker`).
+   */
+  const locateImage = (ref: ImageRequest) =>
+    isOnAnyHolder(ref)
+      ? Effect.flatMap(
+          findHolder(ref, (id) => probe(id, (handle) => readFile(handle, ref))),
+          (found) => answerFrom(found)
+        )
+      : Effect.flatMap(findMaker("GetImage", ref), (id) =>
+          withGuardedBackend(id, (handle) => handle.procedures.GetImage(ref))
+        )
+
+  /** `locateImage`, streaming the file as `GetImageStream` does. */
+  const locateImageStream = (ref: ImageRequest) =>
+    isOnAnyHolder(ref)
+      ? streamUpload(ref)
+      : Stream.unwrap(
+          Effect.map(findMaker("GetImageStream", ref), (id) =>
+            guardedStreamOf(id, (handle) => handle.procedures.GetImageStream(ref))
+          )
+        )
+
+  return {
+    askBackend,
+    fanOutRead,
+    findAsset,
+    findFirst,
+    findHashHolders,
+    findMaker,
+    guardedStreamOf,
+    hasAssetHash,
+    heldAnew,
+    holdersOf,
+    idsInUse,
+    heldUnder,
+    knownHolders,
+    leaseForCall,
+    locateImage,
+    locateImageStream,
+    search,
+    streamOf,
+    throughCircuit,
+    withBackend,
+    withCallBackend,
+    withGuardedBackend,
+    withGuardedRead
+  }
+}

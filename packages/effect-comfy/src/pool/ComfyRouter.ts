@@ -1,28 +1,24 @@
 /**
- * Pluggable routing strategies for `MultiHost`.
+ * How a pool picks the backend of a call.
  *
- * `ComfyRouter` ranks eligible backends in preference order — the first entry
- * is the primary target and the rest are failover candidates for
- * `ExecutionPlan`. Configure strategy by providing a `Layer` (such as
- * `layerLeastLoaded`, `layerRoundRobin`, `layerConsistentHash`,
- * `layerCapabilityFilter`, or `layerPinned`), never by string flags in the
- * library API.
- *
- * When no `ComfyRouter` layer is provided, `MultiHost` defaults to
- * `layerLeastLoaded()`.
+ * A `ComfyRouter` ranks eligible backends in preference order — the first entry
+ * is the primary target and the rest are failover candidates, in turn. It is
+ * the `router` option of what sends the calls: `ComfyPool.layerClient`,
+ * `ComfyPool.layerComfyClient`, `ComfyPool.layerHandlers` and
+ * `MultiHost.layer`. Each of them makes its own from the effect it is given:
+ * `leastLoaded()` (the default), `roundRobin`, `consistentHash()`, `pinned(id)`,
+ * one of these behind `capabilityFilter`, or one of yours.
  *
  * @since 0.0.3
  */
 import {
   Array,
   Boolean as EffectBoolean,
-  Context,
   Effect,
   Hash,
   HashMap,
   HashRing,
   HashSet,
-  Layer,
   Number as EffectNumber,
   Option,
   Order,
@@ -36,9 +32,9 @@ import type { ApiWorkflow } from "../workflow/ApiWorkflow.ts"
 import { ComfyBackends } from "./ComfyBackends.ts"
 import { NoAvailableBackend, NoBackendReason } from "./PoolError.ts"
 import type { BackendId, BackendSnapshot } from "./PoolSchema.ts"
-import { extractNodeClasses, extractWorkflowAffinity } from "./internal/affinity.ts"
+import { extractNodeClasses } from "./internal/affinity.ts"
 import { effectiveLoad, eligibleAmong, healthRank, isWithoutGpu, loadOf } from "./internal/eligibility.ts"
-import { PoolAffinity } from "./PoolAffinity.ts"
+import * as PoolAffinity from "./PoolAffinity.ts"
 
 /**
  * Context for one pooled routing decision.
@@ -70,7 +66,7 @@ export interface RoutingRequest {
 }
 
 /**
- * Options for `ComfyRouter.layerLeastLoaded`.
+ * Options for `ComfyRouter.leastLoaded`.
  *
  * @since 0.0.3
  * @category models
@@ -87,7 +83,7 @@ export interface LeastLoadedOptions {
 }
 
 /**
- * Options for `ComfyRouter.layerConsistentHash`.
+ * Options for `ComfyRouter.consistentHash`.
  *
  * @since 0.0.3
  * @category models
@@ -111,20 +107,23 @@ export interface ConsistentHashOptions {
    * `Run`.
    */
   readonly extractKey?: (request: RoutingRequest) => Option.Option<string>
+  /**
+   * Which models of a workflow make its key. Default: `PoolAffinity.defaults`.
+   *
+   * @since 0.0.13
+   */
+  readonly affinity?: PoolAffinity.Config | undefined
 }
 
 /**
- * Options for `ComfyRouter.layerCapabilityFilter`.
+ * Options for `ComfyRouter.capabilityFilter`.
  *
  * @since 0.0.3
  * @category models
  */
 export interface CapabilityFilterOptions<E = never, R = never> {
-  /**
-   * Inner routing layer used to rank the capability-compatible backends.
-   * Defaults to `layerLeastLoaded()`.
-   */
-  readonly base?: Layer.Layer<ComfyRouter, E, R> | undefined
+  /** Ranks the capability-compatible backends. Defaults to `leastLoaded()`. */
+  readonly base?: Effect.Effect<ComfyRouter, E, R> | undefined
   /**
    * Whether a backend whose `/object_info` capabilities have not yet been
    * observed stays eligible (`"allow"`, default) or is excluded until probed
@@ -134,35 +133,33 @@ export interface CapabilityFilterOptions<E = never, R = never> {
 }
 
 /**
- * Service ranking eligible ComfyUI backends in preference order for a pooled
- * request.
+ * Ranks eligible ComfyUI backends in preference order for a pooled request. A
+ * `router` option takes the effect that makes one: `Effect.succeed({ route })`
+ * for one of yours that keeps nothing.
  *
  * @since 0.0.3
- * @category services
+ * @category models
  */
-export class ComfyRouter extends Context.Service<
-  ComfyRouter,
-  {
-    /**
-     * Ranks eligible backends from `candidates` in preference order (first is
-     * the primary choice, the rest are failover candidates for
-     * `ExecutionPlan`).
-     */
-    readonly route: (
-      request: RoutingRequest,
-      candidates: ReadonlyArray<BackendSnapshot>
-    ) => Effect.Effect<Array.NonEmptyReadonlyArray<BackendId>, NoAvailableBackend>
-    /**
-     * Whether `route` ranks by `request.affinityKey`. When it does, a pooled
-     * `RunTemplate` that carries no `x-comfy-affinity` first describes its
-     * template on one backend, to give the key its model loaders make, as
-     * `Run` gets from its workflow, unless the pool already placed its prompt
-     * id. Default: `false`, so a router that ignores the key costs no extra
-     * call.
-     */
-    readonly usesAffinity?: boolean | undefined
-  }
->()("effect-comfy/pool/ComfyRouter") {}
+export interface ComfyRouter {
+  /**
+   * Ranks eligible backends from `candidates` in preference order (first is
+   * the primary choice, the rest are failover candidates, in turn).
+   */
+  readonly route: (
+    request: RoutingRequest,
+    candidates: ReadonlyArray<BackendSnapshot>
+  ) => Effect.Effect<Array.NonEmptyReadonlyArray<BackendId>, NoAvailableBackend>
+  /**
+   * Set by a router that ranks by `request.affinityKey`: which models make the
+   * key. A pooled `RunTemplate` that carries no `x-comfy-affinity` then first
+   * describes its template on one backend, to give the key its model loaders
+   * make, as `Run` gets from its workflow, unless the pool already placed its
+   * prompt id. Left out, the key costs no extra call.
+   *
+   * @since 0.0.13
+   */
+  readonly affinity?: PoolAffinity.Config | undefined
+}
 
 /**
  * Filters `candidates` down to backends eligible to serve `request`:
@@ -266,85 +263,74 @@ const rankLeastLoaded = Effect.fnUntraced(function* (
  * Pass `{ powerOfTwoChoices: true }` to sample two random eligible backends on
  * pools larger than 2 and prefer the less loaded of the pair.
  *
- * @since 0.0.3
- * @category layers
+ * @since 0.0.13
+ * @category constructors
  */
-export const layerLeastLoaded = (options?: LeastLoadedOptions): Layer.Layer<ComfyRouter> => {
-  const p2c = options?.powerOfTwoChoices ?? false
-  return Layer.succeed(
-    ComfyRouter,
-    ComfyRouter.of({
-      route: (request, candidates) =>
-        Effect.flatMap(filterEligible(request, candidates), (eligible) => rankLeastLoaded(eligible, p2c))
-    })
-  )
-}
+export const leastLoaded = (options?: LeastLoadedOptions): Effect.Effect<ComfyRouter> =>
+  Effect.succeed({
+    route: (request, candidates) =>
+      Effect.flatMap(filterEligible(request, candidates), (eligible) =>
+        rankLeastLoaded(eligible, options?.powerOfTwoChoices ?? false)
+      )
+  })
 
 /**
  * Smooth weighted round-robin strategy (NGINX algorithm) over eligible
  * backends. A backend a call leaves out (draining, refused by tags, filtered
- * by `layerCapabilityFilter`) keeps its place in the rotation until it is
+ * by `capabilityFilter`) keeps its place in the rotation until it is
  * offered again. The rotation holds one number for every backend id it has
  * seen.
  *
  * Uses `TxRef` so weight adjustments compose atomically inside `Effect.tx` and
  * automatically roll back on transaction retry.
  *
- * @since 0.0.3
- * @category layers
+ * @since 0.0.13
+ * @category constructors
  */
-export const layerRoundRobin: Layer.Layer<ComfyRouter> = Layer.effect(
-  ComfyRouter,
-  Effect.map(TxRef.make(HashMap.empty<BackendId, number>()), (weightsRef) =>
-    ComfyRouter.of({
-      route: (request, candidates) =>
-        Effect.flatMap(filterEligible(request, candidates), (eligible) =>
-          TxRef.modify(weightsRef, (weights) => {
-            const turns = Array.map(eligible, (snapshot): Turn => ({
-              snapshot,
-              weight: Option.getOrElse(HashMap.get(weights, snapshot.id), () => 0) + snapshot.weight
-            }))
-            const order = Array.map(Array.sort(turns, byTurn), ({ snapshot }) => snapshot.id)
-            const total = EffectNumber.sumAll(Array.map(eligible, ({ weight }) => weight))
-            // A backend left out of this call (not eligible now, or not
-            // offered, as when the pool asks about the one backend holding
-            // a write's files) keeps its weight, as NGINX keeps a down
-            // peer's, so a call that offers a few backends resets no other.
-            const left = HashMap.setMany(
-              weights,
-              Array.map(
-                turns,
-                ({ snapshot: { id }, weight }) => [id, id === order[0] ? weight - total : weight] as const
-              )
-            )
-            return [order, left]
-          })
-        )
-    })
-  )
+export const roundRobin: Effect.Effect<ComfyRouter> = Effect.map(
+  TxRef.make(HashMap.empty<BackendId, number>()),
+  (weightsRef) => ({
+    route: (request, candidates) =>
+      Effect.flatMap(filterEligible(request, candidates), (eligible) =>
+        TxRef.modify(weightsRef, (weights) => {
+          const turns = Array.map(eligible, (snapshot): Turn => ({
+            snapshot,
+            weight: Option.getOrElse(HashMap.get(weights, snapshot.id), () => 0) + snapshot.weight
+          }))
+          const order = Array.map(Array.sort(turns, byTurn), ({ snapshot }) => snapshot.id)
+          const total = EffectNumber.sumAll(Array.map(eligible, ({ weight }) => weight))
+          // A backend left out of this call (not eligible now, or not
+          // offered, as when the pool asks about the one backend holding
+          // a write's files) keeps its weight, as NGINX keeps a down
+          // peer's, so a call that offers a few backends resets no other.
+          const left = HashMap.setMany(
+            weights,
+            Array.map(turns, ({ snapshot: { id }, weight }) => [id, id === order[0] ? weight - total : weight] as const)
+          )
+          return [order, left]
+        })
+      )
+  })
 )
 
 /**
  * Always routes to `backendId` if it is present and eligible in `candidates`,
  * failing with `NoAvailableBackend` otherwise.
  *
- * @since 0.0.3
- * @category layers
+ * @since 0.0.13
+ * @category constructors
  */
-export const layerPinned = (backendId: BackendId): Layer.Layer<ComfyRouter> =>
-  Layer.succeed(
-    ComfyRouter,
-    ComfyRouter.of({
-      route: (request, candidates) =>
-        Effect.map(
-          filterEligible(
-            request,
-            Array.filter(candidates, ({ id }) => id === backendId)
-          ),
-          () => [backendId] as const
-        )
-    })
-  )
+export const pinned = (backendId: BackendId): Effect.Effect<ComfyRouter> =>
+  Effect.succeed({
+    route: (request, candidates) =>
+      Effect.as(
+        filterEligible(
+          request,
+          Array.filter(candidates, ({ id }) => id === backendId)
+        ),
+        [backendId]
+      )
+  })
 
 interface RingNode extends PrimaryKey.PrimaryKey {
   readonly id: BackendId
@@ -407,21 +393,21 @@ const findStartIndex = (points: ReadonlyArray<readonly [number, string]>, hash: 
 const normalizeAffinityKey = (key: string): Option.Option<string> =>
   Option.liftPredicate(String.trim(key), (trimmed) => String.isNonEmpty(trimmed))
 
-// The workflow's own key is made by the `PoolAffinity` of the call, the one
-// the pool makes a template's key by.
 const resolveAffinityKey = (
   request: RoutingRequest,
+  affinity: PoolAffinity.Config,
   extractKey: (request: RoutingRequest) => Option.Option<string> = () => Option.none()
-): Effect.Effect<Option.Option<string>> => {
-  const { affinityKey, workflow } = request
-  const given = Option.orElse(
-    Option.flatMap(extractKey(request), (key) => normalizeAffinityKey(key)),
-    () => Option.flatMap(Option.fromUndefinedOr(affinityKey), (key) => normalizeAffinityKey(key))
+): Option.Option<string> =>
+  Option.flatMap(extractKey(request), (key) => normalizeAffinityKey(key)).pipe(
+    Option.orElse(() =>
+      Option.flatMap(Option.fromUndefinedOr(request.affinityKey), (key) => normalizeAffinityKey(key))
+    ),
+    Option.orElse(() =>
+      Option.flatMap(Option.fromUndefinedOr(request.workflow), (workflow) =>
+        PoolAffinity.workflowKey(workflow, affinity)
+      )
+    )
   )
-  return Option.isSome(given) || workflow === undefined
-    ? Effect.succeed(given)
-    : Effect.map(Effect.service(PoolAffinity), (config) => extractWorkflowAffinity(config, workflow))
-}
 
 const rankConsistentHash = (
   ring: HashRing.HashRing<RingNode>,
@@ -485,115 +471,108 @@ const rankConsistentHash = (
  * positive integer or `maxLoadFactor` is neither `Infinity` nor a finite
  * number `>= 1`.
  *
- * @since 0.0.3
- * @category layers
+ * @since 0.0.13
+ * @category constructors
  */
-export const layerConsistentHash = (options?: ConsistentHashOptions): Layer.Layer<ComfyRouter> =>
-  Layer.effect(
-    ComfyRouter,
-    Effect.gen(function* () {
-      const baseWeight = yield* CheckOption.positiveInteger("baseWeight", options?.baseWeight ?? 128)
-      const maxLoadFactor = options?.maxLoadFactor ?? 1.25
-      if (!(maxLoadFactor >= 1)) {
-        return yield* CheckOption.invalid("maxLoadFactor", maxLoadFactor, "a finite number >= 1 or Infinity")
-      }
-      const extractKey = options?.extractKey
-      const cacheRef = yield* TxRef.make<Option.Option<CachedRing>>(Option.none())
+export const consistentHash = Effect.fnUntraced(function* (
+  options?: ConsistentHashOptions
+): Effect.fn.Return<ComfyRouter> {
+  const baseWeight = yield* CheckOption.positiveInteger("baseWeight", options?.baseWeight ?? 128)
+  const maxLoadFactor = options?.maxLoadFactor ?? 1.25
+  if (!(maxLoadFactor >= 1)) {
+    return yield* CheckOption.invalid("maxLoadFactor", maxLoadFactor, "a finite number >= 1 or Infinity")
+  }
+  const affinity = options?.affinity ?? PoolAffinity.defaults
+  const cacheRef = yield* TxRef.make<Option.Option<CachedRing>>(Option.none())
 
-      const getOrBuildRing = (candidates: ReadonlyArray<BackendSnapshot>): Effect.Effect<HashRing.HashRing<RingNode>> =>
-        Effect.tx(
-          Effect.gen(function* () {
-            const sig = ringSignature(candidates)
-            const cached = yield* TxRef.get(cacheRef)
-            if (Option.isSome(cached) && cached.value.signature === sig) {
-              return cached.value.ring
-            }
-            const ring = buildHashRing(candidates, baseWeight)
-            yield* TxRef.set(cacheRef, Option.some({ signature: sig, ring }))
-            return ring
-          })
-        )
-
-      return ComfyRouter.of({
-        usesAffinity: true,
-        route: (request, candidates) =>
-          Effect.gen(function* () {
-            const eligible = yield* filterEligible(request, candidates)
-            const key = yield* resolveAffinityKey(request, extractKey)
-            if (Option.isNone(key)) {
-              return yield* rankLeastLoaded(eligible, false)
-            }
-            const ring = yield* getOrBuildRing(candidates)
-            return rankConsistentHash(ring, eligible, key.value, maxLoadFactor)
-          })
+  const getOrBuildRing = (candidates: ReadonlyArray<BackendSnapshot>): Effect.Effect<HashRing.HashRing<RingNode>> =>
+    Effect.tx(
+      Effect.gen(function* () {
+        const sig = ringSignature(candidates)
+        const cached = yield* TxRef.get(cacheRef)
+        if (Option.isSome(cached) && cached.value.signature === sig) {
+          return cached.value.ring
+        }
+        const ring = buildHashRing(candidates, baseWeight)
+        yield* TxRef.set(cacheRef, Option.some({ signature: sig, ring }))
+        return ring
       })
+    )
+
+  return {
+    affinity,
+    route: Effect.fnUntraced(function* (request, candidates) {
+      const eligible = yield* filterEligible(request, candidates)
+      const key = resolveAffinityKey(request, affinity, options?.extractKey)
+      if (Option.isNone(key)) {
+        return yield* rankLeastLoaded(eligible, false)
+      }
+      const ring = yield* getOrBuildRing(candidates)
+      return rankConsistentHash(ring, eligible, key.value, maxLoadFactor)
     })
-  )
+  }
+})
 
 /**
- * Higher-order router layer that filters candidate backends by their cached
- * ComfyUI `/object_info` node classes (`ComfyBackends.capabilities`) before
- * delegating ranking to `options.base` (default: `layerLeastLoaded()`).
+ * Filters candidate backends by their cached ComfyUI `/object_info` node
+ * classes (`ComfyBackends.capabilities`, which `probeCapabilities` fills)
+ * before `options.base` ranks them (default: `leastLoaded()`).
  *
  * Fails with `NoAvailableBackend(NoMatchingCapabilities({ missingNodeClasses }))`
  * when no eligible backend supports every `class_type` required by the request.
  *
- * @since 0.0.3
- * @category layers
+ * @since 0.0.13
+ * @category constructors
  */
-export const layerCapabilityFilter = <E = never, R = never>(
+export const capabilityFilter = <E = never, R = never>(
   options?: CapabilityFilterOptions<E, R>
-): Layer.Layer<ComfyRouter, E, ComfyBackends | R> => {
-  const baseLayer: Layer.Layer<ComfyRouter, E, R> = options?.base ?? layerLeastLoaded()
+): Effect.Effect<ComfyRouter, E, ComfyBackends | R> => {
+  const base: Effect.Effect<ComfyRouter, E, R> = options?.base ?? leastLoaded()
   const unknownBehavior = options?.unknownBehavior ?? "allow"
-  return Layer.effect(
-    ComfyRouter,
-    Effect.gen(function* () {
-      const backends = yield* ComfyBackends
-      const inner = yield* ComfyRouter
-      return ComfyRouter.of({
-        usesAffinity: inner.usesAffinity,
-        route: (request, candidates) =>
-          Effect.gen(function* () {
-            const required =
-              request.requiredNodeClasses ??
-              (request.workflow === undefined ? [] : extractNodeClasses(request.workflow))
-            if (!Array.isReadonlyArrayNonEmpty(required)) {
-              return yield* inner.route(request, candidates)
-            }
-            const eligible = yield* filterEligible(request, candidates)
-            const capsMap = yield* backends.capabilities
-            const compatible = Array.filter(eligible, (snapshot) =>
-              Option.match(HashMap.get(capsMap, snapshot.id), {
-                onNone: () => unknownBehavior === "allow",
-                onSome: (supported) => Array.every(required, (cls) => HashSet.has(supported, cls))
-              })
-            )
-            if (Array.isReadonlyArrayNonEmpty(compatible)) {
-              return yield* inner.route(request, compatible)
-            }
-            // Prefer reporting classes absent on every known backend; if
-            // capabilities are split across backends, report only the classes
-            // missing on at least one known backend (never blaming universally
-            // supported nodes like KSampler).
-            const knownCaps = Array.getSomes(Array.map(eligible, (snapshot) => HashMap.get(capsMap, snapshot.id)))
-            const missingEverywhere = Array.filter(required, (cls) =>
-              Array.every(knownCaps, (supported) => !HashSet.has(supported, cls))
-            )
-            const missingOnSome = Array.filter(required, (cls) =>
-              Array.some(knownCaps, (supported) => !HashSet.has(supported, cls))
-            )
-            const reported = Array.isReadonlyArrayNonEmpty(missingEverywhere)
-              ? missingEverywhere
-              : Array.isReadonlyArrayNonEmpty(missingOnSome)
-                ? missingOnSome
-                : required
-            return yield* new NoAvailableBackend({
-              reason: NoBackendReason.cases.NoMatchingCapabilities.make({ missingNodeClasses: reported }),
-              backendIds: Array.map(candidates, ({ id }) => id)
+  return Effect.gen(function* () {
+    const backends = yield* ComfyBackends
+    const inner = yield* base
+    return {
+      affinity: inner.affinity,
+      route: (request, candidates) =>
+        Effect.gen(function* () {
+          const required =
+            request.requiredNodeClasses ?? (request.workflow === undefined ? [] : extractNodeClasses(request.workflow))
+          if (!Array.isReadonlyArrayNonEmpty(required)) {
+            return yield* inner.route(request, candidates)
+          }
+          const eligible = yield* filterEligible(request, candidates)
+          const capsMap = yield* backends.capabilities
+          const compatible = Array.filter(eligible, (snapshot) =>
+            Option.match(HashMap.get(capsMap, snapshot.id), {
+              onNone: () => unknownBehavior === "allow",
+              onSome: (supported) => Array.every(required, (cls) => HashSet.has(supported, cls))
             })
+          )
+          if (Array.isReadonlyArrayNonEmpty(compatible)) {
+            return yield* inner.route(request, compatible)
+          }
+          // Prefer reporting classes absent on every known backend; if
+          // capabilities are split across backends, report only the classes
+          // missing on at least one known backend (never blaming universally
+          // supported nodes like KSampler).
+          const knownCaps = Array.getSomes(Array.map(eligible, (snapshot) => HashMap.get(capsMap, snapshot.id)))
+          const missingEverywhere = Array.filter(required, (cls) =>
+            Array.every(knownCaps, (supported) => !HashSet.has(supported, cls))
+          )
+          const missingOnSome = Array.filter(required, (cls) =>
+            Array.some(knownCaps, (supported) => !HashSet.has(supported, cls))
+          )
+          const reported = Array.isReadonlyArrayNonEmpty(missingEverywhere)
+            ? missingEverywhere
+            : Array.isReadonlyArrayNonEmpty(missingOnSome)
+              ? missingOnSome
+              : required
+          return yield* new NoAvailableBackend({
+            reason: NoBackendReason.cases.NoMatchingCapabilities.make({ missingNodeClasses: reported }),
+            backendIds: Array.map(candidates, ({ id }) => id)
           })
-      })
-    })
-  ).pipe(Layer.provide(baseLayer))
+        })
+    }
+  })
 }

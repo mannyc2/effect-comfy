@@ -10,7 +10,7 @@
  * `LanguageModel`, start a multi-turn `Chat`, or expose it over MCP with
  * `McpServer.skill`.
  *
- * @since 0.0.13
+ * @since 0.0.17
  */
 
 /**
@@ -18,6 +18,6 @@
  * `qwenImage21`), exported directly so callers can write
  * `import { krea2 } from "effect-comfy/skills"`.
  *
- * @since 0.0.13
+ * @since 0.0.17
  */
 export * from "./Skills.ts"

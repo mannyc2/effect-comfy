@@ -1,7 +1,14 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Option, Record, String } from "effect"
+import { Array, Option, String } from "effect"
 import { AssetId, type ImageRef } from "../../../src/ComfySchema.ts"
-import { canonicalRef, filesNamedBy, fileRefOf } from "../../../src/pool/internal/uploads.ts"
+import type { EditorWorkflow } from "../../../src/workflow/index.ts"
+import {
+  canonicalRef,
+  filesNamedBy,
+  fileRefOf,
+  type FileSources,
+  isAskedFor
+} from "../../../src/pool/internal/uploads.ts"
 
 describe("fileRefOf", () => {
   it("reads a name as ComfyUI reads an input's file name", () => {
@@ -59,6 +66,27 @@ describe("canonicalRef", () => {
   })
 })
 
+describe("isAskedFor", () => {
+  it("is true of a picture, a video, a sound and a 3D model, and not of a prompt or a checkpoint", () => {
+    const loaded = [
+      "cat.png",
+      "CAT.FLAC",
+      "cat.wav",
+      "cat.mkv",
+      "cat.avi",
+      "cat.glb",
+      "cat.fbx",
+      "cat.ply",
+      "cat.latent"
+    ]
+    const others = ["euler", "a cat, 4.5 stars", "v1.5.safetensors", "avi", "cat.avi.txt"]
+    const asked = Array.filter([...loaded, ...others], (filename) =>
+      isAskedFor({ filename, subfolder: "", type: "input" })
+    )
+    assert.deepStrictEqual(asked, loaded)
+  })
+})
+
 const names = (refs: Option.Option<ReadonlyArray<ImageRef>>): ReadonlyArray<string> =>
   Array.sort(
     Array.map(
@@ -67,6 +95,20 @@ const names = (refs: Option.Option<ReadonlyArray<ImageRef>>): ReadonlyArray<stri
     ),
     String.Order
   )
+
+const load = (image: string, title?: string) => ({
+  class_type: "LoadImage",
+  inputs: { image },
+  ...(title === undefined ? {} : { _meta: { title } })
+})
+const node = (id: number, image: string, title?: string) => ({
+  id,
+  type: "LoadImage",
+  ...(title === undefined ? {} : { title }),
+  widgets_values: [image]
+})
+const instance = (id: number) => ({ id, type: "sub" })
+const photo = (value?: string) => ({ params: { photo: { input: "Photo.image", default: value } } })
 
 describe("filesNamedBy", () => {
   it("reads an API workflow's node inputs, not its links, titles or classes", () => {
@@ -101,18 +143,73 @@ describe("filesNamedBy", () => {
     assert.deepStrictEqual(names(refs), ["input::cat.png"])
   })
 
+  const api = { "1": load("cat.png", "Photo"), "2": load("dog.png") }
+  it.for<readonly [what: string, given: Omit<FileSources, "workflow">, files: ReadonlyArray<string>]>([
+    ["by its address", { params: { "1.image": "fox.png" } }, ["dog.png", "fox.png"]],
+    ["by its title", { params: { "Photo.image": "fox.png" } }, ["dog.png", "fox.png"]],
+    ["by a name of the settings", { params: { photo: "fox.png" }, settings: photo() }, ["dog.png", "fox.png"]],
+    ["by an upload", { uploads: ["Photo.image"] }, ["dog.png"]],
+    ["by a default", { settings: photo("fox.png") }, ["dog.png", "fox.png"]],
+    ["by a value before a default", { params: { photo: "a.png" }, settings: photo("b.png") }, ["a.png", "dog.png"]],
+    ["by nothing, when another input is given", { params: { "1.mask": "fox.png" } }, ["cat.png", "dog.png", "fox.png"]],
+    ["by nothing, when its value is undefined", { params: { "Photo.image": undefined } }, ["cat.png", "dog.png"]]
+  ])("leaves out a file of a template that is replaced %s", ([, given, files]) => {
+    const refs = filesNamedBy({ workflow: api, ...given })
+    assert.deepStrictEqual(
+      names(refs),
+      Array.map(files, (file) => `input::${file}`)
+    )
+  })
+
+  const editor = {
+    nodes: [node(1, "cat.png", "Photo"), node(2, "dog.png"), { ...node(5, "in.png"), type: "sub" }],
+    links: [],
+    definitions: { subgraphs: [{ id: "sub", nodes: [node(12, "old.png", "Inner")] }] }
+  }
+  it.for<readonly [what: string, name: string, value: unknown, files: ReadonlyArray<string>]>([
+    ["by its address", "1.image", "fox.png", ["dog.png", "fox.png", "in.png", "old.png"]],
+    ["by its title", "Photo.image", "fox.png", ["dog.png", "fox.png", "in.png", "old.png"]],
+    ["by nothing, when another input is given", "1.scale", 2, ["cat.png", "dog.png", "in.png", "old.png"]]
+  ])("leaves out a file of an editor's template that is replaced %s", ([, name, value, files]) => {
+    const refs = filesNamedBy({ workflow: editor, params: { [name]: value } })
+    assert.deepStrictEqual(
+      names(refs),
+      Array.map(files, (file) => `input::${file}`)
+    )
+  })
+
+  const cat = node(1, "cat.png", "Photo")
+  const dog = node(2, "dog.png", "My")
+  const both = "cat.png dog.png"
+  type Nodes = ReadonlyArray<EditorWorkflow.Node>
+  it.for<readonly [what: string, name: string, nodes: Nodes, inside: Nodes, kept: string]>([
+    ["is the only one without a title", "Load Image.image", [cat, node(2, "dog.png")], [], "cat.png"],
+    ["is one of two without a title", "Load Image.image", [node(1, "cat.png"), node(2, "dog.png")], [], both],
+    ["has a title that starts as an address", "2.5D.image", [node(1, "cat.png", "2.5D"), dog], [], both],
+    ["has a title that starts as another's", "My.Photo.image", [node(1, "cat.png", "My.Photo"), dog], [], both],
+    ["may have it for another input", "Photo.image", [{ ...cat, type: "LoadPair" }, dog], [], both],
+    ["gets another value", "Photo.upload", [cat, dog], [], both],
+    ["has the id of one in a subgraph", "2.image", [node(2, "cat.png"), instance(5)], [dog], "dog.png"],
+    ["is in a subgraph, which may be there twice", "5:2.image", [node(1, "cat.png"), instance(5)], [dog], both],
+    ["is beside one that is muted", "Photo.image", [cat, dog, { ...node(3, "off.png"), mode: 2 }], [], "dog.png"]
+  ])("leaves out only a file that is surely replaced, when its node %s", ([, name, nodes, inside, kept]) => {
+    const definitions = { subgraphs: [{ id: "sub", nodes: inside }] }
+    const refs = filesNamedBy({ workflow: { nodes, links: [], definitions }, uploads: [name] })
+    assert.deepStrictEqual(
+      names(refs),
+      Array.map(String.split(kept, " "), (file) => `input::${file}`)
+    )
+  })
+
+  it("goes by an address, though a node of an API workflow has it for a title", () => {
+    const workflow = { "1": load("cat.png"), "2": load("dog.png", "1") }
+    assert.deepStrictEqual(names(filesNamedBy({ workflow, uploads: ["1.image"] })), ["input::dog.png"])
+  })
+
   it("reads nothing from a payload with too many values", () => {
     const huge = Array.makeBy(50_000, (i) => `${i}.png`)
     assert.isTrue(Option.isNone(filesNamedBy({ params: { huge } })))
     assert.isTrue(Option.isNone(filesNamedBy({ params: { deep: [[[huge]]] } })))
     assert.isTrue(Option.isSome(filesNamedBy({ params: { few: Array.take(huge, 100) } })))
-
-    // Too many nodes are refused before any is decoded, though these give
-    // no value to read.
-    const apiNodes = Array.makeBy(10_001, (i) => [`${i}`, { class_type: "LoadImage", inputs: {} }] as const)
-    assert.isTrue(Option.isNone(filesNamedBy({ workflow: Record.fromEntries(apiNodes) })))
-    assert.isTrue(Option.isSome(filesNamedBy({ workflow: Record.fromEntries(Array.take(apiNodes, 100)) })))
-    const badEditorNodes = Array.makeBy(10_001, () => ({ widgets_values: ["cat.png"] }))
-    assert.isTrue(Option.isNone(filesNamedBy({ workflow: { nodes: badEditorNodes, links: [] } })))
   })
 })

@@ -51,6 +51,10 @@ layer(layerWith({}), { buildPerTest: true })("At a comfy serve of one ComfyUI", 
       ["clear-queue", "--yes", "--backend", "gpu-2"],
       'Unknown ComfyUI backend \\"gpu-2\\": this host serves a single ComfyUI'
     ],
+    [
+      ["clear-queue", "--yes", "--tags", "a100"],
+      'No ComfyUI backend has the tags \\"a100\\": this host serves a single ComfyUI'
+    ],
     [["backends", "list-backends"], "The ComfyUI host has no cluster procedures: it serves a single ComfyUI"]
   ])("%j fails, and says that there is one", ([args, says]) =>
     Effect.gen(function* () {

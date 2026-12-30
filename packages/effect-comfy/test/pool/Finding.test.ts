@@ -103,7 +103,7 @@ const calls = {
   GetImageStream: (pool: Client) => saysOf(Stream.mkString(Stream.decodeText(pool("GetImageStream", cat))))
 }
 
-const breaker = { tripPolicy: CircuitBreaker.consecutive(1), openDuration: "60 seconds" } as const
+const circuitBreaker = { tripPolicy: CircuitBreaker.consecutive(1), openDuration: "60 seconds" } as const
 
 /** What a call says when `gpu-1` has what it is about, or neither has, while one is `down` or `out` of use. */
 const ask = Effect.fnUntraced(function* (
@@ -118,7 +118,7 @@ const ask = Effect.fnUntraced(function* (
     readonly isOut?: PoolSchema.BackendId
   }
 ) {
-  const opened = yield* openPool([plain, isThere ? special : plain], { breaker })
+  const opened = yield* openPool([plain, isThere ? special : plain], { circuitBreaker })
   const named = isThere ? yield* giveCat(opened, gpu1) : nobody
   yield* isDown === undefined ? Effect.void : opened.reach(isDown, down)
   yield* isOut === undefined ? Effect.void : Effect.flip(opened.inCircuit(isOut, Effect.fail("down")))
@@ -295,17 +295,12 @@ layer(Platform)("An upload that a pool reads", (test) => {
   const giveClip = ({ on }: Pool, id: PoolSchema.BackendId) =>
     on(id, ({ UploadImage }) => UploadImage({ image: video, filename: clip.filename }))
 
-  test.effect.each(Record.keys(reads))("%s gives whole, from where it was found the last time", (call) =>
+  test.effect.each(Record.keys(reads))("%s gives whole, from whichever backend has it", (call) =>
     Effect.gen(function* () {
       const opened = yield* openPool([{}, {}])
       yield* giveClip(opened, gpu1)
-      const { count, network } = counting("/api/view")
-      yield* opened.reach(gpu0, network)
       const read = reads[call](opened.pool, clip)
       assert.isTrue(Bytes.Equivalence(yield* read, video))
-      const asked = yield* count
-      assert.isTrue(Bytes.Equivalence(yield* read, video))
-      assert.strictEqual(yield* count, asked)
 
       // Another that has it takes over, though the pool did not know.
       yield* giveClip(opened, gpu0)

@@ -1,6 +1,7 @@
 /** Runs under an id the caller picked: which prompt a call with the id of an earlier one follows, or queues. */
 import { assert, layer } from "@effect/vitest"
-import { Array, Duration, Effect, Fiber, Latch, MutableRef, Queue, type Scope, Stream } from "effect"
+import { Array, type Cause, Duration, Effect, Fiber, Latch, MutableRef, Queue, type Scope, Stream } from "effect"
+import { Socket } from "effect/socket"
 import { TestClock } from "effect/testing"
 import { ComfyClient, ComfyError, ComfySchema } from "../../src/index.ts"
 import { FakeComfy } from "../../src/testing/index.ts"
@@ -115,12 +116,32 @@ layer(Env, { buildPerTest: true })("A run with the id of an earlier prompt", (it
       const fake = yield* FakeComfy.Fake
       const promptId = yield* ComfySchema.randomPromptId
       const queued = yield* comfy("QueuePrompt", { workflow: workflow("Waits"), promptId })
-      const run = comfy("Run", { workflow: workflow("Waits"), promptId })
+      const run = comfy("Run", { workflow: workflow("Waits"), promptId, outputs: ["9"] })
       const following = yield* inBackground(run)
-      assert.deepStrictEqual(yield* Queue.take(following), ComfySchema.RunEvent.cases.Queued.make(queued))
+      assert.deepStrictEqual(
+        yield* Queue.take(following),
+        ComfySchema.RunEvent.cases.Queued.make({ ...queued, outputs: ["9"], found: true })
+      )
       yield* fake.release
       assert.strictEqual(names(yield* Queue.collect(following)).at(-1), "Succeeded")
       assert.deepStrictEqual(names(yield* Stream.runCollect(run)), ["Succeeded"])
+      assert.deepStrictEqual(yield* postedIds, [promptId])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("found it there, but not when its own post had brought it there, whatever became of the answer", () =>
+    Effect.gen(function* () {
+      const network = yield* Network.cuttable
+      const promptId = yield* ComfySchema.randomPromptId
+      const run = network.comfy("Run", { workflow: workflow("Waits"), promptId })
+      yield* network.reach({ http: Network.first("/api/prompt", Network.lost), sockets: true })
+      const [first, second] = [yield* inBackground(run), yield* inBackground(run)]
+      const entry = { promptId, queueNumber: 0 }
+      assert.deepStrictEqual(yield* Queue.take(first), ComfySchema.RunEvent.cases.Queued.make(entry))
+      assert.deepStrictEqual(
+        yield* Queue.take(second),
+        ComfySchema.RunEvent.cases.Queued.make({ ...entry, found: true })
+      )
       assert.deepStrictEqual(yield* postedIds, [promptId])
     }).pipe(Effect.scoped)
   )
@@ -156,16 +177,10 @@ layer(Env, { buildPerTest: true })("A run with the id of an earlier prompt", (it
       assert.deepStrictEqual(names(yield* Queue.takeN(again, 2)), [queued, "Started"])
       const watching = yield* inBackground(watch)
       assert.deepStrictEqual(names([yield* Queue.take(watching)]), [queued])
-      // Both look for the prompt after 5 seconds without news of it.
-      const looks = MutableRef.make(0)
+      // After 5 seconds without news of it both look for the prompt, in one read of the queue.
       const looked = yield* Latch.make()
       yield* network.reach({
-        http: Network.only(
-          "/api/queue",
-          Network.passesAfter(
-            Effect.suspend(() => (MutableRef.incrementAndGet(looks) === 2 ? looked.open : Effect.void))
-          )
-        ),
+        http: Network.only("/api/queue", Network.passesAfter(looked.open)),
         sockets: true
       })
       yield* TestClock.adjust("5 seconds")
@@ -176,6 +191,60 @@ layer(Env, { buildPerTest: true })("A run with the id of an earlier prompt", (it
       assert.deepStrictEqual(yield* postedIds, [promptId, promptId])
       assert.deepStrictEqual(yield* posted("/interrupt"), [{ prompt_id: promptId }])
       assert.lengthOf(yield* comfy("GetHistory", { promptId }), 1)
+    }).pipe(Effect.scoped)
+  )
+
+  // The history has the interrupted prompt still, under the same number.
+  it.effect("does not find it interrupted when it was, was queued again, and was taken off the queue", () =>
+    Effect.gen(function* () {
+      const comfy = yield* ComfyClient.ComfyClient
+      const promptId = yield* ComfySchema.randomPromptId
+      const run = comfy("Run", { workflow: workflow("Busy"), promptId, queueNumber: 5 })
+      yield* stoppedOnceStarted(run)
+      yield* comfy("QueuePrompt", { workflow: workflow("Busy") })
+      const again = yield* inBackground(run)
+      assert.deepStrictEqual(names([yield* Queue.take(again)]), ["Queued 5"])
+      yield* comfy("CancelQueued", { promptIds: [promptId] })
+      const ended = yield* Effect.forkScoped(Effect.flip(Queue.collect(again)))
+      yield* TestClock.adjust("5 seconds")
+      assert.instanceOf(yield* Fiber.join(ended), ComfyError.PromptNotFound)
+    }).pipe(Effect.scoped)
+  )
+
+  // Two interrupted runs of a prompt under one number look the same in the history.
+  it.effect("finds it interrupted a second time, though it does not hear of it", () =>
+    Effect.gen(function* () {
+      const direct = yield* ComfyClient.ComfyClient
+      const sockets = yield* Network.breakableSockets
+      const network = yield* Effect.provideService(Network.cuttable, Socket.WebSocketConstructor, sockets.constructor)
+      const promptId = yield* ComfySchema.randomPromptId
+      const run = network.comfy("Run", { workflow: workflow("Busy"), promptId, queueNumber: 5 })
+      yield* stoppedOnceStarted(run)
+      const again = yield* inBackground(run)
+      assert.deepStrictEqual(names(yield* Queue.takeN(again, 2)), ["Queued 5", "Started"])
+      yield* network.reach({ http: Network.passes, sockets: false })
+      yield* sockets.cut
+      yield* direct("Interrupt", { promptId })
+      const ended = yield* Effect.forkScoped(Effect.flip(Queue.collect(again)))
+      yield* TestClock.adjust("20 seconds")
+      assert.instanceOf(yield* Fiber.join(ended), ComfyError.RunInterrupted)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("follows it as before when an Interrupt of it never reached ComfyUI", () =>
+    Effect.gen(function* () {
+      const fake = yield* FakeComfy.Fake
+      const network = yield* Network.cuttable
+      const promptId = yield* ComfySchema.randomPromptId
+      const run = network.comfy("Run", { workflow: workflow("Busy"), promptId })
+      yield* Queue.takeN(yield* inBackground(run), 2)
+      yield* network.reach({ http: Network.only("/api/interrupt", Network.refused), sockets: true })
+      yield* Effect.flip(network.comfy("Interrupt", { promptId }))
+      const again = yield* inBackground(run)
+      assert.deepStrictEqual(names([yield* Queue.take(again)]), ["Queued 0"])
+      yield* fake.release
+      assert.strictEqual(names(yield* Queue.collect(again)).at(-1), "Succeeded")
+      assert.deepStrictEqual(yield* postedIds, [promptId])
     }).pipe(Effect.scoped)
   )
 
@@ -202,26 +271,39 @@ const slowly = (nodeId: string) =>
     onPrompt: () => Effect.succeed(FakeComfy.Outcome.cases.Succeed.make({ takes: { [nodeId]: Duration.seconds(2) } }))
   })
 
-const stops: ReadonlyArray<
-  readonly [
-    how: string,
-    stop: (
-      comfy: Client,
-      run: Stream.Stream<ComfySchema.RunEvent>,
-      promptId: ComfySchema.PromptId
-    ) => Effect.Effect<unknown, never, Scope.Scope>
-  ]
-> = [
+type Stop = (
+  network: Effect.Success<typeof Network.cuttable>,
+  run: Stream.Stream<ComfySchema.RunEvent>,
+  promptId: ComfySchema.PromptId
+) => Effect.Effect<unknown, ComfyError.ComfyRequestError | Cause.Done, Scope.Scope>
+
+const interruptsOnceStarted =
+  (
+    which: (promptId: ComfySchema.PromptId) => { readonly promptId: ComfySchema.PromptId } | { readonly any: true }
+  ): Stop =>
+  ({ comfy }, run, promptId) =>
+    Effect.gen(function* () {
+      yield* Queue.takeN(yield* inBackground(run), 2)
+      yield* comfy("Interrupt", which(promptId))
+    })
+
+const interruptsIt = interruptsOnceStarted((promptId) => ({ promptId }))
+
+const interruptsAnotherToo =
+  (queue: Network.Route): Stop =>
+  (network, run, promptId) =>
+    Effect.gen(function* () {
+      yield* interruptsIt(network, run, promptId)
+      yield* network.reach({ http: Network.only("/api/queue", queue), sockets: true })
+      yield* network.comfy("Interrupt", { promptId: yield* ComfySchema.randomPromptId })
+    })
+
+const stops: ReadonlyArray<readonly [how: string, stop: Stop]> = [
   ["stops the stream", (_, run) => stoppedOnceStarted(run)],
-  [
-    "calls Interrupt",
-    (comfy, run, promptId) =>
-      Effect.gen(function* () {
-        const following = yield* inBackground(run)
-        yield* Queue.takeN(following, 2)
-        yield* comfy("Interrupt", { promptId })
-      }).pipe(Effect.orDie)
-  ]
+  ["calls Interrupt", interruptsIt],
+  ["calls Interrupt for whatever runs", interruptsOnceStarted(() => ({ any: true }))],
+  ["calls Interrupt, and then for another prompt", interruptsAnotherToo(Network.passes)],
+  ["calls Interrupt, and then for another prompt while the queue cannot be read", interruptsAnotherToo(Network.refused)]
 ]
 
 layer(slowly("3"), { buildPerTest: true })(
@@ -232,7 +314,7 @@ layer(slowly("3"), { buildPerTest: true })(
         const network = yield* Network.cuttable
         const promptId = yield* ComfySchema.randomPromptId
         const run = network.comfy("Run", { workflow: workflow("KSampler"), promptId })
-        yield* stop(network.comfy, Stream.orDie(run), promptId)
+        yield* stop(network, Stream.orDie(run), promptId)
         const looked = yield* Latch.make()
         yield* network.reach({ http: Network.only("/api/queue", Network.answersAfter(looked.open)), sockets: true })
         const again = yield* inBackground(run)

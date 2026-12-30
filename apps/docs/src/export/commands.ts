@@ -60,17 +60,31 @@ const makeOrders = Effect.gen(function* () {
       return { about: yield* drawer.Read({ editor, specs }), specs }
     })
   })
+  const read = (editor: unknown) => Cache.get(known, editor)
   const subjectOf = ({ editor, pictures, settings }: Order) =>
-    Effect.map(
-      Effect.all([Cache.get(known, editor), shownOf(pictures)], { concurrency: 2 }),
-      ([{ about, specs }, shown]) => ({ about, subject: { editor, specs, shown, settings } satisfies Subject })
-    )
-  return { drawer, subjectOf }
+    Effect.map(Effect.all([read(editor), shownOf(pictures)], { concurrency: 2 }), ([{ about, specs }, shown]) => ({
+      about,
+      subject: { editor, specs, shown, settings } satisfies Subject
+    }))
+  return { drawer, read, subjectOf }
 })
 
 /** One for all that the panel does, so that a file has what the panel shows. */
 class Orders extends Context.Service<Orders, Effect.Success<typeof makeOrders>>()("docs/export/Orders") {
   static readonly layer = Layer.effect(this, makeOrders)
+}
+
+/** Loads what draws and has it read the workflow, some 2 MB of code and typefaces, before someone asks for a picture. */
+export class WakeUp extends Command.Service<WakeUp>()("docs/export/WakeUp", { args: { editor: Schema.Unknown } }) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Orders,
+      ({ read }) =>
+        ({ editor }) =>
+          // What keeps it from loading is said with the first picture that someone asks for.
+          Effect.ignore(read(editor))
+    )
+  )
 }
 
 /** Gives a file that someone chose an address, for as long as the panel is there. */
@@ -217,6 +231,6 @@ export class Copy extends Command.Service<Copy>()("docs/export/Copy", {
 }
 
 /** All that the panel does. */
-export const layer = Layer.mergeAll(Draw.layer, Download.layer, Copy.layer, HoldPicture.layer).pipe(
+export const layer = Layer.mergeAll(WakeUp.layer, Draw.layer, Download.layer, Copy.layer, HoldPicture.layer).pipe(
   Layer.provide(Orders.layer)
 )

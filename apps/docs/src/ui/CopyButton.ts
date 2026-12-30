@@ -31,7 +31,9 @@ export const CopyButton = Html.component({
     small: Schema.optional(Schema.Boolean)
   }),
   model: Schema.Struct({ state: State }),
-  message: Message
+  message: Message,
+  // Nothing takes the word away again for someone who comes back.
+  restore: false
 }).make({
   init: () => ({ state: "Ready" as const }),
   update: {

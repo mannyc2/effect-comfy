@@ -3,7 +3,7 @@ import { assert, layer } from "@effect/vitest"
 import { Context, Effect, Layer, Queue, Stream } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { ComfyClient, ComfyConnection, ComfyError, ComfySchema } from "../src/index.ts"
-import { ComfyBackends, ComfyPool, PoolRouting, PromptDirectory } from "../src/pool/index.ts"
+import { ComfyBackends, ComfyPool, PoolRouting } from "../src/pool/index.ts"
 import { FakeComfy, Samples } from "../src/testing/index.ts"
 import { FakeComfyNode, nodeHttpServer } from "./FakeComfyNode.ts"
 
@@ -156,7 +156,6 @@ layer(Layer.empty)("ComfyClient.layerReplacing over several servers", (it) => {
             { healthCheckInterval: false }
           )
         ),
-        Layer.provide(PromptDirectory.layerMemory()),
         Layer.provide([FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor])
       )
       const services = yield* Layer.build(over(Pool))

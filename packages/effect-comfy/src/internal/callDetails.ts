@@ -12,7 +12,7 @@ import { RunEvent, type TemplateSource } from "../ComfySchema.ts"
 import type { ApiWorkflow } from "../workflow/ApiWorkflow.ts"
 
 /** An implementation of every procedure in `ComfyRpcs`, which can also fail with `E` and needs `R`. */
-type Procedures<E, R> = {
+export type Procedures<E, R> = {
   readonly [Current in RpcGroup.Rpcs<typeof ComfyRpcs> as Current["_tag"]]: (
     payload: Rpc.Payload<Current>
   ) => Rpc.Success<Current> extends Stream.Stream<infer A, infer StreamError, infer _Env>

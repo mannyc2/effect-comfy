@@ -2,12 +2,12 @@
  * A host that a test opens in front of the fake ComfyUI, and what the test asks
  * of it: as a browser or a proxy does, by its addresses, or through a client.
  */
-import { Context, Effect, Layer, Redacted, String } from "effect"
+import { Context, Deferred, Effect, Layer, Redacted, String } from "effect"
 import { Cookies, type Headers, HttpClient, HttpClientRequest, HttpRouter } from "effect/http"
 import type { Socket } from "effect/socket"
-import { ComfyClient, ComfyConnection, ComfyHost, RpcGuards } from "../src/index.ts"
-import { ClusterClient, MultiHost } from "../src/host/index.ts"
-import type { ComfyBackends, PoolSchema } from "../src/pool/index.ts"
+import { ComfyClient, ComfyConnection, ComfyHost } from "../src/index.ts"
+import { ClusterControl, MultiHost } from "../src/host/index.ts"
+import { type ComfyBackends, ComfyPool, type PoolSchema } from "../src/pool/index.ts"
 import { FakeComfy } from "../src/testing/index.ts"
 import { nodeHttpServer } from "./FakeComfyNode.ts"
 import type { openPool } from "./pools.ts"
@@ -29,7 +29,7 @@ const clientsOf = (rpc: URL, protocol: Protocol) => {
   const connecting =
     <I, S>(
       service: Context.Key<I, S>,
-      overHttp: (options: ComfyClient.RemoteHttpOptions) => Layer.Layer<I, never, HttpClient.HttpClient>,
+      overHttp: (options: ComfyClient.RemoteOptions) => Layer.Layer<I, never, HttpClient.HttpClient>,
       overWebSocket: (options: ComfyClient.RemoteOptions) => Layer.Layer<I, never, Socket.WebSocketConstructor>
     ) =>
     (sent: Remote = { token: FakeComfy.token }, path = rpc.pathname) => {
@@ -46,28 +46,22 @@ const clientsOf = (rpc: URL, protocol: Protocol) => {
       (remote) => ComfyClient.layerRemoteHttp(remote),
       (remote) => ComfyClient.layerRemote(remote)
     ),
-    /** The same service for hosts of several ComfyUIs, which gives their errors as a ComfyUI's. */
+    /** One for hosts of several ComfyUIs, which keeps the errors of a pool as they are. */
     poolClient: connecting(
-      ComfyClient.ComfyClient,
-      (remote) => ClusterClient.layerComfyClientHttp(remote),
-      (remote) => ClusterClient.layerComfyClient(remote)
-    ),
-    /** One that keeps the errors of a pool and of the host's guards as they are. */
-    typedClient: connecting(
-      ClusterClient.ClusterClient,
-      (remote) => ClusterClient.layerRemoteHttp(remote),
-      (remote) => ClusterClient.layerRemote(remote)
+      ComfyPool.PoolClient,
+      (remote) => ComfyPool.layerRemoteHttp(remote),
+      (remote) => ComfyPool.layerRemote(remote)
     ),
     control: connecting(
-      ClusterClient.ClusterControl,
-      (remote) => ClusterClient.layerControlRemoteHttp(remote),
-      (remote) => ClusterClient.layerControlRemote(remote)
+      ClusterControl.ClusterControl,
+      (remote) => ClusterControl.layerRemoteHttp(remote),
+      (remote) => ClusterControl.layerRemote(remote)
     )
   }
 }
 
-// Serves `routes` on a port of its own, and gives its addresses, its clients and a way to send it requests.
-const serve = Effect.fnUntraced(function* <R>(routes: Layer.Layer<never, never, R>, protocol: Protocol) {
+/** Serves `routes` on a port of its own, and gives its addresses, its clients and a way to send it requests. */
+export const serve = Effect.fnUntraced(function* <E, R>(routes: Layer.Layer<never, E, R>, protocol?: Protocol) {
   const context = yield* Layer.build(
     HttpRouter.serve(routes, { disableListenLog: true, disableLogger: true }).pipe(Layer.provideMerge(nodeHttpServer))
   )
@@ -93,7 +87,8 @@ type Pages<R = never> = Layer.Layer<never, never, HttpRouter.HttpRouter | R>
 /**
  * A host of the test's fake, or of the ComfyUI behind `connection`, with
  * `FakeComfy.token` unless `options` have another, and the app's own `pages`
- * beside it.
+ * beside it. The app calls that ComfyUI itself too, through `own`, as one that
+ * also makes pictures for its pages does.
  */
 export const openHost = Effect.fnUntraced(function* (
   options: Partial<ComfyHost.Options> = {},
@@ -103,12 +98,17 @@ export const openHost = Effect.fnUntraced(function* (
   } = {}
 ) {
   const connection = around.connection ?? (yield* ComfyConnection.ComfyConnection)
-  return yield* serve(
-    Layer.merge(ComfyHost.layer({ token: FakeComfy.token, ...options }), around.pages ?? Layer.empty).pipe(
+  const own = yield* Deferred.make<ComfyClient.ComfyClient["Service"]>()
+  const app = Layer.effectDiscard(
+    Effect.flatMap(ComfyClient.ComfyClient, (comfy) => Deferred.succeed(own, comfy))
+  ).pipe(Layer.provide(ComfyClient.layerFromConnection))
+  const host = yield* serve(
+    Layer.mergeAll(ComfyHost.layer({ token: FakeComfy.token, ...options }), app, around.pages ?? Layer.empty).pipe(
       Layer.provide(Layer.succeed(ComfyConnection.ComfyConnection, connection))
     ),
     options.protocol
   )
+  return { ...host, own: yield* Deferred.await(own) }
 })
 
 /**
@@ -124,21 +124,19 @@ export const logIn = (host: Pick<Effect.Success<ReturnType<typeof openHost>>, "s
 export const rpcOf = (id: PoolSchema.BackendId) => `/backends/${id}/rpc`
 
 /**
- * A host of the pool that `openPool` opened, with `FakeComfy.token` unless
- * `options` have another, the app's own `pages` beside it, and `limit` as its
- * limit on calls.
+ * A host of the pool that `openPool` opened, with `FakeComfy.token` and the
+ * router of that pool unless `options` have others, and the app's own `pages`
+ * beside it.
  */
 export const openPoolHost = (
-  { context }: Pick<Effect.Success<ReturnType<typeof openPool>>, "context">,
+  { context, router }: Pick<Effect.Success<ReturnType<typeof openPool>>, "context" | "router">,
   options: Partial<MultiHost.Options> = {},
   around: {
-    readonly limit?: RpcGuards.RateLimitOptions
     readonly pages?: Pages<ComfyBackends.ComfyBackends>
   } = {}
 ) =>
   serve(
-    Layer.merge(MultiHost.layer({ token: FakeComfy.token, ...options }), around.pages ?? Layer.empty).pipe(
-      Layer.provide(around.limit === undefined ? Layer.empty : RpcGuards.layerRateLimit(around.limit)),
+    Layer.merge(MultiHost.layer({ token: FakeComfy.token, router, ...options }), around.pages ?? Layer.empty).pipe(
       Layer.provide(Layer.succeedContext(context))
     ),
     options.protocol

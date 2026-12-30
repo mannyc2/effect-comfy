@@ -45,7 +45,7 @@ export * as ComfyHost from "./ComfyHost.ts"
  * Language models that run inside ComfyUI (`TextGenerateV2`), as an Effect
  * `LanguageModel`.
  *
- * @since 0.0.13
+ * @since 0.0.17
  */
 export * as ComfyLanguageModel from "./ComfyLanguageModel.ts"
 

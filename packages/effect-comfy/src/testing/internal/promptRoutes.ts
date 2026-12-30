@@ -12,13 +12,16 @@ import { statusFrame } from "./frames.ts"
 import { gotPrompt, writeLog } from "./log.ts"
 import { nodeClasses } from "./nodeClasses.ts"
 import { definitionGivesImage } from "./imageOutputs.ts"
-import { classTypeOf, decodeObject, workflowOf } from "./nodes.ts"
+import { classTypeOf, decodeObject } from "./nodes.ts"
 import { Outcome } from "./outcome.ts"
-import { PromptBody, decodeWorkflow, isJobId, promptExtraData, refused, workflowMetadata } from "./promptBody.ts"
+import { PromptBody, decodeNodes, isJobId, notNodes, promptExtraData, refused, workflowMetadata } from "./promptBody.ts"
 import { recordPost } from "./recordPost.ts"
 import { picks } from "./scenarios.ts"
 import { sendTo } from "./sockets.ts"
 import { FakeState, type History, type HistoryRecord, type Job, queueItem, remainingIn } from "./state.ts"
+
+const failedValidation = (details: string, nodeErrors: Readonly<Record<string, unknown>>) =>
+  refused("prompt_outputs_failed_validation", "Prompt outputs failed validation", details, {}, nodeErrors)
 
 // A `POST /queue` or `POST /history` body: ids to delete, or everything.
 const Deletion = Schema.Struct({
@@ -118,105 +121,69 @@ export const PromptRoutes = Layer.mergeAll(
         Option.filter(Option.fromNullishOr(request.headers["comfy-usage-source"]), (source) => source !== ""),
         createTime
       )
-      const sent = decodeWorkflow(body.prompt)
+      const sent = decodeNodes(body.prompt)
+      if (Option.isNone(sent)) {
+        return notNodes(body.prompt)
+      }
       const classes = yield* nodeClasses
       // ComfyUI replaces the classes it renamed before it checks the prompt.
-      const workflow = Option.map(sent, (each) =>
-        replaceNodes(each, Wire.toNodeReplacements(state.options.nodeReplacements ?? nodeReplacements), (classType) =>
-          Record.has(classes, classType)
-        )
+      const workflow = replaceNodes(
+        sent.value,
+        Wire.toNodeReplacements(state.options.nodeReplacements ?? nodeReplacements),
+        (classType) => Record.has(classes, classType)
       )
       const stored = yield* Ref.get(state.images)
       const isThere = (file: string) =>
         existsAnnotated(stored, file) || (state.options.trustsUnlisted === true && isUnlisted(file))
-      const files = Option.map(workflow, (each) =>
-        checkFiles(classes, (file) => isThere(file), each, body.partial_execution_targets)
-      )
-      const outcome = yield* Option.match(
-        Option.all([workflow, files, Option.fromUndefinedOr(state.options.onPrompt)]),
-        {
-          onNone: () => Effect.succeed(Outcome.cases.Default.make({})),
-          onSome: ([submitted, { failed }, onPrompt]) =>
-            onPrompt({
+      const files = checkFiles(classes, (file) => isThere(file), workflow, body.partial_execution_targets)
+      const outcome =
+        state.options.onPrompt === undefined
+          ? Outcome.cases.Default.make({})
+          : yield* state.options.onPrompt({
               promptId,
-              workflow: submitted,
+              workflow,
               clientId: body.client_id,
               extraData,
               outputs: body.partial_execution_targets,
-              missingFiles: failed
+              missingFiles: files.failed
             })
-        }
-      )
       if (Outcome.guards.Reject(outcome)) {
-        return json(
-          {
-            error: {
-              type: outcome.errorType,
-              message: outcome.message,
-              details: outcome.details ?? "",
-              extra_info: outcome.extraInfo ?? {}
-            },
-            node_errors: outcome.nodeErrors ?? {}
-          },
-          400
-        )
+        return refused(outcome.errorType, outcome.message, outcome.details ?? "", outcome.extraInfo, outcome.nodeErrors)
       }
       const played = Outcome.guards.Default(outcome) ? Option.none() : Option.some(outcome)
-      if (Option.isNone(played) && picks(body.prompt, "BadNode")) {
-        return json(
-          {
-            error: {
-              type: "prompt_outputs_failed_validation",
-              message: "Prompt outputs failed validation",
-              details: "",
-              extra_info: {}
-            },
-            node_errors: {
-              "9": {
-                errors: [{ type: "required_input_missing", message: "Required input is missing", details: "images" }],
-                dependent_outputs: ["9"],
-                class_type: "BadNode"
-              }
-            }
-          },
-          400
-        )
+      if (Option.isNone(played) && picks(sent.value, "BadNode")) {
+        return failedValidation("", {
+          "9": {
+            errors: [{ type: "required_input_missing", message: "Required input is missing", details: "images" }],
+            dependent_outputs: ["9"],
+            class_type: "BadNode"
+          }
+        })
       }
-      if (Option.isSome(files) && files.value.refused) {
-        return json(
-          {
-            error: {
-              type: "prompt_outputs_failed_validation",
-              message: "Prompt outputs failed validation",
-              details: files.value.details,
-              extra_info: {}
-            },
-            node_errors: files.value.nodeErrors
-          },
-          400
-        )
+      if (files.refused) {
+        return failedValidation(files.details, files.nodeErrors)
       }
-      const prompt = Option.getOrElse(workflow, () => body.prompt)
-      const outputsToExecute = Option.match(files, { onNone: () => [], onSome: (each) => each.good })
       const job: Job = {
         number: number.value,
         promptId,
         clientId: body.client_id,
-        prompt,
+        prompt: workflow,
         played,
         workflow: Option.getOrElse(workflowMetadata(body), () => ({})),
         extraData,
-        outputsToExecute,
-        imageOutputs: Array.filter(outputsToExecute, (node) => {
-          const classType = classTypeOf(workflowOf(prompt), node)
-          return Option.exists(Record.get(classes, classType), (each) => definitionGivesImage(classType, each))
+        outputsToExecute: files.good,
+        imageOutputs: Array.filter(files.good, (node) => {
+          const classType = classTypeOf(workflow, node)
+          // Of a class it does not have, the fake cannot tell what it saves.
+          return Option.match(Record.get(classes, classType), {
+            onNone: () => true,
+            onSome: (each) => definitionGivesImage(classType, each)
+          })
         }),
-        failedOutputs: Option.match(files, { onNone: () => [], onSome: (each) => each.failed }),
+        failedOutputs: files.failed,
         createTime
       }
-      if (Option.isSome(sent)) {
-        yield* Ref.update(state.queued, (all) => [...all, sent.value])
-      }
+      yield* Ref.update(state.queued, (all) => [...all, sent.value])
       const remaining = remainingIn(
         yield* SubscriptionRef.updateAndGet(state.prompts, (prompts) => ({
           ...prompts,
@@ -228,7 +195,7 @@ export const PromptRoutes = Layer.mergeAll(
       return json({
         prompt_id: job.promptId,
         number: job.number,
-        node_errors: Option.match(files, { onNone: () => ({}), onSome: (each) => each.nodeErrors })
+        node_errors: files.nodeErrors
       })
     })
   ),

@@ -9,7 +9,7 @@ import { type ApiWorkflow, NodeSpec, Recipe } from "../../src/workflow/index.ts"
 
 type Inputs = Readonly<Record<string, unknown>>
 
-const nodes = (all: Readonly<Record<string, readonly [classType: string, inputs: Inputs]>>): ApiWorkflow.Nodes =>
+const nodes = (all: Readonly<Record<string, readonly [classType: string, inputs: Inputs]>>): ApiWorkflow.ApiWorkflow =>
   Record.map(all, ([classType, inputs]) => ({ class_type: classType, inputs }))
 
 const specsOf = (info: unknown) =>

@@ -4,13 +4,13 @@
  * takes is for the tests of `Template` and `RunTemplate`.
  */
 import { assert, describe, it, layer } from "@effect/vitest"
-import { Array, Bytes, Effect, Layer, Option, Record, Ref, Schema } from "effect"
+import { Array, Bytes, Effect, Layer, Option, Record, Ref, Result, Schema } from "effect"
 import { McpSchema } from "effect/ai"
 import { Base64 } from "effect/encoding"
 import { ComfyClient, ComfySchema } from "../../src/index.ts"
 import { RpcMcp, TemplateTools } from "../../src/mcp/index.ts"
 import { FakeComfy, Samples } from "../../src/testing/index.ts"
-import { ApiWorkflow, type Template } from "../../src/workflow/index.ts"
+import { ApiWorkflow, type Template, type Workflow } from "../../src/workflow/index.ts"
 import { parseJson } from "../ComfyRpcEnv.ts"
 import { FakeComfyNode, fakeComfyNodeWith } from "../FakeComfyNode.ts"
 import { bearer, openHost } from "../hosts.ts"
@@ -26,7 +26,7 @@ type Arguments = Readonly<Record<string, unknown>>
 const over = (fake: typeof FakeComfyNode) => ComfyClient.layerFromConnection.pipe(Layer.provideMerge(fake))
 
 /** A session with a server whose one tool, `run`, runs `workflow`. */
-const serving = (workflow: Arguments, tool: Partial<TemplateTools.TemplateTool> = {}) =>
+const serving = (workflow: Workflow.Workflow, tool: Partial<TemplateTools.TemplateTool> = {}) =>
   connect(TemplateTools.layer([{ name: "run", source: Inline.make({ workflow }), ...tool }]))
 
 /** The one tool a server has. */
@@ -291,7 +291,7 @@ describe("what a call has ComfyUI run", () => {
     test.effect.each<
       readonly [
         what: string,
-        workflow: Arguments,
+        workflow: Workflow.Workflow,
         settings: Template.Settings,
         given: Arguments,
         id: string,
@@ -399,7 +399,7 @@ describe("what a call answers", () => {
       })
     )
 
-    test.effect.each<readonly [what: string, workflow: Arguments, given: Arguments, error: Arguments]>([
+    test.effect.each<readonly [what: string, workflow: Workflow.Workflow, given: Arguments, error: Arguments]>([
       [
         "a choice the server does not have",
         Samples.txt2img,
@@ -409,8 +409,10 @@ describe("what a call answers", () => {
           problems: [
             {
               _tag: "UnknownChoice",
-              name: "Load Checkpoint.ckpt_name",
-              address: "4.ckpt_name",
+              nodeId: "4",
+              classType: "CheckpointLoaderSimple",
+              input: "ckpt_name",
+              name: "Load_Checkpoint.ckpt_name",
               value: "flux1-dev.safetensors",
               choices: {
                 _tag: "All",
@@ -453,7 +455,7 @@ describe("the outputs that ComfyUI leaves out of a run", () => {
   })
 
   layer(over(gone))((test) => {
-    test.effect.each<readonly [what: string, workflow: Arguments, leftOut: Arguments | undefined]>([
+    test.effect.each<readonly [what: string, workflow: Workflow.Workflow, leftOut: Arguments | undefined]>([
       [
         "are in the answer, with why, beside the last event of the others",
         { ...cat, ...dog },
@@ -482,25 +484,67 @@ describe("the pictures of a run", () => {
   const png = { bytes: FakeComfy.imageBytes, name: "fox.png" }
   const huge = { bytes: Bytes.concat([FakeComfy.imageBytes, new Uint8Array(8 * 1024 * 1024)]), name: "huge.png" }
   const svg = { bytes: new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>'), name: "fox.svg" }
+  // ComfyUI saves a file of this name, and its `/view` refuses any name with two dots.
+  const dotted = { ...png, name: "fox..png" }
 
   it.effect.each<
     readonly [
       what: string,
-      saved: ReadonlyArray<{ readonly bytes: Uint8Array; readonly name: string; readonly type?: "temp" }>,
+      saved: ReadonlyArray<{
+        readonly bytes: Uint8Array
+        readonly name: string
+        readonly subfolder?: string
+        readonly type?: "temp"
+      }>,
       options: { readonly includeImages?: boolean },
-      given: number
+      given: number,
+      leftOut?: ReadonlyArray<string>
     ]
   >([
     ["come with its last event", [png], {}, 1],
-    ["are four at most", Array.replicate(png, 5), {}, 4],
-    ["leave out a preview", [{ ...png, type: "temp" }], {}, 0],
-    ["leave out one too large for a model", [huge, png], {}, 1],
-    ["leave out a kind that models do not take", [svg, png], {}, 1],
+    [
+      "are four at most, and the answer names the others",
+      Array.replicate(png, 6),
+      {},
+      4,
+      ["4-fox.png [output] and 5-fox.png [output] not attached: only the first 4 are"]
+    ],
+    [
+      "leave out a preview, which takes no saved one's place, and the answer says so",
+      [{ ...png, type: "temp" }, ...Array.replicate(png, 4)],
+      {},
+      4,
+      ["0-fox.png [temp] not attached: only saved pictures are"]
+    ],
+    [
+      "leave out one too large for a model, and the answer says so, with its folder",
+      [{ ...huge, subfolder: "large" }, png],
+      {},
+      1,
+      ["large/0-huge.png [output] not attached: over 8 MiB, the most a model is sent"]
+    ],
+    [
+      "leave out a kind that models do not take, and the answer says so",
+      [svg, png],
+      {},
+      1,
+      ["0-fox.svg [output] not attached: not a PNG, JPEG, GIF or WebP"]
+    ],
+    [
+      "leave out one that ComfyUI does not serve, and the answer says so",
+      [dotted, png, svg],
+      {},
+      1,
+      [
+        "0-fox..png [output] not attached: ComfyUI answered with status 400",
+        "2-fox.svg [output] not attached: not a PNG, JPEG, GIF or WebP"
+      ]
+    ],
     ["stay out when the server says so", [png], { includeImages: false }, 0]
-  ])("%s", ([_what, saves, options, given]) =>
+  ])("%s", ([_what, saves, options, given, leftOut = []]) =>
     Effect.gen(function* () {
-      const files = Array.map(saves, ({ bytes, name, type = "output" as const }, index) => {
-        const ref: ComfySchema.ImageRef = { filename: `${index}-${name}`, subfolder: "", type }
+      const files = Array.map(saves, ({ bytes, name, subfolder = "", type = "output" as const }, index) => {
+        const ref: ComfySchema.ImageRef = { filename: `${index}-${name}`, subfolder, type }
         return { file: ref, bytes }
       })
       const comfy = FakeComfy.layerClientWith({
@@ -518,17 +562,19 @@ describe("the pictures of a run", () => {
         )
       )
       const result = yield* callTool({ name: "run", arguments: {} })
-      assert.lengthOf(result.content, 1 + given)
       assert.deepStrictEqual(
         Array.map(picturesOf(result), ({ data, mimeType }) => [mimeType, data]),
         Array.take(Array.replicate(["image/png", FakeComfy.imageBytes], 4), given)
       )
+      const [summary, ...others] = Array.filterMap(result.content, (block) =>
+        block.type === "text" ? Result.succeed(block.text) : Result.failVoid
+      )
       // The same answer as text, for a client that does not read `structuredContent`.
-      const [first] = result.content
       assert.deepStrictEqual(
-        yield* parseJson(first?.type === "text" ? first.text : ""),
+        yield* parseJson(summary ?? ""),
         yield* Schema.decodeUnknownEffect(Schema.Json)(result.structuredContent)
       )
+      assert.deepStrictEqual(others, leftOut)
     })
   )
 })

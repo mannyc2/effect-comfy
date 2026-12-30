@@ -72,7 +72,7 @@ export interface CircuitStateOptions {
 /** Callbacks through which `BackendMonitor` reads backends and updates pool state. */
 export interface MonitorHost {
   readonly get: (id: BackendId) => Effect.Effect<BackendHandle, UnknownBackend, Scope.Scope>
-  readonly getBreaker: Effect.Effect<Option.Option<CircuitBreaker.CircuitBreaker>>
+  readonly breaker: Option.Option<CircuitBreaker.CircuitBreaker>
   readonly circuitKeyAndEpoch: (id: BackendId) => Effect.Effect<{ readonly key: string; readonly epoch: number }>
   readonly onProbeSuccess: (id: BackendId, result: ProbeSuccess, expectedEpoch: number) => Effect.Effect<void>
   readonly onProbeFailure: (id: BackendId, expectedEpoch: number) => Effect.Effect<void>
@@ -124,7 +124,6 @@ export const probeBackend = (
   probeCapabilities: boolean
 ): Effect.Effect<void> =>
   Effect.gen(function* () {
-    const breaker = yield* host.getBreaker
     const { epoch, key } = yield* host.circuitKeyAndEpoch(id)
     const call = Effect.scoped(
       Effect.flatMap(host.get(id), (handle) =>
@@ -140,7 +139,7 @@ export const probeBackend = (
       })
     )
 
-    const result = yield* executeWithCircuit(breaker, key, call).pipe(Effect.result)
+    const result = yield* executeWithCircuit(host.breaker, key, call).pipe(Effect.result)
     if (Result.isSuccess(result)) {
       const [queue, stats] = result.success
       const now = yield* DateTime.now
@@ -180,20 +179,20 @@ export const startBackendMonitor = (
   config: MonitorConfig,
   host: MonitorHost
 ): Effect.Effect<void> => {
+  // No span is made of it: it goes on after the call that added the backend, in whose trace it would be.
+  const check = Effect.withTracerEnabled(
+    probeBackend(host, config.healthCheckTimeout, id, config.probeCapabilities),
+    false
+  )
   if (config.healthCheckInterval !== false) {
     const baseSchedule = Schedule.spaced(config.healthCheckInterval)
     const schedule = config.jitter ? Schedule.jittered(baseSchedule) : baseSchedule
     const runNow = config.initialProbe || eager
-    const one = probeBackend(host, config.healthCheckTimeout, id, config.probeCapabilities)
-    const loop = runNow ? Effect.repeat(one, schedule) : Effect.schedule(one, schedule)
+    const loop = runNow ? Effect.repeat(check, schedule) : Effect.schedule(check, schedule)
     return FiberMap.run(probeFibers, id, Effect.asVoid(loop)).pipe(Effect.asVoid)
   }
   if (config.initialProbe) {
-    return FiberMap.run(
-      probeFibers,
-      id,
-      probeBackend(host, config.healthCheckTimeout, id, config.probeCapabilities)
-    ).pipe(Effect.asVoid)
+    return FiberMap.run(probeFibers, id, check).pipe(Effect.asVoid)
   }
   if (eager) {
     return FiberMap.run(

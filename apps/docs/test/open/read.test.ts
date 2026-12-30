@@ -34,16 +34,19 @@ describe("read", () => {
 
   it.live("says of a PNG without a workflow why that can be", () =>
     Effect.gen(function* () {
-      assert.include(yield* refusal(Samples.png()), "This PNG has no workflow in it")
+      assert.include(yield* refusal(Samples.png()), "many sites take it out")
     })
   )
 
   it.effect("says what it reads when it is given something else", () =>
     Effect.gen(function* () {
       const webp = new TextEncoder().encode("RIFF\u{0}\u{0}\u{0}\u{0}WEBPVP8 ")
-      assert.include(yield* refusal(webp), "This site reads JSON and PNG files")
-      assert.include(yield* refusal(new TextEncoder().encode('{"nodes": [')), "This site reads JSON and PNG files")
-      assert.include(yield* refusal(inText({ name: "effect-comfy", version: "0.0.6" })), "There is no workflow")
+      assert.include(yield* refusal(webp), "This is neither JSON nor a PNG")
+      assert.include(yield* refusal(new TextEncoder().encode('{"nodes": [')), "This is neither JSON nor a PNG")
+      assert.include(
+        yield* refusal(inText({ name: "effect-comfy", version: "0.0.6" })),
+        "This is not a ComfyUI workflow"
+      )
     })
   )
 

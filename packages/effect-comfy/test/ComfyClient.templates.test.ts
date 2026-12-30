@@ -10,7 +10,7 @@ import { TestClock } from "effect/testing"
 import { ComfyClient, ComfyConnection, ComfyError, type ComfyRpcs, ComfySchema } from "../src/index.ts"
 import { Graph } from "../src/graph/index.ts"
 import { FakeComfy, Samples } from "../src/testing/index.ts"
-import { ApiWorkflow, EditorWorkflow, Template } from "../src/workflow/index.ts"
+import { ApiWorkflow, EditorWorkflow, Template, type Workflow } from "../src/workflow/index.ts"
 import { FakeComfyNode, fakeComfyNodeWith } from "./FakeComfyNode.ts"
 import * as Nodes from "./fixtures/nodes.ts"
 import * as Network from "./network.ts"
@@ -26,11 +26,21 @@ const Env = ComfyClient.layerFromConnection.pipe(Layer.provideMerge(FakeComfyNod
 const client = ComfyClient.ComfyClient
 
 const { Gallery, Inline, Saved } = ComfySchema.TemplateSource.cases
-const inline = (workflow: ApiWorkflow.ApiWorkflow) => Inline.make({ workflow })
+const inline = (workflow: Workflow.Workflow) => Inline.make({ workflow })
 const saved = (path: string) => Saved.make({ path: ComfySchema.WorkflowPath.make(path) })
 const galleryName = (name: string) => ComfySchema.GalleryName.make(name)
 
 const file = (filename: string) => ({ filename, bytes: new Uint8Array([1, 2, 3]) })
+
+// Saved on a server that had another model, in both formats.
+const elsewhere = { ...txt2img, "4": node("CheckpointLoaderSimple", { ckpt_name: "theirs.safetensors" }, "Model") }
+const elsewhereEditor = {
+  ...txt2imgEditor,
+  nodes: Array.map(txt2imgEditor.nodes, (each) =>
+    each.type === "CheckpointLoaderSimple" ? { ...each, widgets_values: ["theirs.safetensors"] } : each
+  )
+}
+const model = "sd_xl_base_1.0.safetensors"
 
 const addressesOf = ({ parameters }: Template.Description) => Array.map(parameters, ({ address }) => address)
 
@@ -134,9 +144,9 @@ layer(Env, { buildPerTest: true })("DescribeTemplate", (test) => {
           filename_prefix: "big"
         })
       })
-      const outOfRange = "BadValue 2.scale_by (2.scale_by): Expected a value less than or equal to 8"
+      const outOfRange = "AboveMax 2.scale_by: 100 > 8"
       assert.deepStrictEqual(yield* problemsOf(comfy("DescribeTemplate", { source: inline(built) })), [
-        "UnknownChoice 1.image (1.image): bird.png, of cat.png, dog.png",
+        "UnknownChoice 1.image: bird.png, of cat.png, dog.png",
         outOfRange
       ])
       // The file will be uploaded.
@@ -152,7 +162,7 @@ layer(Env, { buildPerTest: true })("DescribeTemplate", (test) => {
       const comfy = yield* client
       const source = inline({ ...upscale, "8": load("bird.png"), "9": save(["8", 0], "Elsewhere") })
       assert.deepStrictEqual(yield* problemsOf(comfy("DescribeTemplate", { source })), [
-        "UnknownChoice 8.image (8.image): bird.png, of cat.png, dog.png"
+        "UnknownChoice 8.image: bird.png, of cat.png, dog.png"
       ])
       const { outputs } = yield* comfy("DescribeTemplate", { source, outputs: ["Big"] })
       assert.deepStrictEqual(
@@ -168,6 +178,23 @@ layer(Env, { buildPerTest: true })("DescribeTemplate", (test) => {
       const error = yield* Effect.flip((yield* client)("DescribeTemplate", { source }))
       assert.instanceOf(error, ComfyError.ComfyRequestError)
       assert.include(error.message, 'no workflow named "nope"')
+    })
+  )
+
+  test.effect("refuses a saved or gallery workflow that is broken, as one it is given", () =>
+    Effect.gen(function* () {
+      const { comfy } = yield* Network.through(({ path }) =>
+        String.endsWith(path, ".json") ? Network.answers({ ...txt2img, "9": { inputs: {} } }) : Network.passes
+      )
+      for (const source of [saved("broken.json"), Gallery.make({ name: galleryName("broken") })]) {
+        for (const call of [comfy("DescribeTemplate", { source }), Stream.runDrain(comfy("RunTemplate", { source }))]) {
+          const error = yield* Effect.flip(Effect.asVoid(call))
+          assert.instanceOf(error, ComfyError.PromptValidationError)
+          assert.strictEqual(error.errorType, "invalid_workflow")
+          assert.include(error.message, 'at ["9"]["class_type"]')
+        }
+      }
+      assert.deepStrictEqual(yield* posts, [])
     })
   )
 
@@ -327,7 +354,7 @@ layer(Env, { buildPerTest: true })("The classes a template is checked against", 
       assert.deepStrictEqual(yield* asked, ["LoadImage"])
       assert.deepStrictEqual(
         yield* problemsOf(Stream.runDrain(comfy("RunTemplate", { source, params: { "Photo.image": "fish.png" } }))),
-        ["UnknownChoice Photo.image (1.image): fish.png, of cat.png, bird.png"]
+        ["UnknownChoice Photo.image = 1.image: fish.png, of cat.png, bird.png"]
       )
       assert.deepStrictEqual(yield* asked, ["LoadImage"])
     })
@@ -435,6 +462,23 @@ layer(Replacing, { buildPerTest: true })("A template with a class ComfyUI has re
       ])
     })
   )
+
+  test.effect("is refused in the editor's format, with the name of the class that ComfyUI puts in", () =>
+    Effect.gen(function* () {
+      const classes = ["ResizeImagesByLongerEdge", "ImageBatch", "Unheard"]
+      const source = inline({ nodes: Array.map(classes, (type, index) => ({ id: index + 1, type })), links: [] })
+      const named = (comfy: ComfyClient.ComfyClient["Service"]) =>
+        comfy("DescribeTemplate", { source }).pipe(
+          Effect.as([]),
+          Effect.catchTag("ConversionFailed", ({ problems }) =>
+            Effect.succeed(Array.map(problems, (problem) => ("closest" in problem ? problem.closest : undefined)))
+          )
+        )
+      assert.deepStrictEqual(yield* named(yield* client), [["ImageScaleToMaxDimension"], [], []])
+      const { comfy } = yield* Network.through(Network.only("/api/node_replacements", Network.proxyError(500)))
+      assert.deepStrictEqual(yield* named(comfy), [[], [], []])
+    })
+  )
 })
 
 // -----------------------------------------------------------------------------
@@ -504,6 +548,12 @@ layer(Arranging, { buildPerTest: true })("RunTemplate", (test) => {
       undefined
     ],
     [
+      "a model in place of one the server lacks",
+      { source: inline(elsewhere), params: { "Model.ckpt_name": model } },
+      { "4": { ckpt_name: model } },
+      undefined
+    ],
+    [
       "a list in a link's place, with an upload too",
       {
         source: arranging,
@@ -559,10 +609,7 @@ layer(Arranging, { buildPerTest: true })("RunTemplate", (test) => {
         params: { "Upscale.scale_by": 100 },
         uploads: { ...uploading, "Upscale.upscale_method": file("b.png") }
       },
-      [
-        "BadValue Upscale.scale_by (2.scale_by): Expected a value less than or equal to 8",
-        "NotUploadable Upscale.upscale_method (2.upscale_method)"
-      ]
+      ["AboveMax Upscale.scale_by = 2.scale_by: 100 > 8", "NotUploadable Upscale.upscale_method = 2.upscale_method"]
     ],
     [
       "only an output that misses a link",
@@ -579,7 +626,25 @@ layer(Arranging, { buildPerTest: true })("RunTemplate", (test) => {
     [
       "an image the server lacks",
       { source: inline({ ...upscale, "1": load("bird.png") }) },
-      ["UnknownChoice 1.image (1.image): bird.png, of cat.png, dog.png"]
+      ["UnknownChoice 1.image: bird.png, of cat.png, dog.png"]
+    ],
+    [
+      "a model the server lacks, in place of another",
+      { source: inline(elsewhere), params: { "4.ckpt_name": "mine.safetensors" } },
+      [`UnknownChoice 4.ckpt_name: mine.safetensors, of ${model}, v1-5-pruned-emaonly.safetensors`]
+    ],
+    [
+      "a model the server lacks, given nothing in its place",
+      { source: inline(elsewhere), params: { "4.ckpt_name": undefined } },
+      [`UnknownChoice 4.ckpt_name: theirs.safetensors, of ${model}, v1-5-pruned-emaonly.safetensors`]
+    ],
+    [
+      "a model by a name that no input has",
+      { source: inline(elsewhere), params: { "Model.ckpt": model } },
+      [
+        `UnknownChoice 4.ckpt_name: theirs.safetensors, of ${model}, v1-5-pruned-emaonly.safetensors`,
+        "UnknownName Model.ckpt, near Model.ckpt_name"
+      ]
     ]
   ])("refuses %s before it uploads or queues anything", ([, run, problems]) =>
     Effect.gen(function* () {
@@ -601,6 +666,24 @@ layer(Arranging, { buildPerTest: true })("RunTemplate", (test) => {
       const [silent] = yield* queued(undefined)
       assert.isDefined(silent)
       assert.notProperty(silent, "workflow")
+    })
+  )
+
+  test.effect("reports the ids of the outputs it was asked for, unless it was all of them", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const reported = yield* Effect.forEach([["Big", "4"], undefined], (outputs) =>
+        Stream.runCollect(comfy("RunTemplate", { source: inline(upscale), uploads: uploading, outputs }))
+      )
+      const [some, all] = Array.map(reported, (events) =>
+        Array.filter(events, (event) => ComfySchema.RunEvent.guards.Queued(event))
+      )
+      assert.deepStrictEqual(
+        Array.map(some ?? [], (event) => event.outputs),
+        [["3", "4"]]
+      )
+      assert.lengthOf(all ?? [], 1)
+      assert.notProperty(all?.[0], "outputs")
     })
   )
 
@@ -706,6 +789,11 @@ layer(Env, { buildPerTest: true })("The workflow a template's run gives ComfyUI 
         params: { "2:4.scale_by": 1.5 }
       },
       { "1": ["cat (1).png", "image"], "2": [1.5] }
+    ],
+    [
+      "a model in place of one the server lacks",
+      { source: inline(elsewhereEditor), params: { "4.ckpt_name": model } },
+      { "4": [model] }
     ]
   ])("holds %s", ([, run, values]) =>
     Effect.gen(function* () {

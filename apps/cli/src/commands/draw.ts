@@ -37,7 +37,7 @@ import {
   Effect,
   FileSystem,
   Option,
-  Path,
+  type Path,
   Record,
   Schema,
   type Scope,
@@ -52,7 +52,7 @@ import { RpcClient } from "effect/rpc"
 import { type ComfyClient, ComfyError } from "effect-comfy"
 import type { RpcCli } from "effect-comfy/cli"
 import { Backdrop, Card, Fonts, Frame, Layout, Look, Theme, WorkflowView } from "effect-comfy/draw"
-import { EditorWorkflow, NodeSpec } from "effect-comfy/workflow"
+import { type EditorWorkflow, NodeSpec, Workflow, WorkflowProblem } from "effect-comfy/workflow"
 import * as Clipboard from "../internal/clipboard.ts"
 import * as CardOf from "../internal/drawCard.ts"
 import * as Image from "../internal/drawImage.ts"
@@ -64,6 +64,7 @@ import { isDeclared, printDeclared } from "../internal/printError.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
 import { about, safe, safeLines, Unusable } from "../internal/unusable.ts"
 import { workflowArgument } from "../internal/workflows.ts"
+import { writeOut } from "../internal/writeOut.ts"
 
 // A file to write, and what its name says to write in it.
 interface Target {
@@ -266,7 +267,9 @@ const flags = {
   ),
   objectInfo: objectInfoFlag,
   font: Flag.File("font").pipe(
-    Flag.withDescription("A TrueType or OpenType file for Chinese, Japanese and Korean text (default: the system's)"),
+    Flag.withDescription(
+      "A TrueType or OpenType file for all text that is not in the Latin, Greek or Cyrillic alphabet (default: the system's, for Chinese, Japanese and Korean, which this file then replaces)"
+    ),
     Flag.withFallbackConfig(Config.String("COMFY_DRAW_FONT")),
     Flag.optional
   ),
@@ -317,7 +320,8 @@ const fontsOf = Effect.fnUntraced(function* (font: Option.Option<string>) {
   const fs = yield* FileSystem.FileSystem
   return yield* Option.match(font, {
     onNone: () => Fonts.systemFiles,
-    onSome: (file) => Effect.as(about(file)(fs.access(file, { readable: true })), { wide: font, korean: font })
+    onSome: (file) =>
+      Effect.as(about(file)(fs.access(file, { readable: true })), { wide: font, korean: font, other: font })
   })
 })
 
@@ -337,9 +341,9 @@ const readTheme = Effect.fnUntraced(function* (name: string) {
   })
 })
 
-const warnOfLosses = Effect.fnUntraced(function* (lost: ReadonlyArray<EditorWorkflow.Problem>) {
+const warnOfLosses = Effect.fnUntraced(function* (lost: ReadonlyArray<WorkflowProblem.WorkflowProblem>) {
   if (Array.isReadonlyArrayNonEmpty(lost)) {
-    const lines = Array.map(lost, (problem) => safe(EditorWorkflow.describeProblem(problem)))
+    const lines = Array.map(lost, (problem) => safe(WorkflowProblem.describe(problem)))
     yield* Console.error(
       `The picture is without some of this workflow, which the editor has no place for:\n${Array.join(lines, "\n")}`
     )
@@ -473,23 +477,20 @@ export const draw = <E, R, EH = never, RH = never>(
     place: Source.Place,
     comfy: Effect.Effect<ComfyClient.ComfyClient["Service"], E2, R2>
   ) {
-    const fs = yield* FileSystem.FileSystem
-    const path = yield* Path.Path
     yield* refuseMixed(input)
     // A card is made to be shown to others, so it has the workflow in it only when that is asked for.
     const embed = Option.getOrElse(input.embed, () => !input.card)
     const source = yield* Source.read(place, comfy)
     const theme = yield* readTheme(input.theme)
-    const read = yield* Source.decode(source)
     const specs = NodeSpec.fromObjectInfo(
-      yield* nodeClasses(Source.classTypes(read), input.objectInfo, comfy).pipe(
+      yield* nodeClasses(Workflow.classTypes(source.workflow), input.objectInfo, comfy).pipe(
         Effect.catchIf(
           (error) => isRequestError(error),
           ({ message }) => Effect.as(Console.error(safeLines(message)), {})
         )
       )
     )
-    const { editor, lost } = yield* Source.toEditor(source, read, specs)
+    const { editor, lost } = yield* Source.toEditor(source, specs)
     const here = <A, E3 extends { readonly message: string }, R3>(self: Effect.Effect<A, E3, R3>) =>
       about(source.given)(Effect.mapError(self, ({ message }) => ({ message: safe(message) })))
     const view = yield* here(viewOf(editor, specs, input))
@@ -505,7 +506,6 @@ export const draw = <E, R, EH = never, RH = never>(
       }
       const shown = yield* CardOf.gather({
         source,
-        read,
         editor,
         view,
         specs,
@@ -568,9 +568,7 @@ export const draw = <E, R, EH = never, RH = never>(
     if (Option.isSome(out)) {
       const { file } = out.value
       const bytes = Option.getOrThrow(isSvg ? svg : png)
-      yield* about(file)(
-        Effect.andThen(fs.makeDirectory(path.dirname(file), { recursive: true }), fs.writeFile(file, bytes))
-      )
+      yield* writeOut(file, bytes, input.workflow)
       yield* Console.log(file)
     }
     if (input.copy) {

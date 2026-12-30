@@ -18,7 +18,8 @@ import {
 } from "./nodeWidgets.ts"
 import { openNodes } from "./openNodes.ts"
 import { isUnder, settled, widgetOf } from "./opening.ts"
-import { ConversionFailed, Problem } from "./problems.ts"
+import { ConversionFailed } from "./conversionFailed.ts"
+import { WorkflowProblem } from "../../WorkflowProblem.ts"
 import { queued, wrapList } from "./queuedValues.ts"
 import { BYPASSED, isGroupNodeType, MUTED, typeName } from "./savedGraph.ts"
 import { Saved, widgetsOf } from "./widgetLayout.ts"
@@ -68,7 +69,7 @@ const convertNode = (
   vertex: Graph.NodeIndex,
   { id, node }: Data.TaggedEnum.Value<Vertex, "Node">,
   spec: NodeSpec.NodeSpec
-): Result.Result<readonly [string, ApiNode], Array.NonEmptyReadonlyArray<Problem>> => {
+): Result.Result<readonly [string, ApiNode], Array.NonEmptyReadonlyArray<WorkflowProblem>> => {
   const valued = readWidgets(node, id, spec, conversion.restoreNamed)
   const reads = Array.fromOption(Result.getSuccess(valued))
   const saved = Array.flatMap(reads, (values) => Array.getSomes(widgetsOf(values.layout, values.saved)))
@@ -86,28 +87,32 @@ const convertNode = (
   }
   const sourceOf = (input: InputSlot, index: number, type: string): Source =>
     feedingInput(conversion, vertex, input, index, type)
-  const value = (slot: NodeSpec.InputSlot, raw: unknown): Result.Result<unknown, Problem> =>
+  const value = (slot: NodeSpec.InputSlot, raw: unknown): Result.Result<unknown, WorkflowProblem> =>
     Result.mapBoth(queued(spec.classType, slot, raw), {
       onSuccess: (sent) => wrapList(sent),
-      onFailure: (reason) => Problem.cases.QueueTimeValue.make({ nodeId: id, input: slot.name, reason })
+      onFailure: (reason) =>
+        WorkflowProblem.cases.QueueTimeValue.make({ nodeId: id, classType: spec.classType, input: slot.name, reason })
     })
-  // Input `name` read from what feeds it: a link, a value given by `read`, a
-  // subgraph's widget value, which the editor sends as it is, or `otherwise`
-  // when nothing does.
+  // Input `name` read from what feeds it: a link, a value that a PrimitiveNode
+  // or a subgraph's widget gives, as `read` has it, or `otherwise` when nothing does.
   const fromSource = (
     name: string,
     source: Source,
-    read: (given: unknown) => Result.Result<unknown, Problem>,
-    otherwise: () => Option.Option<Result.Result<unknown, Problem>>
-  ): Option.Option<Result.Result<ApiInput, Problem>> =>
+    read: (given: unknown, from: "Value" | "Promoted") => Result.Result<unknown, WorkflowProblem>,
+    otherwise: () => Option.Option<Result.Result<unknown, WorkflowProblem>>
+  ): Option.Option<Result.Result<ApiInput, WorkflowProblem>> =>
     Option.map(
       Source.$match(source, {
         Output: ({ node: origin, slot }) => Option.some(Result.succeed<unknown>([origin, slot])),
-        Value: ({ found }) => Option.some(read(found.value)),
-        Promoted: ({ found }) => Option.some(Result.succeed(wrapList(found.value))),
+        Value: ({ _tag, found }) => Option.some(read(found.value, _tag)),
+        Promoted: ({ _tag, found }) => Option.some(read(found.value, _tag)),
         Nothing: () => otherwise(),
         Failed: ({ reason }) =>
-          Option.some(Result.fail(Problem.cases.Unresolved.make({ nodeId: id, input: name, reason })))
+          Option.some(
+            Result.fail(
+              WorkflowProblem.cases.Unresolved.make({ nodeId: id, classType: spec.classType, input: name, reason })
+            )
+          )
       }),
       (result) => Result.map(result, (resolved): ApiInput => [name, resolved])
     )
@@ -116,15 +121,19 @@ const convertNode = (
   const sending = (
     name: string,
     sends: Sends,
-    holds: () => Option.Option<Result.Result<unknown, Problem>>
-  ): Option.Option<Result.Result<unknown, Problem>> =>
+    holds: () => Option.Option<Result.Result<unknown, WorkflowProblem>>
+  ): Option.Option<Result.Result<unknown, WorkflowProblem>> =>
     Sends.$match(sends, {
       Held: holds,
       Fixed: ({ value: own }) => Option.some(Result.succeed(wrapList(own))),
       Computed: () => Option.none(),
       Nothing: () => Option.none(),
       QueueTime: ({ reason }) =>
-        Option.some(Result.fail(Problem.cases.QueueTimeValue.make({ nodeId: id, input: name, reason })))
+        Option.some(
+          Result.fail(
+            WorkflowProblem.cases.QueueTimeValue.make({ nodeId: id, classType: spec.classType, input: name, reason })
+          )
+        )
     })
   // An input of a type the converter knows no widget for can still have one,
   // a custom node's own, whose value the node saved by name.
@@ -150,7 +159,11 @@ const convertNode = (
           onNone: () => noSource,
           onSome: ([input, index]) => sourceOf(input, index, slotType(input, slot))
         }),
-        (given) => value(slot, restoredValue(slot, given)),
+        (given, from) => {
+          const restored = restoredValue(slot, given)
+          // The editor rewrites no value of a subgraph's widget as it queues.
+          return from === "Promoted" ? Result.succeed(wrapList(restored)) : value(slot, restored)
+        },
         () => fromWidget(slot)
       )
     )
@@ -239,7 +252,7 @@ const convertNode = (
 // editor-only, and not a subgraph instance, whose inner nodes stand in for it.
 const convertGraph = (
   conversion: Conversion
-): Result.Result<Record<string, ApiNode>, Array.NonEmptyReadonlyArray<Problem>> => {
+): Result.Result<Record<string, ApiNode>, Array.NonEmptyReadonlyArray<WorkflowProblem>> => {
   const [nodes, problems] = Array.separate(
     Array.filterMap(Graph.entries(Graph.nodes(conversion.graph)), ([vertex, data]) =>
       Vertex.$match(data, {
@@ -253,7 +266,9 @@ const convertGraph = (
           return Result.succeed(
             Option.match(Record.get(conversion.specs, node.type), {
               onNone: () =>
-                Result.fail(Array.of(Problem.cases.UnknownNodeClass.make({ nodeId: id, classType: node.type }))),
+                Result.fail(
+                  Array.of(WorkflowProblem.cases.UnknownNodeClass.make({ nodeId: id, classType: node.type }))
+                ),
               onSome: (spec) => convertNode(conversion, vertex, found, spec)
             })
           )
@@ -266,12 +281,15 @@ const convertGraph = (
 
 // The definitions stay in the file (`extra.groupNodes`) once no node is made of
 // them, so they do not say that there is a group node.
-const usesGroupNodes = ({ nodes }: EditorWorkflow): boolean => Array.some(nodes, ({ type }) => isGroupNodeType(type))
+const usesGroupNodes = ({ definitions, nodes }: EditorWorkflow): boolean =>
+  Array.some([{ nodes }, ...(definitions?.subgraphs ?? [])], (graph) =>
+    Array.some(graph.nodes, ({ type }) => isGroupNodeType(type))
+  )
 
 // A workflow in the API format, and what it was read from.
 export const convert = (editor: EditorWorkflow, reading: Reading) => {
   if (usesGroupNodes(editor)) {
-    return Effect.fail(new ConversionFailed({ problems: [Problem.cases.GroupNodes.make({})] }))
+    return Effect.fail(new ConversionFailed({ problems: [WorkflowProblem.cases.GroupNodes.make({})] }))
   }
   const { editor: opened, places } = openNodes(settled(editor), reading)
   const result = Result.flatMap(flatten(load(opened, reading), reading.restoreNamed), (graph) => {

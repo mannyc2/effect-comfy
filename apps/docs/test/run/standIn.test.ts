@@ -1,9 +1,8 @@
 import { assert, layer } from "@effect/vitest"
-import { Array, Clock, Effect, Fiber, Layer, Option, Schema, Stream } from "effect"
+import { Array, Clock, Effect, Fiber, Layer, Option, Stream } from "effect"
 import { HttpClient, HttpClientResponse } from "effect/http"
 import { TestClock } from "effect/testing"
 import { Samples } from "effect-comfy/testing"
-import { ApiWorkflow } from "effect-comfy/workflow"
 import { Heard, type Plan } from "../../src/run/Heard.ts"
 import type { Moment, Recording } from "../../src/run/Recording.ts"
 import { start } from "../../src/run/standIn.ts"
@@ -23,7 +22,7 @@ const recording: Recording = {
 /** What the page hears of a run from this moment on, each with the seconds that had passed. */
 const heardFrom = Effect.fnUntraced(function* (from: Moment, rate = 1) {
   const plan: Plan = {
-    workflow: yield* Schema.decodeUnknownEffect(ApiWorkflow.Nodes)(Samples.txt2img),
+    workflow: Samples.txt2img,
     at: null,
     recording,
     from,

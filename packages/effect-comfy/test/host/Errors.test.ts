@@ -4,10 +4,11 @@
  */
 import { assert, layer } from "@effect/vitest"
 import { Effect, Record, Stream } from "effect"
+import { CircuitBreaker } from "effect/persistence"
 import { RpcClientError } from "effect/rpc"
 import { type ComfyClient, ComfyConnection, ComfyError } from "../../src/index.ts"
-import type { ClusterClient } from "../../src/host/index.ts"
-import { PoolRouting } from "../../src/pool/index.ts"
+import type { ClusterControl } from "../../src/host/index.ts"
+import { PoolError, PoolRouting } from "../../src/pool/index.ts"
 import { adminToken, openHost, openPoolHost } from "../hosts.ts"
 import { only, refused, up } from "../network.ts"
 import { gpu0, gpu1, gpu2, openFake, openPool, Platform } from "../pools.ts"
@@ -43,13 +44,32 @@ layer(Platform)("A ComfyClient of several ComfyUIs", (test) => {
       yield* uploadTo(pool, gpu1, "photo.png", "a photo")
       yield* pool.reach(gpu0, { ...up, http: only("/api/upload/image", refused) })
       yield* pool.backends.drain(gpu2)
-      const ofHost = yield* (yield* openPoolHost(pool, { adminToken })).poolClient()
+      const ofHost = yield* (yield* openPoolHost(pool, { adminToken })).client()
       // Only a host asks who its caller is.
       for (const comfy of error === "Unauthorized" ? [ofHost] : [ofHost, pool.comfy]) {
         const failed = yield* failures[error](comfy)
         assert.instanceOf(failed, ComfyError.ComfyRequestError)
         assert.strictEqual(failed.status, statuses[error])
       }
+    }).pipe(Effect.scoped)
+  )
+})
+
+layer(Platform)("A pool with no server to give a call", (test) => {
+  test.effect.each(["websocket", "http"] as const)("says how long to wait, over %s too", (protocol) =>
+    Effect.gen(function* () {
+      const pool = yield* openPool([{}], {
+        circuitBreaker: { tripPolicy: CircuitBreaker.consecutive(1), openDuration: "10 seconds" }
+      })
+      yield* Effect.flip(pool.inCircuit(gpu0, Effect.fail("down")))
+      const host = yield* openPoolHost(pool, { protocol })
+      for (const comfy of [pool.comfy, yield* host.client()]) {
+        const { reason } = yield* Effect.flip(comfy("GetSystemStats"))
+        assert.deepInclude(reason, { status: 503, retryAfterMs: 10_000 })
+      }
+      const typed = yield* Effect.flip((yield* host.poolClient())("GetSystemStats"))
+      assert.instanceOf(typed, PoolError.NoAvailableBackend)
+      assert.strictEqual(typed.retryAfterMs, 10_000)
     }).pipe(Effect.scoped)
   )
 })
@@ -62,8 +82,8 @@ const hosts = {
 }
 
 const clusterCalls = {
-  ListBackends: (control: ClusterClient.ClusterControl["Service"]) => control("ListBackends"),
-  WatchBackends: (control: ClusterClient.ClusterControl["Service"]) => Stream.runDrain(control("WatchBackends"))
+  ListBackends: (control: ClusterControl.ClusterControl["Service"]) => control("ListBackends"),
+  WatchBackends: (control: ClusterControl.ClusterControl["Service"]) => Stream.runDrain(control("WatchBackends"))
 }
 
 layer(Platform)("A host without the cluster's procedures", (test) => {

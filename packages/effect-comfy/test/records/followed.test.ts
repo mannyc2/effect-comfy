@@ -2,7 +2,7 @@
 import { assert, layer } from "@effect/vitest"
 import { Array, type Duration, Effect, Stream } from "effect"
 import { TestClock } from "effect/testing"
-import { ComfySchema } from "../../src/index.ts"
+import { ComfyError, ComfySchema } from "../../src/index.ts"
 import type { RunRecord, RunRecorder } from "../../src/records/index.ts"
 import { promptId, reported, turn } from "../reported.ts"
 import { Folder, recordOf } from "./recording.ts"
@@ -10,6 +10,7 @@ import { Folder, recordOf } from "./recording.ts"
 const { RunEvent } = ComfySchema
 
 const queued = RunEvent.cases.Queued.make({ promptId, queueNumber: 7 })
+const found = RunEvent.cases.Queued.make({ promptId, queueNumber: 7, found: true })
 const started = RunEvent.cases.Started.make({ promptId })
 const succeeded = RunEvent.cases.Succeeded.make({ promptId, outputs: {} })
 const cached = (...nodes: ReadonlyArray<string>) => RunEvent.cases.Cached.make({ promptId, nodes })
@@ -72,6 +73,46 @@ layer(Folder, { buildPerTest: true })("the record of a run", (it) => {
     })
   )
 
+  it.effect("has when ComfyUI began with a prompt that the run had found, unless it came later", () =>
+    Effect.gen(function* () {
+      const records = yield* Effect.forEach(
+        [
+          [found, started, executing("3")],
+          // It lost contact, and found the prompt again.
+          [found, started, found, executing("3")],
+          [found, executing("3")],
+          [found, RunEvent.cases.Started.make({ promptId, found: true }), executing("3")],
+          // One that queued it was there from the beginning.
+          [queued, started, executing("3")]
+        ],
+        (events) => followed(Array.map([...events, succeeded], (event) => ["1 second", event]))
+      )
+      assert.deepStrictEqual(
+        Array.map(records, ({ began }) => began),
+        [2_000, 2_000, undefined, undefined, undefined]
+      )
+    })
+  )
+
+  it.effect("does not say when a prompt ran that was only seen to succeed, or found running before", () =>
+    Effect.gen(function* () {
+      const records = yield* Effect.forEach(
+        [
+          [queued, succeeded],
+          [queued, RunEvent.cases.Started.make({ promptId, found: true }), succeeded]
+        ],
+        (events) => followed(Array.map(events, (event) => ["1 second", event]))
+      )
+      assert.deepStrictEqual(
+        Array.map(records, ({ ended, queued: at, running }) => [at, running, ended]),
+        [
+          [1_000, undefined, 2_000],
+          [1_000, undefined, 3_000]
+        ]
+      )
+    })
+  )
+
   it.effect("has the nodes whose results were cached, each once", () =>
     Effect.gen(function* () {
       const record = yield* followed([
@@ -97,6 +138,65 @@ layer(Folder, { buildPerTest: true })("the record of a run", (it) => {
     })
   )
 
+  it.effect(
+    "has the outputs that were asked for when it was not all of them, as the run or else the program tells it",
+    () =>
+      Effect.gen(function* () {
+        const told = RunEvent.cases.Queued.make({ promptId, queueNumber: 1, outputs: ["9"] })
+        const [first, ...others] = yield* Effect.forEach(
+          [
+            [told, { outputs: ["12"] }],
+            [queued, { outputs: ["12"] }],
+            [queued, {}]
+          ] as const,
+          ([event, options]) => followed([[0, event]], options)
+        )
+        assert.deepStrictEqual(first.outputs, ["9"])
+        assert.deepStrictEqual(
+          Array.map(others, ({ outputs }) => outputs),
+          [["12"], undefined]
+        )
+      })
+  )
+
+  it.effect("has the prompt that ComfyUI tells of, whichever the program named", () =>
+    Effect.gen(function* () {
+      const another = ComfySchema.PromptId.make("0a0b0c0d-0000-4000-8000-000000000009")
+      assert.strictEqual((yield* followed([[0, queued]], { promptId: another })).promptId, promptId)
+    })
+  )
+
+  it.effect("has it too when it ended without an event, as for one that was over already", () =>
+    Effect.gen(function* () {
+      const errors = [
+        new ComfyError.RunFailed({ promptId, message: "" }),
+        new ComfyError.RunInterrupted({ promptId }),
+        new ComfyError.PromptNotFound({ promptId })
+      ]
+      const records = yield* Effect.forEach(
+        [...errors, new ComfyError.ComfyRequestError({ reason: new ComfyError.ComfyUnreachable({}) })],
+        (error) => recordOf(Stream.fail(error))
+      )
+      assert.deepStrictEqual(
+        Array.map(records, (record) => record.promptId),
+        [promptId, promptId, promptId, undefined]
+      )
+    })
+  )
+
+  it.effect("says that ComfyUI had the prompt already, unless a stream that is tried again queued it itself", () =>
+    Effect.gen(function* () {
+      const records = yield* Effect.forEach(
+        [[found], [found, found], [queued], [queued, found], [found, queued]],
+        (events) => followed(Array.map(events, (event) => ["1 second", event] as const))
+      )
+      assert.deepStrictEqual(
+        Array.map(records, (record) => record.found),
+        [true, true, undefined, undefined, undefined]
+      )
+    })
+  )
+
   it.effect("has what ComfyUI left out of the workflow, and why", () =>
     Effect.gen(function* () {
       const nodeErrors: ComfySchema.NodeErrors = {
@@ -114,11 +214,15 @@ layer(Folder, { buildPerTest: true })("the record of a run", (it) => {
         }
       }
       const told = RunEvent.cases.Queued.make({ promptId, queueNumber: 1, nodeErrors })
-      const [some, none] = yield* Effect.forEach([told, queued], (event) => followed([[0, event]]))
-      assert.deepStrictEqual(some?.leftOut, [
-        { code: "required_input_missing", node: "9", classType: "SaveImage", input: "images" }
-      ])
-      assert.isUndefined(none?.leftOut)
+      // ComfyUI says it once, to the one that queued the prompt.
+      const records = yield* Effect.forEach([[told], [told, found], [told, queued], [queued]], (events) =>
+        followed(Array.map(events, (event) => [0, event] as const))
+      )
+      const problem = { code: "required_input_missing", node: "9", classType: "SaveImage", input: "images" }
+      assert.deepStrictEqual(
+        Array.map(records, ({ leftOut }) => leftOut),
+        [[problem], [problem], undefined, undefined]
+      )
     })
   )
 })
@@ -140,13 +244,42 @@ layer(Folder, { buildPerTest: true })("the nodes in the record of a run", (it) =
         ["50 millis", succeeded]
       ],
       {
-        "3": { ms: 7_100, turns: 1, steps: 20, firstStepMs: 5_000, timedSteps: 19, timedMs: 2_000 },
+        "3": { ms: 7_100, turns: 1, steps: 20, firstStepMs: 5_000, timedSteps: 15, timedMs: 1_000 },
         "9": { ms: 50, turns: 1 }
       },
       [
         ["3", 0, 7_100],
         ["9", 7_100, 7_150]
       ]
+    ],
+    [
+      // As an RTX 4090 did it: a step takes 341 ms, and the second is told 108 ms after the one that waited for the model.
+      "are timed from their second step on, which comes too soon after a first one that loaded",
+      [
+        [0, executing("3")],
+        ["4084 millis", progress("3", 1, 4)],
+        ["108 millis", progress("3", 2, 4)],
+        ["341 millis", progress("3", 3, 4)],
+        ["341 millis", progress("3", 4, 4)],
+        ["256 millis", succeeded]
+      ],
+      { "3": { ms: 5_130, turns: 1, steps: 4, firstStepMs: 4_084, timedSteps: 2, timedMs: 682 } },
+      [["3", 0, 5_130]]
+    ],
+    [
+      "are timed by the first word of each step, when ComfyUI tells of some twice or of two at once",
+      [
+        [0, executing("3")],
+        ["4 seconds", progress("3", 1, 4)],
+        ["10 millis", progress("3", 1, 4)],
+        ["1 second", progress("3", 2, 4)],
+        ["1 second", progress("3", 3, 4)],
+        [0, progress("3", 4, 4)],
+        ["10 millis", progress("3", 4, 4)],
+        ["1 second", succeeded]
+      ],
+      { "3": { ms: 7_020, turns: 1, steps: 4, firstStepMs: 4_000, timedSteps: 2, timedMs: 1_000 } },
+      [["3", 0, 7_020]]
     ],
     [
       "ran several times in a loop, beside the node that starts it",

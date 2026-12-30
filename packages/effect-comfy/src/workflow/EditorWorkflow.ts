@@ -98,7 +98,6 @@
 export {
   EditorWorkflow,
   InputSlot,
-  isEditorFormat,
   Link,
   Node,
   NodeId,
@@ -106,7 +105,8 @@ export {
   Subgraph,
   SubgraphSlot
 } from "./internal/editor/model.ts"
-export { ConversionFailed, decode, describeProblem, Problem, settings } from "./internal/editor/problems.ts"
+export { ConversionFailed } from "./internal/editor/conversionFailed.ts"
+export { decode, settings } from "./internal/editor/reading.ts"
 export { classTypes } from "./internal/editor/savedGraph.ts"
 
 // What the conversion can be told of the editor.

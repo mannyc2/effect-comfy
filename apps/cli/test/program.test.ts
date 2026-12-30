@@ -29,6 +29,10 @@ const slow = FakeComfy.Outcome.cases.Succeed.make({
   progress: { "3": Array.makeBy(50, (value) => ({ value, max: 50, takes: Duration.seconds(1) })) }
 })
 
+// Only Linux has `/dev/full`, a file that is always full.
+const onFullDisk = <Case>(...cases: ReadonlyArray<Case>): ReadonlyArray<Case> =>
+  process.platform === "linux" ? cases : []
+
 const Env = FakeComfy.layerWith({ onPrompt: () => Effect.succeed(slow) }).pipe(
   Layer.provideMerge(Layer.mergeAll(ephemeralLoopbackServer(), NodeSocket.layerWebSocketConstructor)),
   Layer.provideMerge(NodeServices.layer)
@@ -86,21 +90,57 @@ const ran = Effect.fnUntraced(function* (options: Parameters<typeof start>[0]) {
 })
 
 layer(Env)("comfy", (it) => {
-  it.effect.each<readonly [what: string, args: string, says: RegExp, env?: Readonly<Record<string, string>>]>([
-    ["an address that is none", "get-queue", /Expected a valid URL string/, { COMFYUI_URL: "127.0.0.1:8188" }],
-    ["the same for an MCP server", "mcp", /Expected a valid URL string/, { COMFYUI_URL: "127.0.0.1:8188" }],
-    ["a workflow file that is missing", "run missing.json", /missing\.json/]
-  ])("says what is wrong on stderr alone, and once: %s", ([, args, says, env = {}]) =>
+  it.effect.each<readonly [what: string, script: string, says: RegExp, env?: Readonly<Record<string, string>>]>([
+    ["an address that is none", "$comfy get-queue", /Expected a valid URL string/, { COMFYUI_URL: "127.0.0.1:8188" }],
+    ["the same for an MCP server", "$comfy mcp", /Expected a valid URL string/, { COMFYUI_URL: "127.0.0.1:8188" }],
+    ["a workflow file that is missing", "$comfy run missing.json", /missing\.json/],
+    ...onFullDisk<readonly [what: string, script: string, says: RegExp]>(
+      ["a disk that is full", "$comfy convert ok.json > /dev/full", /ENOSPC/],
+      ["the same for a longer text", "$comfy to-ts ok.json --object-info nodes.json > /dev/full", /ENOSPC/]
+    )
+  ])("says what is wrong on stderr alone, and once: %s", ([, script, says, env = {}]) =>
     Effect.gen(function* () {
       const { exitCode, stderr, stdout } = yield* ran({
-        script: `$comfy ${args}`,
-        files: { "ok.json": Samples.txt2img },
+        script,
+        files: { "ok.json": Samples.txt2img, "nodes.json": Samples.objectInfo },
         env
       })
       assert.strictEqual(stdout, "")
       assert.match(stderr, says)
       assert.strictEqual(Array.length(Array.fromIterable(String.matchAll(stderr, /ERROR/g))), 1)
       assert.strictEqual(exitCode, 1)
+    })
+  )
+
+  it.effect.each<readonly [what: string, script: string, says: RegExp]>([
+    [
+      "the folder for a run's images",
+      "mkdir -m 555 locked && $comfy run ok.json --out locked/today",
+      /^ERROR\n {2}comfy: \S+locked\/today: Permission denied$/
+    ],
+    ...onFullDisk<readonly [what: string, script: string, says: RegExp]>([
+      "a picture, on a full disk",
+      "$comfy upload-image ok.json > /dev/null && $comfy get-image ok.json --type input --out /dev/full",
+      /^ERROR\n {2}comfy: \/dev\/full: ENOSPC: no space left on device, write$/
+    ]),
+    [
+      "a picture that it may not read",
+      "chmod 000 ok.json && $comfy upload-image ok.json",
+      /^ERROR\n {2}comfy: \S+ok\.json: Permission denied$/
+    ]
+  ])("says in one line what it could not do with a file: %s", ([, script, says]) =>
+    Effect.gen(function* () {
+      const { exitCode, stderr, stdout } = yield* ran({ script, files: { "ok.json": Samples.txt2img } })
+      assert.match(String.trim(stderr), says)
+      assert.deepStrictEqual([stdout, exitCode], ["", 1])
+    })
+  )
+
+  it.effect("ends well when nobody reads what it printed before it ended", () =>
+    Effect.gen(function* () {
+      const script = "{ $comfy convert ok.json; echo $? >&2; } | true"
+      const { stderr } = yield* ran({ script, files: { "ok.json": Samples.txt2img } })
+      assert.strictEqual(stderr, "0\n")
     })
   )
 

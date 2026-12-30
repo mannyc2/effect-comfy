@@ -115,9 +115,14 @@ export const recordOf = <E, R>(
 // The disk takes real time, whatever the test's clock says.
 const moment = TestClock.withLive(Effect.sleep("2 millis"))
 
+const tenth = Effect.andThen(moment, TestClock.adjust("100 millis"))
+
 /** Runs `effect` while the test's clock goes on, a tenth of a second at a time. */
 export const asTimePasses = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-  Effect.raceFirst(effect, Effect.forever(Effect.andThen(moment, TestClock.adjust("100 millis"))))
+  Effect.raceFirst(effect, Effect.forever(tenth))
+
+/** Lets so many seconds go by on the test's clock, a tenth at a time. */
+export const pass = (seconds: number) => Effect.repeat(tenth, { times: 10 * seconds })
 
 /** The newest record, once it is as `isReady` says. */
 export const recordWhen = (isReady: (record: RunRecord.RunRecord) => boolean) =>

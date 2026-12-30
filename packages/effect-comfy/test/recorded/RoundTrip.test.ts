@@ -13,7 +13,7 @@ import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import { Array, Effect, Equal, Layer, Option, Order, Predicate, Record, Result, Schema } from "effect"
 import type { ApiWorkflow } from "../../src/workflow/index.ts"
-import { EditorWorkflow, NodeSpec } from "../../src/workflow/index.ts"
+import { EditorWorkflow, NodeSpec, WorkflowProblem } from "../../src/workflow/index.ts"
 import * as ApiGraph from "../../src/internal/apiGraph.ts"
 import { typesMatch } from "../../src/internal/linkTypes.ts"
 import * as Recording from "./Recording.ts"
@@ -129,7 +129,7 @@ const line = Effect.fnUntraced(function* (
     // Every node is still there when only what is in the way is left out.
     const without = yield* Effect.orDie(EditorWorkflow.fromApi(api.value, specs, { unplaceable: "drop" }))
     assert.strictEqual(without.nodes.length, Record.size(api.value), template.name)
-    const reasons = Array.map(back.failure.problems, (problem) => EditorWorkflow.describeProblem(problem))
+    const reasons = Array.map(back.failure.problems, (problem) => WorkflowProblem.describe(problem))
     return Option.some([
       "refused",
       `${template.name}: refused: ${Array.join(Array.dedupe(Array.sort(reasons, Order.String)), " ")}`

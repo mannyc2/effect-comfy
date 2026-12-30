@@ -3,7 +3,7 @@ title: Images, video and other files
 summary: Give a workflow pictures of yours, and get out what it made, however large that is.
 search: upload, download
 section: Runs you can rely on
-next: when-a-run-fails, follow-a-run
+next: when-a-run-fails, make-many-pictures
 ---
 
 ::Result{file="stream"}

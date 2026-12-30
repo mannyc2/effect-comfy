@@ -10,6 +10,9 @@ const prefix = "x-comfy-"
 /** Names the ComfyUI a call is for (`PoolRouting.withBackend`). */
 export const backend = `${prefix}backend`
 
+/** Names the tags that ComfyUI has to have, with commas between (`PoolRouting.withTags`). */
+export const tags = `${prefix}tags`
+
 /** A client's headers, by where they are sent. */
 export interface Split {
   /** With the WebSocket's upgrade, or with each HTTP request. */

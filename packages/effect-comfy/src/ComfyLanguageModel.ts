@@ -6,7 +6,7 @@
  * 2's Qwen3-VL 4B or MOSS-Image's Qwen3.5 9B), needs no external API key, and
  * keeps everything on the ComfyUI machine.
  *
- * @since 0.0.13
+ * @since 0.0.17
  */
 import { Array, Effect, Layer, Match, Option, Predicate, Random, Record, Result, Stream } from "effect"
 import { AiError, LanguageModel, Model, type Prompt, type Response, Telemetry } from "effect/ai"
@@ -19,7 +19,7 @@ import type * as ApiWorkflow from "./workflow/ApiWorkflow.ts"
  * Configuration for a language model loaded through ComfyUI's `CLIPLoader` and
  * `TextGenerateV2` nodes.
  *
- * @since 0.0.13
+ * @since 0.0.17
  * @category models
  */
 export interface Config {
@@ -168,7 +168,7 @@ const toReason = Match.type<
  * Constructs an Effect `LanguageModel` service backed by ComfyUI's
  * `TextGenerateV2` node.
  *
- * @since 0.0.13
+ * @since 0.0.17
  * @category constructors
  */
 export const make = Effect.fnUntraced(function* (
@@ -252,7 +252,7 @@ export const make = Effect.fnUntraced(function* (
 /**
  * Provides `LanguageModel.LanguageModel` backed by ComfyUI's `TextGenerateV2`.
  *
- * @since 0.0.13
+ * @since 0.0.17
  * @category layers
  */
 export const layer = (
@@ -292,7 +292,7 @@ export const layer = (
  * text // => "Expanded: a red barn at dusk"
  * ```
  *
- * @since 0.0.13
+ * @since 0.0.17
  * @category models
  */
 export const model = (

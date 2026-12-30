@@ -46,7 +46,7 @@ import type { Rpc, RpcGroup } from "effect/rpc"
 import { ComfyConnection } from "./ComfyConnection.ts"
 import { ComfyRpcs } from "./ComfyRpcs.ts"
 import * as Assets from "./internal/assets.ts"
-import { withCallDetails } from "./internal/callDetails.ts"
+import { forCallers } from "./internal/checkWorkflow.ts"
 import * as Files from "./internal/files.ts"
 import * as ComfyHttp from "./internal/http.ts"
 import * as Logs from "./internal/logs.ts"
@@ -67,7 +67,7 @@ const handlers = ComfyRpcs.toLayer(
     const logs = yield* Logs.Logs
 
     return ComfyRpcs.of(
-      withCallDetails<never, never>(
+      forCallers<never, never>(
         makeProcedures({ connection, http, prompts, files, assets, nodeClasses, templates, logs })
       )
     )
@@ -88,5 +88,8 @@ const services = Templates.layer.pipe(
  * @category layers
  */
 export const layer: Layer.Layer<Rpc.ToHandler<RpcGroup.Rpcs<typeof ComfyRpcs>>, never, ComfyConnection> = handlers.pipe(
-  Layer.provide(services)
+  Layer.provide(services),
+  // Fresh, as they hold a connection and what a host keeps from its callers: memoized, they would answer for a second
+  // ComfyUI with the first one's, and for a host with a client's.
+  Layer.fresh
 )

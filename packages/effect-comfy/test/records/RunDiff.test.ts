@@ -2,6 +2,7 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Array } from "effect"
 import { RunDiff, type RunRecord } from "../../src/records/index.ts"
+import { notes } from "./notes.ts"
 import { allRan, at, failed, runOf, workflow } from "./runs.ts"
 
 const compare = (before: RunRecord.RunRecord, after: RunRecord.RunRecord) => RunDiff.compare(before, after, at)
@@ -144,6 +145,29 @@ describe("a node that ran again though nothing changed", () => {
     const { ranAgain } = compare(first({ server: before }), second({ server: after }))
     assert.deepStrictEqual(Array.dedupe(Array.map(ranAgain, (again) => again.guess)), [guess])
     assert.lengthOf(ranAgain, 5)
+  })
+
+  it("is known to, when the add-on noted it", () => {
+    const gone = { why: "room", ago: 60_000, by: "0b6c1c1e-8b0f-4a53-9a53-0f7a3c6b8f10" } as const
+    const inside = notes({
+      ms: 20,
+      nodes: { "1": { at: 0, ms: 1, check: "always" }, "4": { at: 1, ms: 9, had: gone }, "6": { at: 10, ms: 9 } }
+    })
+    const diff = compare(first({ server: { bootId: "1" } }), second({ server: { bootId: "2" }, inside }))
+    assert.deepStrictEqual(guessesOf(diff), [
+      ["1", "always"],
+      ["3", "always", "1"],
+      ["4", "dropped"],
+      ["6", "restarted"],
+      ["8", "always", "1"]
+    ])
+    assert.deepStrictEqual(
+      Array.map(diff.ranAgain, (again) => again.gone),
+      [undefined, undefined, gone, undefined, undefined]
+    )
+    // Only the later run has notes, so there is nothing to compare.
+    assert.isUndefined(diff.inside)
+    assert.isNotEmpty(compare(first({ inside }), second({ inside })).inside)
   })
 
   it.each<readonly [name: string, before: RunRecord.RunRecord, again: ReadonlyArray<string>]>([

@@ -1,12 +1,13 @@
 import { NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import { Array, Context, Effect, Formatter, Layer, MutableRef, Option, Record, Schema, Stream, String } from "effect"
+import { TestClock } from "effect/testing"
 import { ComfyClient, ComfyError, ComfySchema } from "../../src/index.ts"
 import { ComfyPool, PoolError, PoolRouting } from "../../src/pool/index.ts"
 import { FakeComfy, Samples } from "../../src/testing/index.ts"
-import { down } from "../network.ts"
+import { down, only, passesAfter, refused, up } from "../network.ts"
 import { gpu0, gpu1, gpu2, openPool } from "../pools.ts"
-import { bytesOf, filesOf, loading, type Pool, queuedOn, textOf, uploadTo } from "../uploads.ts"
+import { bytesOf, filesOf, loading, type Pool, queuedOn, reading, textOf, uploadTo } from "../uploads.ts"
 
 const promptId = ComfySchema.PromptId.make("4f9a2c1e-6d1b-4c55-9a4e-7a8f2b1c0d22")
 
@@ -129,15 +130,15 @@ layer(NodeSocket.layerWebSocketConstructor)("Outputs of one name on several back
           assert.instanceOf(error, PoolError.BackendRequired)
           assert.deepStrictEqual(error.file, firstPicture)
           assert.sameMembers([...error.availableBackends], [gpu0, gpu1])
-          assert.include(error.message, "several ComfyUI servers made a file of that name")
+          assert.include(error.message, "several ComfyUI servers have a file of that name")
           assert.strictEqual(yield* read({ ...firstPicture, backend: gpu1 })(pool), "Bob's picture")
           const gone = yield* Effect.flip(read({ ...firstPicture, backend: "gpu-9" })(pool))
           assert.instanceOf(gone, PoolError.UnknownBackend)
         })
       )
       const client = yield* Effect.provide(Layer.build(ComfyPool.toComfyClient), opened.context)
-      const refused = yield* Effect.flip(Context.get(client, ComfyClient.ComfyClient)("GetImage", firstPicture))
-      assert.strictEqual(refused.status, 400)
+      const answer = yield* Effect.flip(Context.get(client, ComfyClient.ComfyClient)("GetImage", firstPicture))
+      assert.strictEqual(answer.status, 400)
     })
   )
 
@@ -146,6 +147,18 @@ layer(NodeSocket.layerWebSocketConstructor)("Outputs of one name on several back
       const opened = yield* openPool([numbering(), numbering()])
       yield* runOn(opened, gpu1, picture("Bob"))
       assert.strictEqual(textOf(yield* opened.pool("GetImage", firstPicture)), "Bob's picture")
+    })
+  )
+
+  test.effect("are found on the backend that made them before the pool was there, though it is slow", () =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([numbering(), numbering()])
+      yield* opened.on(gpu1, ({ Run }) =>
+        Effect.forEach(["Ann", "Bob"], (who) => Stream.runDrain(Run({ workflow: picture(who) })), { discard: true })
+      )
+      yield* opened.reach(gpu1, { ...up, http: only("/api/view", passesAfter(TestClock.adjust("20 seconds"))) })
+      const second = yield* opened.pool("GetImage", { ...firstPicture, filename: "ComfyUI_00002_.png" })
+      assert.strictEqual(textOf(second), "Bob's picture")
     })
   )
 
@@ -183,6 +196,21 @@ layer(NodeSocket.layerWebSocketConstructor)("Outputs of one name on several back
     })
   )
 
+  test.effect("are asked for by a pool that starts again, so that a run goes where the one it loads is", () =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([numbering(), numbering()], { order: [gpu1, gpu0] })
+      // Each fake has a first picture that nobody made.
+      const load = { workflow: picture("Cy", "ComfyUI_00002_.png [output]") }
+      yield* Effect.forEach(["Ann", "Ann"], (who) => runOn(opened, gpu0, picture(who)))
+      yield* (yield* opened.start).pool("QueuePrompt", load)
+      assert.deepStrictEqual(yield* queuedOn(opened), [3, 0])
+      yield* Effect.forEach(["Bob", "Bob"], (who) => runOn(opened, gpu1, picture(who)))
+      const error = yield* Effect.flip((yield* opened.start).pool("QueuePrompt", load))
+      assert.instanceOf(error, PoolError.BackendRequired)
+      assert.deepStrictEqual(yield* queuedOn(opened), [3, 2])
+    })
+  )
+
   test.effect("send a run that loads several to the backend that made them all", () =>
     Effect.gen(function* () {
       const opened = yield* openPool([numbering(), numbering(), numbering()], { order: [gpu2, gpu0, gpu1] })
@@ -205,6 +233,10 @@ const everywhere = (opened: Pool, ...files: ReadonlyArray<ComfySchema.ImageRef>)
     { discard: true }
   )
 
+/** What `photo.png` is called when another file has the name: after the SHA-256 of what is in it. */
+const annsOwn = "photo-be8809f8be1fa7c6.png"
+const bobsOwn = "photo-83eebdaab81dfe2f.png"
+
 layer(NodeSocket.layerWebSocketConstructor)("Uploads of one name", (test) => {
   test.effect.each<readonly [how: string, first: string | undefined, second: string | undefined]>([
     ["wherever the pool puts them", undefined, undefined],
@@ -219,10 +251,10 @@ layer(NodeSocket.layerWebSocketConstructor)("Uploads of one name", (test) => {
       }
       const anns = yield* send("Ann's", first)
       const bobs = yield* send("Bob's", second)
-      assert.deepStrictEqual([anns.filename, bobs.filename], ["photo.png", "photo (1).png"])
+      assert.deepStrictEqual([anns.filename, bobs.filename], ["photo.png", bobsOwn])
       yield* everywhere(opened, anns, bobs)
       yield* Effect.forEach(yield* filesOf(opened), (files) =>
-        Effect.sync(() => assert.sameMembers([...files], ["photo.png: Ann's", "photo (1).png: Bob's"]))
+        Effect.sync(() => assert.sameMembers([...files], ["photo.png: Ann's", `${bobsOwn}: Bob's`]))
       )
     })
   )
@@ -236,6 +268,71 @@ layer(NodeSocket.layerWebSocketConstructor)("Uploads of one name", (test) => {
         { concurrency: 8 }
       )
       assert.lengthOf(Array.dedupe(Array.map(files, ({ filename }) => filename)), 8)
+    })
+  )
+
+  // Files that came another way than through this pool, as those of before it started again.
+  test.effect.each<
+    readonly [
+      what: string,
+      there: ReadonlyArray<readonly [backend: typeof gpu0, filename: string, text: string]>,
+      to: typeof gpu0,
+      name: string
+    ]
+  >([
+    ["another file", [[gpu0, "photo.png", "Ann's"]], gpu1, bobsOwn],
+    ["the same file", [[gpu0, "photo.png", "Bob's"]], gpu1, "photo.png"],
+    [
+      "another on each backend",
+      [
+        [gpu0, "photo.png", "Ann's"],
+        [gpu1, "photo.png", "Cy's"]
+      ],
+      gpu0,
+      bobsOwn
+    ]
+  ])("get a name of their own when the pool has no record of %s", ([, there, to, name]) =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([{}, {}])
+      yield* Effect.forEach(there, ([id, filename, text]) =>
+        opened.on(id, ({ UploadImage }) => UploadImage({ image: bytesOf(text), filename }))
+      )
+      const before = yield* filesOf(opened)
+      const bobs = yield* uploadTo(opened, to, "photo.png", "Bob's")
+      assert.strictEqual(bobs.filename, name)
+      yield* everywhere(opened, bobs)
+      const after = yield* filesOf(opened)
+      assert.includeMembers(after[0]!, [...before[0]!, `${name}: Bob's`])
+      assert.includeMembers(after[1]!, [...before[1]!, `${name}: Bob's`])
+    })
+  )
+
+  test.effect("take no number that is another file's when only ComfyUI saw that the name is taken", () =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([{}, {}])
+      yield* opened.on(gpu0, ({ UploadImage }) => UploadImage({ image: bytesOf("Ann's"), filename: "photo.png" }))
+      yield* opened.on(gpu1, ({ UploadImage }) => UploadImage({ image: bytesOf("Cy's"), filename: "photo (1).png" }))
+      yield* opened.reach(gpu0, { ...up, http: only("/api/view", refused) })
+      assert.strictEqual((yield* uploadTo(opened, gpu0, "photo.png", "Bob's")).filename, bobsOwn)
+    })
+  )
+
+  test.effect("ask no backend about the names with a number", () =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([{}, {}])
+      yield* Effect.forEach(
+        Array.cartesian([gpu0, gpu1], ["photo.png", "photo (1).png", "photo (2).png"]),
+        ([id, filename]) =>
+          opened.on(id, ({ UploadImage }) => UploadImage({ image: bytesOf(`${id}'s ${filename}`), filename }))
+      )
+      const asked = yield* reading(opened)
+      yield* Effect.forEach([gpu0, gpu1], (id) => uploadTo(opened, id, "photo.png", "Bob's"))
+      // Each backend says that it has the name, and then the two files are compared.
+      assert.isAtMost(MutableRef.get(asked).length, 8)
+      assert.deepStrictEqual(
+        Array.map(yield* filesOf(opened), (files) => Array.last(files)),
+        Array.replicate(Option.some(`${bobsOwn}: Bob's`), 2)
+      )
     })
   )
 
@@ -257,6 +354,15 @@ layer(NodeSocket.layerWebSocketConstructor)("Uploads of one name", (test) => {
     })
   )
 
+  test.effect("are sent to the backend that has the file, whichever the router prefers", () =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([{}, {}], { order: [gpu0, gpu1] })
+      yield* uploadTo(opened, gpu1, "logo.png", "a logo")
+      yield* opened.pool("UploadImage", { image: bytesOf("a logo"), filename: "logo.png" })
+      assert.deepStrictEqual(yield* filesOf(opened), [[], ["logo.png: a logo"]])
+    })
+  )
+
   test.effect("replace each other with `overwrite`, on every backend", () =>
     Effect.gen(function* () {
       const opened = yield* openPool([{}, {}])
@@ -270,8 +376,8 @@ layer(NodeSocket.layerWebSocketConstructor)("Uploads of one name", (test) => {
 
   test.effect.each<readonly [state: string, isDown: boolean, text: string, name: string]>([
     ["drains, which can still say it is the same file", false, "Ann's", "photo.png"],
-    ["drains, which can still say it is another", false, "Bob's", "photo (1).png"],
-    ["can't be reached, so it may be another", true, "Ann's", "photo (1).png"]
+    ["drains, which can still say it is another", false, "Bob's", bobsOwn],
+    ["can't be reached, so it may be another", true, "Ann's", annsOwn]
   ])("are stored elsewhere while the backend with the first %s", ([, isDown, text, name]) =>
     Effect.gen(function* () {
       const opened = yield* openPool([{}, {}])
@@ -279,6 +385,19 @@ layer(NodeSocket.layerWebSocketConstructor)("Uploads of one name", (test) => {
       yield* isDown ? opened.reach(gpu0, down) : opened.backends.drain(gpu0)
       yield* opened.pool("UploadImage", { image: bytesOf(text), filename: "photo.png" })
       assert.deepStrictEqual(yield* filesOf(opened), [["photo.png: Ann's"], [`${name}: ${text}`]])
+    })
+  )
+
+  test.effect.each<readonly [what: string, text: string, name: string]>([
+    ["the same file", "Ann's", "photo.png"],
+    ["another", "Bob's", bobsOwn]
+  ])("are compared with a copy once the first backend has lost the file: %s", ([, text, name]) =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([{}, {}])
+      yield* everywhere(opened, yield* uploadTo(opened, gpu0, "photo.png", "Ann's"))
+      yield* opened.fakes[0]!.clearUploads
+      assert.strictEqual((yield* uploadTo(opened, gpu0, "photo.png", text)).filename, name)
+      assert.deepStrictEqual(yield* filesOf(opened), [[`${name}: ${text}`], ["photo.png: Ann's"]])
     })
   )
 
@@ -293,9 +412,9 @@ layer(NodeSocket.layerWebSocketConstructor)("Uploads of one name", (test) => {
       })
       const events = yield* Stream.runCollect(PoolRouting.withBackend(run, gpu1))
       const queued = Array.findFirst(events, (event) => ComfySchema.RunEvent.guards.Queued(event))
-      assert.include(Formatter.format(queued), "photo (1).png")
+      assert.include(Formatter.format(queued), bobsOwn)
       yield* everywhere(opened, anns)
-      assert.deepStrictEqual((yield* filesOf(opened))[1], ["photo (1).png: Bob's", "photo.png: Ann's"])
+      assert.deepStrictEqual((yield* filesOf(opened))[1], [`${bobsOwn}: Bob's`, "photo.png: Ann's"])
     })
   )
 
@@ -308,13 +427,13 @@ layer(NodeSocket.layerWebSocketConstructor)("Uploads of one name", (test) => {
         [anns, bobs],
         [
           { filename: "photo.png", subfolder: "masks", type: "input" },
-          { filename: "photo (1).png", subfolder: "masks", type: "input" }
+          { filename: bobsOwn, subfolder: "masks", type: "input" }
         ]
       )
       yield* everywhere(opened, anns, bobs)
       assert.strictEqual(textOf(yield* opened.pool("GetImage", anns)), "Ann's")
       yield* Effect.forEach(yield* filesOf(opened), (files) =>
-        Effect.sync(() => assert.sameMembers([...files], ["masks/photo.png: Ann's", "masks/photo (1).png: Bob's"]))
+        Effect.sync(() => assert.sameMembers([...files], ["masks/photo.png: Ann's", `masks/${bobsOwn}: Bob's`]))
       )
     })
   )

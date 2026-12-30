@@ -126,6 +126,16 @@ const judged = [
   )
 ] as const
 
+const memoryStore = Effect.map(Layer.build(Layer.fresh(KeyValueStore.layerMemory)), (context) =>
+  Context.get(context, KeyValueStore.KeyValueStore)
+)
+
+const keptIn = (store: KeyValueStore.KeyValueStore) =>
+  Layer.effectDiscard(Artifact.put(new Uint8Array([1, 2, 3]), "image/png")).pipe(
+    Layer.provide(Eval.layer),
+    Layer.provide(Layer.succeed(KeyValueStore.KeyValueStore, store))
+  )
+
 const Services = Layer.mergeAll(
   FakeComfy.layerClientWith({ onPrompt: () => Effect.succeed(FakeComfy.Outcome.cases.Default.make({})) }),
   KeyValueStore.layerMemory,
@@ -260,6 +270,16 @@ describe("Eval.run", () => {
         const read = yield* Schema.decodeEffect(Json)(yield* Schema.encodeEffect(Json)(report))
         assert.deepStrictEqual(read, report)
       })
+    )
+  })
+
+  layer(Layer.empty)((it) => {
+    it.effect("keeps what two evals of one program make in the store of each", () =>
+      Effect.gen(function* () {
+        const [one, other] = yield* Effect.all([memoryStore, memoryStore])
+        yield* Layer.build(Layer.merge(keptIn(one), keptIn(other)))
+        assert.deepStrictEqual([yield* one.size, yield* other.size], [1, 1])
+      }).pipe(Effect.scoped)
     )
   })
 

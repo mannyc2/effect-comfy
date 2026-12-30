@@ -1,7 +1,8 @@
 /**
  * Opens a workflow from anywhere on the site. A file over a page turns the
  * window into the canvas, where a node waits for it. What is dropped there, or
- * comes by way of the `Inbox`, is read, and its page shows it.
+ * comes by way of the `Inbox`, is read, and a page shows it: its own, or the
+ * tool that someone is at.
  */
 import { Array, Effect, Option, Schema, Stream, Predicate } from "effect"
 import { AsyncResult } from "effect/reactivity"
@@ -15,6 +16,7 @@ import { Cable } from "../ui/Cable.ts"
 import { GetOpened, Glimpse, TakeFile } from "./commands.ts"
 import { accepted, Handed } from "./files.ts"
 import { Inbox } from "./Inbox.ts"
+import { leadsTo, shownOn } from "./leadsTo.ts"
 import { WatchHands } from "./watch.ts"
 
 const TheFile = Schema.instanceOf(File)
@@ -97,8 +99,8 @@ const refused = <M>(
 export const DropsNoDeps = Html.component({
   name: "Drops",
   props: Schema.Struct({
-    /** What the page shows, if it is a workflow that someone opened. */
-    file: Schema.optional(Schema.String)
+    /** The page that shows. */
+    route: DocsRoute
   }),
   model: Schema.Struct({ state: State }),
   message: Message,
@@ -117,11 +119,14 @@ export const DropsNoDeps = Html.component({
                 })
             })
     }
-  }
+  },
+  // Nobody reads the file any more once the page has been loaded again.
+  restore: false
 }).make({
   init: () => ({ state: State.Idle() }),
   update: ($, message) => {
     const { state } = $.model
+    const { route } = $.props
     const stop = (next: State) =>
       $.evolve({ state: next }).run(Command.interrupt(TakeFile)).run(Command.interrupt(Glimpse))
     const take = ({ file, isOnDisk }: Handed) =>
@@ -143,13 +148,17 @@ export const DropsNoDeps = Html.component({
         stop(State.Refused({ name: `${count} files`, reason: "This site opens one file at a time." })),
       Glimpsed: ({ href }) => (isReading(state) ? $.evolve({ state: { ...state, picture: href } }) : $.model),
       Took: ({ card: { id } }) =>
-        !isReading(state) ? $.model : $.props.file === id ? stop(State.Idle()) : $.evolve({ state: { ...state, id } }),
+        !isReading(state)
+          ? $.model
+          : shownOn(route) === id
+            ? stop(State.Idle())
+            : $.evolve({ state: { ...state, id } }),
       // The canvas stays until the page is there, and goes with the page that was.
       Ready: () =>
         isReading(state) && state.id !== null
-          ? $.run(Router.push(DocsRoute, DocsRoute.Yours({ search: { file: state.id } })).pipe(Command.asNoop))
+          ? $.run(Router.push(DocsRoute, leadsTo(route, state.id)).pipe(Command.asNoop))
           : $.model,
-      Moved: () => (isReading(state) && state.id === $.props.file ? stop(State.Idle()) : $.model),
+      Moved: () => (isReading(state) && state.id === shownOn(route) ? stop(State.Idle()) : $.model),
       Refused: ({ reason }) => (isReading(state) ? stop(State.Refused({ name: state.name, reason })) : $.model),
       ClickedAnother: () => $.run(HtmlFiles.pick(({ files }) => Message.Picked({ files }), { accept: accepted })),
       Picked: ({ files }) =>
@@ -161,11 +170,11 @@ export const DropsNoDeps = Html.component({
     Subscription.make("inbox", "all", () =>
       Stream.unwrap(Effect.map(Inbox, ({ files }) => Stream.map(files, (handed) => Message.Given(handed))))
     ),
-    Subscription.make("page", props.file ?? "", () => Stream.succeed(Message.Moved())),
+    Subscription.make("page", shownOn(props.route) ?? "", () => Stream.succeed(Message.Moved())),
     isReading(state) && HtmlSubscription.shortcuts([{ key: "Escape", message: Message.Closed() }])
   ],
   view: (h, { state }) => {
-    const isShown = State.guards.Held(state) || (isReading(state) && state.id !== h.props.file)
+    const isShown = State.guards.Held(state) || (isReading(state) && state.id !== shownOn(h.props.route))
     return h.div
       .class("drops")
       .onMount(

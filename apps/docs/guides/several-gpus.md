@@ -21,7 +21,7 @@ It doesn't make one picture faster. A prompt runs on one server from beginning t
 
 A `Run` goes to the server that has the least to do, and prompts from other programs count too. `concurrency` is what keeps both busy: if you ask for one picture after the other, only one server works at a time. Twice as many as there are servers is a good start. Then each has one to work on and the next one waiting.
 
-What you upload is copied to the server that needs it. What a server made stays there. Each output says in `backend` which server that is, so give `GetImage` the output as it is, and it asks the right one.
+What you upload is copied to the server that needs it. Load it by the name that `UploadImage` answers with: when another file has yours, on any server, the pool adds letters and digits to it. If the pool doesn't know a file that a workflow loads, say because your program started again, it asks the servers who has it. When two of them have a different picture under that name, the run fails and says so. What a server made stays there. Each output says in `backend` which server that is, so give `GetImage` the output as it is, and it asks the right one.
 
 Give each picture a `filename_prefix` of its own, as `workflow.ts` does. Every ComfyUI counts its files from 1, so with the same prefix two servers both make a `picture_00001_.png`. The pool tells them apart, but your folder doesn't: the second would replace the first.
 
@@ -58,7 +58,7 @@ For a small picture take no id. For a video that takes an hour, wait for its ser
 
 "Once at most" holds as long as both sides remember the prompt:
 
-- The pool does for a day, in memory. When your program starts again, the pool looks in the queues of its servers and finds what still waits or runs there. It doesn't know a prompt that has ended by then, so a `Run` with that id may go to another server. `WatchPrompt` asks all of them and queues nothing. Or keep the list on disk, with `PromptDirectory.layerKeyValueStore`.
+- The pool does for a day, in memory. When your program starts again, the pool looks in the queues of its servers and finds what still waits or runs there, before it takes a prompt with an id. It asks each server once and gives it five seconds: one that doesn't answer may still have the prompt, and then it runs twice. The pool doesn't know a prompt that has ended by then, so a `Run` with that id may go to another server. `WatchPrompt` asks all of them and queues nothing. Or keep the list on disk: give the pool `PromptDirectory.keyValueStore()` as its `promptDirectory`.
 - ComfyUI does until it starts again. A try after that queues the prompt anew, on the same server.
 
 ## Let servers come and go
@@ -79,7 +79,7 @@ Before you turn a machine off, call `PoolLifecycle.leave`. The server gets nothi
 
 Loading a model often takes longer than making a picture with it. The server with the least to do may be one that has to load it first.
 
-`ComfyRouter.layerConsistentHash` sends all prompts with the same model to the same server. Below the code you see that each server loads one model, once.
+`ComfyRouter.consistentHash` sends all prompts with the same model to the same server. Below the code you see that each server loads one model, once.
 
 It doesn't look into the memory of the servers. It works out a server from the names of the model and its text encoders in the workflow, and always comes to the same one. A LoRA or a VAE changes nothing. When that server has clearly more to do than the others, the prompt goes to another one after all, which then loads the model too.
 
@@ -89,9 +89,9 @@ By chance two models can get the same server. If you want to decide it yourself,
 
 ::Program{file="choose"}
 
-The pool doesn't know which models a server has. If a prompt comes to one without the model, ComfyUI refuses it with a `PromptValidationError`, and the pool doesn't try another.
+Your servers don't need the same models and custom nodes. If a prompt comes to one without the model, ComfyUI refuses it, and the pool gives it to the next. Only when no server has it does the `Run` fail, with a `PromptValidationError`.
 
-So tell it. `tags` are words of yours for a server, and `PoolRouting.withTags` sends a call only to servers that have all of them. Here each model is a tag, and `gpu-1` has no SDXL. What a card can do makes a good tag too, such as `24gb`.
+The pool doesn't remember who lacked what, so it may try the wrong server first each time. If you know where a model is, tell it. `tags` are words of yours for a server, and `PoolRouting.withTags` sends a call only to servers that have all of them. Here each model is a tag, and `gpu-1` has no SDXL. What a card can do makes a good tag too, such as `24gb`.
 
 `PoolRouting.withBackend` asks one server by its name. Some calls need that, since they are about one machine: `GetSystemStats`, `FreeMemory`, `ClearQueue`, and all that has to do with saved workflows. A `Run` in it goes to that server or fails.
 
@@ -100,6 +100,7 @@ So tell it. `tags` are words of yours for a server, and `PoolRouting.withTags` s
 ```sh beside
 $? export COMFY_HOST_TOKEN=$(openssl rand -base64 32)
 $? export COMFY_BACKENDS=gpu-0=http://gpu-0:8188,gpu-1=http://gpu-1:8188
+$? npm install --global effect-comfy-cli
 $? comfy serve --port 8200
 $$ comfy serve --port 8200 --backend gpu-0=$COMFYUI_URL --backend gpu-1=$COMFYUI_URL &
 $$ cp $SITE/samples/files/poster.json .
@@ -108,7 +109,7 @@ $ COMFY_HOST_URL=ws://127.0.0.1:8200/rpc comfy run poster.json --out . | tail -n
 
 You don't have to write a program for this. `comfy serve` is a pool that runs on its own, and others call it as if it were one ComfyUI. Do that when several programs use the same servers: then one place knows where every prompt is. It keeps that on disk, so it knows it after a restart too. `--prompt-directory` says where.
 
-`COMFY_HOST_URL` sends every `comfy` command there. In a program of yours, `ClusterClient.layerComfyClient` takes the place of the pool. It wants the same address as `url` and the `token`, and `paint` stays as it is.
+`COMFY_HOST_URL` sends every `comfy` command there. In a program of yours, `ComfyClient.layerRemote` takes the place of the pool. It wants the same address as `url` and the `token`, and `paint` stays as it is.
 
 `--routing consistent-hash` keeps models on their servers. Tags go into a file for `--config`. To update a server, take it out with `comfy backends drain-backend --backend-id gpu-1 --yes`, and put it back with `undrain-backend`.
 
@@ -129,8 +130,7 @@ You don't have to write a program for this. `comfy serve` is a pool that runs on
 ## What can go wrong
 
 - **One server does everything.** Your program asks for one picture after the other: raise `concurrency`. Or the others don't answer: a server the pool knows to be well comes before one it knows nothing of. The pool asks all of them at the start, and every 15 seconds.
-- **A workflow is refused only now and then.** One of the servers lacks a model or has it under another name. Give the others a tag.
+- **Several ComfyUI servers have a file of that name, which may differ.** The pool doesn't know whose you mean. If a workflow loads a picture you uploaded, upload it again and load it by the name that `UploadImage` gives you. If you ask for a picture that was made, give `GetImage` the output of the run, with its `backend`.
 - **A picture is missing from your folder.** Two servers made a file of the same name, and the second replaced the first. Give each picture its own `filename_prefix`.
-- **Several ComfyUI servers made a file of that name.** You asked for a file by its name, and the pool doesn't know whose you mean. Give `GetImage` the output of the run, with its `backend`.
 - **GetSystemStats requires x-comfy-backend.** This call is about one server. Say which, with `PoolRouting.withBackend`.
 - **Nothing gets better with more tries.** With an id, every try goes to the same server. If that one is gone for good, take a new id.

@@ -1,7 +1,6 @@
 import { assert, layer } from "@effect/vitest"
 import { Array, Context, Effect, FileSystem, Layer, Stream, String } from "effect"
 import { ComfyClient, ComfySchema } from "effect-comfy"
-import { ClusterClient } from "effect-comfy/host"
 import { PoolRouting } from "effect-comfy/pool"
 import { anotherComfyUI, layerWith, printed, serve } from "./comfy.ts"
 
@@ -27,9 +26,7 @@ const twoComfyUIs = Effect.gen(function* () {
       use: (comfy: ComfyClient.ComfyClient["Service"]) => Effect.Effect<A, E>
     ) {
       const { stop, url } = yield* serve([...backends, "--routing", "round-robin", ...flags], environment)
-      const client = yield* Layer.build(
-        ClusterClient.layerComfyClient({ url, headers: { authorization: "Bearer chosen" } })
-      )
+      const client = yield* Layer.build(ComfyClient.layerRemote({ url, headers: { authorization: "Bearer chosen" } }))
       const done = yield* use(Context.get(client, ComfyClient.ComfyClient))
       yield* stop
       return done

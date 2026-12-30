@@ -56,17 +56,19 @@ layer(Env, { buildPerTest: true })("A run that its caller stops", (it) => {
   )
 })
 
-// A proxy passes the post on to ComfyUI, which queues the prompt, then answers 504 itself.
-const gatewayTimeout: Network.Network = {
-  http: Network.only("/api/prompt", Network.proxyError(504, { reaches: true })),
-  sockets: true
-}
-
 layer(Env, { buildPerTest: true })("A run that fails while its prompt may run", (it) => {
   it.effect("takes the prompt off the queue when nobody can find it", () =>
     Effect.gen(function* () {
       const network = yield* Network.cuttable
-      yield* network.reach(gatewayTimeout)
+      // The look for the prompt fails too, and the cancelling that follows gets through.
+      const looks = MutableRef.make(0)
+      yield* network.reach({
+        http: ({ path }) =>
+          path === "/api/prompt" || MutableRef.getAndIncrement(looks) === 0
+            ? Network.proxyError(504, { reaches: true })
+            : Network.passes,
+        sockets: true
+      })
       const failed = yield* Effect.flip(Stream.runDrain(network.comfy("Run", { workflow: workflow("Waits") })))
       assert.instanceOf(failed, ComfyError.ComfyRequestError)
       assert.strictEqual(failed.status, 504)
@@ -78,11 +80,11 @@ layer(Env, { buildPerTest: true })("A run that fails while its prompt may run", 
 
   it.effect("leaves a prompt that an earlier try queued, when it fails before it posts", () =>
     Effect.gen(function* () {
+      const comfy = yield* ComfyClient.ComfyClient
       const network = yield* Network.cuttable
       const promptId = yield* ComfySchema.randomPromptId
       const run = Stream.runDrain(network.comfy("Run", { workflow: workflow("Waits"), promptId }))
-      yield* network.reach(gatewayTimeout)
-      yield* Effect.flip(run)
+      yield* comfy("QueuePrompt", { workflow: workflow("Waits"), promptId })
       // The retry's look at the queue is refused for good, by a proxy that
       // wants a login. The queue answers after that, so a cancel would land.
       const reads = MutableRef.make(0)
@@ -97,7 +99,7 @@ layer(Env, { buildPerTest: true })("A run that fails while its prompt may run", 
       assert.instanceOf(failed, ComfyError.ComfyRequestError)
       assert.strictEqual(failed.status, 401)
       assert.deepStrictEqual(yield* cancelled, nothingCancelled)
-      assert.deepStrictEqual(yield* pendingIds(yield* ComfyClient.ComfyClient), [promptId])
+      assert.deepStrictEqual(yield* pendingIds(comfy), [promptId])
     }).pipe(Effect.scoped)
   )
 
@@ -108,7 +110,7 @@ layer(Env, { buildPerTest: true })("A run that fails while its prompt may run", 
       const promptId = yield* ComfySchema.randomPromptId
       const queued = yield* comfy("QueuePrompt", { workflow: workflow("Waits"), promptId })
       const run = yield* inBackground(network.comfy("Run", { workflow: workflow("Waits"), promptId }))
-      assert.deepStrictEqual(yield* Queue.take(run), ComfySchema.RunEvent.cases.Queued.make(queued))
+      assert.deepStrictEqual(yield* Queue.take(run), ComfySchema.RunEvent.cases.Queued.make({ ...queued, found: true }))
       // Its next look at the prompt fails for good.
       yield* network.reach({ http: Network.only("/api/queue", Network.proxyError(404)), sockets: true })
       yield* TestClock.adjust("5 seconds")

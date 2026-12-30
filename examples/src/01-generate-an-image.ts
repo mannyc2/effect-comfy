@@ -105,12 +105,13 @@ export const generateImage = Effect.fnUntraced(function* (options: {
 
   // The outputs are by node id, each a list per kind (`images`, `text`, ...).
   // `imagesOf` picks out the images, which `GetImage` downloads.
-  yield* fs.makeDirectory(options.outDir, { recursive: true })
   return yield* Effect.forEach(ComfySchema.imagesOf(outputs), (image) =>
     Effect.gen(function* () {
-      // ComfyUI names the file: keep its last part, so a name with a folder
-      // in it (`../x.png`) is still saved in `outDir`.
-      const file = path.join(options.outDir, path.basename(image.filename))
+      // ComfyUI names the file, and the folder it is in when the workflow
+      // names one: two images can share a name and not a folder. Joined to
+      // `/` first, a `..` in either (`../x.png`) is still saved in `outDir`.
+      const file = path.join(options.outDir, path.join("/", image.subfolder, image.filename))
+      yield* fs.makeDirectory(path.dirname(file), { recursive: true })
       yield* fs.writeFile(file, yield* comfy("GetImage", image))
       yield* Console.log(`Saved ${file}`)
       return file

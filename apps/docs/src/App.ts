@@ -14,7 +14,7 @@ import { Guide, Guides } from "./pages/Guides.ts"
 import { Home } from "./pages/Home.ts"
 import { Recipe } from "./pages/Recipe.ts"
 import { Commands, Errors, Layers, Module, Reference } from "./pages/Reference.ts"
-import { ToolNode, ToolNodes } from "./pages/Tools.ts"
+import { Picture, ToolNode, ToolNodes } from "./pages/Tools.ts"
 import { Workflows } from "./pages/Workflows.ts"
 import { Yours } from "./pages/Yours.ts"
 import { DocsRoute } from "./routes.ts"
@@ -41,6 +41,7 @@ const sectionOf = DocsRoute.match({
   Layers: () => "reference",
   ToolNodes: () => "tools",
   ToolNode: () => "tools",
+  Picture: () => "tools",
   Design: () => "",
   Licences: () => "",
   NotFound: () => ""
@@ -185,6 +186,12 @@ export const App = Html.component({
                 props: { route: asked },
                 fallback: loading(h, DocsRoute.print(route))
               }),
+            Picture: (asked) =>
+              Picture(h, {
+                key: DocsRoute.printPath(route),
+                props: { route: asked },
+                fallback: loading(h, DocsRoute.print(route))
+              }),
             Design: () => Design(h, { key: DocsRoute.printPath(route), fallback: loading(h, DocsRoute.print(route)) }),
             Licences: () =>
               Licences(h, { key: DocsRoute.printPath(route), fallback: loading(h, DocsRoute.print(route)) }),
@@ -219,7 +226,7 @@ export const App = Html.component({
         Tips(h, { key: "tips" }),
         LinkPeek(h, { key: "links" }),
         Connect(h, { key: "connect" }),
-        Drops(h, { key: "drops", props: { file: DocsRoute.guards.Yours(route) ? route.search.file : undefined } })
+        Drops(h, { key: "drops", props: { route } })
       )
   }
 })

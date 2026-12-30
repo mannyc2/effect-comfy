@@ -18,7 +18,8 @@ import {
   withoutForced
 } from "./nodeWidgets.ts"
 import { settled } from "./opening.ts"
-import { ConversionFailed, Problem } from "./problems.ts"
+import { ConversionFailed } from "./conversionFailed.ts"
+import { WorkflowProblem } from "../../WorkflowProblem.ts"
 import { holdingFor, unwrapList } from "./queuedValues.ts"
 import { typeName } from "./savedGraph.ts"
 import { convert, feedingInput, slotType } from "./toApi.ts"
@@ -162,35 +163,35 @@ type ApiNodes = Readonly<Record<string, ApiNode>>
 
 // The nodes that only one of two workflows in the API format has, or that are of
 // another class in the other.
-const otherNodes = (one: ApiNodes, other: ApiNodes): ReadonlyArray<Problem> =>
-  Array.filterMap(Array.dedupe([...Record.keys(one), ...Record.keys(other)]), (nodeId) => {
-    const [a, b] = Array.map([one, other], (nodes) =>
-      Option.getOrUndefined(Option.map(Record.get(nodes, nodeId), (node) => node.class_type))
+const otherNodes = (one: ApiNodes, other: ApiNodes): ReadonlyArray<WorkflowProblem> =>
+  Array.filterMap(Record.toEntries({ ...other, ...one }), ([nodeId, { class_type: classType }]) =>
+    Array.every([one, other], (nodes) =>
+      Option.exists(Record.get(nodes, nodeId), (node) => node.class_type === classType)
     )
-    return a === b
       ? Result.failVoid
       : Result.succeed(
-          Problem.cases.Unplaceable.make({
+          WorkflowProblem.cases.Unplaceable.make({
             nodeId,
+            classType,
             input: "class_type",
             reason: "the saved workflow has another node there, or none"
           })
         )
-  })
+  )
 
 // The inputs that two workflows in the API format do not send alike.
-const differing = (one: ApiNodes, other: ApiNodes): ReadonlyArray<readonly [nodeId: string, input: string]> =>
-  Array.flatMap(Array.dedupe([...Record.keys(one), ...Record.keys(other)]), (id) => {
+const differing = (one: ApiNodes, other: ApiNodes): ReadonlyArray<ApiGraph.Input> =>
+  Array.flatMap(Record.toEntries({ ...other, ...one }), ([nodeId, { class_type: classType }]) => {
     const [a, b] = Array.map([one, other], (nodes) =>
       Option.getOrElse(
-        Option.map(Record.get(nodes, id), ({ inputs }) => inputs),
+        Option.map(Record.get(nodes, nodeId), ({ inputs }) => inputs),
         (): ApiNode["inputs"] => ({})
       )
     )
     return Array.filterMap(Array.dedupe([...Record.keys(a ?? {}), ...Record.keys(b ?? {})]), (input) =>
       Equal.equals(Record.get(a ?? {}, input), Record.get(b ?? {}, input))
         ? Result.failVoid
-        : Result.succeed([id, input] as const)
+        : Result.succeed({ nodeId, classType, input })
     )
   })
 
@@ -251,8 +252,9 @@ export const withValues = Effect.fnUntraced(function* (
     )
   )
   const toWrite = new Map<string, Record<string, unknown>>()
-  const refused = new Map<string, Problem>()
-  for (const [id, input] of changed) {
+  const refused = new Map<string, WorkflowProblem>()
+  for (const at of changed) {
+    const { input, nodeId: id } = at
     const value = Option.flatMap(Record.get(workflow, id), ({ inputs }) => Record.get(inputs, input))
     const [vertex, node] = vertices.get(id) ?? []
     // A link is no value to write.
@@ -270,8 +272,7 @@ export const withValues = Effect.fnUntraced(function* (
       if (Result.isSuccess(holds)) {
         toWrite.set(holder, { ...toWrite.get(holder), [widget]: holds.success })
       } else {
-        const problem = Problem.cases.QueueTimeValue.make({ nodeId: id, input, reason: holds.failure })
-        refused.set(`${id}.${input}`, problem)
+        refused.set(`${id}.${input}`, WorkflowProblem.cases.QueueTimeValue.make({ ...at, reason: holds.failure }))
       }
     }
   }
@@ -304,11 +305,10 @@ export const withValues = Effect.fnUntraced(function* (
     ...otherNodes(workflow, sent),
     ...Array.map(
       differing(workflow, sent),
-      ([nodeId, input]) =>
-        refused.get(`${nodeId}.${input}`) ??
-        Problem.cases.Unplaceable.make({
-          nodeId,
-          input,
+      (at) =>
+        refused.get(`${at.nodeId}.${at.input}`) ??
+        WorkflowProblem.cases.Unplaceable.make({
+          ...at,
           reason: "the saved workflow has no widget that holds the value of this input alone"
         })
     )

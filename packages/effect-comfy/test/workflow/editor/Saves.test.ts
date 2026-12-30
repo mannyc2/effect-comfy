@@ -1,9 +1,11 @@
 /** Which widget each saved value belongs to, and what the editor makes of it when it opens the file. */
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Record } from "effect"
-import { EditorWorkflow } from "../../../src/workflow/index.ts"
+import { EditorWorkflow, WorkflowProblem } from "../../../src/workflow/index.ts"
 import { classOf, type Inputs, pack } from "../../classes.ts"
 import { type Node, outside, problemsOf, sent, subgraph, widget, workflowOf } from "./graphs.ts"
+
+const Problem = WorkflowProblem.WorkflowProblem
 
 type Values = NonNullable<Node["values"]>
 
@@ -45,7 +47,7 @@ describe("A list of values", () => {
       // Its script can make a widget before another, and move its value.
       const Latent = yield* classOf("Latent", { width: ["INT", {}], batch_size: ["INT", {}] }, pack)
       assert.deepStrictEqual(yield* problemsOf(latent(640, "preview", 2), { Latent }), [
-        EditorWorkflow.Problem.cases.WidgetsMismatch.make({ nodeId: "1", classType: "Latent", expected: 2, actual: 3 })
+        Problem.cases.WidgetsMismatch.make({ nodeId: "1", classType: "Latent", expected: 2, actual: 3 })
       ])
       const api = yield* sent(latent(640, 2, null), { Latent })
       assert.deepStrictEqual(api["1"], { width: 640, batch_size: 2 })
@@ -60,6 +62,7 @@ describe("A value saved for an input that is only a socket", () => {
 
   it.effect.each<readonly [node: string, required: Inputs, values: Values, sends: Inputs]>([
     ["with no widget", { text: forced("STRING") }, ["hello"], {}],
+    ["with no widget, for each text it showed", { text: forced("STRING") }, ["hello", ["again", ""]], {}],
     ["before the widgets", styled, ["", 0.8, "b"], { strength: 0.8, mode: "b" }],
     ["when the last widget is empty", styled, ["", 0.8, null], { strength: 0.8, mode: null }],
     [
@@ -98,7 +101,13 @@ describe("A value saved for an input that is only a socket", () => {
     Effect.gen(function* () {
       const Shown = yield* classOf("Shown", { image: ["IMAGE"] }, pack)
       assert.deepStrictEqual(yield* problemsOf(workflowOf({ 1: { type: "Shown", values: ["hello"] } }), { Shown }), [
-        EditorWorkflow.Problem.cases.WidgetsMismatch.make({ nodeId: "1", classType: "Shown", expected: 0, actual: 1 })
+        Problem.cases.WidgetsMismatch.make({ nodeId: "1", classType: "Shown", expected: 0, actual: 1 })
+      ])
+      // Nor is what is no text for one that the node showed: its script may send it.
+      const Rows = yield* classOf("Rows", { text: forced("STRING") }, pack)
+      const rows = workflowOf({ 1: { type: "Rows", values: ["hello", { lora: "a.safetensors" }] } })
+      assert.deepStrictEqual(yield* problemsOf(rows, { Rows }), [
+        Problem.cases.WidgetsMismatch.make({ nodeId: "1", classType: "Rows", expected: 0, actual: 2 })
       ])
     })
   )
@@ -154,6 +163,26 @@ describe("A value saved as a text", () => {
         { Own }
       )
       assert.deepStrictEqual(api["2"], { on: false })
+    })
+  )
+
+  it.effect("is read by the widgets that a subgraph's node shows", () =>
+    Effect.gen(function* () {
+      const Own = yield* classOf("Own", { on: BOOLEAN, count: INT })
+      const own: Node = {
+        type: "Own",
+        inputs: { on: widget("BOOLEAN", [outside, 0]), count: widget("INT", [outside, 1]) },
+        values: [true, 1]
+      }
+      const shown = subgraph("shown", { on: "BOOLEAN", count: "INT" }, {}, { 1: own })
+      const node: Node = {
+        type: "shown",
+        inputs: { on: widget("BOOLEAN"), count: widget("INT") },
+        values: ["false", "20"]
+      }
+      assert.deepStrictEqual(yield* sent(workflowOf({ 9: node }, [shown]), { Own }), {
+        "9:1": { on: false, count: 20 }
+      })
     })
   )
 })

@@ -18,42 +18,24 @@ export interface Wire {
   readonly input: string
 }
 
-/** The input of node `nodeId` that output `slot` of `source` feeds. */
-export interface Link {
+/** An input of node `nodeId`, whose class is `classType`. */
+export interface Input {
   readonly nodeId: string
+  readonly classType: string
   readonly input: string
+}
+
+/** An input that output `slot` of `source` feeds. */
+export interface Link extends Input {
   readonly source: string
   readonly slot: number
 }
 
-/** An input that holds a list that is no link. */
-export interface Malformed {
-  readonly nodeId: string
-  readonly input: string
-}
-
-/** A link to an output that its source's class, `sourceClass`, does not have: it has `outputs` of them. */
-export interface MissingOutput extends Link {
-  readonly sourceClass: string
-  readonly outputs: number
-}
-
-/** A link whose source node is not in the workflow. */
-export interface MissingSource {
-  readonly nodeId: string
-  readonly input: string
-  readonly source: string
-}
-
-/**
- * The workflow's links, the lists that are no link, and the links that name
- * a node it does not have.
- */
+/** The workflow's links, and the inputs that hold a list that is no link. */
 export interface ApiGraph {
   readonly graph: Graph.DirectedGraph<string, Wire>
   readonly links: ReadonlyArray<Link>
-  readonly malformed: ReadonlyArray<Malformed>
-  readonly missing: ReadonlyArray<MissingSource>
+  readonly malformed: ReadonlyArray<Input>
 }
 
 // ComfyUI reads the output as an index into the class's outputs, so a
@@ -92,21 +74,17 @@ export const asMisread = (value: unknown): Option.Option<typeof LinkLike.Type> =
 export const asLink = (value: unknown): Option.Option<readonly [source: string, slot: number]> =>
   isLink(value) ? Option.some(value) : Option.none()
 
-/** What to say of an input with a malformed link, after its name. */
-export const malformedLink =
-  'holds a list that is not a link, and ComfyUI reads it as one. A link is the id of a node and the number of one of its outputs, such as ["4", 0]. A list value is sent as { "__value__": [...] }, but for one text and one number, which ComfyUI reads as a link even there: write that number as text.'
-
 /** Reads the links of a workflow's nodes, given by id with their inputs. */
 export const fromNodes = (
-  nodes: Readonly<Record<string, { readonly inputs: Readonly<Record<string, unknown>> }>>
+  nodes: Readonly<Record<string, { readonly class_type: string; readonly inputs: Readonly<Record<string, unknown>> }>>
 ): ApiGraph => {
-  const lists = Array.flatMap(Record.toEntries(nodes), ([nodeId, { inputs }]) =>
+  const lists = Array.flatMap(Record.toEntries(nodes), ([nodeId, { class_type: classType, inputs }]) =>
     Array.filterMap(Record.toEntries(inputs), ([input, value]) =>
-      Array.isArray(value) ? Result.succeed({ nodeId, input, value }) : Result.failVoid
+      Array.isArray(value) ? Result.succeed({ at: { nodeId, classType, input }, value }) : Result.failVoid
     )
   )
-  const [links, malformed] = Array.partition(lists, ({ input, nodeId, value }): Result.Result<Link, Malformed> =>
-    isLink(value) ? Result.succeed({ nodeId, input, source: value[0], slot: value[1] }) : Result.fail({ nodeId, input })
+  const [links, malformed] = Array.partition(lists, ({ at, value }): Result.Result<Link, Input> =>
+    isLink(value) ? Result.succeed({ ...at, source: value[0], slot: value[1] }) : Result.fail(at)
   )
   const graph = Graph.directed<string, Wire>((mutable) => {
     const indexOf = Record.map(nodes, (_, node) => Graph.addNode(mutable, node))
@@ -118,37 +96,8 @@ export const fromNodes = (
       }
     }
   })
-  return {
-    graph,
-    links,
-    malformed,
-    missing: Array.filterMap(links, ({ input, nodeId, source }) =>
-      Record.has(nodes, source) ? Result.failVoid : Result.succeed({ nodeId, input, source })
-    )
-  }
+  return { graph, links, malformed }
 }
-
-/**
- * The links to an output that their source's class does not have. A source
- * whose class `specs` lacks may have any.
- */
-export const missingOutputs = (
-  nodes: Readonly<Record<string, { readonly class_type: string }>>,
-  specs: Readonly<Record<string, { readonly outputs: ReadonlyArray<unknown> }>>,
-  links: ReadonlyArray<Link>
-): ReadonlyArray<MissingOutput> =>
-  Array.getSomes(
-    Array.map(links, (link) =>
-      Option.gen(function* () {
-        const { class_type: sourceClass } = yield* Record.get(nodes, link.source)
-        const { outputs } = yield* Record.get(specs, sourceClass)
-        if (link.slot < outputs.length) {
-          return yield* Option.none()
-        }
-        return { ...link, sourceClass, outputs: outputs.length }
-      })
-    )
-  )
 
 /**
  * Each group of nodes that feed each other, by id, in id order: the strongly

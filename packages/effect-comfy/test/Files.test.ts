@@ -127,13 +127,13 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("A mask", (test) => {
     })
   )
 
-  test.effect("of a file ComfyUI does not have is answered as any, and not written", () =>
+  test.effect("of a file ComfyUI does not have is refused, where ComfyUI says that it stored it", () =>
     Effect.gen(function* () {
       const comfy = yield* ComfyClient.ComfyClient
       const image = yield* Png.encode(opaque)
-      const mask = yield* comfy("UploadMask", { image, filename: "mask.png", originalRef: input("", "nope.png") })
-      assert.deepStrictEqual(mask, input("", "mask.png"))
-      assert.strictEqual((yield* Effect.flip(comfy("GetImage", mask))).status, 404)
+      const mask = comfy("UploadMask", { image, filename: "mask.png", originalRef: input("", "nope.png") })
+      assert.strictEqual((yield* Effect.flip(mask)).status, 404)
+      assert.deepStrictEqual(yield* (yield* FakeComfy.Fake).posted("/upload/mask"), [])
     })
   )
 })

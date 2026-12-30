@@ -11,6 +11,7 @@ summary: What happens then.
 section: Runs you can rely on
 next: ""
 search: resume, api key
+messages: fetch failed
 ---
 
 Nobody waits here.
@@ -34,7 +35,8 @@ Nobody waits here.
 describe("what the search finds of a guide", () => {
   it.effect("is the guide, its steps by what they say, and each trouble as a result of its own", () =>
     Effect.gen(function* () {
-      const { intro, parts, search, section, summary, title } = yield* readGuide("again", source)
+      const text = yield* readGuide("again", source)
+      const { intro, parts, section, summary, title } = text
       const guide: Guide = {
         id: "again",
         title,
@@ -48,12 +50,13 @@ describe("what the search finds of a guide", () => {
         code: {},
         next: []
       }
-      assert.deepStrictEqual(entriesOf(guide, search), [
+      assert.deepStrictEqual(entriesOf(guide, text), [
         {
           title: "Stop and retry",
           section: "",
           href: "/guides/again",
           about: "resume, api key",
+          words: "fetch failed",
           says: "What happens then.",
           isWhole: true,
           text: "nobody waits here"

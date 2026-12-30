@@ -9,9 +9,12 @@
  *
  *   "comfyui": {
  *     "command": "bun",
- *     "args": ["/path/to/08-mcp-server.ts", "portrait.json"],
+ *     "args": ["--conditions=@effect-comfy/source", "/path/to/08-mcp-server.ts", "portrait.json"],
  *     "env": { "COMFYUI_URL": "http://127.0.0.1:8188" }
  *   }
+ *
+ * The condition makes Bun read effect-comfy from this repository's source. Leave
+ * it out in a project of your own that has effect-comfy installed.
  *
  * The agent then sees `GetSystemStats`, `ListModels`, `GetQueue` and
  * `Interrupt`, plus `portrait` and `upscale`, each taking that workflow's
@@ -23,7 +26,7 @@ import { McpProtocol, McpServer } from "effect/ai"
 import { FetchHttpClient } from "effect/http"
 import { ComfyClient, ComfyRpcs, ComfySchema } from "effect-comfy"
 import { RpcMcp, TemplateTools } from "effect-comfy/mcp"
-import { Template } from "effect-comfy/workflow"
+import { WorkflowProblem } from "effect-comfy/workflow"
 
 /**
  * The procedures an agent may call. Nothing else becomes a tool, so adding a
@@ -107,7 +110,7 @@ export const program = Effect.gen(function* () {
     SchemaError: (error) => Console.error(`Not a saved workflow path: ${error.message}`),
     WorkflowNotFound: (error) => Console.error(error.message),
     TemplateInvalid: (error) =>
-      Effect.forEach(error.problems, (problem) => Console.error(`- ${Template.describeProblem(problem)}`), {
+      Effect.forEach(error.problems, (problem) => Console.error(`- ${WorkflowProblem.describe(problem)}`), {
         discard: true
       })
   })

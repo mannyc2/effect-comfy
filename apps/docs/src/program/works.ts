@@ -2,7 +2,7 @@
 import { Array, Option } from "effect"
 import { Output } from "./Output.ts"
 
-const { Ended, Worked } = Output.guards
+const { Cut, Ended, Worked } = Output.guards
 const isCut = Output.isAnyOf(["Cut", "Joined"])
 
 /** A node at work. */
@@ -19,6 +19,8 @@ export interface Block {
 export interface Outage {
   readonly from: number
   readonly to: number
+  /** It wasn't running. */
+  readonly restarts?: true
 }
 
 export interface Lane {
@@ -48,12 +50,19 @@ export const lanesOf = (outputs: ReadonlyArray<Output>, until: number): Readonly
         Array.map(changes, (each, index) =>
           Output.guards.Joined(each) || each.at >= last
             ? Option.none()
-            : Option.some({ from: each.at, to: Math.min(last, changes[index + 1]?.at ?? last) })
+            : Option.some({
+                from: each.at,
+                to: Math.min(last, changes[index + 1]?.at ?? last),
+                ...(each.restarts === true && { restarts: true as const })
+              })
         )
       ),
       blocks: Array.getSomes(
         Array.map(own, ({ at, node, prompt }, index) => {
-          const to = Math.min(last, own[index + 1]?.at ?? last)
+          // What it was at when it ended has no end of its own.
+          const crash = Array.findFirst(changes, (each) => each.at > at && Cut(each) && each.restarts === true)
+          const stopped = Option.match(crash, { onNone: () => last, onSome: (each) => each.at })
+          const to = Math.min(last, stopped, own[index + 1]?.at ?? last)
           return node === undefined || at >= last ? Option.none() : Option.some({ from: at, to, prompt, ...node })
         })
       )

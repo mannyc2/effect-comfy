@@ -2,7 +2,7 @@
  * Pure merging, ordering, deduplication, and routing-request helpers used by
  * `dispatch.ts` and `effect-comfy/host`'s `clusterHandlers.ts`.
  */
-import { Array, DateTime, HashMap, HashSet, Option, Order, Predicate, Record, String } from "effect"
+import { Array, DateTime, HashMap, HashSet, Option, Order, Record, String } from "effect"
 import {
   type Asset,
   type AssetSortBy,
@@ -30,18 +30,6 @@ import type { RoutingRequest } from "../ComfyRouter.ts"
 import type { RoutingMetadata } from "../PoolRouting.ts"
 import type { BackendId } from "../PoolSchema.ts"
 import { extractNodeClasses } from "./affinity.ts"
-import { isCircuitRejection } from "./circuit.ts"
-
-/** True when a write failed definitely before queueing on ComfyUI. */
-export const isPreQueueFailure = (error: unknown): boolean =>
-  isCircuitRejection(error) ||
-  Predicate.isTagged(error, "NoAvailableBackend") ||
-  Predicate.isTagged(error, "UnknownBackend") ||
-  Predicate.isTagged(error, "UploadNotCopied") ||
-  Predicate.isTagged(error, "PromptValidationError") ||
-  Predicate.isTagged(error, "TemplateInvalid") ||
-  Predicate.isTagged(error, "ConversionFailed") ||
-  Predicate.isTagged(error, "WorkflowNotFound")
 
 /** `items` without those that have the key of an earlier one. */
 export const dedupeByKey = <A>(items: ReadonlyArray<A>, keyOf: (item: A) => string): ReadonlyArray<A> => {
@@ -212,7 +200,14 @@ export const mergeRefinedAssetTags = (
   return Array.take(Array.sort(summedTags(all), byTagUse), asked.limit ?? 100)
 }
 
-const byBackendIdEntry: Order.Order<readonly [BackendId, Queue]> = Order.mapInput(String.Order, ([id]) => id)
+/** The queues of several backends, in the order of their ids. */
+export const queuesById = (
+  queues: HashMap.HashMap<BackendId, Queue>
+): ReadonlyArray<readonly [id: BackendId, queue: Queue]> =>
+  Array.sort(
+    HashMap.entries(queues),
+    Order.mapInput(String.Order, ([id]: readonly [BackendId, Queue]) => id)
+  )
 
 export const mergeQueues = (queues: ReadonlyArray<Queue>): Queue => ({
   running: Array.flatMap(queues, (queue) => queue.running),
@@ -220,7 +215,7 @@ export const mergeQueues = (queues: ReadonlyArray<Queue>): Queue => ({
 })
 
 export const mergeQueueMap = (map: HashMap.HashMap<BackendId, Queue>): Queue =>
-  mergeQueues(Array.map(Array.sort(Array.fromIterable(HashMap.entries(map)), byBackendIdEntry), ([, queue]) => queue))
+  mergeQueues(Array.map(queuesById(map), ([, queue]) => queue))
 
 /**
  * The histories of several backends, each oldest first, as one: each prompt

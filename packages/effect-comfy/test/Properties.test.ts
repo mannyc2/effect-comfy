@@ -94,15 +94,9 @@ const sorted = (entries: ReadonlyArray<ComfySchema.QueueEntry>) =>
 
 describe("wire", () => {
   // Planted bug: toQueue kept ComfyUI's order, which is not the queue order.
-  it.prop("orders the queue by number and finds every queued prompt", { queue: Wire.RawQueue }, ({ queue }) => {
+  it.prop("orders the queue by number", { queue: Wire.RawQueue }, ({ queue }) => {
     const ordered = Wire.toQueue(queue)
-    return (
-      sorted(ordered.pending) &&
-      sorted(ordered.running) &&
-      Array.every([...queue.queue_running, ...queue.queue_pending], (item) =>
-        Option.isSome(Wire.findItem(queue, item[1]))
-      )
-    )
+    return sorted(ordered.pending) && sorted(ordered.running)
   })
 })
 
@@ -297,7 +291,7 @@ const ValuedInput = Schema.Union([
   })
 ])
 
-type SpecAndValue = readonly [NodeSpec.InputSpec, string | number | boolean]
+type SpecAndValue = readonly [NodeSpec.InputSpec, NodeSpec.Choice]
 
 const specAndValue: (input: typeof ValuedInput.Type) => SpecAndValue = Match.type<typeof ValuedInput.Type>().pipe(
   Match.discriminatorsExhaustive("kind")({
@@ -315,8 +309,6 @@ const specAndValue: (input: typeof ValuedInput.Type) => SpecAndValue = Match.typ
   })
 )
 
-const Scalar = Schema.Union([Schema.String, Schema.Finite, Schema.Boolean])
-
 describe("NodeSpec.fromText", () => {
   // Planted bug: a Combo choice matched with ===, so the choice 7 typed as "7" was not found.
   it.prop(
@@ -326,7 +318,7 @@ describe("NodeSpec.fromText", () => {
       const [spec, value] = specAndValue(input)
       const text = `${value}`
       const read = NodeSpec.fromText(spec, text)
-      return accepts(spec, read) && Schema.is(Scalar)(read) && `${read}` === text
+      return accepts(spec, read) && Schema.is(NodeSpec.Choice)(read) && `${read}` === text
     }
   )
 })

@@ -102,8 +102,8 @@
  * - `COMFY_DRAW_BACKDROP`: what `comfy draw` puts behind the window, for `--backdrop`.
  * - `COMFY_DRAW_PADDING`: how much of the backdrop `comfy draw` leaves around the
  *   window, for `--padding`.
- * - `COMFY_DRAW_FONT`: the font file of `comfy draw` for Chinese, Japanese and
- *   Korean text, for `--font`.
+ * - `COMFY_DRAW_FONT`: the font file of `comfy draw` for text that is not in the
+ *   Latin, Greek or Cyrillic alphabet, for `--font`.
  * - `COMFY_PROMPT_MODEL`: the language model name for `comfy write-prompt`, for `--model`.
  * - `COMFY_PROMPT_API_URL`: the base URL for `comfy write-prompt`, for `--api-url`.
  * - `COMFY_PROMPT_API_KEY`: the API key for `comfy write-prompt` when calling an
@@ -135,7 +135,7 @@ import type { Socket } from "effect/socket"
 import { ComfyClient, type ComfyConnection, type ComfyError, ComfyRpcs } from "effect-comfy"
 import { RpcCli } from "effect-comfy/cli"
 import { PoolRouting, PoolSchema } from "effect-comfy/pool"
-import type { RunRecords } from "effect-comfy/records"
+import type { RunNotes, RunRecords } from "effect-comfy/records"
 import type { EditorWorkflow, Template } from "effect-comfy/workflow"
 import { addAssetTags, createAssetFromHash, getAssetContent, removeAssetTags, uploadAsset } from "./commands/assets.ts"
 import * as Backends from "./commands/backends.ts"
@@ -220,9 +220,9 @@ export const commands = [
  * The procedures an MCP client sees. `QueueStatus`, `Events` and
  * `SubscribeLogs` never end, so they are not tools. `GetImage` and
  * `GetAssetContent` return an MCP image content block, or the size of a file
- * that is not an image; `UploadImage`, `UploadMask` and `UploadAsset` take
- * base64-encoded bytes. `GetImageStream` and `GetAssetContentStream` are not
- * tools, since a tool's answer is read whole.
+ * that a model is not shown, and why; `UploadImage`, `UploadMask` and
+ * `UploadAsset` take base64-encoded bytes. `GetImageStream` and
+ * `GetAssetContentStream` are not tools, since a tool's answer is read whole.
  *
  * @since 0.0.0
  * @category constants
@@ -437,6 +437,11 @@ export interface Options<E, EC, RC, EN, RN> {
    * `trace`.
    */
   readonly records?: Layer.Layer<RunRecords.RunRecords, never, FileSystem.FileSystem | Path.Path> | undefined
+  /**
+   * Whom `run` asks what went on inside ComfyUI, for its record (`Client.layerNotes`).
+   * Left out, a record has nothing of that.
+   */
+  readonly notes?: Layer.Layer<RunNotes.RunNotes, EC, RC> | undefined
 }
 
 const isProcedureFailed = Schema.is(RpcCli.ProcedureFailed)
@@ -470,10 +475,17 @@ export const run = <E, EC, RC, EN, RN>(options: Options<E, EC, RC, EN, RN>) => {
     (sub) => Command.withGlobalFlags(sub, clientRoutingFlags)
   )
   const comfy = Command.make("comfy").pipe(
-    Command.withDescription("ComfyUI from the terminal, as MCP tools, or behind an RPC host"),
+    Command.withDescription(
+      "ComfyUI from the terminal, as MCP tools, or behind an RPC host. COMFYUI_URL says where ComfyUI is (default: http://127.0.0.1:8188). COMFY_HOST_URL names a `comfy serve` to ask instead, with its token in COMFY_HOST_TOKEN."
+    ),
     Command.withSubcommands([
       ...derived,
-      withRoutingFlags(Command.provide(runCommand, Layer.merge(options.client, options.records ?? Layer.empty))),
+      withRoutingFlags(
+        Command.provide(
+          runCommand,
+          Layer.mergeAll(options.client, options.records ?? Layer.empty, options.notes ?? Layer.empty)
+        )
+      ),
       withRoutingFlags(Command.provide(getImage, options.client)),
       withRoutingFlags(Command.provide(uploadImage, options.client)),
       withRoutingFlags(Command.provide(uploadMask, options.client)),
@@ -507,6 +519,6 @@ export const run = <E, EC, RC, EN, RN>(options: Options<E, EC, RC, EN, RN>) => {
     Command.Environment | HttpClient.HttpClient | Socket.WebSocketConstructor | RC | RN
   > =>
     Command.runWith(comfy, { version: options.version })(args).pipe(
-      Effect.tapError((error) => (isProcedureFailed(error) ? sayUnanswered(error.cause) : Effect.void))
+      Effect.tapError((error) => sayUnanswered(isProcedureFailed(error) ? error.cause : error))
     )
 }

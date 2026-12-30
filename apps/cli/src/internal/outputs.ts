@@ -6,6 +6,7 @@ import { CliError } from "effect/cli"
 import { ComfyClient, ComfySchema } from "effect-comfy"
 import type { RpcCli } from "effect-comfy/cli"
 import { printDeclared } from "./printError.ts"
+import { about, type Unusable } from "./unusable.ts"
 
 /**
  * ComfyUI reported a file whose subfolder or name would not keep it inside the
@@ -86,7 +87,7 @@ export const saveFiles = Effect.fnUntraced(function* (
   outputs: ComfySchema.Outputs
 ): Effect.fn.Return<
   void,
-  UnsafeOutputPath | RpcCli.ProcedureFailed | Schema.SchemaError | PlatformError.PlatformError,
+  UnsafeOutputPath | RpcCli.ProcedureFailed | Schema.SchemaError | Unusable,
   ComfyClient.ComfyClient | FileSystem.FileSystem | Path.Path
 > {
   const comfy = yield* ComfyClient.ComfyClient
@@ -115,8 +116,10 @@ export const saveFiles = Effect.fnUntraced(function* (
     ({ file, target }) =>
       Effect.gen(function* () {
         const bytes = yield* comfy("GetImage", file).pipe(Effect.catch((error) => printDeclared(error, "GetImage")))
-        yield* fs.makeDirectory(path.dirname(target), { recursive: true })
-        yield* Console.error(`saved ${yield* saveBeside(target, bytes)}`)
+        const saved = yield* about(target)(
+          Effect.andThen(fs.makeDirectory(path.dirname(target), { recursive: true }), saveBeside(target, bytes))
+        )
+        yield* Console.error(`saved ${saved}`)
       }),
     { discard: true }
   )

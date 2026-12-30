@@ -1,6 +1,6 @@
 /** Which backends a router lets take a call, in which order, and why none can. */
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Context, Effect, Equal, Formatter, HashMap, HashSet, Layer, Option, Record } from "effect"
+import { Array, Effect, Equal, Formatter, HashMap, HashSet, Layer, Option, Record } from "effect"
 import { Reactivity } from "effect/reactivity"
 import { ComfyConnection } from "../../src/index.ts"
 import { ComfyBackends, ComfyRouter, PoolError, PoolSchema } from "../../src/pool/index.ts"
@@ -32,12 +32,13 @@ const gpus = (...known: ReadonlyArray<Known>): Candidates =>
     ...each
   }))
 
-const routerOf = <R>(router: Layer.Layer<ComfyRouter.ComfyRouter, never, R>) =>
-  Effect.map(Layer.build(router), (context) => {
-    const { route } = Context.get(context, ComfyRouter.ComfyRouter)
-    return (candidates: Candidates, request: Request = {}) =>
-      route({ procedure: "Run", kind: "write", ...request }, candidates)
-  })
+const routerOf = <R>(router: Effect.Effect<ComfyRouter.ComfyRouter, never, R>) =>
+  Effect.map(
+    router,
+    ({ route }) =>
+      (candidates: Candidates, request: Request = {}) =>
+        route({ procedure: "Run", kind: "write", ...request }, candidates)
+  )
 
 const assertFailed = (error: PoolError.NoAvailableBackend, expected: PoolError.NoBackendReason, all: Candidates) => {
   const wanted = new PoolError.NoAvailableBackend({ reason: expected, backendIds: Array.map(all, ({ id }) => id) })
@@ -108,7 +109,7 @@ describe("ComfyRouter.filterEligible", () => {
   )
 })
 
-describe("ComfyRouter.layerLeastLoaded", () => {
+describe("ComfyRouter.leastLoaded", () => {
   it.effect.each<readonly [first: string, candidates: Candidates, order: ReadonlyArray<string>]>([
     [
       "a healthy one, then one not asked yet, then one that has trouble, however much each has to do",
@@ -138,14 +139,14 @@ describe("ComfyRouter.layerLeastLoaded", () => {
     ["of two with memory the one with more", gpus({ vramFree: 12_000 }, { vramFree: 48_000 }), [gpu1, gpu0]]
   ])("puts first %s", ([, candidates, order]) =>
     Effect.gen(function* () {
-      const route = yield* routerOf(ComfyRouter.layerLeastLoaded())
+      const route = yield* routerOf(ComfyRouter.leastLoaded())
       assert.deepStrictEqual<ReadonlyArray<string>>(yield* route(candidates), order)
     })
   )
 
   it.effect("gives each of those that are equal its turn at random", () =>
     Effect.gen(function* () {
-      const route = yield* routerOf(ComfyRouter.layerLeastLoaded())
+      const route = yield* routerOf(ComfyRouter.leastLoaded())
       const firsts = yield* turns(route(gpus({}, {}, {})), 60)
       assert.sameMembers(Array.dedupe(firsts), [gpu0, gpu1, gpu2])
     })
@@ -153,7 +154,7 @@ describe("ComfyRouter.layerLeastLoaded", () => {
 
   it.effect("puts first the better of two it draws, and after it the rest in order", () =>
     Effect.gen(function* () {
-      const route = yield* routerOf(ComfyRouter.layerLeastLoaded({ powerOfTwoChoices: true }))
+      const route = yield* routerOf(ComfyRouter.leastLoaded({ powerOfTwoChoices: true }))
       const orders = yield* Effect.replicateEffect(
         route(gpus({ queueRunning: 5 }, { queueRunning: 1 }, { queueRunning: 0 })),
         60
@@ -178,7 +179,7 @@ const weighing = (weights: Readonly<Record<string, number>>) =>
 const turns = <E>(route: Effect.Effect<Array.NonEmptyReadonlyArray<PoolSchema.BackendId>, E>, times: number) =>
   Effect.map(Effect.replicateEffect(route, times), (orders) => Array.map(orders, (order) => order[0]))
 
-describe("ComfyRouter.layerRoundRobin", () => {
+describe("ComfyRouter.roundRobin", () => {
   it.effect.each<readonly [weights: Readonly<Record<string, number>>, picks: ReadonlyArray<string>]>([
     [{ a: 1, b: 1, c: 1 }, [a, b, c, a, b, c]],
     // NGINX's smooth weighted order: the heaviest one is not picked five times in a row.
@@ -186,21 +187,21 @@ describe("ComfyRouter.layerRoundRobin", () => {
     [{ a: 1, b: 2 }, [b, a, b, b, a, b]]
   ])("gives backends of weights %o their turns", ([weights, picks]) =>
     Effect.gen(function* () {
-      const route = yield* routerOf(ComfyRouter.layerRoundRobin)
+      const route = yield* routerOf(ComfyRouter.roundRobin)
       assert.deepStrictEqual<ReadonlyArray<string>>(yield* turns(route(weighing(weights)), picks.length), picks)
     })
   )
 
   it.effect("gives the first turn to the healthier of equals", () =>
     Effect.gen(function* () {
-      const route = yield* routerOf(ComfyRouter.layerRoundRobin)
+      const route = yield* routerOf(ComfyRouter.roundRobin)
       assert.deepStrictEqual(yield* route(gpus({ health: degraded }, {})), [gpu1, gpu0])
     })
   )
 
   it.effect("keeps the turn of a backend that a call leaves out", () =>
     Effect.gen(function* () {
-      const route = yield* routerOf(ComfyRouter.layerRoundRobin)
+      const route = yield* routerOf(ComfyRouter.roundRobin)
       const all = route(weighing({ a: 1, b: 1, c: 1 }))
       assert.deepStrictEqual(yield* turns(all, 2), [a, b])
       // As the pool asks of the one that holds a run's files.
@@ -211,7 +212,7 @@ describe("ComfyRouter.layerRoundRobin", () => {
 
   it.effect("takes back the turn of a transaction that fails", () =>
     Effect.gen(function* () {
-      const route = yield* routerOf(ComfyRouter.layerRoundRobin)
+      const route = yield* routerOf(ComfyRouter.roundRobin)
       const all = route(weighing({ a: 1, b: 1 }))
       assert.strictEqual(yield* Effect.flip(Effect.tx(Effect.andThen(all, Effect.fail("given up")))), "given up")
       assert.deepStrictEqual(yield* turns(all, 2), [a, b])
@@ -219,10 +220,10 @@ describe("ComfyRouter.layerRoundRobin", () => {
   )
 })
 
-describe("ComfyRouter.layerPinned", () => {
+describe("ComfyRouter.pinned", () => {
   it.effect("gives the backend it was made for, and never another", () =>
     Effect.gen(function* () {
-      const route = yield* routerOf(ComfyRouter.layerPinned(gpu1))
+      const route = yield* routerOf(ComfyRouter.pinned(gpu1))
       assert.deepStrictEqual(yield* route(gpus({}, { queueRunning: 9 })), [gpu1])
       const draining = gpus({}, { health: health.Draining.make({}) })
       assertFailed(yield* Effect.flip(route(draining)), reason.AllDraining.make({}), Array.drop(draining, 1))
@@ -231,7 +232,7 @@ describe("ComfyRouter.layerPinned", () => {
   )
 })
 
-describe("ComfyRouter.layerConsistentHash", () => {
+describe("ComfyRouter.consistentHash", () => {
   const three = gpus({}, {}, {})
   const [fluxRun, sdxlRun] = [{ workflow: loading("flux-dev.safetensors") }, { workflow: loading("sdxl.safetensors") }]
 
@@ -258,7 +259,7 @@ describe("ComfyRouter.layerConsistentHash", () => {
     ]
   ])("sends to the same backends %s", ([, options, one, other]) =>
     Effect.gen(function* () {
-      const route = yield* routerOf(ComfyRouter.layerConsistentHash(options))
+      const route = yield* routerOf(ComfyRouter.consistentHash(options))
       const order = yield* route(three, one)
       assert.lengthOf(Array.dedupe(order), 3)
       assert.deepStrictEqual(yield* route(three, other), order)
@@ -267,7 +268,7 @@ describe("ComfyRouter.layerConsistentHash", () => {
 
   it.effect("spreads keys over the backends by their weights, and moves only those that one who joins takes", () =>
     Effect.gen(function* () {
-      const route = yield* routerOf(ComfyRouter.layerConsistentHash())
+      const route = yield* routerOf(ComfyRouter.consistentHash())
       const keys = Array.makeBy(400, (n) => `model-${n}`)
       const placed = (among: Candidates) =>
         Effect.forEach(keys, (affinityKey) => Effect.map(route(among, { affinityKey }), ([first]) => first))
@@ -297,7 +298,7 @@ describe("ComfyRouter.layerConsistentHash", () => {
     ["stays whatever its backend has, when no share was set", { maxLoadFactor: Infinity }, 9, 0, false]
   ])("%s", ([, options, load, ofOthers, isPassedOver]) =>
     Effect.gen(function* () {
-      const route = yield* routerOf(ComfyRouter.layerConsistentHash(options))
+      const route = yield* routerOf(ComfyRouter.consistentHash(options))
       const order = yield* route(three, fluxRun)
       const [first, ...rest] = order
       const loaded = Array.map(three, (each) => ({ ...each, queueRunning: each.id === first ? load : ofOthers }))
@@ -310,7 +311,7 @@ describe("ComfyRouter.layerConsistentHash", () => {
 
   it.effect("counts a backend's share by its part of all the weights, not by its own", () =>
     Effect.gen(function* () {
-      const route = yield* routerOf(ComfyRouter.layerConsistentHash())
+      const route = yield* routerOf(ComfyRouter.consistentHash())
       const two = gpus({ weight: 4 }, { weight: 4 })
       const [first, second] = yield* route(two, fluxRun)
       assert.isDefined(second)
@@ -326,7 +327,7 @@ describe("ComfyRouter.layerConsistentHash", () => {
 
   it.effect("gives a call without a key to the one with the least to do", () =>
     Effect.gen(function* () {
-      const route = yield* routerOf(ComfyRouter.layerConsistentHash({ extractKey: () => Option.none() }))
+      const route = yield* routerOf(ComfyRouter.consistentHash({ extractKey: () => Option.none() }))
       assert.deepStrictEqual(yield* route(gpus({ queueRunning: 3 }, {})), [gpu1, gpu0])
     })
   )
@@ -338,7 +339,7 @@ describe("ComfyRouter.layerConsistentHash", () => {
     ["maxLoadFactor", { maxLoadFactor: Number.NaN }]
   ])("doesn't start with a wrong %s: %o", ([option, options]) =>
     Effect.gen(function* () {
-      const defect = yield* defectOf(Layer.build(ComfyRouter.layerConsistentHash(options)))
+      const defect = yield* defectOf(ComfyRouter.consistentHash(options))
       assert.instanceOf(defect, ComfyConnection.InvalidOption)
       assert.strictEqual(defect.option, option)
     })
@@ -363,11 +364,15 @@ const backendsWith = (classes: Readonly<Record<string, ReadonlyArray<string>>>) 
     )
   )
 
-describe("ComfyRouter.layerCapabilityFilter", () => {
+describe("ComfyRouter.capabilityFilter", () => {
   // What `gpu-2` has isn't known.
   const known = { "gpu-0": ["KSampler", "OnlyOn0"], "gpu-1": ["KSampler", "OnlyOn1"] }
   const filterOf = (options?: ComfyRouter.CapabilityFilterOptions) =>
-    routerOf(ComfyRouter.layerCapabilityFilter(options).pipe(Layer.provide(backendsWith(known))))
+    routerOf(
+      Effect.flatMap(Layer.build(backendsWith(known)), (backends) =>
+        Effect.provide(ComfyRouter.capabilityFilter(options), backends)
+      )
+    )
 
   it.effect.each<
     readonly [
@@ -407,7 +412,7 @@ describe("ComfyRouter.layerCapabilityFilter", () => {
 
   it.effect("ranks those with the router it is given", () =>
     Effect.gen(function* () {
-      const route = yield* filterOf({ base: ComfyRouter.layerRoundRobin })
+      const route = yield* filterOf({ base: ComfyRouter.roundRobin })
       const all = route(gpus({}, {}), { requiredNodeClasses: ["KSampler"] })
       assert.deepStrictEqual(yield* turns(all, 3), [gpu0, gpu1, gpu0])
     })

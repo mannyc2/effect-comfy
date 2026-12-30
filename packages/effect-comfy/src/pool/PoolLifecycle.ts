@@ -8,7 +8,7 @@
  * - `waitUntilReady` asks for the backend's node classes as the pool's
  *   capability discovery does (`ComfyBackends.refreshCapabilities`, outside
  *   the circuit breaker), until it answers with those a caller names, which
- *   also fills the cache `ComfyRouter.layerCapabilityFilter` reads, and
+ *   also fills the cache `ComfyRouter.capabilityFilter` reads, and
  *   answers what a health probe reads (its queue and its stats). Then it
  *   forgets the health probes that failed while the backend started
  *   (`resetCircuit`) and probes it once (`probe`), so its snapshot is
@@ -279,6 +279,10 @@ export interface JoinOptions {
  * new one is ready. A join whose backend is registered anew before it ends
  * leaves the newer one as it is, and fails: with `UnknownBackend`, or as its
  * own wait or warm-up did.
+ *
+ * Give a machine without the disk of the one before it a new `id`. A file's ref
+ * names its backend by the `id` alone (`ImageRef.backend`), so an old picture's
+ * would give the new machine's file of that name.
  *
  * **Example** (A GPU worker that joins once warm, and leaves once idle)
  *

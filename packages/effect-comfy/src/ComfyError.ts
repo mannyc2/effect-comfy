@@ -50,8 +50,9 @@ export class ComfyUnreachable extends Schema.TaggedError<ComfyUnreachable, { rea
  * ComfyUI's API documents few of its error answers, so the body is kept as
  * sent rather than read into a shape, up to its first 4096 characters.
  * Through a `ComfyHost` there is no body: it could name ComfyUI's address.
- * `retryAfterMs` is how long a host's rate limit asks a caller to wait, on a
- * 429 that says so (since 0.0.12).
+ * `retryAfterMs` is how long to wait before calling again, when a host says so:
+ * on a rate limit's 429, and on the 503 of a pool none of whose servers can take
+ * the call yet (since 0.0.13).
  *
  * @since 0.0.0
  * @category errors
@@ -171,8 +172,9 @@ export const isTransient = (error: ComfyRequestError): boolean =>
  * missing, the problems of the output nodes themselves), `extraInfo` what it
  * adds about the rejection when it adds anything (the node and class of a
  * `missing_node_type`), and `nodeErrors` its report on each node that failed.
- * One code is this library's own: `editor_format`, for a workflow as ComfyUI's
- * editor saves it, which is not sent, as ComfyUI answers it with a bare 500.
+ * One code is this library's own: `invalid_workflow`, for what is no workflow or
+ * is one in the other format, of which `message` says what to do. Nothing is sent
+ * for it, as ComfyUI answers some of these with a bare 500.
  *
  * `formatValidationError` writes the error out to read; `missingInputFiles`,
  * `missingNodeClasses` and `invalidChoices` pick out the problems a caller

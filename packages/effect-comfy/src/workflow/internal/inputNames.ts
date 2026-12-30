@@ -11,6 +11,7 @@ import type { ApiNode } from "../ApiWorkflow.ts"
 export interface Input {
   readonly address: string
   readonly nodeId: string
+  readonly classType: string
   readonly input: string
   readonly title?: string | undefined
 }
@@ -22,7 +23,7 @@ export type Names = Readonly<Record<string, Array.NonEmptyReadonlyArray<Input>>>
 export const addressOf = (nodeId: string, input: string): string => `${nodeId}.${input}`
 
 // `_meta` is ComfyUI's key, read in this one place.
-export const titleOf = ({ _meta: meta }: ApiNode): string | undefined => meta?.title
+export const titleOf = ({ _meta: meta }: ApiNode): string | undefined => meta?.title ?? undefined
 
 // `title.input`, which several nodes can share.
 const titledName = ({ input, title }: Input): Option.Option<string> =>
@@ -42,6 +43,7 @@ export const make = (
     Array.map(Record.keys(node.inputs), (input): Input => ({
       address: addressOf(nodeId, input),
       nodeId,
+      classType: node.class_type,
       input,
       title: titleOf(node)
     }))

@@ -20,6 +20,7 @@
  */
 import {
   Cause,
+  Context,
   Duration,
   Effect,
   Exit,
@@ -57,7 +58,7 @@ const defaultOpenDuration: Schedule.Schedule<Duration.Duration> = Schedule.min([
 ]).pipe(Schedule.jittered)
 
 /**
- * Options for `ComfyBackends.layerCircuitBreaker`.
+ * How a pool's circuit breaker opens a backend's circuit, and for how long.
  */
 export interface CircuitBreakerOptions {
   /** Policy deciding when a closed circuit opens. Default: `CircuitBreaker.consecutive(3)`. */
@@ -67,11 +68,22 @@ export interface CircuitBreakerOptions {
    * Default: capped jittered exponential backoff (`5s` up to `60s`).
    */
   readonly openDuration?: Duration.Input | Schedule.Schedule<unknown, number> | undefined
+  /**
+   * What a call does while the `CircuitBreakerStore` fails: runs without being
+   * counted (`"allow"`, default), or fails with `NoAvailableBackend` (`"fail"`).
+   *
+   * @since 0.0.13
+   */
+  readonly onStoreError?: "allow" | "fail" | undefined
   /** Idle TTL for entries in the default in-memory `CircuitBreakerStore`. */
   readonly idleTimeToLive?: Duration.Input | undefined
 }
 
-/** Stable `CircuitBreaker` key for a backend at reset `epoch` (default `0`). */
+/**
+ * Stable `CircuitBreaker` key for a backend at reset `epoch` (default `0`). A
+ * breaker of your own, over the `CircuitBreakerStore` that is around the pool
+ * too, runs a call through the backend's circuit with it.
+ */
 export const circuitKey = (id: BackendId, epoch = 0): string =>
   epoch === 0 ? `${CIRCUIT_PREFIX}${id}` : `${CIRCUIT_PREFIX}${id}@${epoch}`
 
@@ -113,7 +125,7 @@ const classifyBackendError = (error: unknown): CircuitBreaker.Outcome => {
 // Domain-aware exit classifier for ComfyUI backend calls: transient
 // infrastructure failures trip the circuit; caller / workflow errors and
 // interruptions are ignored so user mistakes never trip a healthy GPU.
-const classifyExit = <A, E>(exit: Exit.Exit<A, E>, extractError: (error: E) => unknown): CircuitBreaker.Outcome => {
+const classifyExit = <A, E>(exit: Exit.Exit<A, E>): CircuitBreaker.Outcome => {
   if (Exit.isSuccess(exit)) {
     return CircuitBreaker.success
   }
@@ -124,7 +136,7 @@ const classifyExit = <A, E>(exit: Exit.Exit<A, E>, extractError: (error: E) => u
     return CircuitBreaker.failure()
   }
   const failure = Cause.findErrorOption(exit.cause)
-  return Option.isNone(failure) ? CircuitBreaker.ignored : classifyBackendError(extractError(failure.value))
+  return Option.isNone(failure) ? CircuitBreaker.ignored : classifyBackendError(failure.value)
 }
 
 /** True when `error` is a `CircuitOpen` or `CircuitHalfOpen` rejection. */
@@ -132,7 +144,7 @@ export const isCircuitRejection = (error: unknown): error is CircuitBreaker.Circ
   isCircuitBreakerError(error) && !Predicate.isTagged(error.reason, "CircuitBreakerStoreError")
 
 /** Translates a `CircuitBreakerError` into a wire-safe `NoAvailableBackend` that names the backend. */
-export const circuitErrorToNoAvailableBackend = ({ reason }: CircuitBreaker.CircuitBreakerError): NoAvailableBackend =>
+const circuitErrorToNoAvailableBackend = ({ reason }: CircuitBreaker.CircuitBreakerError): NoAvailableBackend =>
   new NoAvailableBackend({
     reason: NoBackendReason.cases.AllUnhealthy.make({}),
     ...(Predicate.isTagged(reason, "CircuitOpen")
@@ -146,24 +158,34 @@ export const circuitErrorToNoAvailableBackend = ({ reason }: CircuitBreaker.Circ
         }))
   })
 
+/** An error of a guarded call as its caller gets it: a circuit that refuses the call is a `NoAvailableBackend`. */
+export const withoutCircuitError = <E>(error: E | CircuitBreaker.CircuitBreakerError): E | NoAvailableBackend =>
+  isCircuitBreakerError(error) ? circuitErrorToNoAvailableBackend(error) : error
+
 /**
- * Provides a `CircuitBreaker` configured with ComfyUI-friendly defaults
+ * A `CircuitBreaker` configured with ComfyUI-friendly defaults
  * (`consecutive(3)` + capped jittered exponential backoff). Uses an outer
  * `CircuitBreakerStore` from context if provided (e.g. Redis), or an in-memory
  * store otherwise.
  */
-export const layerCircuitBreaker = (options?: CircuitBreakerOptions): Layer.Layer<CircuitBreaker.CircuitBreaker> =>
-  Layer.unwrap(
-    Effect.map(Effect.serviceOption(CircuitBreaker.CircuitBreakerStore), (existingStore) => {
-      const base = CircuitBreaker.layer({
-        tripPolicy: options?.tripPolicy ?? CircuitBreaker.consecutive(3),
-        openDuration: options?.openDuration ?? defaultOpenDuration
-      })
-      return Option.isSome(existingStore)
-        ? base.pipe(Layer.provide(Layer.succeed(CircuitBreaker.CircuitBreakerStore, existingStore.value)))
-        : base.pipe(Layer.provide(CircuitBreaker.layerStoreMemory({ idleTimeToLive: options?.idleTimeToLive })))
-    })
+export const makeCircuitBreaker = Effect.fnUntraced(function* (options: CircuitBreakerOptions) {
+  const around = yield* Effect.serviceOption(CircuitBreaker.CircuitBreakerStore)
+  const store = Option.isSome(around)
+    ? around.value
+    : Context.get(
+        yield* Layer.build(CircuitBreaker.layerStoreMemory({ idleTimeToLive: options.idleTimeToLive })),
+        CircuitBreaker.CircuitBreakerStore
+      )
+  return yield* Effect.provideService(
+    CircuitBreaker.make({
+      tripPolicy: options.tripPolicy ?? CircuitBreaker.consecutive(3),
+      openDuration: options.openDuration ?? defaultOpenDuration,
+      onStoreError: options.onStoreError
+    }),
+    CircuitBreaker.CircuitBreakerStore,
+    store
   )
+})
 
 /** Runs an `Effect` through `breaker` (when present) using the backend exit classifier. */
 export const executeWithCircuit = <A, E, R>(
@@ -176,50 +198,9 @@ export const executeWithCircuit = <A, E, R>(
     onSome: (service) =>
       service.execute(effect, {
         key,
-        classify: (exit) => classifyExit(exit, (error) => error)
+        classify: (exit) => classifyExit(exit)
       })
   })
-
-/**
- * Tagged failure envelope keeping domain errors `E` disjoint from
- * `CircuitBreakerError` inside `ExecutionPlan`.
- */
-export type CircuitStepFailure<E> =
-  | { readonly kind: "Domain"; readonly error: E }
-  | { readonly kind: "Circuit"; readonly error: CircuitBreaker.CircuitBreakerError }
-
-const domainStepFailure = <E>(error: E): CircuitStepFailure<E> => ({ kind: "Domain", error })
-const circuitStepFailure = <E>(error: CircuitBreaker.CircuitBreakerError): CircuitStepFailure<E> => ({
-  kind: "Circuit",
-  error
-})
-
-/** Maps a `CircuitStepFailure<E>` back to `E | NoAvailableBackend`. */
-export const unwrapCircuitFailure = <E>(failure: CircuitStepFailure<E>): E | NoAvailableBackend =>
-  failure.kind === "Circuit" ? circuitErrorToNoAvailableBackend(failure.error) : failure.error
-
-/**
- * Runs an `Effect` through `breaker` (when present), classifying the real
- * domain error `E` while returning a disjoint `CircuitStepFailure<E>` envelope
- * for `ExecutionPlan` failover.
- */
-export const executeWithCircuitStep = <A, E, R>(
-  breaker: Option.Option<CircuitBreaker.CircuitBreaker>,
-  key: string,
-  effect: Effect.Effect<A, E, R>
-): Effect.Effect<A, CircuitStepFailure<E>, R> => {
-  const wrapped = Effect.mapError(effect, (error) => domainStepFailure(error))
-  return Option.match(breaker, {
-    onNone: () => wrapped,
-    onSome: (service) =>
-      service
-        .execute(wrapped, {
-          key,
-          classify: (exit) => classifyExit(exit, (failure) => failure.error)
-        })
-        .pipe(Effect.catchTag("CircuitBreakerError", (error) => Effect.fail(circuitStepFailure<E>(error))))
-  })
-}
 
 /** A stream pulled up to its first chunk, and how to let it go unread. */
 export interface OpenedStream<A, E> {
@@ -259,59 +240,3 @@ export const openStream = <A, E, R>(
       Effect.onError((cause) => Scope.close(innerScope, Exit.failCause(cause)))
     )
   })
-
-/**
- * Guards a streaming backend call with `breaker` (when present) using the real
- * domain error `E` for classification, returning a disjoint
- * `CircuitStepFailure<E>` envelope for `Stream.withExecutionPlan` failover.
- *
- * Opens the stream in a child scope (`openStream`), so failed/empty attempts
- * close immediately without leaking onto the caller's outer scope.
- */
-export const guardStreamOpenStep = <A, E, R>(
-  breaker: Option.Option<CircuitBreaker.CircuitBreaker>,
-  key: string,
-  stream: Stream.Stream<A, E, R>
-): Stream.Stream<A, CircuitStepFailure<E>, R> =>
-  Option.match(breaker, {
-    onNone: () => Stream.mapError(stream, (error) => domainStepFailure(error)),
-    onSome: (service) =>
-      Stream.unwrap(
-        Effect.gen(function* () {
-          const scope = yield* Effect.scope
-          const opened = yield* service
-            .execute(
-              Effect.mapError(openStream(scope, stream), (error) => domainStepFailure(error)),
-              {
-                key,
-                classify: (exit) => classifyExit(exit, (failure) => failure.error)
-              }
-            )
-            .pipe(Effect.catchTag("CircuitBreakerError", (error) => Effect.fail(circuitStepFailure<E>(error))))
-          return Stream.mapError(opened.stream, (error) => domainStepFailure(error))
-        })
-      )
-  })
-
-/**
- * Runs an `Effect` through `breaker` (when present) while keeping `E` disjoint
- * from `CircuitBreakerError`, mapping any circuit rejection cleanly into
- * `NoAvailableBackend`.
- */
-export const executeWithCircuitMapped = <A, E, R>(
-  breaker: Option.Option<CircuitBreaker.CircuitBreaker>,
-  key: string,
-  effect: Effect.Effect<A, E, R>
-): Effect.Effect<A, E | NoAvailableBackend, R> =>
-  executeWithCircuitStep(breaker, key, effect).pipe(Effect.mapError((failure) => unwrapCircuitFailure(failure)))
-
-/**
- * Same as `guardStreamOpenStep`, mapping circuit rejections cleanly into
- * `NoAvailableBackend` while preserving `E`.
- */
-export const guardStreamOpenMapped = <A, E, R>(
-  breaker: Option.Option<CircuitBreaker.CircuitBreaker>,
-  key: string,
-  stream: Stream.Stream<A, E, R>
-): Stream.Stream<A, E | NoAvailableBackend, R> =>
-  guardStreamOpenStep(breaker, key, stream).pipe(Stream.mapError((failure) => unwrapCircuitFailure(failure)))

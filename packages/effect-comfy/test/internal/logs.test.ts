@@ -19,17 +19,9 @@ import { ComfyClient, ComfyConnection, ComfyEvents, type ComfySchema } from "../
 import { ComfyHttp, layer as layerHttp } from "../../src/internal/http.ts"
 import { afterBacklog, layer as layerLogs, Logs } from "../../src/internal/logs.ts"
 import { FakeComfy, Samples } from "../../src/testing/index.ts"
-
-// Runs a stream in the background: its elements, then how it ended, come through the queue.
-const inBackground = <A, E>(stream: Stream.Stream<A, E>) => Stream.toQueue(stream, { capacity: "unbounded" })
+import { inBackground, subscribed } from "../runs.ts"
 
 const texts = (entries: ReadonlyArray<ComfySchema.LogEntry>) => Array.map(entries, (entry) => entry.text)
-
-// Waits until the client ids subscribed to the fake's log are `ids`.
-const subscribed = (ids: ReadonlyArray<string>) =>
-  Effect.flatMap(FakeComfy.Fake, (fake) =>
-    Stream.runHead(Stream.filter(fake.logSubscribers, (now) => Array.join(now, " ") === Array.join(ids, " ")))
-  )
 
 const entry = (time: string, text: string): ComfySchema.LogEntry => ({ time, text })
 
