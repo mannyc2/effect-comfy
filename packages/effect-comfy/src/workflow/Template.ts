@@ -26,6 +26,7 @@ import * as ApiGraph from "../internal/apiGraph.ts"
 import * as Closest from "../internal/closest.ts"
 import * as JsonValue from "../internal/jsonValue.ts"
 import * as EditorInputs from "../internal/editorInputs.ts"
+import * as FileList from "../internal/fileList.ts"
 import * as InputNames from "./internal/inputNames.ts"
 import * as InputSlots from "./internal/inputSlots.ts"
 import * as NodeSpec from "./NodeSpec.ts"
@@ -269,23 +270,34 @@ const at = ({ address, classType, input, nodeId }: InputNames.Input, name = addr
 
 // Reads a value that a parameter is given, called `name`. The preflight's check decides, but for lists: only the
 // schema knows those that some links take, and the ones that ComfyUI reads as a link. They are read as JSON has
-// them, so that one a host takes is taken here too.
-const decodeValue = (parameter: Parameter, name: string, value: unknown): Result.Result<unknown, WorkflowProblem> => {
+// them, so that one a host takes is taken here too. `isTaken` says which values are taken though they are not listed.
+const decodeValue = (
+  parameter: Parameter,
+  name: string,
+  value: unknown,
+  isTaken: Predicate.Predicate<Validation.Miss> = () => false
+): Result.Result<unknown, WorkflowProblem> => {
+  const { spec } = parameter
   const isList = Array.isArray(Validation.unwrapped(value))
   const given = isList ? JsonValue.asJson(value) : value
   const where = at(parameter, name)
-  return Option.match(NodeSpec.valueSchema(parameter.spec), {
+  // The check reads the choices themselves, which leaves the form of a list of them to the schema.
+  const form = NodeSpec.InputSpec.guards.Combo(spec) ? { ...spec, unlisted: "any" as const } : spec
+  return Option.match(NodeSpec.valueSchema(form), {
     onNone: () => Result.fail(cases.NotSettable.make({ ...where, reason: "it takes no value" })),
     onSome: (schema) =>
-      Option.match(Validation.valueProblem(where, parameter.spec, given), {
-        onNone: () =>
-          Result.orElse(Schema.decodeUnknownResult(schema)(given), (error) =>
-            isList || NodeSpec.InputSpec.guards.Link(parameter.spec)
-              ? Result.fail(cases.BadValue.make({ ...where, message: error.message }))
-              : Result.succeed(given)
-          ),
-        onSome: (problem) => Result.fail(problem)
-      })
+      Option.match(
+        Validation.valueProblem(where, spec, given, (miss) => (isTaken(miss) ? [] : [Validation.notInList(miss)])),
+        {
+          onNone: () =>
+            Result.orElse(Schema.decodeUnknownResult(schema)(given), (error) =>
+              isList || NodeSpec.InputSpec.guards.Link(spec)
+                ? Result.fail(cases.BadValue.make({ ...where, message: error.message }))
+                : Result.succeed(given)
+            ),
+          onSome: (problem) => Result.fail(problem)
+        }
+      )
   })
 }
 
@@ -943,7 +955,8 @@ export const make: (
  * - `uploaded`: file names the server gave uploaded files, by the name of
  *   the input each one is for. Only inputs that take uploads (such as
  *   LoadImage's `image`) accept them, and their choice list is not checked,
- *   since it was read before the upload.
+ *   since it was read before the upload. Since 0.0.16 `values` can give such
+ *   an input a new file's name too.
  * - `outputs`: names of the output nodes the run will ask for, as
  *   `MakeOptions.outputs` has them. A required value is missed only on the
  *   nodes that those read from; without it, on those any output node reads
@@ -960,6 +973,12 @@ export interface ApplyOptions {
   readonly randomizeSeeds?: boolean | undefined
   readonly uploaded?: Readonly<Record<string, string>> | undefined
   readonly outputs?: ReadonlyArray<string> | undefined
+  /**
+   * Refuses a file that is not listed, for `RunTemplate`, which then asks the server for its list again.
+   *
+   * @internal
+   */
+  readonly onlyListed?: boolean | undefined
 }
 
 // A seed is an integer input whose "control after generate" widget starts at
@@ -992,6 +1011,11 @@ const randomSeed = (spec: { readonly min?: number | undefined; readonly max?: nu
  * finds: names that match no input or several, connected inputs, values that
  * fail their checks, two names for one input, and required inputs left
  * without a value.
+ *
+ * An input that takes uploads, such as LoadImage's `image`, takes the name of
+ * a file that its list lacks (since 0.0.16): it may have been uploaded after
+ * the list was read. When it was not, ComfyUI refuses the workflow and names it
+ * (`ComfyError.missingInputFiles`).
  *
  * **Example** (Setting values by address, title and declared name)
  *
@@ -1033,9 +1057,19 @@ export const apply: (
 ) => Effect.Effect<Record<string, ApiNode>, TemplateInvalid> = Effect.fnUntraced(function* (template, values, options) {
   const { missing, outputs, parameters, workflow } = template
   const meant = resolver(workflow, InputNames.make(workflow, parameters), parameters)
+  // The list is as old as the template. ComfyUI looks for the file itself when the workflow is queued.
+  const isTaken = ({ files, value }: Validation.Miss) =>
+    options?.onlyListed !== true && files === "upload" && FileList.mayBeNew(value)
   const given = Array.map(Record.toEntries(present(values)), ([name, value]) =>
     Result.flatMap(meant(name), (parameter) =>
-      Result.map(decodeValue(parameter, name, value), (decoded): Given => ({ name, parameter, value: decoded }))
+      Result.map(
+        decodeValue(parameter, name, value, (miss) => isTaken(miss)),
+        (decoded): Given => ({
+          name,
+          parameter,
+          value: decoded
+        })
+      )
     )
   )
   const files = Array.map(Record.toEntries(options?.uploaded ?? {}), ([name, file]) =>

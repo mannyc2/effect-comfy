@@ -359,15 +359,19 @@ const checkValue = (
     Match.exhaustive
   )
 
-/** The first thing that this check finds wrong with a value for an input of `spec`, if any. */
+/**
+ * The first thing that this check finds wrong with a value for an input of `spec`, if any. `missed` says what is
+ * wrong with a value that is not among the choices.
+ */
 export const valueProblem = (
   { input, ...at }: At & ApiGraph.Input,
   spec: NodeSpec.InputSpec,
-  value: unknown
+  value: unknown,
+  missed: Context["missed"] = (miss) => [notInList(miss)]
 ): Option.Option<WorkflowProblem> =>
   Array.head(
     checkValue(
-      { missed: (miss) => [notInList(miss)] },
+      { missed },
       at,
       input,
       // ComfyUI compares the key of a DynamicCombo as it is sent.

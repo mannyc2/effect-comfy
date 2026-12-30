@@ -61,6 +61,14 @@ export const mayExist = (value: unknown, options: ReadonlyArray<Choice>): boolea
       : Array.some(annotations, (annotation) => String.endsWith(value, annotation))))
 
 /**
+ * Whether an `isInputFile` input's value may be a file uploaded after its list was read: it is a file's name at the
+ * top of the input folder, since `mayExist` takes any other. An extension may begin with a digit here, as a phone's
+ * `.3gp` does: no version is among the files of that folder, which `looksLikeFile` has to tell from one.
+ */
+export const mayBeNew = (value: Choice): boolean =>
+  Predicate.isString(value) && /\.[A-Za-z0-9]{2,12}( \[input\])?$/.test(value)
+
+/**
  * What a choice input lists. It is files when it is of the input folder, when
  * `NodeSpec` knows its class to list them (`files`), when it is empty, or when a
  * choice looks like a file's name. A list of folders cannot be told from a
