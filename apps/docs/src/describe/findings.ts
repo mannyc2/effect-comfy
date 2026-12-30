@@ -115,7 +115,7 @@ export const unread = ({ workflow }: Pick<Examined, "workflow">): ReadonlyArray<
             id: `unread ${node}`,
             weight: "known",
             title: "Nothing reads the negative prompt",
-            text: "With cfg at 1, ComfyUI leaves it out, and each step takes half the time.",
+            text: "With cfg at 1, ComfyUI leaves it out, and each step takes about half the time.",
             at: { node, input: key }
           }
         ]

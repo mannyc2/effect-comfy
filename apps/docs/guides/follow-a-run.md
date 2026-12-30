@@ -54,6 +54,8 @@ They cost bandwidth, so ask for them only where someone looks.
 
 `nodeMs` of a run that `Succeeded` has how long each node took. The nodes that aren't in it had nothing to do, since ComfyUI had their results from before.
 
+The times printed here are made up: a fake ComfyUI answers on this page.
+
 For a service there is `ComfyTrace.run`: it makes a trace of each run, with the wait in the queue and every node in it.
 
 ## Look at the whole queue
@@ -69,5 +71,5 @@ You can follow a prompt that is already there too: `WatchPrompt` takes its id, a
 - **RunFailed.** A node threw an error. `nodeId`, `classType` and `message` say which one and why.
 - **RunInterrupted.** Someone stopped the prompt while it ran, in the editor or with `Interrupt`.
 - **PromptNotFound.** Someone took it out of the queue before it ran, or ComfyUI started again and forgot it.
-- **Nothing happens for a while.** A large model takes a minute to load, and its node says nothing meanwhile. The run hasn't stopped. If the connection drops, the library opens it again, and looks in ComfyUI's history how the prompt went.
+- **Nothing happens for a while.** The model may still be loading, and its node says nothing meanwhile. On a rented RTX 4090 that took from 7 seconds to a minute, depending on the model. The run hasn't stopped. If the connection drops, the library opens it again, and looks in ComfyUI's history how the prompt went.
 - **There are no previews.** ComfyUI makes none unless it is told how: start it with `--preview-method auto`. A newer one also takes it from a single run, as `extraData: { preview_method: "auto" }`.

@@ -1,6 +1,6 @@
 /**
  * The ComfyUI that a program in the page calls: the library's own fake one,
- * at the pace of a small model on a good card. It refuses what ComfyUI
+ * with made-up times, short enough to wait for. It refuses what ComfyUI
  * refuses, and skips the nodes that it has already run. It has no model: it
  * answers with the picture whose prompt is most like yours.
  */

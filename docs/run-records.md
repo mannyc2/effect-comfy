@@ -86,7 +86,7 @@ timeline, and `RunHistory` compares one run with all the others.
 ComfyUI tells which node is at work, and no more. With the [add-on](../comfyui/effect-comfy-bridge/README.md)
 (0.3.1 or later) in its `custom_nodes` folder, the record also has `inside`: what the add-on noted of the run.
 0.3.0 notes the same, but can crash a ComfyUI that computes on a GPU, so update it.
-`comfy trace show` then begins with where the time went:
+`comfy trace show` then begins with where the time went. The run in this example is made up, and so are its numbers:
 
 ```
 Where the time went, inside ComfyUI
@@ -112,13 +112,13 @@ Timeline
 - Of a node with steps, `outside its steps` is what came before the first step and after the last, when that is much.
 - When the computer had less than a tenth of its memory free, a line says so, and during which node. Of the GPU it says so
   only when the run failed for want of memory, as ComfyUI fills a GPU on purpose.
-- `comfy trace diff` holds the parts of two runs next to each other and begins with what made the difference: "The later
-  run took 39 seconds longer, nearly all of it for loading ink, which ComfyUI had just dropped from memory." Where it
+- `comfy trace diff` holds the parts of two runs next to each other and begins with what made the difference, such as "The
+  later run took 39 seconds longer, nearly all of it for loading ink, which ComfyUI had just dropped from memory." Where it
   guesses otherwise why a node ran again, it knows that ComfyUI dropped its result, or that the node runs every time.
 - `comfy trace list` ends with what loading took over the runs it lists: "22 of 51 minutes in 40 runs went on loading
-  models, 18 minutes of it on models that ComfyUI had dropped for those of another run." That second part is what
-  running the same models one after another would save. It only counts what one of the listed runs drove out of memory,
-  and only when that run used other models.
+  models, 18 minutes of it on models that ComfyUI had dropped for those of another run" (made up too). That
+  second part is what running the same models one after another would save. It only counts what one of the
+  listed runs drove out of memory, and only when that run used other models.
 - The speed of the disk is told when most of a model came from there. A file that Linux still had in memory says
   nothing of it.
 - `comfy trace now` says "loading a model" while that is what the node does.
@@ -175,7 +175,8 @@ other's prompts, leave `by` out of the answer.
 ### A close look at one step
 
 `comfy run --profile` has the add-on (0.4.0 or later) look at every operation that the GPU ran in two steps of the
-first sampler. `comfy trace show` then has one more part, here for a model that did not fit on the GPU:
+first sampler. `comfy trace show` then has one more part. Here an RTX 4090 had 17 GB of its memory kept from
+ComfyUI, so the model did not fit:
 
 ```
 One step of KSampler (3), on the GPU

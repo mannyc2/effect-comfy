@@ -87,7 +87,8 @@ export interface Fit {
 /**
  * How many times the memory of a card a workflow can ask for. ComfyUI keeps
  * the part that has no room in the computer's own memory. With 8 GB left on an
- * RTX 4090, 23 of 25 workflows ran, and the largest asked for six times that.
+ * RTX 4090, 21 of the 23 in `workflows/measured.json` finished and one was stopped after 15 minutes. The largest
+ * asked for six times that.
  */
 const most = 6
 
