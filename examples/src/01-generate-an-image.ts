@@ -10,9 +10,9 @@
  * Set `COMFYUI_URL` when ComfyUI is not at http://127.0.0.1:8188.
  */
 import { NodeRuntime, NodeServices, NodeSocket } from "@effect/platform-node"
-import { Array, Config, Console, Effect, FileSystem, Layer, Path, Record, Schema, Stream } from "effect"
+import { Array, Config, Console, Effect, Layer, Record, Schema, Stream } from "effect"
 import { FetchHttpClient } from "effect/http"
-import { ComfyClient, ComfyError, ComfySchema } from "effect-comfy"
+import { ComfyClient, ComfyError, ComfyOutputs, ComfySchema } from "effect-comfy"
 import type { ApiWorkflow } from "effect-comfy/workflow"
 
 // ComfyUI's default text-to-image workflow in the API format, which is what
@@ -83,8 +83,6 @@ export const generateImage = Effect.fnUntraced(function* (options: {
   // types follow the name, so `ListModels` needs `{ folder }` and succeeds
   // with the file names.
   const comfy = yield* ComfyClient.ComfyClient
-  const fs = yield* FileSystem.FileSystem
-  const path = yield* Path.Path
 
   // Ask the server what it has rather than hard-coding a model file name.
   const checkpoint = yield* Effect.fromOption(Array.head(yield* comfy("ListModels", { folder: "checkpoints" }))).pipe(
@@ -104,19 +102,11 @@ export const generateImage = Effect.fnUntraced(function* (options: {
   const outputs = yield* ComfySchema.outputsOf(events)
 
   // The outputs are by node id, each a list per kind (`images`, `text`, ...).
-  // `imagesOf` picks out the images, which `GetImage` downloads.
-  return yield* Effect.forEach(ComfySchema.imagesOf(outputs), (image) =>
-    Effect.gen(function* () {
-      // ComfyUI names the file, and the folder it is in when the workflow
-      // names one: two images can share a name and not a folder. Joined to
-      // `/` first, a `..` in either (`../x.png`) is still saved in `outDir`.
-      const file = path.join(options.outDir, path.join("/", image.subfolder, image.filename))
-      yield* fs.makeDirectory(path.dirname(file), { recursive: true })
-      yield* fs.writeFile(file, yield* comfy("GetImage", image))
-      yield* Console.log(`Saved ${file}`)
-      return file
-    })
-  )
+  // `save` downloads the files among them, under the names ComfyUI gave them,
+  // and never replaces a different file that is there already.
+  const files = yield* ComfyOutputs.save(outputs, options.outDir)
+  yield* Effect.forEach(files, (file) => Console.log(`Saved ${file}`))
+  return files
 })
 
 // The errors a reader can act on get a plain explanation. Everything else

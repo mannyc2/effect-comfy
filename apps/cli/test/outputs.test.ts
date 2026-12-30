@@ -6,6 +6,7 @@ import { ComfyClient, type ComfySchema } from "effect-comfy"
 import { RpcCli } from "effect-comfy/cli"
 import { FakeComfy } from "effect-comfy/testing"
 import { nothingSaved, saveFiles, UnsafeOutputPath } from "../src/internal/outputs.ts"
+import { Unusable } from "../src/internal/unusable.ts"
 
 // A client calling the fake ComfyUI in-process; the fake keeps the files it is sent.
 const Env = ComfyClient.layerFromConnection.pipe(
@@ -149,6 +150,18 @@ layer(Env, { buildPerTest: true })("saveFiles", (it) => {
       const error = yield* Effect.flip(saveFiles(directory, { "9": { images: [portrait] } }))
       assert.instanceOf(error, RpcCli.ProcedureFailed)
       assert.strictEqual(error.tag, "GetImage")
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("names the file or the folder in it that can't be used", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const picture = `${directory}/${FakeComfy.outputImage.filename}`
+      yield* fs.makeDirectory(picture)
+      const error = yield* Effect.flip(saveFiles(directory, { "9": { images: [FakeComfy.outputImage] } }))
+      assert.instanceOf(error, Unusable)
+      assert.strictEqual(error.message, `${picture}: This is not a file`)
     }).pipe(Effect.scoped)
   )
 })

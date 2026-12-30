@@ -50,6 +50,13 @@ export * as ComfyHost from "./ComfyHost.ts"
 export * as ComfyLifecycle from "./ComfyLifecycle.ts"
 
 /**
+ * Saves the files of a run in a folder of your own.
+ *
+ * @since 0.0.16
+ */
+export * as ComfyOutputs from "./ComfyOutputs.ts"
+
+/**
  * Checks workflows against a ComfyUI before they are queued.
  *
  * @since 0.0.4

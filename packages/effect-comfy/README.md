@@ -20,29 +20,23 @@ and Node then refuses them.
 ## Usage
 
 Export a workflow from ComfyUI (_File > Export_) as `workflow.json`, put this beside it as `main.ts`, and run
-`node main.ts` (or `bun main.ts`). It runs the workflow and saves the images it makes:
+`node main.ts` (or `bun main.ts`). It runs the workflow and saves what it makes in the folder `pictures`:
 
 ```ts
 import { NodeRuntime, NodeServices, NodeSocket } from "@effect/platform-node"
-import { Console, Effect, FileSystem, Layer, Path, Stream } from "effect"
+import { Console, Effect, Layer, Stream } from "effect"
 import { FetchHttpClient } from "effect/http"
-import { ComfyClient, ComfySchema } from "effect-comfy"
+import { ComfyClient, ComfyOutputs, ComfySchema } from "effect-comfy"
 import { Workflow } from "effect-comfy/workflow"
 
 const program = Effect.gen(function* () {
   const comfy = yield* ComfyClient.ComfyClient
-  const fs = yield* FileSystem.FileSystem
-  const path = yield* Path.Path
-  const workflow = yield* Workflow.fromBytes(yield* fs.readFile("workflow.json"))
-  const source = ComfySchema.TemplateSource.cases.Inline.make({ workflow })
-  const events = comfy("RunTemplate", { source }).pipe(Stream.tap((event) => Console.log(event._tag)))
+  const workflow = yield* Workflow.fromFile("workflow.json")
+  const events = comfy("RunTemplate", { source: { _tag: "Inline", workflow } }).pipe(
+    Stream.tap((event) => Console.log(event._tag))
+  )
   const outputs = yield* ComfySchema.outputsOf(events)
-  for (const image of ComfySchema.imagesOf(outputs)) {
-    // ComfyUI names the file and its folder. Joined to "/" first, a ".." in either stays in this folder.
-    const file = path.join(".", path.join("/", image.subfolder, image.filename))
-    yield* fs.makeDirectory(path.dirname(file), { recursive: true })
-    yield* fs.writeFile(file, yield* comfy("GetImage", image))
-  }
+  yield* Console.log(yield* ComfyOutputs.save(outputs, "pictures"))
 })
 
 const Comfy = ComfyClient.layer({ baseUrl: new URL("http://127.0.0.1:8188") }).pipe(
@@ -57,19 +51,26 @@ program.pipe(Effect.provide([Comfy, NodeServices.layer]), NodeRuntime.runMain)
 
 **ComfyUI writes two formats.** _File > Export_ gives the editor's, which _Save_ keeps too, and
 _File > Export (API)_ the one ComfyUI runs.
-`Workflow.fromBytes` (from `effect-comfy/workflow`) reads a file of either, or a PNG that ComfyUI saved.
+`Workflow.fromFile` (from `effect-comfy/workflow`) reads a file of either, or a PNG that ComfyUI saved, and
+`Workflow.fromBytes` the bytes of one.
 `RunTemplate` takes both, and can set inputs by name. `Run` and `QueuePrompt` take the API format
 alone, and send it as it is. A call that is given something other than the workflow it takes fails with a
 `PromptValidationError` that says what to do, before anything is sent to ComfyUI.
 
 `Run` and `RunTemplate` stream a run's events and end when the prompt does. Stopping the stream early,
 by interrupting it or taking fewer events, takes the prompt it queued off ComfyUI's queue or interrupts
-it; a prompt it found under the caller's `promptId` is left alone. `WatchPrompt` follows a prompt
+it, and ComfyUI may show it as running until its next step; a prompt it found under the caller's `promptId` is left alone. `WatchPrompt` follows a prompt
 without owning it.
 
 `ComfySchema.randomPromptId` makes a prompt id to pass to `Run` or `QueuePrompt` before queueing.
 
-A video is too large to hold whole. `GetImageStream` gives a file as it arrives, in chunks of at
+`ComfyOutputs.save` saves the pictures, videos and other files of a run in a folder, and gives their paths. It
+never replaces a different file: ComfyUI numbers files by what its own folder holds, so another ComfyUI gives
+`ComfyUI_00001_.png` again, which is saved as `ComfyUI_00001_ (2).png`. To save one node's files, or none of the
+previews, give it the filter of `ComfySchema.filesOf`, as in `{ nodeId: "9" }` or `{ type: "output" }`. To keep many
+runs apart, give each a folder of its own.
+
+A video can be too large to hold whole. `GetImageStream` gives a file as it arrives, in chunks of at
 most 64 KiB, through a host or pool too; stopping the stream closes the request to ComfyUI.
 `UploadStream.direct` uploads a stream straight to ComfyUI over a `ComfyConnection`, holding a
 chunk at a time (in Node, Bun or Deno; a browser cannot stream a request to ComfyUI). Effect RPC
@@ -293,10 +294,40 @@ saved in ComfyUI, one from its template gallery, or one you send, in either of C
 ```ts
 comfy("RunTemplate", SavedWorkflow.make("portraits/fox.json", { "Positive.text": "a fox in the snow" }))
 
-comfy("RunTemplate", {
-  source: ComfySchema.TemplateSource.cases.Inline.make({ workflow }),
-  params: { "Positive.text": "a fox in the snow" }
-})
+comfy("RunTemplate", { source: { _tag: "Inline", workflow }, params: { "Positive.text": "a fox in the snow" } })
+```
+
+An input's name is the title of its node and the input, as in `Positive.text`, or the node's id, as in `6.text`. Use the
+id when two nodes have the same title, as the two prompts of ComfyUI's default workflow do. `DescribeTemplate` lists
+the names. The call also takes:
+
+- `uploads`: files for inputs, uploaded once every value is checked, as in
+  `{ "Photo.image": { bytes, filename: "cat.png" } }`.
+- `randomizeSeeds: true`: a new seed for each node that has one. With nothing new in a workflow, ComfyUI makes no new picture.
+- `outputs`: the output nodes to run, by id or title, and no others.
+- `withWorkflow: true`: the workflow as it was queued, in the API format, in the `Queued` event.
+
+Values that don't fit fail with `TemplateInvalid` before anything is uploaded or queued. Its `problems` holds each of
+them: a model that isn't there, a number out of range, a node class that ComfyUI lacks.
+
+To give a workflow to an AI agent as a tool, declare the inputs it may set. `TemplateTools` checks what it sends and
+answers with the pictures ([example 8](https://github.com/mannyc2/effect-comfy/blob/main/examples/src/08-mcp-server.ts)
+adds more):
+
+```ts
+const Tools = TemplateTools.layer([
+  {
+    name: "make_picture",
+    source: { _tag: "Inline", workflow },
+    settings: {
+      description: "Makes a picture of what you describe",
+      params: { subject: { input: "Positive.text", description: "What the picture shows" } }
+    }
+  }
+])
+
+// As `registrations`, so that the server has the tools before an agent asks for them.
+McpServer.layerStdio({ name: "painter", version: "1.0.0", protocols: [McpProtocol.v2025_11_25], registrations: Tools })
 ```
 
 Drop an image it saved into ComfyUI and the workflow opens as you laid it out, with the values that
@@ -544,7 +575,8 @@ the atoms and queries built in the same program share; for a `Reactivity` of you
 To stream a run to a browser from your own server on `effect/http`, `RunSse.fromEvents` turns a
 `Run` stream into a `text/event-stream` response: one event per `RunEvent`, named by its tag, with
 its data as `ComfySchema.RunEvent` encodes it, and a last `error` event when the run fails.
-`RunSse.fromStates` sends `PromptState` snapshots instead, told apart by their `_tag`. A comment every 15 seconds keeps a proxy
+`RunSse.fromStates` sends `PromptState` snapshots instead, told apart by their `_tag`, in events that are all named `state`.
+A browser's `EventSource` asks again when a response ends, which would run the workflow again, so close it after the last. A comment every 15 seconds keeps a proxy
 from closing a quiet response, and a client that goes away stops the run in ComfyUI. The events carry
 no ComfyUI error body or Python traceback:
 
@@ -673,6 +705,8 @@ routing by model, metrics and `ClusterControl`.
   file, because it started again or the file came another way, it asks the servers for it, with one short
   request to each. When they have different files of that name, or one can't be read to compare, the run
   fails and says so.
+- A run that has begun on a server that goes away fails, after 30 seconds without an answer (`unreachableAfter`), and isn't
+  run again elsewhere: run it again yourself when `ComfyError.isTransient` says that this can help.
 - An output stays on the server that made it, and says in `backend` which one that is.
 
 The guide [Use several GPUs as one](https://github.com/mannyc2/effect-comfy/blob/main/apps/docs/guides/several-gpus.md)

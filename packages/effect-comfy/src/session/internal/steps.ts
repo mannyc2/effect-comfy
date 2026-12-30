@@ -5,7 +5,7 @@
 import { Array, Effect, Exit, MutableHashMap, Option, Record, Redacted, Schedule, Schema, Stream } from "effect"
 import { type ComfyClient, ifRunning } from "../../ComfyClient.ts"
 import type { ComfyConnection } from "../../ComfyConnection.ts"
-import { ComfyRequestError, isTransient, PromptNotFound, PromptValidationError } from "../../ComfyError.ts"
+import { isTransient, PromptNotFound, PromptValidationError } from "../../ComfyError.ts"
 import { type Outputs as Reported, outputsOf, type PromptId, randomPromptId, RunEvent } from "../../ComfySchema.ts"
 import type { Called, Output } from "../../graph/Graph.ts"
 import { hasClosed } from "../../internal/hasClosed.ts"
@@ -17,12 +17,11 @@ import type { Ledger } from "./held.ts"
 import { askedOf, type Done, type Purpose } from "./results.ts"
 import { makeRunsAlone } from "./runsAlone.ts"
 
-const isRequestError = Schema.is(ComfyRequestError)
 const isPromptNotFound = Schema.is(PromptNotFound)
 
 /** Whether a call failed so that ComfyUI may still run its step, and can be asked for it again. */
 const mayGoOn = (exit: Exit.Exit<unknown, StepError>): boolean =>
-  Option.exists(Exit.findErrorOption(exit), (error) => isRequestError(error) && isTransient(error))
+  Option.exists(Exit.findErrorOption(exit), (error) => isTransient(error))
 
 /** Runs steps for as long as the scope is open. */
 export const makeSteps = Effect.fnUntraced(function* (options: {

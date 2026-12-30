@@ -17,7 +17,7 @@
 import { NodeRuntime, NodeServices, NodeSocket } from "@effect/platform-node"
 import { Array, Config, Console, Effect, FileSystem, Layer, Path, Record, Stdio, String } from "effect"
 import { FetchHttpClient } from "effect/http"
-import { ComfyClient, ComfyError, ComfySchema } from "effect-comfy"
+import { ComfyClient, ComfyError, ComfyOutputs, ComfySchema } from "effect-comfy"
 import { PngMetadata, Template, WorkflowProblem } from "effect-comfy/workflow"
 
 /**
@@ -42,7 +42,7 @@ export const vary = Effect.fnUntraced(function* (options: {
   // `DescribeTemplate` says what type each input has, which is how text such
   // as "30" becomes the number 30. `replacing` leaves unchecked what the image
   // was made with there, such as a model that this server lacks.
-  const source = ComfySchema.TemplateSource.cases.Inline.make({ workflow })
+  const source = { _tag: "Inline", workflow } as const
   const { parameters } = yield* comfy("DescribeTemplate", { source, replacing: Record.keys(options.texts) })
   const params = Template.valuesFromText(parameters, options.texts)
 
@@ -54,15 +54,9 @@ export const vary = Effect.fnUntraced(function* (options: {
   // their own: a ComfyUI that starts to number its files again gives one the
   // name of the original.
   const outDir = path.join(path.dirname(options.file), "variations")
-  return yield* Effect.forEach(ComfySchema.imagesOf(outputs), (image) =>
-    Effect.gen(function* () {
-      const file = path.join(outDir, path.join("/", image.subfolder, image.filename))
-      yield* fs.makeDirectory(path.dirname(file), { recursive: true })
-      yield* fs.writeFile(file, yield* comfy("GetImage", image))
-      yield* Console.log(`Saved ${file}`)
-      return file
-    })
-  )
+  const files = yield* ComfyOutputs.save(outputs, outDir)
+  yield* Effect.forEach(files, (file) => Console.log(`Saved ${file}`))
+  return files
 })
 
 // `name=value` arguments, split at the first `=`.

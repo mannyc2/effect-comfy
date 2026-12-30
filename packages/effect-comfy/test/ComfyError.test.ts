@@ -284,4 +284,7 @@ describe("isTransient", () => {
   it.each(cases)("%s", (_, reason, passes) => {
     assert.strictEqual(ComfyError.isTransient(new ComfyError.ComfyRequestError({ reason })), passes)
   })
+  it("no error but a failed request", () => {
+    assert.isFalse(ComfyError.isTransient(new ComfyError.PromptNotFound({ promptId })))
+  })
 })

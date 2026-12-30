@@ -85,10 +85,10 @@ layer(Dry)("05-vary-an-image, of a workflow that saves in two folders", (it) => 
         Effect.gen(function* () {
           const path = yield* Path.Path
           const outDir = path.join(path.dirname(file), "variations")
-          assert.sameMembers(yield* vary({ file, texts: {} }), [
-            path.join(outDir, "front", "fox_00001_.png"),
-            path.join(outDir, "back", "fox_00001_.png")
-          ])
+          assert.sameMembers(
+            [...(yield* vary({ file, texts: {} }))],
+            [path.join(outDir, "front", "fox_00001_.png"), path.join(outDir, "back", "fox_00001_.png")]
+          )
         })
     )
   )
