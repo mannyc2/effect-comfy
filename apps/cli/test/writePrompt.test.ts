@@ -182,12 +182,47 @@ layer(Env)("comfy write-prompt", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("writes with a maker's skill as it is, and the files that its instructions name", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const file = yield* folderOf({ "secret.txt": "Not theirs." })
+      yield* fs.makeDirectory(file("theirs/references"), { recursive: true })
+      const says =
+        "Read [the guide](./references/guide.txt), `references/gone.md` and ../secret.txt. Run scripts/draw.py. See SKILL.md."
+      for (const [name, text] of [
+        ["SKILL.md", skillText("theirs", says)],
+        ["references/guide.txt", "Begin with the light."],
+        ["references/other.txt", "For edits."]
+      ] as const) {
+        yield* fs.writeFileString(file(`theirs/${name}`), text)
+      }
+      for (const target of [file("theirs"), file("theirs/SKILL.md")]) {
+        const { seen, value } = yield* writtenBy("--for", target)
+        const system = String(yield* instructionsIn(seen))
+        assert.isTrue(Str.startsWith(system, says))
+        assert.include(system, '<file path="references/guide.txt">\nBegin with the light.\n</file>')
+        assert.notMatch(system, /Not theirs|For edits|gone\.md">/)
+        assert.deepStrictEqual(value.err, ["writing with theirs and its references/guide.txt"])
+        assert.deepStrictEqual(value.out, ["A cat."])
+      }
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("fails when the language model writes nothing", () =>
     Effect.gen(function* () {
       const { value } = yield* withFakeApi(() => completion(" \n"))(
         refused(["write-prompt", "a cat", "--for", "krea-2", "--model", "m"], nowhere)
       )
       assert.match(value.error.message, /the language model: It answered without a prompt/)
+    })
+  )
+
+  it.effect("says in one line why the language model could not be asked", () =>
+    Effect.gen(function* () {
+      const { value } = yield* withFakeApi(() => Response.json({ error: { message: "No such key" } }, { status: 401 }))(
+        refused(["write-prompt", "a cat", "--for", "krea-2", "--model", "m"], nowhere)
+      )
+      assert.match(value.error.message, /^the language model: InvalidKey/)
     })
   )
 

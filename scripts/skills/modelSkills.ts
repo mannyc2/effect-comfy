@@ -104,6 +104,21 @@ const origin = (model: ModelSkill): string =>
     ? `Its words are from ${factOr(model, "source")} (${model.skill.frontmatter.license}).`
     : factOr(model, "source")
 
+/** How to write with the skill of the model's maker, when its text cannot be here. */
+const makersSkill = (model: ModelSkill): ReadonlyArray<string> =>
+  Option.match(fact(model, "makers-skill"), {
+    onNone: () => [],
+    onSome: (added) => [
+      " *",
+      " * Its maker has a skill too. To write with that one, as it is:",
+      " *",
+      " * ```sh",
+      ` * npx skills add ${added}`,
+      ` * comfy write-prompt "a fox on a frozen lake" --for .claude/skills/${Array.lastNonEmpty(String.split(added, " "))}`,
+      " * ```"
+    ]
+  })
+
 const module = (models: ReadonlyArray<ModelSkill>): string =>
   lines(
     "/**",
@@ -121,6 +136,7 @@ const module = (models: ReadonlyArray<ModelSkill>): string =>
       ` * ${model.skill.frontmatter.description}`,
       " *",
       ` * ${origin(model)}`,
+      ...makersSkill(model),
       " *",
       ` * @since ${factOr(model, "since")}`,
       " * @category skills",

@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Effect, Option, Record, Stream } from "effect"
+import { Array, Effect, Option, Record, Stream, String } from "effect"
 import { Chat, LanguageModel, McpProtocol, McpServer, McpTest, type Prompt, Skill } from "effect/ai"
 import * as Skills from "../../src/skills/index.ts"
 import type { ApiWorkflow } from "../../src/workflow/index.ts"
@@ -175,6 +175,23 @@ describe("a skill", () => {
   it("is found by its name", () => {
     assert.isTrue(Array.every(Skills.all, (skill) => Option.contains(Skills.byName(skill.frontmatter.name), skill)))
     assert.deepStrictEqual(Skills.byName("toString"), Option.none())
+  })
+
+  it("tells a language model its instructions, and what its files say", () => {
+    const { frontmatter, instructions } = Skills.krea2
+    assert.isTrue(Array.every(Skills.all, (skill) => Skills.systemMessage(skill) === skill.instructions))
+    const told = Skills.systemMessage(
+      Skill.make({
+        frontmatter,
+        instructions,
+        files: { "a.txt": "First.", "b.png": new Uint8Array([1]), "c.md": "Last." }
+      })
+    )
+    assert.match(
+      told,
+      /<file path="a\.txt">\nFirst\.\n<\/file>\n\n<file path="c\.md">\nLast\.\n<\/file>\n\nYou cannot open files/
+    )
+    assert.isTrue(String.startsWith(told, instructions))
   })
 
   it.effect("works with Effect Chat for multi-turn refinement", () =>

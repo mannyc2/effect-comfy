@@ -5,7 +5,8 @@
  * written by any OpenAI-compatible language model, or by a text encoder inside
  * ComfyUI (`ComfyLanguageModel`).
  *
- * `--for` also takes the name of a model or of a skill, and the path to a skill.
+ * `--for` also takes the name of a model or of a skill, and the folder of a skill, such as
+ * the one that a model's maker publishes. The files that its SKILL.md names go with it.
  *
  * Environment variables for OpenAI-compatible services (read only when `--clip`
  * is not used):
@@ -27,6 +28,7 @@ import {
   Option,
   Path,
   type PlatformError,
+  Record,
   type Redacted,
   Schema,
   type Scope,
@@ -34,7 +36,7 @@ import {
   Stream,
   String
 } from "effect"
-import { type AiError, LanguageModel, Skill } from "effect/ai"
+import { LanguageModel, Skill } from "effect/ai"
 import { Argument, Command, Flag } from "effect/cli"
 import type { Headers, HttpClient } from "effect/http"
 import { RpcClient } from "effect/rpc"
@@ -61,13 +63,35 @@ const promptApiKeyEnv = Config.option(Config.schema(RedactedEnv, "COMFY_PROMPT_A
 const openAiApiKeyEnv = Config.option(Config.schema(RedactedEnv, "OPENAI_API_KEY"))
 const deepSeekApiKeyEnv = Config.option(Config.schema(RedactedEnv, "DEEPSEEK_API_KEY"))
 
-/** The skill in a `SKILL.md`, or in the folder that holds one. */
+// How a skill names one of its files, as in `references/guide.txt`. Its scripts are for an agent to run.
+const namesOfFiles = /[^\s"'`()[\]<>|]+\.(?:md|txt|json|ya?ml|csv)\b/gu
+
+/**
+ * The skill in a `SKILL.md`, or in the folder that holds one, with the files of the
+ * folder that it names.
+ */
 const readSkill = Effect.fnUntraced(function* (file: string) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const markdown = path.extname(file) === ".md" ? file : path.join(file, "SKILL.md")
+  const folder = path.dirname(markdown)
   return yield* about(markdown)(
-    Effect.flatMap(fs.readFileString(markdown), (text) => Skill.fromFiles({ "SKILL.md": text }))
+    Effect.gen(function* () {
+      const text = yield* fs.readFileString(markdown)
+      const { instructions } = yield* Skill.fromFiles({ "SKILL.md": text })
+      const named = Array.dedupe(
+        Array.map(Array.fromIterable(String.matchAll(instructions, namesOfFiles)), ([name]) => path.normalize(name))
+      )
+      const there = yield* Effect.filter(named, (name) =>
+        name === path.basename(markdown) || String.startsWith(name, "..")
+          ? Effect.succeed(false)
+          : Effect.orElseSucceed(fs.exists(path.join(folder, name)), () => false)
+      )
+      const files = yield* Effect.forEach(there, (name) =>
+        Effect.map(fs.readFileString(path.join(folder, name)), (inside) => [name, inside] as const)
+      )
+      return yield* Skill.fromFiles({ ...Record.fromEntries(files), "SKILL.md": text })
+    })
   )
 })
 
@@ -138,7 +162,12 @@ const findSkill = Effect.fnUntraced(function* <E, R, EH, RH>(
     return skill
   }
   if (extension === ".md" || (yield* Effect.orElseSucceed(fs.exists(path.join(target, "SKILL.md")), () => false))) {
-    return yield* readSkill(target)
+    const skill = yield* readSkill(target)
+    const files = Record.keys(skill.files)
+    if (files.length > 0) {
+      yield* Console.error(`writing with ${skill.frontmatter.name} and its ${safe(listed(files))}`)
+    }
+    return skill
   }
   return yield* Option.match(Skills.forModel(target, skills), {
     onSome: (skill) => Effect.succeed(skill),
@@ -198,12 +227,15 @@ const resolveOpenAi = Effect.fnUntraced(function* (
 const writeWithSkill = (skill: Skill.Skill, request: string) =>
   LanguageModel.generateText({
     prompt: [
-      { role: "system", content: skill.instructions },
+      { role: "system", content: Skills.systemMessage(skill) },
       { role: "user", content: request }
     ]
   }).pipe(
     Effect.retry({ times: 1, while: (error) => error.isRetryable }),
-    Effect.map((response) => String.trim(response.text)),
+    Effect.mapBoth({
+      onFailure: ({ reason }) => new Unusable({ given: "the language model", reason: reason.message }),
+      onSuccess: ({ text }) => String.trim(text)
+    }),
     Effect.filterOrFail(
       (text) => String.isNonEmpty(text),
       () =>
@@ -255,14 +287,7 @@ export const writePrompt = <E, R, EH = never, RH = never>(
   headers?: Effect.Effect<Headers.Headers, EH, RH>
 ): Subcommand<
   "write-prompt",
-  | Unusable
-  | Config.ConfigError
-  | AiError.AiError
-  | PlatformError.PlatformError
-  | Schema.SchemaError
-  | RpcCli.ProcedureFailed
-  | E
-  | EH,
+  Unusable | Config.ConfigError | PlatformError.PlatformError | Schema.SchemaError | RpcCli.ProcedureFailed | E | EH,
   FileSystem.FileSystem | Path.Path | Stdio.Stdio | HttpClient.HttpClient | Exclude<R, Scope.Scope> | RH
 > =>
   Command.make(
@@ -275,7 +300,7 @@ export const writePrompt = <E, R, EH = never, RH = never>(
         Flag.withDescription(
           `What the prompt is for: a workflow file, a PNG that ComfyUI saved, a model's name, or a skill (${listed(
             Array.map(Skills.all, (skill) => skill.frontmatter.name)
-          )}, or the path to a SKILL.md)`
+          )}, or the folder of any other)`
         )
       ),
       skills: Flag.Directory("skills", { mustExist: true }).pipe(

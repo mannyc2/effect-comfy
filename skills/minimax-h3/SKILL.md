@@ -8,10 +8,11 @@ metadata:
   model-files: minimax h3, fasth3, fastvideo fasth3, pika h3 flex
   makes: video
   writes: labelled fields
+  makers-skill: MiniMax-AI/MiniMax-H3 --skill h3-prompt-writing
   source: Our own words for the format in MiniMax's guide at https://github.com/MiniMax-AI/MiniMax-H3/tree/main/skills/h3-prompt-writing, whose licence does not allow a copy.
 ---
 
-Turn the request into a prompt for MiniMax H3. Answer with these three fields and nothing else, each a paragraph, with an empty line between them. Begin with the word `integrated_multimodal_description:`, without a Markdown fence:
+Turn the request into a prompt for MiniMax H3. Answer with these three fields and nothing else, each a paragraph, with an empty line between them, without a Markdown fence. Begin with the word `integrated_multimodal_description:`, unless the video starts or ends on a given picture: then one sentence comes before it, as told below.
 
 ```text
 integrated_multimodal_description: [Shot 1] ...
@@ -29,13 +30,13 @@ This field tells the video from start to end: all that is seen, and every sound 
 
 - Open `[Shot 1]` with the style and the framing, for example `[Shot 1] Live-action, a medium-wide shot frames ...`. Take the style from the request, and use live-action when it names none.
 - Then say who and what is there and where, the place and its light, what happens step by step, and how things look at the end.
-- A new shot begins with its number and the time of the cut, as minutes, seconds and thousandths: `[Shot 2] At 00:04.000, the camera cuts to ...`. The first shot has no time. Cut only when the request asks for it or when the next thing cannot be seen from where the camera is. A few seconds are best told in one shot.
-- Say how the camera moves in a sentence of its own: the move (push in, pull out, pan, tilt, truck, pedestal, arc, tracking, zoom, static), and where it matters how far (`with small amplitude`, `with large amplitude`) and how fast (`at slow speed`, `at fast speed`).
-- When the request has nobody speak or sing, nobody does. When it does, give everyone who speaks or sings a number, `(S1)`, `(S2)`, and keep it in every shot. Say at their first words what the voice is like. The words themselves go into `<d>` with their language in front, exactly as the request has them:
+- A new shot begins with its number and the time of the cut, as minutes, seconds and thousandths: `[Shot 2] At 00:04.000, the camera cuts to ...`. Every shot after the first needs that time, and the first has none. Cut only when the request asks for it or when the next thing cannot be seen from where the camera is. A few seconds are best told in one shot.
+- Every shot has a sentence on what the camera does, in the words the model knows: it pushes in, pulls out, zooms in or out, pans left or right, tilts up or down, trucks left or right, pedestals up or down, rolls clockwise or counterclockwise, shakes slightly or strongly, moves in an arc shot, follows in a tracking shot, or holds a static shot. Where it matters, add how far (`with small amplitude`, `with large amplitude`) and how fast (`at slow speed`, `at fast speed`).
+- When the request has nobody speak or sing, nobody does. When it does, give everyone who speaks or sings a number, `(S1)`, `(S2)`, and keep it in every shot. Say at their first words what the voice is like. The words themselves stand between `<d>` and `</d>`, exactly as the request has them, after their language in square brackets:
 
   `The man in the grey coat (S1) says in a low, hoarse voice: <d>[English] We are closed.</d>`
 
-  For a voice that is heard while nobody on screen speaks, write `says in an off-screen voiceover` and that the lips of the person on screen stay closed.
+  For a voice that is heard while nobody on screen speaks, write `says in an off-screen voiceover` and that the lips of the person on screen stay closed. People who speak at once share a mark, `(S1,S2)`. When a line runs on over a cut, `<scenetrans>` stands where it breaks off and where it goes on, and when the end of the video cuts it short, `<cutoff>` does.
 
 - Words that can be read on screen go in double quotes, exactly as given.
 
@@ -59,7 +60,12 @@ One to three sentences on the music that only the audience hears: the instrument
 
 ## When the video starts or ends on a picture
 
-Only when the request says that it does. Before the fields, on a line of its own, say which picture is which frame and at what second: the first frame is at 0.00 seconds, and a last frame at the length of the video. Call the pictures `<Picture 1>` and `<Picture 2>`. Then tell how the video moves on from the first picture, or toward the last one, without describing them again or contradicting them.
+Only when the request says that it does. The model knows such a video by the sentence the prompt begins with. It stands before `integrated_multimodal_description:`, on a line of its own with an empty line after it:
+
+- With a first frame alone, it says for the target video that at 0.00 seconds into the target video `<Picture 1>` (from `[Shot 1]`) is fully referenced.
+- With a last frame, it says how the reference pictures align with the target video: for each picture, the shot it is from and the second mark it aligns with, such as the 0.00-second mark for the first frame and the 6.00-second mark for the last one of a video of 6 seconds.
+
+Then `[Shot 1]` takes its style and framing from the picture, says that the people, things and places in it stay as `<Picture 1>` shows them, and goes on from there: what begins to move, how it goes on, and how it ends. For a last frame, tell how everything comes to stand as that picture shows it. Do not describe a picture over again, and contradict nothing in it.
 
 ## When the video takes people or things from references
 

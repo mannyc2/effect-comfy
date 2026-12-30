@@ -110,6 +110,52 @@ export const forModel = (model: string, skills: ReadonlyArray<Skill.Skill> = all
   return best.length === 1 ? Option.map(Array.head(best), ({ skill }) => skill) : Option.none()
 }
 
+/**
+ * What to tell a language model that is to write with a skill: its instructions, then
+ * the text of its files.
+ *
+ * Many a maker's skill is for a coding agent, which opens the files as it needs them. A
+ * language model alone cannot, so it gets them all at once, and is told that it cannot
+ * run or ask anything either. For a skill without files it is the `instructions`.
+ *
+ * **Example** (Writing with a maker's own skill)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, String } from "effect"
+ * import { Skill } from "effect/ai"
+ * import * as Skills from "effect-comfy/skills"
+ *
+ * // As `npx skills add` puts it on your disk.
+ * const theirs = await Effect.runPromise(
+ *   Skill.fromFiles({
+ *     "SKILL.md": "---\nname: theirs\ndescription: Theirs.\n---\n\nFollow `references/guide.txt`.",
+ *     "references/guide.txt": "Begin with the light."
+ *   })
+ * )
+ *
+ * String.includes(Skills.systemMessage(theirs), "Begin with the light.") // => true
+ * Skills.systemMessage(Skills.krea2) === Skills.krea2.instructions // => true
+ * ```
+ *
+ * @since 0.0.17
+ * @category writing
+ */
+export const systemMessage = (skill: Skill.Skill): string => {
+  const files = Array.filter(Record.toEntries(skill.files), (file): file is [path: string, text: string] =>
+    Predicate.isString(file[1])
+  )
+  return files.length === 0
+    ? skill.instructions
+    : Array.join(
+        [
+          skill.instructions,
+          ...Array.map(files, ([path, text]) => `<file path="${path}">\n${text}\n</file>`),
+          "You cannot open files, run anything or ask a question here. The files that the instructions name are the ones above. Answer with the finished prompt alone: no Markdown fence around it, and nothing before or after it."
+        ],
+        "\n\n"
+      )
+}
+
 /** The one thing they all are, if they are. */
 const only = <A>(found: ReadonlyArray<A>): Option.Option<A> => {
   const [first, ...others] = found

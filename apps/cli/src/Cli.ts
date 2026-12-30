@@ -127,7 +127,6 @@ import {
   SchemaIssue,
   String
 } from "effect"
-import type { AiError } from "effect/ai"
 import { type CliError, Command, Flag, GlobalFlag } from "effect/cli"
 import { Headers, type HttpClient, type HttpServer } from "effect/http"
 import { RpcClient, type RpcGroup } from "effect/rpc"
@@ -412,7 +411,6 @@ export type Failure<E> =
   | TraceUnavailable
   | NotDrawn
   | NotCopied
-  | AiError.AiError
 
 /**
  * @since 0.0.0

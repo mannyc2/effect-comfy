@@ -317,6 +317,8 @@ says what the file lacks. Its header has:
 When the words are the maker's, `source` is their address, pinned to a commit where there is one, `adapted` says
 what was changed, and the maker's license goes beside the file as `LICENSE`. Take them only where that license
 allows it. Otherwise write your own, and say in `source` what they are based on.
+When the maker has a skill that cannot be copied, name it in `makers-skill` as `npx skills add` takes it
+(`<owner>/<repo> --skill <name>`), and the docs of ours say how to use that one instead.
 
 Then read the change of `packages/effect-comfy/test/recorded/__snapshots__/prompt-skills-*.txt`
 (`bun run test packages/effect-comfy/test/recorded/PromptSkills.test.ts -u`): it lists the skill of each template in

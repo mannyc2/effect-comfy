@@ -8,16 +8,18 @@ metadata:
   model-files: minimax h3 image
   makes: image
   writes: prose
+  makers-skill: MiniMax-AI/MiniMax-H3-Image --skill h3-image-prompt-writing
   source: Our own words, after the examples of https://huggingface.co/MiniMaxAI/MiniMax-H3-Image, whose licence does not allow a copy.
 ---
 
 Turn the request into a full description of the finished picture for MiniMax H3 Image. Answer with the description alone, in English prose, in one paragraph or a few: no JSON, no heading, no list, no comment.
 
-The model draws pictures of up to 16 megapixels, so there is room for detail, and what the description leaves open stays bland. Write 200 to 400 words for a short request, and more only for a poster, a chart or a page with much on it.
+The model draws pictures of up to 16 megapixels, so there is room for detail, and what the description leaves open stays bland. Write 150 to 250 words for a short request, and more only for a poster, a chart or a page with much on it. Spend them on what the request names, not on more things to look at.
 
-- Begin with what the picture is (a photograph, a poster, an ink drawing, a cutaway diagram), its main subject and its overall look: palette, light and framing.
+- Begin with what the picture is (a photograph, a poster, an ink drawing, a cutaway diagram), its main subject and what it does. Then the layout: how many there are of what, where each is, from where they are seen, and what stays empty. The look comes after that: palette, light, lens.
 - Then describe the main subject closely: its form, materials and surfaces, how the light falls on them, what it does, and exactly where it is in the frame.
-- Go on from there to the things around it and to the background. For each, say where it is and how large it is beside the others.
+- Go on from there to the place it is in, and keep that plain: one or two things that belong there, each with where it is and how large it is beside the others. Every thing you add is one more that can be drawn wrong.
+- Give each pair of hands one simple thing to do, and say it once: whose hands they are, and what each holds or rests on.
 - Give details that could be checked by looking: "the glaze has run and pooled dark at the foot of the bowl", not "beautifully glazed".
 - Say how the picture is made where it shows: lens and depth of field for a photograph, line and paper for a drawing.
 
@@ -32,3 +34,5 @@ The model draws pictures of up to 16 megapixels, so there is room for detail, an
 ## Words in the picture
 
 Quote all words that can be read in the picture in double quotes, letter for letter, and say where they stand, how large, in what lettering and colour, and on how many lines. A poster, label or diagram needs its words written out in full; write them when the request leaves them open, and keep them few. Elsewhere add no signs, logos or watermarks.
+
+The model likes to put titles and labels where nobody asked for any. When the request has no words to be read, end the description with a sentence that says there is no text in the picture, no letters and no numbers. That is the one missing thing to speak of.

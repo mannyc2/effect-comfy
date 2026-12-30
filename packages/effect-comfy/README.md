@@ -1019,6 +1019,34 @@ metadata:
   makes: image # or video
 ```
 
+A maker's own skill works too, as it is and from your own disk. MiniMax has one for H3 and
+[one for H3 Image](https://github.com/MiniMax-AI/MiniMax-H3-Image/tree/main/skills), under a license that
+does not let us copy them here:
+
+```sh
+npx skills add MiniMax-AI/MiniMax-H3 --skill h3-prompt-writing
+comfy write-prompt "a fox crosses a frozen lake" --for .claude/skills/h3-prompt-writing
+```
+
+Such a skill is written for a coding agent, which opens the files that it names. A language model alone
+cannot, so `Skills.systemMessage` gives it the instructions and the files in one text:
+
+```ts
+const withTheirs = Effect.fnUntraced(function* (folder: string, request: string) {
+  const fs = yield* FileSystem.FileSystem
+  const theirs = yield* Skill.fromFiles({
+    "SKILL.md": yield* fs.readFileString(`${folder}/SKILL.md`),
+    "references/base-en.txt": yield* fs.readFileString(`${folder}/references/base-en.txt`)
+  })
+  return yield* LanguageModel.generateText({
+    prompt: [
+      { role: "system", content: Skills.systemMessage(theirs) },
+      { role: "user", content: request }
+    ]
+  })
+})
+```
+
 Coding agents install the same skills from the repository, one model's or all in one:
 
 ```sh
