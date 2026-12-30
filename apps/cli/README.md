@@ -22,8 +22,8 @@ not its prompts. `comfy trace` lists them, sums one up, compares two, shows what
 exports one as a timeline for [Perfetto](https://ui.perfetto.dev). `--no-record` leaves none, and `COMFY_RECORD=false` turns them off for good
 ([what is in one](https://github.com/mannyc2/effect-comfy/blob/main/docs/run-records.md)).
 With this repository's [add-on](https://github.com/mannyc2/effect-comfy/blob/main/comfyui/effect-comfy-bridge/README.md)
-in ComfyUI, `comfy trace show` also says where the time went: "38 of 51 seconds went on loading a model that ComfyUI had
-just dropped from memory." `comfy trace list` says how much of all your runs went on that. After `comfy run --profile` it
+in ComfyUI, `comfy trace show` also says where the time went, such as "38 of 51 seconds went on loading a model that ComfyUI
+had just dropped from memory." `comfy trace list` says how much of all your runs went on that. After `comfy run --profile` it
 says what the GPU did in one step of the sampler and what limits it, on an NVIDIA GPU
 ([an example](https://github.com/mannyc2/effect-comfy/blob/main/docs/run-records.md#a-close-look-at-one-step)).
 

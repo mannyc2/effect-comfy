@@ -258,7 +258,11 @@ export const CutsNoDeps = Html.component({
                     : (problem ?? resultOf(tries))
               )
           ),
-        h.p.class("honest").children("These checks run in your browser on a fake ComfyUI, without Vitest.")
+        h.p
+          .class("honest")
+          .children(
+            "These checks run in your browser, without Vitest. The ComfyUI is a fake one, and its times are made up."
+          )
       )
     )
   }

@@ -37,7 +37,7 @@ ComfyUI tells whoever follows a run which node is at work, and no more. The add-
 - how much came from the disk for each node, and for how long it came (on Linux),
 - the least memory that was free, the computer's and an NVIDIA GPU's.
 
-`comfy run` puts the notes into its record of the run, and `comfy trace show` says in words where the time went:
+`comfy run` puts the notes into its record of the run, and `comfy trace show` says in words where the time went, such as
 "38 of 51 seconds went on loading a model that ComfyUI had just dropped from memory". A program of your own
 asks with `POST /effect_comfy/runs/look` and `{"prompt": "<the prompt's id>"}`.
 
@@ -45,7 +45,8 @@ asks with `POST /effect_comfy/runs/look` and `{"prompt": "<the prompt's id>"}`.
 the function that loads models and the one that empties the cache, and calls them as they were called. What takes
 longer to find out, a thread of its own does: 20 times a second it looks which function ComfyUI's worker is in. It
 stops for the rest of a run in which the add-on, on that thread and on ComfyUI's worker, takes more than a hundredth
-of the time. In a run of 1.4 seconds with eight steps, all of it together took 5 milliseconds.
+of the time. On an RTX 4090 all of it together took 5 milliseconds of a run of 1.6 seconds, and 30 to 46 of one that
+loaded its model for 10 seconds.
 
 **It never breaks one.** Where a ComfyUI is made differently, that part of the notes is missing. A part that fails once is
 off from then on, which ComfyUI's log says, and the run goes on. `EFFECT_COMFY_WATCH=0` in ComfyUI's

@@ -96,7 +96,7 @@ export const Head = <M>(
         ),
         h.span
           .class("program-clock")
-          .attr("aria-hidden", "true")
+          .attrs({ "aria-hidden": "true", "data-tip": "Made-up time: a fake ComfyUI answers here" })
           .children(`${options.seconds.toFixed(1)} s`)
       )
   })

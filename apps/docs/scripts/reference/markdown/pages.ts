@@ -339,6 +339,7 @@ export const commandsText = ({ groups, says, shared, variables }: CommandsData):
   page([
     "# comfy",
     `${sentence(says)}.`,
+    "The examples ran on a fake ComfyUI, so the times in them are made up.",
     fenced("sh", "npm install --global effect-comfy-cli"),
     ...Array.flatMap(groups, ({ commands, title }) => [
       `## ${title}`,

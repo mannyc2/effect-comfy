@@ -34,7 +34,7 @@ The tool takes every input you could set, because nothing says which ones it sho
 
 `input` is the title of the node and the name of its input, as ComfyUI's editor shows them. Write a space where there is one, as in `Load Checkpoint.ckpt_name`. `look.ts` had a `_` in its place, because an agent's tools can't have spaces in these names.
 
-A model knows your tool only from its descriptions. Say what comes out and how long it takes, and for each input what to write there.
+A model knows your tool only from its descriptions. Say what comes out and how long it takes, and for each input what to write there. The ten seconds here are made up, so put in what yours takes.
 
 The agent gets back how the run ended, and up to four of the pictures it saved, each of 8 MiB at most. ComfyUI writes the whole workflow into each PNG, so an agent can still read there what you didn't name. To keep that from it, [write the tool yourself](#write-the-tool-yourself).
 

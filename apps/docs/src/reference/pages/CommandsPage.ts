@@ -123,6 +123,7 @@ const Lead = <M>(h: Html.H<M>, { says }: CommandsData) =>
     PageTitle(h, { title: "comfy", href: DocsRoute.Commands.href() }),
     h.div.class("manual-words").children(
       h.p.class("manual-lead").children(Says(h, says), "."),
+      h.p.children("The examples ran on a fake ComfyUI, so the times in them are made up."),
       Sample(h, {
         key: "install",
         props: { code: { source: install, lines: shellLines(install) } }

@@ -48,7 +48,12 @@ December 2026, and of four of them on six other cards. `scripts/collection/measu
 The rest is estimated, and the pages say so:
 
 - How long any other workflow takes and how much memory it uses (`scripts/collection/costs.ts`). For the
-  23, these estimates were off by a factor of 2.3 on average.
+  23, these estimates were off by a factor of 2.3 on average. Loading counts 1.2 GB of files a second,
+  the middle of the 23, and was off by a factor of 1.4 on average.
 - What a card makes of it (`src/data/Gpus.ts`), and what another setting does to it (`src/estimate/cost.ts`).
+
+The times of the programs in the guides, the labs and the examples of the commands are made up, since a
+fake ComfyUI answers there (`src/program/comfy.ts`, `src/lab/pool/order.ts`, `src/lab/agent/lab.ts`,
+`samples/cut/pace.ts`). Say so where a page shows one.
 
 A measured workflow that changes in the gallery, so that it has other nodes, stops the build.

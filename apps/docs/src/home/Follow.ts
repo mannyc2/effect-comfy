@@ -132,7 +132,8 @@ export const Follow = Html.component({
                     )
                   )
                 ),
-              Lanes(h, heard)
+              Lanes(h, heard),
+              h.p.class("honest").children("The times are made up: a fake ComfyUI answers.")
             )
     )
   }

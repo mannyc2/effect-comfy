@@ -30,6 +30,10 @@
   height: 100%;
   object-fit: cover;
 }
+.follow-demo > .honest {
+  grid-column: 1 / -1;
+  margin: 0;
+}
 .follow-lanes {
   display: grid;
   gap: 0.7rem;
