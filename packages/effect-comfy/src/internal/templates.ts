@@ -237,6 +237,7 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | Files | Node
               const checkedWorkflow = yield* Template.apply(made, params, {
                 randomizeSeeds: payload.randomizeSeeds,
                 outputs: payload.outputs,
+                onlyListed: true,
                 uploaded: Record.map(uploads, (upload) => upload.filename)
               })
               return { template: made, applied: checkedWorkflow, outputs: nodes, source: own }

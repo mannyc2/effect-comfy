@@ -466,6 +466,8 @@ Three inputs need more than a value:
   first checks every value with the given file names standing in, so nothing is uploaded for a
   run that would be rejected. Then it uploads the files and sets the names the server answers
   with (`apply`'s `uploaded` option), skipping the choice list, which was read before the upload.
+  `Template.apply` on its own asks no server, so there a value for such an input may be a file that the
+  list lacks. `RunTemplate` can ask for the list again, and refuses one that is not on that.
   The template is read with `make`'s `uploading` option naming those inputs, so the file a saved
   workflow holds there need not be on this server: a workflow saved where it had another image runs
   once a file is uploaded for it. `DescribeTemplate` takes the same names as `uploading`, so a

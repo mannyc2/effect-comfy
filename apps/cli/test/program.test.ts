@@ -22,6 +22,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { TestClock } from "effect/testing"
 import { RunRecord, RunRecords } from "effect-comfy/records"
 import { FakeComfy, Samples } from "effect-comfy/testing"
+import { TestRunner } from "vitest"
 import { ephemeralLoopbackServer } from "./nodeServer.ts"
 
 // A prompt takes 50 steps of a second each, on the test's clock.
@@ -73,6 +74,11 @@ const start = Effect.fnUntraced(function* (options: {
 
 // What a script writes to each of its streams, and the code it ends with.
 const ran = Effect.fnUntraced(function* (options: Parameters<typeof start>[0]) {
+  // Linux has a disk that is always full. Where there is none, as on macOS, a test that writes to it is skipped.
+  const fs = yield* FileSystem.FileSystem
+  if (String.includes(options.script, "/dev/full") && !(yield* fs.exists("/dev/full"))) {
+    TestRunner.getCurrentTest()?.context.skip("there is no /dev/full here")
+  }
   const { child } = yield* start(options)
   const [stdout, stderr, exitCode] = yield* Effect.all(
     [

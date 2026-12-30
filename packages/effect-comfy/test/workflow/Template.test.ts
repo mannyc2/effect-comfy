@@ -507,20 +507,23 @@ describe("Template.make", () => {
     })
   )
 
-  it.effect.each<readonly [file: string, problems: number]>([
-    ["cat.png", 0],
-    ["pasted/image.png", 0],
-    ["a\\b.png", 0],
-    ["ComfyUI_00001_.png [output]", 0],
-    ["x.png [temp]", 0],
-    ["cat.png [input]", 0],
-    ["bird.png", 1],
-    ["bird.png [input]", 1]
-  ])("takes %s as an image, as ComfyUI does, by what no list holds", ([file, count]) =>
+  // A value given now may name a file that was uploaded after the list was read. One in the workflow may not.
+  it.effect.each<readonly [file: string, held: number, given: number]>([
+    ["cat.png", 0, 0],
+    ["pasted/image.png", 0, 0],
+    ["a\\b.png", 0, 0],
+    ["ComfyUI_00001_.png [output]", 0, 0],
+    ["x.png [temp]", 0, 0],
+    ["cat.png [input]", 0, 0],
+    ["bird.png", 1, 0],
+    ["bird.png [input]", 1, 0],
+    ["clip.3gp", 1, 0],
+    ["bird", 1, 1]
+  ])("takes %s as an image, as ComfyUI does, by what no list holds", ([file, held, given]) =>
     Effect.gen(function* () {
-      assert.lengthOf(yield* problemsOf(make({ "1": load(file), "2": save(["1", 0]) })), count)
+      assert.lengthOf(yield* problemsOf(make({ "1": load(file), "2": save(["1", 0]) })), held)
       const template = yield* make({ "1": load("dog.png"), "2": save(["1", 0]) })
-      assert.lengthOf(yield* problemsOf(Template.apply(template, { "1.image": file })), count)
+      assert.lengthOf(yield* problemsOf(Template.apply(template, { "1.image": file })), given)
     })
   )
 
@@ -1166,6 +1169,28 @@ describe("Template.apply", () => {
           "Conflict 1.image: 1.image, Photo.image"
         ]
       )
+    })
+  )
+
+  it.effect("takes a file that was uploaded after the list was read among several files too", () =>
+    Effect.gen(function* () {
+      const classes = yield* Schema.decodeEffect(NodeSpec.ObjectInfo)({
+        ...Samples.objectInfo,
+        LoadImages: {
+          name: "LoadImages",
+          input: { required: { images: [["cat.png"], { image_upload: true, multiselect: true }] } },
+          output: ["IMAGE"]
+        }
+      })
+      const template = yield* Template.make(
+        { "1": node("LoadImages", { images: { __value__: ["cat.png"] } }), "2": save(["1", 0]) },
+        NodeSpec.fromObjectInfo(classes)
+      )
+      const files = { __value__: ["cat.png", "pasted/dog.png", "bird.png"] }
+      assert.deepStrictEqual(inputsOf(yield* Template.apply(template, { "1.images": files }), "1"), { images: files })
+      assert.deepStrictEqual(yield* problemsOf(Template.apply(template, { "1.images": ["cat.png", "bird"] })), [
+        "UnknownChoice 1.images: bird, of cat.png"
+      ])
     })
   )
 })
