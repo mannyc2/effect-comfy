@@ -10,6 +10,7 @@
     "@effect-diagram/scene": "3.0.0",
     "@effect-diagram/text": "3.0.0",
     "@effect/ai-openai": "4.2.0",
+    "@effect/ai-openai-compat": "4.2.0",
     "@effect/platform-node": "4.2.0",
     "@effect/sql-sqlite-node": "4.2.0",
     "@resvg/resvg-wasm": "2.6.2",

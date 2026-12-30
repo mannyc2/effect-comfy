@@ -18,6 +18,8 @@
     "dist/comfyui/**/LICENSE",
     "fonts/*.ttf",
     "fonts/*.txt",
+    "LICENSE-APACHE-2.0",
+    "NOTICE",
     "live.comfy",
     "live.d.comfy.ts",
     "src/**/*.ts"
@@ -77,6 +79,11 @@
       "@effect-comfy/source": "./src/session/index.ts",
       "types": "./dist/session/index.d.ts",
       "default": "./dist/session/index.js"
+    },
+    "./skills": {
+      "@effect-comfy/source": "./src/skills/index.ts",
+      "types": "./dist/skills/index.d.ts",
+      "default": "./dist/skills/index.js"
     },
     "./testing": {
       "@effect-comfy/source": "./src/testing/index.ts",

@@ -46,6 +46,10 @@
  *   The workflow is a file as for `run`, one on stdin (`-`), one saved in
  *   ComfyUI (`saved:<path>`), or one ComfyUI ran, with the images it made
  *   (`job:<id>`, `job:last`).
+ * - `comfy write-prompt <request> --for <skill>`: turns a plain request into a
+ *   prompt for a picture model (`krea-2`, `moss-image`, `flux-3-klein`,
+ *   `qwen-image-2-1`, or a local `SKILL.md`), using an OpenAI-compatible API or
+ *   a text encoder running inside ComfyUI (`--clip` and `--clip-type`).
  *
  * `codegen`, `models`, `convert`, `to-ts` and `draw` take `--object-info <file>`, a node
  * list saved with `comfy get-object-info > object_info.json`, and then call no
@@ -77,8 +81,8 @@
  *   started with `--multi-user`.
  *
  * A command reads them, and connects, only when it calls ComfyUI or serves
- * it: `--help`, `--version`, and `codegen`, `models`, `convert`, `to-ts` or `draw` with
- * `--object-info` need neither.
+ * it: `--help`, `--version`, `write-prompt` without `--clip`, and `codegen`,
+ * `models`, `convert`, `to-ts` or `draw` with `--object-info` need neither.
  *
  * Others are for one command, most of them for a flag that is left out:
  *
@@ -100,6 +104,10 @@
  *   window, for `--padding`.
  * - `COMFY_DRAW_FONT`: the font file of `comfy draw` for Chinese, Japanese and
  *   Korean text, for `--font`.
+ * - `COMFY_PROMPT_MODEL`: the language model name for `comfy write-prompt`, for `--model`.
+ * - `COMFY_PROMPT_API_URL`: the base URL for `comfy write-prompt`, for `--api-url`.
+ * - `COMFY_PROMPT_API_KEY`: the API key for `comfy write-prompt` when calling an
+ *   OpenAI-compatible service.
  *
  * @since 0.0.0
  */
@@ -119,6 +127,7 @@ import {
   SchemaIssue,
   String
 } from "effect"
+import type { AiError } from "effect/ai"
 import { type CliError, Command, Flag, GlobalFlag } from "effect/cli"
 import { Headers, type HttpClient, type HttpServer } from "effect/http"
 import { RpcClient, type RpcGroup } from "effect/rpc"
@@ -141,6 +150,7 @@ import { run as runCommand } from "./commands/run.ts"
 import * as Serve from "./commands/serve.ts"
 import { toTs } from "./commands/toTs.ts"
 import { trace, type TraceUnavailable } from "./commands/trace.ts"
+import { writePrompt } from "./commands/writePrompt.ts"
 import type { NotCopied } from "./internal/clipboard.ts"
 import { comfyBackend, type MissingHostUrl, requiredHostUrl } from "./internal/config.ts"
 import type { NotDrawn } from "./internal/drawImage.ts"
@@ -402,6 +412,7 @@ export type Failure<E> =
   | TraceUnavailable
   | NotDrawn
   | NotCopied
+  | AiError.AiError
 
 /**
  * @since 0.0.0
@@ -484,7 +495,8 @@ export const run = <E, EC, RC, EN, RN>(options: Options<E, EC, RC, EN, RN>) => {
       Command.withGlobalFlags(models(client, routingHeaders), clientRoutingFlags),
       Command.withGlobalFlags(convert(client, routingHeaders), clientRoutingFlags),
       Command.withGlobalFlags(toTs(client, routingHeaders), clientRoutingFlags),
-      Command.withGlobalFlags(draw(client, routingHeaders), clientRoutingFlags)
+      Command.withGlobalFlags(draw(client, routingHeaders), clientRoutingFlags),
+      Command.withGlobalFlags(writePrompt(client, routingHeaders), clientRoutingFlags)
     ])
   )
   return (

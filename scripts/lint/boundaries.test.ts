@@ -32,6 +32,7 @@ const refused = [
   [`${src}/host/Thing.ts`, "../eval/index.ts"],
   [`${src}/cli/Thing.ts`, "../eval/index.ts"],
   [`${src}/mcp/Thing.ts`, "../eval/index.ts"],
+  [`${src}/skills/Thing.ts`, "../eval/index.ts"],
   [`${src}/testing/Thing.ts`, "../eval/index.ts"],
   [`${src}/eval/Path.ts`, "../ComfyClient.ts"],
   [`${src}/eval/Name.ts`, "effect-comfy"],

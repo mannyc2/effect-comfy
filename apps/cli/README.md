@@ -12,6 +12,7 @@ comfy run workflow.json --out ./images   # a workflow saved or exported from Com
 comfy search-templates --query "remove background"  # find one in ComfyUI's template gallery, for comfy run gallery:<name>
 comfy draw workflow.json                 # a picture of a workflow to share, laid out to be read
 comfy draw ComfyUI_00001_.png --card     # the image, large, with the prompt, model and settings that made it
+comfy write-prompt "two shopkeepers shaking hands" --for krea-2 --model deepseek-flash  # write a prompt using a model's skill
 comfy trace show                         # how the last run went: each node's time, or why it failed
 comfy mcp                                # MCP tools over stdio
 ```

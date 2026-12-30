@@ -1,0 +1,25 @@
+effect-comfy bundles prompt-writing skills whose sources carry their own
+licenses, in addition to the MIT license of effect-comfy itself:
+
+- krea-2 (`skills/krea-2/SKILL.md`, `effect-comfy/skills` `krea2`):
+  Unmodified instructions from Krea AI's `docs/expansion.txt`
+  (https://github.com/krea-ai/krea-2/blob/main/docs/expansion.txt),
+  licensed under the Apache License, Version 2.0.
+
+- moss-image (`skills/moss-image/SKILL.md`, `effect-comfy/skills` `mossImage`):
+  Adapted from OpenMOSS's `skills/moss-image-prompt-enhancer/SKILL.md`
+  (https://github.com/OpenMOSS/MOSS-Image/blob/main/skills/moss-image-prompt-enhancer/SKILL.md),
+  licensed under the Apache License, Version 2.0.
+  Modifications: trimmed to plain prompt writing without filesystem, JSON draft
+  files, or Python script steps, and updated to reference ComfyUI's
+  `MOSSImageLayoutPrompt` node and `PromptElement`.
+
+- flux-3-klein (`skills/flux-3-klein/SKILL.md`, `effect-comfy/skills` `flux3Klein`):
+  Original work, licensed under the MIT License.
+
+- qwen-image-2-1 (`skills/qwen-image-2-1/SKILL.md`, `effect-comfy/skills` `qwenImage21`):
+  Original work, licensed under the MIT License.
+
+Full text of the Apache License, Version 2.0 is included in `LICENSE-APACHE-2.0`,
+`skills/krea-2/LICENSE`, and `skills/moss-image/LICENSE`, and at
+https://www.apache.org/licenses/LICENSE-2.0.

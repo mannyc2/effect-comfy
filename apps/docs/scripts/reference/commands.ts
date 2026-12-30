@@ -186,6 +186,7 @@ export const written = (text: string) => {
 /** The commands that no procedure stands for, by their first word, and where they are among the others. */
 const others = [
   { title: "Workflow files", names: ["draw", "convert", "to-ts"] },
+  { title: "Writing prompts", names: ["write-prompt"] },
   { title: "What earlier runs did", names: ["trace"] },
   { title: "TypeScript for your ComfyUI", names: ["codegen", "models"] },
   { title: "ComfyUI for agents and other programs", names: ["mcp", "serve"] },

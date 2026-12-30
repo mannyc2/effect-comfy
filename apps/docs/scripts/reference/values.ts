@@ -12,6 +12,7 @@ import * as Mcp from "effect-comfy/mcp"
 import * as Pool from "effect-comfy/pool"
 import * as Records from "effect-comfy/records"
 import * as Session from "effect-comfy/session"
+import * as Skills from "effect-comfy/skills"
 import * as Testing from "effect-comfy/testing"
 import * as Workflow from "effect-comfy/workflow"
 import type { Entry } from "./library.ts"
@@ -29,6 +30,7 @@ export const entryPoints: Readonly<Record<string, object>> = {
   pool: Pool,
   records: Records,
   session: Session,
+  skills: Skills,
   testing: Testing,
   workflow: Workflow
 }

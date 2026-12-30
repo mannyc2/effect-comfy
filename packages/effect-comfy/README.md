@@ -870,11 +870,44 @@ What is not in the picture:
 - in a PNG, Chinese, Japanese and Korean text, unless you give it a typeface, since those are too large
   to ship: `Fonts.systemFiles` finds the system's, for `WorkflowImage.layerWith`.
 
+## Prompt skills and in-ComfyUI language models
+
+`effect-comfy/skills` ships one Agent Skill per picture model (`krea2`, `mossImage`, `flux3Klein`, `qwenImage21`) as pure Effect `Skill` values embedded in the package (so they work in browsers too). Coding agents can install the same files directly from the repo root:
+
+```sh
+npx skills add mannyc2/effect-comfy --skill krea-2
+```
+
+In TypeScript, pass a skill's `instructions` to any Effect `LanguageModel` (or start a multi-turn `Chat`):
+
+```ts
+import { Effect } from "effect"
+import { LanguageModel } from "effect/ai"
+import { krea2 } from "effect-comfy/skills"
+
+const { text } =
+  yield *
+  LanguageModel.generateText({
+    prompt: [
+      { role: "system", content: krea2.instructions },
+      { role: "user", content: "Two shopkeepers shaking hands." }
+    ]
+  }).pipe(Effect.retry({ times: 1, while: (error) => error.isRetryable }))
+```
+
+`ComfyLanguageModel` wraps ComfyUI's own `CLIPLoader` + `TextGenerateV2` nodes as an Effect `Model<"comfyui", LanguageModel, ComfyClient>`, so the same code can run on a local text encoder inside ComfyUI without an external API key:
+
+```ts
+import { ComfyLanguageModel } from "effect-comfy"
+
+const localWriter = ComfyLanguageModel.model("qwen3vl_4b_fp8_scaled.safetensors", { type: "krea2" })
+```
+
 ## Entry points
 
 | Import                  | What it holds                                                                                                                                                                                                                    |
 | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `effect-comfy`          | The client: `ComfyClient`, `ComfyConnection`, `ComfyRpcs`, `ComfyError`, `ComfyHost`, `ComfyUploads`, `SavedWorkflow`, `RunSse`, `ComfyLifecycle`, ...                                                                           |
+| `effect-comfy`          | The client: `ComfyClient`, `ComfyConnection`, `ComfyRpcs`, `ComfyError`, `ComfyHost`, `ComfyLanguageModel`, `ComfyUploads`, `SavedWorkflow`, `RunSse`, `ComfyLifecycle`, ...                                                     |
 | `effect-comfy/pool`     | In-process multi-backend pooling: `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PromptDirectory`, `PoolRouting`, `PoolAffinity`, `PoolLifecycle`                                                                                 |
 | `effect-comfy/host`     | Multi-backend fleet host & control plane: `MultiHost`, `ClusterClient`, `ClusterRpcs`, `HostObservability`                                                                                                                       |
 | `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `NodeSuggestions`, `PngMetadata`, `PromptElement`, `Recipe`, `Template`                                                                      |
@@ -885,9 +918,10 @@ What is not in the picture:
 | `effect-comfy/local`    | `LocalComfy` (a ComfyUI on this computer that starts on demand and stops when idle) and `LocalError`                                                                                                                             |
 | `effect-comfy/cli`      | `RpcCli`: any `RpcGroup` as command-line subcommands                                                                                                                                                                             |
 | `effect-comfy/mcp`      | `RpcMcp` and `TemplateTools`: any `RpcGroup`, and workflows, as MCP tools                                                                                                                                                        |
+| `effect-comfy/skills`   | Model prompt-writing Agent Skills (`krea2`, `mossImage`, `flux3Klein`, `qwenImage21`, `all`, `byName`) as pure Effect `Skill` values                                                                                             |
 | `effect-comfy/testing`  | `FakeComfy`, a fake ComfyUI to test against, on your server or in memory, `Samples`, the data it serves, `DryRun`, your code run without a GPU, and `Cassette`, a ComfyUI's answers recorded and replayed                        |
 
-`effect-comfy/workflow` and `effect-comfy/graph` need no HTTP client or socket, so they suit a
+`effect-comfy/workflow`, `effect-comfy/graph` and `effect-comfy/skills` need no HTTP client or socket, so they suit a
 browser bundle or a build script.
 
 ## What it promises

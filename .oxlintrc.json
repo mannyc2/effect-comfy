@@ -179,9 +179,10 @@
                   "**/cli/**",
                   "**/mcp/**",
                   "**/eval/**",
-                  "**/records/**"
+                  "**/records/**",
+                  "**/skills/**"
                 ],
-                "message": "The client does not depend on effect-comfy/graph, /session, /local, /pool, /host, /cli, /mcp, /eval or /records."
+                "message": "The client does not depend on effect-comfy/graph, /session, /local, /pool, /host, /cli, /mcp, /eval, /records or /skills."
               },
               {
                 "group": ["**/draw/**", "@effect-diagram/*", "@resvg/*"],
@@ -219,6 +220,7 @@
                   "**/session/**",
                   "**/local/**",
                   "**/records/**",
+                  "**/skills/**",
                   "**/internal/erasedRpc.ts",
                   "**/internal/files.ts",
                   "**/internal/follow.ts",
@@ -274,6 +276,7 @@
                   "**/session/**",
                   "**/local/**",
                   "**/records/**",
+                  "**/skills/**",
                   "**/internal/erasedRpc.ts",
                   "**/internal/files.ts",
                   "**/internal/follow.ts",
@@ -334,6 +337,7 @@
                   "**/local/**",
                   "**/records/**",
                   "**/eval/**",
+                  "**/skills/**",
                   "**/internal/erasedRpc.ts",
                   "**/internal/files.ts",
                   "**/internal/follow.ts",
@@ -384,6 +388,7 @@
                   "**/cli/**",
                   "**/mcp/**",
                   "**/eval/**",
+                  "**/skills/**",
                   "@effect/platform-*"
                 ],
                 "message": "effect-comfy/session talks to one ComfyUI, which holds its values: it uses the client and graph, no records, host or pool, no platform."
@@ -425,6 +430,7 @@
                   "**/cli/**",
                   "**/mcp/**",
                   "**/eval/**",
+                  "**/skills/**",
                   "@effect/platform-*"
                 ],
                 "message": "effect-comfy/local gives a ComfyConnection to a ComfyUI it starts: it uses the client only, and the platform's processes and files through Effect's services."
@@ -463,6 +469,7 @@
                   "**/cli/**",
                   "**/mcp/**",
                   "**/eval/**",
+                  "**/skills/**",
                   "@effect/platform-*"
                 ],
                 "message": "effect-comfy/records uses the client and effect-comfy/workflow only, and the platform's files through FileSystem."
@@ -525,6 +532,7 @@
                   "**/cli/**",
                   "**/mcp/**",
                   "**/eval/**",
+                  "**/skills/**",
                   "effect/observability",
                   "@effect/platform-*"
                 ],
@@ -582,6 +590,7 @@
                   "**/cli/**",
                   "**/mcp/**",
                   "**/eval/**",
+                  "**/skills/**",
                   "@effect/platform-*"
                 ],
                 "message": "effect-comfy/host sits above the client, pool, and workflow, and stays platform-independent."
@@ -652,6 +661,7 @@
                   "**/cli/**",
                   "**/mcp/**",
                   "**/draw/**",
+                  "**/skills/**",
                   "@effect-diagram/*",
                   "@resvg/*",
                   "@effect/platform-*"
@@ -696,6 +706,7 @@
                   "**/cli/**",
                   "**/mcp/**",
                   "**/draw/**",
+                  "**/skills/**",
                   "@effect-diagram/*",
                   "@resvg/*",
                   "@effect/platform-*"
@@ -740,11 +751,56 @@
                   "**/cli/**",
                   "**/mcp/**",
                   "**/draw/**",
+                  "**/skills/**",
                   "@effect-diagram/*",
                   "@resvg/*",
                   "@effect/platform-*"
                 ],
                 "message": "effect-comfy/eval sits above the client and workflow, and stays platform-independent."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/effect-comfy/src/skills/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/apps/**"],
+                "message": "Packages are libraries; apps depend on packages, never the other way round."
+              },
+              {
+                "group": ["**/testing/**"],
+                "message": "effect-comfy/testing is for tests; the library does not depend on it."
+              },
+              {
+                "group": [
+                  "**/Comfy*.ts",
+                  "**/Rpc*.ts",
+                  "**/workflow/**",
+                  "**/graph/**",
+                  "**/draw/**",
+                  "**/session/**",
+                  "**/local/**",
+                  "**/records/**",
+                  "**/pool/**",
+                  "**/host/**",
+                  "**/cli/**",
+                  "**/mcp/**",
+                  "**/eval/**",
+                  "effect/http",
+                  "effect/rpc",
+                  "effect/socket",
+                  "@effect-diagram/*",
+                  "@resvg/*",
+                  "@effect/platform-*"
+                ],
+                "message": "effect-comfy/skills is pure Skill values only: no client, no network, no platform."
               }
             ]
           }

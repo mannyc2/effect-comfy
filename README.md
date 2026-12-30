@@ -43,6 +43,7 @@ bun run comfy convert workflow.json --out workflow.api.json  # editor format to 
 bun run comfy to-ts workflow.json --out src/workflow.ts  # a workflow as code that calls src/nodes.ts
 bun run comfy draw workflow.json                 # a picture of a workflow to share: workflow.workflow.png
 bun run comfy draw job:last --copy               # the last run with its images, on the clipboard
+bun run comfy write-prompt "two shopkeepers shaking hands" --for krea-2 --model deepseek-flash  # rewrite a prompt using a model's skill (or --clip + --clip-type in ComfyUI)
 bun run comfy get-object-info > object_info.json # save the server's node list...
 bun run comfy codegen --out src/nodes.ts --check --object-info object_info.json  # ...and use it offline
 bun run comfy mcp                                # MCP tools over stdio
