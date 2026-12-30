@@ -1648,8 +1648,8 @@ does every call that takes a workflow:
 - A node must have a `class_type` and `inputs`, which may be empty. A workflow of no nodes passes: ComfyUI
   says itself that it has no outputs.
 
-`Workflow.fromBytes` reads either format from a file or from a PNG that ComfyUI saved, and `Workflow.fromJson`
-from text. They fail with `Workflow.InvalidWorkflow`, whose message is the same.
+`Workflow.fromFile` reads either format from a file, or from a PNG that ComfyUI saved, `Workflow.fromBytes` from
+the bytes of one, and `Workflow.fromJson` from text. They fail with `Workflow.InvalidWorkflow`, whose message is the same.
 
 ## Reading and editing an API workflow
 

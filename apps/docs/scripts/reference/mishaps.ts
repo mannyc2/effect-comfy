@@ -84,6 +84,7 @@ export const mishaps: ReadonlyArray<{ readonly title: string; readonly errors: R
       "PngMetadata.InvalidPng",
       "ImageInfo.UnreadableImage",
       "ComfyError.UploadTooLarge",
+      "ComfyOutputs.UnsafeOutputPath",
       "WorkflowImage.DrawFailed",
       "Theme.ThemeInvalid",
       "NodeCodegen.Outdated",

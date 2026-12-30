@@ -131,16 +131,20 @@ export class ComfyRequestError extends Schema.TaggedError<ComfyRequestError, { r
   }
 }
 
+const isRequestError = Schema.is(ComfyRequestError)
+
 // The answers Effect's `HttpClient.isTransientResponse` counts as worth trying again.
 const transientStatuses: ReadonlyArray<number> = [408, 429, 500, 502, 503, 504]
 
 /**
  * Whether `error` is a transient request failure worth retrying or tripping a
  * circuit breaker on: nothing answered (`ComfyUnreachable`), or ComfyUI (or a
- * proxy in front of it) answered with 408, 429, or 500–504.
+ * proxy in front of it) answered with 408, 429, 500, 502, 503 or 504.
  *
  * `InvalidAnswer` and other 4xx statuses return `false`, matching Effect's
- * `HttpClient.isTransientError`.
+ * `HttpClient.isTransientError`. So does any other error since 0.0.16, so that it
+ * can say which of a run's failures to try again. Give it the `ComfyRequestError`
+ * itself: for its `reason` alone it is `false` too.
  *
  * **Example** (Checking whether a request failure is transient)
  *
@@ -157,7 +161,8 @@ const transientStatuses: ReadonlyArray<number> = [408, 429, 500, 502, 503, 504]
  * @since 0.0.3
  * @category predicates
  */
-export const isTransient = (error: ComfyRequestError): boolean =>
+export const isTransient = (error: unknown): boolean =>
+  isRequestError(error) &&
   Match.valueTags(error.reason, {
     ComfyUnreachable: () => true,
     ErrorStatus: ({ status }) => Array.contains(transientStatuses, status),

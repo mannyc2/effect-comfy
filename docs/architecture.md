@@ -920,6 +920,10 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   released) relies on the layers built on it, which stop first. `ComfyHost`'s `/readyz` says whether
   ComfyUI answers now, for a load balancer; `waitUntilReady` waits, once, before the work starts. The
   waits are `src/internal/lifecycle.ts`, which `PoolLifecycle` shares.
+- `src/ComfyOutputs.ts`: the files of a run, saved in a folder on the caller's side. Names come from ComfyUI,
+  so every one is checked before the first is written, and a different file under the same name is kept:
+  each ComfyUI numbers from what its own folder holds. `comfy run --out` is this, with a line for each file.
+  `test/ComfyOutputs.test.ts` tests it over `FakeComfy`.
 - `src/ComfyUploads.ts`: uploads named by the SHA-256 of their bytes, sent once while a bounded cache
   keeps them, dropped when the `ComfyConnection` connects again, and `retryStale`, which runs an
   effect once more when ComfyUI lost a file it uploaded (see "Uploads named by their content").

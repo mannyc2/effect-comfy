@@ -6,7 +6,7 @@
  *
  * @since 0.0.13
  */
-import { Effect, Option, Schema } from "effect"
+import { Effect, FileSystem, Option, Schema } from "effect"
 import * as Png from "../internal/png.ts"
 import { PythonJson } from "../internal/pythonJson.ts"
 import * as ApiWorkflow from "./ApiWorkflow.ts"
@@ -183,3 +183,34 @@ export const fromBytes = Effect.fnUntraced(
   },
   Effect.catchTag("InvalidPng", ({ message }) => new InvalidWorkflow({ message }))
 )
+
+/**
+ * Reads the workflow file at `path`: JSON in either format, or a PNG that
+ * ComfyUI saved, as `fromBytes` reads its bytes.
+ *
+ * **Example** (Running a workflow from a file)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, FileSystem } from "effect"
+ * import { Samples } from "effect-comfy/testing"
+ * import { Workflow } from "effect-comfy/workflow"
+ *
+ * // In a program of your own: NodeServices.layer, or BunServices.layer.
+ * const Files = FileSystem.layerNoop({
+ *   readFile: () => Effect.succeed(new TextEncoder().encode(JSON.stringify(Samples.upscale)))
+ * })
+ *
+ * const workflow = await Effect.runPromise(Effect.provide(Workflow.fromFile("workflow.json"), Files))
+ * Workflow.classTypes(workflow) // => ["LoadImage", "ImageScaleBy", "SaveImage"]
+ * ```
+ *
+ * @since 0.0.16
+ * @category decoding
+ */
+export const fromFile = Effect.fnUntraced(function* (
+  path: string,
+  options?: { readonly prefer?: "api" | "editor" | undefined }
+) {
+  const fs = yield* FileSystem.FileSystem
+  return yield* fromBytes(yield* fs.readFile(path), options)
+})
