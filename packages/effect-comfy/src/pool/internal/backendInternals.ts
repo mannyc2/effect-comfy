@@ -13,9 +13,12 @@
 import { type Effect, type HashMap, type Layer, Option, type Stream } from "effect"
 import type { CircuitBreaker } from "effect/persistence"
 import { InvalidOption } from "../../ComfyConnection.ts"
-import type { PromptId } from "../../ComfySchema.ts"
+import type { ComfyRequestError, PromptValidationError, WorkflowNotFound } from "../../ComfyError.ts"
+import type { PromptId, TemplateSource } from "../../ComfySchema.ts"
 import type { Gate } from "../../internal/gate.ts"
+import type { Workflow } from "../../workflow/Workflow.ts"
 import type { ComfyBackends } from "../ComfyBackends.ts"
+import type { UnknownBackend } from "../PoolError.ts"
 import type { BackendId } from "../PoolSchema.ts"
 import type { PromptDirectory } from "../PromptDirectory.ts"
 import type { PooledCall } from "./calls.ts"
@@ -66,6 +69,11 @@ export interface BackendInternals {
    * prompts sent to it before this pool started.
    */
   readonly queueRead: (id: BackendId) => Effect.Effect<void>
+  /** The workflow of a template as `id` has it, in the format it is in: `GetWorkflow` gives the editor's alone. */
+  readonly readTemplate: (
+    id: BackendId,
+    source: TemplateSource
+  ) => Effect.Effect<Workflow, PromptValidationError | WorkflowNotFound | ComfyRequestError | UnknownBackend>
   /**
    * Holds a call that queues `promptId` while another call through this
    * pool queues it, until `settled` says the prompt has a settled owner or

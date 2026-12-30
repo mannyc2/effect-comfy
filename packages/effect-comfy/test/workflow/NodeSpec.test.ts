@@ -485,6 +485,19 @@ describe("NodeSpec.fromDefinition", () => {
     })
   )
 
+  it.effect("reads the infinity and the NaN that Python writes in a saved answer as null", () =>
+    Effect.gen(function* () {
+      const saved =
+        '{"Odd": {"name": "Odd", "input": {"required": {"strength": ["FLOAT", {"default": NaN, "max": Infinity}]}}, "output": []}}'
+      assert.deepStrictEqual(
+        yield* Schema.decodeEffect(NodeSpec.ObjectInfoFromJson)(saved),
+        yield* Schema.decodeEffect(NodeSpec.ObjectInfo)({
+          Odd: { name: "Odd", input: { required: { strength: ["FLOAT", { default: null, max: null }] } }, output: [] }
+        })
+      )
+    })
+  )
+
   it.effect("reads outputs that are no list as none", () =>
     Effect.gen(function* () {
       const { outputs } = yield* classOf({ output: "IMAGE", output_name: "image" })

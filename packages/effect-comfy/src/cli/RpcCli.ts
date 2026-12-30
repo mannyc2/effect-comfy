@@ -255,7 +255,18 @@ const JsonText = Schema.String.pipe(
 )
 
 const JsonUnknown = JsonText.pipe(Schema.decodeTo(Schema.fromJsonString(Schema.Unknown)))
-const JsonObject = JsonText.pipe(Schema.decodeTo(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))))
+
+/**
+ * A JSON object as the derived commands take one from a flag: typed, or from
+ * the file that `@file` names, or from stdin as `@-`. For `Flag.withSchema` in a
+ * command written by hand beside the derived ones.
+ *
+ * @since 0.0.16
+ * @category schemas
+ */
+export const JsonObject = JsonText.pipe(
+  Schema.decodeTo(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))
+)
 
 // What a list of plain values holds.
 const plainItem = (field: Codec): Option.Option<Codec> => {

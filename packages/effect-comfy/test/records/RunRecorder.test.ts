@@ -17,6 +17,7 @@ import {
   MutableRef,
   Option,
   Path,
+  Queue,
   Ref,
   Stream,
   String
@@ -76,6 +77,17 @@ const whileRecorded = <A, E, R>(
     yield* Fiber.interrupt(following)
     return result
   })
+
+/** The records of the test's folder, and in `written` each that was written, once the disk is done with it. */
+const watched = Effect.gen(function* () {
+  const records = yield* RunRecords.RunRecords
+  const written = yield* Queue.unbounded<RunRecord.RunRecord>()
+  const Watched = Layer.succeed(RunRecords.RunRecords, {
+    ...records,
+    save: (record) => Effect.andThen(records.save(record), Queue.offer(written, record))
+  })
+  return { Watched, written }
+})
 
 const isQueued = (record: RunRecord.RunRecord) => record.promptId !== undefined
 const isSampling = ({ nodes }: RunRecord.RunRecord) => nodes["3"] !== undefined
@@ -145,29 +157,33 @@ layer(Folder, { buildPerTest: true })("a record", (it) => {
 
   it.effect("shows within about a second how far the run got", () =>
     Effect.gen(function* () {
+      const { Watched, written } = yield* watched
+      const writtenWhen = (isReady: (record: RunRecord.RunRecord) => boolean) =>
+        asTimePasses(Effect.repeat(Queue.take(written), { until: (record) => isReady(record) }))
       const gate = yield* Deferred.make<void>()
       const run = Stream.concat(Stream.make(queued, started), behind(gate, thenNothing(inSampler)))
-      const passed = Effect.gen(function* () {
+      const later = Effect.gen(function* () {
         // Nothing has happened for some time.
-        yield* asTimePasses(recordWhen((record) => sinceStart(record) >= RunRecord.heartbeatMs))
-        const before = yield* Clock.currentTimeMillis
+        yield* writtenWhen((record) => sinceStart(record) >= RunRecord.heartbeatMs)
         yield* Deferred.succeed(gate, undefined)
-        const { nodes } = yield* asTimePasses(recordWhen((record) => isSampling(record)))
-        assert.deepInclude(nodes["3"], { ms: 0, turns: 1, steps: 4, bar: { value: 4, max: 20 } })
-        return (yield* Clock.currentTimeMillis) - before
+        return yield* writtenWhen((record) => isSampling(record))
       })
-      assert.isAtMost(yield* whileRecorded(run, passed), 2_000)
+      const record = yield* provideNew(whileRecorded(run, later), Watched)
+      assert.deepInclude(record.nodes["3"], { ms: 0, turns: 1, steps: 4, bar: { value: 4, max: 20 } })
+      // By the times in the record: the test's clock runs on while the disk works.
+      assert.isAtMost(sinceStart(record) - (record.lastEvent ?? 0), 1_500)
     })
   )
 
   it.effect("is written every few seconds while nothing happens, and tells that the run is lost once it is not", () =>
     Effect.gen(function* () {
+      const { Watched, written } = yield* watched
       const later = Effect.gen(function* () {
-        yield* recordWhen((record) => isQueued(record))
-        // What was still to write of the start is done well within a second.
-        return yield* asTimePasses(recordWhen((record) => sinceStart(record) >= 1_000))
+        // One as the run starts and one as it is queued, for which the test's clock stands still.
+        yield* Queue.takeN(written, 2)
+        return yield* asTimePasses(Queue.take(written))
       })
-      const silent = yield* whileRecorded(thenNothing([queued]), later)
+      const silent = yield* provideNew(whileRecorded(thenNothing([queued]), later), Watched)
       assert.isAtLeast(sinceStart(silent), RunRecord.heartbeatMs)
       assert.isAtMost(sinceStart(silent), 2 * RunRecord.heartbeatMs)
       assert.strictEqual(silent.lastEvent, 0)

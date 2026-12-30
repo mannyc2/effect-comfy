@@ -433,8 +433,8 @@ export const modelsOf = ({ workflow = {} }: Pick<RunRecord, "workflow">): Readon
 
 /**
  * The steps a node did in a second, from its second step on, or `undefined`
- * when it reported fewer than two. Of just two it is too high when the first
- * waited for the model.
+ * when it reported fewer than two, or all of them at once. Of just two it is too
+ * high when the first waited for the model.
  *
  * **Example** (Reading how fast a sampler was)
  *

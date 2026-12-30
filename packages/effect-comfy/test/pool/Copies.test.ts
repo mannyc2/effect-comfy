@@ -6,7 +6,7 @@ import { TestClock } from "effect/testing"
 import { ComfyError, ComfySchema } from "../../src/index.ts"
 import { PoolError, PoolRouting, type PoolSchema } from "../../src/pool/index.ts"
 import { FakeComfy, Samples } from "../../src/testing/index.ts"
-import { answers, down, type Network, passes, passesAfter, refused, type Route, up } from "../network.ts"
+import { answers, down, type Network, passes, passesAfter, refused, type Route, silent, up } from "../network.ts"
 import { gpu0, gpu1, gpu2, gpu3, openPool } from "../pools.ts"
 import { bytesOf, filesOf, loading, type Pool, queuedOn, reading, uploadTo } from "../uploads.ts"
 
@@ -189,8 +189,8 @@ layer(NodeSocket.layerWebSocketConstructor)("A run that loads a file the pool ha
       yield* opened.pool("QueuePrompt", loadsPhoto)
       assert.deepStrictEqual(yield* queuedOn(opened), [1, 0])
       assert.deepStrictEqual(yield* filesOf(opened), [["photo.png: a photo"], ["photo.png: a photo"]])
-      // Each is asked for it, and then it is read from the one that has it.
-      assert.sameMembers([...MutableRef.getAndSet(asked, [])], [gpu0, gpu1, gpu1])
+      // Each is asked for it, it is read from the one that has it, and the other is asked before it is sent it.
+      assert.sameMembers([...MutableRef.getAndSet(asked, [])], [gpu0, gpu1, gpu1, gpu0])
       yield* opened.pool("QueuePrompt", loadsPhoto)
       assert.deepStrictEqual(MutableRef.get(asked), [])
     })
@@ -419,6 +419,31 @@ layer(NodeSocket.layerWebSocketConstructor)("A run that loads a file the pool ha
     })
   )
 
+  test.effect("is sent to a backend with another of its name neither once nor again, and leaves nothing there", () =>
+    Effect.gen(function* () {
+      const opened = yield* openPool([{}, {}], {
+        circuitBreaker: { tripPolicy: CircuitBreaker.consecutive(1), openDuration: "60 seconds" },
+        order: [gpu1, gpu0]
+      })
+      yield* put(opened, gpu1, "its own photo")
+      yield* opened.reach(gpu1, down)
+      yield* Effect.exit(PoolRouting.withBackend(opened.pool("GetSystemStats"), gpu1))
+      yield* uploadTo(opened, gpu0, "photo.png", "a photo")
+      yield* opened.reach(gpu1, up)
+      yield* TestClock.adjust("60 seconds")
+      const run = opened.pool("QueuePrompt", loadsPhoto)
+      yield* Effect.andThen(run, run)
+      assert.deepStrictEqual(yield* queuedOn(opened), [2, 0])
+      assert.deepStrictEqual(yield* sentTo(opened), [1, 1])
+      assert.deepStrictEqual((yield* filesOf(opened))[1], ["photo.png: its own photo"])
+      // Once that one is gone, the next run has the file copied there.
+      yield* opened.fakes[1]!.clearUploads
+      yield* run
+      assert.deepStrictEqual(yield* queuedOn(opened), [2, 1])
+      assert.deepStrictEqual((yield* filesOf(opened))[1], ["photo.png: a photo"])
+    })
+  )
+
   test.effect("has it compared once, however many runs load it at once", () =>
     Effect.gen(function* () {
       const opened = yield* openPool([{}, {}])
@@ -486,6 +511,78 @@ layer(NodeSocket.layerWebSocketConstructor)("A run that loads a file the pool ha
       const inputs = { text: "a cat, 4.5 stars", ckpt_name: "a.safetensors", sampler_name: "euler" }
       yield* opened.pool("QueuePrompt", { workflow: { "1": { class_type: "Any", inputs } } })
       assert.deepStrictEqual(MutableRef.get(asked), [])
+    })
+  )
+})
+
+const sourceOf = (path: string) =>
+  ComfySchema.TemplateSource.cases.Saved.make({ path: ComfySchema.WorkflowPath.make(path) })
+
+layer(NodeSocket.layerWebSocketConstructor)("A saved template that any backend may run", (test) => {
+  // Each loads `cat.png`. The fakes keep the first from the start, in the API format.
+  const paths = ["api/upscale.json", "editor.json"]
+  const open = Effect.gen(function* () {
+    const empty = { fake: { files: [] } }
+    const opened = yield* openPool([empty, empty], { order: [gpu0, gpu1], userdataBackend: "shared" })
+    const saving = { path: ComfySchema.WorkflowPath.make("editor.json"), workflow: Samples.subgraphEditor }
+    yield* Effect.forEach([gpu0, gpu1], (id) => opened.on(id, ({ SaveWorkflow }) => SaveWorkflow(saving)))
+    return opened
+  })
+
+  test.effect.each(paths)("runs with the picture that was uploaded elsewhere: %s", (path) =>
+    Effect.gen(function* () {
+      const opened = yield* open
+      yield* put(opened, gpu0, "its own photo", "cat.png")
+      yield* uploadTo(opened, gpu1, "cat.png", "a photo", { overwrite: true })
+      yield* Stream.runDrain(opened.pool("RunTemplate", { source: sourceOf(path) }))
+      assert.deepStrictEqual(yield* queuedOn(opened), [1, 0])
+      assert.deepStrictEqual(yield* filesOf(opened), [["cat.png: a photo"], ["cat.png: a photo"]])
+    })
+  )
+
+  test.effect.each(paths)("is refused when its picture is another on each, unless given one: %s", (path) =>
+    Effect.gen(function* () {
+      const opened = yield* open
+      yield* put(opened, gpu0, "a photo", "cat.png")
+      yield* put(opened, gpu1, "another photo", "cat.png")
+      const source = sourceOf(path)
+      const error = yield* Effect.flip(Stream.runDrain(opened.pool("RunTemplate", { source })))
+      assert.instanceOf(error, PoolError.BackendRequired)
+      assert.deepStrictEqual(yield* queuedOn(opened), [0, 0])
+      yield* PoolRouting.withBackend(Stream.runDrain(opened.pool("RunTemplate", { source })), gpu1)
+      const uploads = { "Photo.image": { bytes: bytesOf("a bird"), filename: "bird.png" } }
+      yield* Stream.runDrain(opened.pool("RunTemplate", { source, uploads }))
+      assert.deepStrictEqual(yield* queuedOn(opened), [1, 1])
+    })
+  )
+
+  test.effect("is read from one that answers, and is said to be missing when it is", () =>
+    Effect.gen(function* () {
+      const opened = yield* open
+      yield* uploadTo(opened, gpu1, "cat.png", "a photo", { overwrite: true })
+      const path = `/api/userdata/${encodeURIComponent("workflows/api/upscale.json")}`
+      const reads = MutableRef.make(0)
+      const frozen = network("GET", path, () => {
+        MutableRef.increment(reads)
+        return silent
+      })
+      yield* opened.reach(gpu1, frozen)
+      yield* Stream.runDrain(opened.pool("RunTemplate", { source: sourceOf("api/upscale.json") }))
+      assert.strictEqual(MutableRef.get(reads), 1)
+      assert.deepStrictEqual((yield* filesOf(opened))[0], ["cat.png: a photo"])
+      yield* Effect.forEach([gpu1, gpu0], (frozenOne) =>
+        Effect.gen(function* () {
+          const name = `none-${frozenOne}.json`
+          const none = `/api/userdata/${encodeURIComponent(`workflows/${name}`)}`
+          yield* opened.reach(
+            frozenOne,
+            network("GET", none, () => silent)
+          )
+          const error = yield* Effect.flip(Stream.runDrain(opened.pool("RunTemplate", { source: sourceOf(name) })))
+          assert.instanceOf(error, ComfyError.WorkflowNotFound)
+        })
+      )
+      assert.deepStrictEqual(yield* queuedOn(opened), [1, 0])
     })
   )
 })

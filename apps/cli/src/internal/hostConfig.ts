@@ -11,7 +11,6 @@ import {
   Match,
   Option,
   Path,
-  type PlatformError,
   Predicate,
   Record,
   type Redacted,
@@ -25,6 +24,7 @@ import type { Socket } from "effect/socket"
 import { HostObservability, MultiHost } from "effect-comfy/host"
 import { ComfyBackends, ComfyRouter, PoolSchema, PromptDirectory } from "effect-comfy/pool"
 import { HttpUrlFromString } from "./config.ts"
+import { about, type Unusable } from "./unusable.ts"
 
 const PositiveFinite = Schema.Finite.check(Schema.isGreaterThan(0))
 const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0))
@@ -154,37 +154,30 @@ export interface MultiServeOverrides extends BrowserFlags {
 
 // Two hosts on one machine listen on ports of their own, and do not share what
 // they know: `gpu-0` can be another server to each.
-const stateDirectory = (port: number) =>
-  Layer.unwrap(
-    Effect.gen(function* () {
-      const dirs = yield* UserDirectories.UserDirectories
-      const path = yield* Path.Path
-      return KeyValueStore.layerFileSystem(path.join(yield* dirs.state("effect-comfy"), "prompt-directory", `${port}`))
-    })
-  ).pipe(Layer.provide(UserDirectories.layer))
+const stateDirectory = Effect.fnUntraced(function* (port: number) {
+  const path = yield* Path.Path
+  const state = yield* about("your state directory")(UserDirectories.make().state("effect-comfy"))
+  return path.join(state, "prompt-directory", `${port}`)
+})
 
 /** Keeps which backend has which prompt where `--prompt-directory` says: by default on disk, if it can. */
 const promptDirectoryOf = (
   where: string | undefined,
   port: number
-): Effect.Effect<
-  PromptDirectory.PromptDirectory,
-  PlatformError.PlatformError,
-  FileSystem.FileSystem | Path.Path | Scope.Scope
-> => {
+): Effect.Effect<PromptDirectory.PromptDirectory, Unusable, FileSystem.FileSystem | Path.Path | Scope.Scope> => {
   if (where === "memory") {
     return PromptDirectory.memory()
   }
-  const onDisk = Effect.flatMap(
-    Layer.build(where === undefined || where === "auto" ? stateDirectory(port) : KeyValueStore.layerFileSystem(where)),
-    (store) => Effect.provideContext(PromptDirectory.keyValueStore(), store)
-  )
+  const onDisk = Effect.gen(function* () {
+    const folder = where === undefined || where === "auto" ? yield* stateDirectory(port) : where
+    const store = yield* about(folder)(Layer.build(KeyValueStore.layerFileSystem(folder)))
+    return yield* Effect.provideContext(PromptDirectory.keyValueStore(), store)
+  })
   return where === undefined
-    ? Effect.catchTag(onDisk, "PlatformError", (error) =>
+    ? Effect.catchTag(onDisk, "Unusable", ({ message }) =>
         Effect.andThen(
           Effect.logWarning(
-            "Which backend has which prompt is kept in memory, so a restart forgets it (--prompt-directory)",
-            error
+            `Which backend has which prompt is kept in memory, so a restart forgets it (--prompt-directory). ${message}`
           ),
           PromptDirectory.memory()
         )
@@ -230,7 +223,7 @@ export const buildMultiHostLayer = Effect.fnUntraced(function* (
 ): Effect.fn.Return<
   Layer.Layer<
     never,
-    PlatformError.PlatformError,
+    Unusable,
     HttpRouter.HttpRouter | HttpClient.HttpClient | Socket.WebSocketConstructor | FileSystem.FileSystem | Path.Path
   >,
   InvalidHostConfig

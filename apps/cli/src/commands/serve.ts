@@ -11,7 +11,6 @@ import {
   Layer,
   Option,
   type Path,
-  type PlatformError,
   Result,
   Schema,
   String
@@ -34,6 +33,7 @@ import {
   UserdataTargetSchema
 } from "../internal/hostConfig.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
+import type { Unusable } from "../internal/unusable.ts"
 
 /**
  * Default limit on one WebSocket message, in bytes (32 MiB): fits roughly a
@@ -111,7 +111,7 @@ export const serve = <E, EN, RN>(options: {
   readonly connection: Layer.Layer<ComfyConnection.ComfyConnection, EN, RN>
 }): Subcommand<
   "serve",
-  E | EN | Config.ConfigError | MissingToken | InvalidHostConfig | PlatformError.PlatformError,
+  E | EN | Config.ConfigError | MissingToken | InvalidHostConfig | Unusable,
   RN | HttpClient.HttpClient | Socket.WebSocketConstructor | FileSystem.FileSystem | Path.Path
 > =>
   Command.make(

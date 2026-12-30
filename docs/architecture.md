@@ -264,7 +264,7 @@ How the handlers do it:
 - An answer that breaks off is `ComfyUnreachable`, as one that never came: ComfyUI may have done
   what was asked, so a check is let go, and a lost `POST /api/prompt` looks its prompt up.
   `InvalidAnswer` is for an answer that came whole and is not JSON, or has another shape.
-- ComfyUI's answers, messages and saved prompts are read with `internal/pythonJson.ts`: Python writes
+- ComfyUI's answers, messages, saved prompts and saved node lists are read with `internal/pythonJson.ts`: Python writes
   `NaN` and the infinities, which `JSON.parse` refuses, and one node's number must not make the
   whole history unreadable. They are read as `null`.
 - A validation report is read part by part (`internal/wire.ts`), not with one schema: a custom
@@ -495,6 +495,11 @@ and opt-in `healthEndpoints` on `ComfyHost`):
       `internal/uploads.ts`). The API format says which input a value is. The editor's does not without
       ComfyUI's definitions, so there a node that is given one file is taken to load none of its own. A file no
       backend holds is left to ComfyUI, which reports it missing as it would without a pool.
+    - A call that runs a saved template has only its path. With `userdataBackend: "shared"` any backend may run
+      it, so the pool first reads it, from whichever backend in use answers first (`savedWorkflow` in
+      `internal/scatter.ts`), and then runs what it read. One saved on a single backend runs there, and
+      loads that backend's own file of a name when it has one: the pool doesn't look into it, nor into a gallery
+      template.
     - A backend may also report a file missing that the pool has on record there, when its container was made
       anew at the same address, or that the pool didn't ask for. The pool then asks who has the file (those on
       record, when there is a record), copies it there when it is one file, and sends the prompt once more. Runs
@@ -526,7 +531,9 @@ and opt-in `healthEndpoints` on `ComfyHost`):
       until the file is uploaded without it.
       Otherwise the backend may have a file that nobody was told of: it was out of use or didn't answer when
       the upload was stored, or the file got there another way since. That file stays as it is, and the run goes
-      to the next backend, or fails with `UploadNotCopied` where there is none.
+      to the next backend, or fails with `UploadNotCopied` where there is none. So the backend is asked for the
+      file before it is sent such a copy. ComfyUI would store the copy under another name, and be sent it again by
+      each run that is to go there.
     - Limits: the pool cannot tell when a backend's disk was wiped, until
       ComfyUI reports a file missing. It can when the id came to name another server (`register`, `update`):
       that one is believed to have only the uploads it was given since, unless no other backend has the file
@@ -1029,7 +1036,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
 - `src/cli/RpcCli.ts`: `RpcCli.make(group, { name, client, expose, headers? })` derives
   `comfy get-system-stats` and `comfy queue-prompt --workflow '{...}' --front`, one
   subcommand per procedure in `expose`. A flag that takes JSON reads it from `@file` or, as `@-`, from
-  stdin, since one argument holds 128 KB at most, and one that takes a list of plain values takes one of
+  stdin, since one argument holds 128 KB at most (`RpcCli.JsonObject` does so for a command written by
+  hand, such as `comfy upload-asset`), and one that takes a list of plain values takes one of
   them as it is. Every command with a payload takes `--json '{...}'`, and
   flags override its fields; the flags are the fields of the payload's encoded form, so a
   `Schema.Class` payload has them too and a union of objects has those of them all

@@ -39,7 +39,7 @@ export interface Upload {
 export const makeCopier = (
   backends: ComfyBackends["Service"],
   directory: PromptDirectory,
-  { withGuardedRead }: Scatter
+  { isSame, withGuardedRead }: Scatter
 ) => {
   const holds = (file: ImageRef, to: BackendId): Effect.Effect<boolean> =>
     Effect.map(directory.locateArtifact(file), (holders) => Array.contains(holders, to))
@@ -66,27 +66,34 @@ export const makeCopier = (
             )
           )
         )
-        yield* target.procedures
-          .UploadImage({
-            image: read.bytes,
-            filename: file.filename,
-            subfolder: file.subfolder,
-            type: file.type,
-            overwrite: record?.replaces === true
-          })
-          .pipe(
-            // ComfyUI keeps a file of its own and gives the copy another name,
-            // so the write would load the wrong one.
-            Effect.filterOrFail(
-              ({ filename }) => filename === file.filename,
-              ({ filename }) =>
-                errorStatus(
-                  409,
-                  `ComfyUI stored it as ${filename}, to keep a file of its own. Uploaded with overwrite, it replaces that one`
-                )
-            ),
-            Effect.mapError((cause) => new UploadNotCopied({ file, from: read.from, to, step: "upload", cause }))
-          )
+        const overwrite = record?.replaces === true
+        // One that has another file of the name would be sent the copy again by
+        // each write that comes here, so it is asked first, and sent it if it can't say.
+        const isTaken = !overwrite && !(yield* Effect.orElseSucceed(isSame(to, file, read.bytes), () => true))
+        const stored = isTaken
+          ? Effect.fail(
+              errorStatus(409, "ComfyUI has another file of that name. Uploaded with overwrite, it replaces that one")
+            )
+          : target.procedures.UploadImage({
+              image: read.bytes,
+              filename: file.filename,
+              subfolder: file.subfolder,
+              type: file.type,
+              overwrite
+            })
+        yield* stored.pipe(
+          // ComfyUI keeps a file of its own and gives the copy another name,
+          // so the write would load the wrong one.
+          Effect.filterOrFail(
+            ({ filename }) => filename === file.filename,
+            ({ filename }) =>
+              errorStatus(
+                409,
+                `ComfyUI stored it as ${filename}, to keep a file of its own. Uploaded with overwrite, it replaces that one`
+              )
+          ),
+          Effect.mapError((cause) => new UploadNotCopied({ file, from: read.from, to, step: "upload", cause }))
+        )
         yield* record === undefined ? Effect.void : directory.recordCopy(file, record.version, to)
         yield* Effect.logDebug("Copied an upload to the backend that runs the write").pipe(
           Effect.annotateLogs({ from: read.from, to })

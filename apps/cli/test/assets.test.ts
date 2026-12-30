@@ -79,6 +79,21 @@ layer(envWith({ assets: true, assetHashing: true }), { buildPerTest: true })("co
     }).pipe(Effect.scoped)
   )
 
+  it.effect("upload-asset and create-asset-from-hash read the metadata from a file, as update-asset does", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const { directory, file } = yield* photo
+      yield* fs.writeFileString(`${directory}/meta.json`, '{"rating":5}')
+      const metadata = ["--user-metadata", `@${directory}/meta.json`]
+      yield* comfy(["upload-asset", file, "--tag", "input", ...metadata])
+      const made = yield* printed(ComfySchema.CreatedAsset)
+      assert.deepStrictEqual(made.userMetadata, { rating: 5 })
+      const hash = Option.getOrThrow(Option.fromUndefinedOr(made.hash))
+      yield* comfy(["create-asset-from-hash", hash, "--name", "again", ...metadata])
+      assert.deepStrictEqual((yield* printed(ComfySchema.CreatedAsset)).userMetadata, { rating: 5 })
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("exposes run output asset ids in CLI list-jobs, get-job and get-history", () =>
     Effect.gen(function* () {
       const client = yield* ComfyClient.ComfyClient

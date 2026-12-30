@@ -24,7 +24,7 @@ export interface Bar {
  * ComfyUI tells of a step when it has given it to the GPU, which is then up to a
  * step behind, but not after a first one that waited for the model's weights. So
  * the second comes too soon after that one. A reading counts when it is of more
- * steps than the one before, and came later.
+ * steps than the one before, and came a millisecond later or more.
  */
 export interface Steps {
   readonly value: number
@@ -100,8 +100,9 @@ const counted = (before: Steps | undefined, value: number, at: number): Steps =>
   if (before === undefined) {
     return { value, readings: 1, firstAt: at, from: { value, at }, lastAt: at }
   }
-  if (value === before.value || at === before.lastAt) {
-    return { ...before, value }
+  // Steps told at once are read some microseconds apart. Those of the first word were all done by then.
+  if (value === before.value || Math.abs(at - before.lastAt) < 1) {
+    return { ...before, value, from: before.readings === 1 ? { value, at: before.firstAt } : before.from }
   }
   return {
     ...before,

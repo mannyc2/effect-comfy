@@ -48,12 +48,22 @@ const troubles: ReadonlyArray<readonly [tag: string, says: string]> = [
   ["BadResource", "This is not a file"]
 ]
 
+const isNotFolder = Schema.is(Schema.Struct({ code: Schema.Literal("ENOTDIR") }))
+
 // What the system says of any other, such as a full disk, is in the cause.
 const reasonOf = (error: { readonly message: string }): string => {
   if (!PlatformError.isPlatformError(error)) {
     return error.message
   }
   const { reason } = error
+  // What Effect itself refuses, such as a user without a home folder, it says in words.
+  if (reason.description !== undefined) {
+    return reason.description
+  }
+  // A `BadResource` too, but the file is not the one that was given.
+  if (isNotFolder(reason.cause)) {
+    return "A part of this path is a file, not a folder"
+  }
   return Option.match(
     Array.findFirst(troubles, ([tag]) => Predicate.isTagged(reason, tag)),
     {

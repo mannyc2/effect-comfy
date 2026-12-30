@@ -18,6 +18,7 @@ import { linkValueSchema } from "../internal/linkValues.ts"
 import { NullAsMissing } from "../internal/nullAsMissing.ts"
 import { bounded, Integer } from "../internal/numbers.ts"
 import { oneOf } from "../internal/oneOf.ts"
+import { fromPythonJson } from "../internal/pythonJson.ts"
 import { typedField } from "../internal/typedField.ts"
 import * as DecimalText from "./internal/decimalText.ts"
 
@@ -102,6 +103,16 @@ export const ObjectInfo = Schema.Record(Schema.String, NodeDefinition)
  * @category definitions
  */
 export type ObjectInfo = typeof ObjectInfo.Type
+
+/**
+ * `ObjectInfo` from the text of a saved answer, as `curl` writes it to a file.
+ * A `NaN` or an infinity, which Python writes though JSON has neither, is read
+ * as `null`, as `GetObjectInfo` gives it.
+ *
+ * @since 0.0.16
+ * @category definitions
+ */
+export const ObjectInfoFromJson = fromPythonJson(ObjectInfo)
 
 // -----------------------------------------------------------------------------
 // Models
