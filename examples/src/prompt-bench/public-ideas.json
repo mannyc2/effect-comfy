@@ -1,0 +1,476 @@
+[
+  {
+    "id": "pub-01-bus-shelter",
+    "prompt": "A commuter waiting under a glass bus shelter in light rain.",
+    "checks": [
+      "There is one commuter waiting under a glass bus shelter",
+      "Rain is visible on the street or glass",
+      "No garbled or misspelled signage appears"
+    ],
+    "width": 1280,
+    "height": 896
+  },
+  {
+    "id": "pub-02-shopkeepers-handshake",
+    "prompt": "Two shopkeepers shaking hands outside a bakery.",
+    "checks": [
+      "Two people are shaking hands",
+      "Each person has a normal count of hands and arms",
+      "They stand outside a bakery storefront"
+    ],
+    "width": 1280,
+    "height": 896
+  },
+  {
+    "id": "pub-03-bakery-chalkboard",
+    "prompt": "A sidewalk chalkboard reading \"FRESH RYE\" above \"SOLD OUT AT NOON\".",
+    "checks": [
+      "A sidewalk chalkboard is shown",
+      "The text \"FRESH RYE\" is legible and spelled correctly",
+      "The text \"SOLD OUT AT NOON\" sits below \"FRESH RYE\" and is spelled correctly"
+    ],
+    "width": 896,
+    "height": 1152
+  },
+  {
+    "id": "pub-04-three-pears",
+    "prompt": "Three green pears on a scratched oak table.",
+    "checks": ["There are exactly three green pears", "The pears rest on a wooden table with visible scratches"],
+    "width": 1024,
+    "height": 1024
+  },
+  {
+    "id": "pub-05-red-bicycle",
+    "prompt": "A red bicycle leaning against a pale yellow stucco wall.",
+    "checks": ["A red bicycle leans against a wall", "The wall is pale yellow stucco"],
+    "width": 1280,
+    "height": 896
+  },
+  {
+    "id": "pub-06-empty-diner",
+    "prompt": "An empty chrome diner counter late at night.",
+    "checks": ["A chrome diner counter is shown", "No people sit at the counter", "It is clearly nighttime"],
+    "width": 1280,
+    "height": 896
+  },
+  {
+    "id": "pub-07-snowy-tram",
+    "prompt": "A yellow tram crossing a stone bridge in heavy snow.",
+    "checks": ["A yellow tram crosses a stone bridge", "Heavy snow is falling or blanketing the bridge"],
+    "width": 1280,
+    "height": 896
+  },
+  {
+    "id": "pub-08-lighthouse-storm",
+    "prompt": "A white lighthouse on dark cliffs during an ocean gale.",
+    "checks": ["A white lighthouse stands on dark cliffs", "Stormy sea waves and heavy weather are visible"],
+    "width": 896,
+    "height": 1152
+  },
+  {
+    "id": "pub-09-ceramic-bowl",
+    "prompt": "Studio photograph of a speckled stoneware bowl on raw linen.",
+    "checks": ["It looks like a studio photograph", "A speckled stoneware bowl rests on raw linen cloth"],
+    "width": 1024,
+    "height": 1024
+  },
+  {
+    "id": "pub-10-open-sign",
+    "prompt": "A neon \"OPEN\" sign glowing in a rainy barbershop window.",
+    "checks": ["A glowing neon sign reads \"OPEN\" accurately", "The sign hangs in a rain-streaked barbershop window"],
+    "width": 1024,
+    "height": 1024
+  },
+  {
+    "id": "pub-11-two-cats-sofa",
+    "prompt": "Two orange cats curled asleep on a dark green velvet sofa.",
+    "checks": ["Exactly two orange cats are asleep", "They lie on a dark green velvet sofa"],
+    "width": 1280,
+    "height": 896
+  },
+  {
+    "id": "pub-12-ink-owl",
+    "prompt": "Black-and-white ink illustration of a barn owl perched on a fence post.",
+    "checks": ["It is a black-and-white ink illustration", "A barn owl perches on a wooden fence post"],
+    "width": 896,
+    "height": 1152
+  },
+  {
+    "id": "pub-13-ferry-fog",
+    "prompt": "A passenger ferry emerging from morning harbor fog.",
+    "checks": ["A passenger ferry is visible on the water", "Thick harbor fog partially shrouds the background"],
+    "width": 1280,
+    "height": 896
+  },
+  {
+    "id": "pub-14-kite-beach",
+    "prompt": "A child flying a diamond kite on a windy empty beach.",
+    "checks": ["One child flies a diamond-shaped kite", "The beach is windy and otherwise empty"],
+    "width": 1280,
+    "height": 896
+  },
+  {
+    "id": "pub-15-mending-net",
+    "prompt": "An older fisherman mending a blue fishing net on wooden pilings.",
+    "checks": [
+      "An older person mends a blue fishing net",
+      "Hands and arms are anatomically consistent",
+      "Wooden dock pilings are visible"
+    ],
+    "width": 1024,
+    "height": 1024
+  },
+  {
+    "id": "pub-16-greenhouse-bench",
+    "prompt": "Rows of terracotta seedling pots inside a foggy glass greenhouse.",
+    "checks": ["Multiple terracotta pots hold small seedlings", "They sit inside a foggy glass greenhouse"],
+    "width": 1280,
+    "height": 896
+  },
+  {
+    "id": "pub-17-brass-compass",
+    "prompt": "Macro photo of a tarnished brass pocket compass on a paper chart.",
+    "checks": ["It is a close-up macro photograph", "A tarnished brass compass lies on a printed nautical chart"],
+    "width": 1024,
+    "height": 1024
+  },
+  {
+    "id": "pub-18-accordion-player",
+    "prompt": "A street musician playing a red accordion on cobblestone steps.",
+    "checks": [
+      "One musician plays a red accordion",
+      "The musician is framed cleanly without accidentally cropped head",
+      "Cobblestone steps appear beneath them"
+    ],
+    "width": 896,
+    "height": 1152
+  },
+  {
+    "id": "pub-19-wooden-canoe",
+    "prompt": "A cedar canoe tied to a mossy dock on a mirror-still lake.",
+    "checks": ["A wooden cedar canoe is tied to a mossy dock", "The lake water shows calm reflections"],
+    "width": 1280,
+    "height": 896
+  },
+  {
+    "id": "pub-20-watercolor-sparrow",
+    "prompt": "Loose watercolor painting of a house sparrow on a plum branch.",
+    "checks": [
+      "It is a loose watercolor painting on paper",
+      "A small brown sparrow perches on a flowering or fruiting plum branch"
+    ],
+    "width": 896,
+    "height": 1152
+  },
+  {
+    "id": "pub-21-hardware-drawers",
+    "prompt": "A wall of labeled wooden hardware drawers in an old workshop.",
+    "checks": ["A wall of many small wooden drawers fills the frame", "The setting is an aged workshop"],
+    "width": 1280,
+    "height": 896
+  },
+  {
+    "id": "pub-22-vinyl-crates",
+    "prompt": "Warm photograph of hand-lettered vinyl record bins inside a cramped shop.",
+    "checks": ["It is a warm interior photograph", "Crates or bins packed with vinyl records fill a cramped shop"],
+    "width": 1280,
+    "height": 896
+  },
+  {
+    "id": "pub-23-espresso-pour",
+    "prompt": "Close-up of dark espresso pouring into a thick white porcelain demitasse.",
+    "checks": ["Dark espresso pours into a white porcelain cup", "The framing is a tight close-up"],
+    "width": 1024,
+    "height": 1024
+  },
+  {
+    "id": "pub-24-woodblock-crane",
+    "prompt": "Japanese woodblock print of a crane wading in winter reeds.",
+    "checks": [
+      "It has the flat color planes and carved linework of a woodblock print",
+      "One crane wades among dry winter reeds"
+    ],
+    "width": 896,
+    "height": 1152
+  },
+  {
+    "id": "pub-25-empty-alley-neon",
+    "prompt": "An empty wet side street at midnight lit by a single blue lantern.",
+    "checks": ["The narrow street is wet and empty of people", "A single blue lantern illuminates the scene at night"],
+    "width": 896,
+    "height": 1152
+  },
+  {
+    "id": "pub-26-jazz-poster-stacked",
+    "prompt": "Screenprinted concert poster of a brass trumpet floating over dark indigo waves. Bold cream title \"HARBOR JAZZ\" at top, and three stacked smaller lines at the bottom reading \"OCT 14\", \"PIER SIX\", and \"DOORS 8PM\".",
+    "checks": [
+      "It is a screenprinted poster showing a brass trumpet over dark indigo waves",
+      "The title \"HARBOR JAZZ\" appears at the top in cream lettering",
+      "The three lines \"OCT 14\", \"PIER SIX\", and \"DOORS 8PM\" are stacked vertically at the bottom rather than in one horizontal row"
+    ],
+    "width": 896,
+    "height": 1280
+  },
+  {
+    "id": "pub-27-ballroom-waltz",
+    "prompt": "Candid 35mm film photograph of a couple waltzing alone in an empty timber hall lit by tall arched windows. His right hand rests on her back, her left hand rests on his shoulder, and their other two hands are joined together.",
+    "checks": [
+      "Exactly one couple waltzes in an empty timber hall with no onlookers",
+      "Neither dancer has an extra hand or arm",
+      "The hall is lit by tall arched windows on 35mm film"
+    ],
+    "width": 1280,
+    "height": 896
+  },
+  {
+    "id": "pub-28-minimal-vase",
+    "prompt": "Minimalist studio photograph of one matte black stoneware cylinder vase holding a single dried eucalyptus stem on a pale plaster plinth against a seamless warm gray backdrop, soft window light from the left, no other objects.",
+    "checks": [
+      "There is exactly one matte black cylinder vase with one eucalyptus stem",
+      "The backdrop is clean seamless warm gray with soft directional light from the left",
+      "No extra props, foliage, or clutter were added"
+    ],
+    "width": 896,
+    "height": 1152
+  },
+  {
+    "id": "pub-29-bookshop-cat-window",
+    "prompt": "Street photograph taken from outside a narrow corner bookshop on an overcast afternoon. Through the multipane glass window, a black-and-white cat sleeps on stacked paperbacks, while gold leaf lettering on the glass reads \"RIVER BOOKS\".",
+    "checks": [
+      "The view looks from outside through a multipane bookshop window",
+      "A black-and-white cat sleeps on stacked books behind the glass",
+      "Gold lettering on the window reads \"RIVER BOOKS\""
+    ],
+    "width": 1280,
+    "height": 896
+  },
+  {
+    "id": "pub-30-architectural-courtyard",
+    "prompt": "Architectural daylight photograph of a quiet concrete courtyard centered on a rectangular reflecting pool. A single olive tree stands in the upper-left corner, crisp diagonal afternoon shadows cross the pale concrete walls, straight vertical lines, medium-format clarity.",
+    "checks": [
+      "A concrete courtyard features a rectangular reflecting pool in the center",
+      "One olive tree stands in the upper-left area",
+      "Crisp diagonal shadows fall across concrete walls with straight verticals"
+    ],
+    "width": 1280,
+    "height": 896
+  },
+  {
+    "id": "pub-31-potter-hands",
+    "prompt": "Close-up documentary photograph from slightly above showing a potter's clay-coated hands shaping a tall narrow bottle on a spinning wheel. Fine wet slip sprays off the rim, warm tungsten shop lamp overhead, shallow focus on the fingers.",
+    "checks": [
+      "Two clay-coated hands shape a tall narrow bottle on a potter's wheel",
+      "Each hand has natural fingers and anatomy",
+      "Warm overhead lighting illuminates wet clay texture"
+    ],
+    "width": 1024,
+    "height": 1024
+  },
+  {
+    "id": "pub-32-alpine-hut-dusk",
+    "prompt": "Wide landscape oil painting of a small timber alpine hut perched on a rocky ridge above a valley of low clouds at blue hour. One warm amber square window glows in the hut while pale pink alpenglow touches distant snow peaks.",
+    "checks": [
+      "It is an oil painting with visible brushwork",
+      "A small timber hut sits on a rocky ridge above valley clouds",
+      "One warm amber window glows against blue-hour dusk and pink distant peaks"
+    ],
+    "width": 1344,
+    "height": 768
+  },
+  {
+    "id": "pub-33-cafe-menu-board",
+    "prompt": "Eye-level photograph of a wooden menu board mounted on white subway tile inside a bright bakery. Painted black lettering lists \"ESPRESSO 3\", \"OAT LATTE 5\", and \"CARDAMOM BUN 4\" in three clean rows, with a small brass sconce glowing above.",
+    "checks": [
+      "A wooden menu board hangs on white subway tile",
+      "The three items \"ESPRESSO 3\", \"OAT LATTE 5\", and \"CARDAMOM BUN 4\" are readable on separate rows",
+      "A brass sconce sits above the board"
+    ],
+    "width": 896,
+    "height": 1152
+  },
+  {
+    "id": "pub-34-isometric-tailor",
+    "prompt": "Detailed gouache cutaway illustration of a small two-story tailor's workshop. Downstairs, bolts of plaid wool line shelves beside a cutting table and brass shears; upstairs, a single sewing machine sits under a skylight next to a dress form.",
+    "checks": [
+      "It is a gouache cutaway illustration showing two floors",
+      "Downstairs holds fabric bolts, a cutting table, and shears",
+      "Upstairs holds a sewing machine and a dress form beneath a skylight"
+    ],
+    "width": 1024,
+    "height": 1024
+  },
+  {
+    "id": "pub-35-subway-reading",
+    "prompt": "Natural-light candid photo inside a half-empty commuter train car crossing a river bridge at sunrise. On the left bench, a passenger in a wool coat reads a folded broadsheet newspaper while warm low sun cuts across scuffed metal floors.",
+    "checks": [
+      "Inside a commuter train crossing a bridge in warm low sunrise light",
+      "One passenger on the left bench reads a folded newspaper in a wool coat",
+      "The train car is mostly empty rather than crowded"
+    ],
+    "width": 1280,
+    "height": 896
+  },
+  {
+    "id": "pub-36-risograph-botanical",
+    "prompt": "Two-color risograph print in cobalt blue and fluorescent coral ink on cream cotton paper, depicting a cutaway pomegranate on the left and a sprig of rosemary on the right, subtle halftone grain and slight print misregistration, no text.",
+    "checks": [
+      "Uses only cobalt blue and coral ink tones on cream paper in risograph style",
+      "A cutaway pomegranate sits on the left and a rosemary sprig on the right",
+      "There is no text anywhere on the print"
+    ],
+    "width": 1024,
+    "height": 1024
+  },
+  {
+    "id": "pub-37-watchmaker-bench",
+    "prompt": "Overhead flat-lay studio photograph of a watchmaker's dark green cutting mat arranged neatly with a disassembled brass pocket watch movement in the center, four fine screwdrivers lined vertically on the right, and a loupe in the upper-left corner.",
+    "checks": [
+      "Shot directly overhead as a flat lay on a dark green mat",
+      "A disassembled brass watch movement sits in the center",
+      "Screwdrivers lie vertically on the right and a loupe sits in the upper left"
+    ],
+    "width": 1024,
+    "height": 1024
+  },
+  {
+    "id": "pub-38-rainy-crosswalk-reflections",
+    "prompt": "Low-angle night street photograph after heavy rain looking down a quiet city crosswalk. Amber traffic signals and red brake lights stretch across puddles in the wet asphalt, while one pedestrian holding a clear umbrella walks away in the middle distance.",
+    "checks": [
+      "Low-angle night shot across a wet crosswalk with amber and red puddle reflections",
+      "One pedestrian with a clear umbrella walks away in the midground"
+    ],
+    "width": 1280,
+    "height": 896
+  },
+  {
+    "id": "pub-39-packaging-tea-tin",
+    "prompt": "Commercial product photograph of a cylindrical matte sage-green metal tea tin standing upright on pale travertine stone. Clean dark-charcoal serif text printed on the front reads \"MOUNTAIN OOLONG\" with \"NET WT 100G\" smaller underneath, crisp side lighting, soft shadow to the right.",
+    "checks": [
+      "A matte sage-green cylindrical metal tea tin stands on pale travertine",
+      "The label reads \"MOUNTAIN OOLONG\" with \"NET WT 100G\" below it",
+      "Side lighting casts a soft shadow to the right"
+    ],
+    "width": 896,
+    "height": 1152
+  },
+  {
+    "id": "pub-40-kitchen-sourdough",
+    "prompt": "Editorial food photograph of a crusty round sourdough loaf sliced in half on a heavy end-grain butcher block, steam faintly rising from the open crumb, a linen bread cloth crumpled to the left and a serrated bread knife to the right, cool north window light.",
+    "checks": [
+      "A halved crusty sourdough loaf sits on an end-grain wooden board",
+      "A linen cloth lies to the left and a serrated knife lies to the right",
+      "Soft natural window light illuminates the open bread crumb"
+    ],
+    "width": 1280,
+    "height": 896
+  },
+  {
+    "id": "pub-41-library-study-lamp",
+    "prompt": "Quiet interior photograph of a dark oak reading table in an old public library after sunset. Three green glass banker's lamps glow in a straight row down the center of the table, reflecting softly on polished wood beside open clothbound books, no people.",
+    "checks": [
+      "Exactly three lit green glass banker's lamps sit in a row down an oak table",
+      "Open clothbound books lie on the polished table",
+      "No people appear in the library"
+    ],
+    "width": 1280,
+    "height": 896
+  },
+  {
+    "id": "pub-42-desert-gas-station",
+    "prompt": "Medium-format dusk photograph of a faded turquoise roadside service station along an empty desert highway. Overhead fluorescent canopy tubes flicker on against a deep violet twilight sky while a lone rusted pickup truck sits parked near the far right pump.",
+    "checks": [
+      "A faded turquoise service station stands beside an empty desert highway at dusk",
+      "Fluorescent canopy lights glow beneath a violet twilight sky",
+      "One rusted pickup truck is parked near the right side"
+    ],
+    "width": 1344,
+    "height": 768
+  },
+  {
+    "id": "pub-43-3d-glass-prism",
+    "prompt": "Clean 3D studio render of a thick triangular optical glass prism resting on matte white stone. A narrow beam of white light enters from the upper left and splits into a crisp spectrum fanning across the stone toward the lower right.",
+    "checks": [
+      "It is a clean 3D render of a triangular glass prism on matte white stone",
+      "A white light beam enters from the left and splits into a visible rainbow spectrum to the right"
+    ],
+    "width": 1280,
+    "height": 896
+  },
+  {
+    "id": "pub-44-harbor-boathouse",
+    "prompt": "Pen-and-wash architectural sketch on cream cold-press watercolor paper showing a weathered red wooden boathouse on stilts over low tide mudflats. Loose sepia ink lines define the shingled roof and pilings, washed in muted rust, slate blue, and ochre.",
+    "checks": [
+      "It is a pen-and-wash sketch on textured cream paper",
+      "A weathered red wooden boathouse stands on stilts over mudflats",
+      "Color palette stays muted in rust, slate blue, and ochre"
+    ],
+    "width": 1280,
+    "height": 896
+  },
+  {
+    "id": "pub-45-chess-park-table",
+    "prompt": "Candid afternoon photograph of two elderly friends sitting across from each other at a concrete park chess table beneath dappled sycamore shade. One player reaches with a single hand to move a wooden knight while the other rests their chin on one hand watching.",
+    "checks": [
+      "Two elderly people sit across a concrete park chess table under dappled shade",
+      "Each person's hands and posture are physically consistent with no extra limbs",
+      "A wooden chess set sits on the table between them"
+    ],
+    "width": 1280,
+    "height": 896
+  },
+  {
+    "id": "pub-46-museum-exhibit-poster",
+    "prompt": "Swiss modernist exhibition poster on off-white uncoated stock. A large terracotta circle overlaps a smaller navy rectangle in the middle; crisp black grotesque type aligned left at the top reads \"FORM & CLAY\" and at the bottom right reads \"ZURICH 2026\".",
+    "checks": [
+      "Swiss modernist layout with a terracotta circle overlapping a navy rectangle on off-white paper",
+      "Top-left black grotesque text reads \"FORM & CLAY\"",
+      "Bottom-right text reads \"ZURICH 2026\""
+    ],
+    "width": 896,
+    "height": 1280
+  },
+  {
+    "id": "pub-47-snow-fox-birch",
+    "prompt": "Telephoto wildlife photograph of a single red fox standing alert in fresh powdery snow between pale silver birch trunks. Soft overcast winter daylight, crisp focus on the fox's ears and dark muzzle, foreground birch bark softly blurred on the right edge.",
+    "checks": [
+      "Exactly one red fox stands in fresh snow among silver birch trunks",
+      "Soft overcast winter light with telephoto shallow depth of field",
+      "Blurred foreground birch bark frames the right edge"
+    ],
+    "width": 1280,
+    "height": 896
+  },
+  {
+    "id": "pub-48-bicycle-mechanic",
+    "prompt": "Documentary interior photograph of a cluttered neighborhood bicycle repair shop. In the foreground, an inverted steel touring bike hangs from a blue work stand while a mechanic tunes the rear wheel; rows of spare rims hang along the brick back wall.",
+    "checks": [
+      "A steel bicycle hangs in a blue repair work stand in a cluttered bike shop",
+      "A mechanic works on the rear wheel with natural anatomy",
+      "Spare wheel rims hang along a brick back wall"
+    ],
+    "width": 1280,
+    "height": 896
+  },
+  {
+    "id": "pub-49-linen-shirt-editorial",
+    "prompt": "Natural-light fashion still life of a folded oatmeal-colored linen button-down shirt resting on a pale limestone bench beside a pair of tortoiseshell sunglasses and a small ceramic espresso cup. Mid-morning sunlight casts palm frond shadows across the back wall.",
+    "checks": [
+      "A folded oatmeal linen shirt sits on a pale limestone bench",
+      "Tortoiseshell sunglasses and a small ceramic cup sit beside it",
+      "Sunlight casts palm frond shadows across the back wall"
+    ],
+    "width": 896,
+    "height": 1152
+  },
+  {
+    "id": "pub-50-night-greenhouse-snow",
+    "prompt": "Wide winter night photograph of a gabled glass conservatory glowing warmly from inside amidst a snow-covered botanical garden. Dense tropical ferns press softly against fogged panes while delicate snowflakes fall through the amber light spilling onto fresh snow.",
+    "checks": [
+      "A gabled glass conservatory glows warmly at night in a snow-covered garden",
+      "Tropical greenery is visible through fogged glass panes",
+      "Snow falls through the warm light spilling onto the snow outside"
+    ],
+    "width": 1344,
+    "height": 768
+  }
+]

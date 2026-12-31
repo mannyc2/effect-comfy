@@ -75,6 +75,8 @@ export const write = Effect.fnUntraced(function* (
     ["RpcGroup", "effect/rpc"],
     ["Rpc", "effect/rpc"],
     ["McpServer", "effect/ai"],
+    ["LanguageModel", "effect/ai"],
+    ["Skill", "effect/ai"],
     ["Command", "effect/cli"],
     ["NodeRuntime", "@effect/platform-node"],
     ["NodeServices", "@effect/platform-node"],

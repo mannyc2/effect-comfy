@@ -29,6 +29,10 @@ const slow = FakeComfy.Outcome.cases.Succeed.make({
   progress: { "3": Array.makeBy(50, (value) => ({ value, max: 50, takes: Duration.seconds(1) })) }
 })
 
+// Only Linux has `/dev/full`, a file that is always full.
+const onFullDisk = <Case>(...cases: ReadonlyArray<Case>): ReadonlyArray<Case> =>
+  process.platform === "linux" ? cases : []
+
 const Env = FakeComfy.layerWith({ onPrompt: () => Effect.succeed(slow) }).pipe(
   Layer.provideMerge(Layer.mergeAll(ephemeralLoopbackServer(), NodeSocket.layerWebSocketConstructor)),
   Layer.provideMerge(NodeServices.layer)
@@ -90,8 +94,10 @@ layer(Env)("comfy", (it) => {
     ["an address that is none", "$comfy get-queue", /Expected a valid URL string/, { COMFYUI_URL: "127.0.0.1:8188" }],
     ["the same for an MCP server", "$comfy mcp", /Expected a valid URL string/, { COMFYUI_URL: "127.0.0.1:8188" }],
     ["a workflow file that is missing", "$comfy run missing.json", /missing\.json/],
-    ["a disk that is full", "$comfy convert ok.json > /dev/full", /ENOSPC/],
-    ["the same for a longer text", "$comfy to-ts ok.json --object-info nodes.json > /dev/full", /ENOSPC/]
+    ...onFullDisk<readonly [what: string, script: string, says: RegExp]>(
+      ["a disk that is full", "$comfy convert ok.json > /dev/full", /ENOSPC/],
+      ["the same for a longer text", "$comfy to-ts ok.json --object-info nodes.json > /dev/full", /ENOSPC/]
+    )
   ])("says what is wrong on stderr alone, and once: %s", ([, script, says, env = {}]) =>
     Effect.gen(function* () {
       const { exitCode, stderr, stdout } = yield* ran({
@@ -112,11 +118,11 @@ layer(Env)("comfy", (it) => {
       "mkdir -m 555 locked && $comfy run ok.json --out locked/today",
       /^ERROR\n {2}comfy: \S+locked\/today: Permission denied$/
     ],
-    [
+    ...onFullDisk<readonly [what: string, script: string, says: RegExp]>([
       "a picture, on a full disk",
       "$comfy upload-image ok.json > /dev/null && $comfy get-image ok.json --type input --out /dev/full",
       /^ERROR\n {2}comfy: \/dev\/full: ENOSPC: no space left on device, write$/
-    ],
+    ]),
     [
       "a picture that it may not read",
       "chmod 000 ok.json && $comfy upload-image ok.json",

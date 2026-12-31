@@ -13,8 +13,9 @@ apps/docs/dist-*/
 # Alchemy local state
 .alchemy/
 
-# What examples/src/13-compare-prompts.ts keeps
+# What examples/src/13-compare-prompts.ts and 16-benchmark-skills.ts keep
 evals.db*
+prompt-bench.db*
 
 # A node list saved with `comfy get-object-info`. It names the server's models and input images.
 object_info.json
