@@ -6,14 +6,19 @@ import { publishData } from "./files.ts"
 import { nodeSpecs } from "./specs.ts"
 
 const classes = String.split(
-  "CheckpointLoaderSimple UNETLoader DualCLIPLoader CLIPLoader VAELoader LoraLoader ControlNetLoader ControlNetApplyAdvanced CLIPTextEncode EmptyLatentImage EmptySD3LatentImage EmptyFlux2LatentImage Flux3LayoutPrompt KSampler VAEDecode VAEEncode LoadImage SaveImage PreviewImage ImageScaleBy ImageScaleToTotalPixels UpscaleModelLoader ImageUpscaleWithModel Canny",
+  "CheckpointLoaderSimple UNETLoader DualCLIPLoader CLIPLoader VAELoader LoraLoader ControlNetLoader ControlNetApplyAdvanced CLIPTextEncode EmptyLatentImage EmptySD3LatentImage EmptyFlux2LatentImage Flux3LayoutPrompt KSampler VAEDecode VAEEncode LoadImage SaveImage PreviewImage ImageScaleBy ImageScaleToTotalPixels UpscaleModelLoader ImageUpscaleWithModel Canny TextGenerateV2 PreviewAny",
   " "
 )
 
 const models = {
   checkpoints: ["dreamshaper_8.safetensors", "flux1-schnell-fp8.safetensors", "sd_xl_base_1.0.safetensors"],
   controlnet: ["controlnet-canny-sdxl-1.0.safetensors"],
-  diffusion_models: ["flux1-dev.safetensors", "flux3-image-klein-int8-convrot.safetensors"],
+  diffusion_models: [
+    "flux1-dev.safetensors",
+    "flux3-image-klein-int8-convrot.safetensors",
+    "ideogram_4.6_int8_convrot.safetensors",
+    "krea2_turbo_int8_convrot.safetensors"
+  ],
   loras: ["ink-wash.safetensors", "paper-cut.safetensors"],
   text_encoders: ["clip_l.safetensors", "qwen3vl_4b_int8_convrot.safetensors", "t5xxl_fp8_e4m3fn.safetensors"],
   upscale_models: ["RealESRGAN_x4plus.pth"],

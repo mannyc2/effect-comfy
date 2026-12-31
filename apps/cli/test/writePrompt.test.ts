@@ -1,5 +1,17 @@
-import { assert, layer } from "@effect/vitest"
-import { Array, Effect, FileSystem, Option, Predicate, Record, Schema, Stdio, Stream, String as Str } from "effect"
+import { assert, describe, effect, layer } from "@effect/vitest"
+import {
+  Array,
+  Effect,
+  FileSystem,
+  Formatter,
+  Option,
+  Predicate,
+  Record,
+  Schema,
+  Stdio,
+  Stream,
+  String as Str
+} from "effect"
 import { Headers, HttpClient, HttpClientResponse } from "effect/http"
 import * as Skills from "effect-comfy/skills"
 import { FakeComfy, Samples } from "effect-comfy/testing"
@@ -28,11 +40,16 @@ const nodeInput = (workflow: Readonly<Record<string, unknown>>, node: string, ke
   return Predicate.isObject(inputs) ? Option.getOrUndefined(Record.get(inputs, key)) : undefined
 }
 
+/** Runs a program with a language model that answers like this. All other requests go where they would. */
 const withFakeApi = (answer: (request: RecordedRequest, attempt: number) => Response) =>
   Effect.fnUntraced(function* <A, E, R>(program: Effect.Effect<A, E, R>) {
     const seen: Array<RecordedRequest> = []
+    const others = yield* HttpClient.HttpClient
     const http = HttpClient.make(
       Effect.fnUntraced(function* (request) {
+        if (!Str.endsWith(request.url, "/chat/completions")) {
+          return yield* others.execute(request)
+        }
         const raw = Predicate.isTagged(request.body, "Uint8Array") ? new TextDecoder().decode(request.body.body) : ""
         const body = raw === "" ? undefined : yield* Effect.orElseSucceed(decodeBody(raw), () => raw)
         const recorded: RecordedRequest = {
@@ -450,5 +467,59 @@ layer(Env)("comfy write-prompt", (it) => {
       assert.isTrue(Predicate.isTagged(error, "Unusable"))
       assert.match(error.message, says)
     })
+  )
+})
+
+/** A language model that chooses this one when it is asked to choose, and writes otherwise. */
+const choosing = (label: string) =>
+  withFakeApi(({ body }) =>
+    completion(Str.includes(Formatter.formatJson(body), "Which model should make") ? `{"model": "${label}"}` : "A cat.")
+  )
+
+/** A ComfyUI with these files of models. */
+const having = (models: FakeComfy.Options["models"]) =>
+  Effect.provide(layerWith({ ...(models !== undefined && { models }) }))
+
+describe("comfy write-prompt without --for", () => {
+  effect("has the language model choose among the models that ComfyUI has, and says so", () =>
+    Effect.gen(function* () {
+      const { seen, value } = yield* choosing("ideogram-4")(comfy(["write-prompt", "a poster", "--model", "m"]))
+      assert.strictEqual(seen.length, 2)
+      const asked = Formatter.formatJson(Array.head(seen))
+      assert.include(asked, "krea-2")
+      assert.notInclude(asked, "moss-image")
+      assert.strictEqual(yield* instructionsIn(seen), Skills.ideogram4.instructions)
+      assert.deepStrictEqual(value.out, ["A cat."])
+      assert.deepStrictEqual(value.err, [
+        `writing for ideogram-4, since its skill says: Good at lettering, such as signs, logos and captions, and at designs with a set layout and set colours.\nchosen from ideogram-4, krea-2. Name another with --for`
+      ])
+    }).pipe(
+      having({
+        diffusion_models: ["krea2_turbo.safetensors", "ideogram_4.6.safetensors"],
+        checkpoints: ["v1-5-pruned-emaonly.safetensors"]
+      })
+    )
+  )
+
+  effect("asks nobody when only one of them has a skill", () =>
+    Effect.gen(function* () {
+      const { seen, value } = yield* choosing("krea-2")(comfy(["write-prompt", "a cat", "--model", "m"]))
+      assert.strictEqual(seen.length, 1)
+      assert.deepStrictEqual(value.err, ["writing for krea-2, the only model of this ComfyUI with a skill"])
+    }).pipe(having({ diffusion_models: ["krea2_turbo.safetensors"], checkpoints: [] }))
+  )
+
+  effect("says so when none of them has a skill", () =>
+    Effect.gen(function* () {
+      const { value } = yield* choosing("krea-2")(refused(["write-prompt", "a cat", "--model", "m"]))
+      assert.match(value.error.message, /^ComfyUI: No skill is for a model that it has\. Name one with --for: .*krea-2/)
+    }).pipe(having({ checkpoints: ["v1-5-pruned-emaonly.safetensors"], diffusion_models: [] }))
+  )
+
+  effect("fails when the language model chooses a model that there isn't", () =>
+    Effect.gen(function* () {
+      const { value } = yield* choosing("midjourney")(refused(["write-prompt", "a cat", "--model", "m"]))
+      assert.match(value.error.message, /^the language model: /)
+    }).pipe(having({ diffusion_models: ["krea2_turbo.safetensors", "ideogram_4.6.safetensors"], checkpoints: [] }))
   )
 })

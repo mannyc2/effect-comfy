@@ -7,6 +7,7 @@
  *
  * `--for` also takes the name of a model or of a skill, and the folder of a skill, such as
  * the one that a model's maker publishes. The files that its SKILL.md names go with it.
+ * Without `--for`, the language model first chooses among the models that ComfyUI has.
  *
  * Environment variables for OpenAI-compatible services (read only when `--clip`
  * is not used):
@@ -38,11 +39,11 @@ import {
   Stream,
   String
 } from "effect"
-import { LanguageModel, Skill } from "effect/ai"
+import { type AiError, DecisionModel, LanguageModel, Skill } from "effect/ai"
 import { Argument, Command, Flag } from "effect/cli"
 import type { Headers, HttpClient } from "effect/http"
 import { RpcClient } from "effect/rpc"
-import { ComfyClient, ComfyLanguageModel } from "effect-comfy"
+import { ComfyClient, ComfyLanguageModel, LanguageDecisionModel } from "effect-comfy"
 import type { RpcCli } from "effect-comfy/cli"
 import * as Skills from "effect-comfy/skills"
 import { EditorWorkflow, NodeSpec, Recipe, Workflow } from "effect-comfy/workflow"
@@ -219,6 +220,57 @@ const findSkill = Effect.fnUntraced(function* <E, R, EH, RH>(
   })
 })
 
+// The rest of a description is for whoever looks for the skill.
+const reasonFor = ({ frontmatter: { description } }: Skill.Skill): string =>
+  Option.getOrElse(
+    Option.flatMap(String.match(description, /(?<=\. )Good [^.]*\./u), (found) => Array.head(found)),
+    () => description
+  )
+
+/** The skill that suits a request best, of the models that ComfyUI has. */
+const chooseSkill = Effect.fnUntraced(function* <E, R, EH, RH>(
+  request: string,
+  skills: ReadonlyArray<Skill.Skill>,
+  client: Effect.Effect<ComfyClient.ComfyClient["Service"], E, R>,
+  headers: Effect.Effect<Headers.Headers, EH, RH> | undefined
+) {
+  const listing = Effect.scoped(
+    Effect.flatMap(client, (comfy) =>
+      Effect.forEach(["diffusion_models", "checkpoints"], (folder) => comfy("ListModels", { folder }), {
+        concurrency: 2
+      })
+    )
+  )
+  const files = yield* headers === undefined
+    ? listing
+    : Effect.provideServiceEffect(listing, RpcClient.CurrentHeaders, headers)
+  const found = Skills.forModels(Array.flatten(files), skills)
+  const names = listed(Array.map(found, ({ frontmatter }) => frontmatter.name))
+  const chosen = yield* Skills.choose(request, found).pipe(
+    Effect.retry({ times: 1, while: (error) => error.isRetryable }),
+    Effect.mapError((error) => unanswered(error)),
+    Effect.provideServiceEffect(DecisionModel.DecisionModel, LanguageDecisionModel.make)
+  )
+  return yield* Option.match(chosen, {
+    onNone: () =>
+      new Unusable({
+        given: "ComfyUI",
+        reason: `No skill is for a model that it has. Name one with --for: ${listed(
+          Array.map(skills, ({ frontmatter }) => frontmatter.name)
+        )}`
+      }),
+    onSome: (skill) =>
+      Effect.as(
+        Console.error(
+          found.length === 1
+            ? `writing for ${names}, the only model of this ComfyUI with a skill`
+            : `writing for ${skill.frontmatter.name}, since its skill says: ${safe(reasonFor(skill))}\nchosen from ${names}. Name another with --for`
+        ),
+        skill
+      )
+  })
+})
+
 const readRequest = Effect.fnUntraced(function* (raw: string): Effect.fn.Return<string, Unusable, Stdio.Stdio> {
   const text = raw === "-" ? yield* about("stdin")(Stream.mkString(Stream.decodeText((yield* Stdio.Stdio).stdin))) : raw
   const trimmed = String.trim(text)
@@ -271,6 +323,9 @@ const resolveOpenAi = Effect.fnUntraced(function* (
   }
 })
 
+const unanswered = ({ reason }: AiError.AiError) =>
+  new Unusable({ given: "the language model", reason: reason.message })
+
 const writeWithSkill = (skill: Skill.Skill, request: string) =>
   LanguageModel.generateText({
     prompt: [
@@ -280,7 +335,7 @@ const writeWithSkill = (skill: Skill.Skill, request: string) =>
   }).pipe(
     Effect.retry({ times: 1, while: (error) => error.isRetryable }),
     Effect.mapBoth({
-      onFailure: ({ reason }) => new Unusable({ given: "the language model", reason: reason.message }),
+      onFailure: (error) => unanswered(error),
       onSuccess: ({ text }) => String.trim(text)
     }),
     Effect.filterOrFail(
@@ -293,16 +348,18 @@ const writeWithSkill = (skill: Skill.Skill, request: string) =>
     )
   )
 
-const writeInComfy = Effect.fnUntraced(function* <E, R, EH, RH>(options: {
-  readonly skill: Skill.Skill
-  readonly request: string
-  readonly clipFile: string
-  readonly config: ComfyLanguageModel.Config
-  readonly client: Effect.Effect<ComfyClient.ComfyClient["Service"], E, R>
-  readonly headers: Effect.Effect<Headers.Headers, EH, RH> | undefined
-}) {
+/** Runs `writing` with a language model inside ComfyUI. */
+const inComfy = Effect.fnUntraced(function* <A, EW, RW, E, R, EH, RH>(
+  writing: Effect.Effect<A, EW, RW>,
+  options: {
+    readonly clipFile: string
+    readonly config: ComfyLanguageModel.Config
+    readonly client: Effect.Effect<ComfyClient.ComfyClient["Service"], E, R>
+    readonly headers: Effect.Effect<Headers.Headers, EH, RH> | undefined
+  }
+) {
   const comfyClient = yield* options.client
-  const run = writeWithSkill(options.skill, options.request).pipe(
+  const run = writing.pipe(
     Effect.provideServiceEffect(LanguageModel.LanguageModel, ComfyLanguageModel.make(options.clipFile, options.config)),
     Effect.provideService(ComfyClient.ComfyClient, comfyClient)
   )
@@ -311,23 +368,21 @@ const writeInComfy = Effect.fnUntraced(function* <E, R, EH, RH>(options: {
     : yield* Effect.provideService(run, RpcClient.CurrentHeaders, yield* options.headers)
 }, Effect.scoped)
 
-const writeInOpenAi = (
-  skill: Skill.Skill,
-  request: string,
+/** Runs `writing` with a language model behind an OpenAI-compatible API. */
+const inOpenAi = <A, E, R>(
+  writing: Effect.Effect<A, E, R>,
   options: { readonly model: string; readonly apiUrl: string; readonly apiKey: Redacted.Redacted | undefined }
 ) => {
   const modelLayer = OpenAiLanguageModel.model(options.model).pipe(
     Layer.provide(OpenAiClient.layer({ apiUrl: options.apiUrl, apiKey: options.apiKey }))
   )
-  return Effect.scoped(
-    Effect.flatMap(Layer.build(modelLayer), (services) => Effect.provide(writeWithSkill(skill, request), services))
-  )
+  return Effect.scoped(Effect.flatMap(Layer.build(modelLayer), (services) => Effect.provide(writing, services)))
 }
 
 /**
- * The `comfy write-prompt` subcommand. Connects to ComfyUI only for `--clip`, and
- * for a workflow in the editor's format or with partner nodes when `--object-info`
- * is not given.
+ * The `comfy write-prompt` subcommand. Connects to ComfyUI only for `--clip`, to see
+ * its models when `--for` is not given, and for a workflow in the editor's format or
+ * with partner nodes when `--object-info` is not given.
  */
 export const writePrompt = <E, R, EH = never, RH = never>(
   client: Effect.Effect<ComfyClient.ComfyClient["Service"], E, R>,
@@ -345,10 +400,11 @@ export const writePrompt = <E, R, EH = never, RH = never>(
       ),
       for: Flag.String("for").pipe(
         Flag.withDescription(
-          `What the prompt is for: a workflow file, a PNG that ComfyUI saved, a model's name, or a skill (${listed(
+          `What the prompt is for. Without it, the language model chooses among the models that ComfyUI has. A workflow file, a PNG that ComfyUI saved, a model's name, or a skill (${listed(
             Array.map(Skills.all, (skill) => skill.frontmatter.name)
           )}, or the folder of any other)`
-        )
+        ),
+        Flag.optional
       ),
       skills: Flag.Directory("skills", { mustExist: true }).pipe(
         Flag.withDescription(
@@ -424,12 +480,22 @@ export const writePrompt = <E, R, EH = never, RH = never>(
               }
             : yield* resolveOpenAi(input.model, input.apiUrl)
         const own = Option.isSome(input.skills) ? yield* readSkills(input.skills.value) : []
-        const skill = yield* findSkill(input.for, [...Skills.all, ...own], input.objectInfo, client, headers)
+        const skills = [...Skills.all, ...own]
+        const named = Option.isSome(input.for)
+          ? Option.some(yield* findSkill(input.for.value, skills, input.objectInfo, client, headers))
+          : Option.none()
         const request = yield* readRequest(input.request)
+        const writing = Effect.flatMap(
+          Option.match(named, {
+            onNone: () => chooseSkill(request, skills, client, headers),
+            onSome: (skill) => Effect.succeed(skill)
+          }),
+          (skill) => writeWithSkill(skill, request)
+        )
         const written =
           "clipFile" in writer
-            ? yield* writeInComfy({ ...writer, skill, request, client, headers })
-            : yield* writeInOpenAi(skill, request, writer)
+            ? yield* inComfy(writing, { ...writer, client, headers })
+            : yield* inOpenAi(writing, writer)
         if (Option.isNone(input.out)) {
           return yield* Console.log(written)
         }

@@ -2,7 +2,8 @@
  * The ComfyUI that a program in the page calls: the library's own fake one,
  * at the pace of a small model on a good card. It refuses what ComfyUI
  * refuses, and skips the nodes that it has already run. It has no model: it
- * answers with the picture whose prompt is most like yours.
+ * answers with the picture whose prompt is most like yours, and in place of a
+ * language model with what `writer.ts` has.
  */
 import {
   Array,
@@ -25,6 +26,7 @@ import { FakeComfy } from "effect-comfy/testing"
 import { ApiWorkflow, EditorWorkflow, NodeSpec } from "effect-comfy/workflow"
 import { pictureOf } from "./pictures.ts"
 import { refusalOf } from "./refusal.ts"
+import { writes } from "./writer.ts"
 
 /** What the site has at an address of its own: the pictures, and the files that programs read. */
 export class Shelf extends Context.Service<Shelf, { readonly bytes: (address: string) => Effect.Effect<Uint8Array> }>()(
@@ -102,12 +104,15 @@ const milliseconds: Record.ReadonlyRecord<string, number> = {
   EmptyLatentImage: 40,
   EmptySD3LatentImage: 40,
   VAEDecode: 340,
-  SaveImage: 140
+  SaveImage: 140,
+  TextGenerateV2: 1800,
+  PreviewAny: 20
 }
 const usual = 120
 const sampled = { all: 2600, least: 30, most: 180 }
 const readNodes = Schema.decodeUnknownEffect(ApiWorkflow.ApiWorkflow)
 const isInt = Schema.is(Schema.Int)
+const isLink = Schema.is(Schema.Tuple([Schema.String, Schema.Int]))
 
 const isSaver = ({ class_type: type }: Node): boolean => type === "SaveImage" || type === "PreviewImage"
 const countOf = ({ inputs }: Node): Option.Option<number> =>
@@ -119,6 +124,25 @@ const textIn = (workflow: ApiWorkflow.ApiWorkflow): string =>
       type === "SaveImage" ? [] : Array.filter(Record.values(inputs), (each) => Predicate.isString(each))
     ),
     " "
+  )
+
+/** What each node shows that has a language model's answer to show. */
+const answersIn = (workflow: ApiWorkflow.ApiWorkflow) =>
+  Record.getSomes(
+    Record.map(workflow, ({ class_type: type, inputs }) =>
+      Option.gen(function* () {
+        const [id, output] = yield* Option.filter(Record.get(inputs, "source"), (each) => isLink(each))
+        const { class_type: writer, inputs: asked } = yield* Record.get(workflow, id)
+        const textOf = (name: string) =>
+          Option.getOrElse(
+            Option.filter(Record.get(asked, name), (each) => Predicate.isString(each)),
+            () => ""
+          )
+        return type === "PreviewAny" && writer === "TextGenerateV2"
+          ? { text: [output === 0 ? writes(textOf("system_prompt"), textOf("prompt")) : ""] }
+          : yield* Option.none()
+      })
+    )
   )
 
 /** How many pixels the largest picture in it has. */
@@ -319,7 +343,10 @@ export const layerAt = (baseUrl: URL) =>
             return FakeComfy.Outcome.cases.Succeed.make({
               ...plays,
               cached: kept,
-              outputs: Record.fromEntries(Array.map(saves, ({ file, id }) => [id, { images: [file] }] as const)),
+              outputs: {
+                ...Record.fromEntries(Array.map(saves, ({ file, id }) => [id, { images: [file] }] as const)),
+                ...answersIn(workflow)
+              },
               files: Array.map(saves, ({ file }) => ({ file, bytes: picture }))
             })
           })

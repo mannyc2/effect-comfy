@@ -50,6 +50,13 @@ export * as ComfyHost from "./ComfyHost.ts"
 export * as ComfyLanguageModel from "./ComfyLanguageModel.ts"
 
 /**
+ * A `DecisionModel` over any `LanguageModel`.
+ *
+ * @since 0.0.17
+ */
+export * as LanguageDecisionModel from "./LanguageDecisionModel.ts"
+
+/**
  * A ComfyUI that starts and stops: waits until it is ready, warms it up, and
  * drains it.
  *

@@ -48,8 +48,9 @@
  *   (`job:<id>`, `job:last`).
  * - `comfy write-prompt <request> --for <workflow>`: turns a plain request into a
  *   prompt in the form that the workflow's model reads. `--for` also takes a
- *   model's name, a skill (`krea-2`, `minimax-h3`) or the folder of one. It asks
- *   an OpenAI-compatible API, or a text encoder running inside ComfyUI (`--clip`
+ *   model's name, a skill (`krea-2`, `minimax-h3`) or the folder of one, and
+ *   without it one of ComfyUI's models is chosen for the request. It asks an
+ *   OpenAI-compatible API, or a text encoder running inside ComfyUI (`--clip`
  *   and `--clip-type`).
  *
  * `codegen`, `models`, `convert`, `to-ts` and `draw` take `--object-info <file>`, a node
@@ -82,8 +83,8 @@
  *   started with `--multi-user`.
  *
  * A command reads them, and connects, only when it calls ComfyUI or serves
- * it: `--help`, `--version`, `write-prompt` with neither `--clip` nor a workflow
- * whose nodes it has to look up, and `codegen`, `models`, `convert`, `to-ts` or
+ * it: `--help`, `--version`, `write-prompt` with `--for` and without `--clip`, but
+ * for a workflow whose nodes it has to look up, and `codegen`, `models`, `convert`, `to-ts` or
  * `draw` with `--object-info` need neither.
  *
  * Others are for one command, most of them for a flag that is left out:

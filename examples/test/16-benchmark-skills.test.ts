@@ -115,7 +115,8 @@ const ChatBody = Schema.fromJsonString(
   })
 )
 
-const Statements = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Struct({ statement: Schema.String })))
+/** How `LanguageDecisionModel` asks whether something is true. */
+const question = /^Question "(.+)":\nIs this true\?\n(.+)$/gmu
 
 const nodeInput = (workflow: Readonly<Record<string, unknown>>, node: string, key: string): unknown => {
   const entry = Option.getOrUndefined(Record.get(workflow, node))
@@ -157,7 +158,7 @@ const fakeDeepSeekLayer = (counts: Ref.Ref<Counts>) => {
             ? textPart.value.text
             : ""
         const imagePart = Array.findFirst(parts, (part) => Predicate.isObject(part) && "image_url" in part)
-        let haystack = String.split(promptText, "\nIs each statement true?")[0] ?? ""
+        let haystack = String.split(promptText, "\n\nQuestion ")[0] ?? ""
         if (Option.isSome(imagePart) && Predicate.isObject(imagePart.value)) {
           const imageUrl = Option.getOrUndefined(Record.get(imagePart.value, "image_url"))
           if (Predicate.isObject(imageUrl) && Predicate.isString(imageUrl["url"])) {
@@ -166,9 +167,13 @@ const fakeDeepSeekLayer = (counts: Ref.Ref<Counts>) => {
             haystack = Result.isSuccess(decoded) ? new TextDecoder("latin1").decode(decoded.success) : ""
           }
         }
-        const rawStatements = String.split(promptText, "for each key: ")[1] ?? "{}"
-        const statements = yield* Effect.orDie(Schema.decodeEffect(Statements)(rawStatements))
-        const answers = Record.map(statements, ({ statement }) => {
+        const statements = Record.fromEntries(
+          Array.map(Array.fromIterable(String.matchAll(promptText, question)), ([, key = "", statement = ""]) => [
+            key,
+            statement
+          ])
+        )
+        const answers = Record.map(statements, (statement) => {
           if (String.includes(statement, "physically and spatially consistent")) {
             return !String.includes(haystack, "three hands")
           }

@@ -1,6 +1,6 @@
 ---
 name: ernie-image
-description: Write a prompt for ERNIE-Image, a picture model that takes a full, factual description in Chinese prose. Use it before drawing with ERNIE-Image.
+description: Write a prompt for ERNIE-Image, a picture model that takes a full, factual description in Chinese prose. Good at long and dense texts in the picture, as in posters, infographics, comics and storyboards. Use it before drawing with ERNIE-Image.
 license: Apache-2.0
 metadata:
   version: "1"
@@ -8,6 +8,7 @@ metadata:
   model-files: ernie image
   makes: image
   writes: prose in Chinese
+  good-at-source: https://github.com/baidu/ERNIE-Image/blob/1f30f5bb499726c606da0a24cc2a4a6c4d6ad775/README.md
   source: https://github.com/baidu/ERNIE-Image/blob/1f30f5bb499726c606da0a24cc2a4a6c4d6ad775/src/pe_prompt.txt
   adapted: Translated into English and shortened. The answer is the description alone instead of JSON, and nothing is added about people that the request does not say.
 ---

@@ -13,6 +13,7 @@ comfy search-templates --query "remove background"  # find one in ComfyUI's temp
 comfy draw workflow.json                 # a picture of a workflow to share, laid out to be read
 comfy draw ComfyUI_00001_.png --card     # the image, large, with the prompt, model and settings that made it
 comfy write-prompt "two shopkeepers shaking hands" --for workflow.json --model deepseek-flash  # a prompt in the form the workflow's model reads
+comfy write-prompt "a poster for a jazz night" --model deepseek-flash  # the same, for the model of your ComfyUI that suits the request best
 comfy trace show                         # how the last run went: each node's time, or why it failed
 comfy run workflow.json --profile        # looks at what the GPU does in a step, for comfy trace show
 comfy mcp                                # MCP tools over stdio

@@ -9,7 +9,7 @@ import { Skill } from "effect/ai"
 const read = (markdown: string): Skill.Skill => Effect.runSync(Skill.fromFiles({ "SKILL.md": markdown }))
 
 /**
- * Write a prompt for ERNIE-Image, a picture model that takes a full, factual description in Chinese prose. Use it before drawing with ERNIE-Image.
+ * Write a prompt for ERNIE-Image, a picture model that takes a full, factual description in Chinese prose. Good at long and dense texts in the picture, as in posters, infographics, comics and storyboards. Use it before drawing with ERNIE-Image.
  *
  * Its words are from https://github.com/baidu/ERNIE-Image/blob/1f30f5bb499726c606da0a24cc2a4a6c4d6ad775/src/pe_prompt.txt (Apache-2.0).
  *
@@ -18,7 +18,7 @@ const read = (markdown: string): Skill.Skill => Effect.runSync(Skill.fromFiles({
  */
 export const ernieImage: Skill.Skill = /*#__PURE__*/ read(`---
 name: ernie-image
-description: Write a prompt for ERNIE-Image, a picture model that takes a full, factual description in Chinese prose. Use it before drawing with ERNIE-Image.
+description: Write a prompt for ERNIE-Image, a picture model that takes a full, factual description in Chinese prose. Good at long and dense texts in the picture, as in posters, infographics, comics and storyboards. Use it before drawing with ERNIE-Image.
 license: Apache-2.0
 metadata:
   version: "1"
@@ -26,6 +26,7 @@ metadata:
   model-files: ernie image
   makes: image
   writes: prose in Chinese
+  good-at-source: https://github.com/baidu/ERNIE-Image/blob/1f30f5bb499726c606da0a24cc2a4a6c4d6ad775/README.md
   source: https://github.com/baidu/ERNIE-Image/blob/1f30f5bb499726c606da0a24cc2a4a6c4d6ad775/src/pe_prompt.txt
   adapted: Translated into English and shortened. The answer is the description alone instead of JSON, and nothing is added about people that the request does not say.
 ---
@@ -114,7 +115,7 @@ Write the keys in this order. All of them have to be there, except those marked 
 `)
 
 /**
- * Write a prompt for FLUX.2 [klein], a small, fast picture model that takes one short paragraph of prose with the subject first. Use it before drawing with FLUX.2 [klein].
+ * Write a prompt for FLUX.2 [klein], a small, fast picture model that takes one short paragraph of prose with the subject first. Good where speed counts, but texts in its pictures may come out wrong. Use it before drawing with FLUX.2 [klein].
  *
  * Its words are from https://github.com/black-forest-labs/skills/blob/8907d515b0ac270a988ec7a239add81ee13d6cba/skills/flux-image-best-practices/rules/flux2-models.md (MIT).
  *
@@ -123,7 +124,7 @@ Write the keys in this order. All of them have to be there, except those marked 
  */
 export const flux2Klein: Skill.Skill = /*#__PURE__*/ read(`---
 name: flux-2-klein
-description: Write a prompt for FLUX.2 [klein], a small, fast picture model that takes one short paragraph of prose with the subject first. Use it before drawing with FLUX.2 [klein].
+description: Write a prompt for FLUX.2 [klein], a small, fast picture model that takes one short paragraph of prose with the subject first. Good where speed counts, but texts in its pictures may come out wrong. Use it before drawing with FLUX.2 [klein].
 license: MIT
 metadata:
   version: "1"
@@ -131,6 +132,7 @@ metadata:
   model-files: flux 2 klein
   makes: image
   writes: prose
+  good-at-source: https://huggingface.co/black-forest-labs/FLUX.2-klein-4B
   source: https://github.com/black-forest-labs/skills/blob/8907d515b0ac270a988ec7a239add81ee13d6cba/skills/flux-image-best-practices/rules/flux2-models.md
   adapted: Only the advice for [klein], rewritten as instructions, with rules added for keeping to the request.
 ---
@@ -206,7 +208,7 @@ Turn the user's request into one clear, grounded prompt for FLUX 3 Klein. Output
 `)
 
 /**
- * Write a prompt for HiDream-O1-Image, a picture model that takes one English paragraph with everything spelled out, facts and texts included. Use it before drawing with HiDream-O1-Image.
+ * Write a prompt for HiDream-O1-Image, a picture model that takes one English paragraph with everything spelled out, facts and texts included. Good at long texts in several languages. Use it before drawing with HiDream-O1-Image.
  *
  * Its words are from https://github.com/HiDream-ai/HiDream-O1-Image/blob/2c2d29ff729e48f33e41f49edfdbd81d5ac103b4/prompt_agent.py (MIT).
  *
@@ -215,7 +217,7 @@ Turn the user's request into one clear, grounded prompt for FLUX 3 Klein. Output
  */
 export const hidreamO1: Skill.Skill = /*#__PURE__*/ read(`---
 name: hidream-o1
-description: Write a prompt for HiDream-O1-Image, a picture model that takes one English paragraph with everything spelled out, facts and texts included. Use it before drawing with HiDream-O1-Image.
+description: Write a prompt for HiDream-O1-Image, a picture model that takes one English paragraph with everything spelled out, facts and texts included. Good at long texts in several languages. Use it before drawing with HiDream-O1-Image.
 license: MIT
 metadata:
   version: "1"
@@ -223,6 +225,7 @@ metadata:
   model-files: hidream o1
   makes: image
   writes: prose
+  good-at-source: https://github.com/HiDream-ai/HiDream-O1-Image/blob/2c2d29ff729e48f33e41f49edfdbd81d5ac103b4/README.md
   source: https://github.com/HiDream-ai/HiDream-O1-Image/blob/2c2d29ff729e48f33e41f49edfdbd81d5ac103b4/prompt_agent.py
   adapted: Translated from Chinese and shortened. The answer is the paragraph alone instead of JSON with the reasoning, with rules added for keeping to the request.
 ---
@@ -257,7 +260,7 @@ Put the main subject and the point of the picture first, and the rest in a natur
 `)
 
 /**
- * Write a prompt for Ideogram 4 or 4.6, picture models that read a JSON caption with a place for every object and every piece of text. Use it before drawing with Ideogram 4.
+ * Write a prompt for Ideogram 4 or 4.6, picture models that read a JSON caption with a place for every object and every piece of text. Good at lettering, such as signs, logos and captions, and at designs with a set layout and set colours. Use it before drawing with Ideogram 4.
  *
  * Its words are from https://github.com/ideogram-oss/ideogram4.6/blob/8d4685de27e2ba222dee8c757842c923f4cbb67d/src/ideogram4/magic_prompt_system_prompts/text_to_image_v1.txt (Apache-2.0).
  *
@@ -266,7 +269,7 @@ Put the main subject and the point of the picture first, and the rest in a natur
  */
 export const ideogram4: Skill.Skill = /*#__PURE__*/ read(`---
 name: ideogram-4
-description: Write a prompt for Ideogram 4 or 4.6, picture models that read a JSON caption with a place for every object and every piece of text. Use it before drawing with Ideogram 4.
+description: Write a prompt for Ideogram 4 or 4.6, picture models that read a JSON caption with a place for every object and every piece of text. Good at lettering, such as signs, logos and captions, and at designs with a set layout and set colours. Use it before drawing with Ideogram 4.
 license: Apache-2.0
 metadata:
   version: "1"
@@ -275,6 +278,7 @@ metadata:
   clip-type: ideogram4
   makes: image
   writes: json
+  good-at-source: https://github.com/ideogram-oss/ideogram4.6/blob/8d4685de27e2ba222dee8c757842c923f4cbb67d/README.md
   source: https://github.com/ideogram-oss/ideogram4.6/blob/8d4685de27e2ba222dee8c757842c923f4cbb67d/src/ideogram4/magic_prompt_system_prompts/text_to_image_v1.txt
   adapted: Shortened, with the key order of Ideogram's docs/prompting.md. It no longer fills sparse scenes with people, signs and props. A person's skin tone is given only when the request gives it, and things have boxes only when the picture's shape is known.
 ---
@@ -485,7 +489,7 @@ The picture is the first frame. Begin with what it shows, with the same people, 
 `)
 
 /**
- * Write a prompt for Ming-Image Design, a picture model for posters, pages and infographics that takes a JSON list of layers with places and colours. Use it before drawing with Ming-Image.
+ * Write a prompt for Ming-Image Design, a picture model that takes a JSON list of layers with places and colours. Good at designs with much text, such as posters, web pages, user interfaces and infographics. Use it before drawing with Ming-Image.
  *
  * Its words are from https://github.com/inclusionAI/Ming-Image/blob/041945f5c36d20cbf0fc6debc0a810a747e19644/assets/t2i_rewriter_system_prompt.txt (MIT).
  *
@@ -494,7 +498,7 @@ The picture is the first frame. Begin with what it shows, with the same people, 
  */
 export const mingImage: Skill.Skill = /*#__PURE__*/ read(`---
 name: ming-image
-description: Write a prompt for Ming-Image Design, a picture model for posters, pages and infographics that takes a JSON list of layers with places and colours. Use it before drawing with Ming-Image.
+description: Write a prompt for Ming-Image Design, a picture model that takes a JSON list of layers with places and colours. Good at designs with much text, such as posters, web pages, user interfaces and infographics. Use it before drawing with Ming-Image.
 license: MIT
 metadata:
   version: "1"
@@ -502,6 +506,7 @@ metadata:
   model-files: ming image 0.2
   makes: image
   writes: json
+  good-at-source: https://github.com/inclusionAI/Ming-Image/blob/041945f5c36d20cbf0fc6debc0a810a747e19644/README.md
   source: https://github.com/inclusionAI/Ming-Image/blob/041945f5c36d20cbf0fc6debc0a810a747e19644/assets/t2i_rewriter_system_prompt.txt
   adapted: Laid out as a list with a sample, and with rules added for keeping to the request.
 ---
@@ -632,12 +637,12 @@ One to three sentences on the music that only the audience hears: the instrument
 Only when the request says that it does. The model knows such a video by the sentence the prompt begins with. It stands above the first field, not in it:
 
 \`\`\`text
-The target video opens on <Picture 1> (from [Shot 1]) at 0.00 seconds, fully referenced.
+For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.
 
 integrated_multimodal_description: [Shot 1] ...
 \`\`\`
 
-- With a first frame alone, it is that sentence.
+- With a first frame alone, it is that sentence, word for word: it is MiniMax's own, and part of the format.
 - With a last frame, it names every picture with its shot and the second it stands at. For a video of 6 seconds: \`Frames given for this video: <Picture 1> (from [Shot 1]) at 0.00 seconds, <Picture 2> (from [Shot 1]) at 6.00 seconds.\` The last frame is one of the last shot, and is \`<Picture 1>\` when no first one is given.
 
 With a first frame, \`[Shot 1]\` takes its style and framing from the picture, says that the people, things and places in it stay as \`<Picture 1>\` shows them, and goes on from there: what begins to move, how it goes on, and how it ends. With a last frame, tell how everything comes to stand as that picture shows it. Do not describe a picture over again, and contradict nothing in it.
@@ -656,7 +661,7 @@ Use them only when the request speaks of such references.
 `)
 
 /**
- * Write a prompt for MiniMax H3 Image, a picture model for large pictures that takes a long, exact description in prose. Use it before drawing with MiniMax H3 Image.
+ * Write a prompt for MiniMax H3 Image, a picture model that takes a long, exact description in prose. Good at very large pictures, of up to 16 megapixels. Use it before drawing with MiniMax H3 Image.
  *
  * Our own words, after the examples of https://huggingface.co/MiniMaxAI/MiniMax-H3-Image and held against the skill of its maker, whose licence does not allow a copy.
  *
@@ -674,7 +679,7 @@ Use them only when the request speaks of such references.
  */
 export const minimaxH3Image: Skill.Skill = /*#__PURE__*/ read(`---
 name: minimax-h3-image
-description: Write a prompt for MiniMax H3 Image, a picture model for large pictures that takes a long, exact description in prose. Use it before drawing with MiniMax H3 Image.
+description: Write a prompt for MiniMax H3 Image, a picture model that takes a long, exact description in prose. Good at very large pictures, of up to 16 megapixels. Use it before drawing with MiniMax H3 Image.
 license: MIT
 metadata:
   version: "1"
@@ -683,6 +688,7 @@ metadata:
   makes: image
   writes: prose
   makers-skill: MiniMax-AI/MiniMax-H3-Image --skill h3-image-prompt-writing
+  good-at-source: https://huggingface.co/MiniMaxAI/MiniMax-H3-Image
   source: Our own words, after the examples of https://huggingface.co/MiniMaxAI/MiniMax-H3-Image and held against the skill of its maker, whose licence does not allow a copy.
 ---
 
@@ -757,7 +763,7 @@ Write cohesive natural prose, using one or more paragraphs with spatial relation
 `)
 
 /**
- * Write a prompt for Qwen-Image or Qwen-Image-2512, picture models that take fluent prose and draw long texts in English and Chinese exactly. Use it before drawing with Qwen-Image. Qwen-Image 2.1 has a skill of its own.
+ * Write a prompt for Qwen-Image or Qwen-Image-2512, picture models that take fluent prose. Good at texts in English and Chinese, also complex ones. Use it before drawing with Qwen-Image. Qwen-Image 2.1 has a skill of its own.
  *
  * Its words are from https://github.com/QwenLM/Qwen-Image/blob/6b5e1f5cec987d404be5ac6657db3b9aacb56a89/src/examples/tools/prompt_utils_2512.py (Apache-2.0).
  *
@@ -766,7 +772,7 @@ Write cohesive natural prose, using one or more paragraphs with spatial relation
  */
 export const qwenImage: Skill.Skill = /*#__PURE__*/ read(`---
 name: qwen-image
-description: Write a prompt for Qwen-Image or Qwen-Image-2512, picture models that take fluent prose and draw long texts in English and Chinese exactly. Use it before drawing with Qwen-Image. Qwen-Image 2.1 has a skill of its own.
+description: Write a prompt for Qwen-Image or Qwen-Image-2512, picture models that take fluent prose. Good at texts in English and Chinese, also complex ones. Use it before drawing with Qwen-Image. Qwen-Image 2.1 has a skill of its own.
 license: Apache-2.0
 metadata:
   version: "1"
@@ -774,6 +780,7 @@ metadata:
   model-files: qwen image fp8, qwen image bf16, qwen image int8, qwen image gguf, qwen image 2512
   makes: image
   writes: prose
+  good-at-source: https://github.com/QwenLM/Qwen-Image/blob/6b5e1f5cec987d404be5ac6657db3b9aacb56a89/README.md
   source: https://github.com/QwenLM/Qwen-Image/blob/6b5e1f5cec987d404be5ac6657db3b9aacb56a89/src/examples/tools/prompt_utils_2512.py
   adapted: The English prompt, shortened. It no longer gives every person an ethnicity, an age and a skin tone, and does not write that there is no text.
 ---
@@ -800,7 +807,7 @@ You rewrite a request into a natural, precise description of a picture for Qwen-
 `)
 
 /**
- * Write a prompt for Qwen-Image 2.1, a picture model that works best with rich, detailed prose descriptions. Use it before drawing with Qwen-Image 2.1.
+ * Write a prompt for Qwen-Image 2.1, a picture model that works best with rich, detailed prose descriptions. Good at lettering, at the light of portraits and at fine detail. Use it before drawing with Qwen-Image 2.1.
  *
  * Our own words. Qwen's prompt for Qwen-Image 2.1 is for research only and was not used.
  *
@@ -809,7 +816,7 @@ You rewrite a request into a natural, precise description of a picture for Qwen-
  */
 export const qwenImage21: Skill.Skill = /*#__PURE__*/ read(`---
 name: qwen-image-2-1
-description: Write a prompt for Qwen-Image 2.1, a picture model that works best with rich, detailed prose descriptions. Use it before drawing with Qwen-Image 2.1.
+description: Write a prompt for Qwen-Image 2.1, a picture model that works best with rich, detailed prose descriptions. Good at lettering, at the light of portraits and at fine detail. Use it before drawing with Qwen-Image 2.1.
 license: MIT
 metadata:
   version: "1"
@@ -817,6 +824,7 @@ metadata:
   model-files: qwen image 2.1
   makes: image
   writes: prose
+  good-at-source: https://huggingface.co/Qwen/Qwen-Image-2.1
   source: Our own words. Qwen's prompt for Qwen-Image 2.1 is for research only and was not used.
 ---
 
@@ -845,7 +853,7 @@ Turn the user's request into a rich, self-contained visual description for Qwen-
 `)
 
 /**
- * Write a prompt for SenseNova U1.6, a picture model that takes one full paragraph and is made for pictures with much text, such as posters and infographics. Use it before drawing with SenseNova U1.6.
+ * Write a prompt for SenseNova U1.6, a picture model that takes one full paragraph. Good at infographics with much text, posters, portraits and illustrations. Use it before drawing with SenseNova U1.6.
  *
  * Our own words, after the enhancer prompt in ComfyUI's template image_sensenova_u16_t2i and the examples of https://huggingface.co/sensenova/SenseNova-U1.6-8B-MoT.
  *
@@ -854,7 +862,7 @@ Turn the user's request into a rich, self-contained visual description for Qwen-
  */
 export const sensenovaU1: Skill.Skill = /*#__PURE__*/ read(`---
 name: sensenova-u1
-description: Write a prompt for SenseNova U1.6, a picture model that takes one full paragraph and is made for pictures with much text, such as posters and infographics. Use it before drawing with SenseNova U1.6.
+description: Write a prompt for SenseNova U1.6, a picture model that takes one full paragraph. Good at infographics with much text, posters, portraits and illustrations. Use it before drawing with SenseNova U1.6.
 license: MIT
 metadata:
   version: "1"
@@ -862,6 +870,7 @@ metadata:
   model-files: sensenova u1.6
   makes: image
   writes: prose
+  good-at-source: https://github.com/OpenSenseNova/SenseNova-U1/blob/2589066f422677f24aa4d2aac7f16a26918afe6a/README.md
   source: Our own words, after the enhancer prompt in ComfyUI's template image_sensenova_u16_t2i and the examples of https://huggingface.co/sensenova/SenseNova-U1.6-8B-MoT.
 ---
 
@@ -891,7 +900,7 @@ Turn the request into a full description of the picture for SenseNova U1.6. Your
 `)
 
 /**
- * Write a prompt for Wan 2.2, a video model without sound that takes a short paragraph with film terms for light, shot and camera. Use it before making a video with Wan 2.2.
+ * Write a prompt for Wan 2.2, a video model without sound that takes a short paragraph with film terms for light, shot and camera. Good at the light and colour of films, and at complex movement. Use it before making a video with Wan 2.2.
  *
  * Its words are from https://github.com/Wan-Video/Wan2.2/blob/1ea34ff48f87168174e12956e200b1d908b1c5ff/wan/utils/system_prompt.py (Apache-2.0).
  *
@@ -900,7 +909,7 @@ Turn the request into a full description of the picture for SenseNova U1.6. Your
  */
 export const wan22: Skill.Skill = /*#__PURE__*/ read(`---
 name: wan-2-2
-description: Write a prompt for Wan 2.2, a video model without sound that takes a short paragraph with film terms for light, shot and camera. Use it before making a video with Wan 2.2.
+description: Write a prompt for Wan 2.2, a video model without sound that takes a short paragraph with film terms for light, shot and camera. Good at the light and colour of films, and at complex movement. Use it before making a video with Wan 2.2.
 license: Apache-2.0
 metadata:
   version: "1"
@@ -908,6 +917,7 @@ metadata:
   model-files: wan 2.2 t2v, wan 2.2 i2v, wan 2.2 ti2v, wan 2.2 s2v, wan 2.2 fun
   makes: video
   writes: prose
+  good-at-source: https://github.com/Wan-Video/Wan2.2/blob/1ea34ff48f87168174e12956e200b1d908b1c5ff/README.md
   source: https://github.com/Wan-Video/Wan2.2/blob/1ea34ff48f87168174e12956e200b1d908b1c5ff/wan/utils/system_prompt.py
   adapted: The English prompts for text to video and image to video, translated, joined and shortened. Left out are the rules that replace what the user asked for, that repaint every sky blue, and that fill in a person's ethnicity.
 ---
@@ -943,7 +953,7 @@ The picture already shows the scene, so write only what moves: the subject in a 
 `)
 
 /**
- * Write a prompt for Z-Image or Z-Image-Turbo, picture models that take a concrete, objective description in prose and render English and Chinese text well. Use it before drawing with Z-Image.
+ * Write a prompt for Z-Image or Z-Image-Turbo, picture models that take a concrete, objective description in prose. Good at photographs that look real and at texts in English and Chinese, in its Turbo version. Use it before drawing with Z-Image.
  *
  * Its words are from https://huggingface.co/spaces/Tongyi-MAI/Z-Image-Turbo/blob/768cb50d847cdbba97c89533ae976be69cf5a5b8/pe.py (Apache-2.0).
  *
@@ -952,7 +962,7 @@ The picture already shows the scene, so write only what moves: the subject in a 
  */
 export const zImage: Skill.Skill = /*#__PURE__*/ read(`---
 name: z-image
-description: Write a prompt for Z-Image or Z-Image-Turbo, picture models that take a concrete, objective description in prose and render English and Chinese text well. Use it before drawing with Z-Image.
+description: Write a prompt for Z-Image or Z-Image-Turbo, picture models that take a concrete, objective description in prose. Good at photographs that look real and at texts in English and Chinese, in its Turbo version. Use it before drawing with Z-Image.
 license: Apache-2.0
 metadata:
   version: "1"
@@ -960,6 +970,7 @@ metadata:
   model-files: z image
   makes: image
   writes: prose
+  good-at-source: https://github.com/Tongyi-MAI/Z-Image/blob/26f23eda626ffadda020b04ff79488e1d72004cd/README.md
   source: https://huggingface.co/spaces/Tongyi-MAI/Z-Image-Turbo/blob/768cb50d847cdbba97c89533ae976be69cf5a5b8/pe.py
   adapted: Translated from Chinese and shortened, with rules added for keeping to the request.
 ---

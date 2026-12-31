@@ -1,7 +1,8 @@
 /**
  * Which skill writes the prompts for a model: found by the name of the model's file,
  * or from a workflow. No language model is asked and nothing is guessed, so a model
- * without a skill, or with two that fit it as well, gives none.
+ * without a skill, or with two that fit it as well, gives none. Only `choose`, for a
+ * request that names no model, asks one.
  *
  * What a skill is for stands in its header, under `metadata`:
  *
@@ -21,8 +22,8 @@
  *
  * @since 0.0.17
  */
-import { Array, Option, Predicate, Record, String } from "effect"
-import type { Skill } from "effect/ai"
+import { Array, Effect, Option, Predicate, Record, Schema, String } from "effect"
+import { type AiError, Decision, DecisionModel, type Skill } from "effect/ai"
 import { modelName } from "../internal/modelFiles.ts"
 import * as ApiWorkflow from "../workflow/ApiWorkflow.ts"
 import type * as NodeSpec from "../workflow/NodeSpec.ts"
@@ -125,6 +126,31 @@ export const forModel = (model: string, skills: ReadonlyArray<Skill.Skill> = all
   const isOther = Option.exists(Array.get(name, most), (word) => /^\d+$/.test(word))
   const best = isOther ? [] : Array.filter(fits, ({ covers }) => covers > 0 && covers === most)
   return best.length === 1 ? Option.map(Array.head(best), ({ skill }) => skill) : Option.none()
+}
+
+/**
+ * The skills for these models, such as all that a ComfyUI has. Each is there once, in the
+ * order of `skills`, and models without a skill are left out.
+ *
+ * **Example** (Finding what a ComfyUI can draw with)
+ *
+ * ```ts import.meta.vitest
+ * import * as Skills from "effect-comfy/skills"
+ *
+ * const files = ["krea2_turbo.safetensors", "ideogram_4.6.safetensors", "krea2_raw.safetensors", "sd15.safetensors"]
+ *
+ * Skills.forModels(files) // => [Skills.ideogram4, Skills.krea2]
+ * ```
+ *
+ * @since 0.0.17
+ * @category lookup
+ */
+export const forModels = (
+  models: ReadonlyArray<string>,
+  skills: ReadonlyArray<Skill.Skill> = all
+): ReadonlyArray<Skill.Skill> => {
+  const found = Array.getSomes(Array.map(models, (model) => forModel(model, skills)))
+  return Array.filter(named(skills), (skill) => Array.some(found, (each) => each === skill))
 }
 
 /**
@@ -295,3 +321,66 @@ export const forWorkflow = (
     return makes.length === 0 || Option.isNone(made) || Array.contains(makes, made.value)
   })
 }
+
+/**
+ * The skill for the model that suits a request best, as a `DecisionModel` sees it. It
+ * reads what each skill's description says of its model and nothing else, so choose among
+ * the models you have: `forModels` gives those. Of several that suit it as well, the first
+ * is meant.
+ *
+ * With one skill to choose from nobody is asked, and with none there is none.
+ *
+ * `LanguageDecisionModel` makes any `LanguageModel` one that decides.
+ *
+ * **Example** (Choosing a model for a request)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Option } from "effect"
+ * import { DecisionModel } from "effect/ai"
+ * import * as Skills from "effect-comfy/skills"
+ *
+ * // Stands in for a real one, such as `OpenAiDecisionModel`.
+ * const model = DecisionModel.make({
+ *   decide: () =>
+ *     Effect.succeed({
+ *       answers: { model: { _tag: "Classify", label: "ideogram-4", probabilities: { "ideogram-4": 1, "krea-2": 0 } } },
+ *       usage: { inputTokens: undefined, outputTokens: undefined }
+ *     })
+ * })
+ *
+ * const chosen = Skills.choose("a poster that says HARBOR JAZZ", [Skills.ideogram4, Skills.krea2])
+ *
+ * await Effect.runPromise(
+ *   Effect.provideServiceEffect(chosen, DecisionModel.DecisionModel, model)
+ * ) // => Option.some(Skills.ideogram4)
+ * ```
+ *
+ * @since 0.0.17
+ * @category choosing
+ */
+export const choose = Effect.fnUntraced(function* (
+  request: string,
+  skills: ReadonlyArray<Skill.Skill> = all
+): Effect.fn.Return<Option.Option<Skill.Skill>, AiError.AiError, DecisionModel.DecisionModel> {
+  const candidates = named(skills)
+  if (candidates.length < 2) {
+    return Array.head(candidates)
+  }
+  const { answers } = yield* DecisionModel.decide(
+    Decision.make({
+      input: Schema.Struct({ request: Schema.String }),
+      decisions: {
+        model: Decision.classify({
+          instructions:
+            "Which model should make what the request asks for? It asks for a video when it says so, gives a length in seconds, or has speech, sound or a moving camera in it: then take a video model. Otherwise take a picture model. Of those, take the one that is said to be good at what this request needs most. When none is, take the first of them.",
+          criteria: Record.fromIterableWith(candidates, ({ frontmatter }) => [
+            frontmatter.name,
+            frontmatter.description
+          ])
+        })
+      }
+    }),
+    { input: { request } }
+  )
+  return byName(answers.model.label, candidates)
+})

@@ -32,7 +32,8 @@ const make = (name: string, prompt: string): Picture => ({
 })
 export const all: ReadonlyArray<Picture> = Array.map(pictures, ([name, prompt]) => make(name, prompt))
 
-const wordsOf = (text: string): ReadonlyArray<string> =>
+/** The words of a text that say something, each once. */
+export const wordsOf = (text: string): ReadonlyArray<string> =>
   Array.dedupe(Array.filter(String.split(String.toLowerCase(text), /[^a-z]+/), (word) => word.length > 2))
 
 /** The one whose prompt has the most words of a text. */

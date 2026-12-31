@@ -1,6 +1,6 @@
 ---
 name: qwen-image
-description: Write a prompt for Qwen-Image or Qwen-Image-2512, picture models that take fluent prose and draw long texts in English and Chinese exactly. Use it before drawing with Qwen-Image. Qwen-Image 2.1 has a skill of its own.
+description: Write a prompt for Qwen-Image or Qwen-Image-2512, picture models that take fluent prose. Good at texts in English and Chinese, also complex ones. Use it before drawing with Qwen-Image. Qwen-Image 2.1 has a skill of its own.
 license: Apache-2.0
 metadata:
   version: "1"
@@ -8,6 +8,7 @@ metadata:
   model-files: qwen image fp8, qwen image bf16, qwen image int8, qwen image gguf, qwen image 2512
   makes: image
   writes: prose
+  good-at-source: https://github.com/QwenLM/Qwen-Image/blob/6b5e1f5cec987d404be5ac6657db3b9aacb56a89/README.md
   source: https://github.com/QwenLM/Qwen-Image/blob/6b5e1f5cec987d404be5ac6657db3b9aacb56a89/src/examples/tools/prompt_utils_2512.py
   adapted: The English prompt, shortened. It no longer gives every person an ethnicity, an age and a skin tone, and does not write that there is no text.
 ---

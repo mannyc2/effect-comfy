@@ -15,6 +15,7 @@ import { showARunInAWebPage } from "./show-a-run-in-a-web-page.ts"
 import { stopAndRetry } from "./stop-and-retry.ts"
 import { testWithoutAGpu } from "./test-without-a-gpu.ts"
 import { whenARunFails } from "./when-a-run-fails.ts"
+import { writeAPrompt } from "./write-a-prompt.ts"
 import { writeAWorkflow } from "./write-a-workflow.ts"
 
 export const ideas: Record.ReadonlyRecord<string, Idea> = {
@@ -23,6 +24,7 @@ export const ideas: Record.ReadonlyRecord<string, Idea> = {
   "write-a-workflow": writeAWorkflow,
   "change-a-workflow": changeAWorkflow,
   "say-what-goes-where": sayWhatGoesWhere,
+  "write-a-prompt": writeAPrompt,
   "follow-a-run": followARun,
   "images-and-files": imagesAndFiles,
   "when-a-run-fails": whenARunFails,

@@ -1024,6 +1024,31 @@ metadata:
   makes: image # or video, or edit for a change to a given picture
 ```
 
+When a request names no model, `Skills.choose` has a language model choose one. It reads what each skill's
+description says of its model and nothing else, so give it the skills for the models you have:
+
+```ts
+import { DecisionModel } from "effect/ai"
+import { ComfyClient, LanguageDecisionModel } from "effect-comfy"
+
+const forRequest = Effect.fnUntraced(
+  function* (request: string) {
+    const comfy = yield* ComfyClient.ComfyClient
+    const files = yield* comfy("ListModels", { folder: "diffusion_models" })
+    return yield* Skills.choose(request, Skills.forModels(files))
+  },
+  Effect.provideServiceEffect(DecisionModel.DecisionModel, LanguageDecisionModel.make)
+)
+```
+
+`choose` asks Effect's `DecisionModel`. `LanguageDecisionModel` makes one of any `LanguageModel`. A provider with
+decisions of its own, such as `OpenAiDecisionModel`, takes its place. `comfy write-prompt` does the same when you
+leave out `--for`, also with the models in `checkpoints`, and says what it chose. When no model stands out, the
+first in the list is taken, so put your favorite first: `Skills.forModels(files, [Skills.krea2, ...Skills.all])`.
+
+A description says that a model is good at something only where its
+maker or a benchmark shows it, and the skill's `good-at-source` has the address.
+
 A maker's own skill works too, as it is and from your own disk. MiniMax has one for H3 and
 [one for H3 Image](https://github.com/MiniMax-AI/MiniMax-H3-Image/tree/main/skills), under a license that
 does not let us copy them here:
@@ -1078,7 +1103,7 @@ const localWriter = ComfyLanguageModel.model("qwen3vl_4b_fp8_scaled.safetensors"
 
 | Import                  | What it holds                                                                                                                                                                                                                                                                                                                         |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `effect-comfy`          | The client: `ComfyClient`, `ComfyConnection`, `ComfyRpcs`, `ComfyError`, `ComfyHost`, `ComfyLanguageModel`, `ComfyUploads`, `SavedWorkflow`, `RunSse`, `ComfyLifecycle`, and those named below                                                                                                                                        |
+| `effect-comfy`          | The client: `ComfyClient`, `ComfyConnection`, `ComfyRpcs`, `ComfyError`, `ComfyHost`, `ComfyLanguageModel`, `LanguageDecisionModel`, `ComfyUploads`, `SavedWorkflow`, `RunSse`, `ComfyLifecycle`, and those named below                                                                                                               |
 | `effect-comfy/pool`     | In-process multi-backend pooling: `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PromptDirectory`, `PoolRouting`, `PoolAffinity`, `PoolLifecycle`, `PoolHooks`, `PoolSchema`, `PoolError`                                                                                                                                              |
 | `effect-comfy/host`     | Multi-backend fleet host & control plane: `MultiHost`, `ClusterControl`, `ClusterRpcs`, `HostObservability`, `HostSchema`                                                                                                                                                                                                             |
 | `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `NodeSuggestions`, `PngMetadata`, `PromptElement`, `Recipe`, `Template`, `Workflow`, `WorkflowProblem`                                                                                                                                            |

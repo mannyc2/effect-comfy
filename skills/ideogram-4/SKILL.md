@@ -1,6 +1,6 @@
 ---
 name: ideogram-4
-description: Write a prompt for Ideogram 4 or 4.6, picture models that read a JSON caption with a place for every object and every piece of text. Use it before drawing with Ideogram 4.
+description: Write a prompt for Ideogram 4 or 4.6, picture models that read a JSON caption with a place for every object and every piece of text. Good at lettering, such as signs, logos and captions, and at designs with a set layout and set colours. Use it before drawing with Ideogram 4.
 license: Apache-2.0
 metadata:
   version: "1"
@@ -9,6 +9,7 @@ metadata:
   clip-type: ideogram4
   makes: image
   writes: json
+  good-at-source: https://github.com/ideogram-oss/ideogram4.6/blob/8d4685de27e2ba222dee8c757842c923f4cbb67d/README.md
   source: https://github.com/ideogram-oss/ideogram4.6/blob/8d4685de27e2ba222dee8c757842c923f4cbb67d/src/ideogram4/magic_prompt_system_prompts/text_to_image_v1.txt
   adapted: Shortened, with the key order of Ideogram's docs/prompting.md. It no longer fills sparse scenes with people, signs and props. A person's skin tone is given only when the request gives it, and things have boxes only when the picture's shape is known.
 ---

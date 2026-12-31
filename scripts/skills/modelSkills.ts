@@ -55,6 +55,15 @@ const check = (model: ModelSkill): Effect.Effect<ModelSkill, SkillFault> => {
   if (!titled.test(model.skill.frontmatter.description)) {
     return fault('its description does not begin with "Write a prompt for <the model>, "')
   }
+  // A model is said to be good at something only where someone has shown it.
+  if (
+    String.includes(model.skill.frontmatter.description, ". Good ") !==
+    String.startsWith(factOr(model, "good-at-source"), "https://")
+  ) {
+    return fault(
+      'it needs a good-at-source, the address that shows it, exactly when its description says "Good at ..."'
+    )
+  }
   // `source` is an address when the words come from there, and says so when they are ours.
   if (String.startsWith(factOr(model, "source"), "https://") !== Option.isSome(model.license)) {
     return fault(
