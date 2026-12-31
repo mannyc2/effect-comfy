@@ -65,12 +65,12 @@ One to three sentences on the music that only the audience hears: the instrument
 Only when the request says that it does. The model knows such a video by the sentence the prompt begins with. It stands above the first field, not in it:
 
 ```text
-The target video opens on <Picture 1> (from [Shot 1]) at 0.00 seconds, fully referenced.
+For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.
 
 integrated_multimodal_description: [Shot 1] ...
 ```
 
-- With a first frame alone, it is that sentence.
+- With a first frame alone, it is that sentence, word for word: it is MiniMax's own, and part of the format.
 - With a last frame, it names every picture with its shot and the second it stands at. For a video of 6 seconds: `Frames given for this video: <Picture 1> (from [Shot 1]) at 0.00 seconds, <Picture 2> (from [Shot 1]) at 6.00 seconds.` The last frame is one of the last shot, and is `<Picture 1>` when no first one is given.
 
 With a first frame, `[Shot 1]` takes its style and framing from the picture, says that the people, things and places in it stay as `<Picture 1>` shows them, and goes on from there: what begins to move, how it goes on, and how it ends. With a last frame, tell how everything comes to stand as that picture shows it. Do not describe a picture over again, and contradict nothing in it.

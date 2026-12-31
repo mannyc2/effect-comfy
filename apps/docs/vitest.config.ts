@@ -9,6 +9,9 @@ export default defineProject({
     include: ["test/**/*.test.ts", "samples/**/*.test.ts"],
     // Vitest gives a test empty stylesheets otherwise, also as text.
     css: { include: [/\.css\?raw$/] },
+    // Some tests render whole pages, which can take more than the 5 seconds a test gets by default when the machine is
+    // busy.
+    testTimeout: 20_000,
     setupFiles: ["../../vitest.setup.ts"]
   }
 })
