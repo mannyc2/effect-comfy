@@ -6,8 +6,8 @@
  * agents install with `npx skills add mannyc2/effect-comfy --skill <model>`. The
  * package has their text in it, so it works in a browser as well.
  *
- * A skill's `instructions` are the system message for any Effect `LanguageModel`
- * or `Chat`, and `McpServer.skill` offers a skill over MCP.
+ * `systemMessage` gives what to tell any Effect `LanguageModel` or `Chat` that writes
+ * with a skill, and `McpServer.skill` offers a skill over MCP.
  *
  * **Example** (Writing a prompt for a model)
  *
@@ -29,7 +29,7 @@
  * const { text } = await Effect.runPromise(
  *   LanguageModel.generateText({
  *     prompt: [
- *       { role: "system", content: Skills.krea2.instructions },
+ *       { role: "system", content: Skills.systemMessage(Skills.krea2) },
  *       { role: "user", content: "two shopkeepers shaking hands" }
  *     ]
  *   }).pipe(Effect.provideServiceEffect(LanguageModel.LanguageModel, model))

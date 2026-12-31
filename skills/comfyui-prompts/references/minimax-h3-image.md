@@ -21,4 +21,4 @@ The model draws pictures of up to 16 megapixels, so there is room for detail, an
 
 Quote all words that can be read in the picture in double quotes, letter for letter, and say where they stand, how large, in what lettering and colour, and on how many lines. A poster, label or diagram needs its words written out in full; write them when the request leaves them open, and keep them few. Elsewhere add no signs, logos or watermarks.
 
-The model likes to put titles and labels where nobody asked for any. When the request has no words to be read, end the description with a sentence that says there is no text in the picture, no letters and no numbers. That is the one missing thing to speak of.
+The model likes to put titles and labels where nobody asked for any. When the request has no words to be read, end the description with a sentence that says the picture has no text, no letters and no numbers. That is the one missing thing to speak of.

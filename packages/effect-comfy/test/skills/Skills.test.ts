@@ -78,6 +78,14 @@ describe("the skill for a model", () => {
     ["qwen_image_2.1_int8_convrot.safetensors", "qwen-image-2-1"],
     ["qwen_image_2512_fp8_e4m3fn.safetensors", "qwen-image"],
     ["qwen_image_edit_2511_bf16.safetensors", "none"],
+    ["qwen-image-Q4_K_M.gguf", "qwen-image"],
+    ["qwen-image-2512-Q8_0.gguf", "qwen-image"],
+    ["krea2-turbo-Q4_0.gguf", "krea-2"],
+    ["Qwen-Image", "qwen-image"],
+    ["Qwen-Image-3", "none"],
+    ["Wan 2.2", "wan-2-2"],
+    ["SenseNova-U1", "sensenova-u1"],
+    ["minimax_h3_image_2_int8.safetensors", "none"],
     ["my_krea2_mix.safetensors", "none"],
     ["constructor", "none"],
     ["", "none"]
@@ -152,10 +160,37 @@ describe("the skill for a workflow", () => {
       "none",
       "SaveImage"
     ],
+    ["none for a relative with a name of its own", ["krea3_turbo.safetensors"], ["krea2"], "none", "SaveImage"],
+    ["none for a video that a picture model begins", ["krea2_turbo.safetensors"], ["krea2"], "none", "SaveVideo"],
     ["none for text encoders of two types", ["my_mix_v3.safetensors"], ["krea2", "moss_image"], "none", "SaveImage"],
     ["none for a text encoder that several models have", ["my_mix_v3.safetensors"], ["wan"], "none", "SaveImage"]
   ])("is %s", (_, models, clipTypes, expected, saves) => {
     assert.strictEqual(nameOf(Skills.forWorkflow(drawing(models, clipTypes, saves))), expected)
+  })
+
+  it.each<readonly [what: string, node: ApiWorkflow.ApiNode, expected: string]>([
+    [
+      "an encoder that sees the picture",
+      { class_type: "TextEncodeKreaEdit", inputs: { "images.image_1": ["photo", 0], prompt: "a red hat" } },
+      "none"
+    ],
+    ["a reference", { class_type: "ReferenceLatent", inputs: { latent: ["photo", 0] } }, "none"],
+    [
+      "a language model that looks at the picture",
+      { class_type: "TextGenerateV2", inputs: { "images.image1": ["photo", 0], prompt: "Describe it." } },
+      "krea-2"
+    ],
+    ["outlines to keep to", { class_type: "ControlNetApplyAdvanced", inputs: { image: ["photo", 0] } }, "krea-2"],
+    ["an encoder without a picture", { class_type: "TextEncodeKreaEdit", inputs: { prompt: "a red hat" } }, "krea-2"]
+  ])("is none for a workflow that changes a given picture: %s", (_, node, expected) => {
+    const workflow = {
+      ...drawing(["krea2_turbo.safetensors"], ["krea2"]),
+      photo: { class_type: "LoadImage", inputs: { image: "photo.png" } },
+      node
+    }
+    assert.strictEqual(nameOf(Skills.forWorkflow(workflow)), expected)
+    const editor = mine("krea-edit", { "model-files": "krea 2 turbo", makes: "image, edit" })
+    assert.strictEqual(nameOf(Skills.forWorkflow(workflow, { skills: [...Skills.all, editor] })), "krea-edit")
   })
 
   it("is chosen among the skills it is given", () => {
@@ -168,6 +203,13 @@ describe("the skill for a workflow", () => {
   it("is found by the file it loads where nothing tells which model draws", () => {
     assert.strictEqual(nameOf(Skills.forWorkflow(looped("sensenova_u1.6_8b_mot.safetensors"))), "sensenova-u1")
     assert.strictEqual(nameOf(Skills.forWorkflow(looped("my_mix.safetensors"))), "none")
+    // Its picture and its video are not of one model.
+    const both = {
+      ...looped("sensenova_u1.6_8b_mot.safetensors"),
+      move: { class_type: "SomeonesVideoNode", inputs: { image: ["draw", 0], prompt: "It moves." } },
+      film: { class_type: "SaveVideo", inputs: { video: ["move", 0] } }
+    }
+    assert.strictEqual(nameOf(Skills.forWorkflow(both)), "none")
   })
 })
 

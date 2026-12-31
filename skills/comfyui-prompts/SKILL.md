@@ -27,6 +27,8 @@ When no name fits, as with someone's own finetune, compare the `type` of the wor
 
 When that fits nothing either, there is no reference for the model. Do not take the one of a similar model. Say so, and write clear prose that keeps to the request.
 
+The references are for whole pictures and videos. A model that is given a picture to change (`TextEncodeQwenImage21` with an image, `ReferenceLatent`, a partner node named `Edit`) reads what to change instead: say that in plain sentences, and what stays as it is.
+
 | Reference | Model file begins with | `CLIPLoader` type | Makes | Prompt is |
 | --- | --- | --- | --- | --- |
 | [ERNIE-Image](references/ernie-image.md) | `ernie image` |  | image | prose in Chinese |
@@ -42,7 +44,7 @@ When that fits nothing either, there is no reference for the model. Do not take 
 | [MiniMax H3](references/minimax-h3.md) | `minimax h3`, `fasth3`, `fastvideo fasth3`, `pika h3 flex` |  | video | labelled fields |
 | [MiniMax H3 Image](references/minimax-h3-image.md) | `minimax h3 image` |  | image | prose |
 | [MOSS-Image](references/moss-image.md) | `moss image` | `moss_image` | image | prose |
-| [Qwen-Image or Qwen-Image-2512](references/qwen-image.md) | `qwen image fp8`, `qwen image bf16`, `qwen image int8`, `qwen image 2512` |  | image | prose |
+| [Qwen-Image or Qwen-Image-2512](references/qwen-image.md) | `qwen image fp8`, `qwen image bf16`, `qwen image int8`, `qwen image gguf`, `qwen image 2512` |  | image | prose |
 | [Qwen-Image 2.1](references/qwen-image-2-1.md) | `qwen image 2.1` |  | image | prose |
 | [SenseNova U1.6](references/sensenova-u1.md) | `sensenova u1.6` |  | image | prose |
 | [Wan 2.2](references/wan-2-2.md) | `wan 2.2 t2v`, `wan 2.2 i2v`, `wan 2.2 ti2v`, `wan 2.2 s2v`, `wan 2.2 fun` |  | video | prose |

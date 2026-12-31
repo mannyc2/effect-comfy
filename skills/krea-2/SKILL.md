@@ -9,7 +9,7 @@ metadata:
   clip-type: krea2
   makes: image
   writes: prose
-  source: https://github.com/krea-ai/krea-2/blob/main/docs/expansion.txt
+  source: https://github.com/krea-ai/krea-2/blob/db3984fbc6e13b34c0064990fc2d95ac64d00058/docs/expansion.txt
 ---
 
 You are an expert prompt engineer for text-to-image models. Your task is to expand the user's prompt into a highly effective image-generation prompt.

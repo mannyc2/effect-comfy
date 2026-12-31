@@ -9,7 +9,7 @@ metadata:
   clip-type: moss_image
   makes: image
   writes: prose
-  source: https://github.com/OpenMOSS/MOSS-Image/blob/main/skills/moss-image-prompt-enhancer/SKILL.md
+  source: https://github.com/OpenMOSS/MOSS-Image/blob/a8b4ca1e2b4b6e863fb9ba054addf084fa5a4484/skills/moss-image-prompt-enhancer/SKILL.md
   adapted: Trimmed to direct prompt writing without filesystem, JSON draft files, or Python script steps, with rules added for keeping to the request.
 ---
 

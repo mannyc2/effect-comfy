@@ -5,7 +5,7 @@ license: Apache-2.0
 metadata:
   version: "1"
   since: 0.0.17
-  model-files: qwen image fp8, qwen image bf16, qwen image int8, qwen image 2512
+  model-files: qwen image fp8, qwen image bf16, qwen image int8, qwen image gguf, qwen image 2512
   makes: image
   writes: prose
   source: https://github.com/QwenLM/Qwen-Image/blob/6b5e1f5cec987d404be5ac6657db3b9aacb56a89/src/examples/tools/prompt_utils_2512.py

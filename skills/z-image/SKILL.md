@@ -8,7 +8,7 @@ metadata:
   model-files: z image
   makes: image
   writes: prose
-  source: https://huggingface.co/spaces/Tongyi-MAI/Z-Image-Turbo/blob/main/pe.py
+  source: https://huggingface.co/spaces/Tongyi-MAI/Z-Image-Turbo/blob/768cb50d847cdbba97c89533ae976be69cf5a5b8/pe.py
   adapted: Translated from Chinese and shortened, with rules added for keeping to the request.
 ---
 

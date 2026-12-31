@@ -979,7 +979,7 @@ What is not in the picture:
 Every picture and video model was trained on prompts of one form: prose, named fields, or JSON with a
 place for each thing. `effect-comfy/skills` has a skill for each of 18 models that says how to write its
 prompts, as an Effect `Skill`: Krea 2, MOSS-Image, FLUX.2 [klein], FLUX 3 Klein, Qwen-Image, Ideogram 4,
-MiniMax H3, LTX-2.5, Wan 2.2 and more. Give a skill's `instructions` to any Effect `LanguageModel`:
+MiniMax H3, LTX-2.5, Wan 2.2 and more. Any Effect `LanguageModel` can write with one:
 
 ```ts
 import { Effect, Option } from "effect"
@@ -990,7 +990,7 @@ const promptFor = Effect.fnUntraced(function* (workflow: ApiWorkflow.ApiWorkflow
   const skill = yield* Effect.fromOption(Skills.forWorkflow(workflow))
   const { text } = yield* LanguageModel.generateText({
     prompt: [
-      { role: "system", content: skill.instructions },
+      { role: "system", content: Skills.systemMessage(skill) },
       { role: "user", content: request }
     ]
   })
@@ -1000,7 +1000,12 @@ const promptFor = Effect.fnUntraced(function* (workflow: ApiWorkflow.ApiWorkflow
 
 `Skills.forWorkflow` finds the model that makes the workflow's picture, and `Skills.forModel` reads the
 name of a model's file. Neither asks a language model or guesses: a model without a skill gives `None`.
+So does a workflow that changes a picture it is given, since our skills are for whole pictures and videos.
 A skill can also be named, as `Skills.krea2`.
+
+`forWorkflow` reads what ComfyUI runs, the API format. `EditorWorkflow.toApi` makes that of a workflow in
+the editor's format, and partner nodes, whose models run elsewhere, need ComfyUI's node classes too, as
+`Skills.forWorkflow(workflow, { specs })`.
 
 To add a skill of your own, put it in the list they choose from. One with the name of a bundled skill
 takes its place:
@@ -1016,7 +1021,7 @@ Its header says which models it is for:
 metadata:
   model-files: my model # how the names of the model's files begin; `my_model_4` would be another model
   clip-type: my_model # the CLIPLoader's type, if no other model has the same
-  makes: image # or video
+  makes: image # or video, or edit for a change to a given picture
 ```
 
 A maker's own skill works too, as it is and from your own disk. MiniMax has one for H3 and
@@ -1028,8 +1033,10 @@ npx skills add MiniMax-AI/MiniMax-H3 --skill h3-prompt-writing
 comfy write-prompt "a fox crosses a frozen lake" --for .claude/skills/h3-prompt-writing
 ```
 
+As always, `--model` (or `COMFY_PROMPT_MODEL`) or `--clip` names the language model that writes.
+
 Such a skill is written for a coding agent, which opens the files that it names. A language model alone
-cannot, so `Skills.systemMessage` gives it the instructions and the files in one text:
+cannot, so `Skills.systemMessage` gives it the files with the instructions:
 
 ```ts
 const withTheirs = Effect.fnUntraced(function* (folder: string, request: string) {

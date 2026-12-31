@@ -46,10 +46,11 @@
  *   The workflow is a file as for `run`, one on stdin (`-`), one saved in
  *   ComfyUI (`saved:<path>`), or one ComfyUI ran, with the images it made
  *   (`job:<id>`, `job:last`).
- * - `comfy write-prompt <request> --for <skill>`: turns a plain request into a
- *   prompt for a picture model (`krea-2`, `moss-image`, `flux-3-klein`,
- *   `qwen-image-2-1`, or a local `SKILL.md`), using an OpenAI-compatible API or
- *   a text encoder running inside ComfyUI (`--clip` and `--clip-type`).
+ * - `comfy write-prompt <request> --for <workflow>`: turns a plain request into a
+ *   prompt in the form that the workflow's model reads. `--for` also takes a
+ *   model's name, a skill (`krea-2`, `minimax-h3`) or the folder of one. It asks
+ *   an OpenAI-compatible API, or a text encoder running inside ComfyUI (`--clip`
+ *   and `--clip-type`).
  *
  * `codegen`, `models`, `convert`, `to-ts` and `draw` take `--object-info <file>`, a node
  * list saved with `comfy get-object-info > object_info.json`, and then call no
@@ -81,8 +82,9 @@
  *   started with `--multi-user`.
  *
  * A command reads them, and connects, only when it calls ComfyUI or serves
- * it: `--help`, `--version`, `write-prompt` without `--clip`, and `codegen`,
- * `models`, `convert`, `to-ts` or `draw` with `--object-info` need neither.
+ * it: `--help`, `--version`, `write-prompt` with neither `--clip` nor a workflow
+ * whose nodes it has to look up, and `codegen`, `models`, `convert`, `to-ts` or
+ * `draw` with `--object-info` need neither.
  *
  * Others are for one command, most of them for a flag that is left out:
  *
@@ -107,7 +109,8 @@
  * - `COMFY_PROMPT_MODEL`: the language model name for `comfy write-prompt`, for `--model`.
  * - `COMFY_PROMPT_API_URL`: the base URL for `comfy write-prompt`, for `--api-url`.
  * - `COMFY_PROMPT_API_KEY`: the API key for `comfy write-prompt` when calling an
- *   OpenAI-compatible service.
+ *   OpenAI-compatible service. Without it, `OPENAI_API_KEY` goes to OpenAI (or
+ *   `OPENAI_BASE_URL`) and `DEEPSEEK_API_KEY` to DeepSeek, and neither elsewhere.
  *
  * @since 0.0.0
  */
