@@ -1,7 +1,7 @@
 # Repository layout: following Effect's conventions, and an apps/packages split
 
 Status: the move into `packages/effect-comfy` and the workspace tooling are done (PR #3), and
-`apps/cli` (the `comfy` command, published as `effect-comfy-cli`) is the first app. The library is split into twelve
+`apps/cli` (the `comfy` command, published as `effect-comfy-cli`) is the first app. The library is split into thirteen
 entry points (see "The library's entry points" below); the second published package comes with its
 milestone. Answers "are we following Effect's folder conventions, and how should we split apps
 and packages?"
@@ -125,7 +125,7 @@ packages/
       records/index.ts    "effect-comfy/records": RunRecord, RunRecorder, RunRecords, RunDiff, RunHistory, RunInside, RunNotes, RunProfile, RunTimeline and RunWords
       cli/index.ts        "effect-comfy/cli": RpcCli
       mcp/index.ts        "effect-comfy/mcp": RpcMcp and TemplateTools
-      skills/index.ts     "effect-comfy/skills": an Effect Skill for each model (generated), byName, forModel and forWorkflow
+      skills/index.ts     "effect-comfy/skills": an Effect Skill for each model (generated), byName, forModel, forModels, forWorkflow, choose and systemMessage
       eval/index.ts       "effect-comfy/eval": Eval, Step, Scorer, Compare, ComfyEval (not published yet)
       testing/index.ts    "effect-comfy/testing": FakeComfy, Samples, DryRun and Cassette
       internal/
@@ -238,7 +238,7 @@ Left for later, each with the work that needs it:
 Effect splits `effect` by area (`effect/rpc`, `effect/cli`, `effect/http`, `effect/testing`), each a
 folder with an `index.ts` barrel. One root barrel for a library with three audiences (client
 code, workflow tooling, tests) made every user see every module, and let anything import
-anything. The library now has twelve entry points, chosen by what each one needs:
+anything. The library now has thirteen entry points, chosen by what each one needs:
 
 | Entry point             | Modules                                                                                                                                                                                                                                                                                                                                    | Needs                                                                                       |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
@@ -313,8 +313,8 @@ says what the file lacks. Its header has:
   given to one by these descriptions, so they have to be true.
 - `metadata`: `version` and `since` (the package's version that first has it), `model-files` (how the names of the
   model's files begin), `clip-type` (only when no other model has that `type` in ComfyUI's `CLIPLoader`), `makes`
-  (`image` or `video`), `writes` (`prose`, `json`, ...), `source`, and `good-at-source` (the address that shows
-  what it is good at).
+  (`image`, `video`, or `edit` for a change to a given picture), `writes` (`prose`, `json`, ...), `source`, and
+  `good-at-source` (the address that shows what it is good at).
 
 When the words are the maker's, `source` is their address, pinned to a commit where there is one, `adapted` says
 what was changed, and the maker's license goes beside the file as `LICENSE`. Take them only where that license
@@ -407,10 +407,12 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `apps/cli/src/commands/writePrompt.ts`, `apps/cli/test/writePrompt.test.ts`,
   `examples/src/16-benchmark-skills.ts`, `examples/src/prompt-bench/` and `examples/test/16-benchmark-skills.test.ts`,
   and of the site `apps/docs/guides/write-a-prompt.md`, `apps/docs/samples/programs/guides/write-a-prompt/`,
-  `apps/docs/src/guides/ideas/write-a-prompt.ts` and `apps/docs/src/program/writer.ts`.
+  `apps/docs/samples/files/ink.md`, `apps/docs/src/guides/ideas/write-a-prompt.ts` and
+  `apps/docs/src/program/writer.ts` with its test.
   Then drop the `./skills` entry and `NOTICE` from `packages/effect-comfy/package.json`,
   `skills:update` from the root `package.json`, `@effect/ai-openai-compat` from `apps/cli/package.json` and
-  `examples/package.json`, `writePrompt` from `apps/cli/src/Cli.ts`, the `src/skills/**` override
+  `examples/package.json`, `writePrompt` from `apps/cli/src/Cli.ts`, `write-prompt` and the skills from
+  `apps/docs/scripts/reference/` (`commands.ts`, `samples.ts`, `values.ts`), the `src/skills/**` override
   and `**/skills/**` patterns from `.oxlintrc.json`, the two generated paths from `.oxfmtrc.json`, the skills row
   from `scripts/lint/boundaries.test.ts`,
   the guide from the site's `src/guides/ids.ts` and `ideas/ideas.ts`, what answers for a language model in its
@@ -418,7 +420,7 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
 - **In-ComfyUI language models (`ComfyLanguageModel`).** Delete `packages/effect-comfy/src/ComfyLanguageModel.ts`
   and `packages/effect-comfy/test/ComfyLanguageModel.test.ts`, drop its export line in
   `packages/effect-comfy/src/index.ts`, `--clip` mode in `apps/cli/src/commands/writePrompt.ts` (and its test),
-  and `comfyRewriter` in `examples/src/prompt-bench/Models.ts`.
+  and `comfyRewriter` in `examples/src/prompt-bench/Models.ts`. The guide `write-a-prompt` makes its `Writer` with it.
 - **Decisions by any language model (`LanguageDecisionModel`).** Delete
   `packages/effect-comfy/src/LanguageDecisionModel.ts` and its test, and drop its export line in
   `packages/effect-comfy/src/index.ts`. It is used by `chooseSkill` in `apps/cli/src/commands/writePrompt.ts`, by the

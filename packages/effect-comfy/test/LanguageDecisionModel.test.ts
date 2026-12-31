@@ -59,6 +59,16 @@ describe("a language model that decides", () => {
     })
   )
 
+  it.effect("answers with its last word, whatever it thought before and says after", () =>
+    Effect.gen(function* () {
+      const thinks = '<think>{"kind": "photo", "detail": "little", "text": false}? The form is {name}.</think>'
+      const { answers } = yield* asking(
+        `${thinks}\n{"kind": "poster", "detail": "much", "text": true}\n(as {asked})`
+      ).on(look)
+      assert.deepStrictEqual([answers.kind.label, answers.text.probability], ["poster", 1])
+    })
+  )
+
   it.effect.each<readonly [what: string, answer: string]>([
     ["no JSON", "I would make a poster."],
     ["a name that is none of them", '{"kind": "toString", "detail": "much", "text": true}'],

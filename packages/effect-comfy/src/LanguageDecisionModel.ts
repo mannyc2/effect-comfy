@@ -87,22 +87,27 @@ const answer = (decision: Asked, said: Schema.Json): Option.Option<DecisionModel
 
 const Said = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json))
 
-/** The JSON in an answer, whatever a small model wrote around it. */
-const read = (text: string): Effect.Effect<Readonly<Record<string, Schema.Json>>, AiError.AiError> =>
-  Effect.mapError(
-    Schema.decodeEffect(Said)(
-      Option.getOrElse(
-        Option.flatMap(String.match(text, /\{.*\}/su), (found) => Array.head(found)),
-        () => text
-      )
-    ),
-    (error) =>
-      AiError.make({
-        module: "LanguageDecisionModel",
-        method: "decide",
-        reason: AiError.InvalidOutputError.fromSchemaError(error)
-      })
+/**
+ * The JSON in an answer, whatever a model wrote around it. The last counts: one that thinks
+ * aloud first weighs other answers there.
+ */
+const read = (text: string): Effect.Effect<Readonly<Record<string, Schema.Json>>, AiError.AiError> => {
+  // An answer has no object inside it.
+  const objects = Array.map(Array.fromIterable(String.matchAll(text, /\{[^{}]*\}/gu)), ([found]) =>
+    Schema.decodeOption(Said)(found)
   )
+  return Option.match(Array.last(Array.getSomes(objects)), {
+    onSome: (said) => Effect.succeed(said),
+    onNone: () =>
+      Effect.mapError(Schema.decodeEffect(Said)(text), (error) =>
+        AiError.make({
+          module: "LanguageDecisionModel",
+          method: "decide",
+          reason: AiError.InvalidOutputError.fromSchemaError(error)
+        })
+      )
+  })
+}
 
 /**
  * Makes a `DecisionModel` that asks the `LanguageModel` it is given.

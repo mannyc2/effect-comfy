@@ -8,10 +8,13 @@
  *
  * - `model-files`: how the names of the model's files begin, such as `krea 2`. Several
  *   are separated by commas. A number that a name goes on with is another version, so
- *   `my model` is not for `my_model_2`, and `my model 2` is.
+ *   `my model` is not for `my_model_2`, and `my model 2` is. How a GGUF file is packed,
+ *   such as `Q4_K_M`, reads `gguf`. The skill's own name counts too, when it is all of the
+ *   model's name.
  * - `clip-type`: the `type` that ComfyUI's `CLIPLoader` has for the model, when no other
  *   model has the same.
- * - `makes`: `image` or `video`.
+ * - `makes`: `image`, `video`, or `edit` for a change to a picture that the model is given.
+ *   Several are separated by commas.
  *
  * Every function takes the skills to choose from, so a list with your own is all it
  * takes to add one: `[...Skills.all, mine]`. Of two skills with one name the later
@@ -22,7 +25,7 @@
 import { Array, Effect, Option, Predicate, Record, Schema, String } from "effect"
 import { type AiError, Decision, DecisionModel, type Skill } from "effect/ai"
 import { modelName } from "../internal/modelFiles.ts"
-import type * as ApiWorkflow from "../workflow/ApiWorkflow.ts"
+import * as ApiWorkflow from "../workflow/ApiWorkflow.ts"
 import type * as NodeSpec from "../workflow/NodeSpec.ts"
 import * as Recipe from "../workflow/Recipe.ts"
 import { all } from "./Models.ts"
@@ -42,27 +45,39 @@ const listed = (skill: Skill.Skill, key: "model-files" | "clip-type" | "makes"):
   })
 
 // `krea2_turbo_fp8`, `Krea-2 Turbo` and `krea 2` all begin with the words `krea` and `2`.
-// A number keeps the letters after it, so `ltx-2.3-22b` is not version 2.3.22.
+// A number keeps the letters after it, so `ltx-2.3-22b` is not version 2.3.22. The `4` of
+// `Q4_K_M`, at the end of a GGUF file's name, is no version either.
 const words = (name: string): ReadonlyArray<string> =>
-  Array.map(Array.fromIterable(String.matchAll(String.toLowerCase(name), /\p{L}+|\d+\p{L}*/gu)), ([word]) => word)
-
-const isBegunBy = (name: ReadonlyArray<string>, start: ReadonlyArray<string>): boolean =>
-  start.length > 0 && Array.every(start, (word, index) => word === name[index])
-
-// How many words of a name a skill's `model-files` cover. Where the name goes on with a
-// number it is another version: `krea2.5` is not `krea 2`.
-const fit = (skill: Skill.Skill, name: ReadonlyArray<string>): number =>
-  Math.max(
-    0,
-    ...Array.map(listed(skill, "model-files"), (start) => {
-      const beginning = words(start)
-      return isBegunBy(name, beginning) && !/^\d+$/.test(name[beginning.length] ?? "") ? beginning.length : 0
-    })
+  Array.map(
+    Array.fromIterable(
+      String.matchAll(
+        String.replace(String.toLowerCase(name), /(?<!\p{L})i?q\d(?:_[a-z\d]+)*$/u, "gguf"),
+        /\p{L}+|\d+\p{L}*/gu
+      )
+    ),
+    ([word]) => word
   )
 
-/** Whether a model's name begins as the skill's do, whatever version it goes on with. */
-const isOfFamily = (skill: Skill.Skill, model: string): boolean =>
-  Array.some(listed(skill, "model-files"), (start) => isBegunBy(words(modelName(model)), words(start)))
+// How many words of a name a skill covers.
+const fit = (skill: Skill.Skill, name: ReadonlyArray<string>): number => {
+  const own = words(skill.frontmatter.name)
+  const starts = Array.map(listed(skill, "model-files"), (start) => words(start))
+  return Math.max(
+    0,
+    ...Array.map(own.length === name.length ? [own, ...starts] : starts, (start) =>
+      Array.every(start, (word, index) => word === name[index]) ? start.length : 0
+    )
+  )
+}
+
+/** Whether a model may be another version of the skill's, since their names begin with one word. */
+const isOfFamily = (skill: Skill.Skill, model: string): boolean => {
+  const [first] = words(modelName(model))
+  return Array.some(listed(skill, "model-files"), (start) => {
+    const [own] = words(start)
+    return own === first
+  })
+}
 
 /**
  * The skill with this name, which is also its folder's.
@@ -87,7 +102,7 @@ export const byName = (name: string, skills: ReadonlyArray<Skill.Skill> = all): 
  * The skill for a model, by the name of its file or the name that a partner node gives
  * it. Folders, the file's ending, capitals and separators do not count. When several
  * skills fit, the one that covers more of the name is meant: `minimax_h3_image` is MiniMax
- * H3 Image, not MiniMax H3.
+ * H3 Image, not MiniMax H3, and `minimax_h3_image_2` is neither.
  *
  * **Example** (Finding the skill for a model)
  *
@@ -107,7 +122,9 @@ export const forModel = (model: string, skills: ReadonlyArray<Skill.Skill> = all
   const name = words(modelName(model))
   const fits = Array.map(named(skills), (skill) => ({ skill, covers: fit(skill, name) }))
   const most = Math.max(0, ...Array.map(fits, ({ covers }) => covers))
-  const best = Array.filter(fits, ({ covers }) => covers > 0 && covers === most)
+  // A number after the words it covers is another version: `krea2.5` is not `krea 2`.
+  const isOther = Option.exists(Array.get(name, most), (word) => /^\d+$/.test(word))
+  const best = isOther ? [] : Array.filter(fits, ({ covers }) => covers > 0 && covers === most)
   return best.length === 1 ? Option.map(Array.head(best), ({ skill }) => skill) : Option.none()
 }
 
@@ -212,15 +229,41 @@ const clipTypes = (workflow: ApiWorkflow.ApiWorkflow): ReadonlyArray<string> =>
 const has = (workflow: ApiWorkflow.ApiWorkflow, classType: RegExp): boolean =>
   Record.some(workflow, (node) => classType.test(node.class_type))
 
-// Some video models draw single pictures too, whose prompts tell of no movement or sound.
-const isForPictures = (workflow: ApiWorkflow.ApiWorkflow): boolean =>
-  has(workflow, /^(?:Save|Preview)Image/) &&
-  !has(workflow, /(?:save|create|preview).*(?:video|webm|animated)|video.*(?:save|combine)/i)
+type Specs = Readonly<Record<string, NodeSpec.NodeSpec>>
+
+// A model that is to change a picture is given it with the text, or as a reference. A
+// language model that looks at one (`TextGenerateV2`) and a picture to begin the noise
+// from or to take the outlines of do not count: the prompt still tells of a whole picture.
+const isGivenPicture = (workflow: ApiWorkflow.ApiWorkflow, specs: Specs): boolean =>
+  Record.some(workflow, ({ class_type: classType, inputs }) => {
+    const takes = (name: RegExp) =>
+      Record.some(inputs, (value, input) => name.test(input) && Option.isSome(ApiWorkflow.followLink(workflow, value)))
+    const isPartner = Option.exists(
+      Record.get(specs, classType),
+      ({ apiNode, outputs }) => apiNode === true && Array.some(outputs, ({ type }) => type === "IMAGE")
+    )
+    return (
+      (/Reference\w*(?:Latent|Images)$/.test(classType) && takes(/latent|image/)) ||
+      ((isPartner || /^TextEncode|Conditioning$/.test(classType)) && takes(/(?:^|\.)images?(?:_?\d+)?$/))
+    )
+  })
+
+const makesVideo = (workflow: ApiWorkflow.ApiWorkflow): boolean =>
+  has(workflow, /(?:save|create|preview).*(?:video|webm|animated)|video.*(?:save|combine)/i)
+
+/** What a workflow makes, in the words of `makes`. None when it shows both or neither. */
+const madeBy = (workflow: ApiWorkflow.ApiWorkflow, specs: Specs): Option.Option<string> => {
+  const isVideo = makesVideo(workflow)
+  return has(workflow, /^(?:Save|Preview)Image/) === isVideo
+    ? Option.none()
+    : Option.some(isVideo ? "video" : isGivenPicture(workflow, specs) ? "edit" : "image")
+}
 
 /**
  * The skill for the model that makes a workflow's picture or video, as `Recipe` finds it.
  * Models that work on it one after the other all have to lead to the same skill, and the
- * skill of a video model is not for a workflow that saves a picture.
+ * skill has to be for what the workflow makes: one for videos is not for a workflow that
+ * saves a picture, and one for pictures is not for a workflow that changes a given one.
  *
  * When no model's name leads to one, as with someone's own finetune, the `type` of the
  * workflow's `CLIPLoader` tells, unless the name is that of another version.
@@ -247,11 +290,16 @@ export const forWorkflow = (
   workflow: ApiWorkflow.ApiWorkflow,
   options: {
     readonly skills?: ReadonlyArray<Skill.Skill> | undefined
-    readonly specs?: Readonly<Record<string, NodeSpec.NodeSpec>> | undefined
+    readonly specs?: Specs | undefined
   } = {}
 ): Option.Option<Skill.Skill> => {
   const skills = named(options.skills ?? all)
-  const { models } = Recipe.make(workflow, options.specs ?? {})
+  const specs = options.specs ?? {}
+  const { models } = Recipe.make(workflow, specs)
+  // One model draws a picture and another moves it, perhaps on a server: each has a prompt of its own.
+  if (models.length === 0 && has(workflow, /^SaveImage/) && makesVideo(workflow)) {
+    return Option.none()
+  }
   const names = models.length > 0 ? models : loaded(workflow)
   const found = Array.map(names, (name) => forModel(name, skills))
   const byType = () =>
@@ -267,7 +315,11 @@ export const forWorkflow = (
   const skill = Array.some(found, (each) => Option.isSome(each))
     ? Option.flatMap(Option.all(found), (each) => only(each))
     : byType()
-  return Option.filter(skill, (each) => !(isForPictures(workflow) && Array.contains(listed(each, "makes"), "video")))
+  const made = madeBy(workflow, specs)
+  return Option.filter(skill, (each) => {
+    const makes = listed(each, "makes")
+    return makes.length === 0 || Option.isNone(made) || Array.contains(makes, made.value)
+  })
 }
 
 /**

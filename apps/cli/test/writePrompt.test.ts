@@ -155,6 +155,30 @@ layer(Env)("comfy write-prompt", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("says of a picture that the workflow loads what the request or the skill lacks", () =>
+    Effect.gen(function* () {
+      const loading = { photo: { class_type: "LoadImage", inputs: { image: "photo.png" } } }
+      const changing = { ...loading, look: { class_type: "ReferenceLatent", inputs: { latent: ["photo", 0] } } }
+      const filming = {
+        "9": { class_type: "SaveAnimatedWEBP", inputs: { images: ["8", 0], filename_prefix: "cat" } }
+      }
+      const file = yield* folderOf({
+        "edit.json": yield* drawingWith({ ...Samples.txt2img, ...changing }, "krea2_turbo"),
+        "video.json": yield* drawingWith({ ...Samples.txt2img, ...loading, ...filming }, "wan2.2_i2v"),
+        "nodes.json": Samples.objectInfo
+      })
+      const { value } = yield* writtenBy("--for", file("video.json"))
+      assert.deepStrictEqual(value.err.slice(0, 1), [`writing for wan-2-2, the model of ${file("video.json")}`])
+      assert.match(value.err[1] ?? "", /Say in the request what it is for/)
+
+      const { error } = yield* refused(
+        ["write-prompt", "a cat", "--model", "m", "--for", file("edit.json"), "--object-info", file("nodes.json")],
+        nowhere
+      )
+      assert.match(error.message, /The skill for krea2_turbo is not for what this workflow makes.*Name one with --for/)
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("asks ComfyUI for the node classes of a workflow in the editor's format", () =>
     Effect.gen(function* () {
       const file = yield* folderOf({ "editor.json": yield* drawingWith(Samples.txt2imgEditor, "krea2_turbo") })
@@ -205,7 +229,7 @@ layer(Env)("comfy write-prompt", (it) => {
       const file = yield* folderOf({ "secret.txt": "Not theirs." })
       yield* fs.makeDirectory(file("theirs/references"), { recursive: true })
       const says =
-        "Read [the guide](./references/guide.txt), `references/gone.md` and ../secret.txt. Run scripts/draw.py. See SKILL.md."
+        "Read [the guide](./references/guide.txt), `references/gone.md`, linked.md and ../secret.txt. Run scripts/draw.py. See SKILL.md and https://example.com/more.md."
       for (const [name, text] of [
         ["SKILL.md", skillText("theirs", says)],
         ["references/guide.txt", "Begin with the light."],
@@ -213,13 +237,20 @@ layer(Env)("comfy write-prompt", (it) => {
       ] as const) {
         yield* fs.writeFileString(file(`theirs/${name}`), text)
       }
-      for (const target of [file("theirs"), file("theirs/SKILL.md")]) {
+      yield* fs.symlink(file("secret.txt"), file("theirs/linked.md"))
+      // As `npx skills add` links the folder of a skill for each agent.
+      yield* fs.symlink(file("theirs"), file("linked"))
+      for (const target of [file("theirs"), file("theirs/SKILL.md"), file("linked")]) {
         const { seen, value } = yield* writtenBy("--for", target)
         const system = String(yield* instructionsIn(seen))
         assert.isTrue(Str.startsWith(system, says))
         assert.include(system, '<file path="references/guide.txt">\nBegin with the light.\n</file>')
         assert.notMatch(system, /Not theirs|For edits|gone\.md">/)
-        assert.deepStrictEqual(value.err, ["writing with theirs and its references/guide.txt"])
+        assert.match(
+          value.err[0] ?? "",
+          /SKILL\.md names references\/gone\.md, linked\.md, \.\.\/secret\.txt, which its folder does not have$/
+        )
+        assert.deepStrictEqual(value.err.slice(1), ["writing with theirs and its references/guide.txt"])
         assert.deepStrictEqual(value.out, ["A cat."])
       }
     }).pipe(Effect.scoped)
@@ -266,6 +297,60 @@ layer(Env)("comfy write-prompt", (it) => {
       assert.strictEqual(decoded.messages[1]?.role, "user")
       assert.strictEqual(decoded.messages[1]?.content, "two shopkeepers shaking hands")
     })
+  )
+
+  it.effect.each<
+    readonly [what: string, env: Readonly<Record<string, string>>, args: ReadonlyArray<string>, sent: string]
+  >([
+    ["OpenAI's to OpenAI", { OPENAI_API_KEY: "oa", DEEPSEEK_API_KEY: "ds" }, [], "https://api.openai.com/v1 oa"],
+    [
+      "OpenAI's to its own base URL",
+      { OPENAI_API_KEY: "oa", OPENAI_BASE_URL: "http://10.0.0.2/v1" },
+      [],
+      "http://10.0.0.2/v1 oa"
+    ],
+    [
+      "none of them elsewhere",
+      { OPENAI_API_KEY: "oa", DEEPSEEK_API_KEY: "ds" },
+      ["--api-url", "http://10.0.0.3/v1"],
+      "http://10.0.0.3/v1 none"
+    ],
+    [
+      "DeepSeek's to DeepSeek",
+      { OPENAI_API_KEY: "oa", DEEPSEEK_API_KEY: "ds" },
+      ["--api-url", "https://api.deepseek.com"],
+      "https://api.deepseek.com ds"
+    ],
+    [
+      "this command's own anywhere",
+      { OPENAI_API_KEY: "oa", COMFY_PROMPT_API_KEY: "own", COMFY_PROMPT_API_URL: "http://10.0.0.4/v1/" },
+      [],
+      "http://10.0.0.4/v1 own"
+    ]
+  ])("sends an API key only to whom it is for: %s", ([, env, args, sent]) =>
+    Effect.gen(function* () {
+      const { seen } = yield* withFakeApi(() => completion("A cat."))(
+        comfy(["write-prompt", "a cat", "--for", "krea-2", "--model", "m", ...args], { ...nowhere, ...env })
+      )
+      const { auth, url } = Option.getOrThrow(Array.head(seen))
+      assert.strictEqual(
+        `${Str.replace(url, "/chat/completions", "")} ${Str.replace(auth ?? "none", "Bearer ", "")}`,
+        sent
+      )
+    })
+  )
+
+  it.effect("prints the prompt when --out cannot be written", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const file = yield* folderOf({})
+      yield* fs.symlink(file("nowhere/prompt.txt"), file("prompt.txt"))
+      const { value } = yield* withFakeApi(() => completion("A cat."))(
+        refused(["write-prompt", "a cat", "--for", "krea-2", "--model", "m", "--out", file("prompt.txt")], nowhere)
+      )
+      assert.strictEqual(value.error.message, `${file("prompt.txt")}: There is no such file`)
+      assert.deepStrictEqual(value.out, ["A cat."])
+    }).pipe(Effect.scoped)
   )
 
   it.effect("respects --api-url, loads a local SKILL.md, reads stdin, and writes --out", () =>
@@ -406,7 +491,7 @@ describe("comfy write-prompt without --for", () => {
       assert.strictEqual(yield* instructionsIn(seen), Skills.ideogram4.instructions)
       assert.deepStrictEqual(value.out, ["A cat."])
       assert.deepStrictEqual(value.err, [
-        `writing for ideogram-4, since its skill says: ${Skills.ideogram4.frontmatter.description}\nchosen from ideogram-4, krea-2. Name another with --for`
+        `writing for ideogram-4, since its skill says: Good at lettering, such as signs, logos and captions, and at designs with a set layout and set colours.\nchosen from ideogram-4, krea-2. Name another with --for`
       ])
     }).pipe(
       having({

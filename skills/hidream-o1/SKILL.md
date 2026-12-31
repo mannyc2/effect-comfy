@@ -1,6 +1,6 @@
 ---
 name: hidream-o1
-description: Write a prompt for HiDream-O1-Image, a picture model that takes one English paragraph with everything spelled out, facts and texts included. Good at long texts in several languages, and at storyboards. Use it before drawing with HiDream-O1-Image.
+description: Write a prompt for HiDream-O1-Image, a picture model that takes one English paragraph with everything spelled out, facts and texts included. Good at long texts in several languages. Use it before drawing with HiDream-O1-Image.
 license: MIT
 metadata:
   version: "1"

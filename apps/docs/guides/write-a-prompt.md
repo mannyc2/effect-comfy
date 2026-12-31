@@ -18,7 +18,7 @@ Every picture and video model learned from texts of one form. One wants plain se
 
 ::Program{file="one"}
 
-A skill's `instructions` are the system message, and your words are the user's. What comes back is the prompt, and nothing else.
+`Skills.systemMessage` is what the language model is told, and your words are the user's. What comes back is the prompt, and nothing else.
 
 `ComfyLanguageModel` in `writer.ts` runs a text encoder that is a language model as well, such as the Qwen3-VL that comes with Krea 2. Take the name of yours from `ListModels` with the folder `text_encoders`. `type` is what you choose in the node Load CLIP for that file.
 
@@ -40,7 +40,9 @@ It goes by the names of the model's files, and by the type in Load CLIP when no 
 
 If the request says what it needs and you have several models, a language model can choose. `Skills.forModels` gives you the skills for the models that your ComfyUI has, and `Skills.choose` asks which one suits the request.
 
-It reads what each skill's description says of its model, and nothing else. A description says that a model is good at something only if its maker or a benchmark shows it, and `good-at-source` in the skill's header has the address. If no model stands out, it takes the first that makes a picture, or a video if you asked for one.
+It reads what each skill's description says of its model, and nothing else. A description says that a model is good at something only if its maker or a benchmark shows it, and `good-at-source` in the skill's header has the address. If no model stands out, it takes the first that makes a picture, or a video if you asked for one. `Skills.all` is in alphabetical order, so put your favorite first: `Skills.forModels(files, [Skills.krea2, ...Skills.all])`.
+
+Some models are checkpoints. List the folder `checkpoints` too if you have any.
 
 `choose` asks for a `DecisionModel`, and `LanguageDecisionModel` makes one of any `LanguageModel`. With one skill to choose from, nobody is asked.
 
@@ -64,7 +66,7 @@ $ comfy write-prompt "a wooden sign with the lettering SET SAIL" --clip qwen3vl_
 
 `--for` takes a skill, the name of a model's file, or a workflow. Without it, the language model chooses among the models that your ComfyUI has, and the command says which one it took. `--skills` adds a folder of your own.
 
-With `--model` in place of `--clip` it asks a server that speaks OpenAI's API, and takes the key from `OPENAI_API_KEY`.
+With `--model` in place of `--clip` it asks OpenAI, with the key in `OPENAI_API_KEY`. For another server that speaks its API, give the address with `--api-url` and the key in `COMFY_PROMPT_API_KEY`.
 
 ## Use a skill that a maker published
 
@@ -73,7 +75,7 @@ $? npx skills add MiniMax-AI/MiniMax-H3 --skill h3-prompt-writing
 $? comfy write-prompt "a fox crosses a frozen lake" --for .claude/skills/h3-prompt-writing --model gpt-6-luna
 ```
 
-Some makers have a skill for their own model. MiniMax has one for its video model H3, and [one for H3 Image](https://github.com/MiniMax-AI/MiniMax-H3-Image/tree/main/skills). Its license doesn't let us copy the text, so our `minimax-h3` says the same in our words. Theirs goes to your own disk, and `--for` takes its folder as it is.
+Some makers have a skill for their own model. MiniMax has one for its video model H3, and [one for H3 Image](https://github.com/MiniMax-AI/MiniMax-H3-Image/tree/main/skills). Its license doesn't let us copy the text, so our `minimax-h3` covers the same format in our own words. Theirs goes to your own disk, and `--for` takes its folder as it is.
 
 Such a skill is long, and names more files to read. The command puts them all into one message, as `Skills.systemMessage` does in a program. A large language model does well with it. A small one gets lost, and does better with ours.
 
@@ -91,4 +93,5 @@ Claude Code and other agents read the same skills. `comfyui-prompts` has all of 
 - **NoSuchElementError.** There is no skill for the model, or two fit it as well. Name one yourself, as `Skills.krea2`, or add your own.
 - **It chose a video model for a picture, or the other way round.** Say "a photo of" or "a video of" in the request, or leave the skills of the other kind out of the list: `makes` in a skill's `metadata` is `image` or `video`.
 - **The prompt is fine, and the picture isn't.** The same prompt with another seed gives another picture. Try a few before you change the words.
-- **You want to change a picture that you have.** These skills write for whole pictures and videos. The prompts that edit one are another form.
+- **You want to change a picture that you have.** These skills write for whole pictures and videos, and a prompt that edits one has another form. So `forWorkflow` gives `None` for a workflow that edits. A skill of your own can be for that, with `makes: edit`.
+- **The video doesn't go on from your picture.** The language model doesn't see the picture that your workflow loads. Say so in the request: "the video starts on this picture", and what is in it.

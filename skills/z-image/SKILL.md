@@ -1,6 +1,6 @@
 ---
 name: z-image
-description: Write a prompt for Z-Image or Z-Image-Turbo, picture models that take a concrete, objective description in prose. Good at photographs that look real, and at texts in English and Chinese. Use it before drawing with Z-Image.
+description: Write a prompt for Z-Image or Z-Image-Turbo, picture models that take a concrete, objective description in prose. Good at photographs that look real and at texts in English and Chinese, in its Turbo version. Use it before drawing with Z-Image.
 license: Apache-2.0
 metadata:
   version: "1"
@@ -9,7 +9,7 @@ metadata:
   makes: image
   writes: prose
   good-at-source: https://github.com/Tongyi-MAI/Z-Image/blob/26f23eda626ffadda020b04ff79488e1d72004cd/README.md
-  source: https://huggingface.co/spaces/Tongyi-MAI/Z-Image-Turbo/blob/main/pe.py
+  source: https://huggingface.co/spaces/Tongyi-MAI/Z-Image-Turbo/blob/768cb50d847cdbba97c89533ae976be69cf5a5b8/pe.py
   adapted: Translated from Chinese and shortened, with rules added for keeping to the request.
 ---
 

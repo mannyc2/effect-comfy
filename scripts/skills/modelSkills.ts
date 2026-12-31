@@ -124,7 +124,9 @@ const makersSkill = (model: ModelSkill): ReadonlyArray<string> =>
       " * ```sh",
       ` * npx skills add ${added}`,
       ` * comfy write-prompt "a fox on a frozen lake" --for .claude/skills/${Array.lastNonEmpty(String.split(added, " "))}`,
-      " * ```"
+      " * ```",
+      " *",
+      " * `--model` or `--clip` names the language model that writes."
     ]
   })
 
@@ -242,6 +244,8 @@ const forAgents = (models: ReadonlyArray<ModelSkill>): string =>
     "When no name fits, as with someone's own finetune, compare the `type` of the workflow's `CLIPLoader` with the third column.",
     "",
     "When that fits nothing either, there is no reference for the model. Do not take the one of a similar model. Say so, and write clear prose that keeps to the request.",
+    "",
+    "The references are for whole pictures and videos. A model that is given a picture to change (`TextEncodeQwenImage21` with an image, `ReferenceLatent`, a partner node named `Edit`) reads what to change instead: say that in plain sentences, and what stays as it is.",
     "",
     row("Reference", "Model file begins with", "`CLIPLoader` type", "Makes", "Prompt is"),
     row("---", "---", "---", "---", "---"),

@@ -8,7 +8,7 @@ import { Writer } from "./writer.ts"
 const program = Effect.gen(function* () {
   const { text } = yield* LanguageModel.generateText({
     prompt: [
-      { role: "system", content: Skills.krea2.instructions },
+      { role: "system", content: Skills.systemMessage(Skills.krea2) },
       { role: "user", content: "a red sailboat at sunset" }
     ]
   })

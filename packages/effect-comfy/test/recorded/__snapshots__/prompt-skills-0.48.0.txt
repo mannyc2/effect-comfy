@@ -1,8 +1,6 @@
-ComfyUI 0.48.0: 129 of 743 templates have a skill
+ComfyUI 0.48.0: 103 of 743 templates have a skill
 
 3d_ultratex_texture_3d_model: flux-2-klein (flux-2-klein-base-9b_int8_convrot)
-api_ideogram_v4_6_image_edit: ideogram-4 (ideogram-4.6)
-api_ideogram_v4_6_precise_image_edit: ideogram-4 (ideogram-4.6)
 api_ideogram_v4_6_t2i: ideogram-4 (ideogram-4.6)
 api_ideogram_v4_t2i: ideogram-4 (Ideogram V4)
 api_krea2_style_reference: krea-2 (Krea 2 Medium)
@@ -11,7 +9,6 @@ api_ltx2_5_flf2v: ltx-2-5 (LTX-2.5 (Pro))
 api_ltx2_5_i2v: ltx-2-5 (LTX-2.5 (Fast))
 api_ltx2_5_t2v: ltx-2-5 (LTX-2.5 (Pro))
 api_minimax_h3_flf2v: minimax-h3 (MiniMax H3)
-api_minimax_h3_image_image_edit: minimax-h3-image (MiniMax-H3-Image)
 api_minimax_h3_image_t2i: minimax-h3-image (MiniMax-H3-Image)
 api_minimax_h3_max_camera_control: minimax-h3 (MiniMax H3 Max)
 api_minimax_h3_max_flf2v: minimax-h3 (MiniMax H3 Max)
@@ -28,53 +25,31 @@ api_pika_h3_flex_t2v: minimax-h3 (Pika H3 Flex Video)
 basic_switch_node: z-image (z_image_turbo_bf16)
 image_ernie_image: ernie-image (ernie-image)
 image_ernie_image_turbo: ernie-image (ernie-image-turbo)
-image_fibo2_edit_dev_pe: fibo-2 (fibo2_dev_int8_convrot)
-image_fibo2_edit_turbo_pe: fibo-2 (fibo2_edit_turbo_int8_convrot)
-image_flux2_klein_9b_kv_image_edit: flux-2-klein (flux-2-klein-9b-kv-fp8)
-image_flux2_klein_image_edit_4b_base: flux-2-klein (flux-2-klein-base-4b-fp8)
-image_flux2_klein_image_edit_4b_distilled: flux-2-klein (flux-2-klein-4b-fp8)
-image_flux2_klein_image_edit_9b_base: flux-2-klein (flux-2-klein-base-9b-fp8)
-image_flux2_klein_image_edit_9b_distilled: flux-2-klein (flux-2-klein-9b-fp8)
 image_flux2_klein_text_to_image: flux-2-klein (flux-2-klein-base-4b)
 image_flux2_text_to_image_9b: flux-2-klein (flux-2-klein-base-9b-fp8)
-image_flux3_klein_distilled_image_edit: flux-3-klein (flux3-image-klein-int8-convrot)
 image_flux3_klein_distilled_t2i: flux-3-klein (flux3-image-klein-int8-convrot)
-image_flux3_klein_image_edit: flux-3-klein (flux3-image-klein-base-int8-convrot)
 image_flux3_klein_t2i: flux-3-klein (flux3-image-klein-base-int8-convrot)
-image_hidream_o1: hidream-o1 (hidream_o1_image_bf16)
-image_hidream_o1_dev: hidream-o1 (hidream_o1_image_dev_fp8_scaled)
 image_ideogram4_t2i: ideogram-4 (ideogram4_fp8_scaled)
 image_ideogram4_t2i_int8: ideogram-4 (ideogram4_int8_convrot)
-image_ideogram_4_6_image_edit: ideogram-4 (ideogram_4.6_int8_convrot)
 image_ideogram_4_6_text_to_image: ideogram-4 (ideogram_4.6_int8_convrot)
-image_krea2_turbo_int8_image_style_reference: krea-2 (krea2_turbo_int8_convrot)
 image_krea2_turbo_t2i: krea-2 (krea2_turbo_fp8_scaled)
 image_krea2_turbo_t2i_int8: krea-2 (krea2_turbo_int8_convrot)
-image_ming_image_01_design_image_edit: ming-image (ming_image_0.2_design_int8_convrot)
 image_ming_image_01_design_t2i: ming-image (ming_image_0.2_design_int8_convrot)
-image_minimax_h3_image_character_swap: minimax-h3-image (minimax_h3_image_pruned_int8_convrot)
-image_minimax_h3_image_edit: minimax-h3-image (minimax_h3_image_pruned_int8_convrot)
 image_minimax_h3_image_t2i: minimax-h3-image (minimax_h3_image_pruned_int8_convrot)
 image_moss_image_base_t2i: moss-image (moss_image_base_int8_convrot)
 image_moss_image_base_t2i_bboxes: moss-image (moss_image_base_int8_convrot)
 image_moss_image_color_depth_control: moss-image (moss_image_sft_int8_convrot)
-image_moss_image_edit: moss-image (moss_image_sft_int8_convrot)
 image_moss_image_t2i: moss-image (moss_image_sft_int8_convrot)
 image_moss_image_t2i_bboxes: moss-image (moss_image_sft_int8_convrot)
 image_qwen_Image_2512: qwen-image (qwen_image_2512_fp8_e4m3fn)
 image_qwen_Image_2512_controlnet: qwen-image (qwen_image_2512_fp8_e4m3fn)
 image_qwen_image: qwen-image (qwen_image_fp8_e4m3fn)
 image_qwen_image_2512_with_2steps_lora: qwen-image (qwen_image_2512_fp8_e4m3fn)
-image_qwen_image_2_1_background_removal: qwen-image-2-1 (qwen_image_2.1_int8_convrot)
-image_qwen_image_2_1_image_edit: qwen-image-2-1 (qwen_image_2.1_int8_convrot)
 image_qwen_image_2_1_t2i: qwen-image-2-1 (qwen_image_2.1_int8_convrot)
-image_qwen_image_2_1_turbo_image_edit: qwen-image-2-1 (qwen_image_2.1_turbo_int8_convrot)
 image_qwen_image_2_1_turbo_t2i: qwen-image-2-1 (qwen_image_2.1_turbo_int8_convrot)
 image_qwen_image_controlnet_patch: qwen-image (qwen_image_fp8_e4m3fn)
 image_qwen_image_instantx_controlnet: qwen-image (qwen_image_fp8_e4m3fn)
 image_qwen_image_instantx_inpainting_controlnet: qwen-image (qwen_image_fp8_e4m3fn)
-image_qwen_image_union_control_lora: qwen-image (qwen_image_fp8_e4m3fn)
-image_sensenova_u16_image_edit: sensenova-u1 ()
 image_sensenova_u16_t2i: sensenova-u1 ()
 image_z_image: z-image (z_image_bf16)
 image_z_image_int8: z-image (z_image_int8_convrot)
@@ -89,7 +64,6 @@ template_qwen_image_illustration_lora: qwen-image (qwen_image_fp8_e4m3fn)
 template_sugar_coated_gummy_style_qwen: qwen-image (qwen_image_fp8_e4m3fn)
 templates-6-key-frames: wan-2-2 (wan2.2_i2v_high_noise_14B_fp8_scaled, wan2.2_i2v_low_noise_14B_fp8_scaled)
 templates_mjm_looped_restyler: wan-2-2 (wan2.2_i2v_high_noise_14B_fp8_scaled, wan2.2_i2v_low_noise_14B_fp8_scaled)
-templates_ohneis_i2v: z-image ()
 utility_z_image_turbo_2k_upscaler.app: z-image (z_image_turbo_bf16)
 video_fasth3_ominiref_r2v: minimax-h3 (fasth3_omniref_8step_pruned_int8_convrot)
 video_fastvideo_fasth3_i2v: minimax-h3 (fastvideo_fasth3_8step_v2_pruned_int8_convrot)
@@ -132,7 +106,7 @@ video_wan2_2_5B_ti2v: wan-2-2 (wan2.2_ti2v_5B_fp16)
 
 Models without one, and in how many templates they are:
 
-(none found): 223
+(none found): 225
 3.1: 1
 Beeble SwitchX Video Edit: 1
 Bloom 2: 1
@@ -176,6 +150,7 @@ MAGI-2 Text to Video: 1
 Magnific Image Relight: 1
 Magnific Image Style Transfer: 1
 Magnific Image Upscale (Creative): 1
+MiniMax-H3-Image: 1
 Nano Banana 2 (Gemini 3.1 Flash Image): 7
 Nano Banana 2 Lite: 2
 NetaYumev35_pretrained_all_in_one: 1
@@ -216,6 +191,13 @@ causal_forcing-framewise: 1
 chroma-radiance-x0: 1
 chrono_edit_14B_fp16: 1
 fastpan2_int8_convrot: 1
+fibo2_dev_int8_convrot: 1
+fibo2_edit_turbo_int8_convrot: 1
+flux-2-klein-4b-fp8: 1
+flux-2-klein-9b-fp8: 1
+flux-2-klein-9b-kv-fp8: 1
+flux-2-klein-base-4b-fp8: 1
+flux-2-klein-base-9b-fp8: 1
 flux1-canny-dev: 1
 flux1-dev: 3
 flux1-dev-fp8: 2
@@ -225,6 +207,8 @@ flux1-krea-dev_fp8_scaled: 1
 flux1-schnell: 1
 flux1-schnell-fp8: 1
 flux2_dev_fp8mixed: 3
+flux3-image-klein-base-int8-convrot: 1
+flux3-image-klein-int8-convrot: 1
 gemini-2.5-flash-image: 1
 gemini-3-pro-image-preview: 16
 genjutsu-v1.0: 1
@@ -253,12 +237,16 @@ hidream_e1_full_bf16: 1
 hidream_i1_dev_fp8: 1
 hidream_i1_fast_fp8: 1
 hidream_i1_full_fp8: 1
+hidream_o1_image_bf16: 1
+hidream_o1_image_dev_fp8_scaled: 1
 humo_17B_fp8_e4m3fn: 1
 hunyuan_video_t2v_720p_bf16: 1
 hunyuanvideo1.5_720p_i2v_fp16: 1
 hunyuanvideo1.5_720p_t2v_fp16: 1
 hy-image-3.5-preview: 2
 ideogram-4.5: 3
+ideogram-4.6: 2
+ideogram_4.6_int8_convrot: 1
 joyai_image_edit_int8_convrot: 1
 kandinsky5lite_i2v_5s: 1
 kandinsky5lite_t2i: 1
@@ -269,6 +257,7 @@ kling-v2-6: 3
 kling-v3: 5
 kling-v3-omni: 6
 kling-video-o1: 4
+krea2_turbo_int8_convrot: 1
 lens_bf16: 1
 lens_turbo_bf16: 1
 longcat_image_bf16: 1
@@ -282,7 +271,10 @@ mage_flow_int8_convrot: 1
 mage_flow_turbo_int8_convrot: 1
 mai-image-2.6: 2
 mai-image-2.6-flash: 2
+ming_image_0.2_design_int8_convrot: 1
 minimax_h3_fl2va_pruned_int8_convrot: 3
+minimax_h3_image_pruned_int8_convrot: 2
+moss_image_sft_int8_convrot: 1
 muse-image-1.0: 2
 omnigen2_fp16: 2
 ovis_image_bf16: 1
@@ -291,12 +283,15 @@ p-video-2-pro-reference: 1
 pid_flux1_1024_to_4096_4step_bf16: 1
 pixeldit_1300m_1024px_bf16: 1
 qwen-image-3.0-pro: 2
+qwen_image_2.1_int8_convrot: 2
+qwen_image_2.1_turbo_int8_convrot: 1
 qwen_image_edit_2509_fp8_e4m3fn: 6
 qwen_image_edit_2509_int8_convrot: 3
 qwen_image_edit_2511_bf16: 3
 qwen_image_edit_2511_fp8mixed: 1
 qwen_image_edit_2511_int8_convrot: 2
 qwen_image_edit_fp8_e4m3fn: 1
+qwen_image_fp8_e4m3fn: 1
 qwen_image_layered_bf16: 1
 qwen_image_layered_control_bf16: 1
 recraftv4: 1

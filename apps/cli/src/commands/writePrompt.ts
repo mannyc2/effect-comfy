@@ -15,8 +15,9 @@
  * - `COMFY_PROMPT_API_URL` or `OPENAI_BASE_URL`: fallback for `--api-url`
  *   (defaults to `https://api.deepseek.com` when only `DEEPSEEK_API_KEY` is
  *   set, otherwise `https://api.openai.com/v1`).
- * - `COMFY_PROMPT_API_KEY`, `OPENAI_API_KEY`, or `DEEPSEEK_API_KEY`: API key
- *   (optional, for local servers that need none).
+ * - `COMFY_PROMPT_API_KEY`: the API key, for whatever URL that is.
+ * - `OPENAI_API_KEY` and `DEEPSEEK_API_KEY`: used when that is not set, and sent only to
+ *   whom they are for: OpenAI or `OPENAI_BASE_URL`, and DeepSeek.
  */
 import { OpenAiClient, OpenAiLanguageModel } from "@effect/ai-openai-compat"
 import {
@@ -31,6 +32,7 @@ import {
   type PlatformError,
   Record,
   type Redacted,
+  Result,
   Schema,
   type Scope,
   Stdio,
@@ -53,6 +55,8 @@ import type { Subcommand } from "../internal/subcommand.ts"
 import { about, safe, Unusable } from "../internal/unusable.ts"
 import { readWorkflowFile } from "../internal/workflows.ts"
 
+const listed = (names: ReadonlyArray<string>): string => Array.join(names, ", ")
+
 const NonEmptyEnv = Schema.Trimmed.check(Schema.isNonEmpty())
 const RedactedEnv = Schema.Redacted(NonEmptyEnv)
 
@@ -65,31 +69,52 @@ const openAiApiKeyEnv = Config.option(Config.schema(RedactedEnv, "OPENAI_API_KEY
 const deepSeekApiKeyEnv = Config.option(Config.schema(RedactedEnv, "DEEPSEEK_API_KEY"))
 
 // How a skill names one of its files, as in `references/guide.txt`. Its scripts are for an agent to run.
-const namesOfFiles = /[^\s"'`()[\]<>|]+\.(?:md|txt|json|ya?ml|csv)\b/gu
+const namesOfFiles = /[^\s"'`()[\]<>|\\]+\.(?:md|txt|json|ya?ml|csv)\b/gu
+
+const filesNamedIn = (instructions: string): ReadonlyArray<string> =>
+  Array.dedupe(
+    Array.filter(
+      Array.map(Array.fromIterable(String.matchAll(instructions, namesOfFiles)), ([name]) =>
+        String.replace(name, /^(?:\.\/)+/u, "")
+      ),
+      (name) => !String.includes(name, "://")
+    )
+  )
 
 /**
  * The skill in a `SKILL.md`, or in the folder that holds one, with the files of the
- * folder that it names.
+ * folder that it names. What it names elsewhere, by `..` or a link, is not read: the
+ * language model would be sent a file that is not the skill's.
  */
 const readSkill = Effect.fnUntraced(function* (file: string) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
-  const markdown = path.extname(file) === ".md" ? file : path.join(file, "SKILL.md")
-  const folder = path.dirname(markdown)
+  const markdown = String.toLowerCase(path.extname(file)) === ".md" ? file : path.join(file, "SKILL.md")
   return yield* about(markdown)(
     Effect.gen(function* () {
       const text = yield* fs.readFileString(markdown)
       const { instructions } = yield* Skill.fromFiles({ "SKILL.md": text })
-      const named = Array.dedupe(
-        Array.map(Array.fromIterable(String.matchAll(instructions, namesOfFiles)), ([name]) => path.normalize(name))
+      const itself = yield* fs.realPath(markdown)
+      const folder = `${yield* fs.realPath(path.dirname(markdown))}${path.sep}`
+      const named = yield* Effect.forEach(filesNamedIn(instructions), (name) =>
+        Effect.map(Effect.option(fs.realPath(path.join(folder, name))), (real) => ({
+          name,
+          real: Option.filter(real, (place) => String.startsWith(place, folder))
+        }))
       )
-      const there = yield* Effect.filter(named, (name) =>
-        name === path.basename(markdown) || String.startsWith(name, "..")
-          ? Effect.succeed(false)
-          : Effect.orElseSucceed(fs.exists(path.join(folder, name)), () => false)
-      )
-      const files = yield* Effect.forEach(there, (name) =>
-        Effect.map(fs.readFileString(path.join(folder, name)), (inside) => [name, inside] as const)
+      const missing = Array.filter(named, ({ real }) => Option.isNone(real))
+      if (missing.length > 0) {
+        const names = listed(Array.map(missing, ({ name }) => name))
+        yield* Console.error(`${safe(markdown)} names ${safe(names)}, which its folder does not have`)
+      }
+      const files = yield* Effect.forEach(
+        Array.filterMap(named, ({ name, real }) =>
+          Option.match(real, {
+            onNone: () => Result.failVoid,
+            onSome: (place) => (place === itself ? Result.failVoid : Result.succeed([name, place] as const))
+          })
+        ),
+        ([name, place]) => Effect.map(fs.readFileString(place), (inside) => [name, inside] as const)
       )
       return yield* Skill.fromFiles({ ...Record.fromEntries(files), "SKILL.md": text })
     })
@@ -109,10 +134,19 @@ const readSkills = Effect.fnUntraced(function* (folder: string) {
     : yield* Effect.forEach(withSkill, (name) => readSkill(path.join(folder, name)))
 })
 
-const listed = (names: ReadonlyArray<string>): string => Array.join(names, ", ")
+/** Why no skill is for a workflow, when it tells which models make its picture. */
+const withoutSkill = (models: ReadonlyArray<string>, skills: ReadonlyArray<Skill.Skill>): string => {
+  const [model, ...others] = models
+  if (model === undefined) {
+    return "It does not tell which model it draws with"
+  }
+  return others.length === 0 && Option.isSome(Skills.forModel(model, skills))
+    ? `The skill for ${model} is not for what this workflow makes: it may be for whole pictures and not for changes to one, or for videos`
+    : `No skill is for what it makes with ${listed(models)}`
+}
 
-/** The skill for a workflow's model. ComfyUI is asked for node classes only when the file alone does not tell. */
-const skillOfWorkflow = Effect.fnUntraced(function* <E, R, EH, RH>(
+/** A workflow and the skill for its model. ComfyUI is asked for node classes only when the file alone does not tell. */
+const readWithSkill = Effect.fnUntraced(function* <E, R, EH, RH>(
   file: string,
   skills: ReadonlyArray<Skill.Skill>,
   saved: Option.Option<NodeSpec.ObjectInfo>,
@@ -122,23 +156,19 @@ const skillOfWorkflow = Effect.fnUntraced(function* <E, R, EH, RH>(
   const workflow = yield* readWorkflowFile(file)
   const known = Workflow.isEditor(workflow) ? Option.none() : Skills.forWorkflow(workflow, { skills })
   if (Option.isSome(known)) {
-    return known.value
+    return { workflow, skill: known.value }
   }
   const specs = NodeSpec.fromObjectInfo(yield* nodeClasses(Workflow.classTypes(workflow), saved, client, headers))
   const api = Workflow.isEditor(workflow) ? yield* EditorWorkflow.toApi(workflow, specs) : workflow
   return yield* Option.match(Skills.forWorkflow(api, { skills, specs }), {
-    onSome: (skill) => Effect.succeed(skill),
-    onNone: () => {
-      const { models } = Recipe.make(api, specs)
-      return new Unusable({
+    onSome: (skill) => Effect.succeed({ workflow, skill }),
+    onNone: () =>
+      new Unusable({
         given: file,
-        reason: `${
-          models.length === 0
-            ? "It does not tell which model it draws with"
-            : `No skill is for what it makes with ${listed(models)}`
-        }. Name one with --for: ${listed(Array.map(skills, (skill) => skill.frontmatter.name))}`
+        reason: `${withoutSkill(Recipe.make(api, specs).models, skills)}. Name one with --for: ${listed(
+          Array.map(skills, (skill) => skill.frontmatter.name)
+        )}`
       })
-    }
   })
 })
 
@@ -158,8 +188,16 @@ const findSkill = Effect.fnUntraced(function* <E, R, EH, RH>(
   const path = yield* Path.Path
   const extension = String.toLowerCase(path.extname(target))
   if (extension === ".json" || extension === ".png") {
-    const skill = yield* skillOfWorkflow(target, skills, saved, client, headers)
+    const { skill, workflow } = yield* readWithSkill(target, skills, saved, client, headers)
     yield* Console.error(`writing for ${skill.frontmatter.name}, the model of ${safe(target)}`)
+    const makesVideo = Option.exists(Record.get(skill.frontmatter.metadata ?? {}, "makes"), (makes) =>
+      String.includes(makes, "video")
+    )
+    if (makesVideo && Array.some(Workflow.classTypes(workflow), (type) => String.startsWith(type, "LoadImage"))) {
+      yield* Console.error(
+        "The workflow loads a picture, which the language model does not see. Say in the request what it is for, such as: the video starts on this picture"
+      )
+    }
     return skill
   }
   if (extension === ".md" || (yield* Effect.orElseSucceed(fs.exists(path.join(target, "SKILL.md")), () => false))) {
@@ -181,6 +219,13 @@ const findSkill = Effect.fnUntraced(function* <E, R, EH, RH>(
       })
   })
 })
+
+// The rest of a description is for whoever looks for the skill.
+const reasonFor = ({ frontmatter: { description } }: Skill.Skill): string =>
+  Option.getOrElse(
+    Option.flatMap(String.match(description, /(?<=\. )Good [^.]*\./u), (found) => Array.head(found)),
+    () => description
+  )
 
 /** The skill that suits a request best, of the models that ComfyUI has. */
 const chooseSkill = Effect.fnUntraced(function* <E, R, EH, RH>(
@@ -219,7 +264,7 @@ const chooseSkill = Effect.fnUntraced(function* <E, R, EH, RH>(
         Console.error(
           found.length === 1
             ? `writing for ${names}, the only model of this ComfyUI with a skill`
-            : `writing for ${skill.frontmatter.name}, since its skill says: ${safe(skill.frontmatter.description)}\nchosen from ${names}. Name another with --for`
+            : `writing for ${skill.frontmatter.name}, since its skill says: ${safe(reasonFor(skill))}\nchosen from ${names}. Name another with --for`
         ),
         skill
       )
@@ -258,15 +303,24 @@ const resolveOpenAi = Effect.fnUntraced(function* (
   const promptKey = yield* promptApiKeyEnv
   const openAiKey = yield* openAiApiKeyEnv
   const deepSeekKey = yield* deepSeekApiKeyEnv
-  const apiKey = Option.getOrUndefined(Option.orElse(promptKey, () => Option.orElse(openAiKey, () => deepSeekKey)))
   const promptUrl = Option.isSome(apiUrlFlag) ? apiUrlFlag : yield* promptApiUrlEnv
-  const baseUrl = Option.isSome(promptUrl) ? promptUrl : yield* openAiBaseUrlEnv
+  const openAiUrl = yield* openAiBaseUrlEnv
   const onlyDeepSeek = Option.isNone(promptKey) && Option.isNone(openAiKey) && Option.isSome(deepSeekKey)
-  const apiUrl = Option.match(baseUrl, {
-    onSome: (url) => String.replace(url.href, /\/+$/u, ""),
-    onNone: () => (onlyDeepSeek ? "https://api.deepseek.com" : "https://api.openai.com/v1")
-  })
-  return { model: finalModel.value, apiUrl, apiKey }
+  const url = Option.getOrElse(
+    Option.orElse(promptUrl, () => openAiUrl),
+    () => new URL(onlyDeepSeek ? "https://api.deepseek.com" : "https://api.openai.com/v1")
+  )
+  const isOpenAi = url.host === "api.openai.com" || Option.exists(openAiUrl, ({ href }) => href === url.href)
+  const apiKey = Option.firstSomeOf([
+    promptKey,
+    url.host === "api.deepseek.com" ? deepSeekKey : Option.none(),
+    isOpenAi ? openAiKey : Option.none()
+  ])
+  return {
+    model: finalModel.value,
+    apiUrl: String.replace(url.href, /\/+$/u, ""),
+    apiKey: Option.getOrUndefined(apiKey)
+  }
 })
 
 const unanswered = ({ reason }: AiError.AiError) =>
@@ -413,6 +467,18 @@ export const writePrompt = <E, R, EH = never, RH = never>(
             reason: "Both --clip and --clip-type are required to run a language model inside ComfyUI"
           })
         }
+        const writer =
+          Option.isSome(input.clip) && Option.isSome(input.clipType)
+            ? {
+                clipFile: input.clip.value,
+                config: {
+                  type: input.clipType.value,
+                  ...(input.thinking ? { thinking: true } : {}),
+                  ...(Option.isSome(input.maxLength) ? { maxLength: input.maxLength.value } : {}),
+                  ...(Option.isSome(input.seed) ? { seed: input.seed.value } : {})
+                }
+              }
+            : yield* resolveOpenAi(input.model, input.apiUrl)
         const own = Option.isSome(input.skills) ? yield* readSkills(input.skills.value) : []
         const skills = [...Skills.all, ...own]
         const named = Option.isSome(input.for)
@@ -426,30 +492,23 @@ export const writePrompt = <E, R, EH = never, RH = never>(
           }),
           (skill) => writeWithSkill(skill, request)
         )
-        let written: string
-        if (Option.isSome(input.clip) && Option.isSome(input.clipType)) {
-          written = yield* inComfy(writing, {
-            clipFile: input.clip.value,
-            config: {
-              type: input.clipType.value,
-              ...(input.thinking ? { thinking: true } : {}),
-              ...(Option.isSome(input.maxLength) ? { maxLength: input.maxLength.value } : {}),
-              ...(Option.isSome(input.seed) ? { seed: input.seed.value } : {})
-            },
-            client,
-            headers
-          })
-        } else {
-          const openAi = yield* resolveOpenAi(input.model, input.apiUrl)
-          written = yield* inOpenAi(writing, openAi)
-        }
+        const written =
+          "clipFile" in writer
+            ? yield* inComfy(writing, { ...writer, client, headers })
+            : yield* inOpenAi(writing, writer)
         if (Option.isNone(input.out)) {
           return yield* Console.log(written)
         }
         const fs = yield* FileSystem.FileSystem
         const path = yield* Path.Path
-        yield* fs.makeDirectory(path.dirname(input.out.value), { recursive: true })
-        yield* fs.writeFileString(input.out.value, `${written}\n`)
+        yield* Effect.andThen(
+          fs.makeDirectory(path.dirname(input.out.value), { recursive: true }),
+          fs.writeFileString(input.out.value, `${written}\n`)
+        ).pipe(
+          // It took a language model to write, so it is not lost with the file.
+          Effect.tapError(() => Console.log(written)),
+          about(input.out.value)
+        )
         return yield* Console.error(`wrote ${input.out.value}`)
       },
       Effect.catchIf(

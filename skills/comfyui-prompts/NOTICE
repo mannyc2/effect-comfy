@@ -22,7 +22,7 @@ ideogram-4 (Apache-2.0)
   Changed: Shortened, with the key order of Ideogram's docs/prompting.md. It no longer fills sparse scenes with people, signs and props. A person's skin tone is given only when the request gives it, and things have boxes only when the picture's shape is known.
 
 krea-2 (Apache-2.0)
-  From https://github.com/krea-ai/krea-2/blob/main/docs/expansion.txt
+  From https://github.com/krea-ai/krea-2/blob/db3984fbc6e13b34c0064990fc2d95ac64d00058/docs/expansion.txt
   Unchanged.
 
 ltx-2-3 (Apache-2.0)
@@ -38,7 +38,7 @@ ming-image (MIT)
   Changed: Laid out as a list with a sample, and with rules added for keeping to the request.
 
 moss-image (Apache-2.0)
-  From https://github.com/OpenMOSS/MOSS-Image/blob/main/skills/moss-image-prompt-enhancer/SKILL.md
+  From https://github.com/OpenMOSS/MOSS-Image/blob/a8b4ca1e2b4b6e863fb9ba054addf084fa5a4484/skills/moss-image-prompt-enhancer/SKILL.md
   Changed: Trimmed to direct prompt writing without filesystem, JSON draft files, or Python script steps, with rules added for keeping to the request.
 
 qwen-image (Apache-2.0)
@@ -50,7 +50,7 @@ wan-2-2 (Apache-2.0)
   Changed: The English prompts for text to video and image to video, translated, joined and shortened. Left out are the rules that replace what the user asked for, that repaint every sky blue, and that fill in a person's ethnicity.
 
 z-image (Apache-2.0)
-  From https://huggingface.co/spaces/Tongyi-MAI/Z-Image-Turbo/blob/main/pe.py
+  From https://huggingface.co/spaces/Tongyi-MAI/Z-Image-Turbo/blob/768cb50d847cdbba97c89533ae976be69cf5a5b8/pe.py
   Changed: Translated from Chinese and shortened, with rules added for keeping to the request.
 
 --------------------------------------------------------------------------------

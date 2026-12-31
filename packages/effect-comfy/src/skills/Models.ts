@@ -208,7 +208,7 @@ Turn the user's request into one clear, grounded prompt for FLUX 3 Klein. Output
 `)
 
 /**
- * Write a prompt for HiDream-O1-Image, a picture model that takes one English paragraph with everything spelled out, facts and texts included. Good at long texts in several languages, and at storyboards. Use it before drawing with HiDream-O1-Image.
+ * Write a prompt for HiDream-O1-Image, a picture model that takes one English paragraph with everything spelled out, facts and texts included. Good at long texts in several languages. Use it before drawing with HiDream-O1-Image.
  *
  * Its words are from https://github.com/HiDream-ai/HiDream-O1-Image/blob/2c2d29ff729e48f33e41f49edfdbd81d5ac103b4/prompt_agent.py (MIT).
  *
@@ -217,7 +217,7 @@ Turn the user's request into one clear, grounded prompt for FLUX 3 Klein. Output
  */
 export const hidreamO1: Skill.Skill = /*#__PURE__*/ read(`---
 name: hidream-o1
-description: Write a prompt for HiDream-O1-Image, a picture model that takes one English paragraph with everything spelled out, facts and texts included. Good at long texts in several languages, and at storyboards. Use it before drawing with HiDream-O1-Image.
+description: Write a prompt for HiDream-O1-Image, a picture model that takes one English paragraph with everything spelled out, facts and texts included. Good at long texts in several languages. Use it before drawing with HiDream-O1-Image.
 license: MIT
 metadata:
   version: "1"
@@ -351,7 +351,7 @@ Before you answer, check that the JSON is valid, that no two fields contradict e
 /**
  * Write a prompt for Krea 2, a picture model that takes prose. Use it before drawing with Krea 2.
  *
- * Its words are from https://github.com/krea-ai/krea-2/blob/main/docs/expansion.txt (Apache-2.0).
+ * Its words are from https://github.com/krea-ai/krea-2/blob/db3984fbc6e13b34c0064990fc2d95ac64d00058/docs/expansion.txt (Apache-2.0).
  *
  * @since 0.0.17
  * @category skills
@@ -367,7 +367,7 @@ metadata:
   clip-type: krea2
   makes: image
   writes: prose
-  source: https://github.com/krea-ai/krea-2/blob/main/docs/expansion.txt
+  source: https://github.com/krea-ai/krea-2/blob/db3984fbc6e13b34c0064990fc2d95ac64d00058/docs/expansion.txt
 ---
 
 You are an expert prompt engineer for text-to-image models. Your task is to expand the user's prompt into a highly effective image-generation prompt.
@@ -565,6 +565,8 @@ Before you answer, check silently that the JSON is valid, that the coordinates a
  * comfy write-prompt "a fox on a frozen lake" --for .claude/skills/h3-prompt-writing
  * ```
  *
+ * `--model` or `--clip` names the language model that writes.
+ *
  * @since 0.0.17
  * @category skills
  */
@@ -585,12 +587,14 @@ metadata:
 Turn the request into a prompt for MiniMax H3. Answer with these three fields and nothing else, each a paragraph, with an empty line between them, without a Markdown fence. Begin with the word \`integrated_multimodal_description:\`, unless the video starts or ends on a given picture: then one sentence comes before it, as told below.
 
 \`\`\`text
-integrated_multimodal_description: [Shot 1] ...
+integrated_multimodal_description: [Shot 1] ... [Shot 2] At 00:02.500, the view cuts to ...
 
 overall_soundscape: ...
 
 non_diegetic_music: ...
 \`\`\`
+
+A video without a cut has only \`[Shot 1]\`.
 
 Write in English. Only speech, song and words shown on screen stay in their own language.
 
@@ -598,21 +602,21 @@ Write in English. Only speech, song and words shown on screen stay in their own 
 
 This field tells the video from start to end: all that is seen, and every sound that belongs to an action.
 
-- Open \`[Shot 1]\` with the style and the framing, for example \`[Shot 1] Live-action, a medium-wide shot frames ...\`. Take the style from the request, and use live-action when it names none.
+- Open \`[Shot 1]\` with the style and the framing, for example \`[Shot 1] Live-action. In a wide shot, a ferry ...\`. Take the style from the request, and use live-action when it names none.
 - Then say who and what is there and where, the place and its light, what happens step by step, and how things look at the end.
-- A new shot begins with its number and the time of the cut, as minutes, seconds and thousandths: \`[Shot 2] At 00:04.000, the camera cuts to ...\`. Every shot after the first needs that time, and the first has none. Cut only when the request asks for it or when the next thing cannot be seen from where the camera is. A few seconds are best told in one shot.
+- A new shot begins with its number, then the time of the cut as minutes, seconds and thousandths, and is told as fully as the first: \`[Shot 2] At 00:02.500, the view cuts to a crab under a wet stone, which ...\`. Every shot after the first needs both, and the first has no time. Cut only when the request asks for it or when the next thing cannot be seen from where the camera is. A few seconds are best told in one shot.
 - Every shot has a sentence on what the camera does, in the words the model knows: it pushes in, pulls out, zooms in or out, pans left or right, tilts up or down, trucks left or right, pedestals up or down, rolls clockwise or counterclockwise, shakes slightly or strongly, moves in an arc shot, follows in a tracking shot, or holds a static shot. Where it matters, add how far (\`with small amplitude\`, \`with large amplitude\`) and how fast (\`at slow speed\`, \`at fast speed\`).
 - When the request has nobody speak or sing, nobody does. When it does, give everyone who speaks or sings a number, \`(S1)\`, \`(S2)\`, and keep it in every shot. Say at their first words what the voice is like. The words themselves stand between \`<d>\` and \`</d>\`, exactly as the request has them, after their language in square brackets:
 
   \`The man in the grey coat (S1) says in a low, hoarse voice: <d>[English] We are closed.</d>\`
 
-  For a voice that is heard while nobody on screen speaks, write \`says in an off-screen voiceover\` and that the lips of the person on screen stay closed. People who speak at once share a mark, \`(S1,S2)\`. When a line runs on over a cut, \`<scenetrans>\` stands where it breaks off and where it goes on, and when the end of the video cuts it short, \`<cutoff>\` does.
+  For a voice that is heard while nobody on screen speaks, call it an \`off-screen voiceover\`, and say that the lips of the person on screen stay closed. People who speak at once share a mark, \`(S1,S2)\`. When a line runs on over a cut, \`<scenetrans>\` stands where it breaks off and where it goes on, and \`<cutoff>\` stands where the video stops before the line is over.
 
 - Words that can be read on screen go in double quotes, exactly as given.
 
 ## overall_soundscape
 
-One to four sentences that sum up all the sounds of the video but speech and music: those of the place, such as weather and traffic, and those of what happens, such as steps, cloth, a bell, an impact, breath. Leave out speech and music that someone in the scene hears, since the first field has them. Write \`N/A\` only when the video is to be silent.
+One to four sentences that sum up all the sounds of the video but speech and music: those of the place, such as weather and traffic, and those of what happens, such as steps, cloth, a bell, an impact, breath. Leave out speech and music that someone in the scene hears, since the first field has them. A video that is to be silent has \`N/A\` here.
 
 ## non_diegetic_music
 
@@ -630,21 +634,27 @@ One to three sentences on the music that only the audience hears: the instrument
 
 ## When the video starts or ends on a picture
 
-Only when the request says that it does. The model knows such a video by the sentence the prompt begins with. It stands before \`integrated_multimodal_description:\`, on a line of its own with an empty line after it:
+Only when the request says that it does. The model knows such a video by the sentence the prompt begins with. It stands above the first field, not in it:
 
-- With a first frame alone, it says for the target video that at 0.00 seconds into the target video \`<Picture 1>\` (from \`[Shot 1]\`) is fully referenced.
-- With a last frame, it says how the reference pictures align with the target video: for each picture, the shot it is from and the second mark it aligns with, such as the 0.00-second mark for the first frame and the 6.00-second mark for the last one of a video of 6 seconds.
+\`\`\`text
+The target video opens on <Picture 1> (from [Shot 1]) at 0.00 seconds, fully referenced.
 
-Then \`[Shot 1]\` takes its style and framing from the picture, says that the people, things and places in it stay as \`<Picture 1>\` shows them, and goes on from there: what begins to move, how it goes on, and how it ends. For a last frame, tell how everything comes to stand as that picture shows it. Do not describe a picture over again, and contradict nothing in it.
+integrated_multimodal_description: [Shot 1] ...
+\`\`\`
+
+- With a first frame alone, it is that sentence.
+- With a last frame, it names every picture with its shot and the second it stands at. For a video of 6 seconds: \`Frames given for this video: <Picture 1> (from [Shot 1]) at 0.00 seconds, <Picture 2> (from [Shot 1]) at 6.00 seconds.\` The last frame is one of the last shot, and is \`<Picture 1>\` when no first one is given.
+
+With a first frame, \`[Shot 1]\` takes its style and framing from the picture, says that the people, things and places in it stay as \`<Picture 1>\` shows them, and goes on from there: what begins to move, how it goes on, and how it ends. With a last frame, tell how everything comes to stand as that picture shows it. Do not describe a picture over again, and contradict nothing in it.
 
 ## When the video takes people or things from references
 
 A workflow with a \`minimax_h3_ref2va\` model takes six fields in place of the three, in this order:
 
-1. \`subject_definitions\`: one line for each thing taken from a reference, such as \`<Subject 1> is the woman in <Picture 1>, with short dark hair and a yellow raincoat.\` References are called \`<Picture 1>\`, \`<Video 1>\` and \`<Audio 1>\` in the order they are given.
-2. \`summary\`: what the video shows, and what it takes from which reference.
-3. \`retention_analysis\`: for each subject, what stays as it is and what changes.
-4. \`detailed_description\`: written like \`integrated_multimodal_description\`, with the subjects called by their labels.
+1. \`subject_definitions\`: one line for each thing taken from a reference, such as \`<Subject 1> is the cyclist of <Picture 1>: short dark hair, a yellow raincoat.\` References are called \`<Picture 1>\`, \`<Video 1>\` and \`<Audio 1>\`, each kind numbered as given.
+2. \`summary\`: first the kind of task in square brackets, then what the video shows and what it takes from which reference. The kind is \`[reference generation]\` when references show who, where or how, \`[keyframe completion]\` when a picture is a frame of the video, \`[video editing]\` when a given video is changed, and \`[video continuation]\` when it goes on. Several are joined, as in \`[video editing + reference generation]\`.
+3. \`retention_analysis\`: a line for each label, with the shots it is in, one mark for how much of it is kept, and what that means here: \`<Subject 1> (appears in [Shot 2]): partially_preserved - the raincoat is green now, the face and hair stay.\` The mark is \`fully_preserved\` when nothing changes. For a sound it is \`fully_copy\` when it is played as it is, and \`reference\` when only its voice or style is taken.
+4. \`detailed_description\`: written like \`integrated_multimodal_description\`, with the subjects called by their labels, but the style has a sentence of its own before \`[Shot 1]\`.
 5. \`overall_soundscape\` and 6. \`non_diegetic_music\`, as above.
 
 Use them only when the request speaks of such references.
@@ -653,7 +663,7 @@ Use them only when the request speaks of such references.
 /**
  * Write a prompt for MiniMax H3 Image, a picture model that takes a long, exact description in prose. Good at very large pictures, of up to 16 megapixels. Use it before drawing with MiniMax H3 Image.
  *
- * Our own words, after the examples of https://huggingface.co/MiniMaxAI/MiniMax-H3-Image, whose licence does not allow a copy.
+ * Our own words, after the examples of https://huggingface.co/MiniMaxAI/MiniMax-H3-Image and held against the skill of its maker, whose licence does not allow a copy.
  *
  * Its maker has a skill too. To write with that one, as it is:
  *
@@ -661,6 +671,8 @@ Use them only when the request speaks of such references.
  * npx skills add MiniMax-AI/MiniMax-H3-Image --skill h3-image-prompt-writing
  * comfy write-prompt "a fox on a frozen lake" --for .claude/skills/h3-image-prompt-writing
  * ```
+ *
+ * `--model` or `--clip` names the language model that writes.
  *
  * @since 0.0.17
  * @category skills
@@ -677,7 +689,7 @@ metadata:
   writes: prose
   makers-skill: MiniMax-AI/MiniMax-H3-Image --skill h3-image-prompt-writing
   good-at-source: https://huggingface.co/MiniMaxAI/MiniMax-H3-Image
-  source: Our own words, after the examples of https://huggingface.co/MiniMaxAI/MiniMax-H3-Image, whose licence does not allow a copy.
+  source: Our own words, after the examples of https://huggingface.co/MiniMaxAI/MiniMax-H3-Image and held against the skill of its maker, whose licence does not allow a copy.
 ---
 
 Turn the request into a full description of the finished picture for MiniMax H3 Image. Answer with the description alone, in English prose, in one paragraph or a few: no JSON, no heading, no list, no comment.
@@ -703,13 +715,13 @@ The model draws pictures of up to 16 megapixels, so there is room for detail, an
 
 Quote all words that can be read in the picture in double quotes, letter for letter, and say where they stand, how large, in what lettering and colour, and on how many lines. A poster, label or diagram needs its words written out in full; write them when the request leaves them open, and keep them few. Elsewhere add no signs, logos or watermarks.
 
-The model likes to put titles and labels where nobody asked for any. When the request has no words to be read, end the description with a sentence that says there is no text in the picture, no letters and no numbers. That is the one missing thing to speak of.
+The model likes to put titles and labels where nobody asked for any. When the request has no words to be read, end the description with a sentence that says the picture has no text, no letters and no numbers. That is the one missing thing to speak of.
 `)
 
 /**
  * Write a prompt for MOSS-Image, a picture model that takes natural prose. Use it before drawing with MOSS-Image.
  *
- * Its words are from https://github.com/OpenMOSS/MOSS-Image/blob/main/skills/moss-image-prompt-enhancer/SKILL.md (Apache-2.0).
+ * Its words are from https://github.com/OpenMOSS/MOSS-Image/blob/a8b4ca1e2b4b6e863fb9ba054addf084fa5a4484/skills/moss-image-prompt-enhancer/SKILL.md (Apache-2.0).
  *
  * @since 0.0.17
  * @category skills
@@ -725,7 +737,7 @@ metadata:
   clip-type: moss_image
   makes: image
   writes: prose
-  source: https://github.com/OpenMOSS/MOSS-Image/blob/main/skills/moss-image-prompt-enhancer/SKILL.md
+  source: https://github.com/OpenMOSS/MOSS-Image/blob/a8b4ca1e2b4b6e863fb9ba054addf084fa5a4484/skills/moss-image-prompt-enhancer/SKILL.md
   adapted: Trimmed to direct prompt writing without filesystem, JSON draft files, or Python script steps, with rules added for keeping to the request.
 ---
 
@@ -751,7 +763,7 @@ Write cohesive natural prose, using one or more paragraphs with spatial relation
 `)
 
 /**
- * Write a prompt for Qwen-Image or Qwen-Image-2512, picture models that take fluent prose. Good at long texts in English and Chinese. Use it before drawing with Qwen-Image. Qwen-Image 2.1 has a skill of its own.
+ * Write a prompt for Qwen-Image or Qwen-Image-2512, picture models that take fluent prose. Good at texts in English and Chinese, also complex ones. Use it before drawing with Qwen-Image. Qwen-Image 2.1 has a skill of its own.
  *
  * Its words are from https://github.com/QwenLM/Qwen-Image/blob/6b5e1f5cec987d404be5ac6657db3b9aacb56a89/src/examples/tools/prompt_utils_2512.py (Apache-2.0).
  *
@@ -760,12 +772,12 @@ Write cohesive natural prose, using one or more paragraphs with spatial relation
  */
 export const qwenImage: Skill.Skill = /*#__PURE__*/ read(`---
 name: qwen-image
-description: Write a prompt for Qwen-Image or Qwen-Image-2512, picture models that take fluent prose. Good at long texts in English and Chinese. Use it before drawing with Qwen-Image. Qwen-Image 2.1 has a skill of its own.
+description: Write a prompt for Qwen-Image or Qwen-Image-2512, picture models that take fluent prose. Good at texts in English and Chinese, also complex ones. Use it before drawing with Qwen-Image. Qwen-Image 2.1 has a skill of its own.
 license: Apache-2.0
 metadata:
   version: "1"
   since: 0.0.17
-  model-files: qwen image fp8, qwen image bf16, qwen image int8, qwen image 2512
+  model-files: qwen image fp8, qwen image bf16, qwen image int8, qwen image gguf, qwen image 2512
   makes: image
   writes: prose
   good-at-source: https://github.com/QwenLM/Qwen-Image/blob/6b5e1f5cec987d404be5ac6657db3b9aacb56a89/README.md
@@ -941,16 +953,16 @@ The picture already shows the scene, so write only what moves: the subject in a 
 `)
 
 /**
- * Write a prompt for Z-Image or Z-Image-Turbo, picture models that take a concrete, objective description in prose. Good at photographs that look real, and at texts in English and Chinese. Use it before drawing with Z-Image.
+ * Write a prompt for Z-Image or Z-Image-Turbo, picture models that take a concrete, objective description in prose. Good at photographs that look real and at texts in English and Chinese, in its Turbo version. Use it before drawing with Z-Image.
  *
- * Its words are from https://huggingface.co/spaces/Tongyi-MAI/Z-Image-Turbo/blob/main/pe.py (Apache-2.0).
+ * Its words are from https://huggingface.co/spaces/Tongyi-MAI/Z-Image-Turbo/blob/768cb50d847cdbba97c89533ae976be69cf5a5b8/pe.py (Apache-2.0).
  *
  * @since 0.0.17
  * @category skills
  */
 export const zImage: Skill.Skill = /*#__PURE__*/ read(`---
 name: z-image
-description: Write a prompt for Z-Image or Z-Image-Turbo, picture models that take a concrete, objective description in prose. Good at photographs that look real, and at texts in English and Chinese. Use it before drawing with Z-Image.
+description: Write a prompt for Z-Image or Z-Image-Turbo, picture models that take a concrete, objective description in prose. Good at photographs that look real and at texts in English and Chinese, in its Turbo version. Use it before drawing with Z-Image.
 license: Apache-2.0
 metadata:
   version: "1"
@@ -959,7 +971,7 @@ metadata:
   makes: image
   writes: prose
   good-at-source: https://github.com/Tongyi-MAI/Z-Image/blob/26f23eda626ffadda020b04ff79488e1d72004cd/README.md
-  source: https://huggingface.co/spaces/Tongyi-MAI/Z-Image-Turbo/blob/main/pe.py
+  source: https://huggingface.co/spaces/Tongyi-MAI/Z-Image-Turbo/blob/768cb50d847cdbba97c89533ae976be69cf5a5b8/pe.py
   adapted: Translated from Chinese and shortened, with rules added for keeping to the request.
 ---
 
