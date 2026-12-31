@@ -67,6 +67,16 @@ layer(NodeServices.layer)("the skills", (it) => {
       "a description that does not name the model first",
       { "SKILL.md": markdown([...facts, "  source: Our own words."], "Prompts for Ink 1.") },
       /Write a prompt for/
+    ],
+    [
+      "praise without a source",
+      {
+        "SKILL.md": markdown(
+          [...facts, "  source: Our own words."],
+          "Write a prompt for Ink 1, a picture model. Good at ink."
+        )
+      },
+      /good-at-source/
     ]
   ])("are refused with %s", ([, files, says]) =>
     Effect.gen(function* () {

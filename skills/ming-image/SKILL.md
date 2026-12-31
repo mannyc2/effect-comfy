@@ -1,6 +1,6 @@
 ---
 name: ming-image
-description: Write a prompt for Ming-Image Design, a picture model for posters, pages and infographics that takes a JSON list of layers with places and colours. Use it before drawing with Ming-Image.
+description: Write a prompt for Ming-Image Design, a picture model that takes a JSON list of layers with places and colours. Good at designs with much text, such as posters, web pages, user interfaces and infographics. Use it before drawing with Ming-Image.
 license: MIT
 metadata:
   version: "1"
@@ -8,6 +8,7 @@ metadata:
   model-files: ming image 0.2
   makes: image
   writes: json
+  good-at-source: https://github.com/inclusionAI/Ming-Image/blob/041945f5c36d20cbf0fc6debc0a810a747e19644/README.md
   source: https://github.com/inclusionAI/Ming-Image/blob/041945f5c36d20cbf0fc6debc0a810a747e19644/assets/t2i_rewriter_system_prompt.txt
   adapted: Laid out as a list with a sample, and with rules added for keeping to the request.
 ---

@@ -1,6 +1,6 @@
 ---
 name: wan-2-2
-description: Write a prompt for Wan 2.2, a video model without sound that takes a short paragraph with film terms for light, shot and camera. Use it before making a video with Wan 2.2.
+description: Write a prompt for Wan 2.2, a video model without sound that takes a short paragraph with film terms for light, shot and camera. Good at the light and colour of films, and at complex movement. Use it before making a video with Wan 2.2.
 license: Apache-2.0
 metadata:
   version: "1"
@@ -8,6 +8,7 @@ metadata:
   model-files: wan 2.2 t2v, wan 2.2 i2v, wan 2.2 ti2v, wan 2.2 s2v, wan 2.2 fun
   makes: video
   writes: prose
+  good-at-source: https://github.com/Wan-Video/Wan2.2/blob/1ea34ff48f87168174e12956e200b1d908b1c5ff/README.md
   source: https://github.com/Wan-Video/Wan2.2/blob/1ea34ff48f87168174e12956e200b1d908b1c5ff/wan/utils/system_prompt.py
   adapted: The English prompts for text to video and image to video, translated, joined and shortened. Left out are the rules that replace what the user asked for, that repaint every sky blue, and that fill in a person's ethnicity.
 ---

@@ -5,6 +5,7 @@ export const ids = [
   "write-a-workflow",
   "change-a-workflow",
   "say-what-goes-where",
+  "write-a-prompt",
   "follow-a-run",
   "images-and-files",
   "when-a-run-fails",

@@ -1,6 +1,6 @@
 ---
 name: sensenova-u1
-description: Write a prompt for SenseNova U1.6, a picture model that takes one full paragraph and is made for pictures with much text, such as posters and infographics. Use it before drawing with SenseNova U1.6.
+description: Write a prompt for SenseNova U1.6, a picture model that takes one full paragraph. Good at infographics with much text, posters, portraits and illustrations. Use it before drawing with SenseNova U1.6.
 license: MIT
 metadata:
   version: "1"
@@ -8,6 +8,7 @@ metadata:
   model-files: sensenova u1.6
   makes: image
   writes: prose
+  good-at-source: https://github.com/OpenSenseNova/SenseNova-U1/blob/2589066f422677f24aa4d2aac7f16a26918afe6a/README.md
   source: Our own words, after the enhancer prompt in ComfyUI's template image_sensenova_u16_t2i and the examples of https://huggingface.co/sensenova/SenseNova-U1.6-8B-MoT.
 ---
 

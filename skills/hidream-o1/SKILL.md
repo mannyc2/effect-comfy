@@ -1,6 +1,6 @@
 ---
 name: hidream-o1
-description: Write a prompt for HiDream-O1-Image, a picture model that takes one English paragraph with everything spelled out, facts and texts included. Use it before drawing with HiDream-O1-Image.
+description: Write a prompt for HiDream-O1-Image, a picture model that takes one English paragraph with everything spelled out, facts and texts included. Good at long texts in several languages, and at storyboards. Use it before drawing with HiDream-O1-Image.
 license: MIT
 metadata:
   version: "1"
@@ -8,6 +8,7 @@ metadata:
   model-files: hidream o1
   makes: image
   writes: prose
+  good-at-source: https://github.com/HiDream-ai/HiDream-O1-Image/blob/2c2d29ff729e48f33e41f49edfdbd81d5ac103b4/README.md
   source: https://github.com/HiDream-ai/HiDream-O1-Image/blob/2c2d29ff729e48f33e41f49edfdbd81d5ac103b4/prompt_agent.py
   adapted: Translated from Chinese and shortened. The answer is the paragraph alone instead of JSON with the reasoning, with rules added for keeping to the request.
 ---

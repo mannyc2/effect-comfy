@@ -5,7 +5,7 @@ import { OpenAiClient, OpenAiLanguageModel } from "@effect/ai-openai-compat"
 import { Config, Layer } from "effect"
 import { Model } from "effect/ai"
 import { FetchHttpClient } from "effect/http"
-import * as Judge from "./Judge.ts"
+import { LanguageDecisionModel } from "effect-comfy"
 
 /** DeepSeek V4.1 Flash for writing prompts. */
 export const writer = OpenAiLanguageModel.model("deepseek-flash")
@@ -16,7 +16,7 @@ export const withoutThinking = OpenAiLanguageModel.model("deepseek-flash", { thi
 const inJson = OpenAiLanguageModel.model("deepseek-flash", { response_format: { type: "json_object" } })
 
 /** DeepSeek V4.1 Flash as a vision + text `DecisionModel`. */
-export const judge = Model.make("openai", "deepseek-flash", Judge.layer.pipe(Layer.provide(inJson)))
+export const judge = Model.make("openai", "deepseek-flash", LanguageDecisionModel.layer.pipe(Layer.provide(inJson)))
 
 /** Live HTTP client for DeepSeek, reading `DEEPSEEK_API_KEY`. */
 export const client = OpenAiClient.layerConfig({

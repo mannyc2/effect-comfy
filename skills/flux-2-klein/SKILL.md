@@ -1,6 +1,6 @@
 ---
 name: flux-2-klein
-description: Write a prompt for FLUX.2 [klein], a small, fast picture model that takes one short paragraph of prose with the subject first. Use it before drawing with FLUX.2 [klein].
+description: Write a prompt for FLUX.2 [klein], a small, fast picture model that takes one short paragraph of prose with the subject first. Good where speed counts, but texts in its pictures may come out wrong. Use it before drawing with FLUX.2 [klein].
 license: MIT
 metadata:
   version: "1"
@@ -8,6 +8,7 @@ metadata:
   model-files: flux 2 klein
   makes: image
   writes: prose
+  good-at-source: https://huggingface.co/black-forest-labs/FLUX.2-klein-4B
   source: https://github.com/black-forest-labs/skills/blob/8907d515b0ac270a988ec7a239add81ee13d6cba/skills/flux-image-best-practices/rules/flux2-models.md
   adapted: Only the advice for [klein], rewritten as instructions, with rules added for keeping to the request.
 ---

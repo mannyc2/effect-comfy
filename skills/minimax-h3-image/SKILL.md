@@ -1,6 +1,6 @@
 ---
 name: minimax-h3-image
-description: Write a prompt for MiniMax H3 Image, a picture model for large pictures that takes a long, exact description in prose. Use it before drawing with MiniMax H3 Image.
+description: Write a prompt for MiniMax H3 Image, a picture model that takes a long, exact description in prose. Good at very large pictures, of up to 16 megapixels. Use it before drawing with MiniMax H3 Image.
 license: MIT
 metadata:
   version: "1"
@@ -9,6 +9,7 @@ metadata:
   makes: image
   writes: prose
   makers-skill: MiniMax-AI/MiniMax-H3-Image --skill h3-image-prompt-writing
+  good-at-source: https://huggingface.co/MiniMaxAI/MiniMax-H3-Image
   source: Our own words, after the examples of https://huggingface.co/MiniMaxAI/MiniMax-H3-Image, whose licence does not allow a copy.
 ---
 

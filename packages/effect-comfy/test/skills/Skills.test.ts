@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Effect, Option, Record, Stream, String } from "effect"
-import { Chat, LanguageModel, McpProtocol, McpServer, McpTest, type Prompt, Skill } from "effect/ai"
+import { Array, Effect, Option, Predicate, Record, Stream, String } from "effect"
+import { Chat, DecisionModel, LanguageModel, McpProtocol, McpServer, McpTest, type Prompt, Skill } from "effect/ai"
 import * as Skills from "../../src/skills/index.ts"
 import type { ApiWorkflow } from "../../src/workflow/index.ts"
 
@@ -245,5 +245,81 @@ describe("a skill", () => {
       const text = content !== undefined && "text" in content ? content.text : ""
       assert.include(text, "expert prompt engineer")
     }).pipe(Effect.scoped)
+  )
+})
+
+/** A model that decides on this one, and what it was asked. */
+const deciding = (label: string) => {
+  const asked: Array<DecisionModel.ProviderOptions> = []
+  const model = DecisionModel.make({
+    decide: (options) => {
+      asked.push(options)
+      const [decision] = Record.values(options.decisions)
+      const labels = decision !== undefined && Predicate.isTagged(decision, "Classify") ? decision.criteria : {}
+      return Effect.succeed({
+        answers: {
+          model: {
+            _tag: "Classify",
+            label,
+            probabilities: Record.map(labels, (_, each) => (each === label ? 1 : 0))
+          }
+        },
+        usage: { inputTokens: undefined, outputTokens: undefined }
+      })
+    }
+  })
+  return {
+    asked,
+    on: <A, E>(program: Effect.Effect<A, E, DecisionModel.DecisionModel>) =>
+      Effect.provideServiceEffect(program, DecisionModel.DecisionModel, model)
+  }
+}
+
+describe("the skill for a request", () => {
+  it("is chosen among those for the models that there are, each once", () => {
+    const files = ["krea2_raw.safetensors", "sd15.safetensors", "ideogram_4.6.safetensors", "krea2_turbo.safetensors"]
+    const own = mine("ink-1", { "model-files": "ink 1" })
+    assert.deepStrictEqual(
+      Array.map(Skills.forModels(files), ({ frontmatter }) => frontmatter.name),
+      ["ideogram-4", "krea-2"]
+    )
+    assert.deepStrictEqual(Skills.forModels(["ink1.safetensors", ...files], [own]), [own])
+    assert.deepStrictEqual(Skills.forModels([]), [])
+  })
+
+  it.effect("is the one that the model decides on, by the descriptions alone", () =>
+    Effect.gen(function* () {
+      const { asked, on } = deciding("ideogram-4")
+      const chosen = yield* on(Skills.choose("a poster that says HARBOR JAZZ", [Skills.krea2, Skills.ideogram4]))
+      assert.strictEqual(nameOf(chosen), "ideogram-4")
+      assert.deepStrictEqual(
+        Array.map(asked, ({ decisions, state }) => [
+          state,
+          Array.map(Record.values(decisions), (each) => ("criteria" in each ? each.criteria : undefined))
+        ]),
+        [
+          [
+            { request: "a poster that says HARBOR JAZZ" },
+            [
+              {
+                "krea-2": Skills.krea2.frontmatter.description,
+                "ideogram-4": Skills.ideogram4.frontmatter.description
+              }
+            ]
+          ]
+        ]
+      )
+    })
+  )
+
+  it.effect("needs no model when there is nothing to choose", () =>
+    Effect.gen(function* () {
+      const { asked, on } = deciding("krea-2")
+      const later = mine("krea-2", {})
+      assert.deepStrictEqual(yield* on(Skills.choose("a cat", [])), Option.none())
+      assert.deepStrictEqual(yield* on(Skills.choose("a cat", [Skills.krea2])), Option.some(Skills.krea2))
+      assert.deepStrictEqual(yield* on(Skills.choose("a cat", [Skills.krea2, later])), Option.some(later))
+      assert.deepStrictEqual(asked, [])
+    })
   )
 })

@@ -45,6 +45,7 @@ bun run comfy to-ts workflow.json --out src/workflow.ts  # a workflow as code th
 bun run comfy draw workflow.json                 # a picture of a workflow to share: workflow.workflow.png
 bun run comfy draw job:last --copy               # the last run with its images, on the clipboard
 bun run comfy write-prompt "two shopkeepers shaking hands" --for workflow.json --model deepseek-flash  # a prompt in the form the workflow's model reads (or --clip + --clip-type in ComfyUI)
+bun run comfy write-prompt "a poster for a jazz night" --model deepseek-flash  # the same, for the model of your ComfyUI that suits the request best
 bun run comfy get-object-info > object_info.json # save the server's node list...
 bun run comfy codegen --out src/nodes.ts --check --object-info object_info.json  # ...and use it offline
 bun run comfy mcp                                # MCP tools over stdio

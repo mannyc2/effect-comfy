@@ -1,6 +1,6 @@
 ---
 name: qwen-image-2-1
-description: Write a prompt for Qwen-Image 2.1, a picture model that works best with rich, detailed prose descriptions. Use it before drawing with Qwen-Image 2.1.
+description: Write a prompt for Qwen-Image 2.1, a picture model that works best with rich, detailed prose descriptions. Good at lettering, at the light of portraits and at fine detail. Use it before drawing with Qwen-Image 2.1.
 license: MIT
 metadata:
   version: "1"
@@ -8,6 +8,7 @@ metadata:
   model-files: qwen image 2.1
   makes: image
   writes: prose
+  good-at-source: https://huggingface.co/Qwen/Qwen-Image-2.1
   source: Our own words. Qwen's prompt for Qwen-Image 2.1 is for research only and was not used.
 ---
 
